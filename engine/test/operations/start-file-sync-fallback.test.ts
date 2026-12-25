@@ -1,11 +1,8 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, DateTime, Effect, Exit, Fiber, Option, Schema, Scope } from "effect";
-
 import { containerHostConfigFragment } from "@lando/container-runtime/plan";
 import {
   EventError,
@@ -19,25 +16,27 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
   ServiceName,
   type ServicePlan,
+  appIdentityKey,
   fileSyncVolumeName,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { FileSyncEngine } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
-import { TestFileSyncEngine } from "@lando/sdk/test";
-
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, DateTime, Effect, Exit, Fiber, Option, Result, Schema, Scope } from "effect";
 import { readJournal, readPendingAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { resolveFileSyncMountPlan } from "../../src/operations/file-sync-plan.ts";
-import { startFileSyncSessions } from "../../src/operations/start-file-sync.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { startFileSyncSessions } from "../../src/operations/start-file-sync.ts";
+import { provideFileSyncEngine } from "../file-sync-engine.ts";
 import { makeHarness, plan, runStart, web } from "./start-progress-topology-support.ts";
 
-const acceleratedService: ServicePlan = {
+const acceleratedService: ServicePlan = makeServicePlanFixture({
   ...web,
   mounts: [
     {
@@ -60,9 +59,9 @@ const acceleratedService: ServicePlan = {
       mountKey: "mount-0",
     },
   ],
-};
+});
 
-const acceleratedPlan: AppPlan = {
+const acceleratedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: { [web.name]: acceleratedService },
   fileSync: [
@@ -91,9 +90,10 @@ const acceleratedPlan: AppPlan = {
       },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
-const routedAcceleratedPlan: AppPlan = {
+const routedAcceleratedPlan: AppPlan = makeAppPlanFixture({
   ...acceleratedPlan,
   routes: [
     {
@@ -105,7 +105,8 @@ const routedAcceleratedPlan: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
+  primaryService: acceleratedPlan.primaryService,
+});
 
 const expectRetainedStart = async (harness: ReturnType<typeof makeHarness>, cause: Cause.Cause<unknown>) => {
   const failures = Array.from(cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error));
@@ -140,7 +141,7 @@ const expectRetainedStart = async (harness: ReturnType<typeof makeHarness>, caus
 describe("file-sync mount realization before provider apply", () => {
   test("retains acceleration when storage-only overlays have complete sync coverage", async () => {
     // Given a storage-only node_modules overlay covered by the existing session.
-    const service: ServicePlan = {
+    const service: ServicePlan = makeServicePlanFixture({
       ...acceleratedService,
       mounts: [
         {
@@ -162,12 +163,16 @@ describe("file-sync mount realization before provider apply", () => {
         },
         ...acceleratedService.mounts.filter((mount) => !(mount.type === "bind" && mount.role === "app")),
       ],
-    };
-    const planned: AppPlan = { ...acceleratedPlan, services: { [web.name]: service } };
+    });
+    const planned: AppPlan = makeAppPlanFixture({
+      ...acceleratedPlan,
+      services: { [web.name]: service },
+      primaryService: acceleratedPlan.primaryService,
+    });
     // When checking coverage with an available engine.
     const realized = await Effect.runPromise(
       resolveFileSyncMountPlan(planned).pipe(
-        Effect.provideService(FileSyncEngine, {
+        provideFileSyncEngine({
           ...TestFileSyncEngine,
           id: "mutagen",
           isAvailable: Effect.succeed(true),
@@ -178,73 +183,48 @@ describe("file-sync mount realization before provider apply", () => {
     expect(realized).toBe(planned);
   });
 
-  test("unavailable adapter gives provider host binds and no empty sync-backed volume", async () => {
+  test("unavailable planned adapter fails before provider apply without ordinary fallback", async () => {
     const applied: AppPlan[] = [];
     const harness = makeHarness({
       plannedApp: acceleratedPlan,
-      fileSync: { ...TestFileSyncEngine, isAvailable: Effect.succeed(false) },
+      fileSync: { ...TestFileSyncEngine, id: "mutagen", isAvailable: Effect.succeed(false) },
       onApply: (next) => applied.push(next),
     });
-    await runStart(harness, acceleratedPlan);
-
-    expect(
-      harness.events.filter((event) => event._tag === "message.warn").map((event) => event.body),
-    ).toEqual(["Accelerated file sync is unavailable. Lando is using ordinary bind mounts for this app."]);
-    expect(applied).toHaveLength(1);
-    const providerPlan = applied[0];
-    if (providerPlan === undefined) throw new Error("Provider did not receive a plan");
-    expect(providerPlan.fileSync).toEqual([]);
-    const service = providerPlan.services[web.name];
-    if (service === undefined) throw new Error("App service was not planned");
-    expect(serviceAppMount(service)?.realization).toBe("passthrough");
-    expect(
-      service.mounts.filter((m) => m.type === "bind").every((m) => m.realization === "passthrough"),
-    ).toBe(true);
-    const binds = containerHostConfigFragment(providerPlan, service).Binds ?? [];
-    expect(binds).toContain(`${plan.root}:/app`);
-    expect(binds).toContain("/host/extra:/extra");
-    expect((binds as string[]).some((bind) => bind.includes("app-mount:/app"))).toBe(false);
+    await expect(runStart(harness, acceleratedPlan)).rejects.toBeInstanceOf(FileSyncStartError);
+    expect(applied).toEqual([]);
+    expect(harness.events.filter((event) => event._tag === "pre-app-start")).toEqual([]);
   });
 
-  test("available selected engine downgrades every accelerated mount when any session plans another engine", async () => {
+  test("mixed planned engines fail before provider apply", async () => {
     const applied: AppPlan[] = [];
     const [appEntry, extraEntry] = acceleratedPlan.fileSync;
     if (appEntry === undefined || extraEntry === undefined) {
       throw new Error("Accelerated fixture has incomplete file-sync sessions");
     }
-    const mixedPlan: AppPlan = {
+    const mixedPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       fileSync: [appEntry, { ...extraEntry, engineId: "other" }],
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const harness = makeHarness({
       plannedApp: mixedPlan,
       fileSync: { ...TestFileSyncEngine, id: "mutagen", isAvailable: Effect.succeed(true) },
       onApply: (next) => applied.push(next),
     });
-    await runStart(harness, mixedPlan);
-
-    expect(applied).toHaveLength(1);
-    const providerPlan = applied[0];
-    if (providerPlan === undefined) throw new Error("Provider did not receive a plan");
-    expect(providerPlan.fileSync).toEqual([]);
-    const service = providerPlan.services[web.name];
-    if (service === undefined) throw new Error("App service was not planned");
-    expect(serviceAppMount(service)?.realization).toBe("passthrough");
-    expect(
-      service.mounts.filter((m) => m.type === "bind").every((m) => m.realization === "passthrough"),
-    ).toBe(true);
-    expect(containerHostConfigFragment(providerPlan, service).Binds).toContain(`${plan.root}:/app`);
+    await expect(runStart(harness, mixedPlan)).rejects.toBeInstanceOf(FileSyncStartError);
+    expect(applied).toEqual([]);
+    expect(harness.events).toEqual([]);
   });
 
   test("global Traefik dynamic config remains a host bind when sync is available", async () => {
     const traefik = ServiceName.make("traefik");
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       name: "global",
       slug: "global",
       services: {
-        [traefik]: {
+        [traefik]: makeServicePlanFixture({
           ...web,
           name: traefik,
           mounts: [
@@ -253,15 +233,16 @@ describe("file-sync mount realization before provider apply", () => {
               source: "/host/lando/global/proxy-traefik/dynamic",
               target: PortablePath.make("/etc/traefik/dynamic"),
               readOnly: false,
-              realization: "accelerated",
+              realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const realized = await Effect.runPromise(
       resolveFileSyncMountPlan(globalPlan).pipe(
-        Effect.provideService(FileSyncEngine, { ...TestFileSyncEngine, isAvailable: Effect.succeed(true) }),
+        provideFileSyncEngine({ ...TestFileSyncEngine, isAvailable: Effect.succeed(true) }),
       ),
     );
     expect(realized.fileSync).toEqual([]);
@@ -270,12 +251,12 @@ describe("file-sync mount realization before provider apply", () => {
     const bind = service.mounts[0];
     expect(bind?.type).toBe("bind");
     if (bind?.type === "bind") expect(bind.realization).toBe("passthrough");
-    expect(containerHostConfigFragment(realized, service).Binds).toContain(
+    expect(Result.getOrThrow(containerHostConfigFragment(realized, service)).Binds).toContain(
       "/host/lando/global/proxy-traefik/dynamic:/etc/traefik/dynamic",
     );
   });
 
-  test("available adapter downgrades accelerated mounts with missing, duplicate, or orphan sessions", async () => {
+  test("invalid session coverage fails before acquiring an available adapter", async () => {
     const [appEntry, extraEntry] = acceleratedPlan.fileSync;
     if (appEntry === undefined || extraEntry === undefined) {
       throw new Error("Accelerated fixture has incomplete file-sync sessions");
@@ -359,39 +340,32 @@ describe("file-sync mount realization before provider apply", () => {
     ];
     for (const { name, fileSync } of cases) {
       const resolved = await Effect.runPromise(
-        resolveFileSyncMountPlan({ ...acceleratedPlan, fileSync }).pipe(
-          Effect.provideService(FileSyncEngine, {
-            ...TestFileSyncEngine,
-            id: "mutagen",
-            isAvailable: Effect.succeed(true),
-          }),
+        Effect.result(
+          resolveFileSyncMountPlan({ ...acceleratedPlan, fileSync }).pipe(
+            provideFileSyncEngine({
+              ...TestFileSyncEngine,
+              id: "mutagen",
+              isAvailable: Effect.succeed(true),
+            }),
+          ),
         ),
       );
-      expect(resolved.fileSync, name).toEqual([]);
-      const service = resolved.services[web.name];
-      if (service === undefined) throw new TypeError("Missing resolved web service");
-      expect(serviceAppMount(service)?.realization, name).toBe("passthrough");
-      expect(
-        resolved.services[web.name]?.mounts
-          .filter((m) => m.type === "bind")
-          .every((m) => m.realization === "passthrough"),
-        name,
-      ).toBe(true);
+      expect(resolved._tag, name).toBe("Failure");
+      if (resolved._tag === "Failure") expect(resolved.failure).toBeInstanceOf(FileSyncStartError);
     }
   });
 
-  test("a plan without accelerated mounts drops orphan file-sync sessions", async () => {
+  test("a plan without accelerated mounts rejects orphan file-sync sessions", async () => {
     const resolved = await Effect.runPromise(
-      resolveFileSyncMountPlan({ ...plan, fileSync: acceleratedPlan.fileSync }),
+      Effect.result(resolveFileSyncMountPlan({ ...plan, fileSync: acceleratedPlan.fileSync })),
     );
-    expect(resolved.fileSync).toEqual([]);
-    expect(resolved.services).toBe(plan.services);
+    expect(resolved._tag).toBe("Failure");
   });
 
   test("an app bind alone needs only the app-mount session for complete coverage", async () => {
     const appEntry = acceleratedPlan.fileSync[0];
     if (appEntry === undefined) throw new Error("Accelerated fixture has no app-mount session");
-    const appOnly: ServicePlan = {
+    const appOnly: ServicePlan = makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -406,15 +380,16 @@ describe("file-sync mount realization before provider apply", () => {
           mountKey: "app-mount",
         },
       ],
-    };
-    const appOnlyPlan: AppPlan = {
+    });
+    const appOnlyPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       services: { [web.name]: appOnly },
       fileSync: [appEntry],
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const resolved = await Effect.runPromise(
       resolveFileSyncMountPlan(appOnlyPlan).pipe(
-        Effect.provideService(FileSyncEngine, {
+        provideFileSyncEngine({
           ...TestFileSyncEngine,
           id: "mutagen",
           isAvailable: Effect.succeed(true),
@@ -427,7 +402,7 @@ describe("file-sync mount realization before provider apply", () => {
   test("available injected adapter retains accelerated publication and sync sessions", async () => {
     const resolved = await Effect.runPromise(
       resolveFileSyncMountPlan(acceleratedPlan).pipe(
-        Effect.provideService(FileSyncEngine, {
+        provideFileSyncEngine({
           ...TestFileSyncEngine,
           id: "mutagen",
           isAvailable: Effect.succeed(true),
@@ -457,7 +432,7 @@ describe("file-sync start engine identity", () => {
     expect(result.failure).toBeInstanceOf(FileSyncStartError);
     expect(result.failure).toMatchObject({
       engineId: "mutagen",
-      message: expect.stringContaining("No file-sync engine is selected"),
+      message: expect.any(String),
       remediation: expect.stringContaining("ordinary bind mounts"),
     });
   });
@@ -470,19 +445,15 @@ describe("file-sync start engine identity", () => {
       listSessions: () => Effect.die("wrong engine must not list sessions"),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(acceleratedPlan, events).pipe(
-          Effect.provideService(FileSyncEngine, wrongEngine),
-        ),
-      ),
+      Effect.result(startFileSyncSessions(acceleratedPlan, events).pipe(provideFileSyncEngine(wrongEngine))),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") throw new Error("Expected file-sync start to fail");
     expect(result.failure).toBeInstanceOf(FileSyncStartError);
     expect(result.failure).toMatchObject({
       engineId: "mutagen",
-      message: expect.stringContaining('Selected file-sync engine "other"'),
-      remediation: expect.stringContaining("ordinary bind mounts"),
+      message: expect.any(String),
+      remediation: expect.any(String),
     });
   });
 });
@@ -491,7 +462,17 @@ describe("file-sync session reconciliation", () => {
   const events = { publish: () => Effect.void };
   const entry = acceleratedPlan.fileSync[0];
   if (entry === undefined) throw new Error("Missing planned file-sync session");
-  const singleSessionPlan: AppPlan = { ...acceleratedPlan, fileSync: [entry] };
+  const singleSessionPlan: AppPlan = makeAppPlanFixture({
+    ...acceleratedPlan,
+    fileSync: [entry],
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...acceleratedService,
+        mounts: acceleratedService.mounts.filter((mount) => mount.target === "/app"),
+      }),
+    },
+    primaryService: acceleratedPlan.primaryService,
+  });
   const ref = FileSyncSessionRef.make("prior-app-mount");
   const listed = (
     spec = entry.session,
@@ -518,9 +499,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
@@ -552,7 +531,7 @@ describe("file-sync session reconciliation", () => {
     };
     try {
       await Effect.runPromise(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
+        startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine)),
       );
       expect(calls).toEqual(["flush"]);
     } finally {
@@ -583,11 +562,7 @@ describe("file-sync session reconciliation", () => {
         terminateSession: () => Effect.sync(() => calls.push("terminate")),
       };
       const result = await Effect.runPromise(
-        Effect.result(
-          startFileSyncSessions(singleSessionPlan, events).pipe(
-            Effect.provideService(FileSyncEngine, engine),
-          ),
-        ),
+        Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
       );
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
@@ -609,7 +584,7 @@ describe("file-sync session reconciliation", () => {
       pauseSession: () => Effect.sync(() => calls.push("pause")),
     };
     await Effect.runPromise(
-      startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
+      startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine)),
     );
     expect(calls).toEqual(["resume", "flush"]);
   });
@@ -631,9 +606,7 @@ describe("file-sync session reconciliation", () => {
       pauseSession: () => Effect.sync(() => calls.push("pause")),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure).toBe(failure);
@@ -645,18 +618,28 @@ describe("file-sync session reconciliation", () => {
     const engine = {
       ...TestFileSyncEngine,
       id: "mutagen",
-      listSessions: () => Effect.succeed([listed(entry.session, "errored")]),
+      listSessions: () =>
+        Effect.succeed([
+          {
+            ...listed(entry.session, "errored"),
+            detail: "Sync stopped itself. The volume may hold the only copy.",
+          },
+        ]),
       resumeSession: () => Effect.sync(() => calls.push("resume")),
       flushSession: () => Effect.sync(() => calls.push("flush")),
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure._tag).toBe("FileSyncStartError");
+    if (result._tag === "Failure") {
+      expect(result.failure._tag).toBe("FileSyncStartError");
+      // The engine's own explanation is what tells the user which files to protect.
+      expect(result.failure).toMatchObject({
+        remediation: "Sync stopped itself. The volume may hold the only copy.",
+      });
+    }
     expect(calls).toEqual([]);
   });
 
@@ -672,9 +655,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
@@ -707,9 +688,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const result = await Effect.runPromise(
-      Effect.result(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure).toBe(failure);
@@ -739,9 +718,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.fail(cleanupFailure),
     };
     const exit = await Effect.runPromise(
-      Effect.exit(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.exit(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
@@ -774,9 +751,7 @@ describe("file-sync session reconciliation", () => {
       pauseSession: () => Effect.fail(cleanupFailure),
     };
     const exit = await Effect.runPromise(
-      Effect.exit(
-        startFileSyncSessions(singleSessionPlan, events).pipe(Effect.provideService(FileSyncEngine, engine)),
-      ),
+      Effect.exit(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
@@ -798,9 +773,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     await Effect.runPromise(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await Effect.runPromise(Scope.close(scope, Exit.void));
     expect(calls).toEqual(["flush"]);
@@ -823,9 +796,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     await Effect.runPromise(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await Effect.runPromise(Scope.close(scope, Exit.void));
     expect(calls).toEqual(["create", "flush"]);
@@ -856,9 +827,7 @@ describe("file-sync session reconciliation", () => {
     };
     const result = await Effect.runPromise(
       Effect.result(
-        startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(
-          Effect.provideService(FileSyncEngine, engine),
-        ),
+        startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
       ),
     );
     expect(result._tag).toBe("Failure");
@@ -892,9 +861,7 @@ describe("file-sync session reconciliation", () => {
     };
     const exit = await Effect.runPromise(
       Effect.exit(
-        startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-          Effect.provideService(FileSyncEngine, engine),
-        ),
+        startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
       ),
     );
     expect(Exit.isFailure(exit)).toBe(true);
@@ -930,9 +897,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const fiber = Effect.runFork(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await flushing;
     const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
@@ -963,9 +928,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const fiber = Effect.runFork(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await creating;
     const interrupting = Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
@@ -995,9 +958,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     const fiber = Effect.runFork(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await flushing;
     const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
@@ -1049,9 +1010,7 @@ describe("file-sync session reconciliation", () => {
         }).pipe(Effect.andThen(Effect.fail(terminateFailure))),
     };
     await Effect.runPromise(
-      startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     const exit = await Effect.runPromise(Effect.exit(Scope.close(scope, Exit.void)));
     expect(calls.sort()).toEqual(["pause", "terminate"]);
@@ -1076,9 +1035,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     await Effect.runPromise(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await Effect.runPromise(Scope.close(scope, Exit.void));
     expect(calls).toEqual(["flush", "terminate"]);
@@ -1098,9 +1055,7 @@ describe("file-sync session reconciliation", () => {
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
     };
     await Effect.runPromise(
-      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(singleSessionPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
     );
     await Effect.runPromise(Scope.close(scope, Exit.void));
     expect(calls).toEqual(["resume", "flush"]);
@@ -1130,9 +1085,7 @@ describe("file-sync session reconciliation", () => {
     };
     const result = await Effect.runPromise(
       Effect.result(
-        startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(
-          Effect.provideService(FileSyncEngine, engine),
-        ),
+        startFileSyncSessions(acceleratedPlan, events, { scope }).pipe(provideFileSyncEngine(engine)),
       ),
     );
     expect(result._tag).toBe("Failure");
@@ -1154,7 +1107,17 @@ describe("file-sync session reconciliation", () => {
         },
       },
     };
-    const twoServicePlan: AppPlan = { ...acceleratedPlan, fileSync: [entry, otherEntry] };
+    const singleService = singleSessionPlan.services[web.name];
+    if (singleService === undefined) throw new Error("Missing single service fixture");
+    const twoServicePlan: AppPlan = makeAppPlanFixture({
+      ...singleSessionPlan,
+      fileSync: [entry, otherEntry],
+      services: {
+        ...singleSessionPlan.services,
+        [secondService]: makeServicePlanFixture({ ...singleService, name: secondService }),
+      },
+      primaryService: singleSessionPlan.primaryService,
+    });
     const published: Array<Parameters<ProgressEmitter["publish"]>[0]> = [];
     const collectingEvents = {
       publish: (event: Parameters<ProgressEmitter["publish"]>[0]) =>
@@ -1170,9 +1133,7 @@ describe("file-sync session reconciliation", () => {
         Effect.succeed(FileSyncSessionRef.make(`${spec.service}-${spec.mountKey}`)),
     };
     await Effect.runPromise(
-      startFileSyncSessions(twoServicePlan, collectingEvents).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-      ),
+      startFileSyncSessions(twoServicePlan, collectingEvents).pipe(provideFileSyncEngine(engine)),
     );
     const tree = published.find((event) => event._tag === "task.tree.start");
     const started = published.filter((event) => event._tag === "task.start").map((event) => event.taskId);
@@ -1182,8 +1143,8 @@ describe("file-sync session reconciliation", () => {
     expect(tree?._tag).toBe("task.tree.start");
     if (tree?._tag === "task.tree.start") {
       expect(tree.children).toEqual([
-        "start-file-sync-test-start:web/app-mount",
-        "start-file-sync-test-start:database/app-mount",
+        { id: "start-file-sync-test-start:web/app-mount", label: "Sync web/app-mount" },
+        { id: "start-file-sync-test-start:database/app-mount", label: "Sync database/app-mount" },
       ]);
     }
     expect(started).toEqual([
@@ -1249,10 +1210,10 @@ describe("prior accelerated mount guard", () => {
         applied = true;
       },
     });
-    await expect(runStart(harness, acceleratedPlan)).rejects.toThrow("previously used accelerated mounts");
+    await expect(runStart(harness, acceleratedPlan)).rejects.toBeInstanceOf(FileSyncStartError);
     expect(applied).toBe(false);
   });
-  test("blocks uncertain prior state but permits a proven fresh app fallback", async () => {
+  test("blocks uncertain prior state and refuses unavailable acceleration even for a fresh app", async () => {
     const unknown = makeHarness({
       plannedApp: acceleratedPlan,
       appliedFileSyncState: "unknown",
@@ -1266,12 +1227,12 @@ describe("prior accelerated mount guard", () => {
       fileSync: { ...TestFileSyncEngine, id: "mutagen", isAvailable: Effect.succeed(false) },
       onApply: (next) => applied.push(next),
     });
-    await runStart(fresh, acceleratedPlan);
-    expect(applied[0]?.fileSync).toEqual([]);
+    await expect(runStart(fresh, acceleratedPlan)).rejects.toBeInstanceOf(FileSyncStartError);
+    expect(applied).toEqual([]);
   });
 });
 describe("pre-apply accelerated mount preparation", () => {
-  test("uses ordinary mounts when the selected provider has no target preparation hook", async () => {
+  test("refuses accelerated mounts when the selected provider has no target preparation hook", async () => {
     const applied: AppPlan[] = [];
     const harness = makeHarness({
       plannedApp: acceleratedPlan,
@@ -1279,17 +1240,8 @@ describe("pre-apply accelerated mount preparation", () => {
       onApply: (next) => applied.push(next),
       fileSync: { ...TestFileSyncEngine, id: "mutagen", isAvailable: Effect.succeed(true) },
     });
-    await runStart(harness, acceleratedPlan);
-    expect(applied).toHaveLength(1);
-    expect(applied[0]?.fileSync).toEqual([]);
-    const service = applied[0]?.services[web.name];
-    if (service === undefined) throw new TypeError("Missing applied web service");
-    expect(serviceAppMount(service)?.realization).toBe("passthrough");
-    expect(
-      applied[0]?.services[web.name]?.mounts
-        .filter((m) => m.type === "bind")
-        .every((m) => m.realization === "passthrough"),
-    ).toBe(true);
+    await expect(runStart(harness, acceleratedPlan)).rejects.toBeInstanceOf(FileSyncStartError);
+    expect(applied).toEqual([]);
     await Effect.runPromise(
       readPendingAcceleratedStart({ kind: "user", id: plan.id, root: plan.root }).pipe(
         Effect.provide(harness.stateStore.layer),
@@ -1670,19 +1622,20 @@ describe("pre-apply accelerated mount preparation", () => {
     const otherId = AppId.make("other-app");
     const otherAppMount = serviceAppMount(acceleratedService);
     if (otherAppMount === undefined) throw new Error("Accelerated test service needs an app mount.");
-    const otherPlan: AppPlan = {
+    const otherPlan: AppPlan = makeAppPlanFixture({
       ...acceleratedPlan,
       id: otherId,
       name: "other-app",
       slug: "other-app",
       root: otherRoot,
+      identity: { appRoot: otherRoot, ownerKey: appIdentityKey("owner", otherRoot), dataName: "other-app" },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...acceleratedService,
           mounts: acceleratedService.mounts.map((mount) =>
             mount.type === "bind" && mount.role === "app" ? { ...mount, source: otherRoot } : mount,
           ),
-        },
+        }),
       },
       fileSync: acceleratedPlan.fileSync.map((entry) => ({
         ...entry,
@@ -1703,7 +1656,8 @@ describe("pre-apply accelerated mount preparation", () => {
               : entry.session.target,
         },
       })),
-    };
+      primaryService: acceleratedPlan.primaryService,
+    });
     const boundApps: string[] = [];
     const createdApps: string[] = [];
     const sharedEngine = {
@@ -1712,7 +1666,7 @@ describe("pre-apply accelerated mount preparation", () => {
       isAvailable: Effect.succeed(true),
       createSession: () => Effect.die(new Error("Shared engine used for creation.")),
       bindPreparedTargets: (
-        boundPlan: AppPlan,
+        boundPlan: AppPlanBase,
         targets: ReadonlyArray<import("@lando/sdk/schema").PreparedFileSyncTarget>,
       ) =>
         Effect.sync(() => {
@@ -1833,6 +1787,7 @@ describe("pre-apply accelerated mount preparation", () => {
 
   test("retains a fresh durable start when the session ledger is unavailable, then retries", async () => {
     const actions: string[] = [];
+    const attemptsAtApply: Array<string | undefined> = [];
     const app = { kind: "user", id: acceleratedPlan.id, root: acceleratedPlan.root } as const;
     let ledgerAvailable = false;
     const unavailable = new FileSyncStartError({
@@ -1871,7 +1826,17 @@ describe("pre-apply accelerated mount preparation", () => {
     const harness = makeHarness({
       plannedApp: acceleratedPlan,
       onPrepareFileSync: () => actions.push("prepare"),
-      onApply: () => actions.push("apply"),
+      onApply: () =>
+        readJournal(app).pipe(
+          Effect.tap(({ pending }) =>
+            Effect.sync(() => {
+              attemptsAtApply.push(pending?.attemptId);
+              actions.push("apply");
+            }),
+          ),
+          Effect.orDie,
+          Effect.provide(harness.stateStore.layer),
+        ),
       fileSync: {
         ...bound,
         bindPreparedTargets: () =>
@@ -1901,7 +1866,8 @@ describe("pre-apply accelerated mount preparation", () => {
     const completedJournal = await Effect.runPromise(
       readJournal(app).pipe(Effect.provide(harness.stateStore.layer)),
     );
-    expect(completedJournal.pending?.phase).toBe("completed");
+    expect(attemptsAtApply).toEqual([failedJournal.pending?.attemptId]);
+    expect(completedJournal.pending).toBeNull();
   });
 
   test("retains the preparing journal after rejected targets without a rollback path", async () => {

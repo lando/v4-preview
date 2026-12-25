@@ -1,5 +1,5 @@
 import { compareKeyPaths } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, RecipeOptionType } from "@lando/sdk/schema";
 import type { LegacyOccurrence } from "./contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
@@ -21,23 +21,28 @@ type InvalidOptionShape = {
   readonly recipeId: string;
   readonly legacyKey: string;
   readonly option: string;
-} & (
-  | { readonly kind: "enum"; readonly allowed: ReadonlyArray<string> }
-  | { readonly kind: "boolean" | "string" }
-);
+  readonly descriptor: RecipeOptionType;
+};
 
 const invalidOptionMessage = (args: InvalidOptionShape): string => {
   const path = formatPath(["config", args.legacyKey]);
   const subject = `the Lando 4 ${args.recipeId} recipe option ${args.option}`;
-  switch (args.kind) {
+  const { descriptor } = args;
+  switch (descriptor.kind) {
     case "enum":
-      return `${path} is not a supported value for ${subject}. Allowed values: ${args.allowed.join(", ")}.`;
+      return `${path} is not a supported value for ${subject}. Allowed values: ${descriptor.values.join(", ")}.`;
     case "boolean":
       return `${path} must be true or false for ${subject}.`;
     case "string":
-      return `${path} must be a plain string for ${subject}.`;
+      return `${path} must be ${descriptor.pattern === undefined ? "a string within the option's length bounds" : `a string matching ${descriptor.pattern}`} for ${subject}.`;
+    case "number":
+      return `${path} must be ${descriptor.integer === true ? "an integer" : "a number"} within the declared bounds for ${subject}.`;
+    case "array":
+      return `${path} must be a list of values accepted by ${subject}.`;
+    case "optional":
+      return invalidOptionMessage({ ...args, descriptor: descriptor.inner });
     default:
-      return args satisfies never;
+      return descriptor satisfies never;
   }
 };
 
@@ -49,7 +54,7 @@ export const invalidOptionValue = (
   keyPath: ["config", args.legacyKey],
   ...spanOf(args.occurrence),
   message: invalidOptionMessage(args),
-  remediation: `Choose a supported value for ${args.option}, or run the app with Lando 3.`,
+  remediation: `Change ${formatPath(["config", args.legacyKey])} in the Lando 3 file to a value accepted by the ${args.recipeId} recipe, omit it to use the recipe default if there is one, or keep the app on Lando 3.`,
 });
 
 export const unsupportedRecipe = (args: {
@@ -59,7 +64,7 @@ export const unsupportedRecipe = (args: {
 }): ConfigTranslateDiagnostic => {
   const messages = {
     hoster: `recipe ${args.legacyId} is a hosting-platform recipe with no Lando 4 counterpart.`,
-    unknown: `recipe ${args.legacyId} is not a bundled Lando 4 recipe.`,
+    unknown: `recipe ${args.legacyId} is not a Lando 3 recipe that Lando 4 can convert.`,
     "non-string": "recipe must be a plain string id.",
     "no-v4-version": `recipe ${args.legacyId} targets a major version Lando 4 does not ship.`,
   } satisfies Record<typeof args.reason, string>;
@@ -85,6 +90,28 @@ export const generatedRecipe = (args: {
   message: `Lando 4 recipe ${args.recipeId} generated this layer from the Lando 3 recipe and config.`,
   remediation: "Review the generated services before starting the app.",
 });
+
+/**
+ * The layer planner writes a task's flags (or args) whole with `!override` when merging the lower
+ * files' order cannot give the order Lando 3 asked in; this says why, on the Lando 3 key.
+ */
+export const toolingOrderOverride = (args: {
+  readonly task: string;
+  readonly inputs: "flags" | "args";
+  readonly sourceId: ConfigTranslateSourceId;
+}): ConfigTranslateDiagnostic => {
+  const [legacyKey, subject] =
+    args.inputs === "flags"
+      ? (["options", "the order Lando 3 asked its questions in"] as const)
+      : (["positionals", "Lando 3's argument order"] as const);
+  return {
+    kind: "generated",
+    sourceId: args.sourceId,
+    keyPath: ["tooling", args.task, legacyKey],
+    message: `The ${args.inputs} are written whole with !override, because the order of the lower files' ${args.inputs} cannot give ${subject}. Later edits to these ${args.inputs} in a lower file no longer reach this task.`,
+    remediation: `Edit this task's ${args.inputs} in this file, or reorder them in the lower file and remove the override.`,
+  };
+};
 
 /**
  * Layer order, then source span, then key path segment by segment. Stable.
@@ -115,7 +142,19 @@ export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
 ): ReadonlyArray<ConfigTranslateDiagnostic> => {
   const seen = new Set<string>();
+  const priority = (diagnostic: ConfigTranslateDiagnostic): number => {
+    if (diagnostic.message.startsWith("Unclaimed Lando 3 setting ")) return 0;
+    if (diagnostic.message.includes("is not a Lando 3 key")) return 1;
+    return 2;
+  };
+  const maxPriorities = new Map<string, number>();
+  for (const diagnostic of diagnostics) {
+    const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
+    maxPriorities.set(location, Math.max(maxPriorities.get(location) ?? 0, priority(diagnostic)));
+  }
   return diagnostics.filter((diagnostic) => {
+    const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
+    if (priority(diagnostic) !== maxPriorities.get(location)) return false;
     const key = JSON.stringify([diagnostic.kind, diagnostic.sourceId, diagnostic.keyPath]);
     if (seen.has(key)) return false;
     seen.add(key);

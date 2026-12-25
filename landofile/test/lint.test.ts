@@ -1,21 +1,19 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit } from "effect";
-
 import { LandofileFormConflictError } from "@lando/sdk/errors";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
-
 import {
   composeServiceDispositions,
   composeTagDispositions,
   composeTopLevelDispositions,
 } from "@lando/sdk/landofile";
+import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { Cause, Effect, Exit, Layer } from "effect";
 import { lintLandofile } from "../src/lint.ts";
 import { loadLandofileFile } from "../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 describe("lintLandofile", () => {
   let dir: string;
@@ -28,7 +26,7 @@ describe("lintLandofile", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const lint = (cwd: string) =>
+  const lint = (cwd: string, approved = false) =>
     Effect.runPromiseExit(
       lintLandofile(
         { cwd },
@@ -37,22 +35,22 @@ describe("lintLandofile", () => {
           stateStore: makeTestLandofileStateStore(),
           templates: { modules: [] },
         },
-      ),
+      ).pipe(Effect.provide(approved ? approvedTypeScriptFixture(cwd) : Layer.empty)),
     );
 
   const write = async (content: string) => writeFile(join(dir, ".lando.yml"), content, "utf8");
 
   test("preserves the closest-key suggestion when an unknown key contains a planner expression", async () => {
     // Given
-    await write('name: typo\nservices:\n  web:\n    primry: "{{ app.name }}"\n');
+    await write('name: typo\nservices:\n  web:\n    imgae: "{{ app.name }}"\n');
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
     // Then
     expect(result.valid).toBe(false);
     expect(result.violations).toContainEqual(
       expect.objectContaining({
-        path: ["services", "web", "primry"],
-        suggestion: 'Did you mean "primary"?',
+        path: ["services", "web", "imgae"],
+        suggestion: 'Did you mean "image"?',
       }),
     );
   });
@@ -72,7 +70,7 @@ describe("lintLandofile", () => {
   test("accepts filters on object routes", async () => {
     // Given
     await write(
-      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - type: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\nproxy:\n  api:\n    - hostname: api.lndo.site\n      filters:\n        - type: stripPrefix\n          prefix: /api\n",
+      "name: routes\nservices:\n  web:\n    routes:\n      - hostname: app.lndo.site\n        filters:\n          - kind: requestHeader\n            name: identity\n            header: X-Test\n            value: yes\nproxy:\n  api:\n    - hostname: api.lndo.site\n      filters:\n        - kind: stripPrefix\n          prefix: /api\n",
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -142,7 +140,7 @@ describe("lintLandofile", () => {
       "utf8",
     );
 
-    const exit = await lint(dir);
+    const exit = await lint(dir, true);
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
@@ -160,7 +158,7 @@ describe("lintLandofile", () => {
       "utf8",
     );
 
-    const exit = await lint(dir);
+    const exit = await lint(dir, true);
 
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isSuccess(exit)) {
@@ -189,7 +187,7 @@ describe("lintLandofile", () => {
   test("accepts whole-value typed expressions before schema validation", async () => {
     // Given
     await write(
-      "name: typed\nservices:\n  web:\n    primary: \"{{ eq(default(env.LANDO_TYPED_FLAG, 'off'), 'on') }}\"\n",
+      "name: typed\nservices:\n  web:\n    init: \"{{ eq(default(env.LANDO_TYPED_FLAG, 'off'), 'on') }}\"\n",
     );
     // When
     const exit = await lint(dir);
@@ -202,7 +200,7 @@ describe("lintLandofile", () => {
     await write("name: typed\n");
     await writeFile(
       join(dir, ".lando.base.yml"),
-      'services:\n  web:\n    primary: "{{ env.LANDO_TYPED_UNSET_FOR_LINT }}"\n',
+      'services:\n  web:\n    init: "{{ env.LANDO_TYPED_UNSET_FOR_LINT }}"\n',
     );
     // When
     const result = await Effect.runPromise(lintLandofile({ cwd: dir }));
@@ -210,7 +208,7 @@ describe("lintLandofile", () => {
     expect(result).toMatchObject({
       valid: false,
       file: join(dir, ".lando.base.yml"),
-      violations: [{ path: ["services", "web", "primary"] }],
+      violations: [{ path: ["services", "web", "init"] }],
     });
   });
 
@@ -464,6 +462,53 @@ describe("lintLandofile", () => {
       expect(violation?.message).toMatch(/Expected .*string/);
       expect(violation?.suggestion).toContain("sshAgent.socket");
       expect(violation?.suggestion).toContain("string");
+    }
+  });
+
+  test.each([
+    [
+      "a listed step",
+      "      app:\n        - run: composer install\n          sources:\n            - git: /srv/tool.git\n              path: /opt/tool\n",
+      "services.app.build.app[0].sources",
+    ],
+    [
+      "a single step",
+      "      app:\n        run: composer install\n        sources:\n          - git: /srv/tool.git\n            path: /opt/tool\n",
+      "services.app.build.app.sources",
+    ],
+    [
+      "a prepare step",
+      "      prepare:\n        - run: make\n          sources:\n            - git: /srv/tool.git\n              path: /opt/tool\n",
+      "services.app.build.prepare[0].sources",
+    ],
+  ])("sources on %s of build.app or build.prepare points at build.artifact", async (_case, build, path) => {
+    await write(`name: myapp\nservices:\n  app:\n    build:\n${build}`);
+    const exit = await lint(dir);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    if (Exit.isSuccess(exit)) {
+      expect(exit.value.valid).toBe(false);
+      const violation = exit.value.violations.find((entry) => formatValidationIssuePath(entry.path) === path);
+      expect(violation?.suggestion).toContain("build.artifact");
+    }
+  });
+
+  test.each([
+    ["https://deploy:s3cr3t-canary@github.com/acme/tool.git", "credential helper"],
+    ["https://s3cr3t-canary@github.com/acme/tool.git", "credential helper"],
+    ["../s3cr3t-canary/tool.git", "absolute path"],
+  ])("a git source %s fails lint without echoing it", async (git, suggestion) => {
+    await write(
+      `name: myapp\nservices:\n  app:\n    image: alpine:3\n    build:\n      artifact:\n        - run: make\n          sources:\n            - git: ${git}\n              path: /opt/tool\n`,
+    );
+    const exit = await lint(dir);
+    expect(Exit.isSuccess(exit)).toBe(true);
+    if (Exit.isSuccess(exit)) {
+      expect(exit.value.valid).toBe(false);
+      const violation = exit.value.violations.find(
+        (entry) => formatValidationIssuePath(entry.path) === "services.app.build.artifact[0].sources[0].git",
+      );
+      expect(violation?.suggestion).toContain(suggestion);
+      expect(JSON.stringify(exit.value)).not.toContain("s3cr3t-canary");
     }
   });
 

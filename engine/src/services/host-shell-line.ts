@@ -1,5 +1,36 @@
+import { FileIoError, ShellExecError } from "@lando/sdk/errors";
+import type { Redactor } from "@lando/sdk/secrets";
 import type { ProcessResult } from "@lando/sdk/services";
-import { type BunCommandRuntime, createBunCommandEnv, inheritCommandEnv } from "./bun-command-env.ts";
+import { type BunCommandRuntime, createBunCommandEnv } from "./bun-command-env.ts";
+import {
+  type CapturedHostExecutionContext,
+  captureHostExecutionContext,
+  prepareHostExecutionContext,
+} from "./host-execution-context.ts";
+import { killProcessTree } from "./process-tree.ts";
+
+export const hostShellError = (message: string, command: string, cause?: unknown): ShellExecError =>
+  new ShellExecError({
+    message,
+    command,
+    cause,
+    remediation:
+      cause instanceof FileIoError
+        ? cause.remediation
+        : "Fix the Bun Shell command so it succeeds in the reported working directory, then re-run.",
+  });
+
+export const redactHostShellError = (redactor: Redactor, error: ShellExecError): ShellExecError =>
+  new ShellExecError({
+    message: redactor.redactString(error.message),
+    command: redactor.redactString(error.command),
+    ...(error.cwd === undefined ? {} : { cwd: redactor.redactString(error.cwd) }),
+    ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+    ...(error.stdout === undefined ? {} : { stdout: redactor.redactString(error.stdout) }),
+    ...(error.stderr === undefined ? {} : { stderr: redactor.redactString(error.stderr) }),
+    cause: redactor.redactValue(error.cause),
+    remediation: redactor.redactString(error.remediation),
+  });
 
 const EVALUATOR = [
   'import { $ } from "bun";',
@@ -21,29 +52,40 @@ export interface HostShellLineOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly runtime?: BunCommandRuntime;
   readonly signal?: AbortSignal;
-  readonly writeStdout: (chunk: string) => void;
-  readonly writeStderr: (chunk: string) => void;
+  readonly writeStdout: (chunk: Uint8Array) => void;
+  readonly writeStderr: (chunk: Uint8Array) => void;
 }
 
-const collect = async (stream: ReadableStream<Uint8Array>, write: (chunk: string) => void): Promise<void> => {
-  const decoder = new TextDecoder();
-  for await (const chunk of stream) {
-    const text = decoder.decode(chunk, { stream: true });
-    write(text);
-  }
-  const tail = decoder.decode();
-  if (tail.length > 0) write(tail);
+const collect = async (
+  stream: ReadableStream<Uint8Array>,
+  write: (chunk: Uint8Array) => void,
+): Promise<void> => {
+  for await (const chunk of stream) write(chunk);
 };
 
-export const runHostShellLine = async (options: HostShellLineOptions): Promise<ProcessResult> => {
+export const runHostShellLine = async (
+  options: HostShellLineOptions,
+  captured: CapturedHostExecutionContext = captureHostExecutionContext(options),
+): Promise<ProcessResult> => {
+  if (options.signal?.aborted) return { exitCode: 130, stdout: "", stderr: "" };
+  const context = await prepareHostExecutionContext(captured);
+  options.signal?.throwIfAborted();
   await using launcher = await createBunCommandEnv(
-    { command: "bun", env: { ...inheritCommandEnv(options.env ?? {}), BUN_BE_BUN: "1" } },
+    {
+      command: "bun",
+      env: {
+        ...context.env,
+        BUN_BE_BUN: "1",
+      },
+      cwd: context.cwd,
+    },
     options.runtime,
   );
+  options.signal?.throwIfAborted();
   const evaluatorArgv = hostShellEvaluatorArgv();
   const child = Bun.spawn({
     cmd: [...evaluatorArgv],
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    cwd: context.cwd,
     env: launcher.env,
     stdin: "inherit",
     stdout: "pipe",
@@ -56,17 +98,7 @@ export const runHostShellLine = async (options: HostShellLineOptions): Promise<P
   const terminate = (): Promise<void> => {
     if (termination !== undefined) return termination;
     termination = (async () => {
-      if (process.platform === "win32") {
-        const taskkill = Bun.spawn({
-          cmd: ["taskkill.exe", "/PID", String(child.pid), "/T", "/F"],
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-        });
-        await taskkill.exited;
-      } else {
-        child.kill();
-      }
+      killProcessTree(child.pid, "SIGTERM", false);
       await child.exited;
     })();
     return termination;

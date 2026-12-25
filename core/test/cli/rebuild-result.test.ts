@@ -4,7 +4,7 @@ import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import type { RebuildAppResult } from "@lando/sdk/app";
 import { renderRebuildAppResult } from "../../src/cli/commands/rebuild.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
-import { connections } from "./connection-fixtures";
+import { connections, routeRow } from "./connection-fixtures";
 
 const result: RebuildAppResult = {
   app: "windows-cms-final",
@@ -13,31 +13,57 @@ const result: RebuildAppResult = {
     {
       name: "appserver",
       state: "running",
-      connections: [
-        ...connections([
-          "https://windows-cms-final.lndo.site:444",
-          "http://windows-cms-final.lndo.site:8080",
-        ]),
-        ...connections(["http://appserver:80"], "app"),
+      connections: connections(["http://appserver:80"], "app"),
+      routes: [
+        routeRow({
+          hostMatch: "exact",
+          host: "windows-cms-final.lndo.site",
+          protocol: "https",
+          port: 444,
+          pathPrefix: "",
+          url: "https://windows-cms-final.lndo.site:444",
+        }),
+        routeRow({
+          hostMatch: "exact",
+          host: "windows-cms-final.lndo.site",
+          protocol: "http",
+          port: 8080,
+          pathPrefix: "",
+          url: "http://windows-cms-final.lndo.site:8080",
+        }),
       ],
     },
-    { name: "database", state: "running", connections: connections(["tcp://database:3306"], "app") },
+    {
+      name: "database",
+      state: "running",
+      connections: connections(["tcp://database:3306"], "app"),
+      routes: [],
+    },
   ],
 };
 
-const decorated: RenderContext = { mode: "lando", format: "text", columns: 80, isTTY: true };
+const decorated: RenderContext = {
+  mode: "lando",
+  format: "text",
+  columns: 80,
+  isTTY: true,
+  colorMode: "auto",
+};
 
 describe("rebuild result rendering", () => {
-  test("uses the start-style quiet summary with a Rebuilt heading in a narrow terminal", () => {
+  test("uses the unified open-right pink rail with a Rebuilt heading in a narrow terminal", () => {
     const output = renderRebuildAppResult(result, decorated);
     const visible = stripAnsi(output);
-    expect(visible).toContain("\nRebuilt\n  windows-cms-final is ready");
-    expect(visible).toContain("Host\n");
+    expect(visible).toContain("\n╭─ Rebuilt\n│ windows-cms-final is ready");
+    expect(visible).not.toMatch(/[╮╯┤]/u);
+    expect(visible).toContain("├─ Host\n");
     expect(visible).toContain("https://windows-cms-final.lndo.site:444");
-    expect(visible).toContain(
-      "Services\n  appserver  running\n    App Network : http://appserver:80\n  database  running\n    App Network : tcp://database:3306",
-    );
-    expect(visible).toContain("Next\n  lando info");
+    expect(visible).toContain("├─ Services");
+    expect(visible).toContain("│ ✓ appserver  running");
+    expect(visible).toContain("App Network: http://appserver:80");
+    expect(visible).toContain("│ ✓ database  running");
+    expect(visible).toContain("App Network: tcp://database:3306");
+    expect(visible).toContain("├─ Next\n│ lando info");
     expect(visible).not.toContain("no endpoints");
     for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   });

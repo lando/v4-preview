@@ -3,19 +3,15 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginManifest, PluginName } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  PluginRegistry,
-  type ServiceFeatureDefinition,
-  type ServiceType,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PluginRegistry, type ServiceFeatureDefinition, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Cache from "../../src/cache/service.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 test.each([
   ["literal", "echo literal"],
@@ -63,15 +59,19 @@ test.each([
           ...base,
           list: Effect.succeed([manifest]),
           loadServiceType: () => Effect.succeed(serviceType),
-          loadServiceFeature: (id) =>
-            id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id),
+          loadServiceFeature: (id, requestedBy) =>
+            id === feature.id
+              ? Effect.succeed({ definition: feature, pluginId: "test" })
+              : base.loadServiceFeature(id, requestedBy),
         }),
       ),
     ).pipe(Layer.provide(Registry.layerWith({ bundled: false }, [])));
-    const layer = Planner.layer.pipe(Layer.provide(Layer.mergeAll(Cache.layer, FileSystem.layer, registry)));
+    const layer = Planner.layer.pipe(
+      Layer.provide(Layer.mergeAll(Cache.layer, FileSystem.layer, registry, pathsServiceLayer())),
+    );
     const document = {
       name: "env-cache",
-      services: { web: { type: serviceType.id, home: false } },
+      services: { web: { type: serviceType.id, image: "alpine:3.22", home: false } },
       events: { "pre-start": [command] },
     };
     try {
@@ -84,8 +84,7 @@ test.each([
       const run = () =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const planner = yield* AppPlanner;
-            return yield* planner.plan(
+            return yield* planWithCapabilities(
               yield* compileTestLandofile(document, root),
               TestRuntimeProvider.capabilities,
             );

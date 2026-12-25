@@ -2,20 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { RouterWatcherError } from "@lando/sdk/errors";
 import type { HostPlatform } from "@lando/sdk/schema";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import {
   type WatcherDiagnosticRecord,
   makeRouterFileWatcherCheck,
   routerFileWatcherCheck,
 } from "../src/doctor-watcher.ts";
-import { dynamicConfigDir, watcherDiagnosticFile } from "../src/proxy-paths.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
+import { dynamicConfigDir, watcherDiagnosticFile } from "../src/proxy-paths.ts";
+import { makeAckStore } from "./observe-routes-fixture.ts";
 
 type DoctorRunInput = {
   readonly providerId: string;
@@ -58,7 +58,7 @@ const solutionText = (solution: {
 
 const reportStalenessCorpus = (report: {
   readonly runtimeStatus?: string | undefined;
-  readonly context: Readonly<Record<string, string>>;
+  readonly context: Readonly<Record<string, string | ReadonlyArray<string>>>;
   readonly solutions: ReadonlyArray<{ readonly description: string; readonly command?: string | undefined }>;
 }): string =>
   [
@@ -82,6 +82,8 @@ const makeDiskHarness = async (userDataRoot: string, text: string) => {
     JSON.stringify(matchingRecord({ failureClass: "permission", detail: "Previous file watcher failure" })),
   );
   const service = makeTraefikRouterService({
+    stateStore: makeAckStore([]),
+    readTraefikState: () => Effect.succeed("running"),
     probeForward: () => Effect.succeed({ kind: "success" }),
     certificateAuthority: makeTestCertificateAuthority(),
     paths,
@@ -199,6 +201,19 @@ describe("makeRouterFileWatcherCheck", () => {
     const corpus = reportStalenessCorpus(report).toLowerCase();
     expect(corpus).toContain("persisted router startup observation");
     expect(corpus).toContain("not independently revalidated");
+  });
+
+  test("strips terminal escapes from a record written before classification", async () => {
+    // Given: a stored record whose detail still carries Traefik's color escapes.
+    const record = matchingRecord({
+      detail: "\u001b[31mERR\u001b[0m Cannot start the provider *file.Provider",
+    });
+    // When: doctor projects it.
+    const reports = await runCheck(() => Effect.succeed(record));
+    // Then: the report is plain text.
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.context.detail).toBe("ERR Cannot start the provider *file.Provider");
+    expect(reports[0]?.context.detail).not.toContain("\u001b");
   });
 
   test("fails with a stale last-observation report for a matching permission record", async () => {

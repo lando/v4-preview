@@ -1,22 +1,17 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { DataTreeOwnershipCapabilityError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalTestLandofile } from "../compiled-landofile.ts";
-
-import { DATA_TREE_OWNERSHIP_STEP_ID } from "../../src/planner/data-tree.ts";
-import { serviceFeatureBuildSteps } from "../../src/planner/extensions.ts";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 
 const capabilities = { ...TestRuntimeProvider.capabilities, artifactBuild: true };
 
@@ -38,9 +33,9 @@ const planEffect = (appRoot: string, landofile: LandofileShape) => {
       ),
     ),
   );
-  return Effect.flatMap(AppPlanner, (service) =>
-    service.plan(literalTestLandofile(landofile, appRoot), capabilities),
-  ).pipe(Effect.provide(planner));
+  return planWithCapabilities(literalTestLandofile(landofile, appRoot), capabilities).pipe(
+    Effect.provide(planner),
+  );
 };
 
 const withAppRoot = async <T>(run: (appRoot: string) => Promise<T>): Promise<T> => {
@@ -67,15 +62,10 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 const landofile = (services: Record<string, unknown>): LandofileShape =>
   Schema.decodeUnknownSync(LandofileShape)({ name: "data-tree-app", runtime: 4, services });
 
-const ownershipCommand = (appPlan: Awaited<ReturnType<typeof plan>>, service: string): string => {
-  const plan = appPlan.services[ServiceName.make(service)];
-  const step = serviceFeatureBuildSteps(plan?.extensions ?? {}).find(
-    (entry) => entry.id === DATA_TREE_OWNERSHIP_STEP_ID,
-  );
-  if (step === undefined) return "";
-  expect(step.user).toBe("root");
-  expect(step.phase).toBe("build");
-  return Array.isArray(step.command) ? step.command.join(" ") : String(step.command);
+const mountInitialization = (appPlan: Awaited<ReturnType<typeof plan>>, service: string, target: string) => {
+  const planned = appPlan.services[ServiceName.make(service)];
+  const mount = planned?.mounts.find((entry) => entry.type === "volume" && entry.target === target);
+  return mount?.type === "volume" ? mount.initialization : undefined;
 };
 
 describe("Planned-user ownership of volume-backed data trees", () => {
@@ -87,9 +77,11 @@ describe("Planned-user ownership of volume-backed data trees", () => {
           search: { type: "solr", cores: ["default"], user: "10001:10001", home: false },
         }),
       );
-      const command = ownershipCommand(appPlan, "search");
-      expect(command).toContain("mkdir -p '/var/solr'");
-      expect(command).toContain("chown -R '10001' '/var/solr'");
+      expect(mountInitialization(appPlan, "search", "/var/solr")).toEqual({
+        owner: "user",
+        user: "10001:10001",
+        mode: 0o770,
+      });
     });
   });
 
@@ -97,35 +89,42 @@ describe("Planned-user ownership of volume-backed data trees", () => {
     await withAppRoot(async (appRoot) => {
       const appPlan = await plan(
         appRoot,
-        landofile({ store: { type: "minio", user: "10001", home: false } }),
+        landofile({
+          store: { type: "minio", image: "example.test/minio:fixture", user: "10001", home: false },
+        }),
       );
-      const command = ownershipCommand(appPlan, "store");
-      expect(command).toContain("mkdir -p '/data'");
-      expect(command).toContain("chown -R '10001' '/data'");
+      expect(mountInitialization(appPlan, "store", "/data")).toEqual({
+        owner: "user",
+        user: "10001",
+        mode: 0o770,
+      });
     });
   });
 
-  test("Given solr with no authored user, When planned, Then no ownership step is added", async () => {
+  test("Given solr with no authored user, When planned, Then no ownership initialization is added", async () => {
     await withAppRoot(async (appRoot) => {
       const appPlan = await plan(
         appRoot,
         landofile({ search: { type: "solr", cores: ["default"], home: false } }),
       );
-      expect(ownershipCommand(appPlan, "search")).toBe("");
+      expect(mountInitialization(appPlan, "search", "/var/solr")).toBeUndefined();
     });
   });
 
-  test("Given solr running as the identity the image seeds, When planned, Then no ownership step is added", async () => {
+  test("Given solr running as the identity the image seeds, When planned, Then no ownership initialization is added", async () => {
     await withAppRoot(async (appRoot) => {
       const appPlan = await plan(appRoot, landofile({ search: { type: "solr", user: "solr", home: false } }));
-      expect(ownershipCommand(appPlan, "search")).toBe("");
+      expect(mountInitialization(appPlan, "search", "/var/solr")).toBeUndefined();
     });
   });
 
-  test("Given minio running as root, When planned, Then no ownership step is added", async () => {
+  test("Given minio running as root, When planned, Then no ownership initialization is added", async () => {
     await withAppRoot(async (appRoot) => {
-      const appPlan = await plan(appRoot, landofile({ store: { type: "minio", user: "root" } }));
-      expect(ownershipCommand(appPlan, "store")).toBe("");
+      const appPlan = await plan(
+        appRoot,
+        landofile({ store: { type: "minio", image: "example.test/minio:fixture", user: "root" } }),
+      );
+      expect(mountInitialization(appPlan, "store", "/data")).toBeUndefined();
     });
   });
 
@@ -141,7 +140,7 @@ describe("Planned-user ownership of volume-backed data trees", () => {
         service: "search",
         serviceType: "solr",
         target: "/var/solr",
-        option: "services.search.user",
+        path: ["services", "search", "user"],
         user: "www-data",
       });
     });
@@ -151,14 +150,16 @@ describe("Planned-user ownership of volume-backed data trees", () => {
     await withAppRoot(async (appRoot) => {
       const failure = await planFailure(
         appRoot,
-        landofile({ store: { type: "minio", user: "minio-user", home: false } }),
+        landofile({
+          store: { type: "minio", image: "example.test/minio:fixture", user: "minio-user", home: false },
+        }),
       );
       expect(failure).toBeInstanceOf(DataTreeOwnershipCapabilityError);
       expect(failure).toMatchObject({
         _tag: "DataTreeOwnershipCapabilityError",
         service: "store",
         target: "/data",
-        option: "services.store.user",
+        path: ["services", "store", "image"],
       });
     });
   });
@@ -179,8 +180,38 @@ describe("Planned-user ownership of volume-backed data trees", () => {
           }),
         );
         expect(failure).toBeInstanceOf(DataTreeOwnershipCapabilityError);
-        expect(failure).toMatchObject({ option: "services.search.image" });
+        expect(failure).toMatchObject({ path: ["services", "search", "image"] });
       });
     },
   );
+
+  test("Given two services sharing a global each-writer cache, When planned, Then every consumer stamps each-writer initialization", async () => {
+    await withAppRoot(async (appRoot) => {
+      const appPlan = await plan(
+        appRoot,
+        landofile({
+          web: { type: "node:22" },
+          tools: {
+            type: "compose",
+            image: "docker.io/library/node:22",
+            storage: [
+              {
+                store: "lando-cache-node-packages",
+                target: "/var/lib/lando/node-cache",
+                scope: "global",
+                kind: "cache",
+                key: "node-packages",
+              },
+            ],
+          },
+        }),
+      );
+      expect(mountInitialization(appPlan, "web", "/var/lib/lando/node-cache")).toEqual({
+        owner: "each-writer",
+      });
+      expect(mountInitialization(appPlan, "tools", "/var/lib/lando/node-cache")).toEqual({
+        owner: "each-writer",
+      });
+    });
+  });
 });

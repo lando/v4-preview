@@ -4,14 +4,16 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeDockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
 import { runProbe } from "@lando/sdk/probe";
-import { AbsolutePath } from "@lando/sdk/schema";
+import { AbsolutePath, landoSharedNetworkName } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import { planHostProbe, hostProbeService as service } from "./host-reachability-fixture.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
 const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
 
@@ -21,7 +23,6 @@ test.skipIf(dockerHost === undefined)(
     // Given: a conflicting authored alias, custom addresses, and a unique host listener.
     const token = crypto.randomUUID();
     const name = `host-tcp-${token}`;
-    const sharedNetworkName = `host-tcp-shared-${token}`;
     const stateDir = await mkdtemp(join(tmpdir(), "lando-host-tcp-"));
     const listener = Bun.listen({
       hostname: "0.0.0.0",
@@ -45,11 +46,13 @@ test.skipIf(dockerHost === undefined)(
         socket.on("error", reject);
       });
       expect(localResponse, "local IPv4 listener control").toBe(token);
-      const api = makeDockerApiClient(dockerHost);
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           platform: "linux",
+          env: {},
           dockerApi: api,
+          resolveContainerHelper: resolveBuiltContainerHelperForTest,
           appliedPlanState: makePluginStateStore(
             makeTestStateStore().service,
             AbsolutePath.make(stateDir),
@@ -57,22 +60,12 @@ test.skipIf(dockerHost === undefined)(
           ),
         }),
       );
-      const planned = await Effect.runPromise(planHostProbe(name, provider.capabilities));
-      const networking = planned.networking;
-      if (networking === undefined) throw new Error("planned probe networking missing");
+      const plan = await Effect.runPromise(planHostProbe(name, provider.capabilities));
+      // The shared network is named after this test process's isolated data root.
+      const sharedNetworkName = landoSharedNetworkName(plan);
+      if (sharedNetworkName === undefined) throw new Error("planned probe shared network missing");
       const request = api.request;
       if (request === undefined) throw new Error("Docker API request transport missing");
-      // Only the shared network name is overridden for concurrent-run isolation.
-      const plan = {
-        ...planned,
-        networking: {
-          ...networking,
-          sharedNetworkMembership: {
-            name: sharedNetworkName,
-            aliases: networking.sharedNetworkMembership?.aliases ?? {},
-          },
-        },
-      };
       try {
         // When: the real planner output goes through the provider's create path.
         await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
@@ -149,7 +142,11 @@ test.skipIf(dockerHost === undefined)(
         ).toEqual(["green", "green"]);
       } finally {
         try {
-          await Effect.runPromise(provider.destroy({ app: plan.id, plan }, { volumes: true }));
+          await Effect.runPromise(
+            provider
+              .bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true })
+              .pipe(Effect.provide(makeTestStateStore().layer)),
+          );
         } finally {
           const removed = await Effect.runPromise(
             request({ method: "DELETE", path: `/networks/${encodeURIComponent(sharedNetworkName)}` }),

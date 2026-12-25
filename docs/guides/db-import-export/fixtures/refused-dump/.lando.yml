@@ -1,0 +1,4 @@
+name: refused-dump
+services:
+  database:
+    type: mariadb:10.11

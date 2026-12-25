@@ -1,7 +1,7 @@
 import { createConnection } from "node:net";
-import { Effect } from "effect";
-
+import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
 import { ProviderCapabilityError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
 import {
   type EngineHttpRequest,
@@ -13,12 +13,12 @@ import {
 import { engineByteStream } from "../engine-byte-stream.ts";
 import { engineApiFailure } from "../engine-errors.ts";
 import { tryParseJson } from "../engine-json.ts";
+import { ENGINE_PING_REQUEST, makeEngineLiveness, whileEngineAnswers } from "../engine-liveness.ts";
 import { redactResponseDetails, redactString, redactorFor } from "../redact.ts";
 import {
   type SocketHttpConnection,
   connectSocket,
   makeSocketHttpClient,
-  normalizeNamedPipePath,
   socketHttpConnection,
 } from "../transport.ts";
 
@@ -48,22 +48,39 @@ const unavailableStatus = (
   });
 
 export const makePodmanApiClient = (endpoint: string, ctx: ProviderErrorContext): PodmanApiClient => {
-  const client = makeSocketHttpClient({
-    apiPrefix: LIBPOD_API_PREFIX,
-    operation: "podman-api",
-    connect: (signal) => connect(endpoint, signal),
+  const clientFor = (apiPrefix: string) =>
+    makeSocketHttpClient({
+      apiPrefix,
+      operation: "podman-api",
+      connect: (signal) => connect(endpoint, signal),
+    });
+  const client = clientFor(LIBPOD_API_PREFIX);
+  const liveness = makeEngineLiveness({
+    engine: "Podman",
+    endpoint,
+    ping: (signal) => clientFor("").request({ ...ENGINE_PING_REQUEST, signal }),
   });
   const request = (input: EngineHttpRequest) =>
-    Effect.tryPromise({
-      try: (signal) =>
-        client.request({
-          ...input,
-          signal: input.signal === undefined ? signal : AbortSignal.any([input.signal, signal]),
-        }),
-      catch: (cause) => engineApiFailure(ctx, "podman-api", input, cause),
-    });
+    whileEngineAnswers(
+      Effect.tryPromise({
+        try: (signal) =>
+          client.request({
+            ...input,
+            signal: input.signal === undefined ? signal : AbortSignal.any([input.signal, signal]),
+          }),
+        catch: (cause) => engineApiFailure(ctx, "podman-api", input, cause),
+      }),
+      liveness,
+      ctx,
+      input,
+    );
   const stream = (input: EngineHttpRequest) =>
-    engineByteStream(input, client.stream, (cause) => engineApiFailure(ctx, "podman-api", input, cause));
+    engineByteStream(
+      input,
+      client.stream,
+      (cause) => engineApiFailure(ctx, "podman-api", input, cause),
+      (head) => whileEngineAnswers(head, liveness, ctx, input),
+    );
   const infoRequest = { method: "GET", path: "/libpod/info" } as const;
   const pingRequest = { method: "GET", path: "/libpod/_ping" } as const;
 

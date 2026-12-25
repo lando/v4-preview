@@ -2,66 +2,372 @@
 id: php-build-failures
 provider: test
 timeout: 90000
-tags: [beta, docs, php, service, build]
+tags: [docs, php, service, build]
 ---
 
-# Recover from a failed PHP build
+# Recover from a failed build step
 
-A failed PHP build stops startup and reports the command that failed. Read that command's output, fix the script or its dependencies, then rerun `lando start`.
+When a build step fails, `lando start` stops with an error that names the service, repeats the last lines the step printed, and gives you the command that prints the step's full output. Read that output, fix the step, then run `lando start` again.
 
-`build.app` defines shell commands for the app phase of a service build. Each entry executes as `sh -lc "<command>"`, in order, after Lando's own PHP prerequisite steps. A `composer install`
-that fails on a bad `composer.json`, a missing PHP extension a package
-requires, or a stray `exit 1` all fail a build step the same way: the step
-exits non-zero, and Lando stops instead of starting a half-built app.
+Run the commands on this page from the app directory on your host.
 
-## Recover from a failing build step
+A service can fail in either of two build phases, and the error looks different in each. Image steps (`build.artifact` steps and Dockerfile builds) run before the container exists. `build.app` steps run inside the running container with your app mounted. [Run build steps as root or as your app user](./build-steps.mdx) covers what belongs in each phase.
 
-Fix the failing command in `build.app`. Most often that means fixing the underlying script itself, not the Landofile. Then rerun `lando start`. It reuses the containers from the failed attempt, reruns the failed step, and only recreates a container whose config changed.
-Editing a `build.app` entry changes that step's content-hash build key, so
-the next `lando start` reruns it. A `build.artifact` edit changes the image
-key the same way, so start rebuilds that image too. `lando rebuild` is the
-forced rerun when the command text is unchanged and only bind-mounted inputs
-changed, or when you want a forced pull.
+## Fix a failed image build
 
-## The build plan captures the exact failing command
+This app builds its one service from a Dockerfile whose `RUN` instruction prints two lines and then fails on purpose:
 
-Every `build.app` entry reaches the app's build plan verbatim, whether or not it will actually succeed. Planning never runs a build step. It just records the command to run later. This means a successful plan check does not prove that `composer install --no-dev`, or any other build command, will succeed when executed.
-
-## What a failing build step looks like
-
-On a real provider (not the in-memory test double), a failing app-phase
-step becomes a tagged `BuildStepFailedError` carrying the step, its exit
-code, and its transcript path. Every step failure in the app build phase
-is collected into one tagged `BuildPhaseFailedError` with a `failures`
-array, not just the first one. A step that depends on a failed step is
-marked blocked and reported as its own failure, so Lando never silently
-skips work downstream of a broken step.
-
-Every app-phase step writes its stdout/stderr to a per-step transcript
-file under the user data root, named by the step's content-hash build key:
-
-```text
-<userDataRoot>/builds/<appId>/app/<service>/<buildKey>.log
+```yaml
+name: bt-failbuild
+primary: app
+services:
+  app:
+    type: compose
+    build:
+      context: .
 ```
 
-Scratch apps get the same layout under an extra `scratch/` segment. While
-the step runs, its stdout/stderr lines also stream live as `task-detail`
-events, so `lando start` shows the failing command's own output, not just
-its exit code.
+```dockerfile
+FROM docker.io/library/alpine:3.20
+RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false
+```
 
-On a `BuildPhaseFailedError`, `lando start` stops there and leaves what
-it already applied in place: containers, routes, volumes, and any build
-steps that did finish. The CLI exits non-zero, reports the tagged error
-with its list of `BuildStepFailedError` entries, and prints one warning
-naming which services are running, created/stopped, or unverified. Nothing is
-removed. `lando stop` shuts the app down if you want it quiet while you
-fix the script.
+Start it:
 
-## Prove the plan
+```sh
+lando start
+```
 
-The happy-build fixture runs a successful `build.app` entry through start
-and destroy. The failing-build fixture proves the broken command reaches
-the resolved plan without executing it on the test provider:
+Lando prints the container engine's build output as the build produces it, then the error. This is the output when redirected to a file. In a terminal you get the same lines under the running step in the task tree. These captures use an isolated home directory, shown as `~`. Timings, build keys, and the order of stdout and stderr lines can vary.
+
+```text
+▼ Building bt-failbuild (1 step)
+[app] start: Build app
+[app] STEP 1/2: FROM docker.io/library/alpine:3.20
+[app] Trying to pull docker.io/library/alpine:3.20...
+[app] Getting image source signatures
+[app] Copying blob sha256:25f1d6b1951ac8eb3740558fe94cb83d377bdadf95fd9f98b50d2e1b96130471
+[app] Copying config sha256:bf8527eb54c3680e728d5b4b383a8ba730d72dae7236fbc8dff97ed6b224a731
+[app] Writing manifest to image destination
+[app] STEP 2/2: RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false
+[app] build-step-output-marker
+[app] second-line
+[app] ✗ fail: Build app failed (2.1s)
+▶ bt-failbuild build failed (0 ✓ · 1 ✗) (2.1s)
+Container image build failed: building at STEP "RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false": while running runtime: exit status 1
+  ↳ Check the failing build step, correct it, and rebuild. The full build output for service app is in ~/.local/share/lando/builds/owners/7feeca09e0924f1964233a52f595450bc2b06d33f357fda857b2a0ad97a6fa04/artifact/app/e4dfd74bdcdf11cd77427f0e7607557aba8ecca4c9a6ada942ba29b434ae292d.log. Run "lando logs --build --service app" to print it.
+code: ArtifactBuildError
+commandId: app:start
+providerId: lando
+operation: buildArtifact
+service: app
+transcriptPath: ~/.local/share/lando/builds/owners/7feeca09e0924f1964233a52f595450bc2b06d33f357fda857b2a0ad97a6fa04/artifact/app/e4dfd74bdcdf11cd77427f0e7607557aba8ecca4c9a6ada942ba29b434ae292d.log
+outputTail: STEP 1/2: FROM docker.io/library/alpine:3.20
+Trying to pull docker.io/library/alpine:3.20...
+Getting image source signatures
+Copying blob sha256:25f1d6b1951ac8eb3740558fe94cb83d377bdadf95fd9f98b50d2e1b96130471
+Copying config sha256:bf8527eb54c3680e728d5b4b383a8ba730d72dae7236fbc8dff97ed6b224a731
+Writing manifest to image destination
+STEP 2/2: RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false
+build-step-output-marker
+second-line
+logsDir: ~/.cache/lando/logs
+cacheDir: ~/.cache/lando
+```
+
+Read it from the top:
+
+- The `[app]` lines are the build's own output for the `app` service: each instruction, then whatever its command printed.
+- The `Container image build failed` line is the engine's message. It names the instruction that failed.
+- The `↳` line names the service to fix, says where the full output is saved, and ends with the command that prints it.
+- `outputTail` repeats the last lines of the step's output, up to 20.
+- After this excerpt, the closing warning lists what is running. An image build fails before Lando creates any container, so there is nothing to clean up.
+
+A failed image build also stops the image builds of the app's other services, and Lando reports those builds as aborted. Press Ctrl-C during an image build and the build closes as interrupted, not failed. Either way no container exists yet, and the next `lando start` builds the image again.
+
+Fix the failing instruction in the Dockerfile, or the failing `build.artifact` entry in `.lando.yml`, then start again and check the service:
+
+```sh
+lando start
+lando info
+```
+
+`lando start` builds the image again because a failed step always runs again. `lando info` lists the service once it is up.
+
+## Fix a failed `build.app` step
+
+This app runs one `build.app` step that prints a few lines, including its proxy URL, and exits `3`:
+
+```yaml
+name: bt-failapp
+primary: app
+services:
+  app:
+    type: compose
+    image: docker.io/library/alpine:3.20
+    command: sleep infinity
+    environment:
+      HTTP_PROXY: "http://proxyuser:proxypass-hunter2@127.0.0.1:3128"
+    build:
+      app:
+        - "echo app-step-marker; echo proxy=$HTTP_PROXY; echo bare=proxypass-hunter2; echo to-stderr >&2; printf 'unterminated proxypass-hunter2 tail'; exit 3"
+```
+
+```sh
+lando start
+```
+
+```text
+▼ Building bt-failapp (1 step)
+[app] start: Build app
+[app] ✓ complete: Built app (4ms)
+▶ bt-failapp built (1 ✓ · 0 ✗) (26ms)
+▼ Apply bt-failapp (1 step)
+[app] start: Apply service app
+[app] ✓ complete: app (running) (317ms)
+▶ bt-failapp applied (1 ✓ · 0 ✗) (318ms)
+▼ Building app dependencies (1 step)
+[app:app:authored-app:1] start: Build app
+[app:app:authored-app:1] app-step-marker
+[app:app:authored-app:1] proxy=http://[redacted]@127.0.0.1:3128
+[app:app:authored-app:1] bare=[redacted]
+[app:app:authored-app:1] ! to-stderr
+[app:app:authored-app:1] unterminated [redacted] tail
+[app:app:authored-app:1] ✗ fail: app failed (exit 3) (88ms)
+▶ App dependency build failed (0 ✓ · 1 ✗) (95ms)
+App build failed: 1 of 1 build steps failed.
+Build step app:app:authored-app:1 for service app exited with code 3.
+  app-step-marker
+  proxy=http://[redacted]@127.0.0.1:3128
+  bare=[redacted]
+  to-stderr
+  unterminated [redacted] tail
+  ↳ Inspect the build transcript at ~/.local/share/lando/builds/owners/7ba105a3837aaa31d867a00bfcbf3c95e0dc4d5a92c91d057ca67d75dfd825d8/app/app/2c2b78ddb158de36bf7395c5d5c24805b95aedaa8eb8ecf92a656c7de5e4f679.log, fix step app:app:authored-app:1, and rebuild. Run "lando logs --build --service app" to print it.
+  ↳ Fix each failed build step and rebuild.
+code: BuildPhaseFailedError
+commandId: app:start
+appId: bt-failapp
+phase: app
+logsDir: ~/.cache/lando/logs
+cacheDir: ~/.cache/lando
+```
+
+A service's container is already running by the time its `build.app` steps run, which is why the warning after this excerpt says `Running: app`. A [worker that uses `from`](./derived-services.mdx#start-a-worker-that-needs-installed-packages) isn't started when its source's steps fail. To remove the containers without losing named data volumes, use `lando destroy --keep-data`. The step's lines appear under `Building app dependencies`, prefixed with the step id. A line the step wrote to stderr is marked with `!`.
+
+One failing step doesn't stop the steps that don't depend on it. When they finish, Lando reports how many steps failed. For each one you get the step id, the service, the exit code, the last lines of its output, and the command that prints all of it.
+
+Two other messages can appear in that list:
+
+- A step that couldn't run because something it depends on failed is reported as blocked. The message names what blocked it. A blocked step never ran, so it has no saved output.
+- If the runtime fails while a step is running, the message says the step did not complete and gives the runtime's reason in place of an exit code.
+
+Rarely, the step is fine and Lando can't save its result. When a step finishes but its result can't be saved, the start fails and says the step completed but its result could not be recorded. Lando doesn't report an exit code, because the command didn't fail. The command already ran, so the next `lando start` runs it again. When a step fails and its result can't be saved either, you still get the step's own failure, plus a `LANDO_BUILD_RESULT_NOT_RECORDED` warning. In both cases, check that the cache directory the error prints as `cacheDir` is writable.
+
+Fix the failing command. Most often that means fixing the script or dependency file it runs, not the Landofile. Then start again and check the service:
+
+```sh
+lando start
+lando info
+```
+
+`lando start` reuses the containers from the failed attempt, runs the failed step again, and reports the steps that already succeeded as cached. You can run `lando stop` first if you want the app quiet while you work on the fix. The start after a stop creates new containers, so it runs every `build.app` step again, not only the one that failed.
+
+## Read the full build output
+
+Lando saves the complete output of every build step that runs. Print the output of the app's most recent build with `lando logs --build`:
+
+```sh
+lando logs --build
+```
+
+For the first example, that is everything the image build printed, ending with the error:
+
+```text
+app stdout [build]: STEP 1/2: FROM docker.io/library/alpine:3.20
+app stdout [build]: Trying to pull docker.io/library/alpine:3.20...
+app stdout [build]: Getting image source signatures
+app stdout [build]: Copying blob sha256:25f1d6b1951ac8eb3740558fe94cb83d377bdadf95fd9f98b50d2e1b96130471
+app stdout [build]: Copying config sha256:bf8527eb54c3680e728d5b4b383a8ba730d72dae7236fbc8dff97ed6b224a731
+app stdout [build]: Writing manifest to image destination
+app stdout [build]: STEP 2/2: RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false
+app stdout [build]: build-step-output-marker
+app stdout [build]: second-line
+app stdout [build]: Error: Container image build failed: building at STEP "RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false": while running runtime: exit status 1
+```
+
+The second example prints its `build.app` step the same way:
+
+```text
+app stdout [build]: Using image docker.io/library/alpine:3.20@sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e
+app stdout [build:app:app:authored-app:1]: app-step-marker
+app stdout [build:app:app:authored-app:1]: proxy=http://[redacted]@127.0.0.1:3128
+app stdout [build:app:app:authored-app:1]: bare=[redacted]
+app stdout [build:app:app:authored-app:1]: to-stderr
+app stdout [build:app:app:authored-app:1]: unterminated [redacted] tail
+app stdout [build:app:app:authored-app:1]: Error: Build step app:app:authored-app:1 for service app exited with code 3.
+```
+
+Each line starts with the service and a label for the step that printed it. `[build]` is the service's image build. `[build:<step id>]` is a `build.app` step, with the same step id the error uses. Every line is labeled `stdout`, including the ones a step wrote to stderr.
+
+The command reads saved files, so it works whether the app is running, stopped, or never got as far as a container.
+
+In an app with several services, add `--service` to print one service's build. `--tail` keeps the last lines of each build step's output, which is usually where the failure is:
+
+```sh
+lando logs --build --tail 2 --service app
+```
+
+```text
+app stdout [build]: second-line
+app stdout [build]: Error: Container image build failed: building at STEP "RUN printf "build-step-%s-marker\n" output && echo second-line >&2 && false": while running runtime: exit status 1
+```
+
+`--build` prints what was saved and exits. It can't be combined with `--follow`, `--since`, or `--source`. Lando rejects the combination as a usage error with exit code `2`. This is `lando logs --build --follow`:
+
+```text
+logs: --build cannot be combined with --follow.
+  ↳ Remove --follow when using --build.
+code: CommandInputValidationError
+commandId: app:logs
+target: app:logs
+field: follow
+kind: flag
+reason: conflict
+logsDir: ~/.cache/lando/logs
+cacheDir: ~/.cache/lando
+```
+
+An app that hasn't built anything yet, or whose saved output was removed by `lando destroy`, prints one line saying it has no recorded build output and exits `0`. After destroying the second example:
+
+```text
+bt-failapp has no recorded build output.
+```
+
+Nothing is wrong, and you don't need a rebuild to fix it. Lando saves output the next time a build step runs.
+
+In a terminal, expanding a build task in the task tree shows the same output. An image step that only fetches a published image, with nothing to build, saves one line naming the image and the digest it used.
+
+### Where the output is saved
+
+The files live under `builds/` in Lando's user data root, which is `~/.local/share/lando` on Linux. The error's `transcriptPath` is the file for the step that failed. Only your user can read it.
+
+Lando files the output by project folder, not by app name. `lando logs --build` never prints a build that ran in another folder with the same `name:`, and destroying an app leaves the other folder's output alone. Renaming the app in its Landofile keeps the output already saved for that folder.
+
+Separate output doesn't let two projects share a name while they run. The name stays assigned to the first project until you destroy it. Stopping it isn't enough. `lando start` in the second folder fails with an error that names the folder holding the name.
+
+Lando keeps the output of the five most recent versions of each build step. A step gets a new version when its inputs change, for example when you edit the command. Older output is removed after a later build succeeds. A failed or interrupted build keeps its output, so the output of the failure you are fixing is still there when you come back to it.
+
+`lando destroy` removes all of the app's saved build output.
+
+Output saved by an earlier Lando version, before output was filed by folder, can't be matched to a project. App commands leave those old files alone, and `lando logs --build` ignores them. You don't have to repair anything: the next `lando start` runs the build steps once more and saves fresh output under the folder.
+
+### Long lines
+
+A build output line longer than 512 characters is cut to 512 in two places: the live lines Lando prints while the step runs, and the error's `outputTail`. The saved output keeps the line, up to 64 KiB. When a cut line hides what you need, such as a long compiler command or a minified stack trace, read it with `lando logs --build`.
+
+### What is masked
+
+Lando redacts build output before it saves it. The live lines and the error go through the same redaction, so all three show `[redacted]` in the same places. The second example shows it: the proxy password never reaches the terminal, the saved output, or `lando logs --build`.
+
+Lando masks:
+
+- values resolved from a [secret store](../config/secret-stores.mdx)
+- values of environment variables with secret-looking names
+- the username and password inside proxy URLs: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `FTP_PROXY` in service environment and build args, and your host's own proxy variables
+- values of build args with secret-looking names, such as `NPM_TOKEN`
+- the text of [build secrets](../config/build-secrets.mdx) and of the service's secret files
+- credential-shaped text such as `scheme://user:pass@host` and `password=...`, even when Lando doesn't know the value
+
+Masking has limits. An ordinary build arg such as `NODE_MAJOR: "22"` is public and printed as written. Build args can also end up in image history, so a build arg is not a safe place for a secret, masked or not. Use `build.secrets` for a value an image build needs. Credential shapes are matched across the lines of one output stream, not one line at a time, so a quoted value or a `Bearer` token that wraps onto the next line is still masked. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If the value still has not closed when that limit or the end of the step arrives, Lando masks what it held and hides the rest of the value until its closing quote, for at most another 64 lines or 16 KiB, so only a value longer than both limits can show its tail. A value Lando was never told about, with no recognizable shape, can't be masked.
+
+## Choose between `lando start` and `lando rebuild`
+
+`lando start` is the right command after you fix a failed step. A failed step always runs again on the next start. So does a `build.app` step you interrupted with Ctrl-C, including one interrupted during `lando rebuild`. The `build.app` steps that finished before the interrupt stay cached while their containers stay.
+
+A step whose inputs changed runs again too. Editing a `build.app` entry changes that step's build key. Changing the entry back runs the step once more: only a step's most recent run in its container counts, so an older result is never revived. For an image, the inputs are the Dockerfile and build context contents, the build args, the service's build steps, and the base image digest Lando resolved.
+
+A step that already succeeded with the same inputs doesn't run again while its work is still there. For an image step, that means the built image still exists. For a `build.app` step, it means the service still has the container the step ran in. Start counts such a step as cached, and `lando logs --build` still prints the output of the run that produced it.
+
+When every step of a build is cached, `lando start` leaves that build out of its progress. A cached step is named only when another step of the same build ran. To see every step, pass `--renderer=plain`. This is the build of a running app whose one `build.app` step already succeeded:
+
+```sh
+lando start --renderer=plain
+```
+
+```text
+▼ Building app dependencies (1 step)
+[app:app:authored-app:1] start: Build app
+[app:app:authored-app:1] ✓ complete: app cached (0ms)
+▶ App dependencies built (1 ✓ · 0 ✗) (5ms)
+```
+
+Run `lando rebuild` when you need a build that start would skip:
+
+- A `build.app` command is unchanged but the files it reads changed, for example a new `composer.json` for the same `composer install`.
+- You want a newer base image. `lando start` doesn't check a Dockerfile's `FROM` tag. A PHP security release on a floating tag is one such pull. See [Pick up a PHP security release](./php-security-updates.mdx).
+
+A service with `pull_policy: build` builds its image on every start. See [Control when the image is pulled](./compose-passthrough.mdx#control-when-the-image-is-pulled).
+
+### After the containers are replaced
+
+A `build.app` step's result is good only for the container it ran in. `lando destroy` removes the app's containers, so the start that follows runs every `build.app` step again in the new ones. So does a `lando start` or bare `lando restart` that recreates one service's container for a Landofile change, for that service. `lando stop` and bare `lando restart` otherwise keep the containers, so their steps stay cached. `lando restart -s <service>` runs no build steps when it keeps the container. When it replaces the container, that service's `build.app` steps run again. [When a step runs again](./build-steps.mdx#when-a-step-runs-again) has the full list.
+
+A successful `lando destroy` also removes the app's saved build output. This is the start after a destroy:
+
+```text
+▼ Building app dependencies (1 step)
+[app:app:authored-app:1] start: Build app
+[app:app:authored-app:1] app build step ok
+[app:app:authored-app:1] ✓ complete: Built app (129ms)
+▶ App dependencies built (1 ✓ · 0 ✗) (136ms)
+```
+
+`destroy` keeps the newest image Lando built for each service for up to seven days, so this start reuses the image and runs only the `build.app` step. After `lando destroy --keep-data --purge-caches`, the start builds the image again first.
+
+## Read the failure from a script
+
+With `--format=json`, `lando start` prints one JSON object per line. Each line of build output is a `task.detail` event, and the last line is the result frame. Its `envelope.error` carries the same facts as the human report:
+
+```sh
+lando start --format=json
+```
+
+This is the result frame of the first example:
+
+```json
+{"_tag":"result","envelope":{"apiVersion":"v4","command":"app:start","ok":false,"error":{"_tag":"ArtifactBuildError","message":"Container image build failed: building at STEP \"RUN printf \"build-step-%s-marker\\n\" output && echo second-line >&2 && false\": while running runtime: exit status 1","remediation":"Check the failing build step, correct it, and rebuild. The full build output for service app is in ~/.local/share/lando/builds/owners/5cabf65fc2b42331a1a718e1d929856d59b0227ac98a79f8bed5391a6a1bf95c/artifact/app/2ae93c75c1e2808e45fb01198be392b58570bde0e3527458cc07dc4704ac3c4f.log. Run \"lando logs --build --service app\" to print it.","service":"app","providerId":"lando","operation":"buildArtifact","details":{"message":"building at STEP \"RUN printf \"build-step-%s-marker\\n\" output && echo second-line >&2 && false\": while running runtime: exit status 1","tag":"lando-build-80820d8f-lando-app-2ae93c75c1e2808e45fb0119"},"transcriptPath":"~/.local/share/lando/builds/owners/5cabf65fc2b42331a1a718e1d929856d59b0227ac98a79f8bed5391a6a1bf95c/artifact/app/2ae93c75c1e2808e45fb01198be392b58570bde0e3527458cc07dc4704ac3c4f.log","outputTail":"STEP 1/2: FROM docker.io/library/alpine:3.20\nSTEP 2/2: RUN printf \"build-step-%s-marker\\n\" output && echo second-line >&2 && false\nbuild-step-output-marker\nsecond-line"},"warnings":[],"deprecations":[]}}
+```
+
+The error's shape depends on the phase:
+
+| Phase | `_tag` | Fields |
+| --- | --- | --- |
+| Image | `ArtifactBuildError` | `message`, `service`, `transcriptPath`, `outputTail`, `remediation` |
+| App | `BuildPhaseFailedError` | `message`, `remediation`, and a `failures` array |
+
+Each entry in `failures` has `_tag: "BuildStepFailedError"`, `message`, and `remediation`. The other fields appear only when they apply: `exitCode` when the command ran and exited, `outputTail` when it printed something, `transcriptPath` when the step ran, and `cause` when the runtime failed. A blocked step's entry has none of them. See [Script Lando with JSON](../scripting-with-json.mdx) for the envelope around the error.
+
+`outputTail` is a tail. To get the full output, run `lando logs --build --format=json`, with `--service` and `--tail` as needed:
+
+```sh
+lando logs --build --format=json --tail 2
+```
+
+These are the last three lines it prints for the first example, two stream frames and the result frame:
+
+```json
+{"_tag":"stdout","chunk":"build-step-output-marker\n","service":"app","source":"build"}
+{"_tag":"stdout","chunk":"Error: Container image build failed: building at STEP \"RUN printf \"build-step-%s-marker\\n\" output && echo second-line >&2 && false\": while running runtime: exit status 1\n","service":"app","source":"build"}
+{"_tag":"result","envelope":{"apiVersion":"v4","command":"app:logs","ok":true,"result":{"app":"bt-failbuild","lines":[{"service":"app","stream":"stdout","line":"build-step-output-marker","source":"build"},{"service":"app","stream":"stdout","line":"Error: Container image build failed: building at STEP \"RUN printf \"build-step-%s-marker\\n\" output && echo second-line >&2 && false\": while running runtime: exit status 1","source":"build"}]},"warnings":[],"deprecations":[]}}
+```
+
+Read `envelope.result.lines` from the result frame. Each entry has `service`, `stream`, `line`, and `source`. `source` is `build` for an image build and `build:<step id>` for a `build.app` step, which tells these lines apart from service logs.
+
+## Check the plan before you start
+
+`lando app:config --format=json` shows every `build.app` entry exactly as you wrote it. Planning records a command without running it, so a plan that checks out doesn't prove that `composer install --no-dev`, or any other build command, will succeed.
+
+The scenarios below start an app whose `build.app` step succeeds and confirm that a failing command reaches the plan without running. The last two run both failing examples from this page on a real container runtime and read their saved output back with `lando logs --build`.
 
 <Guide>
   <Scenario id="app-build-step-succeeds" render>
@@ -100,6 +406,53 @@ the resolved plan without executing it on the test provider:
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="image-build-failure-output" layer="e2e" render={false} reason="Prove a failed image build reports its output and that lando logs --build prints the saved copy">
+    <Step name="scaffold-image-failure">
+      <UseFixture name="failing-image-build" />
+    </Step>
+    <Step name="start-fails-with-output">
+      <Run command="lando start" expectExit={1} />
+      <Verify errorTag="ArtifactBuildError" expect={{ regex: "build-step-output-marker" }} />
+      <Verify errorTag="ArtifactBuildError" expect={{ regex: "transcriptPath: \\S+\\.log" }} />
+      <Verify errorTag="ArtifactBuildError" expect={{ regex: "lando logs --build --service app" }} />
+    </Step>
+    <Step name="start-fails-as-json">
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"error\":\\{\"_tag\":\"ArtifactBuildError\".*\"transcriptPath\":\"[^\"]+\\.log\".*build-step-output-marker" } }} />
+    </Step>
+    <Step name="print-saved-output">
+      <Run command="lando logs --build --format=json" />
+      <Verify command="lando logs --build --format=json" expect={{ stdout: { regex: "\"line\":\"build-step-output-marker\"[^}]*\"source\":\"build\"" } }} />
+    </Step>
+    <Step name="cleanup-image-failure">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="app-step-failure-output" layer="e2e" render={false} reason="Prove a failed build.app step reports redacted output and that lando logs --build prints the saved copy">
+    <Step name="scaffold-app-step-failure">
+      <UseFixture name="failing-app-step" />
+    </Step>
+    <Step name="start-fails-with-redacted-output">
+      <Run command="lando start" expectExit={1} />
+      <Verify errorTag="BuildPhaseFailedError" expect={{ regex: "app-step-marker" }} />
+      <Verify errorTag="BuildPhaseFailedError" expect={{ not: { regex: "proxypass-hunter2" } }} />
+    </Step>
+    <Step name="start-fails-as-json">
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"error\":\\{\"_tag\":\"BuildPhaseFailedError\".*\"outputTail\":\"app-step-marker.*\"_tag\":\"BuildStepFailedError\"" } }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { not: { regex: "proxypass-hunter2" } } }} />
+    </Step>
+    <Step name="print-saved-output">
+      <Run command="lando logs --build --format=json" />
+      <Verify command="lando logs --build --format=json" expect={{ stdout: { regex: "\"line\":\"app-step-marker\"[^}]*\"source\":\"build:app:app:authored-app:1\"" } }} />
+      <Verify command="lando logs --build --format=json" expect={{ stdout: { not: { regex: "proxypass-hunter2" } } }} />
+    </Step>
+    <Step name="cleanup-app-step-failure">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

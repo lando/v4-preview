@@ -3,11 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer } from "effect";
 import { renderRunToolingResult } from "../../src/cli/commands/tooling.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { approvedScriptFixtureLayer } from "../_support/project-approval.ts";
+import * as BunShellRunner from "../_support/shell-runner.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 test.each(["alpha\nbeta\n", "no-newline"])(
@@ -32,7 +35,15 @@ test.each(["alpha\nbeta\n", "no-newline"])(
           }),
         ),
         {
-          runtime: Layer.mergeAll(PrivateFileAccessService.layer, environmentResolverLayer()),
+          runtime: Layer.mergeAll(
+            approvedScriptFixtureLayer(root),
+            BunProcessRunner.layer,
+            BunShellRunner.layer(() => {
+              throw new TypeError("Interactive host tooling is unavailable in tests.");
+            }),
+            PrivateFileAccessService.layer,
+            environmentResolverLayer(),
+          ),
           rendererMode: "lando",
           streamingMode: "live",
           io,

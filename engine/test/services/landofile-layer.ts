@@ -1,15 +1,7 @@
-import { ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Layer } from "effect";
+import { Layer } from "effect";
 import * as EngineLandofileServiceLayer from "../../src/services/landofile-live.ts";
-
-export const layerTransactionGuard = Layer.succeed(
-  ManagedFileTransactionGuard,
-  ManagedFileTransactionGuard.of({
-    ensureConsistent: () => Effect.void,
-    pending: () => Effect.succeed(null),
-  }),
-);
 
 const testStateStoreLayer = Layer.succeed(
   StateStore,
@@ -21,6 +13,4 @@ const testStateStoreLayer = Layer.succeed(
   }),
 );
 
-export const layer = EngineLandofileServiceLayer.layerDefault.pipe(
-  Layer.provide(Layer.merge(layerTransactionGuard, testStateStoreLayer)),
-);
+export const layer = EngineLandofileServiceLayer.layerDefault.pipe(Layer.provide(testStateStoreLayer));

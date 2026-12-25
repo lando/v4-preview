@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer, Queue, Stream } from "effect";
-import * as ContainerHelperAssetsLayer from "../../src/container-helper/assets.ts";
-
+import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import {
   appCommandCachePath,
@@ -23,7 +21,6 @@ import * as EnvironmentValueResolverLayer from "@lando/engine/services/environme
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
-import * as BunShellRunner from "@lando/engine/services/shell-runner";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { makeLandoPaths } from "@lando/paths";
@@ -31,10 +28,8 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { ProviderInternalError } from "@lando/sdk/errors";
 import { type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
-  AppPlanner,
   EventService,
   LandofileService,
-  ManagedFileTransactionGuard,
   PathsService,
   RouterService,
   RuntimeProviderRegistry,
@@ -42,10 +37,17 @@ import {
   SecretStore,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
+import { Effect, Layer, Queue, Stream } from "effect";
 import { appConfig } from "../../src/cli/commands/app-config.ts";
+import * as BunShellRunner from "../_support/shell-runner.ts";
 
 test.each([
   ["canary-956-f6d042c1-opaque-resolved-value", false],
@@ -103,7 +105,6 @@ test.each([
           service: target.service,
           providerId: ProviderId.make("lando"),
           status: "running",
-          state: "running",
           publications: { status: "present", bindings: [] },
         }),
       execStream: () => {
@@ -138,23 +139,12 @@ test.each([
       PrivateFileAccessService.layer,
       Layer.succeed(PathsService, paths),
       Layer.succeed(StateStore, store),
-      Layer.succeed(
-        ManagedFileTransactionGuard,
-        ManagedFileTransactionGuard.of({
-          ensureConsistent: () => Effect.void,
-          pending: () => Effect.succeed(null),
-        }),
-      ),
       Layer.succeed(SecretStore, secretStore),
       Layer.succeed(RedactionService, makeRedactionService()),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          appliedPlansFor: () => Effect.succeed([]),
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -216,11 +206,20 @@ test.each([
             const view = yield* appConfig();
             const get = yield* appConfig({ subcommand: "get", key: "services.web.environment.VALUE" });
             const landofile = yield* (yield* LandofileService).discover;
-            const planner = yield* AppPlanner;
-            const plan = yield* planner.plan(landofile, provider.capabilities);
+            const plan = yield* planWithCapabilities(landofile, provider.capabilities);
             yield* writeAppCommandCacheStrict({
               landofile: landofile.document,
-              entries: [{ id: "app:check", summary: "Check", hidden: false, service: "web" }],
+              entries: [
+                {
+                  id: "app:check",
+                  summary: "Check",
+                  _tag: "Ready",
+                  sourceKind: "tooling",
+                  visibility: "public",
+                  input: emptyToolingInput(),
+                  service: "web",
+                },
+              ],
               cwd: appRoot,
               cacheRoot: paths.roots.userCacheRoot,
             });
@@ -229,7 +228,7 @@ test.each([
               {},
               { plan, landofile, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
             ).pipe(Effect.result);
-            const cachedPlan = yield* planner.plan(landofile, provider.capabilities);
+            const cachedPlan = yield* planWithCapabilities(landofile, provider.capabilities);
             return {
               view,
               get,
@@ -301,3 +300,5 @@ test.each([
     }
   },
 );
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

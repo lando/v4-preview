@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { lintLandofile } from "../src/lint.ts";
 import { loadLandofileFile, loadLandofileLayers } from "../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 test.each(["yaml", "ts"])(
   "layered %s directives replace routes and remove inherited environment keys",
@@ -22,21 +23,23 @@ test.each(["yaml", "ts"])(
         join(root, form === "yaml" ? ".lando.local.yml" : ".lando.local.ts"),
         form === "yaml"
           ? "services:\n  web:\n    environment:\n      OLD: !reset\n    routes: !override\n      - hostname: new.test\n"
-          : `import { override, reset } from ${JSON.stringify(join(import.meta.dir, "../../sdk/src/landofile/merge-directives.ts"))}; export default {services:{web:{environment:{OLD:reset()},routes:override([{hostname:"new.test"}])}}};`,
+          : `import { override, reset } from "@lando/sdk/landofile"; export default {services:{web:{environment:{OLD:reset()},routes:override([{hostname:"new.test"}])}}};`,
       );
       const result = await Effect.runPromise(
         loadLandofileLayers(root, canonical, {
           ports: makeTestLandofilePorts(root),
           templates: { modules: [] },
           stateStore: makeTestLandofileStateStore(),
-        }),
+        }).pipe(Effect.provide(approvedTypeScriptFixture(root))),
       );
       expect(result.document.services?.[ServiceName.make("web")]).toEqual({
         image: "nginx",
         environment: { KEEP: "yes" },
         routes: [{ hostname: "new.test" }],
       });
-      const lint = await Effect.runPromise(lintLandofile({ cwd: root }));
+      const lint = await Effect.runPromise(
+        lintLandofile({ cwd: root }).pipe(Effect.provide(approvedTypeScriptFixture(root))),
+      );
       expect(lint.valid).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });

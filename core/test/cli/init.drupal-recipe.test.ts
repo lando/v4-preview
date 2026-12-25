@@ -47,7 +47,7 @@ const withTempDir = async <T>(use: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-describe("lando init — Drupal recipe", () => {
+describe("lando init Drupal recipe", () => {
   test("renders the scaffold workflow through the native dispatcher", async () => {
     await withTempDir(async (dir) => {
       // Given
@@ -73,11 +73,14 @@ describe("lando init — Drupal recipe", () => {
       // Then
       expect(result.exitCode).toBe(0);
       const landofile = await Bun.file(join(appDir, ".lando.yml")).text();
-      expect(landofile).toContain("webroot: web");
-      expect(landofile).toContain("allowOverride: true");
-      expect(landofile).toContain("vendor/bin/drush");
-      expect(landofile).toContain("drupal-scaffold:");
-      expect(landofile).toContain("arguments: false");
+      expect(landofile).toContain('    cmd: [":drupal-local", drush]\n');
+      expect(Bun.YAML.parse(landofile)).toMatchObject({
+        tooling: { dr: { service: "appserver", cmd: [":drupal-local", "dr"], wrapper: true } },
+      });
+      expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
+      expect(landofile).toContain("build:");
+      expect(landofile).not.toContain("drupal-scaffold:");
+      expect(landofile).not.toContain("arguments: false");
       const previousCwd = process.cwd();
       try {
         process.chdir(appDir);
@@ -89,13 +92,162 @@ describe("lando init — Drupal recipe", () => {
         );
         // App identity and proxy domain are bound later by the planner, not init.
         expect(loaded.name).toBe("drupal-app");
-        expect(loaded.services?.[ServiceName.make("appserver")]?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
-        ]);
+        const appserver = loaded.services?.[ServiceName.make("appserver")];
+        expect(appserver).toMatchObject({ type: "php:8.3", webroot: "web", allowOverride: true });
+        expect(appserver?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }]);
       } finally {
         process.chdir(previousCwd);
       }
-      expect(landofile).toContain('hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"');
+      expect(result.stdout).not.toContain("end of life");
+      expect(result.stdout).not.toContain("Drupal 12 requires");
+    });
+  });
+
+  test("selects Drupal 12 and postgres:18 without Drupal 12 notices", async () => {
+    await withTempDir(async (dir) => {
+      const appDir = join(dir, "drupal-12");
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-12",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-12",
+          "--answer=drupal=12",
+          "--answer=php=8.5",
+          "--answer=database=postgres:18",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).toBe(0);
+      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
+      expect(output.ok).toBe(true);
+      expect(output.result.messages).toEqual([
+        "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
+      ]);
+      const landofile = await Bun.file(join(appDir, ".lando.yml")).text();
+      expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
+      expect(landofile).toMatch(/drupal:\s*["']?12["']?/);
+      expect(landofile).toMatch(/database:\s*["']?postgres:18["']?/);
+    });
+  });
+
+  test("accepts Drupal 12 with PHP 8.4 at init", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-12-php84",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-12-php84",
+          "--answer=drupal=12",
+          "--answer=php=8.4",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).toBe(0);
+      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
+      expect(output.ok).toBe(true);
+      expect(output.result.messages).toContainEqual(expect.stringContaining("recipe.options.php"));
+      const landofile = await Bun.file(join(dir, "drupal-12-php84", ".lando.yml")).text();
+      expect(landofile).toContain("lando-drupal-scaffold {{ recipe.drupal }}");
+      expect(landofile).toMatch(/drupal:\s*["']?12["']?/);
+    });
+  });
+
+  test("Drupal 12 with MariaDB omits the PostgreSQL notice", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-12-mariadb",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-12-mariadb",
+          "--answer=drupal=12",
+          "--answer=php=8.5",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).toBe(0);
+      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
+      expect(output.ok).toBe(true);
+      expect(output.result.messages).toEqual([
+        "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
+      ]);
+    });
+  });
+
+  test("emits both PostgreSQL and PHPUnit notices when Drupal 12 opts into testing on postgres:16", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-12-pg16",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-12-pg16",
+          "--answer=drupal=12",
+          "--answer=php=8.5",
+          "--answer=database=postgres:16",
+          "--answer=testing=true",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).toBe(0);
+      const output = JSON.parse(result.stdout) as { ok: boolean; result: { messages: string[] } };
+      expect(output.ok).toBe(true);
+      expect(output.result.messages).toContainEqual(expect.stringContaining("postgres:18"));
+      expect(output.result.messages).toContainEqual(
+        expect.stringContaining("https://github.com/lando/v4-preview/issues/3596"),
+      );
+    });
+  });
+
+  test("rejects a new Drupal 10 scaffold without writing a Landofile", async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(
+        [
+          process.execPath,
+          cliEntry,
+          "--format=json",
+          "init",
+          "drupal-10",
+          "--recipe=drupal",
+          "--no-interactive",
+          "--answer=name=drupal-10",
+          "--answer=drupal=10",
+        ],
+        dir,
+        { LANDO_USER_DATA_ROOT: join(dir, "lando-data") },
+      );
+
+      expect(result.exitCode).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      expect(result.stdout).toContain("RecipePromptValidationError");
+      expect(result.stdout).toContain("Choose a supported Drupal major: 11 or 12.");
+      expect(await Bun.file(join(dir, "drupal-10", ".lando.yml")).exists()).toBe(false);
     });
   });
 });

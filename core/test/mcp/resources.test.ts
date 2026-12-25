@@ -3,12 +3,24 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import type { McpAppGenerationsSource } from "@lando/mcp/apps";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
-import { startStdioClient } from "@lando/mcp/testing";
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
-import { PrivilegeService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { startStdioClient, testAppGenerations } from "@lando/mcp/testing";
+import { AbsolutePath, COMMAND_WARNING_CODES, ProviderId } from "@lando/sdk/schema";
+import {
+  LandofileService,
+  PrivilegeService,
+  RuntimeProvider,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import {
+  makeTestPrivilegeService,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { serviceLayer } from "../../src/mcp-command-executor";
 import { resources } from "../../src/mcp-resources";
 import { makeLandoRuntime } from "../../src/runtime/layer";
@@ -19,27 +31,27 @@ const secret = "mcp-resource-config-planted-secret";
 
 const withResourceSession = async <A, E>(
   run: (client: Client) => Effect.Effect<A, E>,
-  withApp = true,
+  options: { readonly withApp?: boolean; readonly apps?: McpAppGenerationsSource } = {},
 ): Promise<A> => {
+  const { withApp = true, apps } = options;
   const root = await mkdtemp(join(tmpdir(), "lando-mcp-resources-"));
   let mutations = 0;
   const rejectMutation = () =>
     Effect.sync(() => {
       mutations++;
     }).pipe(Effect.andThen(Effect.die(new Error("A resource attempted to mutate the host or provider."))));
+  const baseProvider = makeTestRuntimeProvider();
   const provider = RuntimeProvider.of({
-    ...TestRuntimeProvider,
+    ...baseProvider,
     apply: rejectMutation,
-    start: rejectMutation,
-    stop: rejectMutation,
     restart: rejectMutation,
-    destroy: rejectMutation,
+    bringDown: rejectMutation,
     setup: rejectMutation,
   });
   if (withApp)
     await Bun.write(
       join(root, ".lando.yml"),
-      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n    home: false\n    environment:\n      API_TOKEN: ${secret}\n`,
+      `name: resource-app\nruntime: 4\nprovider: ${provider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n    endpoints: [ui=http:80]\n    environment:\n      API_TOKEN: ${secret}\n`,
     );
   try {
     const runtimeLayer = makeLandoRuntime({
@@ -59,16 +71,15 @@ const withResourceSession = async <A, E>(
           Layer.succeed(RuntimeProvider, provider),
           Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
+            makeTestRuntimeProviderRegistry({
               list: Effect.succeed([ProviderId.make(provider.id)]),
-              capabilities: Effect.succeed(provider.capabilities),
               select: () => Effect.succeed(provider),
             }),
           ),
-          Layer.succeed(PrivilegeService, PrivilegeService.of({ elevate: rejectMutation })),
+          Layer.succeed(
+            PrivilegeService,
+            PrivilegeService.of(makeTestPrivilegeService({ elevate: rejectMutation })),
+          ),
         ],
       },
     });
@@ -77,16 +88,26 @@ const withResourceSession = async <A, E>(
         Effect.scoped(
           Effect.gen(function* () {
             const runtime = yield* Layer.build(runtimeLayer);
+            if (withApp) {
+              yield* Effect.gen(function* () {
+                const landofile = yield* (yield* LandofileService).discover;
+                const plan = yield* planWithCapabilities(landofile, provider.capabilities);
+                yield* baseProvider.apply(plan, { reconcile: true });
+              }).pipe(Effect.provide(Layer.succeedContext(runtime)));
+            }
             const retained = Context.add(
               runtime,
               RuntimeLayerFactory,
               RuntimeLayerFactory.of({ make: () => Layer.succeedContext(runtime) }),
             );
             const config = McpRuntimeConfig.of({
+              builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+              cwd: process.cwd(),
+              env: { ...process.env },
               commandEntries: [],
               defaultAllowlist: [],
               resources,
-              runtimeLayer: Layer.succeedContext(retained),
+              apps: apps ?? testAppGenerations(Layer.succeedContext(retained)),
             });
             const host = serviceLayer.pipe(
               Layer.provide(Layer.succeedContext(retained)),
@@ -113,12 +134,15 @@ test("lists core-owned resources with their registered schemas and JSON MIME typ
   const response = await withResourceSession((client) => client.request("resources/list"));
   expect(response).toMatchObject({
     result: {
-      resources: resources.map(({ uri, name, description }) => ({
-        uri,
-        name,
-        description,
-        mimeType: "application/json",
-      })),
+      resources: [
+        ...resources.map(({ uri, name, description }) => ({
+          uri,
+          name,
+          description,
+          mimeType: "application/json",
+        })),
+        expect.objectContaining({ uri: "lando://diagnostics", mimeType: "application/json" }),
+      ],
     },
   });
 });
@@ -143,9 +167,17 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
     const payload: unknown = JSON.parse(result.contents[0]?.text ?? "null");
     expect(Schema.is(Schema.toEncoded(entry.resultSchema))(payload)).toBe(true);
     if (uri === "lando://app/config") {
+      expect(payload).not.toHaveProperty("layerFiles");
       expect(payload).toMatchObject({
         app: "resource-app",
-        landofile: { services: { web: { environment: { API_TOKEN: "[redacted]" } } } },
+        landofile: {
+          services: {
+            web: {
+              endpoints: [{ kind: "internal", name: "ui", protocol: "http", port: 80 }],
+              environment: { API_TOKEN: "[redacted]" },
+            },
+          },
+        },
       });
       expect(JSON.stringify(response)).not.toContain(secret);
     }
@@ -153,10 +185,34 @@ test.each(resources.map((entry) => [entry.uri, entry] as const))(
   },
 );
 
+test("reads the SDK warning catalog when app acquisition fails, even when a code matches a registered secret", async () => {
+  let acquisitions = 0;
+  const apps = Effect.succeed({
+    acquire: () =>
+      Effect.sync(() => acquisitions++).pipe(
+        Effect.andThen(Effect.fail({ _tag: "FixtureGenerationError", message: "App generation failed." })),
+      ),
+  });
+  const response = await withEnvVar("GUIDE_SECRET", "LANDO_DATABASE_CREDENTIALS_REJECTED", () =>
+    withResourceSession((client) => client.request("resources/read", { uri: "lando://warning-codes" }), {
+      withApp: false,
+      apps,
+    }),
+  );
+  expect(response.error).toBeUndefined();
+  const { contents } = Schema.decodeUnknownSync(
+    Schema.Struct({ contents: Schema.Tuple([Schema.Struct({ text: Schema.String })]) }),
+  )(response.result);
+  expect(JSON.parse(contents[0].text)).toEqual(COMMAND_WARNING_CODES);
+  expect(acquisitions).toBe(1);
+});
+
 test.each(["lando://app/config", "lando://app/info"])(
   "missing-app resource %s preserves the app-resolution error tag",
   async (uri) => {
-    const response = await withResourceSession((client) => client.request("resources/read", { uri }), false);
+    const response = await withResourceSession((client) => client.request("resources/read", { uri }), {
+      withApp: false,
+    });
     const error = Schema.decodeUnknownSync(
       Schema.Struct({
         code: Schema.Literal(-32603),

@@ -1,0 +1,9 @@
+name: no-presets-demo
+primary: appserver
+services:
+  appserver:
+    type: "php:8.4"
+  worker:
+    type: compose
+    image: "php:8.4-cli"
+    command: sleep infinity

@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ServiceConfig } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
-import { ServiceConfig } from "@lando/sdk/schema";
-
+import { TRAEFIK_DIAGNOSTICS_COMMAND } from "../src/global-services/diagnostics.ts";
+import { TRAEFIK_IMAGE } from "../src/global-services/traefik.ts";
 import { PLUGIN_NAME, globalServices, manifest, routerServices } from "../src/index.ts";
 
 describe("@lando/proxy-traefik plugin exports", () => {
@@ -38,6 +39,7 @@ describe("@lando/proxy-traefik plugin exports", () => {
       {
         id: "traefik",
         module: "./src/proxy.ts",
+        requires: { globalServices: ["traefik"] },
         defaultFor: { platform: ["darwin", "linux", "win32"] },
       },
     ]);
@@ -54,30 +56,27 @@ describe("@lando/proxy-traefik plugin exports", () => {
       expect(traefikEffect).toBeDefined();
       if (traefikEffect === undefined) throw new Error("traefik effect missing");
       expect(Effect.isEffect(traefikEffect)).toBe(true);
-      const config = Schema.decodeUnknownSync(ServiceConfig)(await Effect.runPromise(traefikEffect));
+      const config = Schema.decodeUnknownSync(Schema.toType(ServiceConfig))(
+        await Effect.runPromise(traefikEffect),
+      );
       expect(config.type).toBe("compose");
-      expect(config.image).toBe("traefik:v3.3");
+      expect(config.image).toBe(TRAEFIK_IMAGE);
 
       const diagnosticsEffect = globalServices.get("traefik-diagnostics");
       expect(diagnosticsEffect).toBeDefined();
       if (diagnosticsEffect === undefined) throw new Error("diagnostics effect missing");
-      const diagnostics = Schema.decodeUnknownSync(ServiceConfig)(await Effect.runPromise(diagnosticsEffect));
+      const diagnostics = Schema.decodeUnknownSync(Schema.toType(ServiceConfig))(
+        await Effect.runPromise(diagnosticsEffect),
+      );
       expect(diagnostics).toMatchObject({
         type: "compose",
-        image: "nginx:1.26-alpine",
+        image: "nginx:1.30-alpine",
         appMount: false,
-        command: ["nginx", "-c", "/etc/lando/diagnostics/nginx.conf", "-g", "daemon off;"],
+        command: TRAEFIK_DIAGNOSTICS_COMMAND,
         hostnames: ["traefik-diagnostics.global.internal"],
-        endpoints: [{ _tag: "internal", protocol: "http", port: 8080 }],
+        endpoints: [{ kind: "internal", protocol: "http", port: 8080 }],
       });
-      expect(diagnostics.mounts).toEqual([
-        {
-          type: "bind",
-          source: "./proxy-traefik/diagnostic",
-          target: "/etc/lando/diagnostics",
-          readOnly: true,
-        },
-      ]);
+      expect(diagnostics.mounts).toEqual([]);
     } finally {
       if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
       else process.env.LANDO_USER_DATA_ROOT = previous;

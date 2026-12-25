@@ -1,4 +1,3 @@
-import { Predicate } from "effect";
 /**
  * Pure Landofile version-constraint primitive for the top-level
  * `lando: <semver-range>` key.
@@ -15,12 +14,13 @@ import Range from "semver/classes/range.js";
 import parse from "semver/functions/parse.js";
 import satisfies from "semver/functions/satisfies.js";
 import validRange from "semver/ranges/valid.js";
+import { LANDOFILE_LAYER_POSITIONS, type LandofileLayerPosition } from "./traversal-policy.ts";
 
 /** Env var that downgrades an unsatisfied constraint to a renderer warning. */
 export const VERSION_CONSTRAINT_SKIP_ENV_VAR = "LANDO_SKIP_VERSION_CONSTRAINT";
 
-export type VersionConstraintLayer = "base" | "dist" | "upstream" | "canonical" | "local" | "user";
-export type VersionConstraintOrder = 0 | 1 | 2 | 3 | 4 | 5;
+export type VersionConstraintLayer = LandofileLayerPosition["layer"];
+export type VersionConstraintOrder = LandofileLayerPosition["order"];
 
 /** A declared range paired with the merge layer / source that declared it. */
 export interface VersionConstraintEntry {
@@ -30,41 +30,18 @@ export interface VersionConstraintEntry {
   readonly order: VersionConstraintOrder;
 }
 
-const orderForLayer = (layer: unknown): VersionConstraintOrder | undefined => {
-  switch (layer) {
-    case "base":
-      return 0;
-    case "dist":
-      return 1;
-    case "upstream":
-      return 2;
-    case "canonical":
-      return 3;
-    case "local":
-      return 4;
-    case "user":
-      return 5;
-    default:
-      return undefined;
-  }
-};
-
-const VERSION_CONSTRAINT_ENTRIES_SYMBOL = Symbol.for("lando.versionConstraintEntries");
-
-type VersionConstraintCarrier = {
-  readonly [VERSION_CONSTRAINT_ENTRIES_SYMBOL]?: ReadonlyArray<VersionConstraintEntry>;
-};
-
 export const isVersionConstraintEntryArray = (
   value: unknown,
 ): value is ReadonlyArray<VersionConstraintEntry> =>
   Array.isArray(value) &&
   value.every((entry) => {
-    if (!Predicate.isObjectOrArray(entry)) return false;
+    if (typeof entry !== "object" || entry === null) return false;
     if (!("range" in entry) || typeof entry.range !== "string") return false;
     if (!("source" in entry) || typeof entry.source !== "string") return false;
     if (!("layer" in entry) || !("order" in entry)) return false;
-    return orderForLayer(entry.layer) === entry.order;
+    return LANDOFILE_LAYER_POSITIONS.some(
+      ({ layer, order }) => layer === entry.layer && order === entry.order,
+    );
   });
 
 export const hasSkippedUnsatisfiedVersionConstraint = (
@@ -74,40 +51,6 @@ export const hasSkippedUnsatisfiedVersionConstraint = (
 ): boolean =>
   isVersionConstraintSkipped(env) &&
   evaluateVersionConstraints(entries, runningVersion).unsatisfied.length > 0;
-
-const landofileVersionConstraintEntries = new WeakMap<object, ReadonlyArray<VersionConstraintEntry>>();
-
-export const hasVersionConstraintEntries = (landofile: object): boolean =>
-  landofileVersionConstraintEntries.has(landofile) ||
-  (landofile as VersionConstraintCarrier)[VERSION_CONSTRAINT_ENTRIES_SYMBOL] !== undefined;
-
-export const rememberVersionConstraintEntries = <T extends object>(
-  landofile: T,
-  entries: ReadonlyArray<VersionConstraintEntry>,
-): T => {
-  landofileVersionConstraintEntries.set(landofile, entries);
-  if (Object.isExtensible(landofile)) {
-    Object.defineProperty(landofile, VERSION_CONSTRAINT_ENTRIES_SYMBOL, {
-      value: entries,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-  return landofile;
-};
-
-export const getVersionConstraintEntries = (
-  landofile: { readonly lando?: string | undefined },
-  fallbackSource: string,
-): ReadonlyArray<VersionConstraintEntry> => {
-  const remembered =
-    landofileVersionConstraintEntries.get(landofile) ??
-    (landofile as VersionConstraintCarrier)[VERSION_CONSTRAINT_ENTRIES_SYMBOL];
-  if (remembered !== undefined) return remembered;
-  return landofile.lando === undefined
-    ? []
-    : [{ range: landofile.lando, source: fallbackSource, layer: "canonical", order: 3 }];
-};
 
 /** Result of accumulating a set of constraint entries against a version. */
 export interface ConstraintEvaluation {
@@ -132,7 +75,11 @@ export const satisfiesRange = (version: string, range: string): boolean => {
   const releaseVersion = `${parsedVersion.major}.${parsedVersion.minor}.${parsedVersion.patch}`;
   return new Range(range, options).set.some((comparators) => {
     const hasExplicitPrerelease = comparators.some(
-      (comparator) => comparator.value !== "" && comparator.semver.prerelease.length > 0,
+      (comparator) =>
+        comparator.value !== "" &&
+        comparator.semver.prerelease.length > 0 &&
+        // includePrerelease widens bounds with a synthetic `-0` comparator.
+        !(comparator.semver.prerelease.length === 1 && comparator.semver.prerelease[0] === 0),
     );
     const comparatorSet = comparators.map((comparator) => comparator.value).join(" ");
     return satisfies(hasExplicitPrerelease ? parsedVersion.version : releaseVersion, comparatorSet, options);

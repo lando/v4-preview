@@ -1,12 +1,10 @@
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, ROUTE_PRIORITY_MAX, ServiceConfig } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 import { TRAEFIK_DASHBOARD_PRIORITY, renderTraefikDashboardConfig } from "../../src/dashboard.ts";
 import traefikGlobalService, {
@@ -19,7 +17,7 @@ import { acquisitionStateFile } from "../../src/proxy-paths.ts";
 
 const decodeConfig = async (): Promise<ServiceConfig> => {
   const value = await Effect.runPromise(traefikGlobalService);
-  return Schema.decodeUnknownSync(ServiceConfig)(value);
+  return Schema.decodeUnknownSync(Schema.toType(ServiceConfig))(value);
 };
 
 const commandText = (config: ServiceConfig): string =>
@@ -35,7 +33,7 @@ describe("traefik global service ServiceConfig", () => {
   test("uses a pinned Traefik v3 image", async () => {
     const config = await decodeConfig();
     expect(config.image).toBe(TRAEFIK_IMAGE);
-    expect(TRAEFIK_IMAGE.startsWith("traefik:v3")).toBe(true);
+    expect(TRAEFIK_IMAGE).toMatch(/^traefik:v3\.\d+$/);
   });
 
   test("opts out of the per-app source mount", async () => {
@@ -45,7 +43,7 @@ describe("traefik global service ServiceConfig", () => {
 
   test("opts out of generated app routes when building the router service", () => {
     // Given
-    const ports = { http: 8080, https: 8443 };
+    const ports = { http: 8080, https: 8443, advertised: { http: 8080, https: 8443 } };
     // When
     const config = buildTraefikServiceConfig(ports);
     // Then
@@ -54,17 +52,17 @@ describe("traefik global service ServiceConfig", () => {
 
   test("publishes rootless-safe loopback ingress endpoints", async () => {
     const config = await decodeConfig();
-    const published = (config.endpoints ?? []).filter((endpoint) => endpoint._tag === "published");
+    const published = (config.endpoints ?? []).filter((endpoint) => endpoint.kind === "published");
     expect(published).toHaveLength(2);
     expect(published[0]).toMatchObject({
-      _tag: "published",
+      kind: "published",
       name: "web",
       protocol: "http",
       port: 80,
       publication: { bindAddress: "127.0.0.1" },
     });
     expect(published[1]).toMatchObject({
-      _tag: "published",
+      kind: "published",
       name: "websecure",
       protocol: "https",
       port: 443,
@@ -121,13 +119,13 @@ describe("traefik global service ServiceConfig", () => {
             rule: 'Host("traefik.custom.test")',
             priority: TRAEFIK_DASHBOARD_PRIORITY,
             service: "api@internal",
-            entryPoints: ["web"],
+            entryPoints: ["web", "web-published"],
           },
           "dashboard-https": {
             rule: 'Host("traefik.custom.test")',
             priority: TRAEFIK_DASHBOARD_PRIORITY,
             service: "api@internal",
-            entryPoints: ["websecure"],
+            entryPoints: ["websecure", "websecure-published"],
             tls: {},
           },
         },
@@ -155,7 +153,7 @@ describe("traefik global service ServiceConfig", () => {
 describe("buildTraefikServiceConfig", () => {
   test("publishes chosen host ports on loopback ingress endpoints", () => {
     // Given: chosen HTTP 8080 and HTTPS 8443.
-    const chosen = { http: 8080, https: 8443 };
+    const chosen = { http: 8080, https: 8443, advertised: { http: 8080, https: 8443 } };
 
     // When: the Traefik ServiceConfig is built from that pair.
     const config = buildTraefikServiceConfig(chosen);
@@ -163,14 +161,14 @@ describe("buildTraefikServiceConfig", () => {
     // Then: endpoints publish 8080/8443 on container 80/443 at 127.0.0.1, not 38080/38443.
     expect(config.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         name: "web",
         protocol: "http",
         port: 80,
         publication: { bindAddress: "127.0.0.1", hostPort: 8080 },
       },
       {
-        _tag: "published",
+        kind: "published",
         name: "websecure",
         protocol: "https",
         port: 443,
@@ -178,7 +176,7 @@ describe("buildTraefikServiceConfig", () => {
       },
     ]);
     const hostPorts = (config.endpoints ?? []).flatMap((endpoint) =>
-      endpoint._tag === "published" ? [endpoint.publication.hostPort] : [],
+      endpoint.kind === "published" ? [endpoint.publication.hostPort] : [],
     );
     expect(hostPorts).not.toContain(38080);
     expect(hostPorts).not.toContain(38443);
@@ -186,7 +184,12 @@ describe("buildTraefikServiceConfig", () => {
 
   test("normalizes localhost to 127.0.0.1 before publishing", () => {
     // Given: a hostname bind that Docker cannot publish.
-    const chosen = { http: 8080, https: 8443, bindAddress: "localhost" };
+    const chosen = {
+      http: 8080,
+      https: 8443,
+      advertised: { http: 8080, https: 8443 },
+      bindAddress: "localhost",
+    };
 
     // When: the Traefik ServiceConfig is built from that pair.
     const config = buildTraefikServiceConfig(chosen);
@@ -194,14 +197,19 @@ describe("buildTraefikServiceConfig", () => {
     // Then: both ingress endpoints publish on the IPv4 loopback address.
     expect(
       (config.endpoints ?? [])
-        .filter((endpoint) => endpoint._tag === "published")
+        .filter((endpoint) => endpoint.kind === "published")
         .map((endpoint) => endpoint.publication.bindAddress),
     ).toEqual(["127.0.0.1", "127.0.0.1"]);
   });
 
   test("publishes on the configured bind address", () => {
     // Given: chosen ports on 0.0.0.0.
-    const chosen = { http: 8080, https: 8443, bindAddress: "0.0.0.0" };
+    const chosen = {
+      http: 8080,
+      https: 8443,
+      advertised: { http: 8080, https: 8443 },
+      bindAddress: "0.0.0.0",
+    };
 
     // When: the Traefik ServiceConfig is built from that pair.
     const config = buildTraefikServiceConfig(chosen);
@@ -209,14 +217,14 @@ describe("buildTraefikServiceConfig", () => {
     // Then: both ingress endpoints publish on the configured bind, not loopback.
     expect(config.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         name: "web",
         protocol: "http",
         port: 80,
         publication: { bindAddress: "0.0.0.0", hostPort: 8080 },
       },
       {
-        _tag: "published",
+        kind: "published",
         name: "websecure",
         protocol: "https",
         port: 443,
@@ -243,7 +251,7 @@ describe("buildTraefikServiceConfig", () => {
     );
 
     // Then: both ingress endpoints publish on that bind.
-    const published = (config.endpoints ?? []).filter((endpoint) => endpoint._tag === "published");
+    const published = (config.endpoints ?? []).filter((endpoint) => endpoint.kind === "published");
     expect(published.map((endpoint) => endpoint.publication.bindAddress)).toEqual(["10.0.0.8", "10.0.0.8"]);
   });
 
@@ -253,7 +261,7 @@ describe("buildTraefikServiceConfig", () => {
     process.env.LANDO_ROUTER_BIND_ADDRESS = "localhost";
     try {
       const config = await decodeConfig();
-      const published = (config.endpoints ?? []).filter((endpoint) => endpoint._tag === "published");
+      const published = (config.endpoints ?? []).filter((endpoint) => endpoint.kind === "published");
       expect(published.map((endpoint) => endpoint.publication.bindAddress)).toEqual([
         "127.0.0.1",
         "127.0.0.1",
@@ -278,11 +286,12 @@ describe("buildTraefikServiceConfig", () => {
     writeFileSync(
       stateFile,
       `${JSON.stringify({
-        mode: "occupied-hop",
+        mode: "fallback",
         httpPort: 8080,
         httpsPort: 8443,
+        fallbackReasons: { http: "occupied", https: "occupied" },
         notices: [],
-        fingerprint: { http: [8080], https: [8443], bindAddress: "10.0.0.8" },
+        fingerprint: { http: [80, 8080], https: [443, 8443], bindAddress: "10.0.0.8" },
       })}\n`,
     );
     const loaded = Schema.decodeUnknownSync(GlobalConfig)({ router: { bindAddress: "0.0.0.0" } });
@@ -299,7 +308,7 @@ describe("buildTraefikServiceConfig", () => {
           ),
         ),
       );
-      const published = (config.endpoints ?? []).filter((endpoint) => endpoint._tag === "published");
+      const published = (config.endpoints ?? []).filter((endpoint) => endpoint.kind === "published");
       expect(published.map((endpoint) => endpoint.publication.bindAddress)).toEqual(["10.0.0.8", "10.0.0.8"]);
       expect(published.map((endpoint) => endpoint.publication.hostPort)).toEqual([8080, 8443]);
     } finally {
@@ -316,7 +325,7 @@ describe("buildTraefikServiceConfig", () => {
       const config = await decodeConfig();
 
       // Then: both ingress endpoints publish on that bind.
-      const published = (config.endpoints ?? []).filter((endpoint) => endpoint._tag === "published");
+      const published = (config.endpoints ?? []).filter((endpoint) => endpoint.kind === "published");
       expect(published.map((endpoint) => endpoint.publication.bindAddress)).toEqual([
         "192.168.4.2",
         "192.168.4.2",
@@ -332,28 +341,55 @@ describe("buildTraefikServiceConfig", () => {
 
   test("publishes last-resort host ports when they are the chosen pair", () => {
     // Given: the chosen pair is the last-resort 38080/38443.
-    const chosen = { http: 38080, https: 38443 };
+    const chosen = { http: 38080, https: 38443, advertised: { http: 38080, https: 38443 } };
 
     // When: the Traefik ServiceConfig is built from that pair.
     const config = buildTraefikServiceConfig(chosen);
 
     // Then: those host ports are present on the published endpoints.
     const hostPorts = (config.endpoints ?? []).flatMap((endpoint) =>
-      endpoint._tag === "published" ? [endpoint.publication.hostPort] : [],
+      endpoint.kind === "published" ? [endpoint.publication.hostPort] : [],
     );
     expect(hostPorts).toContain(38080);
     expect(hostPorts).toContain(38443);
   });
 
-  test("keeps the dashboard port expose-only when HTTP publishes on 8080", () => {
-    // Given: HTTP 8080 (same number as the dashboard container port).
-    const chosen = { http: 8080, https: 8443 };
+  test("moves management off 8080 when HTTP publishes on 8080 and passes it to healthcheck", () => {
+    // Given: HTTP 8080 (same number as the default management port).
+    const chosen = { http: 8080, https: 8443, advertised: { http: 8080, https: 8443 } };
 
     // When: the Traefik ServiceConfig is built from that pair.
     const config = buildTraefikServiceConfig(chosen);
+    const text = commandText(config);
 
-    // Then: ports is still dashboard expose-only, with no hostPort on the dashboard.
-    expect(config.ports).toEqual([{ protocol: "tcp", target: 8080 }]);
+    // Then: management moves to 8081, healthcheck targets it, and ports is expose-only on 8081.
+    expect(config.ports).toEqual([{ protocol: "tcp", target: 8081 }]);
+    expect(config.readiness).toMatchObject({
+      kind: "command",
+      command: ["traefik", "healthcheck", "--ping", "--entrypoints.traefik.address=:8081"],
+    });
+    expect(text).toContain("--entrypoints.traefik.address=:8081");
+    expect(text).toContain("--entrypoints.web-published.address=:8080");
+    expect(text).toContain("--entrypoints.websecure-published.address=:8443");
+    expect(config.environment).toEqual({ LANDO_PUBLISHED_HTTPS_PORT: "8443" });
+  });
+
+  test("parks both published entrypoints for socket-helper 80/443 and stays identical across repeated builds", () => {
+    const ports = resolveTraefikPublishPorts({
+      mode: "socket-helper",
+      httpPort: 80,
+      httpsPort: 443,
+      bindHttpPort: 8080,
+      bindHttpsPort: 8443,
+    });
+    const first = buildTraefikServiceConfig(ports);
+    const second = buildTraefikServiceConfig(ports);
+
+    expect(first).toEqual(second);
+    const text = commandText(first);
+    expect(text).toContain("--entrypoints.traefik.address=:8080");
+    expect(text).toContain("--entrypoints.web-published.address=127.0.0.1:8081");
+    expect(text).toContain("--entrypoints.websecure-published.address=127.0.0.1:8082");
   });
 });
 
@@ -365,19 +401,19 @@ describe("resolveTraefikPublishPorts", () => {
     // When: publish ports are resolved.
     const ports = resolveTraefikPublishPorts(state);
 
-    // Then: last-resort 38080/38443 are chosen.
-    expect(ports).toEqual({ http: 38080, https: 38443 });
+    // Then: last-resort 38080/38443 are chosen and advertised.
+    expect(ports).toEqual({ http: 38080, https: 38443, advertised: { http: 38080, https: 38443 } });
   });
 
-  test("uses occupied-hop httpPort and httpsPort as publish ports", () => {
-    // Given: occupied-hop-like state with 8080/8443.
+  test("uses fallback httpPort and httpsPort as publish ports", () => {
+    // Given: fallback-like state with 8080/8443.
     const state = { httpPort: 8080, httpsPort: 8443 };
 
     // When: publish ports are resolved.
     const ports = resolveTraefikPublishPorts(state);
 
-    // Then: those host ports are the publish pair.
-    expect(ports).toEqual({ http: 8080, https: 8443 });
+    // Then: those host ports are the publish and advertised pair.
+    expect(ports).toEqual({ http: 8080, https: 8443, advertised: { http: 8080, https: 8443 } });
   });
 
   test("uses socket-helper bind ports as publish ports", () => {
@@ -392,8 +428,8 @@ describe("resolveTraefikPublishPorts", () => {
     // When: publish ports are resolved.
     const ports = resolveTraefikPublishPorts(state);
 
-    // Then: the container publishes on the bind ports, not 80/443.
-    expect(ports).toEqual({ http: 8080, https: 8443 });
+    // Then: the container publishes on the bind ports while advertising 80/443.
+    expect(ports).toEqual({ http: 8080, https: 8443, advertised: { http: 80, https: 443 } });
   });
 
   test("does not publish 80/443 for socket-helper state without bind ports", () => {
@@ -403,7 +439,7 @@ describe("resolveTraefikPublishPorts", () => {
     // When: publish ports are resolved.
     const ports = resolveTraefikPublishPorts(state);
 
-    // Then: Traefik stays on the last-resort hop pair, not 80/443.
-    expect(ports).toEqual({ http: 38080, https: 38443 });
+    // Then: Traefik stays on the last-resort hop pair while advertising 80/443.
+    expect(ports).toEqual({ http: 38080, https: 38443, advertised: { http: 80, https: 443 } });
   });
 });

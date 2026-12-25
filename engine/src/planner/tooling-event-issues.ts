@@ -1,34 +1,69 @@
-import { getInternalToolingTasks } from "@lando/landofile/tooling-include-provenance";
-import { getLandofileValueSource } from "@lando/landofile/validation";
 import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { unmovableAliasFindings } from "../commands/unmovable-aliases.ts";
+import { builtInCommandFacts } from "../composition.ts";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { reservedToolingNameConflict } from "../operations/reserved-aliases.ts";
-import { compareOrdinal, compileEffectiveTooling } from "./effective-tooling.ts";
 import { reservedEventCollisions, validEventNames } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
+import { pathIsBlocked } from "./landofile-scopes.ts";
 import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
+import { enabledToolingEntries } from "./tooling-composition.ts";
+import { toolingIssueSource } from "./tooling-provenance.ts";
+
+/** `commandAliases` entries no alias setting moves, which the Landofile may not name even under `enabled: false`. */
+const unmovableCommandAliasIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> =>
+  // Read the host's built-in aliases only for an entry that could name one: a planner without
+  // installed composition still plans a Landofile that sets no `commandAliases`.
+  unmovableAliasFindings(resolution.landofile.commandAliases, {
+    get aliases() {
+      return builtInCommandFacts().aliases;
+    },
+  }).map((finding) =>
+    attributePlannerIssue(resolution.provenance, {
+      rule: "landofile.tooling",
+      reason: finding.rule,
+      path: finding.path,
+      message: finding.message,
+      suggestion: finding.remediation,
+    }),
+  );
+
+/** A one-off container copies a planned service, so it needs one, and post-destroy has removed it. */
+const ephemeralStepIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> =>
+  Object.entries(resolution.landofile.events ?? {}).flatMap(([event, steps]) =>
+    (steps ?? []).flatMap((step, index) => {
+      const path = ["events", event, index];
+      if (!isEphemeralStep(step) || pathIsBlocked(resolution.blocked, path)) return [];
+      const host = typeof step !== "string" && "service" in step && step.service === ":host";
+      if (!host && event !== "post-destroy") return [];
+      return [
+        attributePlannerIssue(resolution.provenance, {
+          rule: "landofile.event",
+          path: [...path, host ? "service" : "ephemeral"],
+          message: host
+            ? `events.${event}[${index}] sets ephemeral: true with service: ":host"; a one-off container copies a service.`
+            : `events.${event}[${index}] sets ephemeral: true, but post-destroy runs after Lando removed the app's services and storage.`,
+          suggestion: host
+            ? "Remove ephemeral: true to run the step on the host, or name the service to copy."
+            : 'Move the step to pre-destroy, or remove ephemeral: true and set service: ":host" to run it on the host.',
+        }),
+      ];
+    }),
+  );
 
 export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyArray<PlannerIssue> => {
   const { landofile } = resolution;
-  const services = resolution.services.map((entry) => ({
-    name: entry.name,
-    serviceTypeId: entry.serviceType.id,
-    ...(entry.resolution.tooling === undefined ? {} : { tooling: entry.resolution.tooling }),
-  }));
-  const effectiveTooling = compileEffectiveTooling({ landofile, services });
-  const internal = new Set(getInternalToolingTasks(effectiveTooling));
-  const contributors = [...services].sort((left, right) => compareOrdinal(left.name, right.name));
-  const issues: PlannerIssue[] = [];
-  for (const [name, task] of Object.entries(effectiveTooling)) {
-    if (internal.has(name) || task.disabled === true) continue;
-    let serviceTypeId: string | undefined;
-    let sourcePath = ["tooling", name];
-    if (!Object.hasOwn(landofile.tooling ?? {}, name)) {
-      const contributor = contributors.find((service) => Object.hasOwn(service.tooling ?? {}, name));
-      if (contributor === undefined) continue;
-      serviceTypeId = contributor.serviceTypeId;
-      sourcePath = ["services", contributor.name, "type"];
-    }
-    const source = getLandofileValueSource(landofile, sourcePath);
+  const { blocked } = resolution;
+  const { tasks: effectiveTooling, provenance, internalNames } = resolution.toolingResolution;
+  const internal = new Set(internalNames);
+  const issues: PlannerIssue[] = [
+    ...unmovableCommandAliasIssues(resolution),
+    ...ephemeralStepIssues(resolution),
+  ];
+  for (const [name] of enabledToolingEntries(effectiveTooling)) {
+    if (internal.has(name) || pathIsBlocked(blocked, ["tooling", name])) continue;
+    const serviceTypeId = provenance[name]?.serviceTypeId;
+    const source = toolingIssueSource(provenance, name, []);
     const issue = (message: string, suggestion: string): PlannerIssue => ({
       rule: "landofile.tooling",
       path: ["tooling", name],
@@ -52,13 +87,13 @@ export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyAr
     }
   }
   if (resolution.unavailable.size === 0) {
-    const valid = validEventNames(effectiveTooling);
+    const valid = validEventNames(effectiveTooling, internalNames);
     const known = new Set(valid);
     for (const name of Object.keys(landofile.events ?? {})) {
-      if (known.has(name)) continue;
+      if (known.has(name) || pathIsBlocked(blocked, ["events", name])) continue;
       const suggestion = suggestionForUnknownKey(name, valid);
       issues.push(
-        attributePlannerIssue(landofile, {
+        attributePlannerIssue(resolution.provenance, {
           rule: "landofile.event",
           path: ["events", name],
           message: `Unknown app event ${name}.`,

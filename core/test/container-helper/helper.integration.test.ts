@@ -1,19 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Effect, Layer, Predicate, Stream } from "effect";
-
-import { logFileHelperCleanupArgv, logFileHelperExecArgv } from "@lando/container-runtime/container-helper";
+import { dirname, join } from "node:path";
+import { CONTAINER_HELPER_FILE, logFileHelperExecArgv } from "@lando/container-runtime/container-helper";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import { containerHelperDistPath } from "@lando/container-runtime/container-helper/source";
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
 import type { HostProxyRunLandoExecutorInput } from "@lando/engine/subsystems/host-proxy/dispatch";
+import {
+  HOST_PROXY_CREDENTIALS_NAME,
+  hostProxyContainerDirectory,
+} from "@lando/engine/subsystems/host-proxy/run-directory";
 import { createHostProxyRunLandoSession } from "@lando/engine/subsystems/host-proxy/transport";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, type CommandResultEnvelope } from "@lando/sdk/schema";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-
-import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
+import { Effect, Layer, Predicate, Stream } from "effect";
 
 // Drives the real Go helper built by `bun run build:container-helper` so the
 // link-time env policy and both wire protocols stay in sync with TypeScript.
@@ -31,11 +34,35 @@ const tempRoot = async (): Promise<string> => {
   return dir;
 };
 
+test("a source-built helper is delivered from the cache and leaves dist untouched", async () => {
+  // Given the helper built from this checkout's sources.
+  const cacheRoot = await tempRoot();
+  // When Lando resolves it, which also publishes the scaffold command shims.
+  const resolved = await Effect.runPromise(
+    resolveContainerHelper(hostTarget, { standalone: false, env: process.env, cacheRoot }),
+  );
+  // Then the delivered copy is digest-addressed in the cache, and dist keeps only the binary.
+  expect(resolved.path).toBe(
+    AbsolutePath.make(join(cacheRoot, `linux-${hostTarget.arch}`, resolved.digest, CONTAINER_HELPER_FILE)),
+  );
+  expect(await readdir(dirname(containerHelperDistPath(hostTarget.arch)))).toEqual([CONTAINER_HELPER_FILE]);
+});
+
 /** The client role is selected by the invoked name, as in a container's /usr/local/bin/lando. */
 const landoClient = async (role = "lando"): Promise<string> => {
   const link = join(await tempRoot(), role);
   await symlink(await helperPath(), link);
   return link;
+};
+
+const credentialsFile = async (): Promise<string> => {
+  const path = join(await tempRoot(), "credentials");
+  await writeFile(
+    path,
+    JSON.stringify({ version: 1, app: "demo", session: "session-id", token: "secret-token" }),
+    { mode: 0o444 },
+  );
+  return path;
 };
 
 const captureRunLando = async (
@@ -74,9 +101,7 @@ const captureRunLando = async (
       cwd: "/tmp",
       env: {
         LANDO_HOST_PROXY_URL: `http://127.0.0.1:${address.port}`,
-        LANDO_HOST_PROXY_TOKEN: "secret-token",
-        LANDO_HOST_PROXY_SESSION: "session-id",
-        LANDO_HOST_PROXY_APP: "demo",
+        LANDO_HOST_PROXY_CREDENTIALS_FILE: await credentialsFile(),
         LANDO_HOST_PROXY_DEPTH: "0",
         ...extraEnv,
       },
@@ -122,9 +147,7 @@ describe.skipIf(process.platform !== "linux")("host-proxy client role", () => {
         cwd: "/tmp",
         env: {
           LANDO_HOST_PROXY_URL: `http://127.0.0.1:${address.port}`,
-          LANDO_HOST_PROXY_TOKEN: "secret-token",
-          LANDO_HOST_PROXY_SESSION: "session",
-          LANDO_HOST_PROXY_APP: "demo",
+          LANDO_HOST_PROXY_CREDENTIALS_FILE: await credentialsFile(),
           SECRET: "never-forwarded",
         },
         stdout: "pipe",
@@ -166,7 +189,6 @@ describe.skipIf(process.platform !== "linux")("host-proxy client role", () => {
       SECRET_TOKEN: "do-not-forward",
     });
     expect(body.env).toEqual({
-      LANDO_APP_NAME: "demo",
       LC_ALL: "en_US.UTF-8",
       LANG: "en_US.UTF-8",
       TERM: "xterm-256color",
@@ -189,6 +211,44 @@ describe.skipIf(process.platform !== "linux")("host-proxy client role", () => {
     const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
     expect(exitCode).toBe(127);
     expect(stderr).toBe("Missing LANDO_HOST_PROXY_SOCKET or LANDO_HOST_PROXY_URL for host-proxy runLando.\n");
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("service-run role", () => {
+  test("delivers the stop signal to a program a shell started", async () => {
+    const helper = await helperPath();
+    const dir = await tempRoot();
+    const ready = join(dir, "ready");
+    const stopped = join(dir, "stopped");
+    const script = join(dir, "server.sh");
+    await writeFile(
+      script,
+      `trap 'echo stopped > ${stopped}; exit 0' TERM\necho ready > ${ready}\nwhile :; do sleep 0.1; done\n`,
+      { mode: 0o755 },
+    );
+    const proc = Bun.spawn({
+      cmd: [
+        helper,
+        "service-run",
+        "--stop-signal",
+        "15",
+        "--stop-timeout",
+        "4",
+        "--",
+        "sh",
+        "-c",
+        `sh ${script}`,
+      ],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const deadline = Date.now() + 5_000;
+    while (Bun.file(ready).size === 0 && Date.now() < deadline) await Bun.sleep(20);
+    expect(Bun.file(ready).size).toBeGreaterThan(0);
+    proc.kill("SIGTERM");
+    const exitCode = await proc.exited;
+    expect(exitCode).toBe(0);
+    expect(await Bun.file(stopped).text()).toBe("stopped\n");
   });
 });
 
@@ -223,16 +283,6 @@ describe.skipIf(process.platform !== "linux")("log-file role", () => {
     });
     expect(close).toEqual({ ok: true });
   });
-
-  test("refuses to clean up a path outside its install directory", async () => {
-    const proc = Bun.spawn({
-      cmd: [...logFileHelperCleanupArgv(await helperPath(), "/tmp")],
-      stdout: "pipe",
-    });
-    const [exitCode, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-    expect(exitCode).toBe(0);
-    expect(JSON.parse(stdout)).toEqual({ ok: false, code: "EPROTO", message: "invalid helper cleanup path" });
-  });
 });
 
 const sessionLayers = Layer.mergeAll(
@@ -243,6 +293,7 @@ const sessionLayers = Layer.mergeAll(
       publish: () => Effect.void,
       subscribe: () => Stream.die("unused"),
       subscribeQueue: Effect.die("unused"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("unused"),
       query: () => Effect.die("unused"),
       waitFor: () => Effect.die("unused"),
@@ -252,14 +303,6 @@ const sessionLayers = Layer.mergeAll(
 
 describe.skipIf(process.platform !== "linux")("host-proxy client against a real host session", () => {
   test("installs as the session client and forwards argv, remapped cwd, tty, and filtered env", async () => {
-    const envelope: CommandResultEnvelope = {
-      apiVersion: "v4",
-      command: "app:open",
-      ok: true,
-      result: { app: "demo", targets: [], launch: "printed" },
-      warnings: [],
-      deprecations: [],
-    };
     let captured: HostProxyRunLandoExecutorInput | undefined;
     const session = await Effect.runPromise(
       createHostProxyRunLandoSession({
@@ -269,7 +312,7 @@ describe.skipIf(process.platform !== "linux")("host-proxy client against a real 
         callerService: "web",
         executor: (request) => {
           captured = request;
-          return Effect.succeed({ envelope, exitCode: 0 });
+          return Effect.succeed({ stdout: "https://demo.lndo.site\n", stderr: "", exitCode: 0 });
         },
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() },
         shimArtifactPath: await helperPath(),
@@ -284,9 +327,10 @@ describe.skipIf(process.platform !== "linux")("host-proxy client against a real 
         cwd: "/tmp",
         env: {
           LANDO_HOST_PROXY_SOCKET: session.socketPath ?? "",
-          LANDO_HOST_PROXY_TOKEN: session.token,
-          LANDO_HOST_PROXY_SESSION: session.sessionId,
-          LANDO_HOST_PROXY_APP: session.appId,
+          LANDO_HOST_PROXY_CREDENTIALS_FILE: join(
+            hostProxyContainerDirectory(dirname(session.shimPath)),
+            HOST_PROXY_CREDENTIALS_NAME,
+          ),
           LANDO_HOST_PROXY_CALLER: "web",
           LANG: "C.UTF-8",
           OPENCODE: "1",
@@ -302,13 +346,17 @@ describe.skipIf(process.platform !== "linux")("host-proxy client against a real 
       ]);
       expect(stderr).toBe("");
       expect(exitCode).toBe(0);
-      expect(stdout).toContain('"ok":true');
-      expect(captured).toEqual({
+      expect(stdout).toBe("https://demo.lndo.site\n");
+      expect(captured).toMatchObject({
         argv: ["open", "--print"],
         commandId: "app:open",
         cwd: "/srv/apps/demo",
         tty: false,
-        env: { LANDO_HOST_PROXY_CALLER: "web", LANDO_HOST_PROXY_DEPTH: "1", LANG: "C.UTF-8", OPENCODE: "1" },
+        env: { LANDO_HOST_PROXY_DEPTH: "1", LANG: "C.UTF-8", OPENCODE: "1" },
+        app: { kind: "user", id: "demo", root: "/srv/apps/demo" },
+        mount: { containerRoot: "/app", hostRoot: "/srv/apps/demo" },
+        callerService: "web",
+        depth: 0,
       });
     } finally {
       await session.close();

@@ -1,8 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 import type {
   AppPlanner,
@@ -143,7 +142,6 @@ describe("@lando/core/testing package export", () => {
     expect(testing.loadLandofileFile).toBeFunction();
     expect(testing.PluginRegistryLayer.layerWith).toBeFunction();
     expect(testing.makePluginStateStore).toBeFunction();
-    expect(testing.mergeDefaultExcludes).toBeFunction();
     expect(testingTypeExportCheck.options).toEqual({});
     expect(corePackage.exports["./testing"]).toEqual({
       types: "./src/testing/index.ts",
@@ -202,7 +200,7 @@ describe("@lando/core/testing package export", () => {
         [
           process.execPath,
           "-e",
-          "const mod = await import('@lando/core/testing'); const names = ['AppPlanner', 'AppPlannerLayer.layer', 'LandoEventService.layer', 'L337_BASE_DEFAULT_FEATURE_IDS', 'LANDO_BASE_DEFAULT_FEATURE_IDS', 'PluginRegistryLayer.layer', 'ProviderExecToolingEngine.layer', 'ScenarioContext', 'TestClock', 'TestDataMover', 'TestDataset', 'TestRemoteSource', 'TestRuntimeLayer', 'TestRuntimeProvider', 'TestTunnelService', 'validateAuthoredAppMount', 'applyAuthoredHealthcheck', 'buildKeyForService', 'composeService', 'createBufferedRendererIO', 'loadLandofileFile', 'localRemoteSource', 'PluginRegistryLayer.layerWith', 'makePluginStateStore', 'makeTestDataMover', 'makeTestDataset', 'makeTestRemoteSource', 'makeTestRuntime', 'makeTestTunnelService', 'mergeDefaultExcludes', 'provideTestRuntime', 'withScenarioContext', 'withService']; const missing = names.filter((name) => name.split('.').reduce((value, key) => value?.[key], mod) === undefined); console.log(mod.TestRuntimeProvider.id); console.log(JSON.stringify(missing)); console.log(Bun.resolveSync('@lando/core/testing', process.cwd())); process.exit(missing.length === 0 ? 0 : 1);",
+          "const mod = await import('@lando/core/testing'); const names = ['AppPlanner', 'AppPlannerLayer.layer', 'LandoEventService.layer', 'L337_BASE_DEFAULT_FEATURE_IDS', 'LANDO_BASE_DEFAULT_FEATURE_IDS', 'PluginRegistryLayer.layer', 'ProviderExecToolingEngine.layer', 'ScenarioContext', 'TestClock', 'TestDataMover', 'TestDataset', 'TestRemoteSource', 'TestRuntimeLayer', 'TestRuntimeProvider', 'TestTunnelService', 'validateAuthoredAppMount', 'applyAuthoredHealthcheck', 'buildKeyForService', 'composeService', 'createBufferedRendererIO', 'loadLandofileFile', 'localRemoteSource', 'PluginRegistryLayer.layerWith', 'makePluginStateStore', 'makeTestDataMover', 'makeTestDataset', 'makeTestRemoteSource', 'makeTestRuntime', 'makeTestTunnelService', 'provideTestRuntime', 'withScenarioContext', 'withService']; const missing = names.filter((name) => name.split('.').reduce((value, key) => value?.[key], mod) === undefined); console.log(mod.TestRuntimeProvider.id); console.log(JSON.stringify(missing)); console.log(Bun.resolveSync('@lando/core/testing', process.cwd())); process.exit(missing.length === 0 ? 0 : 1);",
         ],
         consumerDir,
       );

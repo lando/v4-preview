@@ -1,0 +1,15 @@
+name: dotenv-demo
+primary: web
+services:
+  web:
+    type: "php:8.4"
+    dotenv:
+      seed: .env.example
+      values:
+        DB_HOST: database
+        DB_PORT: "{{ services.database.port }}"
+        DB_DATABASE: "{{ services.database.creds.database }}"
+        DB_USERNAME: "{{ services.database.creds.user }}"
+        DB_PASSWORD: "{{ services.database.creds.password }}"
+  database:
+    type: "mariadb:11.4"

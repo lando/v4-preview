@@ -2,7 +2,7 @@
 id: magento
 provider: test
 timeout: 90000
-tags: [beta, docs, magento, php, mariadb, opensearch, service]
+tags: [docs, magento, php, mariadb, opensearch, service]
 ---
 
 # Run Magento Open Source with Mage-OS
@@ -21,20 +21,15 @@ Save this as `.lando.yml` in your project directory:
 
 ```yaml
 name: mageos
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     webroot: pub
     allowOverride: true
-    build:
-      artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev && rm -rf /var/lib/apt/lists/*"
-        - "docker-php-ext-install -j\"$(nproc)\" bcmath ftp soap sockets xsl"
-    mounts:
-      - source: ./php.ini
-        target: /usr/local/etc/php/conf.d/zz-magento.ini
-        readOnly: true
+    extensions: [ftp, soap, sockets, xsl]
+    ini:
+      memory_limit: 2G
   database:
     type: mariadb
     creds:
@@ -57,15 +52,21 @@ tooling:
     dir: /app
     user: www-data
     description: Run bin/magento inside the appserver service.
+  magento-install:
+    service: appserver
+    cmd:
+      - php
+      - bin/magento
+      - setup:install
+      - "--base-url={{ services.appserver.url }}/"
+      - "--base-url-secure={{ services.appserver.url }}/"
+    dir: /app
+    user: www-data
+    wrapper: true
+    description: Install the store at the URL Lando publishes.
 ```
 
-These sample credentials initialize a new database. If you followed an earlier version of this guide, keep your existing database credentials and Magento connection settings. Editing `creds` does not change the password stored in an existing MariaDB volume. Don't delete the volume to match this example; see [MariaDB's initialization rules](https://mariadb.com/docs/server/server-management/automated-mariadb-deployment-and-administration/docker-and-mariadb/mariadb-server-docker-official-image-environment-variables).
-
-Save this as `php.ini` beside it:
-
-```ini
-memory_limit = 2G
-```
+These sample credentials initialize a new database. If you followed an earlier version of this guide, keep your existing database credentials and Magento connection settings rather than changing them to match the example. If you intentionally change `creds`, `lando start` applies the new settings to MariaDB without deleting its data. Update Magento's connection files separately. See [Keep database credentials in sync](../tooling/db-creds-apply.mdx).
 
 Start the services and check their versions:
 
@@ -85,7 +86,7 @@ Check that the version commands succeed and `lando info` lists an HTTPS URL for 
 
 ## Install Mage-OS
 
-Composer's installer plugins must run to place Magento's files. The PHP service runs Composer as root inside its container; `COMPOSER_ALLOW_SUPERUSER` makes that choice explicit rather than depending on Composer's container detection. Only do this with project code and packages you trust: Composer plugins and scripts can modify the mounted project. See [Composer's container guidance](https://getcomposer.org/doc/faqs/how-to-install-untrusted-packages-safely.md).
+Composer's installer plugins must run to place Magento's files. On Linux with the default managed provider, Composer runs as the project user, `www-data`, whose app-file writes belong to your host user. On platforms where commands still default to root, `COMPOSER_ALLOW_SUPERUSER` permits those plugins explicitly. Only do this with project code and packages you trust: Composer plugins and scripts can modify the mounted project. See [Composer's container guidance](https://getcomposer.org/doc/faqs/how-to-install-untrusted-packages-safely.md).
 
 `composer create-project` needs an empty directory. Create the project skeleton in a fresh temporary directory inside `appserver`, then copy it into `/app` and install its dependencies there. Don't run this over an existing project:
 
@@ -101,22 +102,11 @@ lando composer show mage-os/product-community-edition
 lando exec appserver -- test -f /app/bin/magento
 ```
 
-The package version should be `3.6.0`, all platform requirements should pass, and `bin/magento` should exist. Don't bypass a missing extension with `--ignore-platform-reqs`. The build steps add `bcmath`, `ftp`, `soap`, `sockets`, and `xsl` to Lando's stock PHP image; Composer checks the installed packages against the complete PHP extension set.
+The package version should be `3.6.0`, all platform requirements should pass, and `bin/magento` should exist. Don't bypass a missing extension with `--ignore-platform-reqs`. `extensions:` adds `ftp`, `soap`, `sockets`, and `xsl` to Lando's stock PHP image, which already loads `bcmath`; Composer checks the installed packages against the complete PHP extension set. If it names a missing extension, [add it to the list](./php-customization.mdx#add-a-php-extension).
 
-Set permissions for this new development project. The first ownership command assigns files the numeric UID that owns `/app` inside the container and Apache's `www-data` group. The next command keeps existing file sessions in `var/session` owned by `www-data`. On a direct Linux bind mount, the source UID normally belongs to your host user. A VM or file-sync provider can use a different container-side owner, so also check host editing below. The `chmod` commands give the group read access and directory traversal across the source, then write access to Magento's writable paths:
+Magento needs write access to `app/etc`, `generated`, `pub/media`, `pub/static`, `var`, and `vendor`. The project user lets Composer, Magento tooling, and PHP web workers share ownership on Linux with the default managed provider, so this setup needs no ownership transfer or group-write workaround. Check access as the same account that serves PHP:
 
 ```sh
-lando exec appserver -- sh -eu -c '
-  cd /app
-  chown -R "$(stat -c %u /app):www-data" /app
-  if [ -d var/session ]; then
-    chown -R www-data:www-data var/session
-  fi
-  chmod -R g+rX /app
-  chmod g+ws /app
-  find app/etc generated pub/media pub/static var vendor -type d -exec chmod g+ws {} +
-  find app/etc generated pub/media pub/static var vendor -type f -exec chmod g+w {} +
-'
 lando exec appserver --user www-data -- sh -eu -c '
   cd /app
   for path in . app/etc generated pub/media pub/static var vendor; do
@@ -135,16 +125,14 @@ The container check must exit successfully. From the same host project directory
 test -w composer.json && test -w app
 ```
 
-Confirm that your editor can save a source file. If the host check fails, fix the ownership or file-sync mapping for your provider before continuing; don't assign the whole project to `www-data` or use world-writable permissions. The application root also needs write access for a [known Mage-OS 3.6.0 regeneration-lock issue](https://mage-os.org/releases/2026-10-14-mage-os-3-6-0-release/). These are development permissions, not production hardening. Repeat the permissions step after Composer changes if a Magento command reports a write-permission error.
+Confirm that your editor can save a source file. The application root also needs write access for a [known Mage-OS 3.6.0 regeneration-lock issue](https://mage-os.org/releases/2026-10-14-mage-os-3-6-0-release/), which is why the container check includes `.`. If a directory check fails on another platform or provider, see [Who owns your app files](./file-ownership.mdx). Keep host editing working too; do not assign the whole project to `www-data` or use world-writable permissions. A deployment with separate filesystem and web users still needs Magento's shared-group permissions policy; this local setup uses the same account for both.
 
 Keep Magento commands and cron running as `www-data`, as the tooling task does. Don't reassign existing files in `var/session` to your host UID: PHP checks session ownership, not just write access. If a page reports `Session data file is not created by your uid`, check the session-file owner inside `appserver` and your provider's filesystem mapping before adding permissions. For Docker through WSL, use the Linux-filesystem project location above.
 
-Run the installer. Replace both `<appserver-url>` values with the HTTPS URL from `lando info`, without a trailing slash; the command adds it. Replace `<admin-password>` with a unique password of at least 12 characters, including letters and numbers. Keep the quotes. Use these credentials only for this local store; command-line passwords can appear in shell history and process listings.
+Run the installer with the `magento-install` task. It passes `--base-url` and `--base-url-secure` for you, reading `{{ services.appserver.url }}`, the address Lando published at the last `lando start`, so you don't copy it from `lando info`. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events). Replace `<admin-password>` with a unique password of at least 12 characters, including letters and numbers. Keep the quotes. Use these credentials only for this local store; command-line passwords can appear in shell history and process listings.
 
 ```sh
-lando magento setup:install \
-  --base-url='<appserver-url>/' \
-  --base-url-secure='<appserver-url>/' \
+lando magento-install \
   --use-secure=1 --use-secure-admin=1 \
   --db-host=database --db-name=magento --db-user=magento --db-password=magento \
   --search-engine=opensearch --opensearch-host=search --opensearch-port=9200 \
@@ -174,30 +162,46 @@ lando magento cache:clean
 lando magento module:status Magento_TwoFactorAuth
 ```
 
-Check that the module is disabled, then open `<appserver-url>/admin` and log in as `admin` with your chosen password. Check that the dashboard loads. Don't use `--force` to bypass module dependencies if disabling fails.
+Check that the module is disabled, then open `/admin` on the appserver URL from `lando info` and log in as `admin` with your chosen password. Check that the dashboard loads. Don't use `--force` to bypass module dependencies if disabling fails.
 
 Keep 2FA enabled on shared or production stores. To restore it here, run `lando magento module:enable Magento_TwoFactorAuth`, `lando magento setup:upgrade`, and `lando magento cache:clean`, then [configure 2FA](https://experienceleague.adobe.com/en/docs/commerce-admin/systems/security/tfa/security-two-factor-authentication) before relying on Admin access.
 
-## Run background jobs while you work
+## Run Magento cron on a schedule
 
-A page loading doesn't mean Magento's scheduled work is running. Index updates, price rules, emails, and other jobs need cron. This Landofile doesn't start a cron daemon, and `cron:install` alone wouldn't start one.
+A page loading doesn't mean Magento's scheduled work is running. Index updates, price rules, emails, and other jobs need `cron:run` every minute. Add a `schedule:` job to `appserver` in `.lando.yml`, next to its existing keys:
 
-For a local development session, open a second host terminal in the project directory and leave this loop running. It uses the same `www-data` user as the Magento tooling task. Stop it with Ctrl+C before stopping the app:
-
-```sh
-while true; do
-  lando magento cron:run
-  sleep 60
-done
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: magento-cron
+        every: "* * * * *"
+        run: [php, /app/bin/magento, "cron:run"]
+        user: www-data
 ```
 
-The first run schedules work. Later runs execute jobs once their scheduled time arrives; running the command twice immediately isn't enough. After a few minutes, check the job history from your first terminal:
+The job runs the same `bin/magento` as `lando magento`, as the same `www-data` user. Apply it and check that Lando sees the job:
+
+```sh
+lando restart
+lando schedule:list
+```
+
+The list should show `magento-cron` on `appserver`, user `www-data`, with a next run time within the minute. Lando runs the job in a sidecar service named `appserver-schedule-www-data`, which shares the code, mounts, and environment of `appserver`. It starts and stops with the app, so there's nothing to launch by hand.
+
+To trigger a run without waiting, or to see its output in your terminal:
+
+```sh
+lando schedule:run magento-cron
+```
+
+The first run schedules work. Later runs execute jobs once their scheduled time arrives; running the command twice immediately isn't enough. After a few minutes, check the job history:
 
 ```sh
 lando mariadb -e 'SELECT status, COUNT(*) AS jobs FROM cron_schedule GROUP BY status'
 ```
 
-Look for completed jobs with `success` status. Pending future jobs are normal. For failed or missed jobs, inspect `var/log/cron.log` and `var/log/exception.log` inside `appserver`. This loop stops with your terminal and isn't a production scheduler. See [Configure and run cron jobs](https://experienceleague.adobe.com/en/docs/commerce-operations/configuration-guide/cli/configure-cron-jobs) for a persistent setup.
+Look for completed jobs with `success` status. Pending future jobs are normal. For failed or missed jobs, run `lando schedule:list`: it shows `magento-cron`'s last run and, when that run failed, the last lines it wrote. Read the timed runs' full output with `lando logs --service appserver-schedule-www-data`, then inspect `var/log/cron.log` and `var/log/exception.log` inside `appserver`. Runs missed while the app was stopped aren't replayed. See [Run scheduled jobs](./schedule.mdx) for the other `schedule:` options, and [Configure and run cron jobs](https://experienceleague.adobe.com/en/docs/commerce-operations/configuration-guide/cli/configure-cron-jobs) for a production setup.
 
 ## Reindex and check search
 
@@ -270,14 +274,14 @@ This command checks PHP style, not whether the module works or its XML is valid.
 ## Adjust the development setup
 
 - `webroot: pub` keeps non-public application files outside Apache's document root. `allowOverride: true` enables Magento's `.htaccess` rules; Lando enables `mod_rewrite` for this PHP service.
-- `php.ini` applies the same 2 GB memory limit to CLI PHP and Apache. `lando magento` runs from `/app` as `www-data`, matching the web server's PHP worker.
+- `ini:` applies the same 2 GB memory limit to CLI PHP and Apache. See [Change PHP settings](./php-settings.mdx). `lando magento` runs from `/app` as `www-data`, matching the web server's PHP worker.
 - `database` and `search` are internal service names, not hostnames to open in your browser. OpenSearch's security plugin is disabled. Don't publish its port for other machines.
-- `vendor` lives in a service volume by default, so your host editor won't see it. To keep it in your host project instead, add `appMount: { target: /app, includes: [vendor] }` to `appserver`, run `lando start`, then `lando composer install` and repeat the permissions step. Changing the mount doesn't copy dependencies out of the old volume. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx).
+- `vendor` is in your project directory, so your host editor reads the same packages PHP does. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx).
 - This small local stack uses filesystem caches and the database-backed message queue. Redis or Valkey, RabbitMQ, Varnish, email delivery, and production deployment need their own configuration; they aren't established by this walkthrough.
 
 ## Check the config
 
-`lando app:config:lint` validates the Landofile and `lando app:config` prints its resolved values without starting containers. The executable checks below cover configuration only. They don't build the PHP extensions, run Composer, install Magento, exercise cron, or prove that the storefront works.
+`lando app:config:lint` validates the Landofile and `lando app:config` prints its resolved values without starting containers. The executable checks below cover configuration only. They use the finished Landofile, with the `schedule:` job added. They don't build the PHP extensions, run Composer, install Magento, exercise cron, or prove that the storefront works.
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -290,31 +294,36 @@ This command checks PHP style, not whether the module works or its XML is valid.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"pub\",\\s*\"allowOverride\":\\s*true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "bcmath ftp soap sockets xsl" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-magento\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.appserver.extensions" expect={{ stdout: "[\"ftp\",\"soap\",\"sockets\",\"xsl\"]\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ini\":\\s*\\{\"memory_limit\":\\s*\"2G\"\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"search\":\\s*\\{[^}]*\"type\":\\s*\"opensearch\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"user\":\\s*\"www-data\",\\s*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\"php\"\\s*,\\s*\"bin/magento\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"--base-url-secure=\\{\\{ services\\.appserver\\.url \\}\\}/\"" } }} />
+      <Run command="lando schedule:list --format=json" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\",\\s*\"name\":\\s*\"magento-cron\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"user\":\\s*\"www-data\"" } }} />
     </Step>
   </Scenario>
 </Guide>
 
 ## Stop or remove the local app
 
-Stop the cron loop first. To pause the app without removing containers, run `lando stop`. To remove its containers and networks, run:
+To pause the app, run `lando stop`. It keeps the containers, and the cron sidecar stops with them. To remove its containers and networks, run:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-By default, the database, OpenSearch, and `vendor` volumes remain. Run `lando start` when you want to use the store again, and restart the cron loop.
+With `--keep-data`, the database and OpenSearch volumes remain. Run `lando start` when you want to use the store again; Magento cron starts with it.
 
-Adding `--volumes` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
+Omitting `--keep-data` permanently deletes those volumes. It doesn't remove the application files or `app/etc/env.php` from your project. Back up anything you need before deleting data; for a clean reinstall, use a new empty project directory rather than rerunning `setup:install` against leftover configuration.
 
 ## Next
 
-- [Customize PHP](./php-customization.mdx) for build steps, PHP settings, and database clients
+- [Customize PHP](./php-customization.mdx) for more extensions, PHP settings, and database clients
 - [Add OpenSearch](./opensearch.mdx) for the search service on its own
 - [Add MariaDB](./mariadb.mdx) for credentials and connection details
+- [Run scheduled jobs](./schedule.mdx) for more `schedule:` jobs, users, and timezones
 - [Run commands inside a service](../cli/exec.mdx) for `lando exec` and `--user`

@@ -3,8 +3,6 @@ import { resolve } from "node:path";
 
 import { bounded, valueAfter, writeAcceptanceReport } from "./_acceptance-harness.ts";
 
-const CHECK_SECTIONS = ["provider", "subsystems", "globalApp", "mcp"] as const;
-
 export interface PlatformReadinessDoctorCommandResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -33,30 +31,30 @@ const parseStdoutJson = (stdout: string): unknown | undefined => {
   }
 };
 
-const sectionChecks = (section: unknown): readonly unknown[] => {
-  if (!isRecord(section)) return [];
-  const checks = section.checks;
-  return Array.isArray(checks) ? checks : [];
-};
-
 const checkFailed = (check: unknown): boolean => isRecord(check) && check.status === "fail";
 
-const isPassingSetupReadiness = (check: unknown): boolean => {
-  if (!isRecord(check)) return false;
-  if (check.name !== "setup-readiness" || check.status !== "pass") return false;
-  const runtime = check.runtime;
-  return isRecord(runtime) && runtime.running === true;
-};
+const isDoctorSelf = (check: unknown): boolean => isRecord(check) && check.name === "doctor-self";
+
+const isPassingSetupReadiness = (check: unknown): boolean =>
+  isRecord(check) && check.name === "setup-readiness" && check.status === "pass";
+
+const confirmsDelegatedCgroups = (check: unknown): boolean =>
+  isRecord(check) &&
+  check.name === "managed-runtime-container-cgroups" &&
+  check.status === "pass" &&
+  isRecord(check.context) &&
+  check.context.servicePlacement === "delegated";
 
 export const classifyPlatformReadinessDoctorResult = (
   result: PlatformReadinessDoctorCommandResult,
+  { requireDelegatedCgroups = false }: { readonly requireDelegatedCgroups?: boolean } = {},
 ): PlatformReadinessDoctorClassification => {
   if (result.exitCode !== 0) {
     return failed(`Doctor exited with code ${result.exitCode}.`);
   }
 
   const parsed = parseStdoutJson(result.stdout);
-  if (parsed === undefined || !isRecord(parsed)) {
+  if (!isRecord(parsed)) {
     return failed("Doctor stdout was not a JSON object.");
   }
   if (parsed.apiVersion !== "v4") {
@@ -73,18 +71,18 @@ export const classifyPlatformReadinessDoctorResult = (
   if (!isRecord(report)) {
     return failed("Doctor envelope result was not an object.");
   }
-  if (isRecord(report.self)) {
-    return failed("Doctor report included a self object.");
+  const checks: readonly unknown[] = Array.isArray(report.checks) ? report.checks : [];
+  if (checks.some(isDoctorSelf)) {
+    return failed("Doctor report included a doctor-self failure.");
   }
-
-  for (const section of CHECK_SECTIONS) {
-    if (sectionChecks(report[section]).some(checkFailed)) {
-      return failed(`Doctor report included a failing ${section} check.`);
-    }
+  if (checks.some(checkFailed)) {
+    return failed("Doctor report included a failing check.");
   }
-
-  if (!sectionChecks(report.provider).some(isPassingSetupReadiness)) {
-    return failed("Doctor report did not include a passing setup-readiness check with a running runtime.");
+  if (!checks.some(isPassingSetupReadiness)) {
+    return failed("Doctor report did not include a passing setup-readiness check.");
+  }
+  if (requireDelegatedCgroups && !checks.some(confirmsDelegatedCgroups)) {
+    return failed("Doctor did not confirm the managed runtime is running in a delegated cgroup.");
   }
 
   return { outcome: "passed", exitCode: 0 };
@@ -93,6 +91,7 @@ export const classifyPlatformReadinessDoctorResult = (
 interface CliOptions {
   readonly binary: string;
   readonly report: string;
+  readonly requireDelegatedCgroups: boolean;
 }
 
 class PlatformReadinessDoctorArgumentError extends Error {
@@ -107,10 +106,14 @@ const parseCliOptions = (args: readonly string[]): CliOptions => {
   const report = valueAfter(args, "--report");
   if (binary === undefined || report === undefined) {
     throw new PlatformReadinessDoctorArgumentError(
-      "Usage: platform-readiness-doctor.ts --binary <path> --report <path>",
+      "Usage: platform-readiness-doctor.ts --binary <path> --report <path> [--require-delegated-cgroups]",
     );
   }
-  return { binary: resolve(binary), report: resolve(report) };
+  return {
+    binary: resolve(binary),
+    report: resolve(report),
+    requireDelegatedCgroups: args.includes("--require-delegated-cgroups"),
+  };
 };
 
 const main = async (args: readonly string[]): Promise<void> => {
@@ -123,7 +126,7 @@ const main = async (args: readonly string[]): Promise<void> => {
     new Response(proc.stderr).text(),
   ]);
   const result = { exitCode, stdout, stderr } satisfies PlatformReadinessDoctorCommandResult;
-  const classification = classifyPlatformReadinessDoctorResult(result);
+  const classification = classifyPlatformReadinessDoctorResult(result, options);
   const report = {
     schemaVersion: 1,
     id: "platform-readiness-doctor",

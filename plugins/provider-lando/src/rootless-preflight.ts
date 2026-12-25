@@ -1,8 +1,20 @@
 import { existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
+import {
+  type ManagedRuntimeBaseResolution,
+  type ManagedRuntimeDirFsSeam,
+  type ManagedRuntimeDirSeams,
+  type RuntimeBaseRejection,
+  managedRuntimeBaseRemediation,
+  resolveManagedRuntimeBase,
+  synchronousManagedRuntimeDirFsSeam,
+} from "@lando/container-runtime/podman/managed-runtime-base";
+import type { PrivateGroupHost } from "@lando/paths/private-group";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
+import { resolveProcessUserName } from "./user-manager.ts";
 import { hasHostSystemd } from "./user-systemd-session.ts";
 
 const PROVIDER_ID = "lando";
@@ -33,8 +45,16 @@ interface RootlessPrerequisiteCopy {
   readonly remediation: string;
 }
 
-interface RootlessPrerequisiteDetails {
+type RootlessPrerequisiteDetails = {
   readonly prerequisite: RootlessPrerequisite;
+  readonly candidates?: ReadonlyArray<RuntimeBaseRejection>;
+};
+
+export interface RootlessPrerequisiteErrorOptions {
+  readonly cause?: unknown;
+  readonly host?: CgroupsRemediationHost;
+  /** Rejected runtime base candidates when `prerequisite` is `xdg-runtime-dir`. */
+  readonly rejected?: ReadonlyArray<RuntimeBaseRejection>;
 }
 
 const rootlessPrerequisiteCopy: Record<RootlessPrerequisite, RootlessPrerequisiteCopy> = {
@@ -65,9 +85,9 @@ const rootlessPrerequisiteCopy: Record<RootlessPrerequisite, RootlessPrerequisit
       "Enable systemd user cgroup delegation (create /etc/systemd/system/user@.service.d/delegate.conf with `Delegate=cpu cpuset io memory pids`), run `systemctl daemon-reload`, then rerun `lando setup`. Alternatively, run `lando setup --provider=docker`.",
   },
   "xdg-runtime-dir": {
-    message: "Rootless Podman requires XDG_RUNTIME_DIR to be set for your session.",
+    message: "Rootless Podman requires a private runtime directory base for your session.",
     remediation:
-      "Start a full user session so XDG_RUNTIME_DIR is set, or export XDG_RUNTIME_DIR=/run/user/$(id -u), then rerun `lando setup`.",
+      "Ensure /run/user/$(id -u) exists, is owned by your user, and has mode 0700, or export XDG_RUNTIME_DIR to a directory with the same properties, then rerun `lando setup`.",
   },
 };
 
@@ -84,23 +104,58 @@ export const cgroupsV2DelegationRemediation = (host: CgroupsRemediationHost = {}
   return rootlessPrerequisiteCopy["cgroups-v2-delegation"].remediation;
 };
 
+/** Whether an error is the `xdg-runtime-dir` prerequisite carrying rejected base candidates. */
+export const isXdgRuntimeDirFailure = (
+  cause: unknown,
+): cause is Omit<ProviderUnavailableError, "details"> & {
+  readonly details: { readonly prerequisite: "xdg-runtime-dir" };
+} => {
+  if (!(cause instanceof ProviderUnavailableError)) return false;
+  const details = cause.details;
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    !Array.isArray(details) &&
+    "prerequisite" in details &&
+    details.prerequisite === "xdg-runtime-dir"
+  );
+};
+
 export class RootlessPrerequisiteError extends ProviderUnavailableError {
-  constructor(prerequisite: RootlessPrerequisite, cause?: unknown, host: CgroupsRemediationHost = {}) {
+  declare readonly details: {
+    readonly prerequisite: RootlessPrerequisite;
+    readonly candidates?: ReadonlyArray<RuntimeBaseRejection>;
+  };
+
+  constructor(prerequisite: RootlessPrerequisite, options: RootlessPrerequisiteErrorOptions = {}) {
     const copy = rootlessPrerequisiteCopy[prerequisite];
+    const rejected = options.rejected ?? [];
     const remediation =
-      prerequisite === "cgroups-v2-delegation" ? cgroupsV2DelegationRemediation(host) : copy.remediation;
+      prerequisite === "xdg-runtime-dir" && rejected.length > 0
+        ? `${managedRuntimeBaseRemediation(rejected)} Then rerun \`lando setup\`.`
+        : prerequisite === "cgroups-v2-delegation"
+          ? cgroupsV2DelegationRemediation(options.host ?? {})
+          : copy.remediation;
+    const details: RootlessPrerequisiteDetails = {
+      prerequisite,
+      ...(rejected.length === 0 ? {} : { candidates: rejected }),
+    };
     super({
       providerId: PROVIDER_ID,
       operation: "setup",
       message: copy.message,
       remediation,
-      details: { prerequisite } satisfies RootlessPrerequisiteDetails,
-      cause,
+      details,
+      ...(options.cause === undefined ? {} : { cause: options.cause }),
     });
   }
 
   get prerequisite(): RootlessPrerequisite {
-    return (this.details as RootlessPrerequisiteDetails).prerequisite;
+    return this.details.prerequisite;
+  }
+
+  get candidates(): ReadonlyArray<RuntimeBaseRejection> | undefined {
+    return this.details.candidates;
   }
 }
 
@@ -110,7 +165,8 @@ export interface RootlessProbeResults {
   readonly subidRangesDisjoint: boolean;
   readonly hasUidmapTools: boolean;
   readonly cgroupsV2Delegated: boolean;
-  readonly hasXdgRuntimeDir: boolean;
+  /** The resolved private runtime directory base and every rejected candidate. */
+  readonly xdgRuntimeDir: ManagedRuntimeBaseResolution;
 }
 
 export interface RootlessProbes {
@@ -220,26 +276,50 @@ export const hasCgroupsV2Delegation = (
 ): boolean => {
   if (uid === undefined || uid.length === 0) return false;
 
-  const userSlice = join(cgroupRoot, "user.slice");
-  // No systemd user hierarchy: Lando's managed runtime uses cgroupfs and does
-  // not need user-session controller delegation.
-  if (!existsSync(userSlice)) return true;
+  // Only a running user manager has controllers to delegate. Without one the managed runtime
+  // launches outside a delegated scope (doctor reports it), and setup plans lingering instead.
+  const managerCgroup = join(cgroupRoot, "user.slice", `user-${uid}.slice`, `user@${uid}.service`);
+  if (!existsSync(managerCgroup)) return true;
 
   try {
-    return (
-      readFileSync(
-        join(userSlice, `user-${uid}.slice`, `user@${uid}.service`, "cgroup.controllers"),
-        "utf8",
-      ).trim().length > 0
-    );
+    return readFileSync(join(managerCgroup, "cgroup.controllers"), "utf8").trim().length > 0;
   } catch {
     return false;
   }
 };
 
-export const makeSystemRootlessProbes = (env: Environment = process.env): RootlessProbes => ({
+/**
+ * Production uses sync realpath/stat so the rootless probe stays synchronous.
+ */
+interface RootlessRuntimeBaseSeams {
+  readonly fs?: ManagedRuntimeDirFsSeam;
+  readonly getuid?: () => number | undefined;
+  /** Path only used so the resolver can realpath a runtime identity. */
+  readonly runtimeDirForProbe?: string;
+  readonly accountHost?: PrivateGroupHost;
+}
+
+/** Synchronous runtime base resolution for the rootless probe contract, with rejection reasons. */
+export const resolveRootlessRuntimeBase = (
+  env: Environment = process.env,
+  seams: RootlessRuntimeBaseSeams = {},
+): ManagedRuntimeBaseResolution => {
+  const runtimeDir = seams.runtimeDirForProbe ?? process.cwd();
+  const managedSeams: ManagedRuntimeDirSeams = {
+    fs: seams.fs ?? synchronousManagedRuntimeDirFsSeam,
+    getuid: seams.getuid ?? (() => process.getuid?.()),
+    env,
+    ...(seams.accountHost === undefined ? {} : { accountHost: seams.accountHost }),
+  };
+  return Effect.runSync(resolveManagedRuntimeBase(runtimeDir, managedSeams));
+};
+
+export const makeSystemRootlessProbes = (
+  env: Environment = process.env,
+  seams: RootlessRuntimeBaseSeams = {},
+): RootlessProbes => ({
   probe: () => {
-    const user = env.USER;
+    const user = resolveProcessUserName(env);
     const subuid =
       typeof user === "string" && user.length > 0
         ? probeSubordinateIdFile("/etc/subuid", user)
@@ -256,7 +336,7 @@ export const makeSystemRootlessProbes = (env: Environment = process.env): Rootle
       hasUidmapTools:
         hasExecutableOnPath("newuidmap", env.PATH) && hasExecutableOnPath("newgidmap", env.PATH),
       cgroupsV2Delegated: hasCgroupsV2Delegation("/sys/fs/cgroup", uidFromRuntimeDir(env.XDG_RUNTIME_DIR)),
-      hasXdgRuntimeDir: typeof env.XDG_RUNTIME_DIR === "string" && env.XDG_RUNTIME_DIR.length > 0,
+      xdgRuntimeDir: resolveRootlessRuntimeBase(env, seams),
     };
   },
 });
@@ -283,11 +363,13 @@ export const classifyRootlessFailure = (
   }
 
   if (!results.cgroupsV2Delegated) {
-    return new RootlessPrerequisiteError("cgroups-v2-delegation", undefined, host);
+    return new RootlessPrerequisiteError("cgroups-v2-delegation", { host });
   }
 
-  if (!results.hasXdgRuntimeDir) {
-    return new RootlessPrerequisiteError("xdg-runtime-dir");
+  if (results.xdgRuntimeDir.privateRuntimeDir === undefined) {
+    return new RootlessPrerequisiteError("xdg-runtime-dir", {
+      rejected: results.xdgRuntimeDir.rejected,
+    });
   }
 
   return undefined;

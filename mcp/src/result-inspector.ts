@@ -92,11 +92,11 @@ export const inspectMcpCommandOutcome = (
 ): Effect.Effect<CommandResultOutcome, McpTransportError> =>
   Effect.try({
     try: (): CommandResultOutcome => {
+      // A void command has no result to inspect; its envelope omits `result`, as the CLI's does.
       if (outcome._tag === "success")
-        return {
-          _tag: "success",
-          value: new BoundedDataInspector("MCP command result").inspect(outcome.value),
-        };
+        return outcome.value === undefined
+          ? outcome
+          : { _tag: "success", value: new BoundedDataInspector("MCP command result").inspect(outcome.value) };
       const inspected = {
         _tag: "failure",
         error: projectFailure(outcome.error),

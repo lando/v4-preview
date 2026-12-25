@@ -1,37 +1,83 @@
-import { type ConfigLintViolation, formatValidationIssuePath } from "@lando/sdk/schema";
-import { escapeDiagnosticText } from "../diagnostic-text";
+import { dirname, relative, sep } from "node:path";
+import { escapeDiagnosticText, formatDiagnosticPaths } from "@lando/sdk/renderer";
+import {
+  type ConfigLintViolation,
+  type ValidationIssueSource,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
+import type { RedactComponent } from "../diagnostic-report";
 
-const formatPath = (path: ConfigLintViolation["path"]): string => {
+/** Each component is masked as complete text before escaping, so a registered value still matches. */
+export const lintComponent =
+  (redact: RedactComponent) =>
+  (component: string): string =>
+    escapeDiagnosticText(redact(component));
+
+const formatPath = (path: ConfigLintViolation["path"], text: (component: string) => string): string => {
   const formatted = formatValidationIssuePath(path);
-  return formatted.length === 0 ? "(root)" : escapeDiagnosticText(formatted);
+  return formatted.length === 0 ? "(root)" : text(formatted);
 };
 
-const renderViolation = (violation: ConfigLintViolation): string => {
-  const where = formatPath(violation.path);
-  const lines = [
-    `  ${where}: ${violation.severity} [${escapeDiagnosticText(violation.rule)}] ${escapeDiagnosticText(violation.message)}`,
-  ];
-  const scopeText = violation.scopes?.join(" and ") ?? "";
+const sourceLabel = (source: ValidationIssueSource, text: (component: string) => string): string =>
+  source.layer === "recipe" ? `recipe ${text(source.recipe)}` : `${source.layer} layer`;
+
+const renderViolation = (
+  violation: ConfigLintViolation,
+  redact: RedactComponent,
+  landofilePath?: string,
+): string => {
+  const text = lintComponent(redact);
   const { source } = violation;
+  const effective =
+    source?.layer === "script"
+      ? landofilePath === undefined
+        ? source.file
+        : relative(dirname(landofilePath), source.file).split(sep).join("/")
+      : formatValidationIssuePath(violation.path);
+  const { primary, authored } = formatDiagnosticPaths(
+    effective,
+    source && formatValidationIssuePath(source.path),
+    violation.displayPath,
+  );
+  const where = primary === "" ? "(root)" : text(primary);
+  const lines = [`  ${where}: ${violation.severity} [${text(violation.rule)}] ${text(violation.message)}`];
+  const scopeText = violation.scopes?.join(" and ") ?? "";
   if (source !== undefined) {
     const line = violation.line === undefined ? "" : `:${violation.line}`;
     const column =
       violation.line === undefined || violation.column === undefined ? "" : `:${violation.column}`;
-    const authored = formatPath(source.path);
-    const authoredText = authored === where ? "" : `, authored as ${authored}`;
-    const details = scopeText.length === 0 ? `${source.layer} layer` : `${source.layer} layer; ${scopeText}`;
+    const authoredText = authored === undefined ? "" : `, authored as ${text(authored)}`;
+    const details =
+      scopeText.length === 0 ? sourceLabel(source, text) : `${sourceLabel(source, text)}; ${scopeText}`;
     const sourceFile = "file" in source ? source.file : undefined;
     if (sourceFile !== undefined)
-      lines.push(`    at ${escapeDiagnosticText(sourceFile)}${line}${column}${authoredText} (${details})`);
+      lines.push(`    at ${text(sourceFile)}${line}${column}${authoredText} (${details})`);
+    else if (source.layer === "recipe")
+      lines.push(
+        `    in ${sourceLabel(source, text)}${authoredText}${scopeText.length === 0 ? "" : ` (${scopeText})`}`,
+      );
   } else if (scopeText.length > 0) {
     lines.push(`    scopes: ${scopeText}`);
   }
+  for (const related of violation.related ?? []) {
+    const relatedSource = related.source;
+    const relatedFile =
+      relatedSource !== undefined && "file" in relatedSource ? relatedSource.file : undefined;
+    const file = relatedFile === undefined ? "" : ` at ${text(relatedFile)}`;
+    const layer = relatedSource === undefined ? "" : ` (${sourceLabel(relatedSource, text)})`;
+    lines.push(`    related: ${formatPath(related.path, text)}${file}${layer}`);
+  }
   if (violation.suggestion !== undefined) {
-    lines.push(`    fix: ${escapeDiagnosticText(violation.suggestion)}`);
+    // The whole suggestion is one component, so a quoted value that spans its lines stays masked.
+    for (const [index, line] of redact(violation.suggestion).split("\n").entries()) {
+      lines.push(`${index === 0 ? "    fix: " : "       | "}${escapeDiagnosticText(line)}`);
+    }
   }
   return lines.join("\n");
 };
 
 export const renderConfigLintViolations = (
   violations: ReadonlyArray<ConfigLintViolation>,
-): ReadonlyArray<string> => violations.map(renderViolation);
+  redact: RedactComponent,
+  landofilePath?: string,
+): ReadonlyArray<string> => violations.map((violation) => renderViolation(violation, redact, landofilePath));

@@ -1,5 +1,4 @@
 import { Effect, Result } from "effect";
-
 import { LandofileExpressionParseError } from "../errors/index.ts";
 import type {
   ArrayLiteralExpressionNode,
@@ -12,12 +11,17 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
+import { isIdentifierPart, isIdentifierStart } from "./identifier.ts";
+import { matchLiteralEscape } from "./literal-escapes.ts";
+import { decodeExpressionEscape } from "./string-escape.ts";
+import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
 
 export interface ParseExpressionOptions {
   readonly filePath: string;
   readonly line?: number;
   readonly column?: number;
   readonly bareShellParameters?: "evaluate" | "preserve";
+  readonly literalSeparator?: { readonly characters: string; readonly onMatch: (offset: number) => void };
 }
 
 interface Position {
@@ -33,18 +37,19 @@ interface ParserContext {
   readonly bareShellParameters: "evaluate" | "preserve";
 }
 
-const IDENTIFIER_START = /^[A-Za-z_]$/;
-const IDENTIFIER_PART = /^[A-Za-z0-9_]$/;
 const NUMBER_START = /^\d$/;
 const NAMESPACES = new Set(["path", "fs", "url", "semver"]);
-const REMEDIATION = "Check the Landofile configuration expression syntax.";
+const REMEDIATION = "Fix the {{ }} expression, or write {{{{ to keep {{ as text.";
+const SHELL_PARAMETER_REMEDIATION =
+  "Lando reads ${...} as an expression. Write $${...} to keep the text as written.";
+const UNTERMINATED_LITERAL_EXPRESSION = "Unterminated literal expression.";
+const UNSUPPORTED_NULLISH_OPERATOR = "The ?? operator is not supported in Landofile expressions.";
 
-const isIdentifierStart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_START.test(char);
-const isIdentifierPart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_PART.test(char);
 const isNumberStart = (char: string | undefined): boolean => char !== undefined && NUMBER_START.test(char);
 const isNamespace = (name: string): boolean => NAMESPACES.has(name);
+const LITERAL_WORDS = new Set(["true", "false", "null"]);
+export const isReservedValueIdentifier = (name: string): boolean =>
+  isNamespace(name) || LITERAL_WORDS.has(name);
 
 const toReportedPosition = (position: Position, context: ParserContext): Position => ({
   line: position.line + (context.line ?? 1) - 1,
@@ -59,12 +64,25 @@ const parseError = (
   cause?: unknown,
 ): LandofileExpressionParseError => {
   const reported = toReportedPosition(position, context);
+  let remediation = REMEDIATION;
+  if (message === UNTERMINATED_LITERAL_EXPRESSION)
+    remediation = "Close the literal expression with }}, or write $${ to keep an incomplete opener as text.";
+  else if (message === UNSUPPORTED_NULLISH_OPERATOR)
+    remediation = "Use default(value, fallback) for a missing value.";
+  else if (message === "Invalid escape in expression string.")
+    remediation = "Write \\\\ for a literal backslash, or use a supported JSON escape.";
+  else if (
+    message === "Unterminated shell parameter expression." ||
+    message === "Shell parameter names must be identifiers." ||
+    message.startsWith("Unsupported shell parameter operator ")
+  )
+    remediation = SHELL_PARAMETER_REMEDIATION;
   return new LandofileExpressionParseError({
     message,
     filePath: context.filePath,
     line: reported.line,
     column: reported.column,
-    remediation: REMEDIATION,
+    remediation,
     ...(expression === undefined ? {} : { expression }),
     ...(cause === undefined ? {} : { cause }),
   });
@@ -197,6 +215,10 @@ class ExpressionLexer {
       return this.readString(position, char);
     }
 
+    if (this.cursor.startsWith("??")) {
+      throw parseError(this.context, UNSUPPORTED_NULLISH_OPERATOR, position, this.source);
+    }
+
     for (const symbol of multiCharSymbols) {
       if (this.cursor.startsWith(symbol)) {
         this.cursor.advance(symbol.length);
@@ -252,7 +274,11 @@ class ExpressionLexer {
     }
 
     const value = this.cursor.slice(start, this.cursor.offset());
-    return { kind: "number", value, literal: Number(value), line: position.line, column: position.column };
+    const literal = Number(value);
+    if (!Number.isFinite(literal)) {
+      throw parseError(this.context, "Expression number exceeds the finite range.", position, this.source);
+    }
+    return { kind: "number", value, literal, line: position.line, column: position.column };
   }
 
   private readString(position: Position, quote: '"' | "'"): Token {
@@ -269,11 +295,18 @@ class ExpressionLexer {
       }
 
       if (char === "\\") {
-        this.cursor.advance(1);
-        const escaped = this.cursor.current();
-        if (escaped === undefined) break;
-        value += this.decodeEscape(escaped, quote);
-        this.cursor.advance(1);
+        const start = this.cursor.offset();
+        const decoded = decodeExpressionEscape(this.cursor.slice(start + 1, start + 6), quote);
+        if (decoded === undefined) {
+          throw parseError(
+            this.context,
+            "Invalid escape in expression string.",
+            this.cursor.position(),
+            this.source,
+          );
+        }
+        value += decoded.value;
+        this.cursor.advance(decoded.width + 1);
         continue;
       }
 
@@ -281,14 +314,6 @@ class ExpressionLexer {
     }
 
     throw parseError(this.context, "Unterminated string literal in expression.", position, this.source);
-  }
-
-  private decodeEscape(escaped: string, quote: '"' | "'"): string {
-    if (escaped === "n") return "\n";
-    if (escaped === "r") return "\r";
-    if (escaped === "t") return "\t";
-    if (escaped === quote || escaped === "\\") return escaped;
-    return escaped;
   }
 }
 
@@ -337,7 +362,8 @@ class ExpressionParser {
   parse(): ExpressionNode {
     const expression = this.parseTernary();
     if (this.current.kind !== "eof") {
-      this.fail(`Unexpected token "${this.current.value}" after expression.`);
+      const token = this.current.kind === "string" ? "string literal" : `token "${this.current.value}"`;
+      this.fail(`Unexpected ${token} after expression.`);
     }
     return expression;
   }
@@ -707,22 +733,32 @@ class TemplateParser {
     this.cursor = new SourceCursor(context.source);
   }
 
-  parse(): ExpressionTemplate {
+  parse(literalSeparator?: ParseExpressionOptions["literalSeparator"]): ExpressionTemplate {
+    let separator = literalSeparator;
     while (!this.cursor.isDone()) {
-      if (this.cursor.startsWith("{{{{")) {
-        this.literal += "{{";
-        this.cursor.advance(4);
-        continue;
-      }
-
-      if (this.cursor.startsWith("$${")) {
-        this.literal += "${";
-        this.cursor.advance(3);
+      const escapedOpener = matchLiteralEscape(this.context.source, this.cursor.offset());
+      if (escapedOpener !== undefined) {
+        this.literal += escapedOpener.opener;
+        this.cursor.advance(escapedOpener.escaped.length);
         continue;
       }
 
       if (this.cursor.startsWith("{{")) {
         this.parseTemplateTag();
+        continue;
+      }
+
+      if (this.cursor.startsWith("${{")) {
+        const start = this.cursor.offset();
+        const end = scanLiteralExpressionEnd(this.context.source, start + 3);
+        if (end === undefined)
+          throw parseError(
+            this.context,
+            UNTERMINATED_LITERAL_EXPRESSION,
+            this.cursor.position(),
+            this.context.source,
+          );
+        this.literal += this.cursor.advance(end - start);
         continue;
       }
 
@@ -736,6 +772,13 @@ class TemplateParser {
         continue;
       }
 
+      if (separator !== undefined) {
+        const character = this.cursor.current();
+        if (character !== undefined && separator.characters.includes(character)) {
+          separator.onMatch(this.cursor.offset());
+          separator = undefined;
+        }
+      }
       this.literal += this.cursor.advance(1);
     }
 
@@ -765,6 +808,14 @@ class TemplateParser {
     const expressionStart = this.cursor.offset();
     const expressionPosition = this.cursor.position();
     const { expression, trimRight } = this.readInterpolationExpression(start, expressionStart);
+    if (startsWithBlockKeyword(expression)) {
+      throw parseError(
+        this.context,
+        "Block tags are only supported in whole-file templates.",
+        start,
+        expression,
+      );
+    }
     const parser = new ExpressionParser(expression, this.context, expressionPosition);
     this.segments.push({
       kind: "InterpolationSegment",
@@ -795,59 +846,12 @@ class TemplateParser {
     start: Position,
     expressionStart: number,
   ): { readonly expression: string; readonly trimRight: boolean } {
-    let quote: '"' | "'" | undefined;
-    let parenDepth = 0;
-    let bracketDepth = 0;
-    let braceDepth = 0;
-
-    while (!this.cursor.isDone()) {
-      const char = this.cursor.current();
-      if (char === undefined) break;
-
-      if (quote !== undefined) {
-        if (char === "\\") {
-          this.cursor.advance(1);
-          if (!this.cursor.isDone()) {
-            this.cursor.advance(1);
-          }
-          continue;
-        }
-        if (char === quote) {
-          quote = undefined;
-        }
-        this.cursor.advance(1);
-        continue;
-      }
-
-      if (char === '"' || char === "'") {
-        quote = char;
-        this.cursor.advance(1);
-        continue;
-      }
-
-      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-        if (this.cursor.startsWith("-}}")) {
-          const expression = this.cursor.slice(expressionStart, this.cursor.offset());
-          this.cursor.advance(3);
-          return { expression, trimRight: true };
-        }
-        if (this.cursor.startsWith("}}")) {
-          const expression = this.cursor.slice(expressionStart, this.cursor.offset());
-          this.cursor.advance(2);
-          return { expression, trimRight: false };
-        }
-      }
-
-      if (char === "(") parenDepth += 1;
-      if (char === ")" && parenDepth > 0) parenDepth -= 1;
-      if (char === "[") bracketDepth += 1;
-      if (char === "]" && bracketDepth > 0) bracketDepth -= 1;
-      if (char === "{") braceDepth += 1;
-      if (char === "}" && braceDepth > 0) braceDepth -= 1;
-      this.cursor.advance(1);
-    }
-
-    throw parseError(this.context, "Unterminated interpolation expression.", start, this.context.source);
+    const result = scanInterpolationEnd(this.context.source, expressionStart);
+    if (result === undefined)
+      throw parseError(this.context, "Unterminated interpolation expression.", start, this.context.source);
+    const expression = this.cursor.slice(expressionStart, result.end);
+    this.cursor.advance(result.end - this.cursor.offset() + (result.trimRight ? 3 : 2));
+    return { expression, trimRight: result.trimRight };
   }
 
   private parseBracedShellSegment(): void {
@@ -908,7 +912,7 @@ const parseShellSegment = (
     return { kind: "SecretRefSegment", name };
   }
 
-  const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(content);
+  const match = /^[A-Za-z_][A-Za-z0-9_]*(?![\w\s])/.exec(content);
   if (match === null) {
     throw parseError(context, "Shell parameter names must be identifiers.", position, content);
   }
@@ -924,7 +928,27 @@ const parseShellSegment = (
     return { kind: "ShellParamSegment", name, operator: "error", word: rest.slice(2) };
   if (rest.startsWith(":+")) return { kind: "ShellParamSegment", name, operator: "alt", word: rest.slice(2) };
 
-  throw parseError(context, `Unsupported shell parameter operator "${rest}".`, position, content);
+  const operator = rest.slice(0, /^[^\w\s]{2}/.test(rest) ? 2 : 1);
+  throw parseError(context, `Unsupported shell parameter operator "${operator}".`, position, content);
+};
+
+/** Parse one tag body with the same grammar and source positions as Landofile interpolation. */
+export const parseExpressionNodeEither = (
+  source: string,
+  options: ParseExpressionOptions,
+): Result.Result<ExpressionNode, LandofileExpressionParseError> => {
+  try {
+    const context: ParserContext = {
+      filePath: options.filePath,
+      line: options.line,
+      column: options.column,
+      bareShellParameters: options.bareShellParameters ?? "evaluate",
+      source,
+    };
+    return Result.succeed(new ExpressionParser(source, context, { line: 1, column: 1 }).parse());
+  } catch (cause) {
+    return Result.fail(wrapUnknownParseError(source, options, cause));
+  }
 };
 
 const parseExpressionSync = (source: string, options: ParseExpressionOptions): ExpressionTemplate =>
@@ -934,7 +958,7 @@ const parseExpressionSync = (source: string, options: ParseExpressionOptions): E
     column: options.column,
     bareShellParameters: options.bareShellParameters ?? "evaluate",
     source,
-  }).parse();
+  }).parse(options.literalSeparator);
 
 export const parseExpression = (
   source: string,
@@ -955,3 +979,13 @@ export const parseExpressionEither = (
     return Result.fail(wrapUnknownParseError(source, options, cause));
   }
 };
+
+/** Parse an authored Landofile value, where a bare `$NAME` is always literal text. */
+export const parseLandofileValueEither = (
+  source: string,
+  options: Omit<ParseExpressionOptions, "bareShellParameters">,
+): Result.Result<ExpressionTemplate, LandofileExpressionParseError> =>
+  parseExpressionEither(source, { ...options, bareShellParameters: "preserve" });
+
+/** Whether Landofile value text can hold an expression: a `{{` or `${` opener, escaped or not. */
+export const containsExpressionOpener = (text: string): boolean => text.includes("{{") || text.includes("${");

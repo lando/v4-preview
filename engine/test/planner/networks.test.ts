@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, landoNetworkingPlan } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Result, Schema } from "effect";
 import { normalizeNetworks } from "../../src/planner/networks.ts";
 import * as PluginRegistry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
+import { provenanceIn } from "../provenance-support.ts";
 
 const web = ServiceName.make("web");
 const db = ServiceName.make("db");
@@ -78,12 +79,13 @@ test("the full planner normalizes attachments without preserving Compose records
     },
   });
   const plan = await Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, process.cwd()), {
-        ...TestRuntimeProvider.capabilities,
-        composeServiceFields: { supported: [] },
-      }),
-    ).pipe(Effect.provide(Planner.layer), Effect.provide(PluginRegistry.layer)),
+    planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {
+      ...TestRuntimeProvider.capabilities,
+      composeServiceFields: { supported: [] },
+    }).pipe(
+      Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
+      Effect.provide(PluginRegistry.layer),
+    ),
   );
   expect(
     plan.networking?.authoredNetworks?.map(({ key, name, members }) => ({ key, name, members })),
@@ -136,6 +138,7 @@ test("attributes a global default attachment failure to its authored local layer
   const result = await Effect.runPromise(
     normalizeNetworks({
       landofile: compiled.document,
+      provenance: provenanceIn(compiled),
       services: compiled.document.services ?? {},
       appRoot,
       perAppBridge: false,

@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { serviceAppMount } from "@lando/sdk/schema";
-import { Effect } from "effect";
-
 import { type ServiceFeatureContractHarness, runServiceFeatureContract } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import { landoAppMountFeature } from "../src/features/app-mount.ts";
 import { serviceTypes } from "../src/index.ts";
@@ -12,7 +11,7 @@ describe("lando.app-mount service-feature contract", () => {
   test.each([
     {},
     { config: { target: "/app" } },
-    { config: { target: "/app", readOnly: true, excludes: ["vendor"], workingDirectory: "/app/web" } },
+    { config: { target: "/app", readOnly: true, excludes: ["vendor"], working_dir: "/app/web" } },
     {
       config: { target: "/app" },
       normalizedConfig: {

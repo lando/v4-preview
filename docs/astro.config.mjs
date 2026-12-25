@@ -3,27 +3,30 @@ import { fileURLToPath } from "node:url";
 import { unified } from "@astrojs/markdown-remark";
 import mdx from "@astrojs/mdx";
 import starlight from "@astrojs/starlight";
-import AutoImport from "astro-auto-import";
 import { defineConfig } from "astro/config";
-
-import { writeLlmsFiles } from "./src/lib/llms.ts";
-import { createSourceLinkInventory, publishSchemaAssets } from "./src/lib/source-links.ts";
-import { remarkSourceLinks } from "./src/plugins/remark-source-links.ts";
-
+import AutoImport from "astro-auto-import";
 import { guideComponentVocabulary } from "./src/components/vocabulary.ts";
+import { writeLlmsFiles } from "./src/lib/llms.ts";
+import { DOCS_BASE, DOCS_SITE } from "./src/lib/repository.ts";
+import { createSourceLinkInventory, publishSchemaAssets } from "./src/lib/source-links.ts";
 import { remarkDropLeadingHeading } from "./src/plugins/remark-drop-leading-heading.ts";
 import { remarkGuideContext } from "./src/plugins/remark-guide-context.ts";
+import { remarkSourceLinks } from "./src/plugins/remark-source-links.ts";
 import { escapeReferenceMdxPlaceholders } from "./src/reference-mdx.ts";
 import { sidebar } from "./src/sidebar.ts";
 
 const REFERENCE_MDX_PATTERN = /\/docs\/reference\/.*\.mdx$/;
 
-const base = "/core4/";
+const base = DOCS_BASE;
 let site;
-const links = await createSourceLinkInventory(fileURLToPath(new URL("../", import.meta.url)), base);
+const links = await createSourceLinkInventory(
+  fileURLToPath(new URL("../", import.meta.url)),
+  base,
+  DOCS_SITE,
+);
 
 export default defineConfig({
-  site: "https://aaronfeledy.github.io",
+  site: DOCS_SITE,
   base,
   markdown: {
     processor: unified({
@@ -53,7 +56,7 @@ export default defineConfig({
       title: "Lando",
       logo: { src: "./src/assets/lando-logo.svg" },
       // Starlight prefixes `base` onto `favicon` but not onto raw head hrefs.
-      head: [{ tag: "link", attrs: { rel: "icon", href: "/core4/favicon.ico", sizes: "32x32" } }],
+      head: [{ tag: "link", attrs: { rel: "icon", href: `${base}favicon.ico`, sizes: "32x32" } }],
       sidebar: [...sidebar],
     }),
     AutoImport({

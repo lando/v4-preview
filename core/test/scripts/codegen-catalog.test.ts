@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 type CatalogEntry = {
   readonly id: string;
-  readonly ownership: "committed-pin" | "committed-workflow" | "derived";
+  readonly ownership: "committed-pin" | "derived";
   readonly script: string;
   readonly workspace: "core" | "repo";
   readonly dependsOn?: readonly string[];
@@ -54,9 +54,7 @@ const isCodegenCatalogModule = (value: unknown): value is CodegenCatalogModule =
       typeof entry.id === "string" &&
       (!("dependsOn" in entry) ||
         (Array.isArray(entry.dependsOn) && entry.dependsOn.every((id: unknown) => typeof id === "string"))) &&
-      (entry.ownership === "committed-pin" ||
-        entry.ownership === "committed-workflow" ||
-        entry.ownership === "derived") &&
+      (entry.ownership === "committed-pin" || entry.ownership === "derived") &&
       typeof entry.script === "string" &&
       (entry.workspace === "core" || entry.workspace === "repo")
     );
@@ -73,94 +71,111 @@ if (!isCodegenCatalogModule(importedCatalogModule)) {
 const { CODEGEN_CATALOG, groupCodegenWaves, resolveCodegenCommand } = importedCatalogModule;
 const catalog = CODEGEN_CATALOG;
 const expectedCatalogRows = [
+  ["author-dependency-worker", "derived", "build-author-dependency-worker.ts", "repo"],
   ["build-guide-scenarios", "derived", "build-guide-scenarios.ts", "repo"],
   ["build-recipe-readmes", "derived", "build-recipe-readmes.ts", "repo"],
+  ["recipe-fixtures", "derived", "build-recipe-fixtures.ts", "repo", ["bundled-plugins", "bundled-recipes"]],
   [
     "bundled-plugins",
     "derived",
     "build-bundled-plugins.ts",
     "repo",
-    ["mutagen-versions", "docker-cli-versions", "php-msmtp-pins", "tomcat-catalog", "provider-images"],
+    [
+      "author-dependency-worker",
+      "mutagen-versions",
+      "docker-cli-versions",
+      "php-msmtp-pins",
+      "tomcat-catalog",
+      "node-releases",
+      "provider-images",
+    ],
   ],
-  ["mutagen-versions", "committed-pin", "build-mutagen-versions.ts", "repo", ["core-service-env-catalog"]],
-  [
-    "docker-cli-versions",
-    "committed-pin",
-    "build-docker-cli-versions.ts",
-    "repo",
-    ["core-service-env-catalog"],
-  ],
+  ["mutagen-versions", "committed-pin", "build-mutagen-versions.ts", "repo"],
+  ["docker-cli-versions", "committed-pin", "build-docker-cli-versions.ts", "repo"],
   ["php-msmtp-pins", "committed-pin", "build-php-msmtp-pins.ts", "repo"],
+  ["github-actions-pins", "committed-pin", "build-github-actions-pins.ts", "repo"],
   ["tomcat-catalog", "derived", "build-tomcat-catalog.ts", "repo"],
+  ["node-releases", "derived", "build-node-releases.ts", "repo"],
   ["provider-images", "derived", "build-provider-images.ts", "repo"],
   ["compose-fixture-manifest", "derived", "build-compose-fixture-manifest.ts", "repo"],
   ["bundled-recipes", "derived", "build-bundled-recipes.ts", "repo"],
-  ["bootstrap-layers", "derived", "build-bootstrap-layers.ts", "repo", ["core-service-env-catalog"]],
+  ["bundled-templates", "derived", "build-bundled-templates.ts", "repo"],
   [
     "setup-plugin-flags",
     "derived",
     "build-setup-plugin-flags.ts",
     "repo",
-    ["mutagen-versions", "docker-cli-versions", "php-msmtp-pins", "tomcat-catalog", "provider-images"],
+    [
+      "author-dependency-worker",
+      "mutagen-versions",
+      "docker-cli-versions",
+      "php-msmtp-pins",
+      "tomcat-catalog",
+      "node-releases",
+      "provider-images",
+    ],
   ],
-  ["mcp-allowlist", "derived", "build-mcp-allowlist.ts", "repo", ["setup-plugin-flags"]],
   [
-    "host-proxy-allowlist",
+    "bundled-command-descriptors",
     "derived",
-    "build-host-proxy-allowlist.ts",
+    "build-bundled-command-descriptors.ts",
     "repo",
-    ["setup-plugin-flags", "mcp-allowlist"],
+    ["bundled-plugins", "setup-plugin-flags"],
+  ],
+  ["config-key-candidates", "derived", "build-config-key-candidates.ts", "repo"],
+  [
+    "mcp-allowlist",
+    "derived",
+    "build-mcp-allowlist.ts",
+    "repo",
+    ["setup-plugin-flags", "bundled-command-descriptors"],
   ],
   ["core-service-env-catalog", "derived", "build-core-service-env-catalog.ts", "repo"],
-  ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["core-service-env-catalog"]],
-  [
-    "command-registry-manifest",
-    "derived",
-    "build-command-registry-manifest.ts",
-    "core",
-    ["setup-plugin-flags", "mcp-allowlist", "schema-deprecations"],
-  ],
-  ["compiled-decoders", "derived", "build-compiled-decoders.ts", "repo", ["core-service-env-catalog"]],
+  ["sdk-declarations", "derived", "build-sdk-declarations.ts", "repo"],
+  ["schema-deprecations", "derived", "build-schema-deprecations.ts", "repo", ["author-dependency-worker"]],
+  ["compiled-decoders", "derived", "build-compiled-decoders.ts", "repo"],
   [
     "schema-snapshot",
     "derived",
     "build-schema-snapshot.ts",
     "repo",
     [
+      "bundled-command-descriptors",
       "bundled-plugins",
       "bundled-recipes",
-      "bootstrap-layers",
+      "bundled-templates",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
-      "core-service-env-catalog",
-      "command-registry-manifest",
+      "schema-deprecations",
     ],
   ],
-  ["command-reference", "derived", "build-command-reference.ts", "repo", ["command-registry-manifest"]],
+  [
+    "command-reference",
+    "derived",
+    "build-command-reference.ts",
+    "repo",
+    ["setup-plugin-flags", "bundled-plugins", "bundled-command-descriptors"],
+  ],
   ["compose-key-matrix", "derived", "build-compose-key-matrix.ts", "repo"],
   [
     "service-type-reference",
     "derived",
     "build-service-type-reference.ts",
     "repo",
-    ["php-msmtp-pins", "tomcat-catalog"],
+    ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
   ],
+  [
+    "service-listener-reference",
+    "derived",
+    "build-service-listener-reference.ts",
+    "repo",
+    ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+  ],
+  ["config-lint-rule-reference", "derived", "build-config-lint-rule-reference.ts", "repo"],
+  ["warning-code-reference", "derived", "build-warning-code-reference.ts", "repo"],
+  ["php-extension-reference", "derived", "build-php-extension-reference.ts", "repo"],
   ["opentui-native-stubs", "derived", "build-opentui-native-stubs.ts", "repo"],
-  ["php-base-images", "derived", "build-php-base-images.ts", "repo", ["core-service-env-catalog"]],
-  ["ci-workflow", "committed-workflow", "build-ci-workflow.ts", "repo"],
-  ["nightly-workflow", "committed-workflow", "build-nightly-workflow.ts", "repo"],
-  ["dependency-audit-workflow", "committed-workflow", "build-dependency-audit-workflow.ts", "repo"],
-  ["install-lifecycle-workflow", "committed-workflow", "build-install-lifecycle-journey-workflow.ts", "repo"],
-  ["release-workflow", "committed-workflow", "build-release-workflow.ts", "repo"],
-  ["provider-matrix-workflow", "committed-workflow", "build-provider-matrix-workflow.ts", "repo"],
-  ["runtime-bundle-workflow", "committed-workflow", "build-runtime-bundle-workflow.ts", "repo"],
-  ["compose-vendor-bump-workflow", "committed-workflow", "build-compose-vendor-bump-workflow.ts", "repo"],
-  ["tomcat-bump-workflow", "committed-workflow", "build-tomcat-bump-workflow.ts", "repo"],
-  ["platform-readiness-workflow", "committed-workflow", "build-platform-readiness-workflow.ts", "repo"],
-  ["drupal-journey-workflow", "committed-workflow", "build-drupal-journey-workflow.ts", "repo"],
-  ["rails-journey-workflow", "committed-workflow", "build-rails-journey-workflow.ts", "repo"],
-  ["workflow-performance-workflow", "committed-workflow", "build-workflow-performance-workflow.ts", "repo"],
+  ["php-base-images", "derived", "build-php-base-images.ts", "repo"],
 ] as const;
 
 describe("codegen catalog", () => {
@@ -236,6 +251,7 @@ describe("codegen catalog", () => {
       "docker-cli-versions",
       "php-msmtp-pins",
       "tomcat-catalog",
+      "node-releases",
       "provider-images",
     ].map((id) => ({
       id,
@@ -255,35 +271,25 @@ describe("codegen catalog", () => {
     }
   });
 
-  test("generates the core-service-env catalog before every generator that imports it", async () => {
+  test("runs the SDK foundation generator alone before every other entry", () => {
     // Given: `@lando/sdk/schema` re-exports generated/core-service-env.ts, so any
-    // generator that imports that barrel can observe a truncated write if it
-    // shares a wave with the catalog writer.
-    const phpMetadataImporters = ["php-base-images"];
-    const schemaImporters = (
-      await Promise.all(
-        catalog.map(async (entry) => {
-          if (entry.id === "core-service-env-catalog") return undefined;
-          const source = await Bun.file(resolve(repositoryRoot, "scripts", entry.script)).text();
-          return source.includes("@lando/sdk/schema") || phpMetadataImporters.includes(entry.id)
-            ? entry
-            : undefined;
-        }),
-      )
-    ).filter((entry) => entry !== undefined);
+    // generator that imports the SDK can observe a truncated write if it shares a
+    // wave with the catalog writer.
+    const foundationId = "core-service-env-catalog";
     const waves = groupCodegenWaves(catalog);
-    const catalogWave = waves.findIndex((wave) =>
-      wave.some((entry) => entry.id === "core-service-env-catalog"),
-    );
+    const foundation = catalog.find((entry) => entry.id === foundationId);
 
-    // Then: every importer runs in a later wave than the catalog writer.
-    expect(schemaImporters.length).toBeGreaterThan(0);
-    expect(catalogWave).toBeGreaterThanOrEqual(0);
-    for (const entry of schemaImporters) {
-      expect(waves.findIndex((wave) => wave.some((candidate) => candidate.id === entry.id))).toBeGreaterThan(
-        catalogWave,
-      );
-    }
+    // When
+    const laterIds = waves.slice(1).flatMap((wave) => wave.map((entry) => entry.id));
+
+    // Then: the foundation is a structural prerequisite, not a per-entry dependency,
+    // so it runs alone in the first wave with every other entry after it.
+    expect(foundation?.dependsOn).toBeUndefined();
+    expect(waves[0]?.map((entry) => entry.id)).toEqual([foundationId]);
+    expect(laterIds).toHaveLength(catalog.length - 1);
+    expect(new Set(laterIds)).toEqual(
+      new Set(catalog.map((entry) => entry.id).filter((id) => id !== foundationId)),
+    );
   });
 
   test("generates command graph prerequisites before schema artifacts", () => {
@@ -291,12 +297,10 @@ describe("codegen catalog", () => {
     const prerequisiteIds = [
       "bundled-plugins",
       "bundled-recipes",
-      "bootstrap-layers",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
       "core-service-env-catalog",
-      "command-registry-manifest",
+      "schema-deprecations",
     ] as const;
 
     // When: generator positions are compared with the schema generator.
@@ -310,51 +314,28 @@ describe("codegen catalog", () => {
 
   test("classifies ownership and references unique existing scripts", async () => {
     // Given
-    const expectedCommittedPins = ["mutagen-versions", "docker-cli-versions", "php-msmtp-pins"];
-    const expectedCommittedWorkflows = [
-      "ci-workflow",
-      "nightly-workflow",
-      "dependency-audit-workflow",
-      "install-lifecycle-workflow",
-      "release-workflow",
-      "provider-matrix-workflow",
-      "runtime-bundle-workflow",
-      "compose-vendor-bump-workflow",
-      "tomcat-bump-workflow",
-      "platform-readiness-workflow",
-      "drupal-journey-workflow",
-      "rails-journey-workflow",
-      "workflow-performance-workflow",
+    const expectedCommittedPins = [
+      "mutagen-versions",
+      "docker-cli-versions",
+      "php-msmtp-pins",
+      "github-actions-pins",
     ];
 
     // When
     const ids = catalog.map((entry) => entry.id);
-    const ownerships = catalog.map((entry) => entry.ownership);
     const scripts = catalog.map((entry) => entry.script);
     const existingScripts = await Promise.all(
       catalog.map((entry) => Bun.file(resolve(repositoryRoot, "scripts", entry.script)).exists()),
     );
 
     // Then
-    expect(catalog).toHaveLength(37);
     expect(new Set(ids).size).toBe(catalog.length);
     expect(new Set(scripts).size).toBe(catalog.length);
     expect(existingScripts).toEqual(catalog.map(() => true));
-    expect(ownerships.filter((ownership) => ownership === "committed-pin")).toHaveLength(3);
-    expect(ownerships.filter((ownership) => ownership === "committed-workflow")).toHaveLength(13);
-    expect(ownerships.filter((ownership) => ownership === "derived")).toHaveLength(21);
-    expect(
-      catalog.every((entry) => (entry.ownership === "committed-workflow") === entry.id.endsWith("-workflow")),
-    ).toBe(true);
     expect(catalog.filter((entry) => entry.ownership === "committed-pin").map((entry) => entry.id)).toEqual(
       expectedCommittedPins,
     );
-    expect(
-      catalog.filter((entry) => entry.ownership === "committed-workflow").map((entry) => entry.id),
-    ).toEqual(expectedCommittedWorkflows);
-    expect(catalog.filter((entry) => entry.workspace === "core").map((entry) => entry.id)).toEqual([
-      "command-registry-manifest",
-    ]);
+    expect(catalog.filter((entry) => entry.workspace === "core").map((entry) => entry.id)).toEqual([]);
   });
 
   test("runs independent generators together and waits for explicit dependencies", () => {
@@ -369,19 +350,22 @@ describe("codegen catalog", () => {
     // Then: later consumers wait for their inputs, and independent derived work shares a wave.
     expect(waveOf("php-msmtp-pins")).toBeLessThan(waveOf("service-type-reference"));
     expect(waveOf("tomcat-catalog")).toBeLessThan(waveOf("service-type-reference"));
-    expect(waveOf("command-registry-manifest")).toBeLessThan(waveOf("command-reference"));
-    expect(waveOf("command-registry-manifest")).toBeLessThan(waveOf("schema-snapshot"));
+    expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("command-reference"));
+    expect(waveOf("bundled-command-descriptors")).toBeLessThan(waveOf("schema-snapshot"));
     expect(waveOf("bundled-plugins")).toBeLessThan(waveOf("schema-snapshot"));
     expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("mcp-allowlist"));
-    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("host-proxy-allowlist"));
-    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("command-registry-manifest"));
-    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("host-proxy-allowlist"));
-    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("command-registry-manifest"));
-    expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("bootstrap-layers"));
+    expect(waveOf("setup-plugin-flags")).toBeLessThan(waveOf("command-reference"));
+    expect(waveOf("mcp-allowlist")).toBeLessThan(waveOf("schema-snapshot"));
+    expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("build-guide-scenarios"));
     expect(waveOf("core-service-env-catalog")).toBeLessThan(waveOf("mutagen-versions"));
-    expect(waveOf("schema-deprecations")).toBeLessThan(waveOf("command-registry-manifest"));
-    expect(new Set(waves[0]?.map((entry) => entry.id))).toEqual(
-      new Set(catalog.filter((entry) => (entry.dependsOn ?? []).length === 0).map((entry) => entry.id)),
+    expect(waveOf("schema-deprecations")).toBeLessThan(waveOf("schema-snapshot"));
+    // Dependency-free entries join the wave after the foundation instead of sharing wave 0.
+    expect(new Set(waves[1]?.map((entry) => entry.id))).toEqual(
+      new Set(
+        catalog
+          .filter((entry) => (entry.dependsOn ?? []).length === 0 && entry.id !== "core-service-env-catalog")
+          .map((entry) => entry.id),
+      ),
     );
     expect(new Set(waves.flat().map((entry) => entry.id))).toEqual(new Set(catalog.map((entry) => entry.id)));
     expect(

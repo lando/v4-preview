@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 
 import { ServiceName } from "@lando/core/schema";
 import { LandofileService } from "@lando/core/services";
-import { PromptValidationError } from "@lando/sdk/errors";
+import { PromptValidationError, RecipePromptValidationError } from "@lando/sdk/errors";
+import { PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
@@ -69,21 +70,17 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         yes: true,
         answers: { name: "lamp-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).not.toContain("via:");
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
 
       const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
@@ -107,15 +104,13 @@ describe("recipe option parity", () => {
       expect(spawned.exitCode).toBe(0);
       const yaml = await Bun.file(join(dir, "option-parity-lamp", ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).not.toContain("via:");
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       const expected = await previewBuiltinRecipe("lamp", "option-parity-lamp", {
         name: "option-parity-lamp",
       });
       expect(yaml).toBe(expected.text);
       const landofile = await discoverFrom(join(dir, "option-parity-lamp"));
+      expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
@@ -123,42 +118,42 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("drupal non-default answers emit nginx FPM, postgres 16, composer pin, and Drupal 10 scaffold", async () => {
+  test("drupal non-default answers emit nginx FPM, postgres 18, composer pin, and Drupal 12 scaffold", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         answers: {
           name: "drupal-edge",
           php: "8.5",
           webserver: "nginx",
-          database: "postgres:16",
+          database: "postgres:18",
           composer: "2",
-          drupal: "10",
+          drupal: "12",
           webroot: "web",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).toContain("via: fpm");
-      expect(yaml).toContain("type: nginx");
-      expect(yaml).toContain("backend: appserver");
-      expect(yaml).not.toContain("allowOverride:");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("recommended-project:^{{ recipe.drupal }}");
 
       const landofile = await discoverFrom(result.directory);
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.5");
-      expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
-      expect(landofile.tooling?.["drupal-scaffold"]?.cmd).toContain("recommended-project:^10");
-      expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBe("fpm");
-      expect(landofile.services?.[ServiceName.make("edge")]?.type).toBe("nginx");
-      expect(String(landofile.services?.[ServiceName.make("edge")]?.webroot ?? "")).toBe("web");
-      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver).toMatchObject({ type: "php:8.5", composer: "2", via: "fpm", webroot: "web" });
+      expect(appserver?.allowOverride).toBeUndefined();
+      const appserverBuild = appserver?.build;
+      expect(appserverBuild?.app).toStrictEqual([
+        { run: 'lando-drupal-scaffold 12 "$LANDO_WEBROOT" --testing=false' },
+      ]);
+      expect(landofile.tooling?.["drupal-scaffold"]).toBeUndefined();
+      expect(landofile.services?.[ServiceName.make("edge")]).toMatchObject({
+        type: "nginx",
+        backend: "appserver",
+        uploadDirs: ["sites/*/files"],
+        webroot: "web",
+      });
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:18");
     });
   });
 
@@ -166,38 +161,34 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const wordpress = await initApp({
         cwd: dir,
-        full: false,
         recipe: "wordpress",
         nonInteractive: true,
         answers: { name: "wp-adjacent", php: "8.3", redis: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const wordpressFile = await discoverFrom(wordpress.directory);
       expect(wordpressFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
       expect(wordpressFile.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
+      expect(wordpressFile.services?.[ServiceName.make("cache")]).toBeUndefined();
     });
     await withTempCwd(async (dir) => {
       const lemp = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lemp",
         nonInteractive: true,
         answers: { name: "lemp-adjacent", php: "8.3" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const lempFile = await discoverFrom(lemp.directory);
       expect(lempFile.services?.[ServiceName.make("web")]?.type).toBe("nginx");
+      expect(lempFile.services?.[ServiceName.make("web")]?.uploadDirs).toBeUndefined();
       expect(lempFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
       expect(lempFile.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
     });
     await withTempCwd(async (dir) => {
       const laravel = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "laravel-adjacent", php: "8.3", database: "postgres:16", worker: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const laravelFile = await discoverFrom(laravel.directory);
       expect(laravelFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
@@ -211,19 +202,17 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         yes: true,
         answers: { name: "drupal-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
-      expect(yaml).toContain('php: "8.4"');
-      expect(yaml).toContain("webroot: web");
-      expect(yaml).toContain("vendor/bin/drush");
-      expect(yaml).toContain("allowOverride: true");
-      expect(yaml).not.toContain("via:");
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver).toMatchObject({ type: "php:8.4", webroot: "web", allowOverride: true });
+      expect(appserver?.via).toBeUndefined();
+      expect(landofile.services?.[ServiceName.make("edge")]).toBeUndefined();
+      expect(landofile.tooling?.drush?.cmd).toEqual([":drupal-local", "drush"]);
     });
   });
 
@@ -231,27 +220,23 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
+      await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
   });
 
-  test("webroot with unsupported characters fails closed with PromptValidationError", async () => {
+  test("webroot with unsupported characters fails closed with RecipePromptValidationError", async () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
+      await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
   });
 
@@ -259,104 +244,189 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "drupal-cms",
         nonInteractive: true,
         yes: true,
         answers: { name: "cms-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
-      expect(yaml).toContain('php: "8.4"');
-      expect(yaml).toContain("webroot: web");
-      expect(yaml).toContain("vendor/bin/drush");
-      expect(yaml).toContain("drupal/cms");
       expect(yaml).not.toContain("recommended-project");
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver).toMatchObject({ type: "php:8.4", webroot: "web", allowOverride: true });
+      expect(appserver?.via).toBeUndefined();
+      expect(landofile.services?.[ServiceName.make("edge")]).toBeUndefined();
+      expect(landofile.tooling?.drush?.cmd).toEqual([":drupal-local", "drush"]);
+      const appserverBuild = appserver?.build;
+      expect(appserverBuild?.app).toStrictEqual([
+        { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=false' },
+      ]);
+      expect(appserverBuild?.artifact).toHaveLength(1);
+      expect(landofile.tooling?.["drupal-cms-scaffold"]).toBeUndefined();
     });
   });
 
-  test("composer false emits a boolean and drops composer tooling", async () => {
+  test("drupal-contrib init writes a nested app mount, /app site volume, and helper tooling", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-defaults", project: "example" },
+      });
+      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
+      // Allows room for Chrome, test environment, and contrib tooling, but not an embedded scaffold script.
+      expect(Buffer.byteLength(yaml)).toBeLessThan(6_000);
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.webroot).toBe(PortablePath.make("/app/web"));
+      expect(appserver?.mounts).toEqual(["site:/app"]);
+      expect(appserver?.appMount).toEqual({
+        target: "/app/web/modules/custom/example",
+      });
+      expect(Object.keys(appserver?.environment ?? {})).toContain("SIMPLETEST_DB");
+      expect(landofile.services?.[ServiceName.make("chrome")]?.image).toBe(
+        "selenium/standalone-chromium:155.0-20261010",
+      );
+      expect(landofile.events).toEqual({ "post-start": [{ task: "drupal-contrib-sync" }] });
+      expect(landofile.tooling?.["drupal-contrib-sync"]).toMatchObject({
+        arguments: false,
+        cmd: ["lando-drupal-contrib-sync", "module", "example", "11"],
+      });
+      expect(landofile.tooling?.phpunit).toMatchObject({
+        wrapper: true,
+        cmd: ["/app/vendor/bin/phpunit", "-c", "/app/web/core"],
+      });
+    });
+  });
+
+  test.each([
+    { drupal: "12", php: "8.4", database: "postgres:18", notices: ["recipe.options.php", "issues/3596"] },
+    {
+      drupal: "12.1",
+      php: "8.5",
+      database: "postgres:16",
+      notices: ["recipe.options.database", "issues/3596"],
+    },
+    { drupal: "12", php: "8.6", database: "mariadb:11.4", notices: ["issues/3596"] },
+    { drupal: "11.4", php: "8.4", database: "postgres:16", notices: [] },
+    { drupal: "11", php: "8.2", database: "mariadb:11.4", notices: ["recipe.options.php"] },
+  ])("drupal-contrib init selects notices for $drupal on PHP $php and $database", async (entry) => {
+    await withTempCwd(async (dir) => {
+      const { notices, ...answers } = entry;
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-notices", ...answers },
+      });
+      expect(
+        result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
+      ).toEqual([...notices]);
+    });
+  });
+
+  test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "wordpress-plugin",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "plugin-defaults", slug: "example" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.webroot).toBe(PortablePath.make("/app"));
+      expect(appserver?.framework).toBe("wordpress");
+      expect(appserver?.mounts).toEqual(["site:/app"]);
+      expect(appserver?.appMount).toEqual({
+        target: "/app/wp-content/plugins/example",
+      });
+      expect(landofile.events).toEqual({ "post-start": [{ task: "wordpress-plugin-sync" }] });
+      expect(landofile.tooling?.["wordpress-plugin-sync"]).toMatchObject({
+        arguments: false,
+        cmd: [
+          "/run/lando/helper/engines/lando-container-helper",
+          "wordpress-plugin-sync",
+          "plugin",
+          "example",
+          "latest",
+        ],
+      });
+      expect(landofile.tooling?.phpunit).toMatchObject({
+        wrapper: true,
+        cmd: [":php-local", "phpunit"],
+      });
+    });
+  });
+
+  test("composer false emits a boolean and drops create-project", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "no-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
-      expect(yaml).toMatch(/composer:\s+false\b/);
-      expect(yaml).not.toMatch(/^ {2}composer:$/m);
       const landofile = await discoverFrom(result.directory);
+      expect(landofile.recipe).toMatchObject({ options: { composer: false } });
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe(false);
-      expect(landofile.tooling?.composer).toBeUndefined();
+      expect(landofile.tooling?.["create-project"]).toBeUndefined();
     });
   });
 
-  test("laravel --yes fills php, composer, public webroot, versioned mariadb, and redis", async () => {
+  test("laravel --yes fills php, composer, public webroot, versioned mariadb, and no redis", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         yes: true,
         answers: { name: "laravel-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).not.toMatch(/^ {4}via:/m);
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: public");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("type: redis");
-      expect(yaml).toContain("artisan:");
-      expect(yaml).toMatch(/^ {2}composer:$/m);
-      expect(yaml).not.toMatch(/^ {2}worker:$/m);
 
       const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("public");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
-      expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("worker")]).toBeUndefined();
+      expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toBeUndefined();
       expect(landofile.tooling?.artisan).toBeDefined();
-      expect(landofile.tooling?.composer).toBeDefined();
+      expect(landofile.tooling?.["create-project"]).toBeDefined();
     });
   });
 
-  test("symfony --yes fills php, composer, public webroot, versioned postgres, and redis", async () => {
+  test("symfony --yes fills php, composer, public webroot, versioned postgres, and no redis", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "symfony",
         nonInteractive: true,
         yes: true,
         answers: { name: "symfony-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).not.toMatch(/^ {4}via:/m);
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: public");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("type: redis");
-      expect(yaml).toContain("console:");
-      expect(yaml).toMatch(/^ {2}composer:$/m);
 
       const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("public");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
-      expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(landofile.tooling?.console).toBeDefined();
-      expect(landofile.tooling?.composer).toBeDefined();
+      expect(landofile.tooling?.["create-project"]).toBeDefined();
     });
   });
 
@@ -364,7 +434,6 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: {
@@ -375,25 +444,46 @@ describe("recipe option parity", () => {
           webroot: "./public/",
           worker: "true",
         },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
       expect(yaml).toContain('type: "{{ recipe.database }}"');
       expect(yaml).toContain('composer: "{{ recipe.composer }}"');
-      expect(yaml).toContain("webroot: ./public/");
-      expect(yaml).toContain("via: cli");
-      expect(yaml).toContain("php artisan queue:work");
 
       const landofile = await discoverFrom(result.directory);
       const worker = landofile.services?.[ServiceName.make("worker")];
       expect(worker?.type).toBe("php:8.1");
       expect(worker?.via).toBe("cli");
+      expect(worker?.command).toBe("php artisan queue:work");
       expect(worker?.allowOverride).toBeUndefined();
       expect(worker?.port).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.1");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2.7.7");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.webroot).toBe(
+        PortablePath.make("./public/"),
+      );
+    });
+  });
+
+  test("laravel scheduler adds a timed job as the web user", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "laravel",
+        nonInteractive: true,
+        answers: { name: "laravel-scheduler", scheduler: "true" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toEqual([
+        {
+          name: "laravel-scheduler",
+          every: "* * * * *",
+          run: ["php", "/app/artisan", "schedule:run"],
+          user: "www-data",
+        },
+      ]);
+      expect(landofile.services?.[ServiceName.make("worker")]).toBeUndefined();
     });
   });
 
@@ -401,24 +491,20 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const noComposer = initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "needs-composer", composer: "false" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      await expect(noComposer).rejects.toBeInstanceOf(PromptValidationError);
+      await expect(noComposer).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
     await withTempCwd(async (dir) => {
       const relativeWebroot = initApp({
         cwd: dir,
-        full: false,
         recipe: "laravel",
         nonInteractive: true,
         answers: { name: "bad-webroot", webroot: "unsafe path" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      await expect(relativeWebroot).rejects.toBeInstanceOf(PromptValidationError);
+      await expect(relativeWebroot).rejects.toBeInstanceOf(RecipePromptValidationError);
     });
   });
 
@@ -426,34 +512,26 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "backdrop",
         nonInteractive: true,
         yes: true,
         answers: { name: "backdrop-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: backdrop");
-      expect(yaml).toContain("allowOverride: true");
-      expect(yaml).toContain("bee:");
-      expect(yaml).toContain("BACKDROP_SETTINGS");
       const landofile = await discoverFrom(result.directory);
-      const settings = landofile.services?.[ServiceName.make("appserver")]?.environment?.BACKDROP_SETTINGS;
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      const settings = appserver?.environment?.BACKDROP_SETTINGS;
       // App identity is planner-owned; discovery preserves its binding.
       expect(landofile.name).toBe("backdrop-defaults");
-      expect(settings).toContain('"database":"{{ app.name }}"');
+      expect(settings).toContain('"database":"{{ services.database.creds.database }}"');
       expect(settings).toContain('"username":"lando"');
       expect(settings).toContain('"password":"lando"');
-      expect(yaml).not.toContain("via:");
-
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
-      expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
-      expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
+      expect(appserver?.via).toBeUndefined();
+      expect(appserver?.framework).toBeUndefined();
+      expect(appserver).toMatchObject({ type: "php:8.4", composer: "2", webroot: ".", allowOverride: true });
+      expect(landofile.tooling?.bee).toBeDefined();
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
     });
   });
@@ -462,27 +540,83 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "joomla",
         nonInteractive: true,
         yes: true,
         answers: { name: "joomla-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "php:{{ recipe.php }}"');
-      expect(yaml).toContain('composer: "2"');
-      expect(yaml).toContain("webroot: .");
       expect(yaml).toContain('type: "{{ recipe.database }}"');
-      expect(yaml).toContain("framework: joomla");
-      expect(yaml).toContain("joomla:");
-      expect(yaml).toContain('- "php cli/joomla.php"');
-      expect(yaml).not.toContain("via:");
-
       const landofile = await discoverFrom(result.directory);
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
-      expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
-      expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.via).toBeUndefined();
+      expect(appserver?.framework).toBeUndefined();
+      expect(appserver).toMatchObject({ type: "php:8.4", composer: "2", webroot: "." });
+      expect(landofile.tooling?.joomla?.cmd).toEqual([":php-local", "cli/joomla.php"]);
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
+    });
+  });
+
+  test("bedrock --yes fills php 8.4, webroot web, mariadb, and no cache", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "bedrock",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "bedrock-defaults" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.type).toBe("php:8.4");
+      expect(String(appserver?.webroot ?? "")).toBe("web");
+      expect(appserver?.uploadDirs).toEqual(["app/uploads"]);
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
+    });
+  });
+
+  test("craft --yes fills php 8.4, webroot web, mysql dotenv, and craft cli", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "craft",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "craft-defaults" },
+      });
+      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
+      expect(yaml).toContain('type: "php:{{ recipe.php }}"');
+      expect(yaml).toContain('type: "{{ recipe.database }}"');
+      const landofile = await discoverFrom(result.directory);
+      const appserver = landofile.services?.[ServiceName.make("appserver")];
+      expect(appserver?.via).toBeUndefined();
+      expect(appserver?.framework).toBeUndefined();
+      expect(appserver).toMatchObject({
+        type: "php:8.4",
+        composer: "2",
+        webroot: "web",
+        dotenv: { values: { CRAFT_DB_DRIVER: "mysql" } },
+        environment: {
+          CRAFT_DB_PASSWORD: "{{ services.database.creds.password }}",
+          PRIMARY_SITE_URL: "{{ service.url }}",
+        },
+      });
+      expect(landofile).toMatchObject({
+        tooling: {
+          craft: { cmd: [":php-local", "craft"] },
+          "craft-install": {
+            cmd: [
+              ":php-local",
+              "craft",
+              "install",
+              "--site-url={{ services.appserver.url }}",
+              "--interactive=0",
+            ],
+          },
+        },
+      });
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
     });
   });
@@ -491,24 +625,22 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "mean",
         nonInteractive: true,
         yes: true,
         answers: { name: "mean-defaults" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
       expect(yaml).toContain('type: "node:{{ recipe.node }}"');
-      expect(yaml).toContain("type: mongodb");
-      expect(yaml).not.toContain("command: npm start");
       const landofile = await discoverFrom(result.directory);
-      expect(landofile.services?.[ServiceName.make("api")]?.type).toBe("node:lts");
+      const api = landofile.services?.[ServiceName.make("api")];
+      expect(api?.type).toBe("node:lts");
+      expect(api?.command).toEqual([":node-install-run", "start"]);
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mongodb");
       expect(landofile.name).toBe("mean-defaults");
-      expect(landofile.services?.[ServiceName.make("api")]?.environment?.MONGO_URL).toBe(
-        "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
-      );
-      expect(yaml).not.toContain("type: redis");
+      expect(api?.environment?.MONGO_URL).toBe("{{ services.database.connectionUrl }}");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
+      expect(api?.environment?.REDIS_URL).toBeUndefined();
 
       const packageJson = await Bun.file(join(result.directory, "package.json")).text();
       const serverJs = await Bun.file(join(result.directory, "server.js")).text();
@@ -521,18 +653,15 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "mean",
         nonInteractive: true,
         answers: { name: "mean-redis", node: "22", redis: "true" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
-      const yaml = await Bun.file(join(result.directory, ".lando.yml")).text();
-      expect(yaml).toContain("type: redis");
-      expect(yaml).toContain("REDIS_URL");
-
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("api")]?.type).toBe("node:22");
+      expect(landofile.services?.[ServiceName.make("api")]?.environment?.REDIS_URL).toBe(
+        "{{ services.cache.connectionUrl }}",
+      );
       expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
     });
   });
@@ -541,11 +670,9 @@ describe("recipe option parity", () => {
     await withTempCwd(async (dir) => {
       const promise = initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
         nonInteractive: true,
         answers: { name: "php85-incompat", php: "8.5", composer: "2.7.7" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
       await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
       const error = await promise.catch((cause: unknown) => cause);

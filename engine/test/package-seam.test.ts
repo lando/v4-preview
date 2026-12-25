@@ -1,7 +1,6 @@
+import { describe, expect, test } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 import { collectShardedTestFiles } from "../../scripts/test-shards.ts";
 
@@ -96,8 +95,8 @@ describe("Engine package seam", () => {
     expect(scripts).toEqual({
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
-      test: "bun test ./test",
-      typecheck: "tsc -b",
+      test: "bun --cwd=.. test ./engine/test",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/engine/src/index.ts");
     expect(isJsonObject(packageModule)).toBe(true);
@@ -165,11 +164,15 @@ describe("Engine package seam", () => {
 
     expect(workspaceDependencies).toEqual([
       ["@lando/container-runtime", "workspace:*"],
+      ["@lando/data-mover", "workspace:*"],
+      ["@lando/git", "workspace:*"],
       ["@lando/http-client", "workspace:*"],
       ["@lando/landofile", "workspace:*"],
+      ["@lando/managed-file", "workspace:*"],
       ["@lando/paths", "workspace:*"],
       ["@lando/redaction", "workspace:*"],
       ["@lando/sdk", "workspace:*"],
+      ["@lando/source-acquisition", "workspace:*"],
       ["@lando/state-store", "workspace:*"],
       ["@lando/telemetry", "workspace:*"],
     ]);
@@ -177,9 +180,15 @@ describe("Engine package seam", () => {
     expect(workspacePeerDependencies).toEqual([]);
     expect(runtimeDependencies).toEqual([
       ["effect", "catalog:"],
-      ["semver", "^7.8.5"],
+      ["jsonc-parser", "3.3.1"],
+      // The range moves with dependency updates; the seam only requires semver 7 at runtime.
+      ["semver", expect.stringMatching(/^\^7\./)],
     ]);
-    expect(nonWorkspaceDevDependencies).toEqual([["@types/semver", "^7.7.1"]]);
+    expect(nonWorkspaceDevDependencies).toEqual([
+      ["@types/semver", "^7.8.0"],
+      // Global dist round-trips need an independent YAML reader, not only Lando's own parser.
+      ["yaml", "2.9.1"],
+    ]);
   });
 
   test("runs the package seam test in CI unit shards", async () => {

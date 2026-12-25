@@ -6,6 +6,7 @@ import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { loadLandofileLayers } from "../src/service.ts";
 import { getLandofileValueSource } from "../src/validation.ts";
+import { provenanceIn } from "./provenance-support.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 let root: string;
@@ -37,23 +38,24 @@ test.each([`include: [${fragment}]`, `includes:\n  - source: ./${fragment}\n    
       "services:\n  mail:\n    image: axllent/mailpit:v1.27\n    env_file: [.env.mail]\n    volumes: ['./data:/data']\n",
     );
     // When
-    const { document } = await load();
+    const compiled = await load();
+    const document = compiled.document;
     // Then
     expect(document.services?.[mail]).toMatchObject({
       type: "compose",
       appMount: false,
       image: "axllent/mailpit:v1.27",
-      envFile: ["./sibling/.env.mail"],
+      env_file: ["./sibling/.env.mail"],
       volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
     });
     expect(document.services?.[mail]?.home).toBeUndefined();
     for (const key of ["type", "appMount"])
-      expect(getLandofileValueSource(document, ["services", "mail", key])).toEqual({
+      expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", key])).toEqual({
         file: join(root, fragment),
         layer: "canonical",
         path: ["services", "mail"],
       });
-    expect(getLandofileValueSource(document, ["services", "mail", "envFile", 0])).toEqual({
+    expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", "env_file", 0])).toEqual({
       file: join(root, fragment),
       layer: "canonical",
       path: ["services", "mail", "env_file", 0],
@@ -78,7 +80,7 @@ test("rebases compose include paths when the app root is a symlink alias", async
       }),
     );
     expect(document.services?.[mail]).toMatchObject({
-      envFile: ["./sibling/.env.mail"],
+      env_file: ["./sibling/.env.mail"],
       volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
     });
   } finally {
@@ -94,14 +96,15 @@ test("preserves explicit fragment service values", async () => {
     "services:\n  mail:\n    type: mailpit\n    home:\n      path: /home/mail\n    appMount: /site\n",
   );
   // When
-  const { document } = await load();
+  const compiled = await load();
+  const document = compiled.document;
   // Then
   expect(document.services?.[mail]).toMatchObject({
     type: "mailpit",
     home: { path: "/home/mail" },
     appMount: { target: "/site" },
   });
-  expect(getLandofileValueSource(document, ["services", "mail", "type"])?.path).toEqual([
+  expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", "type"])?.path).toEqual([
     "services",
     "mail",
     "type",
@@ -117,7 +120,8 @@ test.each([".lando.yml", ".lando.local.yml"])("lets %s override Compose defaults
   if (file !== ".lando.yml") await writeFile(join(root, file), override);
   await writeFile(join(root, fragment), "services:\n  mail:\n    image: axllent/mailpit:v1.27\n");
   // When
-  const { document } = await load();
+  const compiled = await load();
+  const document = compiled.document;
   // Then
   expect(document.services?.[mail]).toMatchObject({
     type: "mailpit",
@@ -125,7 +129,9 @@ test.each([".lando.yml", ".lando.local.yml"])("lets %s override Compose defaults
     appMount: { target: "/site" },
   });
   for (const key of ["type", "home", "appMount"])
-    expect(getLandofileValueSource(document, ["services", "mail", key])?.file).toBe(join(root, file));
+    expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", key])?.file).toBe(
+      join(root, file),
+    );
 });
 
 test.each([`includes: [${fragment}]`, `includes:\n  - source: ${fragment}\n    kind: landofile`])(
@@ -149,7 +155,7 @@ test.each([`includes: [${fragment}]`, `includes:\n  - source: ${fragment}\n    k
       expect(service?.appMount).toBeUndefined();
     }
     expect(document.services?.[mail]).toMatchObject({
-      envFile: [".env.mail"],
+      env_file: [".env.mail"],
       volumes: [{ type: "bind", source: "./data", target: "/data" }],
     });
   },
@@ -183,7 +189,7 @@ test.each(["services:\n  mail: !override", "services: !override\n  mail:"])(
     expect(document.services?.[mail]).toMatchObject({
       type: "compose",
       appMount: false,
-      envFile: ["./sibling/.env.mail"],
+      env_file: ["./sibling/.env.mail"],
       volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
     });
   },
@@ -212,7 +218,7 @@ test("rebases nested Compose includes exactly once from each declaring directory
   const { document } = await load();
   // Then
   expect(document.services?.[mail]).toMatchObject({
-    envFile: ["./a/shared/.env"],
+    env_file: ["./a/shared/.env"],
     build: { context: "./a/b/image", dockerfile: "../Dockerfile" },
   });
   expect(document.configs).toMatchObject({ config: { file: "./a/b/config" } });

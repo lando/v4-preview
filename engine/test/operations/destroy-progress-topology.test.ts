@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
-import { EventError, FileSyncStopError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { EventError, FileSyncStopError, ProviderUnavailableError, ProxyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type FileSyncSessionInfo,
@@ -10,26 +10,29 @@ import {
   SnapshotInfo,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
+import { type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
+import { makeTestRuntimeProvider } from "@lando/sdk/test";
 import { DateTime, Effect, Exit, Fiber, Schema, Stream } from "effect";
-import { emptySnapshots } from "./data-mover-support.ts";
-
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
+import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { withAcceleratedBind } from "../accelerated-plan.ts";
 import {
   acceleratedPlan,
   recoveryHarness,
   target as retainedTarget,
 } from "./accelerated-start-recovery-support.ts";
+import { emptySnapshots } from "./data-mover-support.ts";
 import {
   byTag,
   destroyTreeId,
   makeHarness,
   plan,
   runDestroyTarget,
+  web,
 } from "./destroy-progress-topology-support.ts";
 
 const availableFileSync = (): FileSyncEngineShape => ({
@@ -140,7 +143,7 @@ describe("destroy progress topology", () => {
           { evidence: "retained", outcome: "destroyed" },
         ]);
         expect(byTag(harness.events, "task.tree.start")).toHaveLength(1);
-        expect(byTag(harness.events, "task.tree.start")[0]?.children).toEqual(
+        expect(byTag(harness.events, "task.tree.start")[0]?.children.map((child) => child.id)).toEqual(
           ["file-sync", "provider", "host-proxy", "routes"].map((id) =>
             startChildTaskId(destroyTreeId(retainedTarget.app.id), id),
           ),
@@ -193,16 +196,38 @@ describe("destroy progress topology", () => {
     expect(byTag(harness.events, "post-destroy")).toMatchObject([
       { evidence: "applied", outcome: "destroyed", app },
     ]);
+    expect(byTag(harness.events, "task.tree.complete")[0]).toMatchObject({
+      parentId,
+      summary: "test-destroy destroyed",
+    });
     expect(byTag(harness.events, "task.tree.start")[0]).toMatchObject({
       parentId,
       label: "Destroy test-destroy",
       children: [
-        startChildTaskId(parentId, "provider"),
-        startChildTaskId(parentId, "host-proxy"),
-        startChildTaskId(parentId, "routes"),
+        { id: startChildTaskId(parentId, "provider"), label: "Destroy services" },
+        { id: startChildTaskId(parentId, "host-proxy"), label: "Clean host-proxy state" },
+        { id: startChildTaskId(parentId, "routes"), label: "Remove routes" },
       ],
     });
     expect(result.app).toBe("test-destroy");
+  });
+
+  test("reports an unchanged destroy tree when the provider reports no-op", async () => {
+    // Given: an applied destroy whose provider removes nothing.
+    const harness = makeHarness({
+      bringDownOutcome: { kind: "no-op", reason: "no-applied-plan" },
+    });
+
+    // When: the real destroy operation runs.
+    const result = await runDestroyTarget(harness);
+
+    // Then: the result, tree summary, and closing event agree nothing was removed.
+    const parentId = destroyTreeId(String(plan.id));
+    expect(result.outcome).toBe("unchanged");
+    expect(byTag(harness.events, "task.tree.complete")).toMatchObject([
+      { parentId, summary: "test-destroy unchanged" },
+    ]);
+    expect(byTag(harness.events, "post-destroy")).toMatchObject([{ outcome: "unchanged" }]);
   });
 
   test("omits file-sync and snapshots children on the default path", async () => {
@@ -216,7 +241,7 @@ describe("destroy progress topology", () => {
     const parentId = destroyTreeId(String(plan.id));
     const treeStart = byTag(harness.events, "task.tree.start");
     expect(treeStart).toHaveLength(1);
-    const children = treeStart[0]?.children ?? [];
+    const children = treeStart[0]?.children.map((child) => child.id) ?? [];
     expect(children).not.toContain(startChildTaskId(parentId, "file-sync"));
     expect(children).not.toContain(startChildTaskId(parentId, "snapshots"));
   });
@@ -236,7 +261,7 @@ describe("destroy progress topology", () => {
     // Then
     const parentId = destroyTreeId(String(plan.id));
     const fileSyncId = startChildTaskId(parentId, "file-sync");
-    expect(byTag(harness.events, "task.tree.start")[0]?.children[0]).toBe(fileSyncId);
+    expect(byTag(harness.events, "task.tree.start")[0]?.children[0]?.id).toBe(fileSyncId);
     expect(byTag(harness.events, "task.complete").map((event) => event.taskId)).toContain(fileSyncId);
   });
 
@@ -429,7 +454,15 @@ describe("destroy progress topology", () => {
   });
   test("destroys a previously ordinary app when the current plan proposes acceleration", async () => {
     const calls: string[] = [];
-    const planned = { ...plan, fileSync: [{ engineId: "mutagen", session: syncSession.spec }] };
+    const planned = withAcceleratedBind(plan, syncSession.service, {
+      type: "bind",
+      source: plan.root,
+      target: PortablePath.make("/app"),
+      readOnly: false,
+      realization: "accelerated",
+      mountKey: "app-mount",
+      excludes: [],
+    });
     const harness = makeHarness({
       appliedFileSyncState: "ordinary",
       destroyEffect: Effect.sync(() => {
@@ -521,10 +554,68 @@ describe("destroy progress topology", () => {
     // Then
     const parentId = destroyTreeId(String(plan.id));
     expect(byTag(harness.events, "task.tree.start")[0]?.children).toEqual([
-      startChildTaskId(parentId, "provider"),
-      startChildTaskId(parentId, "host-proxy"),
+      { id: startChildTaskId(parentId, "provider"), label: "Destroy services" },
+      { id: startChildTaskId(parentId, "host-proxy"), label: "Clean host-proxy state" },
     ]);
-    expect(byTag(harness.events, "message.warn")[0]?.body).toContain("without route cleanup");
+    const warnings = byTag(harness.events, "message.warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      context: { owner: String(plan.id), cause: "no-router" },
+    });
+  });
+
+  test("#2138 an unavailable router settles the routes step as a warning and destroy succeeds", async () => {
+    // Given: the configured router cannot be selected.
+    const reason = new ProxyError({
+      message: "Router service missing is not installed.",
+      proxyId: "missing",
+      remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+    });
+    const router = makeUnavailableRouter(reason);
+    const harness = makeHarness({ router });
+
+    // When
+    await runDestroyTarget(harness);
+
+    // Then: destroy succeeds, and the skipped withdrawal is a warning, not a failure.
+    const routes = startChildTaskId(destroyTreeId(String(plan.id)), "routes");
+    expect(byTag(harness.events, "task.fail")).toEqual([]);
+    expect(byTag(harness.events, "task.complete").find((event) => event.taskId === routes)?.outcome).toBe(
+      "warn",
+    );
+    const warnings = byTag(harness.events, "message.warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_ROUTES_NOT_WITHDRAWN",
+      context: { owner: String(plan.id), cause: "no-router" },
+      remediation: reason.remediation,
+    });
+    expect(warnings[0]?.body).toContain(reason.message);
+  });
+
+  test("#2138 an unavailable router withdraws through the installed routers and completes the routes step", async () => {
+    // Given: the configured router cannot be selected, but the installed routers can withdraw.
+    const withdrawn: string[] = [];
+    const router = makeUnavailableRouter(
+      new ProxyError({
+        message: "Router service missing is not installed.",
+        proxyId: "missing",
+        remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+      }),
+      (owner) => Effect.sync(() => void withdrawn.push(String(owner.id))),
+    );
+    const harness = makeHarness({ router });
+
+    // When
+    await runDestroyTarget(harness);
+
+    // Then: the routes step completes as proven cleanup and no warning is printed.
+    const routes = startChildTaskId(destroyTreeId(String(plan.id)), "routes");
+    expect(withdrawn).toEqual([String(plan.id)]);
+    const settled = byTag(harness.events, "task.complete").find((event) => event.taskId === routes);
+    expect(settled === undefined ? "unsettled" : (settled.outcome ?? "ok")).toBe("ok");
+    expect(byTag(harness.events, "message.warn")).toEqual([]);
   });
 
   test("purges snapshots before provider teardown when requested", async () => {
@@ -555,7 +646,7 @@ describe("destroy progress topology", () => {
     const parentId = destroyTreeId(String(plan.id));
     const snapshots = startChildTaskId(parentId, "snapshots");
     const provider = startChildTaskId(parentId, "provider");
-    const children = byTag(harness.events, "task.tree.start")[0]?.children ?? [];
+    const children = byTag(harness.events, "task.tree.start")[0]?.children.map((child) => child.id) ?? [];
     expect(children.indexOf(snapshots)).toBeGreaterThanOrEqual(0);
     expect(children.indexOf(snapshots)).toBeLessThan(children.indexOf(provider));
     const completed = byTag(harness.events, "task.complete").map((event) => event.taskId);
@@ -578,9 +669,11 @@ describe("destroy progress topology", () => {
     // Then
     const parentId = destroyTreeId(String(plan.id));
     const snapshotId = startChildTaskId(parentId, "snapshots");
-    expect(byTag(defaultHarness.events, "task.tree.start")[0]?.children).not.toContain(snapshotId);
-    expect(byTag(purgeHarness.events, "task.tree.start")[0]?.children).not.toContain(snapshotId);
-    expect(byTag(volumesHarness.events, "task.tree.start")[0]?.children).not.toContain(snapshotId);
+    for (const harness of [defaultHarness, purgeHarness, volumesHarness]) {
+      expect(byTag(harness.events, "task.tree.start")[0]?.children.map((child) => child.id)).not.toContain(
+        snapshotId,
+      );
+    }
     expect(byTag(volumesHarness.events, "task.complete").map((event) => event.taskId)).not.toContain(
       snapshotId,
     );
@@ -588,6 +681,29 @@ describe("destroy progress topology", () => {
 
   test("holds the physical-volume lock while destroying volumes", async () => {
     // Given: a provider volume with durable physical identity.
+    const volumeProvider = makeTestRuntimeProvider();
+    const store = { app: plan.id, store: "database", scope: "service" } as const;
+    await Effect.runPromise(
+      Effect.scoped(
+        volumeProvider.apply(
+          {
+            ...plan,
+            services: {
+              [web.name]: {
+                ...web,
+                mounts: [
+                  { type: "volume", store: store.store, target: PortablePath.make("/data"), readOnly: false },
+                ],
+              },
+            },
+          },
+          { reconcile: false },
+        ),
+      ),
+    );
+    const locator = await Effect.runPromise(volumeProvider.locateVolume(store));
+    expect(locator.presence).toBe("present");
+    const volumeLockKey = physicalVolumeLockKey(locator.coordinationKey);
     const baseStateStore = makeTestStateStore().service;
     const lockKeys: string[] = [];
     let lockHeld = false;
@@ -597,25 +713,19 @@ describe("destroy progress topology", () => {
         Effect.acquireUseRelease(
           Effect.sync(() => {
             lockKeys.push(key);
-            lockHeld = true;
+            if (key === volumeLockKey) lockHeld = true;
           }),
           () => body,
           () =>
             Effect.sync(() => {
-              lockHeld = false;
+              if (key === volumeLockKey) lockHeld = false;
             }),
         ),
     };
     let destroyObservedLock = false;
     const harness = makeHarness({
       stateStore,
-      volumes: [
-        {
-          ref: { app: plan.id, store: "database", scope: "service" },
-          instanceId: "volume-instance-1",
-          provenance: "known",
-        },
-      ],
+      volumeProvider,
       destroyEffect: Effect.sync(() => {
         destroyObservedLock = lockHeld;
       }),
@@ -626,7 +736,7 @@ describe("destroy progress topology", () => {
 
     // Then: provider mutation occurs while holding the shared physical-volume lock.
     expect(destroyObservedLock).toBe(true);
-    expect(lockKeys).toEqual([physicalVolumeLockKey(JSON.stringify(["endpoint:test", "database"]))]);
+    expect(lockKeys).toEqual([volumeLockKey]);
     expect(lockHeld).toBe(false);
   });
 

@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { SchemaIssue } from "effect";
-
-import { Result, Schema } from "effect";
-
 import { IsolateMode, ProviderCapabilities } from "@lando/sdk/schema";
+import { Result, Schema, SchemaIssue } from "effect";
 
 const BOOLEAN_FIELDS = [
   "artifactBuild",
@@ -17,7 +14,6 @@ const BOOLEAN_FIELDS = [
   "sharedCrossAppNetwork",
   "persistentStorage",
   "bindMounts",
-  "copyMounts",
   "copyOnWriteAppRoot",
   "artifactExport",
   "artifactImport",
@@ -36,6 +32,8 @@ const LITERAL_FIELDS = {
   composeSpec: ["none", "portable", "native"],
   volumeSnapshot: ["native", "none"],
   serviceFileCopy: ["native", "exec", "none"],
+  projectUserMapping: ["userns-keep-id", "image-renumber", "unsupported"],
+  bindOwnership: ["root-is-host-user", "host-ids", "userns-remap", "unknown"],
 } as const;
 
 const ARRAY_FIELDS = ["providerExtensions"] as const;
@@ -43,19 +41,29 @@ const ARRAY_FIELDS = ["providerExtensions"] as const;
 const OPTIONAL_FIELDS = [
   "authoredNetworks",
   "agentSocket",
+  "appNetworkAttach",
   "architectureEmulation",
   "composeKnobs",
   "composePreservedPaths",
   "composeProjectFields",
   "composeServiceFields",
+  "dataRootResources",
+  "ephemeralServiceRun",
+  "fileSyncTargets",
   "hostProxy",
+  "parkedServices",
+  "privateStorageReclaim",
+  "secretFiles",
+  "serializesVolumeCopyUp",
+  "serviceInit",
+  "volumeArchive",
 ] as const;
 
 const COMPOSE_PRESERVED_PATH_KEYS = ["depends_on.*.restart", "healthcheck.start_interval"] as const;
 
-const COMPOSE_PROJECT_FIELD_KEYS = ["configs", "secrets"] as const;
+const COMPOSE_PROJECT_FIELD_KEYS = ["configs"] as const;
 
-const COMPOSE_SERVICE_FIELD_KEYS = ["configs", "secrets", "profiles", "labels"] as const;
+const COMPOSE_SERVICE_FIELD_KEYS = ["configs", "profiles", "labels"] as const;
 
 const COMPOSE_SERVICE_KNOB_KEYS = [
   "restart",
@@ -70,17 +78,16 @@ const COMPOSE_SERVICE_KNOB_KEYS = [
   "dns_search",
   "dns_opt",
   "extra_hosts",
-  "init",
   "stop_signal",
   "stop_grace_period",
   "security_opt",
   "group_add",
   "read_only",
   "platform",
-  "pull_policy",
   "logging",
   "gpus",
   "deploy.resources",
+  "deploy.resources.reservations.devices",
 ] as const;
 
 const REQUIRED_FIELD_SET = [...BOOLEAN_FIELDS, ...Object.keys(LITERAL_FIELDS), ...ARRAY_FIELDS].sort();
@@ -101,7 +108,6 @@ const providerLandoFixture: typeof ProviderCapabilities.Encoded = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "exec",
@@ -112,6 +118,8 @@ const providerLandoFixture: typeof ProviderCapabilities.Encoded = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "userns-keep-id",
+  bindOwnership: "root-is-host-user",
   privilegedServices: false,
   composeSpec: "native",
   providerExtensions: ["compose", "labels", "registryCredentials"],
@@ -132,7 +140,6 @@ const providerDockerFixture: typeof ProviderCapabilities.Encoded = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "slow",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "exec",
@@ -143,6 +150,8 @@ const providerDockerFixture: typeof ProviderCapabilities.Encoded = {
   routeProvider: false,
   tlsCertificates: "none",
   rootless: false,
+  projectUserMapping: "unsupported",
+  bindOwnership: "host-ids",
   privilegedServices: true,
   composeSpec: "native",
   providerExtensions: ["compose", "labels", "registryCredentials"],
@@ -166,7 +175,7 @@ describe("ProviderCapabilities — field set lock", () => {
   test("exposes exactly the documented capability fields (no additions, no omissions)", () => {
     const actual = Object.keys(ProviderCapabilities.fields).sort();
     expect(actual).toEqual(EXPECTED_FIELD_SET);
-    expect(actual).toHaveLength(36);
+    expect(actual).toHaveLength(47);
   });
 
   test("defaults architectureEmulation to false when omitted", () => {

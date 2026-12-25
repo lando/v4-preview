@@ -1,0 +1,17 @@
+Fixture source: https://github.com/actions/languageservices
+Exact commit: b71ac284fc6a7382c22ecbf3e0009a6ae216823b
+Packages: @actions/expressions 0.3.61 and @actions/workflow-parser 0.3.61
+The expressions directory contains the complete upstream expressions/testdata JSON
+corpus at this commit, unchanged. License: MIT (see LICENSE).
+For cases marked options.skip=typescript, the harness verifies Lando's bounded
+diagnostic category instead of comparing upstream diagnostic text. Finite
+adapter budgets can reject larger inputs than upstream accepts.
+
+The workflows directory contains the complete unchanged upstream
+workflow-parser/testdata/reader corpus (195 YAML files). The copied
+workflow-upstream-unsupported.txt is byte-identical to upstream
+workflow-parser/testdata/skipped-tests.txt at this commit (93 entries).
+The harness exercises the single-file reader cases, comparing supported
+converted models and rejection outcomes and checking that known divergences
+still differ. Fixtures with additional workflow input files require an
+external reusable-workflow resolver and are outside the single-file suite.

@@ -1,40 +1,92 @@
 import { readdir, readlink } from "node:fs/promises";
+import { isIP } from "node:net";
 
 export const TCP_LISTEN = "0A";
 /** Stay inside probeBudgetMs (min(5000, section/3) ≈ 3.3s) even with two leftover ports. */
 export const COMM_SCAN_BUDGET_MS = 800;
 
-const IPV4_LOOPBACK = "0100007F";
-const IPV6_LOOPBACK = "00000000000000000000000001000000";
-const IPV6_V4MAPPED_LOOPBACK = "0000000000000000FFFF00000100007F";
+/** An address a socket binds to, in canonical text; a v4-mapped IPv6 address is its IPv4 address. */
+type HostAddress = { readonly family: 4 | 6; readonly text: string };
 
-const isLoopbackLocalHex = (hex: string): boolean => {
-  const normalized = hex.toUpperCase();
-  return (
-    normalized === IPV4_LOOPBACK || normalized === IPV6_LOOPBACK || normalized === IPV6_V4MAPPED_LOOPBACK
-  );
+/** The host address and port a bind attempt targets. */
+export type ListenTarget = { readonly address: string; readonly port: number };
+
+const IPV4_ANY = "0.0.0.0";
+const IPV6_ANY = "::";
+const V4_MAPPED = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u;
+
+const dottedFromGroups = (high: number, low: number): string =>
+  [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+
+const parseHostAddress = (value: string): HostAddress | undefined => {
+  switch (isIP(value)) {
+    case 4:
+      return { family: 4, text: value };
+    case 6: {
+      const text = new URL(`http://[${value}]`).hostname.slice(1, -1);
+      const [, high, low] = V4_MAPPED.exec(text) ?? [];
+      return high === undefined || low === undefined
+        ? { family: 6, text }
+        : { family: 4, text: dottedFromGroups(Number.parseInt(high, 16), Number.parseInt(low, 16)) };
+    }
+    default:
+      return undefined;
+  }
 };
 
-export const parseListenInodeForPort = (
-  table: string,
-  port: number,
-  loopbackOnly = false,
-): string | undefined => {
-  const expectedPort = port.toString(16).toUpperCase().padStart(4, "0");
-  for (const line of table.split(/\r?\n/u)) {
+/** `/proc/net/tcp*` prints each 32-bit address word in host byte order; Lando's Linux hosts are little-endian. */
+const wordBytes = (hex: string): ReadonlyArray<number> =>
+  [6, 4, 2, 0].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+
+const procHostAddress = (hex: string): HostAddress | undefined => {
+  if (!/^(?:[0-9A-Fa-f]{8}){1,4}$/u.test(hex)) return undefined;
+  if (hex.length === 8) return parseHostAddress(wordBytes(hex).join("."));
+  if (hex.length !== 32) return undefined;
+  const bytes = [0, 8, 16, 24].flatMap((offset) => wordBytes(hex.slice(offset, offset + 8)));
+  const groups = [0, 2, 4, 6, 8, 10, 12, 14].map((index) =>
+    (((bytes[index] ?? 0) << 8) | (bytes[index + 1] ?? 0)).toString(16),
+  );
+  return parseHostAddress(groups.join(":"));
+};
+
+const isWildcard = (address: HostAddress): boolean =>
+  address.text === (address.family === 4 ? IPV4_ANY : IPV6_ANY);
+
+/**
+ * Linux refuses a bind when a listener on the same port holds the same address, or when either side
+ * is a wildcard of the other's family. `::` is treated as dual-stack (the `bindv6only=0` default), so
+ * it conflicts with IPv4 binds too.
+ */
+const bindsConflict = (attempt: HostAddress, listener: HostAddress): boolean => {
+  if (attempt.text === IPV6_ANY || listener.text === IPV6_ANY) return true;
+  if (attempt.family !== listener.family) return false;
+  return attempt.text === listener.text || isWildcard(attempt) || isWildcard(listener);
+};
+
+/**
+ * Inodes of the `LISTEN` sockets in `/proc/net/tcp`-format tables that would refuse a bind to
+ * `target`. A target address that is not an IP literal conflicts with nothing Lando can prove.
+ */
+const conflictingListenInodes = (
+  tables: ReadonlyArray<string | undefined>,
+  target: ListenTarget,
+): ReadonlySet<string> => {
+  const attempt = parseHostAddress(target.address);
+  const inodes = new Set<string>();
+  if (attempt === undefined) return inodes;
+  const expectedPort = target.port.toString(16).toUpperCase().padStart(4, "0");
+  for (const line of tables.flatMap((table) => table?.split(/\r?\n/u) ?? [])) {
     const fields = line.trim().split(/\s+/u);
     const local = fields[1];
     const state = fields[3];
     const inode = fields[9];
     if (local === undefined || state !== TCP_LISTEN || inode === undefined || inode === "0") continue;
     const colon = local.lastIndexOf(":");
-    if (colon < 0) continue;
-    const address = local.slice(0, colon);
-    const localPort = local.slice(colon + 1).toUpperCase();
-    if (localPort !== expectedPort || (loopbackOnly && !isLoopbackLocalHex(address))) continue;
-    return inode;
+    if (colon < 0 || local.slice(colon + 1).toUpperCase() !== expectedPort) continue;
+    const listener = procHostAddress(local.slice(0, colon));
+    if (listener !== undefined && bindsConflict(attempt, listener)) inodes.add(inode);
   }
-  return undefined;
+  return inodes;
 };
 
 export interface ProcWalk {
@@ -77,5 +129,16 @@ export const systemProcWalk: ProcWalk = {
   link: optionalLink,
 };
 
+/** The inode of a `/proc/<pid>/fd/<n>` link to a socket. */
+export const socketInodeOf = (link: string | undefined): string | undefined =>
+  link?.startsWith("socket:[") === true && link.endsWith("]") ? link.slice("socket:[".length, -1) : undefined;
+
 export const pastDeadline = (walk: ProcWalk, deadline: number): boolean =>
   (walk.now ?? Date.now)() >= deadline;
+
+/** Listening sockets in both TCP tables that would refuse a bind to `target`. */
+export const listenInodesFor = async (walk: ProcWalk, target: ListenTarget): Promise<ReadonlySet<string>> =>
+  conflictingListenInodes(
+    await Promise.all([walk.text("/proc/net/tcp"), walk.text("/proc/net/tcp6")]),
+    target,
+  );

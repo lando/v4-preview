@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import {
   MEILISEARCH_DEFAULT_MASTER_KEY,
@@ -58,11 +57,11 @@ describe("meilisearch ServiceType", () => {
         expect(plan.command).toBeUndefined();
         const volumes = plan.mounts.filter((mount) => mount.type === "volume");
         expect(volumes).toHaveLength(1);
-        expect(volumes[0]?.store).toBe("myapp-meilisearch-data");
+        expect(volumes[0]?.store).toBe("lando-myapp--search--meilisearch-data");
         expect(String(volumes[0]?.target)).toBe("/meili_data");
         expect(volumes[0]?.readOnly).toBe(false);
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 7700, protocol: "http", name: "search", primary: true },
+          { kind: "internal", port: 7700, protocol: "http", name: "search", primary: true },
         ]);
       });
 
@@ -89,7 +88,7 @@ describe("meilisearch ServiceType", () => {
           ref: "getmeili/meilisearch:v1.10",
         });
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 17700, protocol: "http", name: "search", primary: true },
+          { kind: "internal", port: 17700, protocol: "http", name: "search", primary: true },
         ]);
         expect(plan.environment).toMatchObject({ MEILI_HTTP_ADDR: "0.0.0.0:17700" });
       });
@@ -118,9 +117,9 @@ describe("meilisearch ServiceType", () => {
           type: id,
           command: ["meilisearch", "--http-addr", "0.0.0.0:7700"],
           entrypoint: ["/bin/sh", "-c"],
-          workingDirectory: "/meili_data",
+          working_dir: "/meili_data",
           user: "1000:1000",
-          dependsOn: ["api"],
+          depends_on: ["api"],
         });
 
         expect(plan.command).toEqual(["meilisearch", "--http-addr", "0.0.0.0:7700"]);

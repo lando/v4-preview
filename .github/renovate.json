@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly"],
+  "timezone": "America/Chicago",
+  "semanticCommits": "disabled",
+  "labels": ["dependencies"],
+  "enabledManagers": ["bun", "bun-version", "github-actions", "custom.regex"],
+  "ignorePaths": ["**/node_modules/**", "**/fixtures/**", "**/test/**"],
+  "rangeStrategy": "bump",
+  "minimumReleaseAge": "3 days",
+  "osvVulnerabilityAlerts": true,
+  "constraints": {
+    "bun": "1.5.0"
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Renovate updates bun.lock with this Bun, so it moves with .bun-version.",
+      "managerFilePatterns": ["/^\\.github/renovate\\.json$/"],
+      "matchStrings": ["\"bun\": \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "bun",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "One pull request a week for the minor and patch updates of each ecosystem. Major updates get their own pull requests.",
+      "matchManagers": ["bun"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Bun packages"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Runner labels, job containers, and action inputs are maintained by hand. Renovate moves only SHA-pinned action refs in workflows and local composite actions.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["github-runner", "container", "service", "uses-with"],
+      "enabled": false
+    },
+    {
+      "description": "A Bun upgrade also moves the runtime-bundle builder image and the pinned Bun license, so .bun-version, constraints.bun, engines.bun, and Bun's types wait together for approval on the Dependency Dashboard.",
+      "matchPackageNames": ["bun", "@types/bun"],
+      "groupName": "Bun runtime",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The root workspace catalog is the only place the Effect version is written by hand. Upgrades need codegen and review, so they wait for approval on the Dependency Dashboard.",
+      "matchPackageNames": ["effect"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The SDK's parity test uses the js-yaml release shipped by Lando 3, not the latest release.",
+      "matchFileNames": ["sdk/package.json"],
+      "matchPackageNames": ["js-yaml"],
+      "enabled": false
+    },
+    {
+      "description": "@opentui/core 0.8.1+ native packages statically link LGPL FFmpeg. Stay on 0.8.0 until https://github.com/anomalyco/opentui/issues/2088 ships a video-free build.",
+      "matchPackageNames": ["@opentui/core"],
+      "allowedVersions": "<0.8.1"
+    }
+  ]
+}

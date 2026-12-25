@@ -1,26 +1,17 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { join } from "node:path";
+import type { IncludeVerifyReport } from "@lando/core/cli/operations";
 
 import { AppIncludesVerifyResultSchema, renderIncludesVerifyResult } from "@lando/core/cli/operations";
-import type { IncludeVerifyReport } from "@lando/core/cli/operations";
-import type { GitIncludeCloner } from "@lando/landofile/includes";
-import { appIncludesVerifySpec } from "../../src/cli/command-specs/app/includes/verify.ts";
+import type { GitTransport } from "@lando/source-acquisition";
+import { Cause, Effect, Exit, Schema } from "effect";
+import { appIncludesVerifySpec } from "../../src/cli/command-specs/app-extensions.ts";
 import { appIncludesVerify } from "../../src/cli/commands/app-includes-verify.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
   const envelope = JSON.parse(stdout) as { readonly ok?: boolean; readonly result?: unknown };
@@ -78,13 +69,178 @@ test("verifies typed root layers and fragments with their merged recipe scope", 
         "",
       ].join("\n"),
     );
-    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n');
-    await writeFile(join(dir, "fragment.yml"), 'services:\n  api:\n    primary: "{{ recipe.flag }}"\n');
+    await writeFile(join(dir, ".lando.base.yml"), 'services:\n  web:\n    init: "{{ recipe.flag }}"\n');
+    await writeFile(join(dir, "fragment.yml"), 'services:\n  api:\n    init: "{{ recipe.flag }}"\n');
     // When
     const result = await Effect.runPromise(
       appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer)),
     );
     // Then
+    expect(result.ok).toBe(true);
+    expect(result.mismatches).toEqual([]);
+  });
+});
+
+test("verifies includes only when a loaded value has the field's type", async () => {
+  // Given a root name loaded from a JSON file that holds an object.
+  await withTempCwd(async (dir) => {
+    await writeFile(join(dir, ".lando.yml"), 'name: \'{{ load("name.json", "json") }}\'\n');
+    await writeFile(join(dir, "name.json"), "{}\n");
+    // When
+    const error = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then the loaded object fails the name field, as it fails loading.
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [expect.objectContaining({ path: ["name"] })],
+    });
+  });
+});
+
+const loadedLayers = (field: string, json: string): readonly (readonly [string, string])[] => [
+  [".lando.yml", `name: loaded\nservices:\n  web:\n    type: "node:22"\n${field}\n`],
+  ["data.json", `${json}\n`],
+];
+const shell = (name: string) => `$${"{"}${name}}`;
+
+test.each([
+  {
+    case: "a loaded string at a boolean field",
+    files: loadedLayers(`    allowOverride: '{{ load("data.json", "json") }}'`, '"true"'),
+    issue: { path: ["services", "web", "allowOverride"] },
+  },
+  {
+    case: "a loaded string outside a field's literals",
+    files: [
+      [
+        ".lando.yml",
+        `name: loaded\ntooling:\n  old:\n    cmd: echo\n    deprecated:\n      since: 4.2.0\n      note: Use new.\n      severity: '{{ load("data.json", "json") }}'\n`,
+      ],
+      ["data.json", '"loud"\n'],
+    ],
+    issue: { path: ["tooling", "old", "deprecated", "severity"] },
+  },
+] as const)("verify refuses $case", async ({ files, issue }) => {
+  await withTempCwd(async (dir) => {
+    // Given
+    for (const [file, content] of files) await writeFile(join(dir, file), content);
+    // When
+    const error = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [expect.objectContaining(issue)],
+    });
+  });
+});
+
+test("verify counts and locates only the type issues outside authored expression text", async () => {
+  await withTempCwd(async (dir) => {
+    // Given a base layer whose recipe read stays authored text and whose loaded value has the wrong type.
+    await writeFile(
+      join(dir, ".lando.yml"),
+      [
+        "name: typed",
+        "recipe:",
+        "  id: lamp",
+        "  version: 0.1.0",
+        "  options:",
+        "    flag: false",
+        "  producer:",
+        "    sourceKind: bundled",
+        '    packageName: "@lando/recipe-lamp"',
+        "    recipeId: lamp",
+        "    manifestVersion: 0.1.0",
+        `    contentDigest: sha256:${"0".repeat(64)}`,
+        "",
+      ].join("\n"),
+    );
+    const base = join(dir, ".lando.base.yml");
+    await writeFile(
+      base,
+      'services:\n  web:\n    init: "{{ recipe.flag }}"\n    allowOverride: \'{{ load("data.json", "json") }}\'\n',
+    );
+    await writeFile(join(dir, "data.json"), '"true"\n');
+    // When
+    const error = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer), Effect.flip),
+    );
+    // Then the headline counts the one real issue and names its file.
+    expect(error).toMatchObject({
+      _tag: "LandofileValidationError",
+      file: base,
+      message: "Landofile has invalid values (1 issue).",
+      issues: [expect.objectContaining({ path: ["services", "web", "allowOverride"] })],
+    });
+    expect(error).toHaveProperty("issues.length", 1);
+  });
+});
+
+test("verify refuses an authored shell parameter", async () => {
+  await withTempCwd(async (dir) => {
+    // Given
+    await writeFile(
+      join(dir, ".lando.yml"),
+      `name: authored\nservices:\n  web:\n    type: "node:22"\n    command: "echo ${shell("HOME")}"\n`,
+    );
+    // When
+    const result = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer)),
+    );
+    // Then loading refuses it, before any include is verified.
+    expect(result.ok).toBe(false);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({ path: ["services", "web", "command"], rule: "unsupported-expression" }),
+        ],
+      }),
+    ]);
+  });
+});
+
+test("verify accepts a loaded map whose text holds shell syntax", async () => {
+  await withTempCwd(async (dir) => {
+    // Given loaded data, which loading never reads as expressions.
+    for (const [file, content] of loadedLayers(
+      `    environment: '{{ load("data.json", "json") }}'`,
+      JSON.stringify({ GREETING: shell("HOME") }),
+    ))
+      await writeFile(join(dir, file), content);
+    // When
+    const result = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer)),
+    );
+    // Then
+    expect(result.ok).toBe(true);
+  });
+});
+
+test("verifies includes for a root whose $${ escapes decode to shell text", async () => {
+  // Given a root that writes a literal shell parameter with the $${ escape.
+  await withTempCwd(async (dir) => {
+    await writeFile(
+      join(dir, ".lando.yml"),
+      [
+        "name: escaped",
+        "services:",
+        "  web:",
+        '    type: "node:22"',
+        '    command: "echo $${HOME}"',
+        "    environment:",
+        '      GREETING: "pre-$${HOME}-post"',
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appIncludesVerify({ cwd: dir }).pipe(Effect.provide(testStateStoreLayer)),
+    );
+    // Then the escape is decoded once, so the walk never reads it as a shell parameter.
     expect(result.ok).toBe(true);
     expect(result.mismatches).toEqual([]);
   });
@@ -105,9 +261,21 @@ test("verifies locked sources from both base and canonical include trees", async
         join(dir, source.layer),
         `includes:\n  - source: github:acme/${source.repo}\n    path: fragment.yml\n`,
       );
-      const cached = join(cacheRoot, "includes", "git", source.commit);
+      const entryRoot = join(cacheRoot, "sources", "git", source.commit);
+      const cached = join(entryRoot, "tree");
       await mkdir(cached, { recursive: true });
       await writeFile(join(cached, "fragment.yml"), fragment);
+      await writeFile(
+        join(entryRoot, "entry.json"),
+        JSON.stringify({
+          version: 1,
+          format: 1,
+          kind: "git",
+          id: source.commit,
+          treeDigest: "0".repeat(64),
+          provenance: { source: "fixture" },
+        }),
+      );
     }
     await writeFile(
       join(dir, ".lando.lock.yml"),
@@ -118,15 +286,15 @@ test("verifies locked sources from both base and canonical include trees", async
         )
         .join("")}`,
     );
-    const gitCloner: GitIncludeCloner = {
-      clone: async () => {
+    const git: GitTransport = {
+      fetch: async () => {
         throw new Error("warm verify must stay offline");
       },
     };
     await withEnvVar("LANDO_USER_CACHE_ROOT", cacheRoot, async () => {
       // When
       const report = await Effect.runPromise(
-        appIncludesVerify({ cwd: dir, deps: { gitCloner } }).pipe(Effect.provide(testStateStoreLayer)),
+        appIncludesVerify({ cwd: dir, deps: { git } }).pipe(Effect.provide(testStateStoreLayer)),
       );
       // Then
       expect(report.ok).toBe(true);
@@ -139,20 +307,8 @@ test("verifies locked sources from both base and canonical include trees", async
   });
 });
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const restoreExitCode = <T>(run: () => T): T => {
   const previous = process.exitCode;
@@ -167,6 +323,7 @@ describe("renderIncludesVerifyResult", () => {
   test.each(["json", "yaml"])("a mismatched %s report keeps the machine success exit policy", (format) => {
     // Given
     const report: IncludeVerifyReport = {
+      failures: [],
       lockfilePath: "/x/.lando.lock.yml",
       entries: [{ source: "a", status: "missing", expected: null, actual: "v:hash" }],
       mismatches: [],
@@ -177,8 +334,35 @@ describe("renderIncludesVerifyResult", () => {
     // Then
     expect(code).toEqual({ ok: true, exitCode: 1 });
   });
+  test("text output escapes control bytes from failures and sources", () => {
+    const report: IncludeVerifyReport = {
+      failures: [
+        {
+          _tag: "LandofileIncludeError",
+          message: "Include ./a.yml\u001b[2J does not exist.",
+          remediation: "Fix\u0007 the include.",
+        },
+      ],
+      lockfilePath: "/x/.lando.lock.yml",
+      entries: [
+        {
+          source: "github:acme/x\u001b]0;pwned\u0007.yml",
+          status: "missing",
+          expected: null,
+          actual: "v:hash",
+        },
+      ],
+      mismatches: [],
+      ok: false,
+    };
+    const text = renderIncludesVerifyResult(report, "text");
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("\u0007");
+    expect(text).toContain("does not exist.");
+  });
   test("a mismatch names the update command without changing process.exitCode", () => {
     const report: IncludeVerifyReport = {
+      failures: [],
       lockfilePath: "/x/.lando.lock.yml",
       entries: [
         {
@@ -214,6 +398,7 @@ describe("renderIncludesVerifyResult", () => {
 
   test("an ok report does not set a non-zero exit code", () => {
     const report: IncludeVerifyReport = {
+      failures: [],
       lockfilePath: "/x/.lando.lock.yml",
       entries: [],
       mismatches: [],
@@ -229,6 +414,7 @@ describe("renderIncludesVerifyResult", () => {
 
   test("AppIncludesVerifyResultSchema encodes the report including the mismatch schema", () => {
     const report: IncludeVerifyReport = {
+      failures: [],
       lockfilePath: "/x/.lando.lock.yml",
       entries: [{ source: "a", status: "missing", expected: null, actual: "v:hash" }],
       mismatches: [
@@ -264,11 +450,11 @@ describe("lando app:includes:verify (source dispatch)", () => {
       const result = await runCli(["app:includes:verify", "--renderer=plain"], dir);
       // Then
       expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain(
+      expect(result.stdout).toContain(
         "Restore .lando.lock.yml from version control or remove it, then run lando app:includes:update.",
       );
-      expect(result.stderr).not.toContain("The durable state file is corrupt");
-      expect(result.stderr).not.toContain("StateStoreError");
+      expect(result.stdout + result.stderr).not.toContain("The durable state file is corrupt");
+      expect(result.stdout + result.stderr).not.toContain("StateStoreError");
     });
   });
   test("a Landofile with no includes verifies ok and exits 0", async () => {

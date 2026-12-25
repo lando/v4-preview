@@ -2,11 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import { CommandAliasConflictError, LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
 import {
-  type LandofileShape,
+  LandofileShape,
   PluginManifest,
   PluginName,
   PortNumber,
@@ -26,9 +24,10 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { compileToolingCommands } from "../../src/cache/command-compiler.ts";
 import * as AppCacheService from "../../src/cache/service.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveEventsForPlan } from "../../src/planner/effective-events.ts";
@@ -38,7 +37,9 @@ import * as CommandRegistryLayer from "../../src/services/command-registry.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { emptyConfigServiceLayer } from "../_support/agent-env-test-config.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: true,
@@ -47,6 +48,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -55,7 +57,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -66,6 +67,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "native",
@@ -132,24 +135,30 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
                   remediation: "Install or register the plugin, then retry.",
                 }),
               ),
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
   const plannerLayer = AppPlannerLayer.layer.pipe(
-    Layer.provide(Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer)),
+    Layer.provide(
+      Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer, pathsServiceLayer()),
+    ),
   );
   const landofile = {
     name: "effective-tooling-cache",
-    services: { [ServiceName.make("web")]: { type: serviceType.id, home: false as const } },
+    services: {
+      [ServiceName.make("web")]: { type: serviceType.id, image: "alpine:3.22", home: false as const },
+    },
     events: { "pre-start": ["echo event"] },
   };
 
   try {
     await writeFile(
       join(appRoot, ".lando.yml"),
-      "name: effective-tooling-cache\nservices:\n  web:\n    type: effective-tooling-test\n    home: false\nevents:\n  pre-start:\n    - echo event\n",
+      "name: effective-tooling-cache\nservices:\n  web:\n    type: effective-tooling-test\n    image: alpine:3.22\n    home: false\nevents:\n  pre-start:\n    - echo event\n",
     );
     const runPlan = () =>
       Effect.runPromise(
@@ -177,19 +186,17 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
 
     let invocation: ToolingInvocation | undefined;
     const toolingLayer = Layer.mergeAll(
+      BunProcessRunner.layer,
       registryLayer,
       testEnvironmentResolverLayer,
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(changed) })),
       Layer.succeed(LandofileService, LandofileService.of({ discover: compileTestLandofile(landofile) })),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
+        makeTestRuntimeProviderRegistry({
           appliedPlansFor: () => Effect.succeed([changed]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+          readAppliedPlanStrict: () => Effect.succeed(changed),
           list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-          capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-          select: () => Effect.succeed(TestRuntimeProvider),
         }),
       ),
       Layer.succeed(
@@ -246,7 +253,7 @@ const phpServiceType = (tooling: PhpTooling): ServiceType => ({
     }),
 });
 
-const phpPlannerLayer = (serviceType: ServiceType) => {
+const phpPlannerLayer = (serviceType: ServiceType, feature?: ServiceFeatureDefinition) => {
   const manifest = Schema.decodeUnknownSync(PluginManifest)({
     name: PluginName.make("@lando/php"),
     version: "1.0.0",
@@ -259,6 +266,10 @@ const phpPlannerLayer = (serviceType: ServiceType) => {
       PluginRegistry.of({
         ...registry,
         list: Effect.succeed([manifest]),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature?.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
         loadServiceType: (id: string) =>
           id === serviceType.id
             ? Effect.succeed(serviceType)
@@ -273,18 +284,20 @@ const phpPlannerLayer = (serviceType: ServiceType) => {
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
   return AppPlannerLayer.layer.pipe(
-    Layer.provide(Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer)),
+    Layer.provide(
+      Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer, pathsServiceLayer()),
+    ),
   );
 };
 
 const phpLandofile = (name: string, tooling?: PhpTooling) => ({
   name,
-  services: { [ServiceName.make("web")]: { type: "php", home: false as const } },
+  services: { [ServiceName.make("web")]: { type: "php", image: "php:8.4-cli", home: false as const } },
   ...(tooling === undefined ? {} : { tooling }),
 });
 
 const phpYaml = (name: string, toolingYaml = ""): string =>
-  `name: ${name}\nservices:\n  web:\n    type: php\n    home: false\n${toolingYaml}`;
+  `name: ${name}\nservices:\n  web:\n    type: php\n    image: php:8.4-cli\n    home: false\n${toolingYaml}`;
 
 const withTempPlannerApp = async (yaml: string, run: () => Promise<void>): Promise<void> => {
   const appRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-reserved-tooling-plan-")));
@@ -353,6 +366,56 @@ test("plans successfully when php contributes unreserved inspect tooling", async
   });
 });
 
+test("plans a launcher-backed service command without admitting a broken tooling sibling", async () => {
+  const original = phpServiceType({});
+  const feature: ServiceFeatureDefinition = {
+    id: "test.command",
+    priority: 1000,
+    apply: (ctx) =>
+      Effect.sync(() => {
+        if (ctx.normalizedConfig.command !== undefined) ctx.setCommand(ctx.normalizedConfig.command);
+      }),
+  };
+  const layer = phpPlannerLayer(
+    {
+      ...original,
+      resolve: (input) =>
+        original.resolve(input).pipe(
+          Effect.map((resolution) => ({
+            ...resolution,
+            features: [{ id: feature.id }],
+            launchers: { ":local": ["env", "MODE=serve"] as const },
+          })),
+        ),
+    },
+    feature,
+  );
+  const web = ServiceName.make("web");
+  const base = phpLandofile("launcher-app", {
+    broken: { cmd: [":wrong", "tool"] },
+    healthy: { cmd: [":local", "tool"] },
+    disabled: { disabled: true },
+  });
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    ...base,
+    services: { web: { ...base.services[web], command: [":local", "server", "two words"] } },
+  });
+  const plan = await Effect.runPromise(planPhp(landofile, layer));
+  expect(plan.services[web]?.command).toEqual(["env", "MODE=serve", "server", "two words"]);
+  expect(landofile.services?.[web]?.command).toEqual([":local", "server", "two words"]);
+  expect(
+    compileToolingCommands(landofile, (text) => text, { sourcePath: plan.metadata.source, plan }),
+  ).toMatchObject([
+    {
+      id: "app:broken",
+      _tag: "Unavailable",
+      diagnostic: { _tag: "ToolingCompileError", issues: [{ path: ["tooling", "broken", "cmd"] }] },
+    },
+    { id: "app:disabled", _tag: "Disabled" },
+    { id: "app:healthy", _tag: "Ready" },
+  ]);
+});
+
 test("fails plan with landofile.tooling when php contributes reserved run tooling", async () => {
   // Given
   const serviceType = phpServiceType({ run: { cmd: "whoami" } });
@@ -396,18 +459,14 @@ test("fails runTooling reserved when a stale plan predates authored run", async 
         planPhp(phpLandofile("reserved-tooling-authored-run"), plannerLayer),
       );
       const toolingLayer = Layer.mergeAll(
+        BunProcessRunner.layer,
         testEnvironmentResolverLayer,
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
         Layer.succeed(LandofileService, LandofileService.of({ discover: compileTestLandofile(landofile) })),
         Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            appliedPlansFor: () => Effect.succeed([]),
-            resolveAppliedPlan: () => Effect.succeed(undefined),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+          makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-            capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-            select: () => Effect.succeed(TestRuntimeProvider),
           }),
         ),
         Layer.succeed(
@@ -484,8 +543,8 @@ test("plans when the first service contributor disables a reserved name claimed 
   const landofile: LandofileShape = {
     name: "disabled-first-contributor",
     services: {
-      [ServiceName.make("b")]: { type: "php", home: false },
-      [ServiceName.make("a")]: { type: "php", home: false },
+      [ServiceName.make("b")]: { type: "php", image: "php:8.4-cli", home: false },
+      [ServiceName.make("a")]: { type: "php", image: "php:8.4-cli", home: false },
     },
   };
   await withTempPlannerApp(phpYaml("disabled-first-contributor"), async () => {
@@ -495,5 +554,6 @@ test("plans when the first service contributor disables a reserved name claimed 
     expect(effectiveToolingForPlan(plan)?.run).toMatchObject({ service: "a", disabled: true });
   });
 });
+
 import { compileTestLandofile, planTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";

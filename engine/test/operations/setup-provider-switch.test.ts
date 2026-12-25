@@ -5,35 +5,35 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
 import {
-  type DestroyOptions,
+  type BringDownOptions,
   GlobalAppService,
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Layer, type Result } from "effect";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, type Result } from "effect";
 import { switchGlobalProviderForSetup } from "../../src/operations/setup-provider-switch.ts";
 
-const planAt = (root: AbsolutePath, id: string): AppPlan => ({
-  id: AppId.make(id),
-  root,
-  name: id,
-  slug: id,
-  provider: ProviderId.make("lando"),
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  services: {},
-  stores: [],
-  routes: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-});
+const planAt = (root: AbsolutePath, id: string) =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make(id),
+    root,
+    name: id,
+    slug: id,
+    provider: ProviderId.make("lando"),
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    services: {},
+  });
 
 const withSwitch = async (
   input: {
@@ -48,10 +48,10 @@ const withSwitch = async (
         Effect.Error<ReturnType<typeof switchGlobalProviderForSetup>>
       >
     >;
-    readonly destroys: DestroyOptions[];
+    readonly destroys: BringDownOptions[];
     readonly globalApplied: () => boolean;
     readonly routeFile: string;
-    readonly user: AppPlan;
+    readonly user: AppliedAppPlan;
   }) => Promise<void>,
 ) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-setup-switch-"));
@@ -62,7 +62,7 @@ const withSwitch = async (
     await writeFile(routeFile, "retained dynamic configuration");
     const global = planAt(root, "global");
     const baseUser = planAt(AbsolutePath.make(join(dataRoot, "user")), "user-app");
-    const user: AppPlan = {
+    const user: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...baseUser,
       ...(input.scratch ? { extensions: { "@lando/core/scratch": { id: baseUser.id } } } : {}),
       routes:
@@ -72,15 +72,16 @@ const withSwitch = async (
                 hostname: "user.lndo.site",
                 scheme: "http",
                 service: ServiceName.make("web"),
-                priority: 1,
+                priority: 2,
                 backend: { service: ServiceName.make("web"), protocol: "http", host: "web", port: 80 },
               },
             ]
           : [],
       ...(input.dependent === "service" ? { requires: { globalServices: ["mailpit"] } } : {}),
-    };
+      primaryService: baseUser.primaryService,
+    });
     let globalApplied = true;
-    const destroys: DestroyOptions[] = [];
+    const destroys: BringDownOptions[] = [];
     const services: ServiceRuntimeInfo[] = input.running
       ? [
           {
@@ -100,11 +101,11 @@ const withSwitch = async (
       isAvailable: Effect.succeed(true),
       appliedPlans: Effect.sync(() => (globalApplied ? [global, user] : [user])),
       list: () => Effect.succeed(services),
-      destroy: (_target: unknown, options: DestroyOptions) =>
+      bringDown: (_target: unknown, options: BringDownOptions) =>
         Effect.sync(() => {
           destroys.push(options);
           globalApplied = false;
-          return { kind: "destroyed" as const };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
     };
     const layer = Layer.mergeAll(
@@ -127,12 +128,19 @@ const withSwitch = async (
       ),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando"), ProviderId.make("docker")]),
-          capabilities: Effect.succeed(provider.capabilities),
           appliedPlansFor: (target) => Effect.succeed(globalApplied && target === root ? [global] : []),
-          resolveAppliedPlan: () => Effect.succeed(globalApplied ? global : undefined),
-          resolveTeardownEvidence: () =>
+          appliedStateInventory: (id) =>
+            Effect.map(provider.appliedPlans, (plans) => ({
+              plans: plans.filter((plan) => plan.provider === id),
+              unreadable: [],
+            })),
+          readAppliedPlanStrict: ({ id, provider }) =>
+            Effect.succeed(
+              globalApplied && id === global.id && provider === global.provider ? global : undefined,
+            ),
+          appliedState: () =>
             Effect.succeed(
               globalApplied ? { kind: "applied" as const, plan: global } : { kind: "absent" as const },
             ),
@@ -201,7 +209,7 @@ test("setup retires stopped global dependents, keeps volumes and router files, a
         remainingApps: [{ kind: "user", id: "user-app", root: fixture.user.root }],
       },
     });
-    expect(fixture.destroys).toEqual([{ volumes: false, removeState: true }]);
+    expect(fixture.destroys).toEqual([{ containers: "remove", volumes: false, removeState: true }]);
     expect(fixture.globalApplied()).toBe(false);
     expect(await readFile(fixture.routeFile, "utf8")).toBe("retained dynamic configuration");
   });

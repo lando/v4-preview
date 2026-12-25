@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { makeRedactionService } from "@lando/redaction/service";
-
-import { Effect } from "effect";
-
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
 import {
   apiResponseFailure,
@@ -99,6 +97,20 @@ describe("container engine error mapping", () => {
     expect(error).toBeInstanceOf(ProviderUnavailableError);
     expect(error.details).toEqual({ socket: "/tmp/podman.sock" });
     expect(error.cause).toBe(cause);
+  });
+
+  test("names the unreachable remediation only for connect failures", () => {
+    // Given a provider that knows how to start its engine
+    const startable = { ...ctx, unreachableRemediation: "Start Colima (`colima start`), then retry." };
+    const failure = (kind: "connect" | "read") =>
+      new ContainerTransportError({ kind, operation: "transport", message: "Socket failed." });
+
+    // When / Then
+    expect(transportFailure(startable, "ping", failure("connect")).remediation).toBe(
+      "Start Colima (`colima start`), then retry.",
+    );
+    expect(transportFailure(startable, "ping", failure("read")).remediation).toBe(ctx.remediation);
+    expect(transportFailure(ctx, "ping", failure("connect")).remediation).toBe(ctx.remediation);
   });
 
   test("passes through provider API errors", () => {

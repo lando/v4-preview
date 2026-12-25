@@ -126,30 +126,30 @@ describe("layer deltas", () => {
       { services: { php: { config: { b: reset() } } } },
     ]);
   });
-  test("a removed service retains earlier dependsOn prefixes and overrides the later list", () => {
+  test("a removed service retains earlier depends_on prefixes and overrides the later list", () => {
     const result = check([
       prefix("dist", {
         services: {
-          appserver: { dependsOn: ["database", "cache"], type: "php:8.3" },
+          appserver: { depends_on: ["database", "cache"], type: "php:8.3" },
           cache: { type: "redis" },
           database: { type: "mariadb" },
         },
       }),
       prefix("local", {
         services: {
-          appserver: { dependsOn: ["database"], type: "php:8.3" },
+          appserver: { depends_on: ["database"], type: "php:8.3" },
           database: { type: "mariadb" },
         },
       }),
     ]);
     const dist = result.emitted[0]?.fragment;
-    const dependsOn =
+    const depends_on =
       isPlainRecord(dist) && isPlainRecord(dist.services) && isPlainRecord(dist.services.appserver)
-        ? dist.services.appserver.dependsOn
+        ? dist.services.appserver.depends_on
         : undefined;
-    expect(dependsOn).toEqual(["database", "cache"]);
+    expect(depends_on).toEqual(["database", "cache"]);
     expect(result.emitted[1]?.fragment).toMatchObject({
-      services: { appserver: { dependsOn: override(["database"]) }, cache: reset() },
+      services: { appserver: { depends_on: override(["database"]) }, cache: reset() },
     });
     expect(dist).toHaveProperty("services.cache");
   });
@@ -182,11 +182,11 @@ describe("layer deltas", () => {
       prefix("local", { config: { a: 3, b: 2 }, extra: true }),
     ];
     const result = check(prefixes);
-    prefixes.forEach(({ desired }, index) =>
+    prefixes.forEach(({ desired }, index) => {
       expect(mergeLandofiles(result.emitted.slice(0, index + 1).map(({ fragment }) => fragment))).toEqual(
         desired,
-      ),
-    );
+      );
+    });
     expect(result.emitted[1]?.fragment).toEqual({ config: { b: 2 } });
   });
   test("add/remove/re-add keeps the reset in the removal layer", () => {
@@ -230,12 +230,12 @@ describe("layer deltas", () => {
       services: { web: { endpoints: override([{ name: "a", config: { x: 1 } }, { name: "b" }]) } },
     });
   });
-  test("filter type replacement needs no relocation", () => {
+  test("filter kind replacement needs no relocation", () => {
     check([
-      prefix("dist", routes([{ hostname: "a.test", filters: [{ name: "a", type: "redirect", to: "/" }] }])),
+      prefix("dist", routes([{ hostname: "a.test", filters: [{ name: "a", kind: "redirect", to: "/" }] }])),
       prefix(
         "local",
-        routes([{ hostname: "a.test", filters: [{ name: "a", type: "addPrefix", prefix: "/x" }] }]),
+        routes([{ hostname: "a.test", filters: [{ name: "a", kind: "addPrefix", prefix: "/x" }] }]),
       ),
     ]);
   });
@@ -308,7 +308,7 @@ describe("layer deltas", () => {
         services: {
           web: {
             routes: [
-              { hostname: "a.test", filters: [{ type: "redirect", to: "/" }] },
+              { hostname: "a.test", filters: [{ kind: "redirect", to: "/" }] },
               { hostname: "b.test" },
             ],
           },
@@ -326,12 +326,28 @@ describe("layer deltas", () => {
     check([
       prefix("dist", {
         ...routes([
-          { hostname: "a.test", filters: [{ name: "f", type: "redirect", to: "/", config: { old: true } }] },
+          { hostname: "a.test", filters: [{ name: "f", kind: "redirect", to: "/", config: { old: true } }] },
         ]),
       }),
       prefix("local", {
-        ...routes([{ hostname: "a.test", filters: [{ name: "f", type: "addPrefix", prefix: "/new" }] }]),
+        ...routes([{ hostname: "a.test", filters: [{ name: "f", kind: "addPrefix", prefix: "/new" }] }]),
       }),
     ]);
   });
+});
+
+test("a changed config entry is written whole, because a higher layer replaces it", () => {
+  const plan = planLayerDeltas([
+    {
+      layer: "dist",
+      sourceIds: [],
+      desired: { configs: { a: { file: "./a", name: "x" }, b: { file: "./b" } } },
+    },
+    {
+      layer: "local",
+      sourceIds: [],
+      desired: { configs: { a: { file: "./a2", name: "x" }, b: { file: "./b" } } },
+    },
+  ]);
+  expect(plan.emitted[1]?.fragment).toEqual({ configs: { a: { file: "./a2", name: "x" } } });
 });

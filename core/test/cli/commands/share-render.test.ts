@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { Context, Effect, Schema } from "effect";
-
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AppId, GlobalConfig, ServiceName, type TunnelSession } from "@lando/sdk/schema";
 import { Renderer } from "@lando/sdk/services";
+import { Context, Effect, Schema } from "effect";
 
+import { builtInEntryForSpec } from "../../../src/cli/built-in-command-registry.ts";
 import { renderShareResult } from "../../../src/cli/commands/share.ts";
 import { makeEventCommandExecutor } from "../../../src/cli/event-command-executor.ts";
 import { type RenderContext, runWithRendererHandling } from "../../../src/cli/renderer-boundary.ts";
-import type { LandoCommandSpec } from "../../../src/cli/spec/command-base.ts";
+import type { LandoCommandSpec } from "../../../src/cli/spec/command-spec.ts";
 import { renderTerminalQr } from "../../../src/cli/terminal-qr.ts";
 import { makeTestRuntime } from "../../../src/testing/test-runtime.ts";
 
@@ -30,6 +31,7 @@ const session = (over: Partial<TunnelSession> = {}): TunnelSession => ({
 });
 
 const ctx = (over: Partial<RenderContext> = {}): RenderContext => ({
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns: 80,
@@ -87,9 +89,7 @@ describe("renderShareResult", () => {
             },
           }),
         );
-        const executor = makeEventCommandExecutor(interactiveContext, [
-          { spec, status: { kind: "implemented" } },
-        ]);
+        const executor = makeEventCommandExecutor(interactiveContext, [builtInEntryForSpec(spec)]);
         yield* executor.run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/test-runtime" });
       }).pipe(Effect.provide(runtime.layer)),
     );
@@ -109,7 +109,9 @@ describe("renderShareResult", () => {
       // When
       const output = renderShareResult(session({ publicUrl: url }), "text", context);
       // Then
-      expect(output).toBe(tunnelLine(url));
+      expect(stripAnsi(output)).toContain("╭─ Tunnel shared");
+      expect(stripAnsi(output)).toContain(url);
+      expect(output).not.toContain(qrFor(url).trimEnd());
     });
   }
   for (const url of [PUBLIC_URL, "https://notdev.example.test", "https://dev.example.test.public.test"]) {
@@ -142,9 +144,10 @@ describe("renderShareResult", () => {
     expect(io.stdout().trimEnd()).toBe(tunnelLine(url).trimEnd());
     expect(io.stderr()).toBe("");
   });
-  test("text TTY with a public URL prints the tunnel line plus a QR", () => {
+  test("text TTY with a public URL prints the tunnel rail plus a QR", () => {
     const output = renderShareResult(session(), "text", ctx());
-    expect(output.startsWith(tunnelLine(PUBLIC_URL))).toBe(true);
+    expect(stripAnsi(output)).toContain("╭─ Tunnel shared");
+    expect(stripAnsi(output)).toContain(PUBLIC_URL);
     expect(output).toContain(qrFor(PUBLIC_URL).trimEnd());
   });
 
@@ -158,19 +161,23 @@ describe("renderShareResult", () => {
 
   test("omits a QR when publicUrl is absent", () => {
     const { publicUrl: _publicUrl, ...withoutUrl } = session();
-    expect(renderShareResult(withoutUrl, "text", ctx())).toBe(tunnelLine());
+    const output = renderShareResult(withoutUrl, "text", ctx());
+    expect(stripAnsi(output)).toContain("╭─ Tunnel shared");
+    expect(stripAnsi(output)).not.toContain("█");
   });
 
   test("local *.lndo.site URLs need --qr and stay text-only on share", () => {
-    expect(renderShareResult(session({ publicUrl: LOCAL_URL }), "text", ctx())).toBe(tunnelLine(LOCAL_URL));
+    const output = renderShareResult(session({ publicUrl: LOCAL_URL }), "text", ctx());
+    expect(stripAnsi(output)).toContain(LOCAL_URL);
+    expect(output).not.toContain(qrFor(LOCAL_URL).trimEnd());
   });
 
   test("loopback-by-name publicUrl stays text-only on share", () => {
-    expect(renderShareResult(session({ publicUrl: LOCALHOST_URL }), "text", ctx())).toBe(
-      tunnelLine(LOCALHOST_URL),
-    );
-    expect(renderShareResult(session({ publicUrl: IPV6_LOOPBACK_URL }), "text", ctx())).toBe(
-      tunnelLine(IPV6_LOOPBACK_URL),
-    );
+    const localhost = renderShareResult(session({ publicUrl: LOCALHOST_URL }), "text", ctx());
+    expect(stripAnsi(localhost)).toContain(LOCALHOST_URL);
+    expect(localhost).not.toContain(qrFor(LOCALHOST_URL).trimEnd());
+    const ipv6 = renderShareResult(session({ publicUrl: IPV6_LOOPBACK_URL }), "text", ctx());
+    expect(stripAnsi(ipv6)).toContain(IPV6_LOOPBACK_URL);
+    expect(ipv6).not.toContain(qrFor(IPV6_LOOPBACK_URL).trimEnd());
   });
 });

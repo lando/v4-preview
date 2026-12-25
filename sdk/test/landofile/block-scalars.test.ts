@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { override, parseLandofile, reset } from "@lando/sdk/landofile";
 import { Effect } from "effect";
-
-import { detectLandofileTags, parseLandofile } from "@lando/sdk/landofile";
 
 const parse = (content: string) =>
   Effect.runPromise(parseLandofile({ file: ".lando.local.yml", content, cwd: "/tmp" })) as Promise<
@@ -98,12 +97,65 @@ describe("Landofile block scalars", () => {
     });
   });
 
-  test("tag detection ignores directive-looking text inside block scalars", () => {
-    const content = ["cmds:", "  - |-", "    - !reset", "    line: !override", "actual: !reset", ""].join(
-      "\n",
+  test.each(
+    ["|", "|-", "|+", ">", ">-", ">+"].flatMap((indicator) =>
+      ["&text", "!override", "&text !override", "!reset"].flatMap((prefix) =>
+        ["mapping", "first list member", "later list member"].map((context) => ({
+          indicator,
+          prefix,
+          context,
+        })),
+      ),
+    ),
+  )("parses $prefix $indicator bodies in $context", async ({ indicator, prefix, context }) => {
+    const list = context !== "mapping";
+    const header = list ? (context === "first list member" ? "  - text:" : "    text:") : "literal:";
+    const indent = list ? "      " : "  ";
+    const lines = [
+      ...(list ? ["items:", ...(context === "later list member" ? ["  - name: entry"] : [])] : []),
+      `${header} ${prefix} ${indicator} # header comment`,
+      `${indent}[!reset]`,
+      `${indent}line: !override`,
+      `${indent}# literal comment`,
+      "",
+      `${indent}tail`,
+      "",
+      `${list ? "    " : ""}actual: !reset`,
+      "",
+    ];
+    const content = lines.join("\n");
+    const headerTag = prefix.includes("!override")
+      ? "!override"
+      : prefix.includes("!reset")
+        ? "!reset"
+        : undefined;
+    const body = indicator.startsWith("|")
+      ? "[!reset]\nline: !override\n# literal comment\n\ntail"
+      : "[!reset] line: !override # literal comment\ntail";
+    const value = body + (indicator.endsWith("-") ? "" : indicator.endsWith("+") ? "\n\n" : "\n");
+    const text = headerTag === "!override" ? override(value) : headerTag === "!reset" ? reset() : value;
+    expect(await parse(content)).toEqual(
+      list
+        ? {
+            items: [{ ...(context === "later list member" ? { name: "entry" } : {}), text, actual: reset() }],
+          }
+        : { literal: text, actual: reset() },
     );
-    expect(detectLandofileTags({ file: ".lando.local.yml", content })).toEqual([
-      { tag: "!reset", line: 5, column: 9 },
-    ]);
   });
+
+  test("does not interpret quoted block headers as scalar blocks", async () => {
+    const content = 'literal: "|"\nactual: !reset\n';
+    expect(await parse(content)).toEqual({ literal: "|", actual: reset() });
+  });
+
+  test.each(["!unknown |", "!override !reset |", "!override &text |"])(
+    "keeps unsupported prefix order or tag %s rejected",
+    async (prefix) => {
+      const content = `literal: ${prefix}\n  [!reset]\n`;
+      const result = await Effect.runPromise(
+        Effect.result(parseLandofile({ file: ".lando.local.yml", content, cwd: "/tmp" })),
+      );
+      expect(result._tag).toBe("Failure");
+    },
+  );
 });

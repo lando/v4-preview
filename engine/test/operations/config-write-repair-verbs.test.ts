@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { parseMinimalYaml } from "@lando/paths/yaml-min";
 import { validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { configYamlSyntax } from "../../src/config-write/document.ts";
 import { runSetVerb, runUnsetVerb } from "../../src/config-write/verbs.ts";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
 
 const schema = Schema.Struct({
   name: Schema.String,
@@ -12,7 +13,7 @@ const schema = Schema.Struct({
 });
 const fixture = () => {
   const writes: string[] = [];
-  const warnings = makeCommandWarnings(true);
+  const warnings = makeCommandWarnings();
   return {
     writes,
     warnings,
@@ -21,8 +22,8 @@ const fixture = () => {
       key: "port",
       dryRun: false,
       readText: Effect.succeed("# my comment\nname: 42\nport: invalid\nenabled: invalid\n"),
-      parse: parseMinimalYaml,
-      editCommand: "lando config edit",
+      syntax: configYamlSyntax,
+      configCommand: "lando config",
       decode: (tree: unknown) =>
         Schema.decodeUnknownResult(schema)(tree, { errors: "all" }).pipe(
           Result.mapError(validationIssuesFromCause),
@@ -44,6 +45,7 @@ test.each(["set", "unset"] as const)(
     const outcome = await Effect.runPromise(
       (verb === "set" ? runSetVerb({ ...io, raw: "90" }) : runUnsetVerb(io)).pipe(
         Effect.provideService(CommandWarnings, warnings),
+        Effect.provide(Events.layerRuntime),
       ),
     );
     // Then the remaining issues are returned and warned once, without losing the comment.
@@ -53,8 +55,13 @@ test.each(["set", "unset"] as const)(
     const recorded = await Effect.runPromise(warnings.list);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
-    expect(recorded[0]?.message).toContain("Fix or unset name");
-    expect(recorded[0]?.message).toContain("Fix or unset enabled");
+    expect(recorded[0]?.issues).toEqual([
+      expect.objectContaining({ path: ["name"], suggestion: expect.stringContaining("Fix or unset name") }),
+      expect.objectContaining({
+        path: ["enabled"],
+        suggestion: expect.stringContaining("Fix or unset enabled"),
+      }),
+    ]);
   },
 );
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { csi } from "@lando/renderer/palette";
 import { TaskDetailRing } from "../src/task-detail-ring.ts";
-import { csi } from "../src/task-tree-frame.ts";
 import {
   SPINNER_FRAMES,
   type TaskState,
@@ -18,6 +18,7 @@ const makeTask = (input: {
   readonly status: TaskStatus;
   readonly warned?: boolean;
   readonly info?: boolean;
+  readonly disposition?: TaskState["disposition"];
   readonly summary?: string;
   readonly durationMs?: number;
   readonly exitCode?: number;
@@ -33,6 +34,7 @@ const makeTask = (input: {
     status: input.status,
     ...(input.warned === undefined ? {} : { warned: input.warned }),
     ...(input.info === undefined ? {} : { info: input.info }),
+    disposition: input.disposition,
     summary: input.summary,
     durationMs: input.durationMs,
     exitCode: input.exitCode,
@@ -255,7 +257,7 @@ describe("quiet task-tree grammar", () => {
     expect(frame.join("\n")).not.toMatch(/12\.4|12\.6|\(\d+ms\)/);
   });
 
-  test("paints cached and skipped as compact metadata instead of chips", () => {
+  test("uses disposition for glyphs and keeps summaries verbatim", () => {
     const frame = paint(
       makeState({
         tree: makeTree({
@@ -271,22 +273,31 @@ describe("quiet task-tree grammar", () => {
             id: "web",
             label: "appserver",
             status: "done",
-            summary: "appserver ready (cached)",
+            summary: "appserver ready",
+            disposition: "cached",
             durationMs: 40,
           }),
           makeTask({
             id: "db",
             label: "database",
             status: "done",
-            summary: "database ready · skipped",
+            disposition: "skipped",
             durationMs: 40,
+          }),
+          makeTask({
+            id: "node",
+            label: "Build node",
+            status: "done",
+            summary: "node cached",
+            durationMs: 1,
           }),
         ],
       }),
     );
 
-    expect(frame).toContain("│ ✓ appserver ready  cached  40ms");
-    expect(frame).toContain("│ – database ready  skipped  40ms");
+    expect(frame).toContain("│ ✓ appserver ready  40ms");
+    expect(frame).toContain("│ – database  40ms");
+    expect(frame).toContain("│ ✓ node cached  1ms");
     expect(frame.join("\n")).not.toMatch(/\[CACHED\]|\[SKIPPED\]|\[ONLINE\]/);
   });
 
@@ -307,19 +318,28 @@ describe("quiet task-tree grammar", () => {
       }),
     );
     expect(frame).toContain("│ ! provider · 2 warnings  12ms");
-    expect(styleFrame(frame).join("\n")).toContain(`${csi.amber} ! provider · 2 warnings`);
+    expect(styleFrame(frame, true).join("\n")).toContain(`${csi.amber} ! provider · 2 warnings`);
   });
 
   test("paints an info completion as a dim neutral row with a done footer", () => {
     // Given
     const state = makeState({
       tree: makeTree({ label: "Checks", childCount: 1, done: true, succeeded: 1 }),
-      tasks: [makeTask({ id: "web", label: "HTTP 500", status: "done", info: true, durationMs: 12 })],
+      tasks: [
+        makeTask({
+          id: "web",
+          label: "HTTP 500",
+          status: "done",
+          info: true,
+          disposition: "skipped",
+          durationMs: 12,
+        }),
+      ],
     });
 
     // When
     const frame = paint(state);
-    const styled = styleFrame(frame);
+    const styled = styleFrame(frame, true);
 
     // Then
     expect(frame).toEqual(["╭─ Checks", "│ • HTTP 500  12ms", "╰─ done"]);
@@ -347,37 +367,38 @@ describe("quiet task-tree grammar", () => {
   });
 
   test("styles the pink rail and semantic glyphs without status chips", () => {
-    const styled = styleFrame(
-      paint(
-        makeState({
-          tree: makeTree({
-            label: "Building",
-            childCount: 5,
-            done: true,
-            summary: "Build blocked",
-            succeeded: 3,
-            failed: 1,
-            durationMs: 200,
-          }),
-          tasks: [
-            makeTask({ id: "ok", label: "appserver", status: "done", summary: "appserver ready" }),
-            makeTask({
-              id: "cache",
-              label: "cache",
-              status: "done",
-              summary: "cache ready (cached)",
-            }),
-            makeTask({
-              id: "skip",
-              label: "proxy",
-              status: "done",
-              summary: "proxy ready · skipped",
-            }),
-            makeTask({ id: "fail", label: "database", status: "failed", summary: "migration failed" }),
-            makeTask({ id: "wait", label: "worker", status: "pending" }),
-          ],
+    const styled = renderLogicalFrame(
+      makeState({
+        tree: makeTree({
+          label: "Building",
+          childCount: 5,
+          done: true,
+          summary: "Build blocked",
+          succeeded: 3,
+          failed: 1,
+          durationMs: 200,
         }),
-      ),
+        tasks: [
+          makeTask({ id: "ok", label: "appserver", status: "done", summary: "appserver ready" }),
+          makeTask({
+            id: "cache",
+            label: "cache",
+            status: "done",
+            summary: "cache ready",
+            disposition: "cached",
+          }),
+          makeTask({
+            id: "skip",
+            label: "proxy",
+            status: "done",
+            summary: "proxy ready",
+            disposition: "skipped",
+          }),
+          makeTask({ id: "fail", label: "database", status: "failed", summary: "migration failed" }),
+          makeTask({ id: "wait", label: "worker", status: "pending" }),
+        ],
+      }),
+      true,
     );
     const joined = styled.join("\n");
 
@@ -386,68 +407,69 @@ describe("quiet task-tree grammar", () => {
       `${csi.pink}╰─${csi.reset}${csi.dim} 3 ok · 1 failed  200ms${csi.dimReset}${csi.reset}`,
     );
     expect(joined).toContain(`${csi.green} ✓ appserver ready`);
-    expect(joined).toContain(`${csi.cyan} ✓ cache ready  cached`);
-    expect(joined).toContain(`${csi.dim}${csi.cyan} – proxy ready  skipped`);
+    expect(joined).toContain(`${csi.cyan} ✓ cache ready`);
+    expect(joined).toContain(`${csi.dim}${csi.cyan} – proxy ready`);
     expect(joined).toContain(`${csi.red} ✗ migration failed`);
     expect(joined).not.toMatch(/\[(?:ONLINE|CACHED|SKIPPED|BLOCKED|WAIT|RUNNING)\]/);
   });
 
   test("dims elapsed duration after the semantic glyph and label", () => {
-    const styled = styleFrame(
-      paint(
-        makeState({
-          tree: makeTree({
-            label: "Building",
-            childCount: 4,
-            done: true,
-            summary: "Build blocked",
-            succeeded: 3,
-            failed: 1,
-            durationMs: 200,
-          }),
-          tasks: [
-            makeTask({
-              id: "ok",
-              label: "appserver",
-              status: "done",
-              summary: "appserver ready",
-              durationMs: 13,
-            }),
-            makeTask({
-              id: "cache",
-              label: "cache",
-              status: "done",
-              summary: "cache ready (cached)",
-              durationMs: 40,
-            }),
-            makeTask({
-              id: "skip",
-              label: "proxy",
-              status: "done",
-              summary: "proxy ready · skipped",
-              durationMs: 40,
-            }),
-            makeTask({
-              id: "fail",
-              label: "database",
-              status: "failed",
-              summary: "migration failed",
-              exitCode: 1,
-              durationMs: 1500,
-            }),
-          ],
+    const styled = renderLogicalFrame(
+      makeState({
+        tree: makeTree({
+          label: "Building",
+          childCount: 4,
+          done: true,
+          summary: "Build blocked",
+          succeeded: 3,
+          failed: 1,
+          durationMs: 200,
         }),
-      ),
+        tasks: [
+          makeTask({
+            id: "ok",
+            label: "appserver",
+            status: "done",
+            summary: "appserver ready",
+            durationMs: 13,
+          }),
+          makeTask({
+            id: "cache",
+            label: "cache",
+            status: "done",
+            summary: "cache ready",
+            disposition: "cached",
+            durationMs: 40,
+          }),
+          makeTask({
+            id: "skip",
+            label: "proxy",
+            status: "done",
+            summary: "proxy ready",
+            disposition: "skipped",
+            durationMs: 40,
+          }),
+          makeTask({
+            id: "fail",
+            label: "database",
+            status: "failed",
+            summary: "migration failed",
+            exitCode: 1,
+            durationMs: 1500,
+          }),
+        ],
+      }),
+      true,
     );
 
     expect(styled.find((line) => line.includes("appserver ready"))).toBe(
       `${body(csi.green, csi.reset, " ✓ appserver ready")}${dimDuration("  13ms")}`,
     );
     expect(styled.find((line) => line.includes("cache ready"))).toBe(
-      `${body(csi.cyan, csi.reset, " ✓ cache ready  cached")}${dimDuration("  40ms")}`,
+      `${body(csi.cyan, csi.reset, " ✓ cache ready")}${dimDuration("  40ms")}`,
     );
     expect(styled.find((line) => line.includes("proxy ready"))).toBe(
-      `${body(`${csi.dim}${csi.cyan}`, `${csi.dimReset}${csi.reset}`, " – proxy ready  skipped")}${dimDuration("  40ms")}`,
+      `${body(`${csi.dim}${csi.cyan}`, `${csi.dimReset}${csi.reset}`, " – proxy ready")}${dimDuration("  40ms")}`,
     );
     expect(styled.find((line) => line.includes("migration failed"))).toBe(
       `${body(csi.red, csi.reset, " ✗ migration failed (exit 1)")}${dimDuration("  1.5s")}`,
@@ -477,28 +499,32 @@ describe("quiet task-tree grammar", () => {
   });
 
   test("carries semantic row color onto wrapped continuation lines", () => {
-    const styled = styleFrame([
-      "╭─ Building",
-      "│ ✓ appserver ready after a long operational label  13ms",
-      "│ that continues without the success glyph",
-      "│ ✗ migration failed with a long reason  13ms",
-      "│ that continues without the failure glyph",
-      "│ ✓ cache ready  cached  40ms",
-      "│ after a cache wrap",
-      "│ – proxy ready  skipped  40ms",
-      "│ after a skip wrap",
-      "│ ◌ pending worker with a long label",
-      "│ after a pending wrap",
-      `│ ${SPINNER_FRAMES[0]} running task with a long label`,
-      "│ after a running wrap",
-      "│   ↳ see lando logs node --build",
-      "│   that continues as a dim detail",
-      "│ ✓ mixed wrap keeps the name green",
-      "│ name continuation  1.5s",
-      "│ ✓ duration wraps alone",
-      "│  13ms",
-      "╰─ 1 ok · 1 failed",
-    ]);
+    const styled = styleFrame(
+      [
+        "╭─ Building",
+        "│ ✓ appserver ready after a long operational label  13ms",
+        "│ that continues without the success glyph",
+        "│ ✗ migration failed with a long reason  13ms",
+        "│ that continues without the failure glyph",
+        "│ ✓ cache ready  40ms",
+        "│ after a cache wrap",
+        "│ – proxy ready  40ms",
+        "│ after a skip wrap",
+        "│ ◌ pending worker with a long label",
+        "│ after a pending wrap",
+        `│ ${SPINNER_FRAMES[0]} running task with a long label`,
+        "│ after a running wrap",
+        "│   ↳ see lando logs node --build",
+        "│   that continues as a dim detail",
+        "│ ✓ mixed wrap keeps the name green",
+        "│ name continuation  1.5s",
+        "│ ✓ duration wraps alone",
+        "│  13ms",
+        "╰─ 1 ok · 1 failed",
+      ],
+      true,
+      new Set([5]),
+    );
 
     expect(styled[1]).toBe(
       `${body(csi.green, csi.reset, " ✓ appserver ready after a long operational label")}${dimDuration("  13ms")}`,
@@ -529,6 +555,7 @@ describe("quiet task-tree grammar", () => {
           ],
         }),
       ),
+      true,
     );
 
     expect(styled.find((line) => line.includes("◌"))).toBe(body(csi.amber, csi.reset, " ◌ wait  13ms"));
@@ -537,16 +564,19 @@ describe("quiet task-tree grammar", () => {
   });
 
   test("dims a wrapped duration-only continuation only for a settled row", () => {
-    const styled = styleFrame([
-      "╭─ Building",
-      "│ ✓ duration wraps alone",
-      "│  13ms",
-      "│ ◌ wait",
-      "│  13ms",
-      "│ · wait",
-      "│  13ms",
-      "╰─ 1/3 running",
-    ]);
+    const styled = styleFrame(
+      [
+        "╭─ Building",
+        "│ ✓ duration wraps alone",
+        "│  13ms",
+        "│ ◌ wait",
+        "│  13ms",
+        "│ · wait",
+        "│  13ms",
+        "╰─ 1/3 running",
+      ],
+      true,
+    );
 
     expect(styled[2]).toBe(body(csi.dim, `${csi.dimReset}${csi.reset}`, "  13ms"));
     expect(styled[4]).toBe(body(csi.amber, csi.reset, "  13ms"));
@@ -564,6 +594,7 @@ describe("quiet task-tree grammar", () => {
           spinningTaskIds: ["web"],
         }),
       ),
+      true,
     );
 
     expect(styled.find((line) => line.includes(glyph))).toBe(spinnerBody(glyph, "appserver"));
@@ -577,6 +608,7 @@ describe("quiet task-tree grammar", () => {
           tasks: [makeTask({ id: "web", label: "appserver", status: "running" })],
         }),
       ),
+      true,
     );
     const line = styled.find((row) => row.includes("·"));
 
@@ -585,31 +617,27 @@ describe("quiet task-tree grammar", () => {
   });
 
   test("keeps a spinning-row wrap continuation cyan", () => {
-    const styled = styleFrame([
-      `│ ${SPINNER_FRAMES[0]} running task with a long label`,
-      "│ after a running wrap",
-    ]);
+    const styled = styleFrame(
+      [`│ ${SPINNER_FRAMES[0]} running task with a long label`, "│ after a running wrap"],
+      true,
+    );
 
     expect(styled[1]).toBe(body(csi.cyan, csi.reset, " after a running wrap"));
     expect(contentAfterRail(styled[1])).not.toContain(csi.pink);
   });
 
   test("keeps settled and pending content on semantic colors instead of pink", () => {
-    const styled = styleFrame([
-      "│ ✓ appserver ready",
-      "│ – proxy ready  skipped",
-      "│ ✗ migration failed",
-      "│ ◌ worker",
-    ]);
+    const styled = styleFrame(
+      ["│ ✓ appserver ready", "│ – proxy ready", "│ ✗ migration failed", "│ ◌ worker"],
+      true,
+    );
     const success = styled.find((line) => line.includes("appserver ready"));
-    const skipped = styled.find((line) => line.includes("skipped"));
+    const skipped = styled.find((line) => line.includes("– proxy ready"));
     const failed = styled.find((line) => line.includes("migration failed"));
     const pending = styled.find((line) => line.includes("◌"));
 
     expect(success).toBe(body(csi.green, csi.reset, " ✓ appserver ready"));
-    expect(skipped).toBe(
-      body(`${csi.dim}${csi.cyan}`, `${csi.dimReset}${csi.reset}`, " – proxy ready  skipped"),
-    );
+    expect(skipped).toBe(body(`${csi.dim}${csi.cyan}`, `${csi.dimReset}${csi.reset}`, " – proxy ready"));
     expect(failed).toBe(body(csi.red, csi.reset, " ✗ migration failed"));
     expect(pending).toBe(body(csi.amber, csi.reset, " ◌ worker"));
     for (const line of [success, skipped, failed, pending]) {

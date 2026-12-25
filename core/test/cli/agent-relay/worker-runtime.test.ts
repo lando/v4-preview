@@ -11,8 +11,14 @@ import {
 } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { AbsolutePath, type AgentSocketBridgeInput, type AppPlan, type ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AgentSocketBridgeInput,
+  type AppPlanBase,
+  type ProviderId,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, Effect, Layer, Schema } from "effect";
 import {
   runAgentRelayWorkerProcess,
@@ -41,7 +47,7 @@ describe("agent relay worker runtime", () => {
           paths: { userDataRoot: root },
         });
         const calls: AgentSocketBridgeInput[] = [];
-        const selected: (AppPlan | ProviderId | undefined)[] = [];
+        const selected: (AppPlanBase | ProviderId | undefined)[] = [];
         const listeners: AgentRelayOptions[] = [];
         const closed: string[] = [];
         const provider = {
@@ -63,12 +69,7 @@ describe("agent relay worker runtime", () => {
         const redaction = makeRedactionService();
         const registry = Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            resolveAppliedPlan: () => Effect.succeed(undefined),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-            appliedPlansFor: () => Effect.succeed([]),
-            list: Effect.succeed([]),
-            capabilities: Effect.succeed(provider.capabilities),
+          makeTestRuntimeProviderRegistry({
             select: (plan) => {
               selected.push(plan);
               return Effect.succeed(provider);
@@ -223,12 +224,7 @@ describe("agent relay worker runtime", () => {
           Effect.provide(RedactionService.layer),
           Effect.provideService(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
-              list: Effect.succeed([]),
-              capabilities: Effect.succeed(provider.capabilities),
+            makeTestRuntimeProviderRegistry({
               select: () => Effect.succeed(provider),
             }),
           ),
@@ -281,12 +277,7 @@ describe("agent relay worker runtime", () => {
           constructed.push("runtime");
           return Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
-              list: Effect.succeed([]),
-              capabilities: Effect.succeed(runtimeProviderService.capabilities),
+            makeTestRuntimeProviderRegistry({
               select: () => Effect.succeed(runtimeProviderService),
             }),
           );
@@ -345,12 +336,7 @@ describe("agent relay worker runtime", () => {
           constructed.push("runtime");
           return Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
-              list: Effect.succeed([]),
-              capabilities: Effect.succeed(runtimeProviderService.capabilities),
+            makeTestRuntimeProviderRegistry({
               select: () => Effect.succeed(runtimeProviderService),
             }),
           );

@@ -3,7 +3,7 @@ id: external-access
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, subsystems, networking, ports, lan]
+tags: [docs, subsystems, networking, ports, lan]
 ---
 
 # Reach an app from another device
@@ -21,14 +21,19 @@ port access; it does not test proxy hostname resolution.
 
 ```yaml
 name: external-access-demo
+primary: web
 services:
   web:
     type: compose
     image: traefik/whoami:v1.10
-    primary: true
     ports:
       - 0.0.0.0:8080:80
 ```
+
+If you only need the proxied HTTPS URL, replace `ports:` with
+`endpoints: [http:80]` and open the URL from `lando info`; that publishes no
+host port. An explicit `endpoints:` list is authoritative, so adding one next to
+`ports:` drops the publication.
 
 <Guide>
   <Scenario id="bind-address-happy-path" render>
@@ -59,7 +64,7 @@ services:
 
 Binding a service to `0.0.0.0` exposes it to every device on your LAN. On a shared or untrusted network, that includes anyone else on that network. Only bind wide when you intend LAN or external reachability. Never do it for services holding real credentials or unreviewed dev tooling. Prefer a named interface IP over `0.0.0.0` when you can.
 
-Reverting a wide bind is a create-config change. Remove `host_ip` or set it back to `127.0.0.1`, then run `lando start`. Bare `lando restart` also stop/starts and applies it. Selected `lando restart -s` refuses bind drift and tells you to run `lando rebuild -s <name>`.
+Reverting a wide bind is a create-config change. Remove `host_ip` or set it back to `127.0.0.1`, then run `lando start`. Bare `lando restart` also stop/starts and applies it. So does `lando restart -s <name>`, which replaces that one service's container.
 
 ## Compose ports short-syntax reference
 
@@ -91,9 +96,29 @@ Run `lando start` from an app that uses the router, then check `lando global:inf
 
 Proxy routing and published ports are independent. Reaching a proxied hostname from the host does not need a `ports:` entry. `ports:` only controls direct host-port publication.
 
-On a typed service such as `node` or `mysql`, `ports:` adds host publications without removing the type's own listener. The service keeps its primary port whether `ports:` is absent or an empty list, and a published entry that targets that same port publishes that listener on the host; it keeps the listener's protocol and primary marking. A published port the type doesn't know is reported as plain `tcp` or `udp`, because a Compose port mapping describes transport, not application protocol. A Compose `app_protocol` value is kept as a hint and doesn't change that. `expose:` adds an App Network `tcp` listener for any port the service doesn't already declare. To remove a service's listeners from the plan, set `endpoints: []`; an explicit `endpoints:` list is authoritative and `ports:` cannot stand in for it.
+On a typed service such as `node` or `mysql`, `ports:` adds host publications without removing the type's own listener. The service keeps its primary port whether `ports:` is absent or an empty list, and a published entry that targets that same port publishes that listener on the host; it keeps the listener's protocol and primary marking. A published port the type doesn't know is reported as plain `tcp` or `udp`, because a Compose port mapping describes transport, not application protocol. A Compose `app_protocol` value is kept as a hint and doesn't change that. `expose:` adds an App Network `tcp` listener for any port the service doesn't already declare. To clear type and app-feature listeners and anything inferred from `ports:` or `expose:`, set `endpoints: []`. An explicit `endpoints:` list is authoritative for those contributions, and `ports:` cannot stand in for it. Valid numeric routes on the service still declare internal HTTP listeners afterward.
 
-`lando info` shows the result as connections grouped by scope. The `0.0.0.0:8080:80` publication above is the Host connection `tcp://localhost:8080`; Lando shows a wildcard bind as `localhost`, the address you use from this machine. `web` also keeps its App Network address, `tcp://web:80`, for other services in the app. `web` is a raw Compose service, so Lando knows that port only as TCP and does not hyperlink or scan it. Declare `protocol: http` in an explicit `endpoints:` entry when you want HTTP treatment.
+`lando info` shows the result as connections grouped by scope. The `0.0.0.0:8080:80` publication above is the Host connection `tcp://localhost:8080`; Lando shows a wildcard bind as `localhost`, the address you use from this machine. `web` also keeps its App Network address, `tcp://web:80`, for other services in the app. `web` is a raw Compose service, so Lando knows that port only as TCP and does not hyperlink or scan it. To get HTTP treatment and keep the host bind, replace `ports:` with a `kind: published` HTTP endpoint and set `publication.bindAddress` and `publication.hostPort` on it.
+
+When Lando records that your application, command, or custom image configures a
+typed service's listener, `lando info` adds a `listener` row. Application-owned
+listeners list the port variables Lando sets, such as `PORT` and
+`FLASK_RUN_PORT`. A replacement command gets the argument it must pass, such as
+`--port 27018`; a custom image, or a configuration file you mount over Lando's,
+gets the setting it must supply and its file when known. The row is configuration advice from the plan, not a socket observation
+or a readiness result. It is absent when no ownership advice was recorded.
+
+For the structured fields, run:
+
+```sh
+lando info --format=json
+```
+
+Read `result.services[].listenerAuthority` for the owner (`application`,
+`launcher`, or `image`), daemon, planned port, and variables or setting. Info
+does not run probes or add container inspections for this row. To observe a
+running service's TCP bindings, use
+[`lando doctor --app`](./doctor-walkthrough.mdx#check-the-apps-tcp-listeners).
 
 Another device can reach an explicitly bound `IP:port`. To use a proxy hostname there, point it at the app host's LAN IP with your own DNS or hosts entry and ensure the proxy listener and firewall allow LAN access.
 
@@ -105,7 +130,7 @@ Many home and office resolvers/routers also drop DNS answers that map a public-l
 
 Lando has no flag that changes host DNS or turns that protection off. Choose the fix for your network:
 
-- Configure a local dnsmasq or OS resolver rule that maps `*.<domain>` to `127.0.0.1`, or add hosts entries for individual names. Use your `proxy.defaultDomain` (default `lndo.site`). See [Resolve lndo.site on this machine](./host-proxy.mdx).
+- Configure a local dnsmasq or OS resolver rule that maps `*.<domain>` to `127.0.0.1`, or add hosts entries for individual names. Use your `proxy.defaultDomain` (default `lndo.site`). See [Resolve lndo.site on this machine](./host-dns.mdx).
 - If your resolver blocks loopback answers, allowlist the specific development zone, including `lndo.site` if you use it. Keep DNS-rebinding protection enabled for other zones.
 - From another device, use the LAN `IP:port` from the bind above, or configure that device's hostname resolution to the app host's LAN IP, not loopback.
 

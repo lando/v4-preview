@@ -1,6 +1,17 @@
-import type { AppId, ProxyAuthority, RoutePlan } from "@lando/sdk/schema";
-
+import {
+  type AppRouteOwner,
+  type ProxyAuthority,
+  type RoutePlan,
+  isWildcardHostname,
+  routeHostnameMatchSource,
+} from "@lando/sdk/schema";
+import { Option, Schema } from "effect";
+import type { BackendTransportPlan } from "./backend-transport.ts";
+import { renderDynamicYaml } from "./dynamic-yaml.ts";
+import { ENTRYPOINTS } from "./entrypoints.ts";
+import { HTTPS_UPGRADE_SERVICE, httpsUpgradeConfig } from "./https-upgrade.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "./ports.ts";
+import { renderRouteFileMetadata } from "./route-file-metadata.ts";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
 
 export const quoteRuleArgument = (value: string): string =>
@@ -22,8 +33,8 @@ export const quoteRuleArgument = (value: string): string =>
   })}"`;
 
 export const routeRule = (route: RoutePlan): string => {
-  const host = route.hostname.includes("*")
-    ? `HostRegexp(${quoteRuleArgument(`^${route.hostname.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, (character) => (character === "*" ? "[a-z0-9-]+" : `\\${character}`))}$`)})`
+  const host = isWildcardHostname(route.hostname)
+    ? `HostRegexp(${quoteRuleArgument(routeHostnameMatchSource(route.hostname))})`
     : `Host(${quoteRuleArgument(route.hostname)})`;
   return route.pathPrefix === undefined
     ? host
@@ -78,17 +89,7 @@ export const authoritiesFor = (
     })),
   );
 
-const hostnameFromRuleLine = (line: string): string | undefined => {
-  const quoted = /rule:\s+("(?:\\.|[^"\\])*")/.exec(line)?.[1];
-  if (quoted === undefined) return undefined;
-  let rule: unknown;
-  try {
-    rule = JSON.parse(quoted);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return undefined;
-  }
-  if (typeof rule !== "string") return undefined;
+const hostnameFromRule = (rule: string): string | undefined => {
   const match = /^(Host|HostRegexp)\(("(?:\\.|[^"\\])*")\)(?: && |$)/.exec(rule);
   if (match?.[2] === undefined) return undefined;
   let argument: unknown;
@@ -104,20 +105,48 @@ const hostnameFromRuleLine = (line: string): string | undefined => {
   return argument.slice(1, -1).replaceAll("[a-z0-9-]+", "*").replace(/\\(.)/g, "$1");
 };
 
+const PersistedRouters = Schema.Struct({
+  http: Schema.optionalKey(
+    Schema.Struct({
+      routers: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            rule: Schema.optionalKey(Schema.String),
+            entryPoints: Schema.optionalKey(Schema.Array(Schema.String)),
+            service: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
+
 export const persistedAuthorities = (
   content: string,
   ports: AuthorityPorts,
 ): ReadonlyArray<ProxyAuthority> => {
-  const lines = content.split("\n");
-  return lines.flatMap((line, index) => {
-    const hostname = hostnameFromRuleLine(line);
-    if (hostname === undefined) return [];
-    const entryPoint = lines
-      .slice(index + 1, index + 5)
-      .find((candidate) => candidate.includes("entryPoints:"));
-    const scheme = entryPoint?.includes("websecure") === true ? "https" : "http";
-    return [{ scheme, hostname, port: ports[scheme] }];
-  });
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(content);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError) return [];
+    throw error;
+  }
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(PersistedRouters)(parsed));
+  const routers = decoded?.http?.routers;
+  if (routers === undefined) return [];
+  const authorities: ProxyAuthority[] = [];
+  for (const router of Object.values(routers)) {
+    if (router.rule === undefined || router.service === HTTPS_UPGRADE_SERVICE) continue;
+    const hostname = hostnameFromRule(router.rule);
+    if (hostname === undefined) continue;
+    const scheme = router.entryPoints?.some((entryPoint) => entryPoint.includes("websecure"))
+      ? "https"
+      : "http";
+    authorities.push({ scheme, hostname, port: ports[scheme] });
+  }
+  return authorities;
 };
 
 export interface TraefikTlsFiles {
@@ -125,72 +154,74 @@ export interface TraefikTlsFiles {
   readonly keyFile: string;
 }
 
+export const routeNamespace = (owner: AppRouteOwner): string =>
+  `route-${owner.ownerKey}-${encodeURIComponent(String(owner.id))}-`;
+
 export const renderTraefikDynamicConfig = (
   routes: ReadonlyArray<RoutePlan>,
-  app: AppId,
+  owner: AppRouteOwner,
   tlsFiles?: TraefikTlsFiles,
+  backendTransports?: BackendTransportPlan,
 ): string => {
-  const namespace = encodeURIComponent(String(app));
-  const routers = routes.flatMap((route, index) =>
-    routeSchemes(route).flatMap((scheme) => [
-      `    route-${namespace}-${index}-${scheme}:`,
-      `      rule: ${JSON.stringify(routeRule(route))}`,
-      `      entryPoints: [${scheme === "https" ? "websecure" : "web"}]`,
-      `      priority: ${route.priority}`,
-      `      service: route-${namespace}-${index}`,
-      ...(scheme === "https" ? ["      tls: {}"] : []),
-      ...((route.filters?.length ?? 0) === 0
-        ? []
-        : [
-            "      middlewares:",
-            ...(route.filters ?? []).map(
-              (filter, filterIndex) =>
-                `        - ${JSON.stringify(`route-${namespace}-${index}-f${filterIndex}-${filter.type}`)}`,
+  const namespace = routeNamespace(owner);
+  const upgrades = httpsUpgradeConfig(routes, namespace, routeRule);
+  const middlewareEntries = routes.map((route, index) =>
+    (route.filters ?? []).map(
+      (filter, filterIndex) =>
+        [`${namespace}${index}-f${filterIndex}-${filter.kind}`, routeMiddlewareConfig(filter)] as const,
+    ),
+  );
+  const routers = routes.flatMap((route, index) => {
+    const middlewares = middlewareEntries[index]?.map(([name]) => name) ?? [];
+    return routeSchemes(route).map(
+      (scheme) =>
+        [
+          `${namespace}${index}-${scheme}`,
+          {
+            rule: routeRule(route),
+            entryPoints: ENTRYPOINTS[scheme],
+            priority: route.priority,
+            service: `${namespace}${index}`,
+            ...(scheme === "https" ? { tls: {} } : {}),
+            ...(middlewares.length === 0 ? {} : { middlewares }),
+          },
+        ] as const,
+    );
+  });
+  const services = routes.map((route, index) => {
+    const reference = backendTransports?.references[index];
+    return [
+      `${namespace}${index}`,
+      {
+        loadBalancer: {
+          // The browser's Host and port must reach the backend.
+          passHostHeader: true,
+          ...(reference === undefined ? {} : { serversTransport: `${reference}@file` }),
+          servers: [{ url: routeBackendUrl(route, owner.id) }],
+        },
+      },
+    ] as const;
+  });
+  const middlewares = { ...Object.fromEntries(middlewareEntries.flat()), ...upgrades.middlewares };
+  const transports = backendTransports?.transports ?? [];
+  const body = renderDynamicYaml({
+    http: {
+      routers: routers.length === 0 ? null : { ...Object.fromEntries(routers), ...upgrades.routers },
+      services: services.length === 0 ? null : Object.fromEntries(services),
+      ...(Object.keys(middlewares).length === 0 ? {} : { middlewares }),
+      ...(transports.length === 0
+        ? {}
+        : {
+            // Inline public roots: no key or separate CA mount is needed.
+            serversTransports: Object.fromEntries(
+              transports.map(({ name, config }) => [name, { ...config }]),
             ),
-          ]),
-    ]),
-  );
-  const services = routes.flatMap((route, index) => [
-    `    route-${namespace}-${index}:`,
-    "      loadBalancer:",
-    "        servers:",
-    `          - url: ${routeBackendUrl(route, app)}`,
-  ]);
-  const middlewares = routes.flatMap((route, index) =>
-    (route.filters ?? []).flatMap((filter, filterIndex) => {
-      return [
-        `    ${JSON.stringify(`route-${namespace}-${index}-f${filterIndex}-${filter.type}`)}: ${JSON.stringify(routeMiddlewareConfig(filter))}`,
-      ];
-    }),
-  );
-  const tls =
-    tlsFiles === undefined
-      ? []
-      : [
-          "tls:",
-          "  certificates:",
-          `    - certFile: ${tlsFiles.certFile}`,
-          `      keyFile: ${tlsFiles.keyFile}`,
-        ];
-  return [
-    "http:",
-    "  routers:",
-    ...routers,
-    "  services:",
-    ...services,
-    ...(middlewares.length === 0 ? [] : ["  middlewares:", ...middlewares]),
-    ...tls,
-    "",
-  ].join("\n");
+          }),
+    },
+    ...(tlsFiles === undefined ? {} : { tls: { certificates: [{ ...tlsFiles }] } }),
+  });
+  return `${renderRouteFileMetadata(owner.id)}\n${body}`;
 };
 
 export const renderTraefikDefaultTlsConfig = (files: TraefikTlsFiles): string =>
-  [
-    "tls:",
-    "  stores:",
-    "    default:",
-    "      defaultCertificate:",
-    `        certFile: ${files.certFile}`,
-    `        keyFile: ${files.keyFile}`,
-    "",
-  ].join("\n");
+  renderDynamicYaml({ tls: { stores: { default: { defaultCertificate: { ...files } } } } });

@@ -5,10 +5,11 @@
  *   - `sshServices: ["sidecar"]` — the sidecar-backed `SshService` id.
  *   - `globalServices: ["ssh-agent"]` — the bundled global SSH agent sidecar service.
  */
-import { type Effect, Schema } from "effect";
 
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ServiceConfig } from "@lando/sdk/schema";
+import { type Effect, Schema } from "effect";
+import packageJson from "../package.json";
 
 import sshAgentGlobalService from "./global-service.ts";
 import { layer } from "./ssh-service.ts";
@@ -23,7 +24,7 @@ export const globalServices: ReadonlyMap<string, Effect.Effect<ServiceConfig>> =
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "SSH agent sidecar for forwarding SSH keys into app networks.",

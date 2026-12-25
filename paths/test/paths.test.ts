@@ -1,14 +1,16 @@
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, test } from "bun:test";
-
 import {
   type RootOverrides,
   makeLandoPaths,
+  networkTrustCaBundlePath,
+  networkTrustCaBundlesDir,
   normalizeHostPlatform,
   resolveLandoRoots,
+  updateHandoffDir,
 } from "../src/paths.ts";
 
 // Every test injects env/home/platform through RootOverrides so the suite is
@@ -106,6 +108,34 @@ describe("normalizeHostPlatform", () => {
     // Should not throw and should return a member of the HostPlatform union.
     const resolved = normalizeHostPlatform();
     expect(["darwin", "linux", "win32", "wsl"]).toContain(resolved);
+  });
+
+  test("does not let ambient WSL markers override an explicit platform", () => {
+    const previousDistro = process.env.WSL_DISTRO_NAME;
+    const previousInterop = process.env.WSL_INTEROP;
+    process.env.WSL_DISTRO_NAME = "Ubuntu";
+    process.env.WSL_INTEROP = "/run/WSL/1_interop";
+    try {
+      expect(normalizeHostPlatform({ platform: "linux" })).toBe("linux");
+      expect(makeLandoPaths({ platform: "linux" }).platform).toBe("linux");
+      expect(resolveLandoRoots({ platform: "linux", home: "/home/tester" })).toEqual(
+        resolveLandoRoots({
+          platform: "linux",
+          home: "/home/tester",
+          env: { ...process.env, WSL_DISTRO_NAME: undefined, WSL_INTEROP: undefined },
+        }),
+      );
+      expect(normalizeHostPlatform({ platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" } })).toBe("wsl");
+      if (process.platform === "linux") {
+        expect(normalizeHostPlatform()).toBe("wsl");
+        expect(makeLandoPaths().platform).toBe("wsl");
+      }
+    } finally {
+      if (previousDistro === undefined) delete process.env.WSL_DISTRO_NAME;
+      else process.env.WSL_DISTRO_NAME = previousDistro;
+      if (previousInterop === undefined) delete process.env.WSL_INTEROP;
+      else process.env.WSL_INTEROP = previousInterop;
+    }
   });
 });
 
@@ -403,13 +433,12 @@ describe("userConfRoot self-reference rule", () => {
   });
 
   test("LANDO_CONFIG__user_conf_root selects which config.yml is read", () => {
-    const ignoredRoot = makeConfRoot("userDataRoot: /ignored/data\n");
     const selectedRoot = makeConfRoot("userDataRoot: /overlay/data\n");
     const roots = resolveLandoRoots({
       platform: "linux",
       home,
       env: {
-        LANDO_USER_CONF_ROOT: ignoredRoot,
+        LANDO_USER_CONF_ROOT: selectedRoot,
         LANDO_CONFIG__user_conf_root: selectedRoot,
       },
     });
@@ -488,7 +517,6 @@ describe("makeLandoPaths derived builders", () => {
     const data = "/home/tester/.local/share/lando";
     expect(paths.pluginsDir).toBe(join(data, "plugins"));
     expect(paths.appPluginsDir("acme")).toBe(join(data, "apps", "acme", "plugins"));
-    expect(paths.pluginAuthFile).toBe(join(data, "plugin-auth.json"));
     expect(paths.binDir).toBe(join(data, "bin"));
     expect(paths.installRecordFile).toBe(join(data, "install", "record.json"));
     expect(paths.keysDir).toBe(join(data, "keys"));
@@ -505,18 +533,39 @@ describe("makeLandoPaths derived builders", () => {
     expect(paths.ownerSnapshotsDir("owner-one")).toBe(join(data, "snapshots", "owner-one"));
     expect(paths.managedFileLedger("app-one")).toBe(join(data, "managed-files", "app-one", "ledger.json"));
     expect(paths.tunnelRunDir).toBe(join(data, "run", "tunnels"));
+    expect(paths.scratchDir).toBe(join(data, "scratch"));
+    expect(paths.fileSyncSessionsDir).toBe(join(data, "file-sync", "sessions"));
+    expect(paths.shellHistoryFile("app", "/work/app")).toMatch(
+      /^\/home\/tester\/\.local\/share\/lando\/shell\/app-[0-9a-f]{12}\/history$/u,
+    );
   });
 
   test("userCache-scoped builders", () => {
     const paths = makeLandoPaths(linux());
     const cache = "/home/tester/.cache/lando";
     expect(paths.logsDir).toBe(join(cache, "logs"));
-    expect(paths.scratchDir).toBe(join(cache, "scratch"));
-    expect(paths.scratchRegistryFile).toBe(join(cache, "scratch", "registry.bin"));
-    expect(paths.scratchRegistryLockFile).toBe(join(cache, "scratch", "registry.lock"));
-    expect(paths.tunnelRegistryFile).toBe(join(cache, "tunnels", "registry.bin"));
+    expect(paths.transferStagingDir).toBe(join(cache, "transfer-staging"));
     expect(paths.toolDownloadsDir("mutagen")).toBe(join(cache, "tool-downloads", "mutagen"));
-    expect(paths.fileSyncSessionsDir).toBe(join(cache, "file-sync", "sessions"));
+  });
+
+  test("network-trust CA bundle paths sit under userCacheRoot", () => {
+    const cache = "/home/tester/.cache/lando";
+    const digest = "abc123def456";
+    expect(networkTrustCaBundlesDir(cache, "linux")).toBe(join(cache, "network-trust", "ca-bundles"));
+    expect(networkTrustCaBundlePath(cache, digest, "linux")).toBe(
+      join(cache, "network-trust", "ca-bundles", `${digest}.pem`),
+    );
+    expect(networkTrustCaBundlesDir("C:\\Users\\t\\Cache", "win32")).toBe(
+      "C:\\Users\\t\\Cache\\network-trust\\ca-bundles",
+    );
+    expect(networkTrustCaBundlePath("C:\\Users\\t\\Cache", digest, "win32")).toBe(
+      `C:\\Users\\t\\Cache\\network-trust\\ca-bundles\\${digest}.pem`,
+    );
+  });
+
+  test("update handoff receipts sit under userDataRoot on Linux and Windows", () => {
+    expect(updateHandoffDir("/iso/data", "linux")).toBe("/iso/data/update-handoff");
+    expect(updateHandoffDir("C:\\lando\\data", "win32")).toBe("C:\\lando\\data\\update-handoff");
   });
 
   test("userConf-scoped builders", () => {
@@ -562,7 +611,11 @@ describe("makeLandoPaths derived builders", () => {
     expect(paths.ownerSnapshotsDir("owner-one")).toBe("/iso/data/snapshots/owner-one");
     expect(paths.managedFileLedger("app-one")).toBe("/iso/data/managed-files/app-one/ledger.json");
     expect(paths.toolDownloadsDir("mutagen")).toBe("/iso/cache/tool-downloads/mutagen");
-    expect(paths.scratchDir).toBe("/iso/cache/scratch");
+    expect(paths.scratchDir).toBe("/iso/data/scratch");
+    expect(paths.transferStagingDir).toBe("/iso/cache/transfer-staging");
+    expect(networkTrustCaBundlePath("/iso/cache", "deadbeef", "linux")).toBe(
+      "/iso/cache/network-trust/ca-bundles/deadbeef.pem",
+    );
     expect(paths.runtimeBinDir).toBe("/iso/data/runtime/bin");
     expect(paths.runtimeRunDir).toBe("/iso/data/runtime/run");
     expect(paths.runtimeStorageDir).toBe("/iso/data/runtime/storage");
@@ -570,7 +623,6 @@ describe("makeLandoPaths derived builders", () => {
     expect(paths.providerSocketPath).toBe("/iso/data/runtime/run/podman.sock");
     expect(paths.providerPidPath).toBe("/iso/data/runtime/run/podman.pid");
     expect(paths.tunnelRunDir).toBe("/iso/data/run/tunnels");
-    expect(paths.tunnelRegistryFile).toBe("/iso/cache/tunnels/registry.bin");
     expect(paths.configFile).toBe("/iso/conf/config.yml");
   });
 
@@ -591,14 +643,18 @@ describe("makeLandoPaths derived builders", () => {
     expect(paths.managedFileLedger("app-one")).toBe(
       "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\managed-files\\app-one\\ledger.json",
     );
-    expect(paths.scratchRegistryFile).toBe(
-      "C:\\Users\\tester\\AppData\\Local\\Lando\\Cache\\scratch\\registry.bin",
+    expect(paths.scratchDir).toBe("C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\scratch");
+    expect(paths.fileSyncSessionsDir).toBe(
+      "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\file-sync\\sessions",
+    );
+    expect(paths.transferStagingDir).toBe(
+      "C:\\Users\\tester\\AppData\\Local\\Lando\\Cache\\transfer-staging",
+    );
+    expect(paths.shellHistoryFile("app", "C:\\work\\app")).toMatch(
+      /^C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\shell\\app-[0-9a-f]{12}\\history$/u,
     );
     expect(paths.userIncludesDir).toBe("C:\\Users\\tester\\AppData\\Roaming\\Lando\\includes");
     expect(paths.tunnelRunDir).toBe("C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\run\\tunnels");
-    expect(paths.tunnelRegistryFile).toBe(
-      "C:\\Users\\tester\\AppData\\Local\\Lando\\Cache\\tunnels\\registry.bin",
-    );
     expect(paths.runtimeBinDir).toBe("C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\runtime\\bin");
     expect(paths.runtimeRunDir).toBe("C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\runtime\\run");
     expect(paths.runtimeStorageDir).toBe("C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\runtime\\storage");

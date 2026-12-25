@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-
-import type { EventError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { recordCommandWarning } from "../../src/cli/command-warnings.ts";
+import type { EventError } from "@lando/sdk/errors";
+import type { LandoEvent } from "@lando/sdk/events";
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
+import { EventService, StreamFrameSink } from "@lando/sdk/services";
+import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const timestamp = DateTime.makeUnsafe("2026-10-12T00:00:00.000Z");
@@ -20,7 +17,10 @@ const ResultSchema = Schema.Struct({ done: Schema.Boolean, output: Schema.option
 // before the CLI starts executing the command.
 class PluginPublisher extends Context.Service<
   PluginPublisher,
-  { readonly warn: (body: string) => Effect.Effect<void, EventError> }
+  {
+    readonly warn: (body: string) => Effect.Effect<void, EventError>;
+    readonly publish: (event: LandoEvent) => Effect.Effect<void, EventError>;
+  }
 >()("@lando/test/PluginPublisher") {}
 
 const pluginLayer = Layer.effect(
@@ -35,6 +35,7 @@ const pluginLayer = Layer.effect(
     });
     return PluginPublisher.of({
       warn: (body) => events.publish(MessageWarnEvent.make({ body, timestamp })),
+      publish: (event) => events.publish(event),
     });
   }),
 ).pipe(Layer.provideMerge(LandoEventService.layerRuntime));
@@ -51,11 +52,14 @@ for (const resultFormat of ["json", "yaml"] as const) {
           let output = "";
           const plugin = yield* PluginPublisher;
           const events = yield* EventService;
-          yield* recordCommandWarning({
-            code: "EXISTING_WARNING",
-            message: "coded warning",
-            remediation: "Keep this.",
-          });
+          yield* events.publish(
+            MessageWarnEvent.make({
+              code: "EXISTING_WARNING",
+              body: "coded warning",
+              remediation: "Keep this.",
+              timestamp,
+            }),
+          );
           yield* plugin.warn(`early warning ${secret}`);
           for (let index = 0; index < 80; index++) {
             yield* events.publish({ _tag: "message.info", body: `later event ${index}`, timestamp });
@@ -177,6 +181,44 @@ test("retains encoded warning events when using the fallback event service", asy
   // Then: the encoded warning is retained too.
   const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(io.stdout()));
   expect(envelope.warnings).toEqual([{ code: "LANDO_MESSAGE_WARN", message: "encoded warning" }]);
+});
+
+test("a plugin's coded warning reaches the envelope with its code, remediation, and context", async () => {
+  // Given: a plugin publishing a coded warning through the retained event service
+  const io = createBufferedRendererIO();
+  const coded = {
+    _tag: "message.warn" as const,
+    body: "Quota is nearly used.",
+    code: "FIXTURE_QUOTA_LOW",
+    remediation: "Run `lando quota:raise`.",
+    context: { used: "95" },
+    timestamp,
+  };
+  const command = Effect.gen(function* () {
+    const plugin = yield* PluginPublisher;
+    yield* plugin.publish(coded);
+    return { done: true };
+  });
+  // When: the boundary emits a JSON envelope
+  await runWithRendererHandling(command, {
+    runtime: pluginLayer,
+    rendererMode: "json",
+    resultFormat: "json",
+    resultSchema: ResultSchema,
+    io,
+    formatError: ({ error }) => String(error),
+    setExitCode: () => undefined,
+  });
+  // Then: every coded field survives into `warnings`
+  expect(Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(io.stdout())).warnings).toEqual([
+    {
+      code: "FIXTURE_QUOTA_LOW",
+      message: "Quota is nearly used.",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+    },
+  ]);
+  expect(io.stderr()).toBe("");
 });
 
 test("keeps human warning rendering when using a retained plugin publisher", async () => {

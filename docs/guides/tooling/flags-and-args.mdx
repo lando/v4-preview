@@ -2,18 +2,18 @@
 id: flags-and-args
 provider: test
 timeout: 60000
-tags: [beta, docs, tooling, flags]
+tags: [docs, tooling, flags]
 ---
 
 # Declare flags and args on a tooling task
 
-Add `flags:` and `args:` to a task in your `.lando.yml` when you want Lando to validate input before the command runs. The following fragment assumes your app has a service named `web`. Declared input shows up in `lando <task> --help`, gets checked against choices and requiredness, and is available to the task by name.
+Add `flags:` and `args:` to a task in your `.lando.yml` when you want Lando to validate input before the command runs. Declared input shows up in `lando <task> --help`, gets checked against choices and requiredness, and is available to the task by name. This greeting runs on your host, so it needs no running container.
 
 ```yaml
 tooling:
   greet:
     description: Greet a target environment
-    service: web
+    service: ":host"
     flags:
       name:
         alias: n
@@ -28,32 +28,73 @@ tooling:
         required: true
         choices: [dev, prod]
         description: Environment to greet
-    cmd: echo greeting
+    cmd: 'echo "hello {{ default(flags.loud, false) ? upper(flags.name) : flags.name }} from {{ args.target }} via {{ task.canonicalId }}"'
 ```
 
-Save the file and run `lando app:cache:refresh` from the app directory. Check `lando greet --help` for the declared flags and argument, then start `web` before running these examples. The task below validates the inputs but always runs `echo greeting`; it does not interpolate them into the greeting:
+Save the file. From the app directory, check `lando greet --help` for the declared flags and argument, then run:
 
 ```sh
 lando greet dev -n team
 lando greet prod --loud
 ```
 
-## Flags
+The help page lists the declared input and ends with one sentence that says what the task runs and where:
+
+```
+Greet a target environment
+
+lando greet runs app:greet (this app's tooling task).
+
+USAGE
+  lando greet [flags] <TARGET>
+
+ALIASES
+  app:greet
+
+FLAGS
+  --name, -n <value>  Who to greet [default: world]
+  --loud              Shout the greeting
+
+ARGUMENTS
+  target  Environment to greet (dev, prod) [required]
+
+Runs `echo` on the host.
+```
+
+A value flag accepts `--name team` or `--name=team`. A boolean flag shows as `--loud`, or as `--loud[=true|false]` when it defaults to true or is required, because then you may need to pass `--loud=false`. On a terminal, long descriptions wrap to its width. In a pipe or a file, each flag stays on one line so you can search it.
+
+The program name appears only when the task is a single step whose command is one simple program: the first item of an argv list, or the first word of shell text after any leading `NAME=value` assignments, as long as nothing in the text could start a second command (an unquoted operator such as `&&` or `|`, `$(...)`, backticks, or a line break). Quoted arguments are fine, so `echo "version {{ vars.VERSION }}"` still reports `echo`. Otherwise the sentence describes the shape instead: `Runs a command on the host.`, `Runs a command in the service named by --service.`, `Runs 2 commands in web and on the host.`, or `Runs .lando/scripts/deploy.bun.sh on the host.` for a script. `lando help greet --format=json` carries the same data as `result.target.runs`: `{ "kind": "commands", "steps": 1, "targets": [{ "kind": "service", "name": "web" }], "program": "echo" }`, where a target is a named `service`, `host`, `flag` (with the flag name), `primary`, or `dynamic`, and a script reports `{ "kind": "script", "path": ".lando/scripts/deploy.bun.sh" }`. Help never runs the task, and it redacts this data like the rest of the page.
+
+Host `.bun.sh` scripts support the same nested input declarations in their comment front matter. Use `LANDO_FLAG_<NAME>` and `LANDO_ARG_<NAME>` inside those scripts to read the resolved values. See [Declare flags and read inputs by name](./bun-shell-scripts.mdx#declare-flags-and-read-inputs-by-name) for a working host example; service-targeted scripts still require a Landofile task.
+
+## Declare flags
 
 Each key under `flags:` is one `--flag`. Every option is optional; an empty object still declares the flag.
 
-| Key | What it does |
-| --- | --- |
-| `alias` | Short form, so `-n` means `--name` |
-| `default` | Value used when the flag isn't passed |
-| `choices` | Allowed values; anything else is rejected |
-| `required` | Fails the run when the flag is missing and there's no default |
-| `boolean` | Switch with no value: present means `true` |
-| `description` | Help text for `lando <task> --help` |
+See the [tooling flag fields](../../reference/schemas/tooling-flag-shape.mdx) for the available options. An alias such as `n` lets you use `-n` instead of `--name`. When a required flag has no default, omitting it fails the run.
 
-A `boolean` flag can't take `choices` or a string `default`. Give it `default: true` if you want it on unless the user says otherwise.
+Use `-n team`, `-n=team`, or `-nteam`. You can combine single-letter aliases for declared inputs; a value-taking alias consumes the rest of the token as its value. A declared multi-letter alias takes precedence over a bundle. If any option in a bundle is unknown, the declared task refuses the whole token with `ToolingInputError`.
 
-## Args
+Lando's help and version letters (`h`, `v`, and `V`) can appear in a bundle only when they are aliases declared by the task itself.
+
+A `boolean` flag can't take `choices` or a string `default`, a `default` has to be one of the `choices`, and two flags can't share an `alias`. Break one of these rules and Lando refuses that task; see [Fix an unavailable task](#fix-an-unavailable-task). Explicit false overrides a true default, both on the CLI and in named JSON input. For example, to default `loud` to true in the task above, use:
+
+```yaml
+flags:
+  loud:
+    boolean: true
+    default: true
+```
+
+With that change saved, `lando greet dev --loud=false` binds `loud` to false. `--loud` and `--loud=true` bind it to true; repeated flags use the last occurrence. Lando does not generate `--no-loud`. The space-separated spelling `--loud false` sets `loud` to true and leaves `false` as a positional token, not a boolean value.
+
+For a command that accepts only argv, Lando forwards value flags as `--name=value`, true as `--name`, and false by omitting the positive switch. This is a forwarding rule, not a promise to turn off the child program's own default. Lando does not invent a downstream negation flag. A `.bun.sh` script receives the actual boolean through `LANDO_INPUT` and `LANDO_FLAG_LOUD`, so it can implement either branch directly.
+
+MCP, structured event, and library calls keep declared inputs as named maps until an execution adapter needs argv. Defaults and validation run once against the resolved task, after normal task precedence and late connection-client resolution. Omitted values, empty strings, and false are distinct; a supplied false or empty string is not replaced by a default.
+
+Retained callers carry the discovered input revision. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy cause `ToolingInputError` before execution. Refresh command metadata and reconnect the MCP client, or resolve the event's command again, before retrying. Description, `prompt`, and body changes do not change the input revision. There is no automatic catalog reload or replay.
+
+## Declare arguments
 
 Positional input goes under `args:`. `order` fixes the position, starting at `0`, and Lando reads positionals in that order no matter how you list the keys in YAML.
 
@@ -68,13 +109,15 @@ args:
     default: latest
 ```
 
-`choices`, `default`, `required`, and `description` behave the same as they do for flags. A few layout rules apply on top:
+See the [tooling argument fields](../../reference/schemas/tooling-arg-shape.mdx) for the available options. A few layout rules apply on top:
 
-- Either every arg declares `order` or none do. Leave them all out and the order follows the YAML key order; mix the two and the Landofile is rejected.
+- Either every arg declares `order` or none do. Leave them all out and the order follows the YAML key order; mix the two and Lando refuses the task.
 - Two args can't share an `order`. Gaps are fine: `0` and `5` work, `0` and `0` don't.
 - A required arg can't come after an optional one.
 
-Positions are never compacted. Slot `0` is `$1`, slot `1` is `$2`, and so on. A trailing optional arg can always be left off. An arg with no value (nothing typed, no `default`) that sits in front of an arg that does have a value can't be spelled on a command line, so Lando refuses to run it and fails with `ToolingInputError`. That includes a later arg filled from its own `default`:
+A task that breaks a layout rule is refused on its own. The rest of the Landofile still loads; see [Fix an unavailable task](#fix-an-unavailable-task).
+
+Named arguments retain their names; order matters when reading or producing argv. A trailing optional argument can be left off. For an argv-only task, an absent argument before a later value creates a gap that argv cannot represent. Lando refuses that projection with `ToolingInputError` rather than moving the later value into the wrong slot. A later default can create the same gap:
 
 ```yaml
 tooling:
@@ -92,27 +135,361 @@ tooling:
     cmd: echo tagging
 ```
 
-`lando tag v1` runs with `channel=stable`, and `lando tag v1 beta` runs with `channel=beta`. Plain `lando tag` fails: `channel` picks up `stable` from its default while `label` has nothing, and the error names `label` in its `field`:
+`lando tag v1` runs with `channel=stable`, and `lando tag v1 beta` runs with `channel=beta`. Plain `lando tag` fails: `channel` picks up `stable` from its default while `label` has nothing, and the error names `label` in its `field`. Supply the label, give it a default, or remove the later default if omission is intended.
 
-```text
-Positional argument label cannot be omitted because a later positional argument has a value.
-Supply argument label or change the tooling declaration so no later positional value follows it.
+A `.bun.sh` script is map-capable instead: MCP can send only `args.channel` and the script receives that value in `LANDO_ARG_CHANNEL` while `label` stays absent from `LANDO_INPUT.args`. No positional gap is compacted and no argv is synthesized. Required arguments still must be supplied. See [Drive Lando through MCP](../agent-native/mcp.mdx).
+
+## Use inputs in the command
+
+Read a declared flag with `{{ flags.name }}` and an argument with `{{ args.target }}`. Omitted optional inputs stay missing; use `default(flags.name, 'world')`, give the declaration a default, or supply the input. An empty string and `false` are values, so neither is replaced by a default. Boolean expressions print lowercase `true` or `false`.
+
+Lando binds invocation values as data through generated environment entries named `LANDO_BOUND_VALUE_0`, `LANDO_BOUND_VALUE_1`, and so on. The command text references the entry in the spot the value occupies, so the value bytes never appear in command text and a name such as `safe; echo INJECTED` remains one argument, including when an expression passes it through a helper or a literal var. Caller overrides and event payloads follow the same rule. Lando chooses the reference form for the spot, whether unquoted or inside single or double quotes. An empty value disappears only when it occupies a whole unquoted argument after the executable; quote the interpolation to pass an empty argument. It never disappears in command position, inside another word, or as a redirection operand. A value containing `{{ ... }}` stays literal text. Names that start with `LANDO_BOUND_` belong to Lando, so keep them out of your commands and `env`.
+
+Each input is forwarded only if the task has not already read it. In `cmd: echo "{{ flags.name }}"`, `name` is consumed, but an unrelated declared `--verbose` still reaches the last command. Reads in var definitions and step `env`, `dir`, `user`, or `service` also consume their inputs. Selecting `service: ":target"` consumes `--target` itself. Computed or whole-group reads consume that whole input group. Unconsumed arguments retain declaration order; a missing positional already handled by interpolation no longer leaves a forwarding gap. Tasks without bindings keep their normal forwarding.
+
+For a task with no declared flags or args, `{{ raw }}` inserts the passthrough tail as separate arguments, each through its own generated environment entry. Use it alone in an unquoted argument word after the executable, never inside quotes, another word, or a redirection. Shell word boundaries are spaces, tabs, newlines, and the operators around a word. A nonbreaking space (U+00A0) is an ordinary word character, so a raw interpolation with one between it and `pre` or `post` refuses. Empty elements remain empty arguments. With argv-list `cmd`, an element exactly equal to `{{ raw }}` splices the tail; the resulting list still needs a nonempty executable. Reading `raw` consumes the tail so Lando does not append it again.
+
+`task` exposes `name`, `subnamespace`, `commandNamespace`, and `canonicalId`. For `app:db:dump`, these are `db:dump`, `db`, `app`, and `app:db:dump`. A task with no subnamespace gets an empty `subnamespace`. These values are data too.
+
+Lando refuses data interpolation in backticks, here-documents, arithmetic (`$((...))`, `$[...]`, or `((...))` at the start of a command), `[[ ... ]]` conditionals, parameter expansions, comments, dollar-prefixed quotes, and escaped positions, where the shell would re-evaluate the value or Lando cannot place a reference safely. It also refuses a preceding unescaped dollar sign that could combine with data to start an expansion, including inside double quotes. A `:host` command follows Bun Shell's rules: `#` starts a comment at the start of the command text or after space, tab, carriage return, or newline, and the comment swallows its newline. A container command follows POSIX `sh`, where `#` starts a comment only at the start of a word and a newline ends it. Binding protects the shell boundary; it cannot protect a program that interprets an argument as code. For example, `sh -c "{{ flags.code }}"` still asks `sh` to execute that input. Load-time scopes such as `env`, `host`, and `app`, and literal vars independent of invocation input, remain authored command text. Use them only for text you intend to author into the command.
+
+If you need a scalar value in one of those positions, put the interpolation in the task's `env:` map, or in the `env:` map of the `cmds` step that needs it. Then read the shell variable where the shell treats it as data, such as `"$NAME"` in a string comparison. For arithmetic, validate that the value is a number before using it as an operand.
+
+For example, save this as `.lando.yml` in a new app directory. The container's shell expands `$NAME` inside the here-document because `EOF` is unquoted. It does not interpret the contents of `NAME` as shell code.
+
+```yaml fixture="env-here-document/.lando.yml"
+name: env-here-document
+primary: app
+services:
+  app:
+    type: compose
+    image: alpine:3.20
+    command: sleep infinity
+tooling:
+  write-note:
+    service: app
+    flags:
+      name:
+        required: true
+    env:
+      NAME: "{{ flags.name }}"
+    cmd: |
+      cat <<EOF
+      Hello, $NAME
+      EOF
 ```
 
-Fix the declaration, not the caller: give `label` a `default`, mark it `required` so the help text says so, or drop the `default` on `channel`. Sending positionals by name through MCP follows the same rule and returns the same error; see [Drive Lando through MCP](../agent-native/mcp.mdx).
+From that directory, run:
 
-## Tasks without declared input
+```sh
+lando start
+lando write-note --name='North & West $5' --format=json
+```
 
-Declaring input is opt-in. A task with no `flags:` or `args:` forwards everything you type straight to the command, unparsed:
+`result.stdout` contains `Hello, North & West $5` followed by a newline. The spaces, ampersand, and dollar sign are part of the note.
+
+Unknown references such as `flags.naem` are `landofile.tooling` lint findings with a closest-name suggestion. They do not block planning other tasks, but invoking the affected task fails with `ToolingCompileError` before any var command runs. The invocation scopes `service`, `sources`, `generates`, `checksum`, and `timestamp` are not implemented yet. A reference to one fails the load for the whole app with `NotImplementedError`, naming the scope and its authored path. `lando app:config:lint` lists every such reference at its path, line, and column.
+
+## Protect sensitive values
+
+Set `sensitive: true` on a flag or argument, including one named `note` or another name that does not suggest a credential. The existing secret-name heuristic also marks inputs sensitive; `sensitive: false` is not an opt-out. Lando rejects defaults and choices on effectively sensitive declarations so credential literals cannot enter cached metadata or catalogs. The declaration exposes sensitivity safely, including `writeOnly: true` in MCP's input schema.
+
+Values remain literal: this annotation does not enable expressions or secret-provider lookup. Lando redacts supplied sensitive values before its output, errors, events, or traces become observable, including invalid, stale, and disabled calls. It cannot protect arbitrary files or external logs written by your command. Use the [fake-value script example](./bun-shell-scripts.mdx#mark-sensitive-inputs) to verify the boundary without exposing a real credential.
+
+## Ask for a missing value
+
+Add `prompt` with a `message` to a flag or argument, and Lando asks for the value when you run the task on a terminal without it. Save this as `.lando.yml`:
+
+```yaml fixture="prompt-demo/.lando.yml"
+name: prompt-demo
+tooling:
+  word:
+    description: Print a word
+    service: ":host"
+    flags:
+      word:
+        alias: w
+        description: The word to print
+        default: bird
+        prompt:
+          message: What is the word?
+    cmd: echo "word={{ flags.word }}"
+  login:
+    description: Log in with an API token
+    service: ":host"
+    flags:
+      token:
+        description: API token
+        required: true
+        prompt:
+          message: API token?
+    cmd: echo "token={{ flags.token }}"
+```
+
+Run `lando word` from the app directory on a terminal. Lando asks `What is the word?` and offers `bird`, the flag's `default`, as the answer Enter accepts. The task then runs with your answer, as if you had passed `--word`. A value you pass is never asked for: `lando word --word=fox` and `lando word -w fox` run without a question.
+
+`lando login` asks `API token?`. The name `token` makes the flag [sensitive](#protect-sensitive-values), so Lando hides what you type and redacts the answer from its output like any other sensitive value.
+
+The declaration decides how Lando asks. `prompt` only adds the question:
+
+| The input declares | Lando asks |
+| --- | --- |
+| `boolean: true` | A yes or no question. Enter answers no unless `default` is `true`. On an optional switch with no `default`, Enter binds `false`, while a run that doesn't ask leaves the flag unset |
+| `choices` | For one of the listed choices |
+| `sensitive: true`, or a secret-like name | For masked input |
+| None of those | For one line of text |
+
+A `default` is the answer Enter accepts. An input with `required: true` has to be answered. A text, list, or masked question for an input with neither can be skipped with a blank answer, and that input stays omitted.
+
+Lando asks for flags in the order you declare them, then for arguments by position. It checks the input you did pass first, so a misspelled flag or a value outside `choices` fails before any question. Ctrl-C cancels a question and the task doesn't run. [Answer or skip prompts](../cli/interactive-prompts.mdx) describes how questions look on your terminal.
+
+A `.bun.sh` script declares `prompt` the same way, under a flag or argument in its front matter.
+
+### When Lando doesn't ask
+
+Lando asks only when a person can answer: stdin, stdout, and stderr are all terminals, and the output is for a person. It never asks in a script, a pipe, or a CI job, with `--format=json` or another machine format, with the `json` renderer, or when an event, an MCP client, or a library call runs the task. There, `prompt` changes nothing. The `default` applies, a `required` input without a value fails, and any other input stays omitted.
+
+With the file above, `lando word --format=json` returns `word=bird` in `result.stdout`. `lando login --format=json` exits `1` with `ToolingInputError` and the message `Missing required flag token.`, the same error the task reports without `prompt`.
+
+## Use a flag name Lando also has
+
+Lando has flags of its own: `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--color`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the task name they're always Lando's. After the task name, a flag your task declares belongs to the task, even when Lando has one with the same spelling:
+
+```yaml
+tooling:
+  summary:
+    description: Summarize the last build
+    service: ":host"
+    flags:
+      verbose:
+        boolean: true
+        description: Include every step
+      format:
+        description: Summary format
+    cmd: echo "verbose={{ default(flags.verbose, false) }} format={{ default(flags.format, 'none') }}"
+```
+
+| You run | The task prints | Lando's own output |
+| --- | --- | --- |
+| `lando summary --verbose` | `verbose=true format=none` | Normal |
+| `lando --verbose summary` | `verbose=false format=none` | Verbose event dump |
+| `lando summary --format=csv` | `verbose=false format=csv` | Normal |
+| `lando --format=json summary --format=csv` | `verbose=false format=csv` | JSON envelope, with that line in `result.stdout` |
+
+An alias counts too. A flag declared with `alias: j` owns `-j` after the task name, and `lando -j <task>` still asks Lando for JSON. `lando summary --help` ends with a reminder that names the flags the task took over:
+
+```
+`--verbose`, `--format` after `summary` are this command's flags. Put Lando's own before the name, as in `lando --verbose summary`.
+```
+
+A Lando flag the task doesn't declare stays Lando's after the name. If `summary` declared only `verbose`, `lando summary --verbose --format=json` would set the task's `verbose` and return Lando's JSON envelope. `.bun.sh` scripts that declare flags follow the same rule; [Declare flags and read inputs by name](./bun-shell-scripts.mdx#declare-flags-and-read-inputs-by-name) has a script you can run.
+
+## Forward undeclared input
+
+Declaring input is opt-in. A task with no `flags:` or `args:` forwards your input straight to the command. Set `wrapper: true` when the task is a thin wrapper around one CLI tool. Everything after the task name then goes to that tool, including flags Lando also has:
 
 ```yaml
 tooling:
   npm:
     service: web
     cmd: npm
+    wrapper: true
 ```
 
-`lando npm install --save-dev vitest` hands `install --save-dev vitest` to `npm` untouched. Add `flags:` only when you want Lando to check the input first.
+`lando npm install --save-dev vitest` hands `install --save-dev vitest` to `npm` untouched. `lando npm ls --json` hands over `ls --json` the same way, and `lando npm --help`, `lando npm -h`, and `lando npm --version` all go to npm. To use one of Lando's flags with a wrapper, put it before the task name: `lando --format=json npm ls` returns Lando's result envelope. `lando help npm` shows Lando's help for the wrapper, which ends with the same rule:
+
+```
+Arguments and flags after `npm` go to the command. Put Lando's own flags before it, as in `lando --verbose npm`. Run `lando help npm` to see this page.
+```
+
+Lando drops one `--` right after the task name, so `lando npm -- ls` also runs `npm ls`.
+
+Add `flags:` only when you want Lando to check the input first. Raw tails are for undeclared passthrough, not a way to fill gaps in named arguments. Do not mix declared named input with a raw tail; Lando rejects the ambiguous call. Prefer named maps for declared MCP, event, and library inputs.
+
+A wrapper must have exactly one command (`cmd`, including an argv list, or one entry in `cmds`), no declared flags or args, and must not set `arguments: false`. A wrapper that breaks these rules fails with `ToolingCompileError` when you run it, and `lando app:config:lint` reports it beforehand. Move the extra steps to another task or drop `wrapper: true`.
+
+Without `wrapper: true`, an undeclared task still forwards its arguments, but Lando reads its own flags anywhere before the first `--`. Lando also answers `-h` and `--help` itself and does not run the task, even when the task is a single command. A declared flag named `help` or aliased to `h` owns both spellings instead. `lando help <task>` shows Lando's help for any enabled task, including a wrapper.
+
+To pass help, or a flag Lando also has, to a non-wrapper task that doesn't declare it, put it after a leading `--`. For example, with this task in your Landofile:
+
+```yaml
+tooling:
+  build:
+    service: web
+    cmd: npm run build
+```
+
+Run `lando build -- --help` or `lando build -- --format=csv`. Lando consumes only the `--` right after the task name; everything after it, including another `--`, reaches the command unchanged. Without the `--`, `lando build --format=csv` fails with `RendererSelectionError` because Lando reads `--format` and `csv` is not one of its formats. The error names the task and your options:
+
+```
+`--format` after `build` is read by Lando. To pass it to the command, run `lando build -- --format=csv`, declare a `format` flag on the task, or set `wrapper: true` if the task wraps one CLI tool. Lando's own `--format` also works before the name: `lando --format=<value> build`.
+```
+
+A lone `lando build --version` fails with `ToolingInputError` before execution because a project task has no version of its own. Run `lando version` for Lando's version, or `lando build -- --version` to pass the option to the command. If the task has one command, no declared flags or args, and accepts arguments, the error also suggests `wrapper: true`. Set it in your Landofile if the task wraps one CLI tool and you want `--version`, `--help`, and other flags to reach that tool. A declared flag named `version` owns that input instead. `--version` with other tokens is ordinary input. `.bun.sh` scripts follow the same help and lone-version rules; `wrapper` is not a front-matter key.
+
+## Ask before a task deletes something
+
+Set `destructive: true` on a task that deletes or overwrites something you would miss, such as a database reset or a cache wipe. Lando then asks before it runs the task, the same way it asks before `lando destroy`:
+
+```yaml fixture="destructive-task/.lando.yml"
+name: destructive-task
+tooling:
+  wipe:
+    description: Delete the build cache
+    service: ":host"
+    destructive: true
+    cmd: echo wiped
+  clean:
+    description: Remove build output
+    service: ":host"
+    cmd: echo cleaned
+  fresh:
+    description: Start from an empty cache
+    service: ":host"
+    cmd: echo fresh
+events:
+  pre-clean:
+    - task: wipe
+  pre-fresh:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+On a terminal, `lando wipe` asks `Delete the build cache. Run \`lando wipe\`?` and runs only if you answer yes. The question starts with the task's `description`, so write one that says what is lost. `lando wipe --yes` or `lando wipe -y` answers ahead of time. When nobody can answer (a script, a CI job, `--format=json`), the task doesn't run and the command exits `1` with `CommandConfirmationError`. [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command) describes that error and when Lando can ask.
+
+`lando wipe --help` gains the line `Destructive. Asks before it runs; pass --yes to skip the question.`, and the [MCP tooling catalog](../agent-native/mcp.mdx#confirm-changes-to-an-app) lists the task with `destructive: true`.
+
+### Where `--yes` goes
+
+For a destructive task, Lando reads `--yes` and `-y` between the task name and the first `--`. It takes them out before the task sees its input, so `lando wipe --yes extra` runs `echo wiped extra`. Everything after `--` belongs to the task:
+
+| You run | Approved | The command gets |
+| --- | --- | --- |
+| `lando wipe --yes` | Yes | Nothing |
+| `lando wipe -- --yes` | No | Doesn't run |
+| `lando wipe --yes -- --yes` | Yes | `--yes` |
+
+`--yes=true` and `--yes=false` work too, and the last one wins. The task's own flags keep what they declare. If one of them has `alias: y`, `-y` is that flag and only `--yes` approves. A value flag keeps the value that follows it, so with a declared `--tag` flag, `--tag --yes` sets the tag to `--yes` and approves nothing.
+
+A task without `destructive: true` keeps every token. There, `--yes` is ordinary input.
+
+Two declarations can't be combined with `destructive: true`, because Lando couldn't tell who owns `--yes`. A flag or argument named `yes` is one: Lando already provides it. `wrapper: true` is the other, since a wrapper hands every token to its tool. Either makes that one task [unavailable](#fix-an-unavailable-task) with a `ToolingCompileError` that names the fix. If the wrapped tool asks for itself, leave `destructive` off.
+
+### Approve a task from an event, MCP, or the library
+
+Approval belongs to one run and never passes to a task that run starts.
+
+In the file above, `pre-clean` runs `wipe` as a step. `lando clean` fails before `clean` runs, with `LandofileEventStepFailedError` and this message, and `lando clean --yes` fails the same way:
+
+```
+Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it.
+```
+
+A step approves by setting `flags.yes` to `true`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `command:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
+
+An MCP client approves with `flags.yes: true` in the call, or answers the question Lando sends it. A library call passes `yes: true`; see [Approve a destructive task or sync](../library/embedding-runtime.mdx#approve-a-destructive-task-or-sync).
+
+A service type or recipe can contribute a task that is already marked. Set `destructive: false` on your own definition of that task to turn the question off.
+
+## Run a command through the project's toolchain
+
+A project pins its own tools: `vite` in `node_modules`, `rake` in the bundle.
+A launcher runs a command through that toolchain, so you don't hard-code
+`pnpm exec` or `bundle exec` into a task. Start an argv-list `cmd` with a
+launcher marker and put the command after it:
+
+```yaml
+primary: web
+services:
+  web:
+    type: node:lts
+  app:
+    type: "ruby:3.3"
+tooling:
+  vite:
+    service: web
+    cmd: [":node-local", "vite"]
+    wrapper: true
+  rspec:
+    service: app
+    cmd: [":ruby-local", "rspec"]
+    wrapper: true
+```
+
+`lando vite build` runs the `vite` your project installed, and
+`lando rspec spec` runs the `rspec` your bundle locked. Each service type
+declares its own launchers:
+
+| Marker | Declared by | Runs |
+| --- | --- | --- |
+| `:node-local <bin> [args]` | Every Node service | A binary your project installed, through the service's package manager |
+| `:node-install-run <script> [args]` | Bundled Node types on npm, pnpm, Yarn, or no declared manager | An install with that manager, then a `package.json` script |
+| `:python-local <command> [args]` | Stock Python services that include Lando's `uv` install | The command through `uv run` in a uv project, in the app-root `.venv` when one exists, and directly otherwise |
+| `:ruby-local <command> [args]` | Ruby services | The command through `bundle exec` when the bundle has a lockfile, and directly otherwise |
+
+`:node-local` picks the command from the package manager the service's
+`package.json` declares:
+
+| `package.json` declares | `lando vite build` runs |
+| --- | --- |
+| pnpm | `pnpm exec vite build` |
+| Yarn | `yarn run vite build`, including with [Plug'n'Play](../services/node.mdx#use-yarn-plugnplay) |
+| npm, Bun, or nothing | `npm exec --no -- vite build` |
+
+`:node-local` never downloads a missing package, so run your install first.
+[Use your project's package manager](../services/node.mdx#use-your-projects-package-manager)
+covers how a Node service selects its manager and when to use
+`:node-install-run`.
+[Run tools in your project's environment](../services/python.mdx#run-tools-in-your-projects-environment)
+covers when `:python-local` syncs dependencies and updates `uv.lock`.
+[Add Ruby](../services/ruby.mdx#run-the-app) covers how `:ruby-local` finds the bundle.
+
+### Where a marker works
+
+Lando recognizes a marker in two places only:
+
+- The first item of an argv-list tooling `cmd`. The launcher comes from the
+  service the task runs in: its `service:`, or the
+  [primary service](../landofile/your-landofile.mdx#choose-the-default-service)
+  when the task names none.
+- The first item of an argv-list service `command`. The launcher comes from
+  that service.
+
+Anywhere else the text is literal. A command string such as
+`cmd: ":node-local vite"`, an entry under `cmds`, and the arguments of
+`lando exec` are never expanded. `:host` is a tooling target, not a launcher,
+and a task that runs on the host has no launchers to use.
+
+Use one marker, then a command. A marker with nothing after it fails, and so
+does a second marker right behind the first, because launchers don't chain. To
+run a file whose name starts with a colon, write its path: `cmd: ["./:name"]`.
+
+`lando help vite` shows the launcher program selected for the project, such as
+`pnpm`, when Lando knows the target service. If the target is chosen at
+invocation time, help describes how it is selected and omits the program.
+
+### When a marker fails
+
+A marker the target service doesn't declare is an error, never a literal
+command. Point `:node-local` at the Ruby service and the task fails with
+`ToolingCompileError`:
+
+```
+tooling.wrong.cmd: Launcher :node-local is not declared for service app (ruby:3.3). Declared launchers: :ruby-local.
+```
+
+Only that task is affected. `lando start`, `lando help`, and every other task
+keep working, and `lando app:config:lint` reports the same message at
+`tooling.wrong.cmd`.
+
+A service `command` is part of the app plan, so a bad marker there fails
+planning at `services.<name>.command` with `LandofileValidationError`, and
+the app doesn't start until you fix it.
+
+The bundled Next.js, Astro, SvelteKit, and Eleventy recipes define their
+framework commands with `:node-local`, and the Rails recipe defines
+`lando rake` with `:ruby-local`.
 
 ## Pick the service from a flag
 
@@ -131,7 +508,138 @@ tooling:
     cmd: echo deploying
 ```
 
-`lando deploy -s worker` runs in `worker`. Plain `lando deploy` falls back to `web`. Leave out `default` and skip the flag, or name a service that isn't in the app, and the run fails before any command starts.
+`lando deploy -s worker` runs in `worker`. Plain `lando deploy` uses the flag's `default: web`, independent of the app's primary service. The service selector consumes `-s worker`; it is not forwarded to `echo`. Leave out `default` and skip the flag, or name a service that isn't in the app, and the run fails before any command starts.
+
+## Compute a value with a shell command
+
+A task var is a literal, or an object with an `sh` key that names a command and optional `service`, `sensitive`, and `env` keys. Lando runs that command once per invocation and substitutes its output wherever the task reads `{{ vars.<name> }}`. This task reads the version out of `package.json` on the host:
+
+```yaml
+tooling:
+  pkg-version:
+    description: Print the version from package.json
+    service: ":host"
+    vars:
+      VERSION:
+        sh: bun -p "require('./package.json').version"
+    cmd: echo "version {{ vars.VERSION }}"
+```
+
+With `"version": "1.4.2"` in `package.json`, `lando pkg-version` prints `version 1.4.2`, and `lando pkg-version --format=json` returns it as `result.stdout`.
+
+The command runs where the task runs: `service: ":host"` runs it on the host through Bun Shell, and a service name or `:<flag>` runs it inside that container. If neither the var nor the task names a service, Lando uses the app's primary service. It uses the task-level `user` (containers only) and `dir`, but not the task's `env` or the arguments you passed; `env` values commonly derive from vars, so the command cannot see them. Give the command its own variables with `env` on the var. Lando runs it after it has validated your flags and args and before any `pre-<task>` event step or task step. Output is captured, never streamed: the value is stdout with its trailing newlines removed, up to 64 KiB. Help never runs it.
+
+Set `service` on an individual var to compute it somewhere else. For example, a task in `web` can read the host's current Git branch:
+
+```yaml
+tooling:
+  branch:
+    service: web
+    vars:
+      BRANCH:
+        sh: git branch --show-current
+        service: ":host"
+    cmd: echo "branch {{ vars.BRANCH }}"
+```
+
+An explicit var target resets the task's `user` and `dir`, even when it names the same target as the task. Host vars use your invocation directory; container vars follow the selected service's normal working-directory policy. Invocation-level cwd and user overrides still apply. You can also select a var's service with `:<flag-name>` using a declared non-boolean flag.
+
+Set `sensitive: true` beside `sh` to mask the captured value in subsequent output and errors. Names recognized by the existing secret-name heuristic, such as `API_TOKEN` and `DB_PASSWORD`, are sensitive automatically. There is no `sensitive: false` opt-out. Lando registers each value immediately, before computing the next var, and also protects a caller override of a sensitive var. A failing sensitive var withholds its stderr entirely because Lando cannot know which part is secret. Crossing 64 KiB of stdout cancels the command promptly and fails with `ToolingExecError`; it never returns a truncated value.
+
+A non-zero exit fails the whole command before any step runs. `lando tagged` with this task and no `VERSION` file exits `1`:
+
+```yaml
+tooling:
+  tagged:
+    description: Print the tag stored in VERSION
+    service: ":host"
+    vars:
+      TAG:
+        sh: cat VERSION
+    cmd: echo "tag {{ vars.TAG }}"
+```
+
+```
+tooling.tagged.vars.TAG.sh exited with code 1 on the host. /usr/bin/cat: VERSION: No such file or directory
+  ↳ Run the command on the host to see why it fails, then fix tooling.tagged.vars.TAG.sh in /tmp/vars-demo/.lando.yml.
+code: ToolingExecError
+commandId: app:tagged
+tool: tagged
+variable: TAG
+exitCode: 1
+logsDir: /tmp/vars-demo-roots/cache/logs
+cacheDir: /tmp/vars-demo-roots/cache
+```
+
+The message carries the command's own stderr. With `--format=json`, `error._tag` is `ToolingExecError` and `error.variable` and `error.exitCode` carry the same values.
+
+An event step that calls the task with `task:` can set the same var name under its own `vars:`. The supplied value replaces the task's definition, so the task doesn't run the var's `sh` command or resolve a public route fact in its default. An unused default that reads a route fact won't stop the supplied var from choosing `service`, `user`, or `dir`. Lando still checks the task declaration and uses it to decide which flags and args to forward. `lando app:config:lint` still checks the authored definition. See [Reuse a task inside an event](../events/task-events.mdx#reuse-a-task-inside-an-event).
+
+When a computed value lands inside a shell command string (`cmd` text or a `cmds` entry), Lando binds it through a generated `LANDO_BOUND_VALUE_*` environment entry and references that entry from the command text, with the reference form chosen for the spot the value lands in. The value bytes never enter the command text, so a value such as `a$(echo PWNED)b` prints literally and is never run:
+
+```yaml
+tooling:
+  literal:
+    description: Show that a computed value is data, not shell
+    service: ":host"
+    vars:
+      TEXT:
+        sh: printf '%s' 'a$(echo PWNED)b'
+    cmd: echo "[{{ vars.TEXT }}]"
+```
+
+`lando literal` prints `[a$(echo PWNED)b]`. Lando refuses computed values in the same [shell positions as flag and argument values](#use-inputs-in-the-command), with `ToolingCompileError`. Argv-list `cmd` entries and `env` values receive the value unchanged, so the `env:` pattern above works for computed values too. Literal vars remain authored command text only when their definitions are independent of invocation data and no caller replaced them. A literal var that reads a flag or another data var, directly or through a helper, stays data through later references.
+
+A few positions cannot read a computed var: another var's definition (including its target) and the task-level `service`, `user`, and `dir`. Lando refuses the task with `ToolingCompileError` when you run it, and `lando app:config:lint` reports the same site as a `landofile.tooling` finding. Use a literal or a declared flag there, and read the computed value in commands or step-level overrides. Any var whose effective target is `:host` runs in Bun Shell, so lint also checks its syntax (`landofile.host-shell` at `tooling.<task>.vars.<name>.sh`) and `lando app:cache:refresh` warns about it. Other computed values appear in output normally; mark sensitive values explicitly. For a secret-store lookup, write `${secret:...}` in the var's `sh` command or in its `env`.
+
+A var can't have a `default:` or `prompt:` key. Lando rejects them at load with `NotImplementedError`. Write the value directly as `vars.<name>: <value>`; for a value the caller should supply, declare a flag or argument, which can [ask for it](#ask-for-a-missing-value), or compute it with `sh`.
+
+## Fix an unavailable task
+
+A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, an `env` key starting with `LANDO_`, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+
+`lando --help` lists the broken task with an `[unavailable]` marker, and `lando help --format=json` carries the reason as `loadError` on its row. The task itself refuses every request with `ToolingCompileError` before any command runs:
+
+```sh
+lando broken
+lando broken --help
+lando help broken
+lando broken --version
+```
+
+The error names the task, the rule it broke, and the fix. With `--format=json`, all four requests fail with the same `error`, and it lists each finding in `error.issues`, so a script or agent doesn't parse the message. This is the entry for `broken`, reindented, with the app directory shortened to `/home/you/app`:
+
+```json
+{
+  "reason": "alias-collision",
+  "path": ["tooling", "broken", "flags", "note", "alias"],
+  "message": "Flag alias collides with another flag name or alias.",
+  "suggestion": "Choose an alias that is not used by another flag name or alias.",
+  "source": {
+    "file": "/home/you/app/.lando.yml",
+    "layer": "canonical",
+    "path": ["tooling", "broken", "flags", "note", "alias"]
+  },
+  "related": [
+    {
+      "path": ["tooling", "broken", "flags", "name", "alias"],
+      "source": {
+        "file": "/home/you/app/.lando.yml",
+        "layer": "canonical",
+        "path": ["tooling", "broken", "flags", "name", "alias"]
+      }
+    }
+  ]
+}
+```
+
+Match on `reason`, a stable id for the rule. `path` is the key to change, `suggestion` is the correction for that rule, `source` is the file that key came from, and `related` points at the other declaration in a conflict, here the flag that already uses `n`. `error.source` names the file and task. `error.omittedIssueCount` is above zero only when Lando left findings out of a bounded diagnostic; lint always has the full list.
+
+To see every malformed task at once, run `lando app:config:lint`. Each one is a `landofile.tooling` finding at the key that is wrong, with the same `reason`. `lando app:cache:refresh` also warns with `LANDO_TOOLING_INVALID` for each one. The rebuild Lando does on its own before a command prints no warning. An MCP client reads the same problems from the [`lando://diagnostics` resource](../agent-native/mcp.mdx#find-out-why-a-tool-is-missing).
+
+Fix the declaration and run the task again. Lando sees that the Landofile changed and rebuilds its command metadata on that run. You don't refresh anything by hand.
+
+This covers a task that is wrong on its own. A YAML syntax error, a schema error, or an unsupported key or scope still fails the load for every command.
 
 ## Turn a task off
 
@@ -156,23 +664,273 @@ tooling:
     cmd: echo legacy
 ```
 
+Lando refuses a disabled task before it reads the declaration. A disabled task with a mistake in its flags stays hidden, isn't listed as unavailable, and still fails with `ToolingDisabledError`.
+
+The refusal is reported in the format you asked for, by [the usual order](../scripting-with-json.mdx): an explicit `--format` first, then `-j`, `--json`, or `--jq`. After the disabled task's name those flags only pick the format. `--json` doesn't list keys there, and `--json=<keys>` and `--jq` select nothing.
+
 This object can merge with an object task from a lower config layer. An authored task always replaces a service-type task of the same name, so this does not preserve a service type's definition. Deleting the key lets an inherited task return; use `false` when it must stay off.
 
+For a `.bun.sh` script, put `# disabled: true` inside its front-matter block. From the next invocation on, it is hidden from listings, help, and the MCP tooling catalog, and direct calls fail with `ToolingDisabledError` without running the body.
+
 <Guide>
+  <Scenario id="use-input-in-a-here-document" layer="e2e" timeout={300000} render={false} reason="The example above proves a flag bound through task env arrives literally in a container here-document">
+    <Step name="start-note-container">
+      <UseFixture name="env-here-document" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="check-note-text">
+      <Verify command="lando write-note --name='North &amp; West $5' --format=json" expect={{ stdout: { regex: "\"stdout\":\"Hello, North & West \\$5\\\\n\"" } }} />
+    </Step>
+    <Step name="cleanup-note-container">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="raw-help-forwarding" render={false} reason="A wrapper owns every flag after its name; an undeclared plain task leaves Lando its flags and help">
+    <Step name="prepare-forwarding">
+      <UseFixture name="help-forwarding" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="show-task-help">
+      <Verify command="lando plain --help --format=json" expect={{ stdout: { regex: "app:plain" } }} />
+      <Verify command="lando check-marker --format=json" expect={{ stdout: { regex: "absent\\\\n" } }} />
+    </Step>
+    <Step name="refuse-lone-task-version-with-wrapper-hint">
+      <Verify command="lando plain --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"remediation\":\\s*\"[^\"]*wrapper: true[\\s\\S]*\"field\":\\s*\"version\"" } }} />
+    </Step>
+    <Step name="refuse-lone-version-without-suggesting-an-invalid-wrapper">
+      <Verify command="lando plain-with-flag --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"", not: { regex: "\"remediation\":\\s*\"[^\"]*wrapper" } } }} />
+    </Step>
+    <Step name="forward-wrapper-help">
+      <Verify command="lando wrapped --help" expect={{ stdout: "forwarded --help\n" }} />
+      <Verify command="lando --format=json wrapped --help" expect={{ stdout: { regex: "\"command\":\"app:wrapped\"[\\s\\S]*\"stdout\":\"forwarded --help\\\\n\"" } }} />
+    </Step>
+    <Step name="forward-every-flag-after-a-wrapper">
+      <Verify command="lando wrapped status --format=csv --verbose --version" expect={{ stdout: "forwarded status --format=csv --verbose --version\n" }} />
+      <Verify command="lando --format=json wrapped status --format=csv" expect={{ stdout: { regex: "\"command\":\"app:wrapped\"[\\s\\S]*\"stdout\":\"forwarded status --format=csv\\\\n\"" } }} />
+      <Verify command="lando wrapped -- --format=csv" expect={{ stdout: "forwarded --format=csv\n" }} />
+      <Verify command="lando help wrapped" expect={{ stdout: { regex: "Arguments and flags after `wrapped` go to the command\\." } }} />
+    </Step>
+    <Step name="keep-lando-flags-on-an-undeclared-task">
+      <Verify command="lando plain --format=csv" expectExit={2} expect={{ stderr: { regex: "`--format` after `plain` is read by Lando[\\s\\S]*`lando plain -- --format=csv`[\\s\\S]*`lando --format=<value> plain`[\\s\\S]*RendererSelectionError" } }} />
+      <Verify command="lando check-marker --format=json" expect={{ stdout: { regex: "absent\\\\n" } }} />
+      <Verify command="lando plain -- --format=csv" expect={{ stdout: "" }} />
+      <Verify command="lando check-marker --format=json" expect={{ stdout: { regex: "present\\\\n" } }} />
+    </Step>
+    <Step name="cleanup-forwarding">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="launchers-follow-the-service" render={false} reason="Launcher tasks lower through the launcher their target service declares">
+    <Step name="write-project-and-start">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-demo\nprimary: web\nservices:\n  web:\n    type: node:lts\n  app:\n    type: \"ruby:3.3\"\ntooling:\n  vite:\n    service: web\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  primary-vite:\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n  rspec:\n    service: app\n    cmd: [\":ruby-local\", \"rspec\"]\n    wrapper: true\n  wrong:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n  chained:\n    service: web\n    cmd: [\":node-local\", \":node-local\", \"vite\"]\n  bare:\n    service: web\n    cmd: [\":node-local\"]\n  on-host:\n    service: \":host\"\n    cmd: [\":node-local\", \"vite\"]\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true })));
+lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
+    </Step>
+    <Step name="node-local-runs-through-npm">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"web"[\s\S]*"stdout":"npm exec --no -- vite build\\n"/);
+lastRun = yield* context.runCli("lando --format=json primary-vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"web"[\s\S]*"stdout":"npm exec --no -- vite build\\n"/);
+lastRun = yield* context.runCli("lando help vite --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [{ kind: "service", name: "web" }], program: "npm" });`} displayCode={`lando --format=json vite build`} />
+    </Step>
+    <Step name="ruby-local-runs-in-the-ruby-service">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json rspec spec");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"ruby -e [\s\S]*bundle[\s\S]* -- rspec spec\\n"/);`} displayCode={`lando --format=json rspec spec`} />
+    </Step>
+    <Step name="reject-bad-markers-per-task">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando wrong --format=json");
+expect(lastRun.exitCode).toBe(1);
+expect(lastRun.stdout).toMatch(/ToolingCompileError[\s\S]*tooling\.wrong\.cmd: Launcher :node-local is not declared for service app \(ruby:3\.3\)\. Declared launchers: :ruby-local\./);
+expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "ToolingCompileError", issues: [{ path: ["tooling", "wrong", "cmd"], reason: "launcher-undeclared-marker" }] });
+lastRun = yield* context.runCli("lando chained --format=json");
+expect(lastRun.exitCode).toBe(1);
+expect(lastRun.stdout).toMatch(/ToolingCompileError[\s\S]*cannot be followed by another launcher marker/);
+lastRun = yield* context.runCli("lando bare --format=json");
+expect(lastRun.exitCode).toBe(1);
+expect(lastRun.stdout).toMatch(/ToolingCompileError[\s\S]*Launcher :node-local requires a command/);
+lastRun = yield* context.runCli("lando on-host --format=json");
+expect(lastRun.exitCode).toBe(1);
+expect(lastRun.stdout).toMatch(/ToolingCompileError[\s\S]*Launcher :node-local is not declared for the host/);
+lastRun = yield* context.runCli("lando app:config:lint --format=json");
+expect(lastRun.stdout).toMatch(/"valid":false[\s\S]*"path":\["tooling","wrong","cmd"\]/);
+lastRun = yield* context.runCli("lando --format=json vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"npm exec --no -- vite build\\n"/);`} displayCode={`lando wrong --format=json`} />
+    </Step>
+    <Step name="compare-lint-and-index-diagnostics">
+      <Run runtime="library" code={`const path = ["tooling", "wrong", "cmd"];
+const finding = { path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } };
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toContainEqual(expect.objectContaining({ rule: "landofile.tooling", ...finding }));
+lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.unavailableTasks).toContainEqual(expect.objectContaining({ task: "wrong", issues: [expect.objectContaining(finding)] }));`} displayCode={`lando app:config:lint --format=json
+lando app:cache:refresh --format=json`} />
+    </Step>
+    <Step name="switch-to-pnpm">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true, packageManager: "pnpm@9.15.0" })));
+lastRun = yield* context.runCli("lando --format=json vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"pnpm exec vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando help vite --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ program: "pnpm" });`} displayCode={`lando help vite --format=json`} />
+    </Step>
+    <Step name="switch-to-yarn">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true, packageManager: "yarn@4.18.1" })));
+lastRun = yield* context.runCli("lando --format=json vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+    </Step>
+  </Scenario>
+  <Scenario id="launcher-in-a-service-command" render={false} reason="A service command lowers its launcher at planning and rejects one its service does not declare">
+    <Step name="reject-undeclared-marker">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":ruby-local\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":ruby-local\", \"start\"]\n");`} />
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(lastRun.exitCode).toBe(1);
+const path = ["services", "web", "command"];
+expect(JSON.parse(lastRun.stdout).error).toMatchObject({ _tag: "LandofileValidationError", issues: [{ path, reason: "launcher-undeclared-marker", source: { file: join(context.testDir, ".lando.yml"), layer: "canonical", path } }] });`} displayCode={`lando app:cache:refresh --format=json`} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "Launcher :ruby-local is not declared for service web \\(node:lts\\)" }} />
+    </Step>
+    <Step name="accept-declared-marker">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n"));`} displayCode={`await Bun.write(".lando.yml", "name: launcher-command\nprimary: web\nservices:\n  web:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\n");`} />
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:config:lint --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"valid":true/);`} displayCode={`lando app:config:lint --format=json`} />
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:config get services.web.command --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "start"]);`} displayCode={`lando app:config get services.web.command --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-invalid-wrapper" render={false} reason="A wrapper cannot execute multiple commands">
+    <Step name="prepare-invalid-wrapper">
+      <UseFixture name="invalid-wrapper" />
+    </Step>
+    <Step name="reject-multiple-commands">
+      <Verify command="lando invalid --format=json" expectExit={1} expect={{ stdout: { regex: "ToolingCompileError[\\s\\S]*exactly one command" } }} />
+    </Step>
+    <Step name="cleanup-invalid-wrapper">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="declared-flag-shares-a-lando-flag-name" render={false} reason="Proves each row of the table in the section on flag names Lando also has">
+    <Step name="prepare-shared-flag-names">
+      <UseFixture name="shared-flag-names" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="declared-flags-go-to-the-task">
+      <Verify command="lando --format=json summary --verbose" expect={{ stdout: { regex: "\"command\":\"app:summary\"[\\s\\S]*\"stdout\":\"verbose=true format=none\\\\n\"" } }} />
+      <Verify command="lando --format=json summary --format=csv" expect={{ stdout: { regex: "\"command\":\"app:summary\"[\\s\\S]*\"stdout\":\"verbose=false format=csv\\\\n\"" } }} />
+    </Step>
+    <Step name="lando-flags-before-the-name-stay-landos">
+      <Verify command="lando --format=json --verbose summary" expect={{ stdout: { regex: "\"stdout\":\"verbose=false format=none\\\\n\"" } }} />
+      <Verify command="lando summary --help" expect={{ stdout: { regex: "`--verbose`, `--format` after `summary`[\\s\\S]*`lando --verbose summary`" } }} />
+    </Step>
+    <Step name="cleanup-shared-flag-names">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="ask-before-a-destructive-task" render>
+    <Step name="scaffold-destructive-task">
+      <UseFixture name="destructive-task" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="refuse-without-yes">
+      <Run command="lando wipe --format=json" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "could not present the prompt" }} />
+    </Step>
+    <Step name="approve-with-yes">
+      <Verify command="lando wipe --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\n\"" } }} />
+    </Step>
+    <Step name="pass-yes-to-the-command">
+      <Run command="lando wipe --format=json -- --yes" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" />
+      <Verify command="lando wipe --yes --format=json -- --yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped --yes\\\\n\"" } }} />
+    </Step>
+    <Step name="event-step-needs-its-own-approval">
+      <Run command="lando clean --yes --format=json" expectExit={1} />
+      <Verify errorTag="LandofileEventStepFailedError" expect={{ regex: "Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it\\." }} />
+      <Verify command="lando fresh --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\nfresh\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="The refusal carries the retry as data, the short flag and value forms answer, help and the MCP catalog publish the policy, and an unmarked task keeps --yes">
+      <Step name="destructive-task-edges">
+        <Verify command="lando wipe --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:wipe\",\\s*\"flag\":\\s*\"yes\"" } }} />
+        <Verify command="lando wipe" expectExit={1} expect={{ stderr: { regex: "CommandConfirmationError" } }} />
+        <Verify command="lando wipe -y --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\n\"" } }} />
+        <Verify command="lando wipe --yes extra --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped extra\\\\n\"" } }} />
+        <Verify command="lando wipe --yes=true --yes=false --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"" } }} />
+        <Verify command="lando clean --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"LandofileEventStepFailedError\"", not: { regex: "cleaned" } } }} />
+        <Verify command="lando wipe --help" expect={{ stdout: { regex: "Destructive\\. Asks before it runs; pass --yes to skip the question\\." } }} />
+        <Verify command="lando help wipe --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"confirmation\":\\s*\\{\\s*\"asks\":\\s*\"always\",\\s*\"flag\":\\s*\"yes\"\\s*\\}" } }} />
+        <Verify command="lando help fresh --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*false" } }} />
+        <Verify command="lando mcp --tooling --list --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"app:wipe\"[^}]*\"destructive\":\\s*true" } }} />
+        <Verify command="lando fresh --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"wiped\\\\nfresh --yes\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-destructive-task">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="ask-for-a-missing-value" render>
+    <Step name="scaffold-prompts">
+      <UseFixture name="prompt-demo" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="run-without-a-terminal">
+      <Verify command="lando word --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=bird\\\\n\"" } }} />
+      <Run command="lando login --format=json" expectExit={1} />
+      <Verify errorTag="ToolingInputError" expect={{ regex: "Missing required flag token\\." }} />
+    </Step>
+    <Step name="pass-the-value">
+      <Verify command="lando word --word=fox --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=fox\\\\n\"" } }} />
+      <Verify command="lando word -w fox --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"word=fox\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="A run with no terminal of its own never asks, a passed secret stays redacted, and a script declares prompt like a task">
+      <Step name="prompt-edges">
+        <Verify command="lando word" expect={{ stdout: "word=bird\n" }} />
+        <Verify command="lando login --token=s3cr3t-value --format=json" expect={{ stdout: { regex: "token=\\[redacted\\]", not: { regex: "s3cr3t-value" } } }} />
+        <Verify command="lando tone --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"tone=plain\\\\n\"" } }} />
+        <Verify command="lando tone --tone=warm --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"tone=warm\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-prompts">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="run-with-flag-alias-and-positional" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
-    </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust --format=json" />
+      <Run command="lando start" />
     </Step>
     <Step name="greet-help">
-      <Verify command="lando greet --help" expect={{ stdout: { regex: "--name" } }} />
-      <Verify command="lando greet --help" expect={{ stdout: { regex: "target" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "\\n  lando greet \\[flags\\] <TARGET>\\n[\\s\\S]*\\n  --name, -n <value>  Who to greet \\[default: world\\]\\n  --loud              Shout the greeting\\n" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "\\n  target  Environment to greet \\(dev, prod\\) \\[required\\]\\n" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "Runs `echo` on the host\\." } }} />
+      <Verify command="lando deploy --help" expect={{ stdout: { regex: "Runs `echo` in the service named by --service\\." } }} />
+      <Verify command="lando help greet --format=json" expect={{ stdout: { regex: "\"runs\":\\s*\\{\"kind\":\"commands\",\"steps\":1,\"targets\":\\[\\{\"kind\":\"host\"\\}\\],\"program\":\"echo\"\\}" } }} />
     </Step>
     <Step name="run-greet">
-      <Verify command="lando greet dev -n team --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"greet\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando greet dev -n team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
+      <Verify command="lando greet prod --loud --format=json" expect={{ stdout: { regex: "hello WORLD from prod via app:greet" } }} />
+      <Verify command="lando greet dev -n=team --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
     </Step>
+    <Hidden reason="An attached short alias value binds just like its separated form">
+      <Step name="alias-attached-value">
+        <Verify command="lando greet dev -nteam --format=json" expect={{ stdout: { regex: "hello team from dev via app:greet" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -182,12 +940,9 @@ This object can merge with an object task from a lower config layer. An authored
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
     </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
-    </Step>
     <Step name="run-greet-with-bad-target">
       <Run command="lando greet staging --format=json" expectExit={1} />
-      <Verify errorTag="ToolingInputError" expect={{ regex: "staging" }} />
+      <Verify errorTag="ToolingInputError" expect={{ regex: "Argument target must match a declared choice" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -197,9 +952,7 @@ This object can merge with an object task from a lower config layer. An authored
   <Scenario id="reject-omitted-leading-positional" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
-    </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando start" />
     </Step>
     <Step name="run-tag-without-label">
       <Run command="lando tag --format=json" expectExit={1} />
@@ -216,9 +969,7 @@ This object can merge with an object task from a lower config layer. An authored
   <Scenario id="select-service-from-flag" render>
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
-    </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando start" />
     </Step>
     <Step name="run-deploy-in-worker">
       <Verify command="lando deploy -s worker --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"deploy\"[\\s\\S]*\"service\":\\s*\"worker\"" } }} />
@@ -226,6 +977,13 @@ This object can merge with an object task from a lower config layer. An authored
     <Step name="run-deploy-with-default">
       <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"tool\":\\s*\"deploy\"[\\s\\S]*\"service\":\\s*\"web\"" } }} />
     </Step>
+    <Hidden reason="The command line carries neither the selector flag nor its value, whether typed, aliased, or defaulted">
+      <Step name="selector-never-reaches-the-command">
+        <Verify command="lando deploy -s worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --service=worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!worker|--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!worker|--service)[^\"\\\\]|\\\\.)*\"" } }} />
+        <Verify command="lando deploy --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"web\"[\\s\\S]*\"stdout\":\\s*\"(?:(?!--service)[^\"\\\\]|\\\\.)*echo deploying(?:(?!--service)[^\"\\\\]|\\\\.)*\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -235,9 +993,6 @@ This object can merge with an object task from a lower config layer. An authored
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
     </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
-    </Step>
     <Step name="run-legacy">
       <Run command="lando legacy --format=json" expectExit={1} />
       <Verify errorTag="ToolingDisabledError" expect={{ regex: "legacy" }} />
@@ -245,6 +1000,34 @@ This object can merge with an object task from a lower config layer. An authored
     <Step name="run-legacy-help">
       <Run command="lando legacy --help --format=json" expectExit={1} />
       <Verify errorTag="ToolingDisabledError" expect={{ regex: "legacy" }} />
+    </Step>
+    <Hidden reason="A disabled task uses the last explicit format and does not run after-name selections">
+      <Step name="legacy-refusal-output-mode">
+        <Verify command="lando --format=json legacy --format=text -j" expectExit={1} expect={{ stdout: "", stderr: { regex: "code: ToolingDisabledError" } }} />
+        <Verify command="lando legacy --jq=false" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ToolingDisabledError\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compute-var-with-sh" render>
+    <Step name="scaffold">
+      <UseFixture name="flags-demo" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="run-pkg-version">
+      <Verify command="lando pkg-version --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"version 1\\.4\\.2\\\\n\"" } }} />
+      <Verify command="lando pkg-version --help" expect={{ stdout: { regex: "Runs `echo` on the host\\." } }} />
+    </Step>
+    <Step name="fail-before-any-step">
+      <Run command="lando tagged --format=json" expectExit={1} />
+      <Verify errorTag="ToolingExecError" expect={{ regex: "tooling\\.tagged\\.vars\\.TAG\\.sh exited with code 1 on the host" }} />
+      <Verify command="lando tagged --format=json" expectExit={1} expect={{ stdout: { regex: "\"variable\":\\s*\"TAG\",\\s*\"exitCode\":\\s*1", not: { regex: "tag " } } }} />
+    </Step>
+    <Step name="insert-value-as-data">
+      <Verify command="lando literal --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"\\[a\\$\\(echo PWNED\\)b\\]\\\\n\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -255,9 +1038,6 @@ This object can merge with an object task from a lower config layer. An authored
     <Step name="scaffold">
       <UseFixture name="flags-demo" />
     </Step>
-    <Step name="compile-tooling">
-      <Run command="lando app:cache:refresh" />
-    </Step>
     <Step name="hide-retired-task">
       <Verify command="lando --help" expect={{ stdout: { not: { regex: "retired-shorthand" } } }} />
     </Step>
@@ -266,6 +1046,90 @@ This object can merge with an object task from a lower config layer. An authored
       <Verify errorTag="ToolingDisabledError" expect={{ regex: "retired-shorthand" }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="isolate-malformed-task" render>
+    <Step name="scaffold-malformed-task">
+      <UseFixture name="malformed-task" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="run-healthy-task">
+      <Verify command="lando hello --format=json" expect={{ stdout: { regex: "healthy-task", not: { regex: "LANDO_TOOLING_INVALID" } } }} />
+    </Step>
+    <Step name="refuse-malformed-task">
+      <Run command="lando broken --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "alias" }} />
+      <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\s*\\[\\s*\\{[\\s\\S]*?\"reason\":\\s*\"alias-collision\"" } }} />
+      <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"related\":\\s*\\[\\s*\\{\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"name\",\\s*\"alias\"\\]" } }} />
+      <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\}" } }} />
+    </Step>
+    <Step name="lint-names-the-rule-and-skips-disabled">
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expectExit={1} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"hello\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"broken\",\"cmd\"]},{\"rule\":\"landofile.tooling\",\"reason\":\"alias-collision\",\"severity\":\"error\",\"path\":[\"tooling\",\"broken\",\"flags\",\"note\",\"alias\"]}]\n" }} />
+    </Step>
+    <Step name="refuse-malformed-task-help">
+      <Run command="lando broken --help --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "alias" }} />
+      <Verify command="lando broken --help --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\s*\\[\\s*\\{\\s*\"reason\":\\s*\"alias-collision\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"note\",\\s*\"alias\"\\][\\s\\S]*?\"related\":\\s*\\[\\s*\\{\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"name\",\\s*\"alias\"\\][\\s\\S]*?\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\},\\s*\"omittedIssueCount\":\\s*0" } }} />
+      <Run command="lando help broken --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "alias" }} />
+      <Verify command="lando help broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\s*\\[\\s*\\{\\s*\"reason\":\\s*\"alias-collision\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"note\",\\s*\"alias\"\\][\\s\\S]*?\"related\":\\s*\\[\\s*\\{\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"name\",\\s*\"alias\"\\][\\s\\S]*?\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\},\\s*\"omittedIssueCount\":\\s*0" } }} />
+    </Step>
+    <Step name="refuse-malformed-task-version">
+      <Run command="lando broken --version --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "alias" }} />
+      <Verify command="lando broken --version --format=json" expectExit={1} expect={{ stdout: { regex: "\"issues\":\\s*\\[\\s*\\{\\s*\"reason\":\\s*\"alias-collision\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"note\",\\s*\"alias\"\\][\\s\\S]*?\"related\":\\s*\\[\\s*\\{\\s*\"path\":\\s*\\[\"tooling\",\\s*\"broken\",\\s*\"flags\",\\s*\"name\",\\s*\"alias\"\\][\\s\\S]*?\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\},\\s*\"omittedIssueCount\":\\s*0" } }} />
+    </Step>
+    <Step name="list-malformed-task-as-unavailable">
+      <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"loadError\":\\s*\\{\\s*\"_tag\":\\s*\"ToolingCompileError\"", not: { regex: "retired" } } }} />
+    </Step>
+    <Step name="refuse-disabled-before-declaration">
+      <Run command="lando retired --format=json" expectExit={1} />
+      <Verify errorTag="ToolingDisabledError" expect={{ regex: "retired" }} />
+    </Step>
+    <Step name="cleanup-malformed-task">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bind-input-values-as-data" render={false} reason="Regression for #2991 and #3036: host input values bind through environment references, including after a hash and comment, and raw refuses an NBSP-adjacent word">
+    <Step name="write-binding-demo">
+      <Run runtime="library" code={`const lines = [
+  "name: binding-demo",
+  "runtime: 4",
+  "tooling:",
+  "  notes:",
+  "    service: \":host\"",
+  "    args:",
+  "      v: {}",
+  "    cmd: |-",
+  "      printf '%s\\n' v$(echo 1)#rc 'notes:",
+  "      {{ args.v }}'",
+  "  spaced:",
+  "    service: \":host\"",
+  "    flags:",
+  "      v: {}",
+  "    cmd: \"printf '[%s]' pre\u00a0{{ flags.v }}\"",
+  "  raw-nbsp:",
+  "    service: \":host\"",
+  "    cmd: \"printf '[%s]' pre\u00a0{{ raw }}\"",
+];
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), lines.join("\n") + "\n"));
+lastRun = yield* context.runCli("lando app:trust --format=json");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando --format=json notes 'v; echo INJECTED'");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("v1#rc\nnotes:\nv; echo INJECTED\n");
+lastRun = yield* context.runCli("lando --format=json spaced --v=x");
+expect(lastRun.exitCode).toBe(0);
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("[pre\u00a0x]");
+lastRun = yield* context.runCli("lando --format=json raw-nbsp 'a b' tail");
+expect(lastRun.exitCode).toBe(1);
+const refused = JSON.parse(lastRun.stdout);
+expect(refused.error._tag).toBe("ToolingCompileError");
+expect(refused.error.issues[0].reason).toBe("raw-placement");`} displayCode="" />
+    </Step>
+    <Step name="cleanup-binding-demo">
       <Cleanup />
     </Step>
   </Scenario>

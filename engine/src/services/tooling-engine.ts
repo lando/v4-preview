@@ -1,101 +1,70 @@
-import { Effect, Layer } from "effect";
-
 import { ToolingExecError } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type CommandSpec,
   EnvironmentValueResolver,
+  type EnvironmentValueResolverSession,
+  type EphemeralServiceTarget,
+  type ExecChunk,
+  type ExecTarget,
+  type ProviderError,
   type RuntimeProviderShape,
+  StreamFrameSink,
   ToolingEngine,
   type ToolingEngineResult,
   type ToolingInvocation,
+  collectExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
-
+import { Effect, Layer, type Scope, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
-import { collectExecStream } from "../operations/exec-stream.ts";
-import { StreamFrameSink } from "../operations/stream-frame-sink.ts";
+import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
-
-const findPrimary = (services: AppPlan["services"]): ReadonlyArray<ServicePlan> =>
-  Object.values(services).filter((service) => service.primary === true);
-
-const availableServiceList = (services: AppPlan["services"]) =>
-  Object.values(services)
-    .map((service) => service.name)
-    .sort()
-    .join(", ");
+import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
+import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
 
 export const noCommandsError = (tool: string): ToolingExecError =>
   new ToolingExecError({
     message: `Tooling task ${tool} has no commands to run.`,
     tool,
-    remediation: `Add at least one command under tooling.${tool}, then run \`lando app:cache:refresh\`.`,
+    remediation: `Add at least one command under tooling.${tool}.`,
   });
 
-const noPrimaryServiceError = (tool: string, services: AppPlan["services"]) => {
-  const available = availableServiceList(services);
+const noPrimaryServiceError = (tool: string, services: AppPlanBase["services"]) => {
+  const available = serviceNames(services).join(", ");
   return new ToolingExecError({
     message: `Tooling task ${tool} did not declare service: and the app has no primary service. Set service: on the task or mark one of the available services as primary${available.length === 0 ? "." : `: ${available}.`}`,
     tool,
     remediation:
       available.length === 0
         ? `Declare a service in the Landofile, or set service: on tooling.${tool}.`
-        : `Set service: on tooling.${tool} to one of: ${available}, or mark a service primary: true.`,
-  });
-};
-
-const unknownServiceError = (tool: string, requested: string, services: AppPlan["services"]) => {
-  const available = availableServiceList(services);
-  return new ToolingExecError({
-    message: `Tooling task ${tool} declared service: ${requested} but no such service exists in the app plan${available.length === 0 ? "." : ` (available: ${available}).`}`,
-    tool,
-    remediation:
-      available.length === 0
-        ? `Add service ${requested} to the Landofile, or change tooling.${tool}.service to an existing service.`
-        : `Change tooling.${tool}.service to one of: ${available}.`,
+        : `Set service: on tooling.${tool} or top-level primary: to one of: ${available}.`,
   });
 };
 
 const resolveService = (
   invocation: ToolingInvocation,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ToolingExecError> => {
   if (invocation.service !== undefined) {
     const matching = Object.values(plan.services).find((service) => service.name === invocation.service);
     if (matching === undefined) {
-      return Effect.fail(unknownServiceError(invocation.tool, invocation.service, plan.services));
+      return Effect.fail(unknownServiceError(invocation.tool, { name: invocation.service }, plan.services));
     }
     return Effect.succeed(matching);
   }
-  const [primary] = findPrimary(plan.services);
+  const name = plan.primaryService;
+  const primary = Object.values(plan.services).find((service) => service.name === name);
   if (primary === undefined) {
     return Effect.fail(noPrimaryServiceError(invocation.tool, plan.services));
   }
   return Effect.succeed(primary);
 };
 
-const idleStdin = (): AsyncIterable<Uint8Array> => ({
-  [Symbol.asyncIterator]: () => {
-    let stopped = false;
-    let waiting: ((result: IteratorResult<Uint8Array>) => void) | undefined;
-    return {
-      next: () => {
-        if (stopped) return Promise.resolve({ done: true as const, value: undefined });
-        return new Promise<IteratorResult<Uint8Array>>((resolve) => {
-          waiting = resolve;
-        });
-      },
-      return: async () => {
-        stopped = true;
-        waiting?.({ done: true, value: undefined });
-        return { done: true as const, value: undefined };
-      },
-    };
-  },
-});
-
 const execSpec = (input: {
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly command: ReadonlyArray<string>;
   readonly cwd: string | undefined;
   readonly env: Readonly<Record<string, string>> | undefined;
@@ -110,7 +79,7 @@ const execSpec = (input: {
   // that case to cat, without overriding service or task env.
   const merged = withTerminalEnv({
     tty: input.tty,
-    hostEnv: process.env,
+    hostEnv: input.hostEnv,
     ...(input.hostTerminal === undefined ? {} : { hostTerminal: input.hostTerminal }),
     serviceEnv: input.serviceEnv,
     env: {
@@ -131,9 +100,9 @@ const execSpec = (input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(env === undefined || Object.keys(env).length === 0 ? {} : { env }),
     ...(input.tty ? { tty: true } : {}),
-    ...(input.stdinStream !== undefined || input.tty
-      ? { stdin: "inherit", stdinStream: input.stdinStream ?? idleStdin() }
-      : {}),
+    // A supervised exec always attaches its framed stdin; with no keyboard the host sends EOF,
+    // which detaches the terminal's input without closing the payload's pty.
+    ...(input.stdinStream !== undefined ? { stdin: "inherit", stdinStream: input.stdinStream } : {}),
     ...(input.terminalResize === undefined ? {} : { terminalResize: input.terminalResize }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     ...(input.tty && input.hostTerminal?.columns !== undefined && input.hostTerminal.rows !== undefined
@@ -142,18 +111,27 @@ const execSpec = (input: {
   };
 };
 
-const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
+type OpenCommand = (
+  target: ExecTarget & { readonly plan: AppPlanBase },
+  spec: CommandSpec,
+  session: EnvironmentValueResolverSession,
+) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+
+const runCommands = Effect.fnUntraced(function* (
   invocation: ToolingInvocation,
-  plan: AppPlan,
-  provider: RuntimeProviderShape,
+  plan: AppPlanBase,
+  provider: Pick<RuntimeProviderShape, "id">,
+  open: OpenCommand,
 ) {
   if (invocation.commands.length === 0) {
     return yield* Effect.fail(noCommandsError(invocation.tool));
   }
   const service = yield* resolveService(invocation, plan);
-  const cwd = resolveContainerCwd(service, invocation.cwd, process.cwd());
+  const host = yield* HostExecutionDefaults;
+  const hostEnv = host?.env ?? process.env;
+  const cwd = resolveContainerCwd(service, invocation.cwd, yield* resolveScopedInvocationCwd());
   const session = yield* (yield* EnvironmentValueResolver).openSession();
-  const typedEnv = withAgentContextEnv(invocation.env, process.env, {
+  const typedEnv = withAgentContextEnv(invocation.env, hostEnv, {
     lowerThanEnv: service.environment,
     ...(invocation.agentEnvAllowlist === undefined ? {} : { allowlist: invocation.agentEnvAllowlist }),
   });
@@ -164,6 +142,7 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
   let stdout = "";
   let stderr = "";
   for (const command of invocation.commands) {
+    if (invocation.signal?.aborted) return yield* Effect.interrupt;
     const target = {
       app: plan.id,
       service: service.name,
@@ -171,9 +150,10 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
       ...(invocation.user === undefined ? {} : { user: invocation.user }),
     };
     const result = yield* collectExecStream(
-      provider.execStream(
+      open(
         target,
         execSpec({
+          hostEnv,
           command,
           cwd,
           env,
@@ -184,12 +164,16 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
           signal: invocation.signal,
           serviceEnv: service.environment,
         }),
+        session,
       ),
       sink,
+      { signal: invocation.signal, failure: () => execExitUnobserved(provider.id, service.name) },
     );
-    stdout += result.stdout;
-    stderr += result.stderr;
-    exitCode = invocation.signal?.aborted === true ? 130 : result.exitCode;
+    if (result.containerEnded !== undefined)
+      yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), result.containerEnded)]);
+    stdout += result.stdout ?? "";
+    stderr += result.stderr ?? "";
+    exitCode = result.exitCode;
     if (exitCode !== 0) break;
   }
   const out: ToolingEngineResult = {
@@ -201,6 +185,38 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(function* (
   };
   return out;
 }, Effect.scoped);
+
+const providerExecRun = Effect.fn("ToolingEngine.run")(
+  (invocation: ToolingInvocation, plan: AppPlanBase, provider: RuntimeProviderShape) =>
+    runCommands(invocation, plan, provider, (target, spec) => provider.execStream(target, spec)),
+);
+
+/**
+ * Runs an invocation in a one-off container of its service instead of exec in the running one.
+ * The command, working directory, user, and environment are the ones exec would use; `plan` must
+ * carry the service's built artifact.
+ */
+export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemeral")(
+  (
+    invocation: ToolingInvocation,
+    plan: AppPlanBase,
+    provider: RuntimeProviderShape,
+    runEphemeralService: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
+    onVolumeCreated?: EphemeralServiceTarget["onVolumeCreated"],
+  ) =>
+    runCommands(invocation, plan, provider, (target, spec, session) =>
+      runEphemeralService.call(
+        provider,
+        {
+          ...target,
+          resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
+          ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
+        },
+        spec,
+      ),
+    ),
+);
 
 export const layer = Layer.effect(
   ToolingEngine,

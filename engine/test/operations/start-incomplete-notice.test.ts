@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
-import { TestClock } from "effect/testing";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { annotateFailureContext } from "@lando/sdk/command-result";
+import {
+  ProviderUnavailableError,
+  RouteUrlBindingError,
+  ServiceNotFoundError,
+  ServiceStorageResetError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -11,19 +13,28 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  type ServiceRunObservation,
 } from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
+  type ServiceRuntimeFields,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import {
+  type IncompleteStartCommand,
   markStartMutation,
   withIncompleteStartNotice,
 } from "../../src/operations/start-incomplete-notice.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 
 const providerId = ProviderId.make("lando");
 const metadata = {
@@ -31,22 +42,14 @@ const metadata = {
   source: "start-incomplete-notice.test",
   runtime: 4 as const,
 };
-const service = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary: false,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
-const plan: AppPlan = {
+const service = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+  });
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("notice"),
   name: "notice",
   slug: "notice",
@@ -55,20 +58,19 @@ const plan: AppPlan = {
   services: Object.fromEntries(
     ["web", "db", "worker", "cache", "gone"].map((name) => [ServiceName.make(name), service(name)]),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-type Observed = Partial<ServiceRuntimeInfo> | "fails" | "hangs" | "defects";
+type Observed = (Partial<ServiceRuntimeFields> & ServiceRunObservation) | "fails" | "hangs" | "defects";
 
-const runtimeFor = (name: string, observed: Partial<ServiceRuntimeInfo>): ServiceRuntimeInfo => ({
+const runtimeFor = (
+  name: string,
+  observed: Partial<ServiceRuntimeFields> & ServiceRunObservation,
+): ServiceRuntimeInfo => ({
   app: plan.id,
   service: ServiceName.make(name),
   providerId,
-  status: "stopped",
   publications: { status: "unknown" },
   ...observed,
 });
@@ -79,7 +81,7 @@ const makeRegistry = (observations: Readonly<Record<string, Observed>>, inspecte
     inspect: (target) => {
       const name = String(target.service);
       inspected.push(name);
-      const observed = observations[name] ?? {};
+      const observed = observations[name] ?? { status: "absent" as const };
       if (observed === "defects") return Effect.die("inspect defect");
       if (observed === "hangs") return Effect.never;
       if (observed === "fails")
@@ -94,31 +96,36 @@ const makeRegistry = (observations: Readonly<Record<string, Observed>>, inspecte
       return Effect.succeed(runtimeFor(name, observed));
     },
   };
-  return RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  return makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
     select: () => Effect.succeed(provider),
   });
 };
 
 const failing = Effect.fail("start failed" as const);
 const mutated = markStartMutation(plan);
+/** A reset failure as its ledger reports it. */
+const failingAfterStorage = (context: {
+  readonly storageDeleted?: readonly string[];
+  readonly storageCreated?: readonly string[];
+  readonly storageDeleteUnconfirmed?: readonly string[];
+}) => Effect.failCause(annotateFailureContext(Cause.fail("start failed" as const), context));
 
 const run = <A, E>(
   effect: Effect.Effect<A, E>,
   options: {
     readonly observations?: Readonly<Record<string, Observed>>;
-    readonly machineOutput?: boolean;
+    readonly failureNotices?: boolean;
+    readonly command?: IncompleteStartCommand;
   } = {},
 ) => {
-  const warnings = makeCommandWarnings(options.machineOutput ?? false);
+  const warnings = makeCommandWarnings({ failureNotices: options.failureNotices ?? true });
   const inspected: string[] = [];
   return Effect.runPromise(
     Effect.gen(function* () {
-      const exit = yield* Effect.exit(withIncompleteStartNotice(effect));
+      const exit = yield* Effect.exit(
+        withIncompleteStartNotice(effect, options.command ?? { verb: "start" }),
+      );
       return { exit, notices: yield* warnings.failureNotices, inspected };
     }).pipe(
       Effect.provideService(CommandWarnings, warnings),
@@ -149,23 +156,128 @@ describe("incomplete start notice", () => {
     ]);
   });
 
-  test.each(["created", "stopped", "paused", "exited", "dead"])(
+  test("a selected rebuild names the command that was run", async () => {
+    // Given / When: rebuild of one service fails before it changes anything.
+    const { notices } = await run(failing.pipe(Effect.as(plan), Effect.flatMap(markStartMutation)), {
+      command: { verb: "rebuild", services: ["web"] },
+    });
+    // Then: the notice names rebuild and that service, not start.
+    expect(notices).toEqual([
+      "Rebuild did not complete. No app resources changed. Fix the reported error, then run `lando rebuild -s web`.",
+    ]);
+  });
+
+  test("defers to an error whose remedy names a different command", async () => {
+    // Given a selected restart refused before any change, with a remedy that names another command.
+    const refused = Effect.fail({
+      _tag: "ProviderUnavailableError" as const,
+      remediation: "Run `lando start` to start the app.",
+    });
+    // When the footer is written.
+    const { notices } = await run(refused, { command: { verb: "restart", services: ["web"] } });
+    // Then it confirms nothing changed without telling the user to rerun the refused command.
+    expect(notices).toEqual(["Restart did not complete. No app resources changed."]);
+  });
+
+  test("a storage reset refusal never recommends rerunning the refused command", async () => {
+    // Given a reset refused before it stopped or deleted anything, whose remedy names no other command.
+    const refused = Effect.fail(
+      new ServiceStorageResetError({
+        app: "notice",
+        reason: "target-not-mounted",
+        target: "/nope",
+        message: "No volume is mounted at /nope.",
+        remediation: "Choose the mount at /root.",
+      }),
+    );
+    // When the footer is written for the command that failed.
+    const { notices } = await run(refused, {
+      command: { verb: "storage:reset", services: ["db"], paths: ["/nope"] },
+    });
+    // Then it reports no change and leaves the fix to the error's own remedy.
+    expect(notices).toEqual(["Storage reset did not complete. No app resources changed."]);
+  });
+
+  test("a refused holder does not recommend repeating storage reset after launch preparation", async () => {
+    const refusal = new ServiceStorageResetError({
+      app: "notice",
+      reason: "unexpected-holder",
+      holders: ["old-worker"],
+      message: "An unapproved container still holds this volume.",
+      remediation: "Remove the unapproved holder before deciding what to reset.",
+    });
+    const { notices } = await run(mutated.pipe(Effect.andThen(Effect.fail(refusal))), {
+      command: { verb: "storage:reset", services: ["web"], paths: ["/app/my venv"] },
+      observations: { web: { status: "running", containerId: "web-id" } },
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("web");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("a retained route consumer's broader recovery supersedes the original reset", async () => {
+    const refusal = new RouteUrlBindingError({
+      reason: "retained-consumer",
+      service: "web",
+      consumers: ["worker"],
+      message: "The worker's public route binding would change.",
+      remediation: "Run `lando start` or include the worker in the selection.",
+    });
+    const { notices } = await run(mutated.pipe(Effect.andThen(Effect.fail(refusal))), {
+      command: { verb: "storage:reset", services: ["web"] },
+      observations: { web: { status: "running", containerId: "web-id" } },
+    });
+    expect(notices).toEqual([expect.stringContaining("Running: web")]);
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test.each(["start", "restart"] as const)(
+    "%s does not recommend rerunning an invalid service selection",
+    async (verb) => {
+      const refused = Effect.fail(
+        new ServiceNotFoundError({
+          providerId,
+          operation: "selectServices",
+          service: "missing",
+          message: "Service is not defined.",
+          remediation: "Choose one of: web.",
+        }),
+      );
+      const { notices } = await run(refused, { command: { verb, services: ["missing"] } });
+      expect(notices).toEqual([
+        `${verb === "start" ? "Start" : "Restart"} did not complete. No app resources changed.`,
+      ]);
+    },
+  );
+
+  test("keeps the rerun advice when the remedy names the same command", async () => {
+    // Given a refusal whose remedy itself says to rerun the command that failed.
+    const refused = Effect.fail({ _tag: "AppResolveError" as const, remediation: "Then run `lando start`." });
+    // When the footer is written.
+    const { notices } = await run(refused);
+    // Then the rerun advice stays.
+    expect(notices).toEqual([
+      "Start did not complete. No app resources changed. Fix the reported error, then run `lando start`.",
+    ]);
+  });
+
+  test.each(["created", "paused", "exited", "dead"] as const)(
     "classifies known %s alongside running and unverified services",
     async (status) => {
       // Given: one running, one created, one stopped, one unobservable, and one missing container.
       const observations = {
         web: { status: "running", containerId: "web-id" },
-        db: { status: "stopped", containerId: "db-id" },
+        db: { status: "exited", containerId: "db-id" },
         worker: { status, containerId: "worker-id" },
         cache: "fails",
-        gone: { status: "stopped" },
+        gone: { status: "absent" },
       } as const;
       // When: the start fails after it began changing app resources.
       const { exit, notices } = await run(mutated.pipe(Effect.andThen(failing)), { observations });
       // Then: the failure is unchanged and one notice lists what was left in place.
       expect(Exit.isFailure(exit)).toBe(true);
       expect(notices).toEqual([
-        "Start did not complete. Resources were left in place. Running: web; created/stopped: db, worker; unverified: cache. Agent forwarding/file sync remain active where established. Inspect `lando info` and `lando logs`; fix the reported error, then run `lando start`. Run `lando stop` to shut down or `lando destroy` to remove resources; named volumes require `--volumes`.",
+        "Start did not complete. Resources were left in place. Running: web; created/stopped: db, worker; unverified: cache. Agent forwarding/file sync remain active where established. Inspect `lando info` and `lando logs`; fix the reported error, then run `lando start`. Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes.",
       ]);
     },
   );
@@ -181,9 +293,9 @@ describe("incomplete start notice", () => {
   });
 
   test("machine output gets no notice and observes nothing", async () => {
-    // Given / When: a failed start under JSON or YAML output.
+    // Given / When: a failed start whose host prints no failure notices.
     const { notices, inspected } = await run(mutated.pipe(Effect.andThen(failing)), {
-      machineOutput: true,
+      failureNotices: false,
     });
     // Then: the envelope stays unchanged.
     expect(notices).toEqual([]);
@@ -197,6 +309,7 @@ describe("incomplete start notice", () => {
       const subset = { ...plan, services: { web: service("web") } };
       const inner = withIncompleteStartNotice(
         markStartMutation(outer ? subset : plan).pipe(Effect.andThen(failing)),
+        { verb: "start" },
       );
       // When: the outer operation fails with it.
       const { notices, inspected } = await run((outer ? mutated : Effect.void).pipe(Effect.andThen(inner)));
@@ -210,7 +323,7 @@ describe("incomplete start notice", () => {
   test("library callers without a command warning sink are unaffected", async () => {
     // Given / When: a failed start outside the CLI.
     const exit = await Effect.runPromiseExit(
-      withIncompleteStartNotice(mutated.pipe(Effect.andThen(failing))).pipe(Effect.scoped),
+      withIncompleteStartNotice(mutated.pipe(Effect.andThen(failing)), { verb: "start" }).pipe(Effect.scoped),
     );
     // Then: the failure is unchanged.
     expect(Exit.isFailure(exit)).toBe(true);
@@ -218,9 +331,9 @@ describe("incomplete start notice", () => {
 
   test.each([
     ["unknown", "web-id", "unverified: web."],
-    ["provider-specific", "web-id", "unverified: web."],
+    ["removing", "web-id", "unverified: web."],
     ["unknown", undefined, "unverified: web."],
-    ["missing", undefined, "unverified: none."],
+    ["absent", undefined, "unverified: none."],
     ["restarting", "web-id", "Running: web (restarting);"],
   ] as const)("does not report %s as stopped", async (status, containerId, expected) => {
     // Given / When: an observed container whose state is not stopped.
@@ -250,20 +363,11 @@ describe("incomplete start notice", () => {
     },
   );
 
-  test("uses detailed provider state instead of a coarse stopped status", async () => {
-    // Given: the provider distinguishes a restarting container from its coarse status.
-    const observations = { web: { status: "stopped", state: "restarting", containerId: "web-id" } };
-    // When: inventory observes the incomplete start.
-    const { notices } = await run(mutated.pipe(Effect.andThen(failing)), { observations });
-    // Then: an actively restarting service is not reported as stopped.
-    expect(notices[0]).toContain("Running: web (restarting); created/stopped: none;");
-  });
-
   test.each(["immediate", "slow", "hanging"])(
     "bounds %s provider selection and inspection by one total second",
     async (mode) => {
       // Given: selection consumes part or all of the inventory budget; db never answers.
-      const warnings = makeCommandWarnings(false);
+      const warnings = makeCommandWarnings({ failureNotices: true });
       const inspected: string[] = [];
       const registry = makeRegistry(
         {
@@ -282,11 +386,16 @@ describe("incomplete start notice", () => {
           const selection =
             mode === "hanging" ? Deferred.await(release) : Effect.sleep(mode === "slow" ? "750 millis" : 0);
           const fiber = yield* Effect.forkChild(
-            Effect.exit(withIncompleteStartNotice(mutated.pipe(Effect.andThen(failing)))).pipe(
-              Effect.provideService(RuntimeProviderRegistry, {
-                ...registry,
-                select: (target) => selection.pipe(Effect.andThen(() => registry.select(target))),
-              }),
+            Effect.exit(
+              withIncompleteStartNotice(mutated.pipe(Effect.andThen(failing)), { verb: "start" }),
+            ).pipe(
+              Effect.provideService(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  base: registry,
+                  select: (target) => selection.pipe(Effect.andThen(() => registry.select(target))),
+                }),
+              ),
             ),
           );
           yield* TestClock.adjust("999 millis");
@@ -311,4 +420,79 @@ describe("incomplete start notice", () => {
       expect(result.exit).toEqual(await Effect.runPromiseExit(failing));
     },
   );
+
+  test("after a reset deleted storage the footer names it and advises lando start", async () => {
+    // Given a reset that deleted a volume and recorded the fresh one.
+    const reset = mutated.pipe(
+      Effect.andThen(failingAfterStorage({ storageDeleted: ["db-data"], storageCreated: ["db-data"] })),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, {
+      observations: { web: { status: "running", containerId: "web-id" } },
+      command: { verb: "storage:reset", services: ["db"] },
+    });
+    // Then one footer says what is gone and never sends the user to rerun the reset.
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Storage already deleted: db-data. New volumes exist for: db-data.");
+    expect(notices[0]).toContain("Run `lando start` to recreate the services");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("after an unanswered delete the footer says the storage may already be deleted", async () => {
+    // Given a reset that sent a delete and never saw it return.
+    const reset = mutated.pipe(
+      Effect.andThen(failingAfterStorage({ storageDeleteUnconfirmed: ["db-data"] })),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, {
+      observations: { web: { status: "running", containerId: "web-id" } },
+      command: { verb: "storage:reset", services: ["db"] },
+    });
+    // Then it reports the uncertainty and sends the user to start instead of repeating the reset.
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Storage may already be deleted: db-data.");
+    expect(notices[0]).toContain("Run `lando start` to recreate the services");
+    expect(notices[0]).not.toContain("lando storage:reset");
+  });
+
+  test("the footer reports confirmed and uncertain deletes separately", async () => {
+    // Given a confirmed delete next to one still unanswered.
+    const reset = mutated.pipe(
+      Effect.andThen(
+        failingAfterStorage({ storageDeleted: ["db-data"], storageDeleteUnconfirmed: ["cache-data"] }),
+      ),
+    );
+    // When the footer is written.
+    const { notices } = await run(reset, { observations: {} });
+    // Then the confirmed store is reported deleted and only the other one as uncertain.
+    expect(notices[0]).toContain("Storage already deleted: db-data.");
+    expect(notices[0]).toContain("Storage may already be deleted: cache-data.");
+    expect(notices[0]).toContain("Run `lando start`");
+  });
+
+  test("permitted reset retry repeats all services and shell-quotes every path", async () => {
+    const { notices } = await run(failing, {
+      command: {
+        verb: "storage:reset",
+        services: ["web", "worker"],
+        paths: ["/app/my venv", "/app/another venv"],
+      },
+    });
+    expect(notices[0]).toContain(
+      "lando storage:reset -s web -s worker --path '/app/my venv' --path '/app/another venv'",
+    );
+  });
+
+  test("reports a foreign-root inspect result as unverified, never running", async () => {
+    // Given: provider inspect already refused ownership (no containerId, unknown state).
+    const observations = {
+      web: { status: "unknown", labels: { "dev.lando.app-root": "/other/app" } },
+    } as const;
+    // When: start fails after mutation and inventory observes that service.
+    const { notices } = await run(mutated.pipe(Effect.andThen(failing)), { observations });
+    // Then: the notice must not list it under Running/created/stopped.
+    expect(notices[0]).toContain("Running: none;");
+    expect(notices[0]).toContain("created/stopped: none;");
+    expect(notices[0]).toContain("unverified: web.");
+  });
 });

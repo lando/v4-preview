@@ -1,4 +1,5 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import {
   type ValueOrigins,
   type ValueWithOrigins,
@@ -9,13 +10,9 @@ import {
   isPlainRecord,
   override,
 } from "@lando/sdk/landofile";
-import { type LandofileLayer, SERVICE_CONFIG_ALIASES, type ValidationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import type { AuthoredOrigin } from "../provenance.ts";
 
-export type AuthoredOrigin = Extract<
-  NonNullable<ValidationIssue["source"]>,
-  { readonly layer: LandofileLayer }
->;
 export type PreparedOverlay = ValueWithOrigins<AuthoredOrigin> & { readonly value: Record<string, unknown> };
 const emptyChildren: ReadonlyMap<string | number, ValueOrigins<AuthoredOrigin>> = new Map();
 interface AuthoredCursor {
@@ -25,8 +22,9 @@ interface AuthoredCursor {
 
 export const prepareOverlay = Effect.fnUntraced(function* (
   value: unknown,
-  source: Omit<AuthoredOrigin, "path">,
+  source: Omit<AuthoredOrigin, "path"> & { readonly path?: AuthoredOrigin["path"] },
   authored: unknown = value,
+  wholeFileLando = false,
 ): Effect.fn.Return<PreparedOverlay, LandofileValidationError> {
   const fail = (path: readonly (string | number)[], message: string): never => {
     const remediation = "Correct the authored value or override its containing mapping.";
@@ -44,8 +42,15 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         const plain = isLandofileOverride(cursor.value) ? cursor.value.value : cursor.value;
         if (Array.isArray(plain) && typeof key === "number" && key < plain.length)
           return { value: plain[key], path: [...cursor.path, key] };
-        if (isPlainRecord(plain) && Object.hasOwn(plain, key))
-          return { value: plain[String(key)], path: [...cursor.path, key] };
+        if (isPlainRecord(plain)) {
+          if (wholeFileLando && typeof key === "string") {
+            // A longer literal key can equal another key’s escaped spelling.
+            const spelling = encodeExpressionLiteral(key);
+            if (spelling !== key && Object.hasOwn(plain, spelling))
+              return { value: plain[spelling], path: [...cursor.path, key] };
+          }
+          if (Object.hasOwn(plain, key)) return { value: plain[String(key)], path: [...cursor.path, key] };
+        }
         return cursor;
       };
       const visit = (
@@ -83,16 +88,10 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         }
         if (isPlainRecord(input)) {
           const children = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
-          const entries = Object.entries(input).flatMap(([key, entry]) => {
-            const alias =
-              path.length === 2 && path[0] === "services"
-                ? SERVICE_CONFIG_ALIASES.find(([name]) => name === key)
-                : undefined;
-            if (alias !== undefined && Object.hasOwn(input, alias[1])) return [];
+          const entries = Object.entries(input).map(([key, entry]) => {
             const child = visit(entry, [...path, key], childCursor(cursor, key));
-            const canonical = alias?.[1] ?? key;
-            children.set(canonical, child.origins);
-            return [[canonical, child.value]];
+            children.set(key, child.origins);
+            return [key, child.value];
           });
           return { value: Object.fromEntries(entries), origins: { ...origins, children } };
         }
@@ -107,7 +106,7 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         return fail(cursor.path, "Landofile values must be finite plain data.");
       };
       if (!isPlainRecord(value) || isMergeDirective(value)) fail([], "Landofile must be a mapping.");
-      const prepared = visit(value, [], { value: authored, path: [] });
+      const prepared = visit(value, [], { value: authored, path: source.path ?? [] });
       if (!isPlainRecord(prepared.value)) return fail([], "Landofile must be a mapping.");
       return { value: prepared.value, origins: prepared.origins };
     },

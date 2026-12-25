@@ -4,11 +4,13 @@ import type {
   AppIdReservedError,
   ComposeKeyRejectedError,
   ConfigExpressionError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileFormConflictError,
   LandofileImportRefMisuseError,
   LandofileIncludeError,
+  LandofileLoadError,
   LandofileLoadLimitError,
   LandofileLoadOutsideRootError,
   LandofileLockMismatchError,
@@ -25,6 +27,7 @@ import type {
 import type { LoadScopedLandofile } from "../schema/index.ts";
 
 export type LandofileServiceError =
+  | HostApprovalRequiredError
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | LandofileNotFoundError
@@ -35,6 +38,7 @@ export type LandofileServiceError =
   | LandofileTimeoutError
   | LandofileFormConflictError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileImportRefMisuseError
   | LandofileLoadLimitError

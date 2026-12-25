@@ -1,0 +1,19 @@
+{
+  "justification": "Adds the optional ephemeral boolean to cmd, defer, and for-cmd event steps (authored EventStep and the compiled EventStepPlan step). Every existing step still decodes and means the same: omitted keeps exec in the running service. The anyOf change is that new optional member field in each step variant; additionalProperties changes are the same record of event-step lists. The compiled events plan is not part of the applied plan record, so no persisted store changes. The CommandWarningCode change is the LANDO_EVENT_STEP_SKIPPED code this branch adds, whose summary now also covers an ephemeral post-stop step destroy skips; it is an additive output literal, so readers that ignore unknown warning codes keep working.",
+  "changes": [
+    {
+      "fingerprint": "sha256:a2b518c2c5aaef1718be3f431defa5b97e2564e85a2e201c3e6711823b5b130f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    }
+  ]
+}

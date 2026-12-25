@@ -1,12 +1,13 @@
-import { Effect, Layer } from "effect";
-
+import { expect } from "bun:test";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
+import { makeLandoPaths } from "@lando/paths";
 import type { LandofileShape } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { compileTestLandofile } from "./compiled-landofile.ts";
-
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { services } from "../../src/index.ts";
+import { compileTestLandofile } from "./compiled-landofile.ts";
 
 const providerCapabilities = {
   artifactBuild: true,
@@ -15,6 +16,7 @@ const providerCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -23,7 +25,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -34,6 +35,8 @@ const providerCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: true,
   composeSpec: "native",
@@ -44,10 +47,16 @@ const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
 
 export const planMysqlApp = (servicesInput: NonNullable<LandofileShape["services"]>) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(
-        compileTestLandofile({ name: "mysql-versions", runtime: 4, services: servicesInput }),
-        providerCapabilities,
+    planWithCapabilities(
+      compileTestLandofile({ name: "mysql-versions", runtime: 4, services: servicesInput }),
+      providerCapabilities,
+    ).pipe(
+      Effect.provide(
+        AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
-    ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(registryLayer)),
+      Effect.provide(registryLayer),
+    ),
   );
+
+/** The start of the launcher that checks authored server options before a first start. */
+export const CHECKED_MYSQLD_LAUNCHER: readonly string[] = ["sh", "-c", expect.any(String), "lando-mysql"];

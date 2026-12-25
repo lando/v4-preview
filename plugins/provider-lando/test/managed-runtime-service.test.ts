@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
+import type { ManagedRuntimeDirFsSeam } from "@lando/container-runtime/podman/managed-runtime-base";
+import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { AbsolutePath } from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
 
 import { Deferred, Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-
-import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
-import { makeLandoPaths } from "@lando/paths";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ExecConmonReaper } from "../src/exec-conmon.ts";
 import {
   type FsSeam,
@@ -15,6 +22,9 @@ import {
   terminateOwnedRuntimeService,
   verifyOwnedRuntimePid,
 } from "../src/managed-runtime-service.ts";
+import { makeRuntimeShutdownStore } from "../src/runtime-shutdown.ts";
+import { withRuntimeShutdownReceipt } from "../src/runtime-shutdown-teardown.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const run = <A>(effect: Effect.Effect<A, never>): Promise<A> => Effect.runPromise(effect);
 
@@ -38,13 +48,54 @@ const baseSpec: ManagedRuntimeServiceSpec = {
   pidPath: "/tmp/udr/runtime/run/podman.pid",
 };
 
-const makeProcessSeam = (overrides: Partial<ProcessSeam> = {}): ProcessSeam => ({
-  readPid: () => Effect.succeed("123\n"),
-  isAlive: () => Effect.succeed(true),
-  readCmdline: () => Effect.succeed([baseSpec.command, ...baseSpec.args]),
-  terminate: () => Effect.void,
-  ...overrides,
+const enoent = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+
+const privateBaseRuntimeDirSeams = (uid = process.getuid?.() ?? 0) => ({
+  fs: {
+    realpath: (path: string) => Effect.succeed(path),
+    stat: (path: string) =>
+      path === "/private"
+        ? Effect.succeed({
+            isDirectory: true,
+            isSymbolicLink: false,
+            uid,
+            gid: uid,
+            mode: 0o40700,
+          })
+        : Effect.fail(enoent()),
+    lstat: (path: string) =>
+      path === "/private"
+        ? Effect.succeed({
+            isDirectory: true,
+            isSymbolicLink: false,
+            uid,
+            gid: uid,
+            mode: 0o40700,
+          })
+        : Effect.fail(enoent()),
+    mkdir: () => Effect.void,
+    chmod: () => Effect.void,
+  },
+  getuid: () => uid,
 });
+
+const makeProcessSeam = (overrides: Partial<ProcessSeam> = {}): ProcessSeam => {
+  let terminated = false;
+  return {
+    readPid: () => Effect.succeed("123\n"),
+    isAlive: () => Effect.sync(() => !terminated),
+    readCmdline: () => Effect.succeed([baseSpec.command, ...baseSpec.args]),
+    ...overrides,
+    terminate: (pid) =>
+      (overrides.terminate?.(pid) ?? Effect.void).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            terminated = true;
+          }),
+        ),
+      ),
+  };
+};
 
 describe("managed runtime service spec", () => {
   test("builds the canonical managed Podman service argv from Lando paths", () => {
@@ -77,6 +128,14 @@ describe("managed runtime service spec", () => {
 
     expect(spec.command).toBe(`${paths.runtimeBinDir}/podman.exe`);
   });
+
+  test("percent-encodes %, %20, # and spaces in unix:// socket args while keeping raw socketPath", () => {
+    const paths = makeLandoPaths({ userDataRoot: "/tmp/lando%zz%20# root" });
+    const spec = buildManagedRuntimeServiceSpec({ ...paths, platform: "linux" });
+
+    expect(spec.socketPath).toBe("/tmp/lando%zz%20# root/runtime/run/podman.sock");
+    expect(spec.args.at(-1)).toBe("unix:///tmp/lando%25zz%2520%23%20root/runtime/run/podman.sock");
+  });
 });
 
 describe("verifyOwnedRuntimePid", () => {
@@ -107,9 +166,292 @@ describe("verifyOwnedRuntimePid", () => {
   test("returns true when the pid is alive and argv matches exactly", async () => {
     expect(await run(verifyOwnedRuntimePid(baseSpec, makeProcessSeam()))).toBe(true);
   });
+
+  test("recognizes both percent-encoded and pre-fix raw unix:// daemons for paths with %, %20, # and spaces", async () => {
+    const paths = makeLandoPaths({ userDataRoot: "/tmp/lando%zz%20# root" });
+    const spec = buildManagedRuntimeServiceSpec({ ...paths, platform: "linux" });
+    const encodedCmdline = [spec.command, ...spec.args];
+    const preFixRawCmdline = [spec.command, ...spec.args.slice(0, -1), `unix://${spec.socketPath}`];
+    const wrongSocketCmdline = [spec.command, ...spec.args.slice(0, -1), "unix:///tmp/other/podman.sock"];
+
+    expect(
+      await run(
+        verifyOwnedRuntimePid(spec, makeProcessSeam({ readCmdline: () => Effect.succeed(encodedCmdline) })),
+      ),
+    ).toBe(true);
+    expect(
+      await run(
+        verifyOwnedRuntimePid(spec, makeProcessSeam({ readCmdline: () => Effect.succeed(preFixRawCmdline) })),
+      ),
+    ).toBe(true);
+    expect(
+      await run(
+        verifyOwnedRuntimePid(
+          spec,
+          makeProcessSeam({ readCmdline: () => Effect.succeed(wrongSocketCmdline) }),
+        ),
+      ),
+    ).toBe(false);
+
+    const terminatedPids: number[] = [];
+    const unlinkedPaths: string[] = [];
+    const result = await run(
+      terminateOwnedRuntimeService(spec, {
+        process: makeProcessSeam({
+          readCmdline: () => Effect.succeed(preFixRawCmdline),
+          terminate: (pid) =>
+            Effect.sync(() => {
+              terminatedPids.push(pid);
+            }),
+        }),
+        fs: {
+          unlink: (path) =>
+            Effect.sync(() => {
+              unlinkedPaths.push(path);
+            }),
+        },
+        execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
+        apiClient: () => ({ request: () => Effect.succeed({ status: 200, body: "[]" }) }),
+        privateRuntimeDir: () => Effect.succeed(undefined),
+      }),
+    );
+
+    expect(result).toEqual({ state: "stopped", pid: 123 });
+    expect(terminatedPids).toEqual([123]);
+    expect(unlinkedPaths).toEqual([spec.socketPath, spec.pidPath]);
+  });
 });
 
 describe("terminateOwnedRuntimeService", () => {
+  test.each([
+    "running",
+    "paused",
+    "created",
+    "list-failure",
+    "exited",
+    "service-alive",
+    "pause-failure",
+    "concurrent-admission",
+  ])("private pause teardown with %s", async (state) => {
+    const actions: string[] = [];
+    const dir = await mkdtemp(join(tmpdir(), "lando-quiesce-"));
+    try {
+      const stateStore = makePluginStateStore(
+        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+        AbsolutePath.make(dir),
+        ownerOnlyFileAccess,
+      );
+      const receipt = await Effect.runPromise(
+        makeRuntimeShutdownStore(stateStore, () => Effect.succeed("boot")),
+      );
+      await Effect.runPromise(receipt.admit);
+      const result = await run(
+        withRuntimeShutdownReceipt(
+          stateStore,
+          terminateOwnedRuntimeService(baseSpec, {
+            process: makeProcessSeam({
+              ...(state === "service-alive" ? { isAlive: () => Effect.succeed(true) } : {}),
+              terminate: () =>
+                Effect.sync(() => {
+                  actions.push("SIGTERM");
+                }),
+            }),
+            fs: { unlink: () => Effect.void },
+            terminationPolicy: { maxAttempts: 1, delay: Duration.zero, timeout: Duration.seconds(1) },
+            apiClient: () => ({
+              request: () =>
+                Effect.gen(function* () {
+                  if (state === "concurrent-admission") yield* receipt.admit;
+                  return yield* state === "list-failure"
+                    ? Effect.fail(
+                        new ProviderUnavailableError({
+                          providerId: "lando",
+                          operation: "cleanup",
+                          message: "list failed",
+                          remediation: "test",
+                        }),
+                      )
+                    : Effect.succeed({
+                        status: 200,
+                        body: JSON.stringify([
+                          {
+                            Id: "container",
+                            State: ["service-alive", "pause-failure", "concurrent-admission"].includes(state)
+                              ? "exited"
+                              : state,
+                          },
+                        ]),
+                      });
+                }),
+            }),
+            execConmon: {
+              listArgv: Effect.sync(() => {
+                actions.push("conmons");
+                return [];
+              }),
+              kill: () => Effect.void,
+            },
+            runtimeDirSeams: privateBaseRuntimeDirSeams(),
+            privateRuntimeDir: () => Effect.succeed("/private/this-root"),
+            terminatePause: (path) =>
+              Effect.sync(() => {
+                actions.push(`pause ${path}`);
+                return state !== "pause-failure";
+              }),
+          }),
+        ),
+      );
+      expect(result).toEqual({
+        ...(state === "service-alive"
+          ? { state: "running", executable: baseSpec.command }
+          : { state: "stopped" }),
+        pid: 123,
+        ...(["exited", "concurrent-admission"].includes(state) ? { quiescent: true } : {}),
+      });
+      expect(await Effect.runPromise(receipt.read)).toMatchObject({
+        state: state === "exited" ? "stopped" : "admitted",
+      });
+      expect(actions).toEqual(
+        ["exited", "pause-failure", "concurrent-admission"].includes(state)
+          ? ["SIGTERM", "conmons", "pause /private/this-root"]
+          : ["SIGTERM", "conmons"],
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  test("unrecorded pause teardown fallback uses the invocation env, not process.env", async () => {
+    const uid = 1000;
+    const runtimeDir = "/tmp/udr/runtime";
+    const xdg = "/invocation/xdg-runtime";
+    const fakeFs: ManagedRuntimeDirFsSeam = {
+      realpath: (path) => Effect.succeed(path),
+      stat: (path) =>
+        path === xdg
+          ? Effect.succeed({ isDirectory: true, isSymbolicLink: false, uid, gid: uid, mode: 0o40700 })
+          : Effect.fail(Object.assign(new Error("ENOENT"), { code: "ENOENT" })),
+      mkdir: () => Effect.void,
+      chmod: () => Effect.void,
+    };
+    const paused: string[] = [];
+    const previous = process.env.XDG_RUNTIME_DIR;
+    process.env.XDG_RUNTIME_DIR = "/process/ambient/xdg-runtime";
+    try {
+      const result = await run(
+        terminateOwnedRuntimeService(baseSpec, {
+          process: makeProcessSeam(),
+          fs: { unlink: () => Effect.void },
+          terminationPolicy: { maxAttempts: 1, delay: Duration.zero, timeout: Duration.seconds(1) },
+          apiClient: () => ({ request: () => Effect.succeed({ status: 200, body: "[]" }) }),
+          execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
+          env: { XDG_RUNTIME_DIR: xdg },
+          runtimeDirSeams: { fs: fakeFs, getuid: () => uid },
+          terminatePause: (path) =>
+            Effect.sync(() => {
+              paused.push(path);
+              return true;
+            }),
+        }),
+      );
+
+      expect(result).toEqual({ state: "stopped", pid: 123, quiescent: true });
+      expect(paused).toEqual([join(xdg, privateRuntimeDirName(runtimeDir))]);
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(process.env, "XDG_RUNTIME_DIR");
+      else process.env.XDG_RUNTIME_DIR = previous;
+    }
+  });
+
+  test("skips pause cleanup with a warning when the selected runtime base turns shared-group-writable", async () => {
+    const uid = process.getuid?.() ?? 0;
+    const xdg = "/xdg-turned-shared";
+    let baseStats = 0;
+    const passwd = ["root:x:0:0:root:/root:/bin/bash", `ada:x:${uid}:${uid}:Ada:/home/ada:/bin/bash`].join(
+      "\n",
+    );
+    const group = ["root:x:0:", `ada:x:${uid}:`, "users:x:100:"].join("\n");
+    const accountHost = {
+      exists: () => false,
+      run: () => undefined,
+      readPasswd: () => passwd,
+      readGroup: () => group,
+    };
+    const fs: ManagedRuntimeDirFsSeam = {
+      realpath: (path) => Effect.succeed(path),
+      stat: (path) => {
+        if (path !== xdg) return Effect.fail(enoent());
+        baseStats += 1;
+        return Effect.succeed({
+          isDirectory: true,
+          isSymbolicLink: false,
+          uid,
+          gid: baseStats === 1 ? uid : 100,
+          mode: baseStats === 1 ? 0o40700 : 0o40775,
+        });
+      },
+      lstat: () => Effect.fail(enoent()),
+      mkdir: () => Effect.void,
+      chmod: () => Effect.void,
+    };
+    const paused: string[] = [];
+
+    const result = await run(
+      terminateOwnedRuntimeService(baseSpec, {
+        process: makeProcessSeam(),
+        fs: { unlink: () => Effect.void },
+        terminationPolicy: { maxAttempts: 1, delay: Duration.zero, timeout: Duration.seconds(1) },
+        apiClient: () => ({ request: () => Effect.succeed({ status: 200, body: "[]" }) }),
+        execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
+        env: { XDG_RUNTIME_DIR: xdg },
+        runtimeDirSeams: { fs, getuid: () => uid, accountHost },
+        terminatePause: (path) =>
+          Effect.sync(() => {
+            paused.push(path);
+            return true;
+          }),
+      }),
+    );
+
+    expect(baseStats).toBe(2);
+    expect(paused).toEqual([]);
+    expect(result.state).toBe("stopped");
+    expect(result.quiescent).toBeUndefined();
+    expect(result.warning).toContain("Skipped private pause cleanup");
+    expect(result.warning).toContain(`chmod g-w '${xdg}'`);
+  });
+
+  test("stops the runtime even when the shutdown receipt lock cannot be taken", async () => {
+    const actions: string[] = [];
+    const lockFailure = new StateStoreError({
+      reason: "lock",
+      operation: "withLock",
+      path: "/plugin-state",
+      remediation: "test",
+    });
+    const result = await run(
+      withRuntimeShutdownReceipt(
+        {
+          open: () => Effect.fail(lockFailure),
+          withLock: () => Effect.fail(lockFailure),
+        },
+        terminateOwnedRuntimeService(baseSpec, {
+          process: makeProcessSeam({
+            terminate: () =>
+              Effect.sync(() => {
+                actions.push("SIGTERM");
+              }),
+          }),
+          fs: { unlink: () => Effect.void },
+          terminationPolicy: { maxAttempts: 1, delay: Duration.zero, timeout: Duration.seconds(1) },
+          apiClient: () => ({ request: () => Effect.succeed({ status: 200, body: "[]" }) }),
+          execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
+          privateRuntimeDir: () => Effect.succeed(undefined),
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ state: "stopped", pid: 123 });
+    expect(actions).toEqual(["SIGTERM"]);
+  });
   test("removes only storage containers sequentially before SIGTERM", async () => {
     const actions: string[] = [];
     const result = await run(
@@ -148,11 +490,12 @@ describe("terminateOwnedRuntimeService", () => {
         },
       }),
     );
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(actions).toEqual([
       "GET /libpod/containers/json?all=true&external=true",
       "DELETE /libpod/containers/build%2Fone?force=true",
       "DELETE /libpod/containers/build-two?force=true",
+      "GET /libpod/containers/json?all=true",
       "SIGTERM",
       `unlink ${baseSpec.socketPath}`,
       `unlink ${baseSpec.pidPath}`,
@@ -178,7 +521,7 @@ describe("terminateOwnedRuntimeService", () => {
         return yield* Fiber.join(fiber);
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
   });
 
   for (const processOverride of [
@@ -250,9 +593,16 @@ describe("terminateOwnedRuntimeService", () => {
           },
           execConmon: { listArgv: Effect.succeed([]), kill: () => Effect.void },
           apiClient: () => ({ request: respond }),
+          runtimeDirSeams: privateBaseRuntimeDirSeams(),
+          privateRuntimeDir: () => Effect.succeed("/private/this-root"),
+          terminatePause: () => Effect.succeed(true),
         }),
       );
-      expect(result).toEqual({ terminated: true, pid: 123 });
+      expect(result).toEqual({
+        state: "stopped",
+        pid: 123,
+        ...(["delete", "delete-status"].includes(failure) ? { quiescent: true } : {}),
+      });
       expect(actions).toEqual(["SIGTERM", baseSpec.socketPath, baseSpec.pidPath]);
     });
   }
@@ -267,7 +617,7 @@ describe("terminateOwnedRuntimeService", () => {
         { pid: 10, argv: ["/tmp/udr/runtime/bin/conmon", "-c", "orphaned-id", "--exec-attach"] },
         {
           pid: 11,
-          argv: ["/tmp/udr/runtime/bin/conmon", "-c", "live-id", "-n", "lando-global-traefik"],
+          argv: ["/tmp/udr/runtime/bin/conmon", "-c", "live-id", "-n", "lando-global--traefik"],
         },
         { pid: 12, argv: ["/tmp/udr/runtime/bin/conmon", "-c", "live-id", "--exec-attach"] },
       ]),
@@ -279,7 +629,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, execConmon }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
     expect(killedPids).toEqual([10]);
   });
 
@@ -301,7 +651,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(terminatedPids).toEqual([123]);
     expect(unlinkedPaths).toEqual([baseSpec.socketPath, baseSpec.pidPath]);
   });
@@ -325,7 +675,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
     expect(terminatedPids).toEqual([]);
     expect(unlinkedPaths).toEqual([]);
   });
@@ -344,8 +694,26 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false, pid: 123 });
+    expect(result).toEqual({ state: "running", executable: baseSpec.command, pid: 123 });
     expect(unlinkedPaths).toEqual([]);
+  });
+
+  test("counts a service that exited before the signal as stopped", async () => {
+    let alive = true;
+    const processSeam = makeProcessSeam({
+      isAlive: () => Effect.sync(() => alive),
+      terminate: () =>
+        Effect.suspend(() => {
+          alive = false;
+          return Effect.fail(new Error("ESRCH"));
+        }),
+    });
+
+    const result = await run(
+      terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: { unlink: () => Effect.void } }),
+    );
+
+    expect(result).toEqual({ state: "stopped", pid: 123 });
   });
 
   test("is idempotent when pid and socket files are already missing", async () => {
@@ -358,6 +726,6 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
   });
 });

@@ -1,21 +1,10 @@
 import { resolve } from "node:path";
-
-import { Clock, Duration, Effect, Option } from "effect";
-
 import { readWorkerRecordStateAt } from "@lando/engine/subsystems/host-proxy/worker-state-file";
 import { sanitizeAppName } from "@lando/paths";
 import { PathsService } from "@lando/sdk/services";
-import type {
-  DoctorCheck,
-  DoctorProviderKind,
-  DoctorRuntime,
-  DoctorSelectionRecord,
-  DoctorSolution,
-} from "./doctor";
-import {
-  buildHostProxyAllowlistDoctorCheck,
-  currentHostProxyAllowlistFreshness,
-} from "./doctor-host-proxy-allowlist";
+import { Clock, Duration, Effect, Option } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import type { DoctorFinding, DoctorSectionResult, DoctorSkipInput, DoctorSolution } from "./doctor-contract";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
 import { compareCodePointStrings } from "./doctor-host-proxy-order";
 import {
@@ -33,12 +22,9 @@ const DEFAULT_LIMITS: HostProxyDoctorLimits = {
 
 export interface HostProxyTransportDoctorOptions {
   readonly provider: HostProxyDoctorProvider;
-  readonly providerKind: DoctorProviderKind;
-  readonly runtimeStatus: string;
-  readonly runtime: DoctorRuntime;
-  readonly selection: DoctorSelectionRecord;
   readonly sourceEnv?: Record<string, string | undefined>;
   readonly limits?: HostProxyDoctorLimits;
+  readonly runtimeIdle?: boolean;
 }
 
 const HOST_PROXY_STATE_REMEDIATION: DoctorSolution = {
@@ -49,26 +35,28 @@ const HOST_PROXY_STATE_REMEDIATION: DoctorSolution = {
 
 export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
   options: HostProxyTransportDoctorOptions,
-): Effect.fn.Return<ReadonlyArray<DoctorCheck>, never, HostProxyDoctorFileSystem | PathsService> {
+): Effect.fn.Return<DoctorSectionResult, never, HostProxyDoctorFileSystem | PathsService> {
   const fileSystem = yield* HostProxyDoctorFileSystem;
   const paths = yield* PathsService;
   const { redactor } = yield* resolveSecretsRedactor({
-    sourceEnv: { ...(options.sourceEnv ?? process.env) },
+    sourceEnv: { ...(options.sourceEnv ?? (yield* CliInvocation).env) },
   });
-  const freshness = currentHostProxyAllowlistFreshness();
-  const checks: DoctorCheck[] = [];
-  const allowlistCheck = buildHostProxyAllowlistDoctorCheck(freshness, options);
-  if (allowlistCheck !== undefined) checks.push(allowlistCheck);
+  const checks: DoctorFinding[] = [];
+  const skipped: DoctorSkipInput[] = [];
+  const result = (): DoctorSectionResult => ({ checks, ...(skipped.length === 0 ? {} : { skipped }) });
   const limits = options.limits ?? DEFAULT_LIMITS;
   const deadline = (yield* Clock.currentTimeMillis) + limits.budgetMs;
   const rootStateOption = yield* fileSystem
     .readRoot(paths.hostProxyRunRoot)
     .pipe(Effect.timeoutOption(Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis)))));
-  if (Option.isNone(rootStateOption)) return checks;
+  if (Option.isNone(rootStateOption)) {
+    skipped.push({ reason: "worker-root-budget-exhausted" });
+    return result();
+  }
   const rootState = rootStateOption.value;
   switch (rootState._tag) {
     case "absent":
-      return checks;
+      return result();
     case "unreadable": {
       const rawContext = {
         workerState: "unreadable",
@@ -78,22 +66,15 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
       };
       checks.push({
         name: "host-proxy-state",
+        subject: redactor.redactString(rawContext.statePath),
         status: "warn",
         severity: "warn",
-        providerId: options.provider.id,
-        providerName: options.provider.displayName,
-        providerVersion: options.provider.version,
-        providerKind: options.providerKind,
-        runtimeStatus: options.runtimeStatus,
-        runtime: options.runtime,
-        capabilities: {},
         context: Object.fromEntries(
           Object.entries(rawContext).map(([key, value]) => [key, redactor.redactString(value)]),
         ),
         solutions: [HOST_PROXY_STATE_REMEDIATION],
-        selection: options.selection,
       });
-      return checks;
+      return result();
     }
     case "entries":
       break;
@@ -108,7 +89,10 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
     .slice(0, limits.maxWorkers);
   for (const entry of workerEntries) {
     const remainingMs = deadline - (yield* Clock.currentTimeMillis);
-    if (remainingMs <= 0) break;
+    if (remainingMs <= 0) {
+      skipped.push({ reason: "worker-budget-exhausted" });
+      break;
+    }
     const runDir = resolve(paths.hostProxyRunRoot, entry.name);
     const recordPath = resolve(runDir, "worker.json");
     const diagnoseEntry = Effect.gen(function* () {
@@ -121,23 +105,16 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
             name: "host-proxy-state",
             status: "warn",
             severity: "warn",
-            providerId: options.provider.id,
-            providerName: options.provider.displayName,
-            providerVersion: options.provider.version,
-            providerKind: options.providerKind,
-            runtimeStatus: options.runtimeStatus,
-            runtime: options.runtime,
-            capabilities: {},
             context: { workerState: "malformed", statePath: recordPath },
             solutions: [HOST_PROXY_STATE_REMEDIATION],
-            selection: options.selection,
-          } satisfies DoctorCheck;
+          } satisfies DoctorFinding;
         case "current": {
           const ownedRunDir = resolve(paths.hostProxyRunDir(state.record.appId, state.record.appRoot));
           if (ownedRunDir !== runDir) return undefined;
           return yield* diagnoseHostProxyWorker({
             doctor: options,
             record: state.record,
+            runDir,
             current: true,
             maxProbeServices: limits.maxProbeServices,
           });
@@ -152,6 +129,7 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
           return yield* diagnoseHostProxyWorker({
             doctor: options,
             record: state.record,
+            runDir,
             current: false,
             maxProbeServices: limits.maxProbeServices,
           });
@@ -163,14 +141,38 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
       }
     });
     const bounded = yield* diagnoseEntry.pipe(Effect.timeoutOption(Duration.millis(remainingMs)));
-    if (Option.isNone(bounded)) break;
+    if (Option.isNone(bounded)) {
+      skipped.push({ reason: "worker-budget-exhausted" });
+      break;
+    }
     if (bounded.value === undefined) continue;
+    if (!("name" in bounded.value)) {
+      skipped.push({
+        ...bounded.value,
+        ...(bounded.value.check === undefined ? {} : { check: redactor.redactString(bounded.value.check) }),
+        reason: redactor.redactString(bounded.value.reason),
+      });
+      continue;
+    }
+    if (bounded.value.context.reachability === "skipped")
+      skipped.push({
+        check: `host-proxy-transport:${redactor.redactString(typeof bounded.value.context.appId === "string" ? bounded.value.context.appId : "unknown")}`,
+        reason: `Provider ${options.provider.id} is idle; host-proxy reachability was not probed.`,
+      });
+    const context = Object.fromEntries(
+      Object.entries(bounded.value.context).map(([key, value]) => [
+        key,
+        typeof value === "string" ? redactor.redactString(value) : value.map(redactor.redactString),
+      ]),
+    );
+    const subject = bounded.value.name === "host-proxy-state" ? context.statePath : context.appId;
     checks.push({
       ...bounded.value,
-      context: Object.fromEntries(
-        Object.entries(bounded.value.context).map(([key, value]) => [key, redactor.redactString(value)]),
-      ),
+      ...(typeof subject === "string" ? { subject } : {}),
+      context,
     });
   }
-  return checks;
+  if (rootState.entries.filter((entry) => entry.isDirectory).length > workerEntries.length)
+    skipped.push({ reason: "worker-cap-exhausted" });
+  return result();
 });

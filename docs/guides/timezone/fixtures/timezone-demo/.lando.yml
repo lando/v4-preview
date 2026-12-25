@@ -1,7 +1,7 @@
 name: timezone-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       TZ: "Europe/Berlin"

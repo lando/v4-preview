@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
+import { FileSyncStopError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { FileSyncEngine } from "@lando/sdk/services";
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Layer } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import {
   beginOrResumeAcceleratedStart,
@@ -12,9 +12,11 @@ import {
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
-import { applyTreeId } from "../../src/operations/start-progress.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { applyTreeId } from "../../src/operations/start-progress.ts";
 import { stopApp } from "../../src/operations/stop.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
+import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { acceleratedPlan, app, recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
@@ -48,9 +50,13 @@ test.each(
                 },
           ),
         providerOverrides: {
-          getStatus: Effect.succeed({ running: true }),
+          getStatus: Effect.succeed({ state: "running" as const }),
           cleanupOwnedResources: () =>
-            Effect.succeed({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: 0 }),
+            Effect.succeed({
+              servicesRemoved: [],
+              networksRemoved: 0,
+              volumesRemoved: { data: 0, cache: 0 },
+            }),
         },
       },
     }),
@@ -59,12 +65,13 @@ test.each(
     withResolvedCwd(
       app.root,
       operation === "stop" ? stopApp().pipe(Effect.asVoid) : destroyApp().pipe(Effect.asVoid),
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
   expect(Exit.isSuccess(result)).toBe(true);
   expect(harness.calls).toContain("drain");
   const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-  expect(pending?.phase).toBe(operation === "stop" ? phase : "completed");
+  if (operation === "stop") expect(pending?.phase).toBe(phase);
+  else expect(pending).toBeNull();
 });
 
 test.each(["preparing", "sessions-ready"] as const)(
@@ -97,9 +104,10 @@ test.each(["preparing", "sessions-ready"] as const)(
     expect(Exit.isFailure(failed) && Cause.hasInterrupts(failed.cause)).toBe(true);
     const interrupted = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
     expect(interrupted.pending?.phase).toBe(phase);
+    expect(interrupted.pending?.attemptId).toBe(before.pending?.attemptId);
     await Effect.runPromise(startApp({}, target).pipe(Effect.provide(harness.layer)));
     const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-    expect(after.pending).toMatchObject({ attemptId: before.pending?.attemptId, phase: "completed" });
+    expect(after.pending).toBeNull();
     expect(harness.sessions).toHaveLength(1);
     expect(harness.calls.some((call) => /^(create|terminate):/.test(call))).toBe(false);
   },
@@ -108,23 +116,15 @@ test.each(["preparing", "sessions-ready"] as const)(
 test("pre-apply resume creates only the genuinely missing session in a partial set", async () => {
   const existing = await Effect.runPromise(recoveryHarness());
   const engine = await Effect.runPromise(FileSyncEngine.pipe(Effect.provide(existing.layer)));
-  const first = acceleratedPlan.fileSync[0];
-  if (first === undefined || first.session.target._tag !== "volume")
-    throw new TypeError("Expected volume session");
-  const planned = {
-    ...acceleratedPlan,
-    fileSync: [
-      first,
-      {
-        ...first,
-        session: {
-          ...first.session,
-          mountKey: "second",
-          target: { ...first.session.target, name: "second-volume" },
-        },
-      },
-    ],
-  };
+  const planned = withAcceleratedBind(acceleratedPlan, ServiceName.make("web"), {
+    type: "bind",
+    source: acceleratedPlan.root,
+    target: PortablePath.make("/second"),
+    readOnly: false,
+    realization: "accelerated",
+    mountKey: "second",
+    excludes: [],
+  });
   const harness = makeHarness({ plannedApp: planned, fileSync: engine });
   await Effect.runPromise(beginOrResumeAcceleratedStart(planned, app).pipe(Effect.provide(harness.layer)));
   await Effect.runPromise(startApp({}, { ...target, plan: planned }).pipe(Effect.provide(harness.layer)));
@@ -153,7 +153,7 @@ test.each([...phases])(
     // Then it converges without terminating, duplicating, or reseeding history.
     expect(Exit.isSuccess(result)).toBe(true);
     const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-    expect(pending).toMatchObject({ attemptId: harness.attemptId, phase: "completed" });
+    expect(pending).toBeNull();
     expect(harness.sessions).toHaveLength(acceleratedPlan.fileSync.length);
     expect(harness.calls.filter((call) => /^(terminate|create):/.test(call))).toEqual([]);
   },
@@ -167,6 +167,8 @@ test.each([...phases])("stop drains unfinished %s without completing the journal
   // Then durable history is drained, not disposed or forgotten.
   expect(Exit.isSuccess(result)).toBe(true);
   expect(harness.calls).toContain("drain");
+  // The last sync goes through the targets, which an engine restart may have stopped.
+  expect(harness.calls.slice(0, harness.calls.indexOf("drain"))).toContain("prepare");
   expect(harness.calls).not.toContain("dispose");
   const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
   expect(pending).toMatchObject({ attemptId: harness.attemptId, phase });
@@ -177,7 +179,7 @@ test.each([...phases])("destroy disposes unfinished %s in writer-safe order", as
   const harness = await Effect.runPromise(pendingHarness(phase));
   // When destroy is requested.
   const result = await Effect.runPromiseExit(destroyApp({}, target).pipe(Effect.provide(harness.layer)));
-  // Then disposal completes before provider destruction and the tombstone is written.
+  // Then disposal completes before provider destruction and the journal is removed.
   expect(Exit.isSuccess(result)).toBe(true);
   expect(
     harness.calls.filter((call) =>
@@ -185,7 +187,31 @@ test.each([...phases])("destroy disposes unfinished %s in writer-safe order", as
     ),
   ).toEqual(["drain", "dispose", "dispose-targets", "complete", "destroy:false"]);
   const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-  expect(pending).toMatchObject({ attemptId: harness.attemptId, phase: "completed" });
+  expect(pending).toBeNull();
+});
+
+test("destroy removes nothing when the engine refuses the last sync up front", async () => {
+  const refused = new FileSyncStopError({
+    engineId: "mutagen",
+    sessionRef: String(app.id),
+    message: "File sync stopped itself.",
+    remediation: "Keep the app's volumes.",
+  });
+  const lifecycle = {
+    invalidateDrain: () => Effect.void,
+    drain: () => Effect.void,
+    dispose: () => Effect.void,
+    completeDisposal: () => Effect.void,
+    disposalPhase: () => Effect.fail(refused),
+  };
+  const harness = await Effect.runPromise(
+    recoveryHarness({ phase: "apply-intent", engineOverrides: { appLifecycle: lifecycle } }),
+  );
+  const failure = await Effect.runPromise(
+    Effect.flip(destroyApp({}, target)).pipe(Effect.provide(harness.layer)),
+  );
+  expect(failure).toBe(refused);
+  expect(harness.calls).toEqual([]);
 });
 
 for (const [name, operation] of [
@@ -206,7 +232,7 @@ for (const [name, operation] of [
       // Then the pending attempt finishes before the requested flow succeeds.
       expect(Exit.isSuccess(result)).toBe(true);
       const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-      expect(pending?.phase).toBe("completed");
+      expect(pending).toBeNull();
       expect(
         harness.calls.some((call) => call.startsWith("terminate:") || call === "create:one-way-replica"),
       ).toBe(false);
@@ -241,10 +267,8 @@ test.each(["none", "history"] as const)(
     expect(harness.calls).toContain("recover");
     expect(harness.calls.some((call) => /^(create|terminate|dispose)/.test(call))).toBe(false);
     const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-    expect(after.pending).toMatchObject({
-      attemptId: before.pending?.attemptId,
-      phase: recoverMissing === "history" ? "completed" : "apply-intent",
-    });
+    if (recoverMissing === "history") expect(after.pending).toBeNull();
+    else expect(after.pending).toMatchObject({ attemptId: before.pending?.attemptId, phase: "apply-intent" });
     if (recoverMissing === "history") expect(harness.calls).toContain("flush:recovered");
   },
 );
@@ -294,9 +318,13 @@ test.each(phases.flatMap((phase) => (["owned", "absent"] as const).map((evidence
                   },
             ),
           providerOverrides: {
-            getStatus: Effect.succeed({ running: true }),
+            getStatus: Effect.succeed({ state: "running" as const }),
             cleanupOwnedResources: () =>
-              Effect.succeed({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: 0 }),
+              Effect.succeed({
+                servicesRemoved: [],
+                networksRemoved: 0,
+                volumesRemoved: { data: 0, cache: 0 },
+              }),
           },
         },
       }),
@@ -323,7 +351,7 @@ test.each(["preparing", "sessions-ready"] as const)(
     // No session was ever created, so there is nothing to drain or dispose in the engine.
     expect(harness.calls).toEqual(["quiesce-retained", "dispose-targets", "destroy:false"]);
     const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-    expect(pending?.phase).toBe("completed");
+    expect(pending).toBeNull();
   },
 );
 
@@ -356,12 +384,14 @@ test("failed provider apply retains sessions and the next start resumes the same
   expect(Exit.isFailure(failed)).toBe(true);
   expect(harness.calls).not.toContain("drain");
   const before = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
+  expect(before.pending?.phase).toBe("apply-intent");
   // When start retries the retained attempt.
   const result = await Effect.runPromiseExit(startApp({}, target).pipe(Effect.provide(harness.layer)));
   // Then history survives and the same attempt completes.
   expect(Exit.isSuccess(result)).toBe(true);
   const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-  expect(after.pending).toMatchObject({ attemptId: before.pending?.attemptId, phase: "completed" });
+  expect(after.pending).toBeNull();
   expect(harness.calls.filter((call) => /^(create|terminate):/.test(call))).toEqual([]);
 });
+
 import { literalTestLandofile } from "../compiled-landofile.ts";

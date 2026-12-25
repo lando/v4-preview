@@ -1,16 +1,16 @@
 name: flags-and-args-demo
 runtime: 4
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
   worker:
     type: node:lts
 tooling:
   retired-shorthand: false
   greet:
     description: Greet a target environment
-    service: web
+    service: ":host"
     flags:
       name:
         alias: n
@@ -25,7 +25,7 @@ tooling:
         required: true
         choices: [dev, prod]
         description: Environment to greet
-    cmd: echo greeting
+    cmd: 'echo "hello {{ default(flags.loud, false) ? upper(flags.name) : flags.name }} from {{ args.target }} via {{ task.canonicalId }}"'
   deploy:
     description: Run against a chosen service
     flags:
@@ -53,4 +53,24 @@ tooling:
     disabled: true
     service: web
     cmd: echo legacy
-  retired-shorthand: false
+  pkg-version:
+    description: Print the version from package.json
+    service: ":host"
+    vars:
+      VERSION:
+        sh: bun -p "require('./package.json').version"
+    cmd: echo "version {{ vars.VERSION }}"
+  tagged:
+    description: Print the tag stored in VERSION
+    service: ":host"
+    vars:
+      TAG:
+        sh: cat VERSION
+    cmd: echo "tag {{ vars.TAG }}"
+  literal:
+    description: Show that a computed value is data, not shell
+    service: ":host"
+    vars:
+      TEXT:
+        sh: printf '%s' 'a$(echo PWNED)b'
+    cmd: echo "[{{ vars.TEXT }}]"

@@ -16,12 +16,22 @@ import {
 import { opentuiNativeCatalog } from "../../../scripts/generated/opentui-native/catalog.generated.ts";
 import { stubContainerHelperDir } from "./fixtures/container-helper-stubs.ts";
 
-const STRICT_CODEGEN_EXEC_ARGV = ["--disallow-code-generation-from-strings=strict"];
+const CODEGEN_EXEC_ARGV = ["--disallow-code-generation-from-strings"];
+const PROJECT_AUTOLOAD = {
+  autoloadPackageJson: true,
+  autoloadDotenv: false,
+  autoloadBunfig: false,
+  autoloadTsconfig: false,
+};
 
 const releaseTargets = Object.entries(opentuiNativeCatalog.targetToNativeRoot);
 const fixtureShimAssets = async (): Promise<readonly [string, string]> => [
   "/fixture/lando-container-helper-linux-x64.tar.gz",
   "/fixture/lando-container-helper-linux-arm64.tar.gz",
+];
+const fixtureKitAssets = async (): Promise<readonly [string, string]> => [
+  "/fixture/lando-plugin-authoring-kit.descriptor.gz",
+  "/fixture/lando-plugin-authoring-kit.tar.gz",
 ];
 
 describe("compiled binary OpenTUI native pruning", () => {
@@ -83,12 +93,15 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: a versioned binary is built for a release target.
     await buildCompiledBinary(
       { target, outfile: `./dist/lando-${target}`, version: "4.0.0-beta.1" },
-      runner,
-      fixtureShimAssets,
-      "linux-x64",
+      {
+        build: runner,
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "linux-x64",
+      },
     );
 
-    // Then: compile, strict code-generation hardening, bytecode, minification, sourcemap, define, and exactly one pruning plugin are preserved.
+    // Then: compile, code-generation hardening, bytecode, minification, sourcemap, define, and exactly one pruning plugin are preserved.
     expect(received).toMatchObject({
       target: "bun",
       format: "esm",
@@ -105,7 +118,8 @@ describe("compiled binary OpenTUI native pruning", () => {
     expect<unknown>(received?.compile).toEqual({
       target: `bun-${target}`,
       outfile: `./dist/lando-${target}`,
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      ...PROJECT_AUTOLOAD,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
     expect(received?.plugins).toHaveLength(1);
     expect(received?.plugins?.[0]?.name).toBe("opentui-native-pruning");
@@ -128,8 +142,7 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the failed output is returned through the compiled-binary build boundary.
     const build = buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
-      runner,
-      fixtureShimAssets,
+      { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
     );
 
     // Then: callers receive a typed failure that preserves Bun's diagnostics.
@@ -147,12 +160,15 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the central builder passes its configuration to Bun.
     await buildCompiledBinary(
       { target, outfile: "./dist/lando.exe", version: "4.0.0-dev.953" },
-      async (config) => {
-        received = config;
-        return { success: true, logs: [], outputs: [] };
+      {
+        build: async (config) => {
+          received = config;
+          return { success: true, logs: [], outputs: [] };
+        },
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "linux-x64",
       },
-      fixtureShimAssets,
-      "linux-x64",
     );
     // Then: bytecode, ESM splitting, and native pruning remain enabled on a different host.
     expect(received).toMatchObject({
@@ -166,7 +182,8 @@ describe("compiled binary OpenTUI native pruning", () => {
     expect(received?.compile).toEqual({
       target: `bun-${target}`,
       outfile: "./dist/lando.exe",
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      ...PROJECT_AUTOLOAD,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
   });
 
@@ -176,18 +193,22 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: the binary is cross-compiled from Windows.
     await buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando", version: "4.0.0-dev.1" },
-      async (config) => {
-        received = config;
-        return { success: true, logs: [], outputs: [] };
+      {
+        build: async (config) => {
+          received = config;
+          return { success: true, logs: [], outputs: [] };
+        },
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        host: "windows-x64",
       },
-      fixtureShimAssets,
-      "windows-x64",
     );
     // Then: the compile configuration contains no Windows resources.
     expect(received?.compile).toEqual({
       target: "bun-linux-x64",
       outfile: "./dist/lando",
-      execArgv: STRICT_CODEGEN_EXEC_ARGV,
+      ...PROJECT_AUTOLOAD,
+      execArgv: CODEGEN_EXEC_ARGV,
     });
   });
 
@@ -224,8 +245,7 @@ describe("compiled binary OpenTUI native pruning", () => {
     // When: a binary is built without an explicit --version.
     await buildCompiledBinary(
       { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
-      runner,
-      fixtureShimAssets,
+      { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
     );
 
     // Then: the compile-time token is always a real prerelease, never the working-tree pin.
@@ -242,10 +262,33 @@ describe("compiled binary OpenTUI native pruning", () => {
     await expect(
       buildCompiledBinary(
         { target: "linux-x64", outfile: "./dist/lando-linux-x64", version: "0.0.0" },
-        runner,
-        fixtureShimAssets,
+        { build: runner, prepareHelperAssets: fixtureShimAssets, prepareAuthoringKit: fixtureKitAssets },
       ),
     ).rejects.toBeInstanceOf(CompiledBinaryVersionError);
+  });
+
+  test("build refuses stale generated decoders without running the build", async () => {
+    // Given a generated decoder module built from different schemas.
+    let buildCalls = 0;
+    const runner: CompiledBinaryBuildRunner = async () => {
+      buildCalls += 1;
+      return { success: true, logs: [], outputs: [] };
+    };
+
+    // When the compiled-binary build starts.
+    const build = buildCompiledBinary(
+      { target: "linux-x64", outfile: "./dist/lando-linux-x64" },
+      {
+        build: runner,
+        prepareHelperAssets: fixtureShimAssets,
+        prepareAuthoringKit: fixtureKitAssets,
+        compiledDecoderFingerprint: "different-schema-fingerprint",
+      },
+    );
+
+    // Then it refuses with the codegen remediation and never invokes Bun.build.
+    await expect(build).rejects.toThrow("Run `bun run codegen`, then retry.");
+    expect(buildCalls).toBe(0);
   });
 
   test("CLI reports a placeholder version as a clean failure", async () => {
@@ -342,4 +385,26 @@ describe("compiled binary OpenTUI native pruning", () => {
       outfile: "./dist/lando-windows-arm64.exe",
     });
   });
+});
+
+test("the build CLI refuses NODE_PRESERVE_SYMLINKS before bundling", async () => {
+  // Given: a build environment that preserves symlinked workspace paths.
+  const script = resolve(import.meta.dirname, "../../../scripts/build-compiled-binary.ts");
+  const outdir = await mkdtemp(resolve(tmpdir(), "lando-build-guard-"));
+  try {
+    // When: the build CLI starts.
+    const proc = Bun.spawn([process.execPath, script, "--outfile", resolve(outdir, "lando")], {
+      env: { ...process.env, NODE_PRESERVE_SYMLINKS: "1" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exit, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+
+    // Then: it exits before writing a binary and names the setting.
+    expect(exit).toBe(1);
+    expect(stderr).toContain("NODE_PRESERVE_SYMLINKS");
+    expect(await Bun.file(resolve(outdir, "lando")).exists()).toBe(false);
+  } finally {
+    await rm(outdir, { recursive: true, force: true });
+  }
 });

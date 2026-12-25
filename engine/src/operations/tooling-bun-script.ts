@@ -1,85 +1,134 @@
-import { Clock, Effect, Option } from "effect";
+import type { DiscoveredBunShellScript } from "@lando/landofile/bun-sh-discovery";
+import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
 
 import type { ToolingResult } from "@lando/sdk/app";
-import type { ShellExecError, ShellScriptOutsideRootError } from "@lando/sdk/errors";
-import { NotImplementedError, ToolingExecError } from "@lando/sdk/errors";
-import type { Environment } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, EventService } from "@lando/sdk/services";
-
-import { type DiscoveredBunShellScript, discoverBunShellScripts } from "@lando/landofile/bun-sh-discovery";
-import { readBunShellScript } from "@lando/landofile/bun-sh-script";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { runHostScript } from "../services/host-tooling-engine.ts";
-import { commandAliasConflictError, reservedTopLevelAliasOwner } from "./reserved-aliases.ts";
+import {
+  type ShellExecError,
+  type ShellScriptOutsideRootError,
+  ToolingCompileError,
+  ToolingExecError,
+} from "@lando/sdk/errors";
+import type {
+  AppPlanBase,
+  Environment,
+  ToolingInputRevision,
+  ToolingInvocationInput,
+} from "@lando/sdk/schema";
+import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
+import { Effect, Option } from "effect";
+import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
+import { confirmProjectHostApproval, missingProjectApproval } from "../project-approval/authorize.ts";
+import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
+import { HostExecutionDefaults } from "../services/host-execution-context.ts";
+import { validateHostShellScript } from "../services/host-shell-validation.ts";
+import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
+import { recoverToolingShellResult } from "../services/tooling-shell-result.ts";
+import { resolveBunShellScriptEnv } from "./bun-script-env.ts";
+import { EventInvocationSignal } from "./event-invocation.ts";
+import { commandAliasConflictError } from "./reserved-aliases.ts";
+import {
+  type PreparedBunShellScript,
+  bunShellScriptEnvironment,
+  prepareBunShellScript,
+  withBunShellScriptInputs,
+} from "./tooling-bun-script-input.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
-import { beginLiveToolingTree } from "./tooling-progress.ts";
+import { withLiveToolingTree } from "./tooling-progress.ts";
 
 const HOST_SERVICE = ":host";
 
-export const findBunShellScriptForName = (
-  scripts: ReadonlyArray<DiscoveredBunShellScript>,
-  name: string,
-): DiscoveredBunShellScript | undefined => {
-  const target = name.startsWith("app:") ? name : `app:${name}`;
-  return scripts.find((script) => script.id === target);
-};
+interface BunShellScriptOptions extends ToolingConsent {
+  readonly expectedInputRevision?: ToolingInputRevision;
+  readonly input?: ToolingInvocationInput;
+  readonly askMissingInput?: AskMissingToolingInput;
+  readonly cwd?: string;
+  readonly env?: Environment;
+  readonly hostIo?: "stdin" | "terminal";
+  readonly signal?: AbortSignal;
+  /** The caller's plan, so route-fact env values resolve without planning the app again. */
+  readonly plan?: AppPlanBase;
+}
 
-export const runBunShellScript = Effect.fnUntraced(function* (
+const withRouteEnv = Effect.fnUntraced(function* (
+  prepared: PreparedBunShellScript,
+  appRoot: string,
+  plan: AppPlanBase | undefined,
+) {
+  const routeEnv = yield* resolveBunShellScriptEnv({
+    task: prepared.metadata,
+    appRoot,
+    plan,
+  });
+  return { ...prepared, routeEnv } satisfies PreparedBunShellScript;
+});
+
+/** Admits the script's inputs and rejects syntax Bun Shell cannot run, before any progress or side effect. */
+const prepareHostScript = Effect.fnUntraced(function* (
   script: DiscoveredBunShellScript,
   appRoot: string,
-  options: {
-    readonly args?: ReadonlyArray<string>;
-    readonly cwd?: string;
-    readonly env?: Environment;
-    readonly hostIo?: "stdin" | "terminal";
-    readonly signal?: AbortSignal;
-  },
-): Effect.fn.Return<
-  ToolingResult,
-  | NotImplementedError
-  | ShellExecError
-  | ShellScriptOutsideRootError
-  | ToolingExecError
-  | import("@lando/sdk/errors").SecretStoreError
-  | import("@lando/sdk/errors").EnvironmentValueResolutionError,
-  PrivateFileAccessService | EnvironmentValueResolver | import("effect").Scope.Scope
-> {
-  if (script.service !== HOST_SERVICE) {
-    return yield* Effect.fail(
-      new NotImplementedError({
-        message: `.bun.sh script "${script.id}" declares service "${script.service}"; service-targeted .bun.sh scripts are not supported.`,
-        commandId: "tooling.run",
-        remediation:
-          "Remove the `service:` field (or set it to `:host`) so the script runs through the host engine, or move the body into a Landofile tooling task that targets the desired service.",
-      }),
-    );
+  options: BunShellScriptOptions,
+) {
+  const prepared = yield* prepareBunShellScript(script, options);
+  const scriptPath = yield* resolveScriptPath(script.path, [appRoot]);
+  yield* validateHostShellScript(script.id, scriptPath, prepared.redactionTokens);
+  return prepared;
+});
+
+const executePreparedBunShellScript = Effect.fnUntraced(function* (
+  prepared: PreparedBunShellScript,
+  appRoot: string,
+  options: BunShellScriptOptions,
+) {
+  const { script } = prepared;
+  const authorize = yield* readApprovedProjectScript;
+  const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
+  if (authorize === undefined) {
+    return yield* missingProjectApproval(appRoot, [{ kind: "script", file: script.path, path: [] }]);
   }
+  const staged = yield* stageApprovedProjectScript(
+    appRoot,
+    script.path,
+    yield* authorize(appRoot, script.path, script.relativePath, decide),
+  );
+  const signal = options.signal ?? (yield* EventInvocationSignal);
   const cwd = options.cwd ?? appRoot;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
-  const env = options.env === undefined ? undefined : yield* session.resolveEnvironment(options.env);
-  const result = yield* runHostScript(script.path, [appRoot], {
+  const resolved = options.env === undefined ? {} : yield* session.resolveEnvironment(options.env);
+  const env = bunShellScriptEnvironment(prepared, (yield* HostExecutionDefaults)?.env ?? process.env, {
+    ...(prepared.routeEnv ?? {}),
+    ...resolved,
+  });
+  const shell = yield* Effect.serviceOption(ShellRunner);
+  if (Option.isNone(shell))
+    return yield* Effect.fail(
+      new ToolingCompileError({
+        message: `ShellRunner is unavailable for script-backed tooling task ${script.id}.`,
+        tool: script.id,
+        remediation: "Provide the selected ShellRunner in the host tooling runtime.",
+      }),
+    );
+  const result = yield* runHostScript(staged.staged, [staged.temp], {
     cwd,
-    ...(options.args === undefined ? {} : { argv: options.args }),
-    ...(env === undefined ? {} : { env }),
+    argv: prepared.argv,
+    env,
     ...(options.hostIo === undefined ? {} : { hostIo: options.hostIo }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(signal === undefined ? {} : { signal }),
   }).pipe(
-    Effect.catchTag("ShellExecError", (shellError) =>
-      shellError.exitCode !== undefined || options.signal?.aborted === true
-        ? Effect.succeed({
-            // An interrupted script reports the conventional SIGINT status, like container tooling.
-            exitCode: options.signal?.aborted === true ? 130 : (shellError.exitCode ?? 1),
-            stdout: shellError.stdout ?? "",
-            stderr: shellError.stderr ?? "",
-          })
-        : Effect.fail(
-            new ToolingExecError({
-              message: `Script-backed tooling task ${script.id} failed: ${shellError.message}`,
-              tool: script.id,
-              remediation: `Inspect the tooling task ${script.id} output, fix the script, and rerun the command.`,
-              cause: shellError,
-            }),
-          ),
+    Effect.provideService(ShellRunner, shell.value),
+    recoverToolingShellResult<
+      ShellExecError | ShellScriptOutsideRootError,
+      ToolingExecError | ShellScriptOutsideRootError
+    >((shellError) =>
+      shellError._tag === "ShellScriptOutsideRootError"
+        ? shellError
+        : new ToolingExecError({
+            message: `Script-backed tooling task ${script.id} failed: ${shellError.message}`,
+            tool: script.id,
+            remediation: shellError.remediation,
+            cause: shellError,
+          }),
     ),
   );
   return {
@@ -91,42 +140,53 @@ export const runBunShellScript = Effect.fnUntraced(function* (
   } satisfies ToolingResult;
 }, Effect.scoped);
 
+export const runBunShellScript = Effect.fnUntraced(function* (
+  script: DiscoveredBunShellScript,
+  appRoot: string,
+  options: BunShellScriptOptions,
+) {
+  const scriptInputs = yield* prepareHostScript(script, appRoot, options);
+  const prepared = yield* withRouteEnv(scriptInputs, appRoot, options.plan);
+  return yield* withBunShellScriptInputs(prepared, executePreparedBunShellScript(prepared, appRoot, options));
+});
+
 export const runBunShellTooling = Effect.fn("AppOperation.bunShellTooling")(function* (
-  options: {
+  options: ToolingConsent & {
     readonly name: string;
-    readonly args?: ReadonlyArray<string>;
+    readonly expectedInputRevision?: ToolingInputRevision;
+    readonly input?: ToolingInvocationInput;
+    readonly askMissingInput?: AskMissingToolingInput;
     readonly cwd?: string;
     readonly env?: Environment;
     readonly hostIo?: "stdin" | "terminal";
     readonly signal?: AbortSignal;
     readonly relativePath?: string;
+    readonly plan?: AppPlanBase;
   },
   appRoot: string,
 ) {
-  const script = yield* options.relativePath === undefined
-    ? discoverBunShellScripts({ appRoot }).pipe(
-        Effect.map((scripts) => findBunShellScriptForName(scripts, options.name)),
-      )
-    : readBunShellScript(appRoot, options.relativePath);
+  const script = yield* resolveBunShellScript(appRoot, options.name);
   if (script === undefined) return undefined;
 
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
-  const reservedOwner = reservedTopLevelAliasOwner(toolingLookupKey);
+  const reservedOwner = reservedToolingNameOwner(toolingLookupKey);
   if (reservedOwner !== undefined) {
     return yield* Effect.fail(
       commandAliasConflictError(toolingLookupKey, `script-backed tooling task ${script.id}`),
     );
   }
 
-  const events = yield* Effect.serviceOption(EventService);
-  const progressEvents = Option.getOrUndefined(events);
-  const liveTree = progressEvents === undefined ? undefined : beginLiveToolingTree(progressEvents, script.id);
-  if (liveTree !== undefined) yield* liveTree.start;
-  const startedAt = yield* Clock.currentTimeMillis;
-  const exit = yield* Effect.result(withToolingOutput(runBunShellScript(script, appRoot, options)));
-  const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
-  if (liveTree !== undefined)
-    yield* liveTree.finish(exit._tag === "Success" ? exit.success.exitCode : 1, durationMs);
-  if (exit._tag === "Failure") return yield* Effect.fail(exit.failure);
-  return exit.success satisfies ToolingResult;
+  const scriptInputs = yield* prepareHostScript(script, appRoot, options);
+  const prepared = yield* withRouteEnv(scriptInputs, appRoot, options.plan);
+  return yield* withBunShellScriptInputs(
+    prepared,
+    Effect.gen(function* () {
+      const events = yield* Effect.serviceOption(EventService);
+      return yield* withLiveToolingTree(
+        withToolingOutput(executePreparedBunShellScript(prepared, appRoot, options)),
+        Option.getOrUndefined(events),
+        script.id,
+      );
+    }),
+  );
 });

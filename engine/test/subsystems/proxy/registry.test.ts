@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
-import { ConfigError, ProxyError } from "@lando/sdk/errors";
-import { RouterService } from "@lando/sdk/services";
+import { ConfigError, GlobalAppError, ProxyError } from "@lando/sdk/errors";
+import { GlobalAppService, RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
+import { CertificateAuthorityResolver } from "../../../src/plugins/certificate-authority-resolver.ts";
 import {
   type RouterServiceRegistration,
+  RouterServiceRegistry,
+  layerSelected,
   makeRouterServiceRegistry,
 } from "../../../src/subsystems/proxy/registry.ts";
+import { makeHarness } from "../../operations/start-progress-topology-support.ts";
 
 const first: RouterServiceRegistration = {
   id: "same",
@@ -78,4 +82,48 @@ test("missing configured router id fails rather than using the platform default"
       }),
     ),
   );
+});
+
+test("selected router prepare reports global coordination failure without starting the router", async () => {
+  const failure = new GlobalAppError({
+    operation: "paths",
+    message: "The global path could not be resolved.",
+    remediation: "Restore the global app path.",
+  });
+  const registry = makeRouterServiceRegistry({
+    registrations: [
+      {
+        ...first,
+        layer: Layer.succeed(
+          RouterService,
+          RouterService.of({
+            ...makeTestRouterService(),
+            prepare: () => Effect.die("Router started without global coordination."),
+          }),
+        ),
+      },
+    ],
+    configured: Effect.succeed(first.id),
+    platform: "linux",
+  });
+  const harness = makeHarness();
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const global = yield* GlobalAppService;
+      const router = yield* RouterService.pipe(
+        Effect.provide(layerSelected),
+        Effect.provideService(GlobalAppService, { ...global, paths: Effect.fail(failure) }),
+        Effect.provideService(RouterServiceRegistry, registry),
+        Effect.provideService(CertificateAuthorityResolver, {
+          resolve: Effect.die("Router prepare does not need a CA."),
+        }),
+      );
+      if (router.prepare === undefined) return yield* Effect.die("Router prepare is missing.");
+      return yield* Effect.result(router.prepare({ defaultDomain: "lndo.site" }));
+    }).pipe(Effect.provide(harness.layer)),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProxySetupError", remediation: failure.remediation, cause: failure },
+  });
 });

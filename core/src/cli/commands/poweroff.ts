@@ -1,220 +1,160 @@
-import { type Context, DateTime, Effect, Option, Schema } from "effect";
+import {
+  type PoweroffAppResult,
+  type PoweroffError,
+  type PoweroffOptions,
+  type PoweroffResult,
+  PoweroffResultSchema,
+  type PoweroffServices,
+  PoweroffStopError,
+  poweroff,
+  poweroffSteps,
+  shownScratchApps,
+} from "@lando/engine/operations/poweroff";
+import { hostProcessLabel, notStoppedMessage } from "@lando/engine/runtime/host-maintenance";
+import { type UiDocument, type UiRow, uiVerdict, worstUiTone } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countFooter } from "./panel-counts";
 
-import type { CacheError, LandoCommandError } from "@lando/sdk/errors";
-import { PostGlobalStopEvent, PreGlobalStopEvent } from "@lando/sdk/events";
-import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
-import { ConfigService, EventService, RuntimeProviderRegistry, ScratchAppService } from "@lando/sdk/services";
+export {
+  type PoweroffError,
+  type PoweroffOptions,
+  type PoweroffResult,
+  PoweroffResultSchema,
+  type PoweroffServices,
+  PoweroffStopError,
+  poweroff,
+};
 
-import { taggedErrorRemediation } from "@lando/engine/providers/managed";
-import { HostMaintenanceRegistry, teardownHostMaintainers } from "@lando/engine/runtime/host-maintenance";
-import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
-import { type AppsListEntry, listServices } from "./list";
+/** What poweroff asks before it deletes these scratch apps. */
+export const scratchDeletionQuestion = (ids: ReadonlyArray<string>) => {
+  const { shown, more } = shownScratchApps(ids);
+  const one = ids.length === 1;
+  return {
+    message: [
+      `Power off and delete ${one ? "this scratch app and its data" : `these ${ids.length} scratch apps and their data`}?`,
+      ...shown.map((id) => `  ${id}`),
+      ...(more === 0 ? [] : [`  and ${more} more; run \`lando scratch:list\` to see them all`]),
+      `Pass --keep-scratch to keep ${one ? "it" : "them"}.`,
+    ].join("\n"),
+    steps: poweroffSteps(ids),
+    alternative: "or pass --keep-scratch to delete no scratch app",
+  };
+};
 
-export interface RuntimeServiceStopResult {
-  readonly terminated: boolean;
-  readonly pid?: number;
-}
+const outcomeText: Record<PoweroffAppResult["outcome"], string> = {
+  stopped: "stopped",
+  unchanged: "nothing to stop",
+  destroyed: "destroyed",
+  skipped: "skipped",
+};
 
-export interface PoweroffOptions {
-  readonly keepGlobal?: boolean;
-  readonly keepScratch?: boolean;
-  readonly yes?: boolean;
-  readonly userDataRoot?: string;
-  readonly userCacheRoot?: string;
-  readonly stopApp?: (entry: AppsListEntry) => Promise<void>;
-  readonly stopRuntimeService?: (userDataRoot: string) => Promise<RuntimeServiceStopResult>;
-  readonly discoverContainers?: (userDataRoot: string) => Promise<ReadonlyArray<AppsListEntry>>;
-}
+const labelApp = (app: PoweroffAppResult, duplicates: ReadonlySet<string>): string =>
+  duplicates.has(app.appId) && app.appRoot !== "" ? `${app.appId} (${app.appRoot})` : app.appId;
 
-export interface PoweroffResult {
-  readonly appsPoweredOff: ReadonlyArray<string>;
-  readonly keptGlobalApp: boolean;
-  readonly keptScratchApps: number;
-  readonly runtimeServiceStopped: boolean;
-  readonly runtimeServicePid?: number;
-}
-
-export const PoweroffResultSchema = Schema.Struct({
-  appsPoweredOff: Schema.Array(Schema.String),
-  keptGlobalApp: Schema.Boolean,
-  keptScratchApps: Schema.Number,
-  runtimeServiceStopped: Schema.Boolean,
-  runtimeServicePid: Schema.optionalKey(Schema.Number),
-});
-
-const GLOBAL_APP_ID = "global";
-
-export class PoweroffStopError extends Schema.TaggedError<PoweroffStopError>()("PoweroffStopError", {
-  message: Schema.String,
-  appId: Schema.String,
-  providerId: Schema.String,
-  cause: Schema.Unknown,
-  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-}) {}
-
-export type PoweroffServices = ConfigService | EventService | RuntimeProviderRegistry | ScratchAppService;
-export type PoweroffError = CacheError | LandoCommandError | PoweroffStopError;
-
-const isScratch = (entry: AppsListEntry): boolean => entry.scratch === true;
-
-const stopDiscoveredApp = Effect.fnUntraced(function* (entry: AppsListEntry) {
-  if (isScratch(entry)) {
-    const scratches = yield* ScratchAppService;
-    yield* scratches.destroy(entry.appId, { keepVolumes: false, reason: "poweroff" });
-    return;
+export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
+  const ids = result.apps.map((app) => app.appId);
+  const duplicates = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
+  const rows: UiRow[] = result.apps.map((app) => {
+    const hook = app.landofileEvents;
+    const label = labelApp(app, duplicates);
+    if (hook?.status === "failed") {
+      return {
+        label,
+        tone: "error",
+        value: `${outcomeText[app.outcome]} (${hook.event} failed)`,
+        detail: hook.stepFailure.message.replace(/\s*\r?\n\s*/gu, " "),
+        remedy: hook.stepFailure.remediation.replace(/\s*\r?\n\s*/gu, " "),
+      };
+    }
+    if (app.outcome === "skipped") {
+      return {
+        label,
+        tone: "skipped",
+        value: "skipped",
+        ...(app.reason === undefined ? {} : { detail: app.reason }),
+      };
+    }
+    if (app.outcome === "unchanged") {
+      return { label, tone: "skipped", value: "nothing to stop" };
+    }
+    return {
+      label,
+      tone: "ok",
+      value: app.outcome === "destroyed" ? "scratch destroyed" : "stopped",
+    };
+  });
+  for (const process of result.backgroundServices.notStopped)
+    rows.push({
+      label: "background service",
+      tone: "warn",
+      value: "still running",
+      detail: hostProcessLabel(process),
+      remedy: "End it, then run `lando poweroff` again.",
+    });
+  const notes: string[] = [];
+  if (result.apps.length === 0) notes.push("No Lando apps to power off.");
+  if (result.keptGlobalApp) notes.push("Kept global app running.");
+  if (
+    result.keptScratchApps > 0 &&
+    !result.apps.some((app) => app.kind === "scratch" && app.outcome === "skipped")
+  ) {
+    const plural = result.keptScratchApps === 1 ? "" : "s";
+    notes.push(`Kept ${result.keptScratchApps} scratch app${plural} running.`);
   }
-  const registry = yield* RuntimeProviderRegistry;
-  const provider = yield* registry.select(ProviderId.make(entry.providerId));
-  const globalApp =
-    entry.appId === GLOBAL_APP_ID
-      ? { kind: "global" as const, id: AppId.make(entry.appId), root: AbsolutePath.make(entry.appRoot) }
-      : undefined;
-  if (globalApp !== undefined) {
-    const events = yield* EventService;
-    yield* events.publish(
-      PreGlobalStopEvent.make({
-        scope: "global",
-        app: globalApp,
-        triggeredBy: "apps:poweroff",
-        timestamp: yield* DateTime.now,
-      }),
+  if (result.backgroundServices.stopped.length > 0) notes.push("Stopped Lando's background services.");
+  const tone = rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info"));
+  return uiVerdict({
+    title: "Poweroff",
+    tone,
+    rows,
+    notes,
+    ...countFooter(result.apps.length, "app", " processed"),
+  });
+};
+
+export const renderPlainPoweroffResult = (result: PoweroffResult): string => {
+  const ids = result.apps.map((app) => app.appId);
+  const duplicates = new Set(ids.filter((id, index) => ids.indexOf(id) !== index));
+  const lines: string[] = [];
+  // An app whose post-step failed is reported only on its failure line, never as a plain success.
+  const clean = result.apps.filter((app) => app.landofileEvents?.status !== "failed");
+  const poweredOff = clean.filter((app) => app.outcome === "stopped");
+  const unchanged = clean.filter((app) => app.outcome === "unchanged");
+  const destroyed = clean.filter((app) => app.outcome === "destroyed");
+  if (poweredOff.length > 0)
+    lines.push(`Powered off: ${poweredOff.map((app) => labelApp(app, duplicates)).join(", ")}`);
+  if (unchanged.length > 0)
+    lines.push(`Nothing to stop: ${unchanged.map((app) => labelApp(app, duplicates)).join(", ")}`);
+  if (destroyed.length > 0)
+    lines.push(`Destroyed scratch apps: ${destroyed.map((app) => labelApp(app, duplicates)).join(", ")}`);
+  for (const app of result.apps) {
+    if (app.outcome === "skipped" && app.reason !== undefined)
+      lines.push(`Skipped ${labelApp(app, duplicates)}: ${app.reason}`);
+    const hook = app.landofileEvents;
+    if (hook?.status !== "failed") continue;
+    const { message, remediation } = hook.stepFailure;
+    const label = app.appRoot === "" ? app.appId : `${app.appId} (${app.appRoot})`;
+    lines.push(
+      `${label}: ${outcomeText[app.outcome]}, but ${hook.event} failed. ${message} ${remediation}`.replace(
+        /\s*\r?\n\s*/gu,
+        " ",
+      ),
     );
   }
-  const outcome = yield* provider.destroy(
-    { app: AppId.make(entry.appId) },
-    { volumes: false, removeState: false },
-  );
-  switch (outcome.kind) {
-    case "destroyed":
-      if (globalApp !== undefined) {
-        const events = yield* EventService;
-        yield* events.publish(
-          PostGlobalStopEvent.make({
-            scope: "global",
-            app: globalApp,
-            timestamp: yield* DateTime.now,
-          }),
-        );
-      }
-      return;
-    case "no-op":
-      return yield* Effect.fail(
-        new PoweroffStopError({
-          message: `Cannot stop ${entry.appId}: its provider has no applied plan.`,
-          appId: entry.appId,
-          providerId: String(provider.id),
-          cause: outcome,
-          remediation:
-            "Restore the app's applied state or stop its orphaned resources with `lando stop` from its app root, then retry poweroff.",
-        }),
-      );
-    default:
-      return outcome satisfies never;
-  }
-});
-
-export const renderPoweroffResult = (result: PoweroffResult): string => {
-  const lines: string[] = [];
-  if (result.appsPoweredOff.length === 0) {
-    lines.push("No Lando apps to power off.");
-  } else {
-    lines.push(`Powered off: ${result.appsPoweredOff.join(", ")}`);
-  }
+  if (lines.length === 0) lines.push("No Lando apps to power off.");
   if (result.keptGlobalApp) lines.push("kept global app running");
-  if (result.keptScratchApps > 0) {
+  if (
+    result.keptScratchApps > 0 &&
+    !result.apps.some((app) => app.kind === "scratch" && app.outcome === "skipped")
+  ) {
     const plural = result.keptScratchApps === 1 ? "" : "s";
     lines.push(`kept ${result.keptScratchApps} scratch app${plural} running`);
   }
-  if (result.runtimeServiceStopped) lines.push("Stopped Lando runtime service");
+  if (result.backgroundServices.stopped.length > 0) lines.push("Stopped Lando's background services");
+  const problem = notStoppedMessage(result.backgroundServices, "lando poweroff");
+  if (problem !== undefined) lines.push(`Warning: ${problem}`);
   return lines.join("\n");
 };
 
-const stopManagedRuntimeService = (
-  registry: Option.Option<Context.Service.Shape<typeof HostMaintenanceRegistry>>,
-  userDataRoot: string,
-): Promise<RuntimeServiceStopResult> => {
-  const platform = normalizeHostPlatform();
-  const paths = makeLandoPaths({ userDataRoot, platform });
-  return Option.match(registry, {
-    onNone: () => Promise.resolve({ terminated: false }),
-    onSome: (service) => Effect.runPromise(teardownHostMaintainers(service, { paths, platform })),
-  });
-};
-
-export function poweroff(
-  options: PoweroffOptions & { readonly stopApp: NonNullable<PoweroffOptions["stopApp"]> },
-): Effect.Effect<PoweroffResult, PoweroffError, ConfigService>;
-export function poweroff(
-  options?: PoweroffOptions,
-): Effect.Effect<PoweroffResult, PoweroffError, PoweroffServices>;
-export function poweroff(
-  options: PoweroffOptions = {},
-): Effect.Effect<PoweroffResult, PoweroffError, PoweroffServices> {
-  return poweroffOperation(options);
-}
-
-const poweroffOperation = Effect.fn("AppsPoweroff.poweroff")(function* (
-  options: PoweroffOptions,
-): Effect.fn.Return<PoweroffResult, PoweroffError, PoweroffServices> {
-  const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
-  const configService = yield* ConfigService;
-  const userDataRoot = options.userDataRoot ?? (yield* configService.get("userDataRoot"));
-  const list = yield* listServices({
-    includeScratch: true,
-    ...(userDataRoot === undefined ? {} : { userDataRoot }),
-    ...(options.userCacheRoot === undefined ? {} : { userCacheRoot: options.userCacheRoot }),
-    ...(options.discoverContainers === undefined ? {} : { discoverContainers: options.discoverContainers }),
-  });
-
-  const stopRuntimeService =
-    options.stopRuntimeService ??
-    ((root: string) => stopManagedRuntimeService(hostMaintenanceRegistry, root));
-
-  const targets: string[] = [];
-  let keptScratch = 0;
-  const stopOrder = (app: AppsListEntry): number =>
-    app.appId === GLOBAL_APP_ID ? 2 : isScratch(app) ? 1 : 0;
-  for (const app of [...list.apps].sort((left, right) => stopOrder(left) - stopOrder(right))) {
-    if (app.providerId === "cache" && !isScratch(app)) continue;
-    if (options.keepGlobal === true && app.appId === GLOBAL_APP_ID) continue;
-    if (options.keepScratch === true && isScratch(app)) {
-      keptScratch += 1;
-      continue;
-    }
-    const injectedStop = options.stopApp;
-    const stop: Effect.Effect<void, unknown, Exclude<PoweroffServices, ConfigService>> = injectedStop ===
-    undefined
-      ? stopDiscoveredApp(app)
-      : Effect.tryPromise({ try: () => injectedStop(app), catch: (cause) => cause });
-    yield* stop.pipe(
-      Effect.mapError((cause) =>
-        cause instanceof PoweroffStopError
-          ? cause
-          : new PoweroffStopError({
-              message: `Failed to power off ${app.appId}.`,
-              appId: app.appId,
-              providerId: app.providerId,
-              cause,
-              remediation: isScratch(app)
-                ? `${taggedErrorRemediation(cause) ?? "Resolve the scratch cleanup failure."} Run \`lando scratch gc --prune\`, then retry poweroff; the managed runtime has been left available.`
-                : (taggedErrorRemediation(cause) ??
-                  "Resolve the app stop failure and retry poweroff; the managed runtime has been left available."),
-            }),
-      ),
-    );
-    targets.push(app.appId);
-  }
-
-  const runtimeServiceResult =
-    userDataRoot === undefined
-      ? { terminated: false }
-      : yield* Effect.promise(() => stopRuntimeService(userDataRoot));
-
-  return {
-    appsPoweredOff: targets,
-    keptGlobalApp: options.keepGlobal === true,
-    keptScratchApps: keptScratch,
-    runtimeServiceStopped: runtimeServiceResult.terminated,
-    ...(runtimeServiceResult.pid === undefined ? {} : { runtimeServicePid: runtimeServiceResult.pid }),
-  };
-});
+export const renderPoweroffResult = (result: PoweroffResult, ctx?: RenderContext): string =>
+  renderUiResult(buildPoweroffDocument(result), ctx, () => renderPlainPoweroffResult(result));

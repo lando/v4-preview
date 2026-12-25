@@ -3,8 +3,6 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import { CapabilityError, ComposeKeyRejectedError } from "@lando/core/errors";
 import {
   ComposePreservedPathKey,
@@ -15,14 +13,11 @@ import {
   type ProviderCapabilities,
   ServiceName,
 } from "@lando/core/schema";
-import { AppPlanner } from "@lando/core/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
+import { PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { getLandofileAppRoot, rememberLandofileAppRoot } from "@lando/landofile/app-root-provenance";
 import {
   type ComposeDispositionMatch,
   analyzeComposeDispositions,
@@ -30,7 +25,10 @@ import {
 import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { loadLandofileFile } from "@lando/landofile/service";
+import { makeLandoPaths } from "@lando/paths";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { COMPOSE_FIXTURE_ASSERTIONS } from "./compose-fixture-assertion-metadata.ts";
 import { assertFixtureServiceOutcomes, materializeFixtureEnvFiles } from "./compose-fixture-outcomes.ts";
 import {
@@ -86,7 +84,9 @@ const fixtureCases: ReadonlyArray<FixtureCase> = await Promise.all(
 );
 
 const registryLayer = PluginRegistryLayer.layerWith({ app: false, user: false });
-const plannerLayer = AppPlannerLayer.layer.pipe(Layer.provide(BunFileSystem.layer));
+const plannerLayer = AppPlannerLayer.layer.pipe(
+  Layer.provide(Layer.mergeAll(BunFileSystem.layer, Layer.succeed(PathsService, makeLandoPaths()))),
+);
 const nativeCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeSpec: "native",
@@ -129,36 +129,43 @@ const loadYamlExit = async (dir: string, content: string) => {
   };
 };
 
-const compileFixture = (landofile: LandofileShape) => {
-  const root = getLandofileAppRoot(landofile) ?? process.cwd();
+const compileFixture = (landofile: LandofileShape, root: string) => {
   return loadAuthoredDocuments(
     [{ file: join(root, ".lando.yml"), value: Schema.encodeSync(LandofileShape)(landofile) }],
     { appRoot: root, file: join(root, ".lando.yml") },
   );
 };
-const planLandofile = (landofile: LandofileShape, capabilities: ProviderCapabilities = nativeCapabilities) =>
-  Effect.flatMap(compileFixture(landofile), (compiled) =>
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, capabilities)),
-  ).pipe(Effect.provide(plannerLayer), Effect.provide(registryLayer), Effect.runPromise);
-
-const planLandofileExit = (landofile: LandofileShape, capabilities: ProviderCapabilities) =>
-  Effect.flatMap(compileFixture(landofile), (compiled) =>
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, capabilities)),
-  ).pipe(Effect.provide(plannerLayer), Effect.provide(registryLayer), Effect.runPromiseExit);
-
-const asComposeLandofile = (landofile: LandofileShape, dir: string): LandofileShape =>
-  rememberLandofileAppRoot<LandofileShape>(
-    {
-      ...landofile,
-      services: Object.fromEntries(
-        Object.entries(landofile.services ?? {}).map(([name, service]) => [
-          name,
-          { ...service, type: "compose", home: false },
-        ]),
-      ),
-    },
-    dir,
+const planLandofile = (
+  landofile: LandofileShape,
+  root: string,
+  capabilities: ProviderCapabilities = nativeCapabilities,
+) =>
+  Effect.flatMap(compileFixture(landofile, root), (compiled) =>
+    planWithCapabilities(compiled, capabilities),
+  ).pipe(
+    Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
+    Effect.provide(registryLayer),
+    Effect.runPromise,
   );
+
+const planLandofileExit = (landofile: LandofileShape, root: string, capabilities: ProviderCapabilities) =>
+  Effect.flatMap(compileFixture(landofile, root), (compiled) =>
+    planWithCapabilities(compiled, capabilities),
+  ).pipe(
+    Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
+    Effect.provide(registryLayer),
+    Effect.runPromiseExit,
+  );
+
+const asComposeLandofile = (landofile: LandofileShape): LandofileShape => ({
+  ...landofile,
+  services: Object.fromEntries(
+    Object.entries(landofile.services ?? {}).map(([name, service]) => [
+      name,
+      { ...service, type: "compose", home: false },
+    ]),
+  ),
+});
 
 const stubComposeConfigFiles = async (dir: string, landofile: LandofileShape) => {
   for (const definition of Object.values(landofile.configs ?? {})) {
@@ -171,7 +178,7 @@ const stubComposeConfigFiles = async (dir: string, landofile: LandofileShape) =>
 const loadPlannableFixture = async (dir: string, fixture: FixtureCase): Promise<LandofileShape> => {
   const loaded = await loadYamlExit(dir, `name: ${fixture.id}\n${fixture.content}`);
   if (!Exit.isSuccess(loaded.exit)) throw new ComposeFixtureInvariantError();
-  const landofile = asComposeLandofile(loaded.exit.value, dir);
+  const landofile = asComposeLandofile(loaded.exit.value);
   await stubComposeConfigFiles(dir, landofile);
   return landofile;
 };
@@ -229,10 +236,10 @@ describe("Compose conformance fixtures", () => {
         if (!Exit.isSuccess(loaded.exit)) return;
         await materializeFixtureEnvFiles(dir, loaded.exit.value);
         await stubComposeConfigFiles(dir, loaded.exit.value);
-        const composeLandofile = asComposeLandofile(loaded.exit.value, dir);
+        const composeLandofile = asComposeLandofile(loaded.exit.value);
 
         // When
-        const plan = await planLandofile(composeLandofile);
+        const plan = await planLandofile(composeLandofile, dir);
 
         // Then
         const executedAssertionCount = assertFixtureServiceOutcomes(fixture.matches, {
@@ -346,7 +353,7 @@ describe("Compose service-field capability gate", () => {
         await materializeFixtureEnvFiles(dir, landofile);
 
         // When
-        const error = failureOf(await planLandofileExit(landofile, restrictedCapabilities));
+        const error = failureOf(await planLandofileExit(landofile, dir, restrictedCapabilities));
 
         // Then
         expect(error).toBeInstanceOf(CapabilityError);
@@ -366,7 +373,7 @@ describe("Compose service-field capability gate", () => {
         await materializeFixtureEnvFiles(dir, landofile);
 
         // When
-        const plan = await planLandofile(landofile, nativeCapabilities);
+        const plan = await planLandofile(landofile, dir, nativeCapabilities);
 
         // Then
         expect(plan.services[ServiceName.make(service)]).toBeDefined();

@@ -3,15 +3,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as ConfigLayer from "@lando/engine/services/config";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { LandofileService } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import {
   appConfigMcpSpecs,
   appConfigOptionsFromInput,
   appConfigSpec,
-} from "../../src/cli/command-specs/app/config/index.ts";
-import { AppConfigResultSchema, appConfig } from "../../src/cli/commands/app-config.ts";
+} from "../../src/cli/command-specs/app-config.ts";
 import type { AppConfigOptions } from "../../src/cli/commands/app-config.ts";
+import { AppConfigResultSchema, appConfig } from "../../src/cli/commands/app-config.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 
 let dir = "";
@@ -31,29 +33,55 @@ const layer = Layer.merge(
 );
 const run = (options: AppConfigOptions) =>
   Effect.runPromise(
-    appConfig({ ...options, cwd: dir }).pipe(Effect.provide(layer), Effect.provide(ConfigLayer.layer)),
+    appConfig({ ...options, cwd: dir }).pipe(
+      Effect.provide(layer),
+      Effect.provide(ConfigLayer.layer),
+      Effect.provide(PrivateFileAccessService.layer),
+    ),
   );
 
 describe("raw and merged inspection", () => {
-  test("exposes final-invalid authored layers without finalizing", async () => {
-    await write(".lando.base.yml", "name: inspection\nservices:\n  web:\n    primary: true\n");
+  test("raw inspection retains misplaced directives with substring-only redaction", async () => {
     await write(
       ".lando.yml",
-      'services:\n  web:\n    primary: maybe\n    working_dir: /site\nx-deferred: "{{ load(./missing.yml) }}"\n',
+      "name: inspection\nservices:\n  web:\n    logs:\n      - id: !override access\n        path: /tmp/log\n    environment:\n      DB_PASSWORD: private-canary\n",
     );
     const raw = await run({ source: "raw" });
     expect(raw).toMatchObject({
       source: "raw",
       layers: [
-        { layer: "base", document: { services: { web: { primary: true } } } },
-        { layer: "canonical", document: { services: { web: { working_dir: "/site", primary: "maybe" } } } },
+        {
+          document: {
+            services: {
+              web: { logs: [{ id: { _tag: "LandofileOverride", value: "access" }, path: "/tmp/log" }] },
+            },
+          },
+        },
+      ],
+      redactionTokens: ["private-canary"],
+    });
+    await expect(run({ source: "merged" })).rejects.toMatchObject({ _tag: "LandofileValidationError" });
+  });
+
+  test("exposes final-invalid authored layers without finalizing", async () => {
+    await write(".lando.base.yml", "name: inspection\nservices:\n  web:\n    init: true\n");
+    await write(
+      ".lando.yml",
+      'services:\n  web:\n    init: maybe\n    working_dir: /site\nx-deferred: "{{ load(./missing.yml) }}"\n',
+    );
+    const raw = await run({ source: "raw" });
+    expect(raw).toMatchObject({
+      source: "raw",
+      layers: [
+        { layer: "base", document: { services: { web: { init: true } } } },
+        { layer: "canonical", document: { services: { web: { working_dir: "/site", init: "maybe" } } } },
       ],
     });
-    await write(".lando.yml", "services:\n  web:\n    primary: maybe\n    working_dir: /site\n");
+    await write(".lando.yml", "services:\n  web:\n    init: maybe\n    working_dir: /site\n");
     const merged = await run({ source: "merged" });
     expect(merged).toMatchObject({
       source: "merged",
-      landofile: { services: { web: { primary: "maybe", workingDirectory: "/site" } } },
+      landofile: { services: { web: { init: "maybe", working_dir: "/site" } } },
     });
   });
 
@@ -96,6 +124,40 @@ describe("raw and merged inspection", () => {
     });
   });
 
+  test("selects a list entry by a field in each raw layer and in the merged tree", async () => {
+    await write(".lando.base.yml", "name: inspection\nx-jobs:\n  - name: report\n    every: 1h\n");
+    await write(".lando.yml", "x-jobs:\n  - name: cleanup\n    every: 1d\n  - name: report\n    every: 2h\n");
+    const key = "x-jobs[name=report].every";
+    expect(await run({ source: "raw", subcommand: "get", key })).toMatchObject({
+      value: [
+        { layer: "base", document: "1h" },
+        { layer: "canonical", document: "2h" },
+      ],
+    });
+    expect(await run({ source: "merged", subcommand: "get", key })).toMatchObject({ value: "2h" });
+    const missing = await run({ source: "merged", subcommand: "get", key: "x-jobs[name=nightly]" });
+    expect(Object.hasOwn(missing, "value")).toBe(false);
+  });
+
+  test("refuses a raw read when one layer has two entries with the field, though the merged tree has one", async () => {
+    await write(
+      ".lando.base.yml",
+      "name: inspection\nx-jobs:\n  - name: report\n    every: 1h\n  - name: report\n    every: 3h\n",
+    );
+    await write(".lando.yml", "x-jobs:\n  - name: report\n    every: 2h\n");
+    const key = "x-jobs[name=report].every";
+    await expect(run({ source: "raw", subcommand: "get", key })).rejects.toMatchObject({
+      _tag: "LandofileWriteValidationError",
+      file: join(dir, ".lando.base.yml"),
+      issues: [{ path: ["x-jobs"], reason: "ambiguous-selector" }],
+    });
+    expect(await run({ source: "merged", subcommand: "get", key })).toMatchObject({ value: "2h" });
+    await write(".lando.yml", "x-other: true\n");
+    await expect(run({ source: "merged", subcommand: "get", key })).rejects.toMatchObject({
+      issues: [{ reason: "ambiguous-selector" }],
+    });
+  });
+
   test("retains the selector when every raw layer matches", async () => {
     await write(".lando.base.yml", "name: base\n");
     await write(".lando.yml", "name: canonical\n");
@@ -132,11 +194,51 @@ describe("raw and merged inspection", () => {
       ".lando.yml",
       "services:\n  web:\n    environment:\n      PASSWORD: top-canary\nx-echo: base-canary=with-equals\n",
     );
-    const result = await run({ source: "merged", path: "x-echo" });
-    expect("redactionTokens" in result ? result.redactionTokens : []).toEqual(
-      expect.arrayContaining(["base-canary=with-equals", "top-canary", "directive-canary"]),
+    const redaction = makeRedactionService();
+    const text = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* appConfig({ source: "merged", path: "x-echo", cwd: dir });
+        return (yield* redaction.forProfile("secrets")).redactString(
+          "base-canary=with-equals top-canary directive-canary base-canary=with-equals-suffix",
+        );
+      }).pipe(
+        Effect.provideService(RedactionService, redaction),
+        Effect.provide(layer),
+        Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
+      ),
     );
+    expect(text).toBe("[redacted] [redacted] [redacted] base-canary=with-equals-suffix");
   });
+
+  test.each(["raw", "merged"] as const)(
+    "%s keeps canonical literals whole-token and local values substring",
+    async (source) => {
+      await write(
+        ".lando.yml",
+        "name: inspection\nservices:\n  web:\n    environment:\n      DB_PASSWORD: wordpress\n",
+      );
+      await write(
+        ".lando.local.yml",
+        "services:\n  web:\n    environment:\n      LOCAL_PASSWORD: localword\n",
+      );
+      const redaction = makeRedactionService();
+      const text = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* appConfig({ source, cwd: dir });
+          return (yield* redaction.forProfile("secrets")).redactString(
+            "wordpress wordpress-seo localword-seo",
+          );
+        }).pipe(
+          Effect.provideService(RedactionService, redaction),
+          Effect.provide(layer),
+          Effect.provide(ConfigLayer.layer),
+          Effect.provide(PrivateFileAccessService.layer),
+        ),
+      );
+      expect(text).toBe("[redacted] wordpress-seo [redacted]-seo");
+    },
+  );
 
   test("result schemas reject incomplete resolved views and malformed writes", () => {
     expect(Schema.is(AppConfigResultSchema)({ source: "resolved", landofile: { runtime: "invalid" } })).toBe(

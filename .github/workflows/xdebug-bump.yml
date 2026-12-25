@@ -1,0 +1,40 @@
+name: xdebug-bump
+
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: xdebug-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: xdebug-bump
+      branch: automation/xdebug-bump
+      owned-paths: plugins/service-lando/src/services/php-xdebug-pins.json
+      test-selection: xdebug-bump
+      prepare: |
+        CANDIDATE="plugins/service-lando/src/services/php-xdebug-pins.json"
+        git show "origin/main:$CANDIDATE" > "$MAINT_STATE_DIR/xdebug-baseline.json"
+        bun run update:xdebug "$MAINT_STATE_DIR/xdebug-baseline.json"
+      check-and-report: |
+        CANDIDATE="plugins/service-lando/src/services/php-xdebug-pins.json"
+        CHANGED="$(bun run scripts/report-xdebug-update.ts "$MAINT_STATE_DIR/xdebug-baseline.json" "$CANDIDATE" --changed-versions)"
+        if [ -n "$CHANGED" ]; then
+          mapfile -t PHP_VERSIONS <<< "$CHANGED"
+          bun run scripts/check-xdebug-build.ts "${PHP_VERSIONS[@]}"
+        fi
+        printf '%s\n' "bump Xdebug pins" > "$MAINT_TITLE_FILE"
+        bun run scripts/report-xdebug-update.ts "$MAINT_STATE_DIR/xdebug-baseline.json" "$CANDIDATE" > "$MAINT_BODY_FILE"

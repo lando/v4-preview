@@ -1,0 +1,9 @@
+{
+  "name": "node-stop-install",
+  "private": true,
+  "engines": { "node": "22" },
+  "scripts": {
+    "preinstall": "echo installing > /app/installing.txt; trap 'echo install-interrupted TERM > /app/install-interrupted.txt; exit 143' TERM; while :; do sleep 0.2; done",
+    "start": "node server.mjs"
+  }
+}

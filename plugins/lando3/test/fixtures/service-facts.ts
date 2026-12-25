@@ -1,0 +1,96 @@
+import type { Lando3TranslatorPorts } from "../../src/contract.ts";
+
+export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
+  apache: { versions: [], listener: { port: 80 }, httpPort: 80, appMountTarget: "/app" },
+  compose: { versions: [], appMountTarget: "/app" },
+  dotnet: {
+    versions: ["8.0", "9.0"],
+    listener: { port: 5000, variable: "ASPNETCORE_HTTP_PORTS" },
+    httpPort: 5000,
+    appMountTarget: "/app",
+  },
+  elasticsearch: { versions: ["8"], listener: { port: 9200, variable: "http.port" } },
+  go: {
+    versions: ["1.22", "1.23"],
+    listener: { port: 8080, variable: "PORT" },
+    httpPort: 8080,
+    appMountTarget: "/app",
+  },
+  lando: { versions: [], appMountTarget: "/app" },
+  localstack: { versions: [], listener: { port: 4566 }, httpPort: 4566 },
+  mailhog: { versions: [], listener: { port: 1025 }, httpPort: 8025 },
+  mailpit: { versions: [], listener: { port: 1025 }, httpPort: 8025 },
+  mariadb: {
+    versions: ["11.4"],
+    listener: { port: 3306, variable: "MYSQL_TCP_PORT" },
+    configTargets: { server: "/etc/mysql/conf.d/99-lando.cnf" },
+  },
+  meilisearch: { versions: ["1"], listener: { port: 7700 }, httpPort: 7700 },
+  memcached: { versions: [], listener: { port: 11211 } },
+  minio: { versions: [], listener: { port: 9000 }, httpPort: 9000 },
+  mongodb: {
+    versions: ["7"],
+    listener: { port: 27017 },
+    configTargets: { server: "/etc/lando/mongod.conf" },
+  },
+  mssql: { versions: ["2019", "2022"], listener: { port: 1433, variable: "MSSQL_TCP_PORT" } },
+  mysql: {
+    versions: ["8.0", "8.4", "9.7"],
+    listener: { port: 3306, variable: "MYSQL_TCP_PORT" },
+    configTargets: { server: "/etc/mysql/my.cnf" },
+  },
+  nginx: { versions: [], listener: { port: 80 }, httpPort: 80, appMountTarget: "/app" },
+  node: {
+    versions: ["lts", "22", "24", "26"],
+    listener: { port: 3000, variable: "PORT" },
+    httpPort: 3000,
+    appMountTarget: "/app",
+  },
+  opensearch: { versions: ["2"], listener: { port: 9200, variable: "http.port" }, httpPort: 9200 },
+  php: {
+    versions: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"],
+    listener: { port: 80 },
+    httpPort: 80,
+    appMountTarget: "/app",
+    composer: {
+      majors: { "2": "2.10.2" },
+      defaultVersion: "2.10.2",
+      exactVersionsFor: (phpVersion) =>
+        phpVersion === "8.5" || phpVersion === "8.6" ? ["2.10.2"] : ["2.7.7", "2.10.2"],
+    },
+  },
+  phpmyadmin: { versions: ["5", "latest"], listener: { port: 80, variable: "APACHE_PORT" }, httpPort: 80 },
+  postgres: {
+    versions: ["15", "16", "17", "18", "19"],
+    listener: { port: 5432, variable: "PGPORT" },
+    configTargets: { server: "/etc/lando/postgresql.conf" },
+  },
+  python: {
+    versions: ["3.12"],
+    listener: { port: 8000, variable: "PORT" },
+    httpPort: 8000,
+    appMountTarget: "/app",
+  },
+  rabbitmq: {
+    versions: ["3", "4"],
+    listener: { port: 5672, variable: "RABBITMQ_NODE_PORT" },
+    httpPort: 15672,
+  },
+  redis: { versions: ["7"], listener: { port: 6379 } },
+  ruby: {
+    versions: ["3.3"],
+    listener: { port: 3000, variable: "PORT" },
+    httpPort: 3000,
+    appMountTarget: "/app",
+  },
+  solr: {
+    versions: ["9"],
+    listener: { port: 8983 },
+    httpPort: 8983,
+    configTargets: { dir: "/etc/lando/solr/conf" },
+  },
+  static: { versions: ["nginx", "caddy"], listener: { port: 80 }, httpPort: 80, appMountTarget: "/app" },
+  tomcat: { versions: ["9", "10", "11"], listener: { port: 8080 }, httpPort: 8080, appMountTarget: "/app" },
+  valkey: { versions: [], listener: { port: 6379 } },
+  varnish: { versions: ["6", "7"], listener: { port: 80 }, httpPort: 80 },
+};

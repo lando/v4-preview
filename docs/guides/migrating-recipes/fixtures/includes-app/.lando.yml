@@ -19,8 +19,9 @@ includes:
   - ./fragments/extra.yml
 services:
   appserver:
+    allowOverride: true
     composer: "{{ recipe.composer }}"
-    dependsOn:
+    depends_on:
       - database
     framework: none
     port: 80
@@ -29,13 +30,9 @@ services:
   database:
     type: "{{ recipe.database }}"
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    service: appserver
   php:
     cmds:
       - php
     description: "Run the PHP CLI inside the appserver service."
+    wrapper: true
     service: appserver

@@ -1,16 +1,39 @@
 import { isAbsolute, resolve, win32 } from "node:path";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import {
-  AppPlan,
-  type AppPlan as AppPlanShape,
+  AppId,
+  AppliedAppPlan,
   type MountPlan,
   PortablePath,
   duplicateMountTarget,
   orderMounts,
 } from "@lando/sdk/schema";
 import { Option, Predicate, Schema } from "effect";
+import { migrateAppliedInit } from "./applied-init-migrate.ts";
+import { migrateAppliedNames } from "./applied-names-migrate.ts";
+import { visitAppliedNetworkVocabulary } from "./applied-network-vocabulary.ts";
+import { projectHistoricalAppliedPlan } from "./applied-primary-migrate.ts";
+import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.ts";
 
-/** Durable applied-plan frame version after the one-mount-list shape. */
-export const APPLIED_STATE_VERSION = 2;
+/**
+ * Durable applied-plan frame version: v9 added keepAlive intent; v10 RouteText descriptors; v12
+ * planned listen ports; v13 route fact members on RouteText parts; v14 optional data-version contracts.
+ * v15 adds publicPort and scheme members on RouteText parts; v16 adds optional service dotenv.
+ * v17 replaces per-service primary flags with one optional plan-level service name.
+ * v18 adds inline mounts: read-only files whose content the plan carries.
+ * v19 adds optional parked services.
+ * v20 adds an optional bind syncOwner (a generated job's bind realized by another service's sync volume)
+ * and the generated-job file-sync policy reason.
+ * v21 adds optional fresh-volume root initialization intent on volume mounts.
+ * v22 adds the required resolved main-process identity `ServicePlan.processUser`.
+ * v23 adds optional `ServicePlan.documentRoot`.
+ * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
+ * v25 adds optional `ServicePlan.keyValueEndpoint`.
+ * v26 adds optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`: where each secret goes and
+ * what it is read from.
+ * v27 adds the scratch-app file-sync policy reason.
+ */
+export const APPLIED_STATE_VERSION = 27;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -248,32 +271,94 @@ const migrateV1PlanRaw = (raw: unknown): unknown | null => {
   return { ...rest, services: nextServices };
 };
 
+const isMigratableVersion = (version: number): boolean =>
+  Number.isInteger(version) && version >= 1 && version < APPLIED_STATE_VERSION;
+const isAppId = Schema.is(Schema.toEncoded(AppId));
+const decodePlan = Schema.decodeUnknownOption(AppliedAppPlan);
+
+// Preserve the old create decision rather than applying today's planner precedence.
+const legacyProcessUser = (service: Record<string, unknown>): unknown => {
+  const projectUser = service.projectUser;
+  const extensions = service.extensions;
+  if (
+    isPlainRecord(extensions) &&
+    extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber" &&
+    isPlainRecord(projectUser) &&
+    typeof projectUser.name === "string" &&
+    /^[0-9]+$/u.test(projectUser.name) &&
+    typeof projectUser.uid === "number" &&
+    typeof projectUser.gid === "number"
+  )
+    return { source: "project-user", user: `${projectUser.uid}:${projectUser.gid}` };
+  const user = service.user;
+  return typeof user === "string" && user.length > 0 ? { source: "user", user } : { source: "image" };
+};
+
+const projectLegacyProcessUsers = (raw: unknown): unknown => {
+  if (!isPlainRecord(raw)) return raw;
+  const services = raw.services;
+  if (!isPlainRecord(services)) return raw;
+  let changed = false;
+  const next = Object.fromEntries(
+    Object.entries(services).map(([name, service]) => {
+      if (!isPlainRecord(service) || service.processUser !== undefined) return [name, service];
+      changed = true;
+      return [name, { ...service, processUser: legacyProcessUser(service) }];
+    }),
+  );
+  return changed ? { ...raw, services: next } : raw;
+};
+
 /**
- * State-store `onVersionMismatch` migrator for a single applied `AppPlan`.
+ * State-store `onVersionMismatch` migrator for a single applied `AppPlanBase`.
  * Receives the raw frame payload and stamped version; returns a decoded plan or
  * null when the shape cannot be converted (bucket treats null as absent).
  */
-export const migrateAppliedPlan = (raw: unknown, fromVersion: number): AppPlanShape | null => {
-  if (fromVersion !== 1) return null;
-  const transformed = migrateV1PlanRaw(raw);
-  if (transformed === null) return null;
-  return Option.getOrNull(Schema.decodeUnknownOption(AppPlan)(transformed));
+export const migrateAppliedPlanWithCoordinate = (
+  raw: unknown,
+  fromVersion: number,
+): AppliedAppPlan | string => {
+  if (!isMigratableVersion(fromVersion)) return "version";
+  // v4 records predate the exclusive SQLite branch, v5 records predate the optional service
+  // pullPolicy, and v6 records predate the optional project-user plan fields. v8 predates keepAlive
+  // intent, v8 and v9 predate RouteText environment values, v11 predates the optional
+  // plannedPort, v12 predates the optional RouteText part member, and v13 predates optional
+  // service dataVersion. v14 predates the publicPort and scheme members, v15 predates the optional
+  // service dotenv, v17 predates inline mounts, v18 predates parked services, and v19 predates bind
+  // sync owners and the generated-job reason. These additions need no rewrite.
+  // No v5 record holds a Compose pull_policy knob, because no provider ever declared it.
+  const initialized =
+    fromVersion >= 3 ? raw : migrateAppliedInit(fromVersion === 1 ? migrateV1PlanRaw(raw) : raw);
+  const transformed = fromVersion >= 4 ? initialized : migrateAppliedNames(initialized);
+  const migrated = visitAppliedNetworkVocabulary(transformed, fromVersion < 8);
+  if (typeof migrated === "string") return migrated;
+  // v17 frames already name their primary at plan level and were written without events.
+  const projected = fromVersion < 17 ? projectHistoricalAppliedPlan(migrated) : migrated;
+  const withProcessUser = fromVersion < 22 ? projectLegacyProcessUsers(projected) : projected;
+  return Option.getOrElse(decodePlan(withProcessUser), () => "plan");
+};
+
+export const migrateAppliedPlan = (raw: unknown, fromVersion: number): AppliedAppPlan | null => {
+  const result = migrateAppliedPlanWithCoordinate(raw, fromVersion);
+  return typeof result === "string" ? null : result;
 };
 
 /**
  * Record-layout migration is atomic: losing any app would erase its ownership claim.
  */
-export const migrateAppliedPlansRecord = (
+export const migrateAppliedPlansRecordWithCoordinate = (
   raw: unknown,
   fromVersion: number,
-): Readonly<Record<string, AppPlanShape>> | null => {
-  if (fromVersion !== 1) return null;
-  if (!Predicate.isObject(raw) || Array.isArray(raw)) return null;
-  const next: Record<string, AppPlanShape> = {};
-  for (const [id, plan] of Object.entries(raw)) {
-    const migrated = migrateAppliedPlan(plan, 1);
-    if (migrated === null) return null;
-    next[id] = migrated;
+): Readonly<Record<string, AppliedAppPlan>> | string => {
+  if (!isMigratableVersion(fromVersion)) return "version";
+  if (!isPlainRecord(raw)) return "apps";
+  const next: [string, AppliedAppPlan][] = [];
+  for (const [index, [id, plan]] of Object.entries(raw).entries()) {
+    if (!isAppId(id)) return `apps[${index}].id`;
+    const migrated = migrateAppliedPlanWithCoordinate(plan, fromVersion);
+    if (typeof migrated === "string") return `apps[${index}].${migrated}`;
+    if (id !== migrated.id) return `apps[${index}].id`;
+    next.push([id, migrated]);
   }
-  return next;
+  return Object.fromEntries(next);
 };

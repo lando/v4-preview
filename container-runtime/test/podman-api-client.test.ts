@@ -4,9 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeRedactionService } from "@lando/redaction/service";
-import { Cause, Effect, Exit, Option, Stream } from "effect";
-
 import { ProviderCapabilityError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 
 import { LIBPOD_API_PREFIX, isNamedPipeEndpoint, makePodmanApiClient } from "../src/podman/api-client.ts";
 
@@ -174,7 +173,7 @@ describe("Podman API client", () => {
 
   test("classifies malformed transport responses as internal with provider context", async () => {
     await withSocketServer(
-      () => "not-http",
+      () => "not-http\r\n\r\n",
       async ({ endpoint }) => {
         // Given
         const request = makePodmanApiClient(endpoint, ctx).request;

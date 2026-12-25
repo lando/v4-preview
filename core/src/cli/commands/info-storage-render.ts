@@ -1,8 +1,7 @@
-import type { SummaryField } from "@lando/renderer/summary";
 import type { InfoAppService } from "@lando/sdk/app";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { ServiceInfoMount } from "@lando/sdk/schema";
-
-import { escapeDiagnosticText } from "../diagnostic-text";
+import type { UiField } from "@lando/sdk/ui";
 
 /**
  * Storage presentation for `lando info`: one field per storage lifetime so the
@@ -57,13 +56,13 @@ const mountKind = (service: InfoAppService, mount: ServiceInfoMount): string => 
   }
 };
 
-export const homeFields = (service: InfoAppService): ReadonlyArray<SummaryField> => {
+export const homeFields = (service: InfoAppService): ReadonlyArray<UiField> => {
   const home = service.home;
   if (home?.state !== "unknown") return [];
   let reason: string;
   switch (home.reason) {
     case "custom-image":
-      reason = "image comes from your Landofile";
+      reason = "the service uses a custom image";
       break;
     case "no-identity":
       reason = `${service.type} doesn't declare image users`;
@@ -111,7 +110,7 @@ const mountText = (service: InfoAppService, mount: ServiceInfoMount): string => 
 };
 
 /** Lifetime-grouped summary fields; empty when nothing is known, so quiet services stay quiet. */
-export const storageFields = (service: InfoAppService): ReadonlyArray<SummaryField> => {
+export const storageFields = (service: InfoAppService): ReadonlyArray<UiField> => {
   const mounts = service.mounts ?? [];
   return LIFETIME_ORDER.flatMap((lifetime) => {
     const group = mounts.filter((mount) => mount.lifetime === lifetime);
@@ -139,6 +138,8 @@ const targetList = (mounts: ReadonlyArray<ServiceInfoMount>): string =>
  * explicitly. Neither promises a migration: data in the runtime volume is not
  * moved. A volume at a target whose planned mount is merely unconfirmed gets
  * no advice, because the evidence cannot say whether it is the declared store.
+ * Nor does any volume of a service whose type added its own store: the type has
+ * already decided where the data lives, so the text only says what is kept.
  */
 export const storageRemedy = (service: InfoAppService): string | undefined => {
   const mounts = service.mounts ?? [];
@@ -146,7 +147,12 @@ export const storageRemedy = (service: InfoAppService): string | undefined => {
     mounts.filter((mount) => mount.origin === "planned").map((mount) => [mount.target, mount]),
   );
   const runtimeVolumes = mounts.filter((mount) => mount.origin === "runtime" && mount.type === "volume");
-  const undeclared = runtimeVolumes.filter((mount) => !plannedByTarget.has(mount.target));
+  const unmatched = runtimeVolumes.filter((mount) => !plannedByTarget.has(mount.target));
+  const typeStores = [...plannedByTarget.values()].filter(
+    (mount) => mount.type === "volume" && mount.provenance === "service",
+  );
+  const undeclared = typeStores.length === 0 ? unmatched : [];
+  const kept = unmatched.length === 0 ? [] : typeStores.filter((mount) => mount.observation === "present");
   const stale = runtimeVolumes.filter(
     (mount) => plannedByTarget.get(mount.target)?.observation === "missing",
   );
@@ -154,7 +160,12 @@ export const storageRemedy = (service: InfoAppService): string | undefined => {
     ...(undeclared.length === 0
       ? []
       : [
-          `To keep ${targetList(undeclared)} across container replacement, declare persistent storage for ${undeclared.length === 1 ? "it" : "them"} under this service's \`storage:\` in your Landofile. Declaring does not move existing data.`,
+          `To keep ${targetList(undeclared)} across container replacement, declare persistent storage for ${undeclared.length === 1 ? "it" : "them"} under this service's \`storage:\` in your Landofile (for a service with \`from:\`, under the service it names). Declaring does not move existing data.`,
+        ]),
+    ...(kept.length === 0
+      ? []
+      : [
+          `Lando keeps the data in ${targetList(kept)} when it replaces the container. Anything else in ${targetList(unmatched)} may be lost.`,
         ]),
     ...(stale.length === 0
       ? []

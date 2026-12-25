@@ -3,14 +3,16 @@ id: provider-lando-windows
 provider: test
 platforms: [win32]
 timeout: 120000
-tags: [beta, docs, provider-lando, setup, windows]
+tags: [docs, provider-lando, setup, windows]
 ---
 
 # Use the managed Lando runtime on Windows
 
-Download unsigned `lando-windows-x64.exe` or `lando-windows-arm64.exe` from the GitHub `v4.0.0-dev.N` prerelease. [Put the binary on PATH](../install/path-and-setup.mdx), then run `lando setup` followed by `lando doctor` in PowerShell. Check that doctor reports the `lando` provider before starting an app. The managed path creates a Lando-owned Podman machine without system Docker or Podman. Windows setup is still being validated in Alpha, so it may fail.
+[Install Lando on Windows](../install/windows-installer.mdx) with the installer, or download `lando-windows-x64.exe` or `lando-windows-arm64.exe` from the GitHub release and [put the binary on PATH](../install/path-and-setup.mdx). Then run `lando setup` followed by `lando doctor` in PowerShell. Check that doctor reports the `lando` provider before starting an app. The managed path creates a Lando-owned Podman machine without system Docker or Podman. Before following other guides, see [which shell to use](../install/windows-installer.mdx#choose-a-shell-for-the-guides).
 
 Lando talks to that machine over the named pipe `\\.\pipe\podman-lando`, not a Unix socket. Bind mounts are VM-mediated, so `bindMountPerformance` reports `slow`.
+
+When Windows is very busy, Lando can report that Windows Subsystem for Linux (WSL) stopped answering: it has already tried again by itself, and gives up with this error after about 90 seconds.
 
 ## What setup will do
 

@@ -1,29 +1,33 @@
 {
   "name": "@lando/managed-file",
   "description": "Private managed-file ownership implementation for Lando runtimes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "managed-file"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
     "./service": "./src/service.ts",
-    "./transaction": "./src/transaction.ts",
-    "./transaction-guard": "./src/transaction-guard.ts",
+    "./publish": "./src/publish-index.ts",
+    "./batch": "./src/batch.ts",
+    "./batch-journal": "./src/batch-journal.ts",
+    "./snapshot-boundary": "./src/snapshot-boundary.ts",
     "./marker": "./src/marker.ts",
     "./codecs": "./src/codecs.ts",
+    "./json-additions": "./src/json-additions.ts",
+    "./staged-create": "./src/staged-create.ts",
     "./testing": "./src/testing.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
@@ -33,12 +37,13 @@
     "@lando/redaction": "workspace:*",
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jsonc-parser": "3.3.1"
   },
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "test": "bun test ./test",
-    "typecheck": "tsc -b"
+    "test": "bun --cwd=.. test ./managed-file/test",
+    "typecheck": "bun check --no-script -b -i"
   }
 }

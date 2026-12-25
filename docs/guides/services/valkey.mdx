@@ -2,7 +2,7 @@
 id: valkey
 provider: test
 timeout: 90000
-tags: [beta, docs, valkey, service]
+tags: [docs, valkey, service]
 ---
 
 # Add Valkey
@@ -47,6 +47,8 @@ valkey://cache:6379
 redis://cache:6379
 ```
 
+Set `REDIS_URL: "{{ services.cache.connectionUrl }}"` in another service's `environment:` to pass it the `redis://` URL. It follows `port:`.
+
 Valkey publishes no host port by default, so there is no Host connection to open from this machine. Add a `ports:` entry when a desktop client needs one.
 
 ## Open the client
@@ -63,6 +65,58 @@ Store and read a key:
 lando valkey-cli set hello world
 lando valkey-cli get hello
 ```
+
+## Change the port
+
+Set `port:` to move the daemon's listener, healthcheck, and endpoint together:
+
+```yaml
+services:
+  cache:
+    type: valkey
+    port: 6380
+```
+
+Lando starts `valkey-server` with `--port 6380`. Other services connect to
+`cache:6380`. Valkey has no daemon-native port environment variable.
+
+To add daemon flags without replacing Lando's launcher, use
+[`extraArgs:`](./extra-args.mdx):
+
+```yaml
+services:
+  cache:
+    type: valkey
+    port: 6380
+    extraArgs:
+      - --maxmemory
+      - 10mb
+```
+
+Lando keeps `--port` and `persist:`, then appends your list. Do not put
+`--port` in `extraArgs:`; set `port:` instead.
+
+With an authored `command:`, pass `--port "{{ service.port }}"` using the
+[port expression](../landofile/expressions.mdx#your-services-own-port), or set
+the port in Valkey's config file. An authored
+`entrypoint:` still receives Lando's command with `--port` and must execute
+the supplied command and arguments. See
+[Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start).
+
+Apply the change with `lando rebuild`, then probe the planned port:
+
+```sh
+lando valkey-cli -p 6380 ping
+```
+
+  <Scenario id="custom-port" render={false} reason="Plan a non-default Valkey listen port">
+    <Step name="plan-port">
+      <UseFixture name="valkey-port" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*6380" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
 
 ## Pin a version
 

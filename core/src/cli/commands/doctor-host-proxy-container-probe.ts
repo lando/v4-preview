@@ -1,9 +1,7 @@
-import { Duration, Effect, Result, Schema } from "effect";
-
-import { HOST_PROXY_CONTAINER_SOCKET } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { runProbe } from "@lando/sdk/probe";
 import { AppId, CommandResultEnvelope, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import { Duration, Effect, Result, Schema } from "effect";
 
 import { compareCodePointStrings } from "./doctor-host-proxy-order";
 import { OpenAppResultSchema } from "./open";
@@ -56,7 +54,7 @@ export const probeHostProxyContainer = Effect.fnUntraced(function* (
             if (Result.isFailure(execResult)) return "yellow";
             return validOpenEnvelope(execResult.success.stdout)
               ? "green"
-              : execResult.success.exitCode === 127
+              : execResult.success.exitCode === 69 || execResult.success.exitCode === 127
                 ? "red"
                 : "yellow";
           },
@@ -66,10 +64,12 @@ export const probeHostProxyContainer = Effect.fnUntraced(function* (
       options.providerExec(
         { app: AppId.make(options.appId), service: ServiceName.make(service) },
         {
-          command: ["/usr/local/bin/lando", "open", "--print"],
+          command: ["/usr/local/bin/lando", "open", "--print", "--format=json"],
+          // A socket keeps the container's own LANDO_HOST_PROXY_SOCKET: a local socket and one
+          // bridged from a provider machine reach the container at different paths.
           env:
             options.target.kind === "unix-socket"
-              ? { LANDO_HOST_PROXY_SOCKET: HOST_PROXY_CONTAINER_SOCKET }
+              ? {}
               : { LANDO_HOST_PROXY_URL: options.target.containerUrl },
           stdin: "ignore",
           tty: false,

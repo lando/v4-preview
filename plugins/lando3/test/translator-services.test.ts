@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { isPlainRecord, mergeLandofiles, reset } from "@lando/sdk/landofile";
+import { isPlainRecord, mergeLandofiles, reset, validateConfigTranslateResult } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import { Effect, Schema } from "effect";
-import { makeLando3ConfigTranslator } from "../src/translator.ts";
+import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
   const fake = fakeDecomposers();
@@ -14,6 +14,141 @@ const translate = (text: string) => {
   });
   return Effect.runPromise(translator.translate(documentSet([document(".lando.yml", text)])));
 };
+
+test("keeps only honored credentials when translating catalog services", async () => {
+  const result = await translate(`services:
+  cache: {type: "redis:7", password: actual, creds: {user: ignored, password: ignored}}
+  admin: {type: "phpmyadmin:5", creds: {user: root, password: kept, database: ignored}}
+  db: {type: "mysql:8.0", creds: {password: actual}}
+  empty: {type: "mysql:8.0", creds: {}}
+`);
+
+  expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
+    {
+      services: {
+        cache: { type: "redis:7", creds: { password: "actual" } },
+        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "kept" } },
+        db: { type: "mysql:8.0", creds: { password: "actual" } },
+        empty: { type: "mysql:8.0" },
+      },
+    },
+  ]);
+  expect(result.diagnostics.map(({ kind, keyPath }) => [kind, keyPath])).toEqual([
+    ["dropped", ["services", "cache", "creds", "user"]],
+    ["dropped", ["services", "cache", "creds", "password"]],
+    ["dropped", ["services", "admin", "creds", "database"]],
+  ]);
+});
+
+test.each(["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"])(
+  "carries legacy healthcheck identity through %s",
+  async (service) => {
+    // Given
+    const text = `services: {web: {${service}, healthcheck: {command: "id -u", user: "1001:1002", retry: 3, delay: 1000}}}`;
+    // When
+    const result = await translate(text);
+    // Then
+    expect(result.outputs).toHaveLength(1);
+    const fragment = result.outputs[0]?.fragment;
+    expect(
+      Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment),
+    ).toMatchObject({
+      services: {
+        web: { readiness: { command: "id -u", user: "1001:1002", retries: 3, intervalSeconds: 1 } },
+      },
+    });
+    expect(result.diagnostics.filter((entry) => entry.kind === "dropped")).toEqual([]);
+  },
+);
+
+test.each(["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"])(
+  "reports an invalid legacy healthcheck identity through %s",
+  async (service) => {
+    // Given
+    const text = `services: {web: {${service}, healthcheck: {command: "id -u", user: "bad user"}}}`;
+    // When
+    const result = await translate(text);
+    // Then
+    expect(result.outputs).toEqual([]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "unsupported", keyPath: ["services", "web", "healthcheck", "user"] }),
+    );
+  },
+);
+
+test.each([
+  ["overrides: {privileged: maybe}", ["overrides", "privileged"], "privileged"],
+  ["overrides: {shm_size: 0}", ["overrides", "shm_size"], "greater than 0"],
+  ["overrides: {deploy: {resources: {limits: {cpus: half}}}}", ["overrides", "deploy"], "limits.cpus"],
+])(
+  "reports a legacy Compose knob value Lando 4 cannot realize at its source: %s",
+  async (overrides, path, detail) => {
+    // Given
+    const text = `services: {web: {type: "php:8.3", ${overrides}}}`;
+    const input = documentSet([document(".lando.yml", text)]);
+    const translator = makeLando3ConfigTranslator({
+      decomposers: fakeDecomposers().decomposers,
+      redactor: createRedactor("secrets"),
+    });
+    // When
+    const result = await Effect.runPromise(translator.translate(input));
+    // Then the conversion writes nothing, and core's final validator accepts the located diagnostic.
+    expect(result.outputs).toEqual([]);
+    const finding = result.diagnostics.find((entry) => entry.kind === "unsupported");
+    expect(finding).toMatchObject({ sourceId: ".lando.yml", keyPath: ["services", "web", ...path] });
+    expect(finding?.span).toBeDefined();
+    expect(finding?.message).toContain(detail);
+    expect(Result.isSuccess(validateConfigTranslateResult(input, result))).toBe(true);
+  },
+);
+
+test("does not activate a healthcheck ignored by the legacy catalog dialect", async () => {
+  // Given
+  const text = 'services: {web: {type: "php:8.3", healthcheck: {command: "exit 7", user: "root"}}}';
+  // When
+  const result = await translate(text);
+  // Then
+  expect(result.outputs[0]?.fragment).toMatchObject({ services: { web: { type: "php:8.3" } } });
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "dropped", keyPath: ["services", "web", "healthcheck"] }),
+  );
+  const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment)(result.outputs[0]?.fragment);
+  expect(fragment).not.toHaveProperty("services.web.healthcheck");
+  expect(fragment).not.toHaveProperty("services.web.readiness");
+});
+
+for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"]) {
+  test.each([
+    { authored: "false", expected: false },
+    { authored: '"test -f ready"', expected: "test -f ready" },
+    { authored: '["ready", "literal argument"]', expected: ["ready", "literal argument"] },
+    {
+      authored: '{command: ["ready"], retry: 0, delay: 0}',
+      expected: { command: ["ready"], retries: 0, intervalSeconds: 0 },
+    },
+  ])(
+    `maps lifecycle healthcheck forms to readiness for ${service}: $authored`,
+    async ({ authored, expected }) => {
+      // Given
+      const text = `services: {web: {${service}, healthcheck: ${authored}, overrides: {healthcheck: {test: [CMD, native], interval: 1s, timeout: 2s}}}}`;
+      // When
+      const result = await translate(text);
+      // Then
+      expect(result.outputs).toHaveLength(1);
+      const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(
+        result.outputs[0]?.fragment,
+      );
+      expect(fragment).toMatchObject({
+        services: {
+          web: {
+            readiness: expected,
+            healthcheck: { test: ["CMD", "native"], interval: "1s", timeout: "2s" },
+          },
+        },
+      });
+    },
+  );
+}
 
 test.each([
   ["", "webapps/ROOT"],
@@ -102,7 +237,7 @@ test("flattens a raw service when nested Compose fields are authored", async () 
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["services", "web", "services", "command"] },
     { kind: "rewritten", keyPath: ["services", "web", "meUser"] },
-    { kind: "rewritten", keyPath: ["services", "web", "ssl"] },
+    { kind: "needs-review", keyPath: ["services", "web", "ssl"] },
   ]);
 });
 
@@ -114,7 +249,7 @@ test("uses Compose fallback when an unknown type has an image", async () => {
     { services: { custom: { type: "compose", image: "custom:1" } } },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "rewritten", keyPath: ["services", "custom", "type"] },
+    { kind: "needs-review", keyPath: ["services", "custom", "type"] },
   ]);
 });
 
@@ -128,7 +263,7 @@ test("blocks an unknown type when it has no image", async () => {
   ]);
 });
 
-test("orders root hooks before user hooks when both are authored", async () => {
+test("sends root build hooks to the image and user build hooks to the prepare job", async () => {
   // Given / When
   const result = await translate(
     'services: {node: {type: "node:22", build: ["npm install"], build_as_root: ["mkdir /cache"]}}',
@@ -139,14 +274,34 @@ test("orders root hooks before user hooks when both are authored", async () => {
       services: {
         node: {
           type: "node:22",
-          build: { artifact: [{ run: "mkdir /cache", user: "root" }, { run: "npm install" }] },
+          build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "rewritten", keyPath: ["services", "node", "build"] },
+    { kind: "needs-review", keyPath: ["services", "node", "build"] },
   ]);
+});
+
+test("keeps build and run hooks beside a Lando 3 Dockerfile build", async () => {
+  // Given / When
+  const result = await translate(
+    "services:\n  appserver:\n    type: lando\n    meUser: www-data\n    services:\n      command: sleep infinity\n    overrides:\n      build: ./php\n    build_as_root:\n      - apt-get -y update\n    build:\n      - composer install\n    run:\n      - php artisan migrate\n",
+  );
+  // Then
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.appserver.build", {
+    context: "./php",
+    artifact: [{ run: "apt-get -y update", user: "root" }],
+    prepare: [{ run: "composer install", user: "www-data" }],
+    app: [{ run: "php artisan migrate", user: "www-data" }],
+  });
+  Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "needs-review", keyPath: ["services", "appserver", "build"] }),
+  );
 });
 
 test("resets a removed service when a higher layer disables it", async () => {
@@ -263,7 +418,7 @@ test("keeps authored services when a generated PHP companion collides", async ()
     { kind: "unsupported", keyPath: ["services", "app"] },
     { kind: "needs-review", keyPath: ["services", "app", "type"] },
     { kind: "generated", keyPath: ["services", "app", "via"] },
-    { kind: "rewritten", keyPath: ["services", "app", "via"] },
+    { kind: "needs-review", keyPath: ["services", "app", "via"] },
   ]);
 });
 
@@ -327,12 +482,12 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
         leet: {
           type: "lando",
           image: "custom:1",
-          appMount: { target: "/app", excludes: ["vendor"], includes: [] },
+          appMount: { target: "/app", excludes: ["vendor"] },
         },
         rooted: {
           type: "lando",
           image: "custom:1",
-          appMount: { target: "/srv/app", excludes: ["vendor"], includes: [] },
+          appMount: { target: "/srv/app", excludes: ["vendor"] },
         },
         quiet: { type: "lando", image: "custom:1", appMount: false },
       },
@@ -340,7 +495,7 @@ test("keeps top-level excludes on API-4 default and string app mounts", async ()
   ]);
 });
 
-test("writes MySQL authentication into 99-lando.cnf ahead of authored build steps", async () => {
+test("writes MySQL authentication into cnf beside authored build steps", async () => {
   // Given / When
   const result = await translate(
     "services:\n  database:\n    type: mysql:8.0\n    authentication: mysql_native_password\n    build:\n      - echo user\n",
@@ -351,23 +506,135 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
       services: {
         database: {
           type: "mysql:8.0",
-          build: {
-            artifact: [
-              {
-                user: "root",
-                run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
-              },
-              { run: "echo user" },
-            ],
-          },
+          cnf: { default_authentication_plugin: "mysql_native_password" },
+          build: { prepare: [{ run: "echo user" }] },
         },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["services", "database", "authentication"] },
-    { kind: "rewritten", keyPath: ["services", "database", "build"] },
+    { kind: "needs-review", keyPath: ["services", "database", "build"] },
   ]);
+});
+
+const translateDatabase = async (text: string) => {
+  const result = await translate(`services:\n  database:\n${text}`);
+  const { services } = Schema.decodeUnknownSync(
+    Schema.Struct({ services: Schema.Struct({ database: Schema.Record(Schema.String, Schema.Unknown) }) }),
+  )(result.outputs[0]?.fragment);
+  return {
+    cnf: services.database.cnf,
+    build: services.database.build,
+    authentication: result.diagnostics.filter(({ keyPath }) => keyPath.at(-1) === "authentication"),
+  };
+};
+const legacyDefault = { default_authentication_plugin: "mysql_native_password" };
+const looseDefault = { loose_default_authentication_plugin: "mysql_native_password" };
+
+test.each([
+  { runs: "type: mysql:8.0", plugin: "mysql_native_password", kind: "rewritten", cnf: legacyDefault },
+  {
+    runs: "type: mysql:8.0",
+    plugin: "caching_sha2_password",
+    kind: "rewritten",
+    cnf: { default_authentication_plugin: "caching_sha2_password" },
+  },
+  {
+    runs: "type: mysql:8.4",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: { mysql_native_password: true },
+  },
+  { runs: "type: mysql:8.4", plugin: "caching_sha2_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:8.4", plugin: "sha256_password", kind: "unsupported", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "mysql_native_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "caching_sha2_password", kind: "dropped", cnf: undefined },
+  { runs: "type: mysql:9.7", plugin: "sha256_password", kind: "unsupported", cnf: undefined },
+  // The image wins over the type.
+  {
+    runs: "type: mysql:8.4\n    overrides: {image: 'mysql:5.7.44'}",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: legacyDefault,
+  },
+  {
+    runs: "type: mysql:8.0\n    overrides: {image: 'mysql:8.4.3-oraclelinux9'}",
+    plugin: "mysql_native_password",
+    kind: "rewritten",
+    cnf: { mysql_native_password: true },
+  },
+  {
+    runs: "type: mysql:8.0\n    overrides: {image: 'mysql:9'}",
+    plugin: "mysql_native_password",
+    kind: "dropped",
+    cnf: undefined,
+  },
+  // An unknown release gets an option every release starts with.
+  ...[
+    "type: mysql",
+    "type: mysql:8.0\n    overrides: {image: 'mysql:8'}",
+    "type: mysql:8.0\n    overrides: {image: 'mysql:lts'}",
+  ].map((runs) => ({ runs, plugin: "mysql_native_password", kind: "rewritten", cnf: looseDefault })),
+])("converts authentication: $plugin on $runs to options that release accepts", async (row) => {
+  // Given / When
+  const converted = await translateDatabase(`    ${row.runs}\n    authentication: ${row.plugin}\n`);
+  // Then
+  expect(converted).toEqual({
+    cnf: row.cnf,
+    build: undefined,
+    authentication: [expect.objectContaining({ kind: row.kind })],
+  });
+});
+
+test("writes authentication into a custom MySQL image as an option any release starts with", async () => {
+  // Given / When: the tag of an unofficial image proves nothing, and Lando 4 refuses cnf on it.
+  const converted = await translateDatabase(
+    "    type: mysql:8.4\n    overrides: {image: 'bitnamilegacy/mysql:8.0.36'}\n    authentication: mysql_native_password\n",
+  );
+  // Then
+  expect(converted.cnf).toBeUndefined();
+  expect(converted.build).toEqual({
+    artifact: [
+      {
+        user: "root",
+        run: "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' 'loose_default_authentication_plugin=mysql_native_password' > /etc/mysql/conf.d/99-lando.cnf",
+      },
+    ],
+  });
+});
+
+test("replaces the inherited authentication option when a higher layer changes the MySQL release", async () => {
+  // Given
+  const fake = fakeDecomposers();
+  const translator = makeLando3ConfigTranslator({
+    decomposers: fake.decomposers,
+    redactor: createRedactor("secrets"),
+  });
+  // When
+  const result = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(
+          ".lando.yml",
+          "services:\n  database:\n    type: mysql:8.0\n    authentication: mysql_native_password\n",
+        ),
+        {
+          ...document(".lando.local.yml", "services:\n  database:\n    type: mysql:8.4\n"),
+          layerId: "local",
+        },
+      ]),
+    ),
+  );
+  // Then
+  expect(result.outputs.at(-1)?.fragment).toEqual({
+    services: {
+      database: {
+        type: "mysql:8.4",
+        cnf: { default_authentication_plugin: { _tag: "LandofileReset" }, mysql_native_password: true },
+      },
+    },
+  });
 });
 
 test("preserves app-relative webroots across a service and its companion", async () => {
@@ -388,7 +655,7 @@ test("preserves app-relative webroots across a service and its companion", async
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
     { kind: "generated", keyPath: ["services", "appserver", "via"] },
-    { kind: "rewritten", keyPath: ["services", "appserver", "via"] },
+    { kind: "needs-review", keyPath: ["services", "appserver", "via"] },
   ]);
 });
 
@@ -416,4 +683,34 @@ test("keeps the preview when a catalog service authors scanner, home, and meUser
       service: "appserver",
     },
   ]);
+});
+
+test("narrows an exact Lando 3 release to the shipped release line and asks for review", async () => {
+  // Given
+  const text = 'services: {appserver: {type: "php:8.2.10"}}';
+  // When
+  const result = await translate(text);
+  // Then
+  expect(result.outputs[0]?.fragment).toMatchObject({ services: { appserver: { type: "php:8.2" } } });
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "appserver", "type"],
+      message: expect.stringContaining("php:8.2.10 became php:8.2"),
+    }),
+  );
+});
+
+test("gives raw Compose named volumes and networks without settings their default settings", async () => {
+  // Given
+  const text =
+    "services: {data: {type: compose, services: {image: 'minio/minio'}, volumes: {data_minio: null}, networks: {backend: null}}}";
+  // When
+  const result = await translate(text);
+  // Then
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toMatchObject({ volumes: { data_minio: {} }, networks: { backend: {} } });
+  expect(() =>
+    Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment),
+  ).not.toThrow();
 });

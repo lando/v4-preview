@@ -1,3 +1,4 @@
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDiagnostic,
@@ -12,8 +13,36 @@ import {
   lando3SourceLayerOrder,
   lando3TargetLayer,
 } from "./contract.ts";
-import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
+import {
+  type MountFilterLocation,
+  type V4Wire,
+  asStringArray,
+  hasPlainObjectPrototype,
+} from "./lowering-contract.ts";
 import { slugifyAppName } from "./naming.ts";
+
+const encodeExtensionLiterals = (value: unknown): unknown => {
+  if (typeof value === "string") return encodeExpressionLiteral(value);
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped = value.map((item) => {
+      const next = encodeExtensionLiterals(item);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? mapped : value;
+  }
+  if (hasPlainObjectPrototype(value) && !isLegacyTagged(value)) {
+    let changed = false;
+    const entries = Object.entries(value).map(([entryKey, entryValue]) => {
+      const next = encodeExtensionLiterals(entryValue);
+      if (next !== entryValue) changed = true;
+      return [entryKey, next] as const;
+    });
+    return changed ? Object.fromEntries(entries) : value;
+  }
+  return value;
+};
 
 const nameAssignments = (
   sources: ReadonlyArray<Lando3Source>,
@@ -67,6 +96,7 @@ export interface TopLevelResult {
   readonly fragment: V4Wire;
   readonly appMountExcludes: ReadonlyArray<string>;
   readonly appMountIncludes: ReadonlyArray<string>;
+  readonly appMountIncludeLocations?: readonly MountFilterLocation[];
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
 }
 
@@ -74,6 +104,7 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
   const fragment: Record<string, unknown> = {};
   const appMountExcludes: string[] = [];
   const appMountIncludes: string[] = [];
+  const appMountIncludeLocations: MountFilterLocation[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const report = (
     keyPath: Lando3Path,
@@ -83,7 +114,7 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
     const span = occurrence?.span;
     diagnostics.push({
       ...detail,
-      keyPath,
+      keyPath: occurrence?.keyPath ?? keyPath,
       sourceId: occurrence?.sourceId ?? ConfigTranslateSourceId.make(ctx.fallbackSourceId),
       ...(span === undefined
         ? {}
@@ -141,9 +172,12 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
         break;
       }
       case "excludes":
-        for (const pattern of asStringArray(value) ?? []) {
-          if (pattern.startsWith("!")) appMountIncludes.push(pattern.slice(1));
-          else appMountExcludes.push(pattern);
+        for (const [index, pattern] of (asStringArray(value) ?? []).entries()) {
+          if (pattern.startsWith("!")) {
+            appMountIncludes.push(pattern.slice(1));
+            const keyPath = Array.isArray(value) ? [key, index] : [key];
+            appMountIncludeLocations.push({ keyPath, occurrence: ctx.occurrenceAt(keyPath) });
+          } else appMountExcludes.push(pattern);
         }
         report([key], {
           kind: "rewritten",
@@ -168,9 +202,16 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
             "Lando 4 loads your default ~/.ssh keys through the SSH agent sidecar; for hardware-backed or 1Password keys, forward your host agent with sshAgent: { sidecar: false }.",
         });
         break;
-      case "env_file":
-        fragment[key] = value;
+      case "env_file": {
+        const existing =
+          typeof fragment.serviceDefaults === "object" &&
+          fragment.serviceDefaults !== null &&
+          !Array.isArray(fragment.serviceDefaults)
+            ? fragment.serviceDefaults
+            : {};
+        fragment.serviceDefaults = { ...existing, env_file: value };
         break;
+      }
       case "volumes":
       case "networks":
         if (hasPlainObjectPrototype(value) && Object.keys(value).length > 0) {
@@ -180,8 +221,14 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
         }
         break;
       default:
-        if (key.startsWith("x-")) fragment[key] = value;
+        if (key.startsWith("x-")) fragment[key] = encodeExtensionLiterals(value);
     }
   }
-  return { fragment, appMountExcludes, appMountIncludes, diagnostics };
+  return {
+    fragment,
+    appMountExcludes,
+    appMountIncludes,
+    diagnostics,
+    ...(appMountIncludeLocations.length > 0 ? { appMountIncludeLocations } : {}),
+  };
 };

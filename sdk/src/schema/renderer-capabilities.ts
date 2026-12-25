@@ -8,7 +8,8 @@ import { Schema } from "effect";
  *
  * Snapshots are immutable. Renderers that promote capabilities must do so
  * monotonically: a supported capability never demotes within a run. The default
- * renderer publishes its TTY or non-TTY snapshot synchronously at construction.
+ * renderer publishes its TTY, color-only, or non-TTY snapshot synchronously at
+ * construction.
  */
 export const RendererCapabilities = Schema.Struct({
   color: Schema.Boolean.annotate({ description: "ANSI color output supported." }),
@@ -21,10 +22,13 @@ export const RendererCapabilities = Schema.Struct({
   notifications: Schema.Boolean.annotate({
     description: "Desktop-notification path supported.",
   }),
+}).annotate({
+  description:
+    "Immutable snapshot of presentation features supported by the resolved renderer. Support may increase during a run but cannot be withdrawn.",
 });
 export type RendererCapabilities = typeof RendererCapabilities.Type;
 
-/** Permanent all-false snapshot for non-TTY, plain, json, and degraded runs. */
+/** Permanent all-false snapshot for non-TTY stderr and the plain and json renderers. */
 export const RENDERER_CAPABILITIES_NONE: RendererCapabilities = Object.freeze({
   color: false,
   interactive: false,
@@ -32,7 +36,12 @@ export const RENDERER_CAPABILITIES_NONE: RendererCapabilities = Object.freeze({
   notifications: false,
 });
 
-/** Default-renderer TTY snapshot, published synchronously at construction. */
+/**
+ * Default-renderer TTY snapshot, published synchronously at construction. The
+ * renderer publishes it with `color: false` when the IO's color mode is
+ * `never` (`RendererNarrationIO.colorMode`). Line-mode or OpenTUI fallback
+ * never demotes a published snapshot.
+ */
 export const RENDERER_CAPABILITIES_TTY: RendererCapabilities = Object.freeze({
   color: true,
   interactive: true,
@@ -40,8 +49,11 @@ export const RENDERER_CAPABILITIES_TTY: RendererCapabilities = Object.freeze({
   notifications: true,
 });
 
-/** Verbose-mode TTY snapshot: color only; never interactive/animated/notifying. */
-export const RENDERER_CAPABILITIES_VERBOSE_TTY: RendererCapabilities = Object.freeze({
+/**
+ * Color-only snapshot for verbose terminals and non-TTY streams under color mode `always`.
+ * Live regions, raw-mode input, animation, and notifications stay off.
+ */
+export const RENDERER_CAPABILITIES_COLOR: RendererCapabilities = Object.freeze({
   color: true,
   interactive: false,
   animation: false,

@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.appserver.uploadDirs
+name: php-upload-dirs-fpm
+services:
+  appserver:
+    type: php:8.3
+    via: fpm
+    uploadDirs:
+      - uploads

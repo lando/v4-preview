@@ -1,24 +1,15 @@
 import { expect, test } from "bun:test";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { projectServiceConnections } from "../../src/operations/service-connections.ts";
 
-const dynamic = { _tag: "published", protocol: "http", port: 3000, publication: {} } as const;
+const dynamic = { kind: "published", protocol: "http", port: 3000, publication: {} } as const;
 const fixed = { ...dynamic, publication: { hostPort: 8080 } };
-const service: ServicePlan = {
-  name: ServiceName.make("web"),
+const service: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make("podman"),
-  primary: true,
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "mixed-publications", runtime: 4 },
   endpoints: [dynamic, { ...dynamic, name: "alias" }, fixed],
-};
+});
 
 test("keeps dynamic intent pending when only its sibling fixed binding is observed", () => {
   // Given a fixed binding and an unassigned dynamic alias group on the same listener.
@@ -32,7 +23,6 @@ test("keeps dynamic intent pending when only its sibling fixed binding is observ
     service,
     state: "running",
     publications,
-    routes: [],
   });
   // Then
   expect(
@@ -47,14 +37,14 @@ test("keeps dynamic intent pending when only its sibling fixed binding is observ
 
 test("assigns dynamic aliases only to unreserved physical bindings across IP and UDP", () => {
   // Given
-  const planned: ServicePlan = {
+  const planned: ServicePlan = makeServicePlanFixture({
     ...service,
     endpoints: [
       ...service.endpoints,
       { ...dynamic, publication: { bindAddress: "::1" } },
       { ...dynamic, protocol: "udp" },
     ],
-  };
+  });
   const publications = {
     status: "present",
     bindings: [
@@ -70,7 +60,6 @@ test("assigns dynamic aliases only to unreserved physical bindings across IP and
     service: planned,
     state: "running",
     publications,
-    routes: [],
   });
   // Then aliases share a single assigned physical binding, with typed listener metadata.
   expect(

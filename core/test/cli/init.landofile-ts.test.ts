@@ -2,16 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
-
 import { ServiceName } from "@lando/core/schema";
-import { AppPlanner, LandofileService } from "@lando/core/services";
+import { LandofileService, PathsService } from "@lando/core/services";
+import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import * as BunFileSystem from "@lando/engine/services/file-system";
+import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { InitTargetExistsError } from "@lando/sdk/errors";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
+import { Effect, Layer } from "effect";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
-import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
-import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { nodeTsRecipeYaml } from "../../src/recipes/builtin/node-ts/manifest.ts";
+const nodeTsRecipe = bundledRecipe("node-ts");
+
+import { makeLandoPaths } from "@lando/paths";
+import { planWithCapabilities } from "@lando/sdk/test";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
@@ -37,6 +41,7 @@ const providerCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native" as const,
@@ -45,7 +50,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native" as const,
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -56,6 +60,8 @@ const providerCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando" as const,
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "native" as const,
@@ -113,9 +119,12 @@ const withEnv = async <T>(
 
 const planLandofile = (landofile: LoadScopedLandofile) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, providerCapabilities)).pipe(
-      Effect.provide(AppPlannerLayer.layer),
+    planWithCapabilities(landofile, providerCapabilities).pipe(
+      Effect.provide(
+        AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
+      ),
       Effect.provide(PluginRegistryLayer.layer),
+      Effect.provide(BunFileSystem.layer),
     ),
   );
 
@@ -130,11 +139,9 @@ describe("node-ts recipe pipeline", () => {
         initApp({
           cwd: dir,
           destination,
-          full: false,
           recipe: "lamp",
           name: "existing",
           nonInteractive: true,
-          runPostInit: false,
         }),
       ).rejects.toBeInstanceOf(InitTargetExistsError);
       expect(await Bun.file(join(destination, ".lando.yml")).exists()).toBe(false);
@@ -146,11 +153,9 @@ describe("node-ts recipe pipeline", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "demo-app" },
-        runPostInit: false,
       });
       expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
       expect(await Bun.file(join(result.directory, ".lando.ts")).exists()).toBe(false);
@@ -181,9 +186,11 @@ describe("node-ts recipe pipeline", () => {
     }
   });
 
-  test("manifest yaml advertises .lando.yml as the only emitted dest", () => {
-    expect(nodeTsRecipeYaml).toContain("dest: .lando.yml");
-    expect(nodeTsRecipeYaml).not.toContain("dest: .lando.ts");
+  test("authored node-ts config derives the Landofile without declaring auxiliary output", () => {
+    expect(Bun.YAML.parse(nodeTsRecipe.manifestYaml)).toEqual(nodeTsRecipe.authoredSource);
+    expect(nodeTsRecipe.authoredSource.files).toBeUndefined();
+    expect(nodeTsRecipe.manifest.files).toEqual([]);
+    expect(nodeTsRecipe.snapshot.assets).toEqual([]);
   });
 });
 
@@ -192,11 +199,9 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "node-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       expect(result.appName).toBe("node-ts-app");
@@ -209,40 +214,36 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "discovered-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         expect(landofile.document.name).toBe("discovered-ts-app");
         const web = landofile.document.services?.[ServiceName.make("web")];
         expect(web).toBeDefined();
-        expect(web?.image).toBe("node:24");
-        expect(web?.environment).toEqual({ NODE_ENV: "development" });
+        expect(web?.type).toBe("node:lts");
+        expect(web?.environment).toEqual({ LOG_LEVEL: "info" });
       });
     });
   });
 
-  test("respects LANDO_NODE_VERSION at LandofileService load time", async () => {
+  test("respects LANDO_NODE_VERSION and LOG_LEVEL at LandofileService load time", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "env-driven-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: "22", NODE_ENV: "production" }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: "22", LOG_LEVEL: "debug" }, async () => {
         const landofile = await discoverFrom(result.directory);
         const web = landofile.document.services?.[ServiceName.make("web")];
-        expect(web?.image).toBe("node:22");
-        expect(web?.environment).toEqual({ NODE_ENV: "production" });
+        expect(web?.type).toBe("node:22");
+        expect(web?.environment).toEqual({ LOG_LEVEL: "debug" });
       });
     });
   });
@@ -251,14 +252,12 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "plannable-ts-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
-      await withEnv({ LANDO_NODE_VERSION: undefined, NODE_ENV: undefined }, async () => {
+      await withEnv({ LANDO_NODE_VERSION: undefined, LOG_LEVEL: undefined }, async () => {
         const landofile = await discoverFrom(result.directory);
         const appPlan = await planLandofile(landofile);
         expect(appPlan.name).toBe("plannable-ts-app");
@@ -285,11 +284,9 @@ describe("lando init — canonical Landofile (node-ts)", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-ts",
         nonInteractive: true,
         answers: { name: "byte-parity-app" },
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const onDisk = await readFile(join(result.directory, ".lando.yml"), "utf8");

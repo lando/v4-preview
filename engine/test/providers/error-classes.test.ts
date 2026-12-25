@@ -1,25 +1,24 @@
 import { expect, test } from "bun:test";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import {
+  AppliedStateVersionError,
   ArtifactBuildError,
   ArtifactTransferError,
   EnvironmentValueResolutionError,
+  HealthcheckTargetUnsupportedError,
   PlanReplanRequiredError,
   ProviderCapabilityError,
   ProviderConfigError,
   ProviderInternalError,
-  ProviderSetupConsentDeniedError,
-  ProviderSetupPrivilegeUnavailableError,
-  ProviderSetupProvisioningError,
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
-  ServiceRestartWouldRecreateError,
   ServiceStartError,
   VolumeOperationError,
 } from "@lando/sdk/errors";
@@ -41,6 +40,16 @@ const setupFields = {
   remediation: errorFields.remediation,
 };
 const cases = {
+  HealthcheckTargetUnsupportedError: errorCase(
+    HealthcheckTargetUnsupportedError,
+    new HealthcheckTargetUnsupportedError({
+      message: errorFields.message,
+      remediation: errorFields.remediation,
+      service: canary,
+      target: "host",
+      probeRole: "readiness",
+    }),
+  ),
   EnvironmentValueResolutionError: errorCase(
     EnvironmentValueResolutionError,
     new EnvironmentValueResolutionError({
@@ -86,7 +95,33 @@ const cases = {
       remediation: errorFields.remediation,
     }),
   ),
+  SecretsUnavailableError: errorCase(
+    SecretsUnavailableError,
+    new SecretsUnavailableError({
+      message: errorFields.message,
+      failures: [
+        {
+          _tag: "SecretNotFoundError",
+          id: canary,
+          message: errorFields.message,
+          remediation: errorFields.remediation,
+          services: [canary],
+        },
+      ],
+      remediation: errorFields.remediation,
+    }),
+  ),
   ProviderUnavailableError: errorCase(ProviderUnavailableError, new ProviderUnavailableError(errorFields)),
+  AppliedStateVersionError: errorCase(
+    AppliedStateVersionError,
+    new AppliedStateVersionError({
+      ...errorFields,
+      path: canary,
+      storedVersion: 11,
+      supportedVersion: 10,
+      scope: "app",
+    }),
+  ),
   ProviderCapabilityError: errorCase(
     ProviderCapabilityError,
     new ProviderCapabilityError({
@@ -105,10 +140,6 @@ const cases = {
     ServiceNotFoundError,
     new ServiceNotFoundError({ ...errorFields, service: canary }),
   ),
-  ServiceRestartWouldRecreateError: errorCase(
-    ServiceRestartWouldRecreateError,
-    new ServiceRestartWouldRecreateError({ ...errorFields, service: canary, reason: "config" }),
-  ),
   VolumeOperationError: errorCase(
     VolumeOperationError,
     new VolumeOperationError({ ...errorFields, store: canary }),
@@ -117,24 +148,6 @@ const cases = {
   ArtifactTransferError: errorCase(
     ArtifactTransferError,
     new ArtifactTransferError({ ...errorFields, artifactRef: canary }),
-  ),
-  ProviderSetupConsentDeniedError: errorCase(
-    ProviderSetupConsentDeniedError,
-    new ProviderSetupConsentDeniedError({ ...setupFields, change: "install-uidmap" }),
-  ),
-  ProviderSetupPrivilegeUnavailableError: errorCase(
-    ProviderSetupPrivilegeUnavailableError,
-    new ProviderSetupPrivilegeUnavailableError({ ...setupFields, change: "provision-subuid" }),
-  ),
-  ProviderSetupProvisioningError: errorCase(
-    ProviderSetupProvisioningError,
-    new ProviderSetupProvisioningError({
-      ...setupFields,
-      change: "provision-subgid",
-      stage: "install",
-      exitCode: 7,
-      stderr: canary,
-    }),
   ),
   ProviderSetupUnsupportedHostError: errorCase(
     ProviderSetupUnsupportedHostError,
@@ -155,13 +168,13 @@ test.each(Object.entries(cases))(
   "%s reconstruction preserves its schema and yieldability",
   async (_tag, { original, encode }) => {
     // Given
-    const provider = { ...TestRuntimeProvider, start: () => Effect.fail(original) };
+    const provider = { ...TestRuntimeProvider, restart: () => Effect.fail(original) };
     // When
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* (yield* RedactionService).registerValues([canary]);
         const selected = yield* (yield* RuntimeProviderRegistry).select(plan);
-        return yield* Effect.result(selected.start(target));
+        return yield* Effect.result(selected.restart(target));
       }).pipe(Effect.provide(registryLayer(provider))),
     );
     // Then

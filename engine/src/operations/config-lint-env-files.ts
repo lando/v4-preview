@@ -1,6 +1,11 @@
 import { dirname, resolve } from "node:path";
 import { parseEnvFile } from "@lando/landofile/env-file";
-import { attributeEffectiveLintIssue } from "@lando/landofile/lint";
+import {
+  type LoadUnavailableSite,
+  attributeEffectiveLintIssue,
+  overlapsUnavailable,
+} from "@lando/landofile/lint";
+import { provenanceOf } from "@lando/landofile/provenance";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { Cache, type Context, Effect, Result } from "effect";
@@ -17,21 +22,26 @@ export const snapshotLintFileSystem = Effect.fnUntraced(function* (
 });
 
 export const lintEnvFiles = Effect.fnUntraced(function* (
-  compiled: Pick<LoadScopedLandofile, "document" | "pendingSites">,
+  compiled: Pick<LoadScopedLandofile, "document" | "pendingSites" | "provenance">,
   file: string,
   fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
   authored: LoadScopedLandofile["document"],
+  unavailable: readonly LoadUnavailableSite[] = [],
+  /** Recognizes a read the caller's filesystem refused: that file is unchecked, not unreadable. */
+  isRefusal: (failure: unknown) => boolean = () => false,
 ) {
   const landofile = compiled.document;
   const refs = [
-    { path: ["env_file"], files: landofile.env_file ?? [] },
+    { path: ["serviceDefaults", "env_file"], files: landofile.serviceDefaults?.env_file ?? [] },
     ...Object.entries(landofile.services ?? {}).map(([name, service]) => ({
-      path: ["services", name, "envFile"],
-      files: service.envFile ?? [],
+      path: ["services", name, "env_file"],
+      files: service.env_file ?? [],
     })),
   ];
   const findings: ConfigLintViolation[] = [];
+  const provenance = provenanceOf(compiled);
   for (const ref of refs) {
+    if (overlapsUnavailable(ref.path, unavailable)) continue;
     for (const [index, authoredPath] of ref.files.entries()) {
       const path = [...ref.path, index];
       if (
@@ -43,13 +53,14 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
       )
         continue;
       const source = resolve(dirname(file), authoredPath);
-      const attributed = attributeEffectiveLintIssue(authored, {
-        rule: "env-file.read",
-        path,
-        message: "",
-      });
+      const attributed = attributeEffectiveLintIssue(
+        authored,
+        { rule: "env-file.read", path, message: "" },
+        provenance,
+      );
       const content =
         fileSystem === undefined ? undefined : yield* fileSystem.readText(source).pipe(Effect.result);
+      if (content !== undefined && Result.isFailure(content) && isRefusal(content.failure)) continue;
       if (content === undefined || Result.isFailure(content)) {
         findings.push({
           ...attributed,

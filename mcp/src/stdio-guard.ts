@@ -1,14 +1,16 @@
 import { McpTransportError } from "@lando/sdk/errors";
-import { Cause, Clock, Deferred, Duration, Effect, Pull, Semaphore, Stdio, Stream } from "effect";
-import { Schema } from "effect";
-import { forEach as forEachChunk } from "effect/Sink";
-import { ParseError } from "effect/ai/McpSchema";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Pull, Semaphore, Stdio, Stream } from "effect";
+import { forEach as forEachChunk, onExit as onSinkExit } from "effect/Sink";
+import { makeElicitationLedger } from "./stdio-elicitations";
 import {
+  EOF_DRAIN_DEADLINE,
   MAX_FRAME_BYTES,
   OUTBOUND_WRITE_DEADLINE,
   PARTIAL_FRAME_DEADLINE,
   stdioTransportError,
 } from "./stdio-limits";
+
+const isJsonWhitespace = (byte: number) => byte === 0x20 || byte === 0x09 || byte === 0x0d;
 
 export const guardStdio = Effect.fnUntraced(function* (
   stdio: Stdio.Stdio,
@@ -21,42 +23,65 @@ export const guardStdio = Effect.fnUntraced(function* (
   const lane = yield* Semaphore.make(1);
   const fail = (error: McpTransportError) =>
     close.pipe(Effect.andThen(Deferred.fail(terminal, error)), Effect.asVoid);
-  const stdout: Stdio.Stdio["stdout"] = (options) =>
-    forEachChunk((chunk: string | Uint8Array) =>
-      lane.withPermits(1)(
-        Effect.suspend(() =>
-          open
-            ? Stream.run(Stream.make(chunk), stdio.stdout(options)).pipe(
-                Effect.timeoutOrElse({
-                  duration: OUTBOUND_WRITE_DEADLINE,
-                  orElse: () =>
-                    Effect.fail(
-                      stdioTransportError("MCP stdio stdout write exceeded the 5 second deadline."),
-                    ),
-                }),
-                Effect.catch((error) => fail(stdioTransportError(error.message, error))),
-              )
-            : Effect.void,
-        ).pipe(Effect.uninterruptible),
+  // Clean stdin EOF only stops reading: requests already read drain, and the server ends stdout
+  // after their last response. That end, not EOF, is the clean terminal outcome. The deadline
+  // starts abandonment; scoped cleanup of abandoned calls may run past it.
+  const inputEnded = yield* Deferred.make<void>();
+  const elicitations = makeElicitationLedger();
+  yield* Deferred.await(inputEnded).pipe(
+    Effect.andThen(Effect.sleep(EOF_DRAIN_DEADLINE)),
+    Effect.andThen(
+      fail(
+        stdioTransportError(
+          `MCP stdio requests did not finish within ${EOF_DRAIN_DEADLINE} after stdin closed.`,
+          {
+            remediation: `Keep stdin open until every response arrives when a call can run longer than ${EOF_DRAIN_DEADLINE}, or cancel it before closing stdin.`,
+          },
+        ),
       ),
+    ),
+    Effect.forkScoped,
+  );
+  const stdout: Stdio.Stdio["stdout"] = (options) =>
+    onSinkExit(
+      forEachChunk((chunk: string | Uint8Array) =>
+        lane.withPermits(1)(
+          Effect.suspend(() =>
+            open
+              ? Effect.sync(() => elicitations.sent(chunk)).pipe(
+                  Effect.andThen(Stream.run(Stream.make(chunk), stdio.stdout(options))),
+                  Effect.timeoutOrElse({
+                    duration: OUTBOUND_WRITE_DEADLINE,
+                    orElse: () =>
+                      Effect.fail(
+                        stdioTransportError("MCP stdio stdout write exceeded the 5 second deadline."),
+                      ),
+                  }),
+                  Effect.catch((cause) => fail(stdioTransportError(cause.message, { cause }))),
+                )
+              : Effect.void,
+          ).pipe(Effect.uninterruptible),
+        ),
+      ),
+      // With `onStdinEnd: "drain"`, Effect ends this sink after the last response; nothing else
+      // reports that a built layerStdio finished draining (Effect-TS/effect#11725).
+      (exit) => (Exit.isSuccess(exit) ? Deferred.succeed(terminal, undefined) : Effect.void),
     );
   const stdin = Stream.transformPull(stdio.stdin, (pull) =>
     Effect.sync(() => {
       let parts: Uint8Array[] = [];
       let size = 0;
       let startedAt: number | undefined;
-      const joined = () => {
-        const bytes = new Uint8Array(size);
-        let offset = 0;
-        for (const part of parts) {
-          bytes.set(part, offset);
-          offset += part.length;
-        }
-        return bytes;
-      };
+      let blank = true;
+      let upstreamEnded = false;
       const next = Effect.fnUntraced(
         function* () {
           while (true) {
+            // Input ends only after the replies EOF gave unanswered elicitations were dispatched.
+            if (upstreamEnded) {
+              yield* Deferred.succeed(inputEnded, undefined);
+              return yield* Cause.done();
+            }
             const read =
               startedAt === undefined
                 ? pull
@@ -70,19 +95,23 @@ export const guardStdio = Effect.fnUntraced(function* (
                     ),
                     orElse: () =>
                       Effect.fail(
-                        stdioTransportError("MCP stdio partial frame exceeded the 5 second deadline."),
+                        stdioTransportError("MCP stdio partial frame exceeded the 5 second deadline.", {
+                          remediation:
+                            "Reconnect and write each JSON-RPC message with its terminating LF in one flush, within 5 seconds of its first byte.",
+                        }),
                       ),
                   });
             const chunks = yield* Pull.catchDone(read, () =>
               Effect.gen(function* () {
-                if (size > 0 && new TextDecoder().decode(joined()).trim().length > 0) {
+                if (!blank) {
                   return yield* Effect.fail(
-                    stdioTransportError("MCP stdio closed with an incomplete non-whitespace frame."),
+                    stdioTransportError("MCP stdio closed with an incomplete non-whitespace frame.", {
+                      remediation: "End every JSON-RPC message with LF before closing stdin.",
+                    }),
                   );
                 }
-                yield* close;
-                yield* Deferred.succeed(terminal, undefined);
-                return yield* Cause.done();
+                upstreamEnded = true;
+                return elicitations.close();
               }),
             );
             const frames: Uint8Array[] = [];
@@ -93,36 +122,34 @@ export const guardStdio = Effect.fnUntraced(function* (
                 const length = end - start;
                 if (size + length > MAX_FRAME_BYTES) {
                   return yield* Effect.fail(
-                    stdioTransportError("MCP stdio frame exceeded the 1 MiB inbound limit."),
+                    stdioTransportError("MCP stdio frame exceeded the 1 MiB inbound limit.", {
+                      remediation:
+                        "Reconnect and send each JSON-RPC message as one line of at most 1 MiB, including any CR before LF.",
+                    }),
                   );
                 }
                 if (length > 0) {
                   if (startedAt === undefined) startedAt = yield* Clock.currentTimeMillis;
-                  parts.push(chunk.slice(start, end));
+                  const part = chunk.slice(start, end);
+                  parts.push(part);
                   size += length;
+                  if (blank) blank = part.every(isJsonWhitespace);
                 }
                 if (end < chunk.length) {
-                  const frame = new Uint8Array(size + 1);
-                  frame.set(joined());
-                  frame[size] = 10;
-                  const text = new TextDecoder().decode(frame);
-                  if (text.trim().length > 0) {
-                    const parsed = yield* Effect.result(Effect.try(() => JSON.parse(text)));
-                    if (parsed._tag === "Failure") {
-                      const error = Schema.encodeSync(ParseError)(new ParseError({ message: "Parse error" }));
-                      yield* Stream.run(
-                        Stream.make(`${JSON.stringify({ jsonrpc: "2.0", id: null, error })}\n`),
-                        stdout(),
-                      );
-                      return yield* Effect.fail(
-                        stdioTransportError("MCP stdio received a malformed JSON frame."),
-                      );
+                  if (!blank) {
+                    const frame = new Uint8Array(size + 1);
+                    let offset = 0;
+                    for (const part of parts) {
+                      frame.set(part, offset);
+                      offset += part.length;
                     }
+                    frame[size] = 10;
+                    frames.push(frame);
                   }
-                  frames.push(frame);
                   parts = [];
                   size = 0;
                   startedAt = undefined;
+                  blank = true;
                 }
                 start = end + 1;
               }
@@ -136,7 +163,7 @@ export const guardStdio = Effect.fnUntraced(function* (
           const failure =
             error instanceof McpTransportError
               ? error
-              : stdioTransportError("MCP stdio input failed while reading a frame.", error);
+              : stdioTransportError("MCP stdio input failed while reading a frame.", { cause: error });
           return fail(failure).pipe(Effect.andThen(Cause.done()));
         }),
       );
@@ -145,6 +172,7 @@ export const guardStdio = Effect.fnUntraced(function* (
   );
   return {
     close,
+    inputEnded,
     stdio: Stdio.make({
       ...stdio,
       stdin,

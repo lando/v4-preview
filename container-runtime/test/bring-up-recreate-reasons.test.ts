@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "@lando/sdk/digest";
-import { DateTime } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -11,177 +9,160 @@ import {
   ServiceName,
   type ServicePlan,
   landoNetworkingPlan,
+  landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Result } from "effect";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
+import { HOST_PROXY_CONTRACT_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { commonContainerLabels } from "../src/plan.ts";
-import { bringUpRecreateReasons, presentLogicalCreateConfig } from "../src/podman/bring-up-recreate.ts";
+import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
+import { loweringFailure } from "./support/lowering.ts";
 
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-recreate-reasons.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
   endpoints: [
     {
-      _tag: "published",
+      kind: "published",
       port: 8080,
       protocol: "http",
       name: "http",
       publication: { bindAddress: "127.0.0.1", hostPort: 18080 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("recreate-reasons"),
   name: "Recreate Reasons",
   slug: "recreate-reasons",
   root: AbsolutePath.make("/tmp/lando-recreate-reasons"),
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
-
-describe("host-proxy session reconciliation", () => {
-  const key = "dev.lando.host-proxy-session";
-  const overlay = { ...service, environment: { LANDO_HOST_PROXY_SESSION: "current-session" } };
-  test("emits only a digest of the session and excludes it from create-config", () => {
-    // Given two sessions of the same service configuration.
-    const previous = { ...overlay, environment: { LANDO_HOST_PROXY_SESSION: "previous-session" } };
-    // When labels are projected.
-    const labels = commonContainerLabels(plan, overlay);
-    // Then credentials do not become labels or config drift.
-    expect(labels[key]).toBe(sha256Hex("current-session").slice(0, 16));
-    expect(labels[CREATE_CONFIG_LABEL]).toBe(commonContainerLabels(plan, previous)[CREATE_CONFIG_LABEL]);
-    expect(commonContainerLabels(plan, service)[key]).toBeUndefined();
-  });
-  test.each(["previous-session", undefined])("recreates when inspected session is %s", (session) => {
-    // Given known labels with a stale or absent session marker.
-    const labels = {
-      ...commonContainerLabels(plan, overlay),
-      [key]: session === undefined ? "" : sha256Hex(session).slice(0, 16),
-    };
-    // When bring-up checks the current overlay.
-    const reasons = bringUpRecreateReasons(plan, overlay, { labels }, { skipAbsentFields: true });
-    // Then the socket's backing session requires recreation, not config drift.
-    expect(reasons).toEqual(["bind-source"]);
-  });
-  test("keeps matching sessions and skips absent inspect labels", () => {
-    expect(
-      bringUpRecreateReasons(
-        plan,
-        overlay,
-        { labels: commonContainerLabels(plan, overlay) },
-        { skipAbsentFields: true },
-      ),
-    ).toEqual([]);
-    expect(bringUpRecreateReasons(plan, overlay, {}, { skipAbsentFields: true })).toEqual([]);
-  });
-  test("does not impose a session check without a host-proxy overlay", () => {
-    expect(
-      bringUpRecreateReasons(
-        plan,
-        service,
-        { labels: commonContainerLabels(plan, service) },
-        { skipAbsentFields: true },
-      ),
-    ).toEqual([]);
-  });
-  test("preserves the session marker through physical-to-logical fingerprint presentation", () => {
-    const physical = {
-      ...plan,
-      services: { [overlay.name]: overlay },
-      networking: { perAppBridge: { name: "physical", driver: "bridge" } },
-    };
-    const logical = { ...plan, services: { [overlay.name]: overlay } };
-    const previous = { ...overlay, environment: { LANDO_HOST_PROXY_SESSION: "previous-session" } };
-    const presented = presentLogicalCreateConfig(commonContainerLabels(physical, previous), {
-      physical,
-      logical,
-      service: overlay.name,
-    });
-    expect(presented[CREATE_CONFIG_LABEL]).toBe(commonContainerLabels(logical, overlay)[CREATE_CONFIG_LABEL]);
-    expect(
-      bringUpRecreateReasons(logical, overlay, { labels: presented }, { skipAbsentFields: true }),
-    ).toEqual(["bind-source"]);
-  });
+  primaryService: undefined,
 });
 
-describe("presentLogicalCreateConfig", () => {
-  const physical: AppPlan = {
-    ...plan,
-    networking: { perAppBridge: { name: "machine-physical-network", driver: "bridge" } },
-  };
+test.each([
+  [undefined, true, ["config"]],
+  [true, false, ["config"]],
+  [true, true, []],
+] as const)("reconciles init %s to %s", (before, after, expected) => {
+  // Given
+  const previous = { ...service, ...(before === undefined ? {} : { init: before }) };
+  const desired = { ...service, init: after };
+  // When
+  const reasons = Result.getOrThrow(
+    bringUpRecreateReasons(plan, desired, {
+      labels: Result.getOrThrow(commonContainerLabels(plan, previous)),
+    }),
+  );
+  // Then
+  expect(reasons).toEqual([...expected]);
+});
 
-  test("translates an exact physical match while preserving all other labels", () => {
-    // Given physical create evidence with an unrelated label.
-    const labels: Readonly<Record<string, string>> = {
-      ...commonContainerLabels(physical, service),
-      unrelated: "preserved",
-    };
-    const logical = commonContainerLabels(plan, service)[CREATE_CONFIG_LABEL];
-    if (logical === undefined) throw new TypeError("logical fingerprint is missing");
-    expect(labels[CREATE_CONFIG_LABEL]).not.toBe(logical);
-    // When inspect presents the evidence in the logical representation.
-    const presented = presentLogicalCreateConfig(labels, { physical, logical: plan, service: serviceName });
-    // Then only the fingerprint changes, without mutating the daemon labels.
-    expect(presented).toEqual({ ...labels, [CREATE_CONFIG_LABEL]: logical });
-    expect(labels[CREATE_CONFIG_LABEL]).toBe(commonContainerLabels(physical, service)[CREATE_CONFIG_LABEL]);
+describe("host-proxy contract reconciliation", () => {
+  const contractDigest = (contract: string): string => sha256Hex(contract).slice(0, 16);
+  const withContract = (contract: string): ServicePlan =>
+    makeServicePlanFixture({
+      ...service,
+      environment: {
+        LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy/sock",
+        LANDO_HOST_PROXY_TRANSPORT: "unix-socket",
+        LANDO_HOST_PROXY_DEPTH: "0",
+      },
+      mounts: [
+        {
+          type: "bind",
+          source: "/home/user/run/app/container",
+          target: PortablePath.make("/run/lando/host-proxy"),
+          readOnly: true,
+          realization: "passthrough",
+        },
+      ],
+      extensions: { [HOST_PROXY_TRANSPORT_EXTENSION_KEY]: { contractDigest: contractDigest(contract) } },
+    });
+  const overlay = withContract("current");
+  /** Env overlay observed on containers created by builds without the transport extension. */
+  const legacyEnvOverlay: ServicePlan = makeServicePlanFixture({
+    ...service,
+    environment: {
+      LANDO_HOST_PROXY_SESSION: "current-session",
+      LANDO_HOST_PROXY_TOKEN: "token-1",
+      LANDO_HOST_PROXY_APP: "app-1",
+      LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock",
+    },
   });
 
-  const staleLabels: Array<Readonly<Record<string, string>>> = [
-    {},
-    { [CREATE_CONFIG_LABEL]: "v1:old-config" },
-  ];
-  test.each(staleLabels)("reports config drift for missing or mismatched physical evidence: %j", (labels) => {
-    // Given absent or stale physical create evidence.
-    // When inspect tries to present a logical fingerprint.
-    const presented = presentLogicalCreateConfig(labels, { physical, logical: plan, service: serviceName });
-    // Then unverified physical evidence cannot be presented as a config match.
-    expect(presented[CREATE_CONFIG_LABEL]).toBeUndefined();
-    expect(bringUpRecreateReasons(plan, service, { labels: presented }, { skipAbsentFields: true })).toEqual([
-      "config",
-    ]);
-  });
-
-  test("reports config drift when observed logical evidence does not match physical creation", () => {
-    // Given logical labels that cannot prove the physical network configuration.
-    const labels: Readonly<Record<string, string>> = {
-      ...commonContainerLabels(plan, service),
-      unrelated: "preserved",
-    };
-    expect(labels[CREATE_CONFIG_LABEL]).not.toBe(
-      commonContainerLabels(physical, service)[CREATE_CONFIG_LABEL],
+  test("emits only a trusted extension digest and excludes it from create-config", () => {
+    // When labels are projected for two contracts of the same service configuration.
+    const labels = Result.getOrThrow(commonContainerLabels(plan, overlay));
+    // Then the digest comes from the extension, never from env, and create-config ignores it.
+    expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBe(contractDigest("current"));
+    expect(labels[CREATE_CONFIG_LABEL]).toBe(
+      Result.getOrThrow(commonContainerLabels(plan, withContract("other")))[CREATE_CONFIG_LABEL],
     );
-    // When inspect presents physical evidence for logical preflight.
-    const presented = presentLogicalCreateConfig(labels, { physical, logical: plan, service: serviceName });
-    // Then the unverified fingerprint cannot hide config drift.
-    expect(presented[CREATE_CONFIG_LABEL]).toBeUndefined();
-    expect(presented.unrelated).toBe("preserved");
-    expect(bringUpRecreateReasons(plan, service, { labels: presented }, { skipAbsentFields: true })).toEqual([
+    expect(
+      Result.getOrThrow(commonContainerLabels(plan, service))[HOST_PROXY_CONTRACT_LABEL],
+    ).toBeUndefined();
+    expect(
+      Result.getOrThrow(commonContainerLabels(plan, legacyEnvOverlay))[HOST_PROXY_CONTRACT_LABEL],
+    ).toBeUndefined();
+  });
+
+  test("keeps a container whose contract is unchanged", () => {
+    // Given a container created under the same contract, whatever session it served.
+    const labels = Result.getOrThrow(commonContainerLabels(plan, overlay));
+    // When / Then the container stays, so a replaced worker never recreates it.
+    expect(Result.getOrThrow(bringUpRecreateReasons(plan, overlay, { labels }))).toEqual([]);
+  });
+
+  test.each([
+    ["a changed contract", Result.getOrThrow(commonContainerLabels(plan, withContract("previous"))), overlay],
+    ["an enabled overlay", Result.getOrThrow(commonContainerLabels(plan, service)), overlay],
+    ["a disabled overlay", Result.getOrThrow(commonContainerLabels(plan, overlay)), service],
+  ] as const)("recreates for %s as bind-source drift", (_case, labels, desired) => {
+    // When bring-up compares the container's contract label with the desired service.
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }));
+    // Then only the host-proxy binds drift; the create configuration does not.
+    expect(reasons).toEqual(["bind-source"]);
+  });
+
+  test("an authored label cannot keep a container that carries a stale overlay", () => {
+    // Given a forged Compose label matching the observed digest but no transport extension.
+    const spoofed: ServicePlan = makeServicePlanFixture({
+      ...service,
+      extensions: { compose: { labels: { [HOST_PROXY_CONTRACT_LABEL]: contractDigest("current") } } },
+    });
+    const labels = Result.getOrThrow(commonContainerLabels(plan, spoofed));
+    // When / Then the marker is stripped, so the overlay container still recreates.
+    expect(labels[HOST_PROXY_CONTRACT_LABEL]).toBeUndefined();
+    expect(
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, spoofed, {
+          labels: { ...labels, [HOST_PROXY_CONTRACT_LABEL]: contractDigest("current") },
+        }),
+      ),
+    ).toEqual(["bind-source"]);
+  });
+
+  test("recreates a container from a build without a contract label", () => {
+    // Given an older container that only had the session env and no contract label.
+    const legacyLabels = {
+      [CREATE_CONFIG_LABEL]:
+        Result.getOrThrow(commonContainerLabels(plan, legacyEnvOverlay))[CREATE_CONFIG_LABEL] ?? "v3:legacy",
+    };
+    // When / Then the missing contract and the stale configuration both require recreation.
+    expect(Result.getOrThrow(bringUpRecreateReasons(plan, overlay, { labels: legacyLabels }))).toEqual([
+      "bind-source",
       "config",
     ]);
+    expect(Result.getOrThrow(bringUpRecreateReasons(plan, overlay, {}))).toEqual(["bind-source", "config"]);
   });
 });
 
@@ -200,16 +181,44 @@ describe("bringUpRecreateReasons", () => {
     };
     const snapshot = { networkNames: ["lando-recreate-reasons", "lando_bridge_network"] };
     // When / Then only the service joining the missing network must recreate.
-    expect(bringUpRecreateReasons(app, service, snapshot, { skipAbsentFields: true })).toEqual(["network"]);
-    expect(bringUpRecreateReasons(app, worker, snapshot, { skipAbsentFields: true })).toEqual([]);
+    expect(
+      Result.getOrThrow(
+        bringUpRecreateReasons(app, service, {
+          ...snapshot,
+          labels: Result.getOrThrow(commonContainerLabels(app, service)),
+        }),
+      ),
+    ).toEqual(["network"]);
+    expect(
+      Result.getOrThrow(
+        bringUpRecreateReasons(app, worker, {
+          ...snapshot,
+          labels: Result.getOrThrow(commonContainerLabels(app, worker)),
+        }),
+      ),
+    ).toEqual([]);
   });
-  test("reports known missing config labels even when absent custom metadata is skipped", () => {
+  test("reports known missing config labels", () => {
     // Given known-empty labels from a real container inspect.
     const snapshot = { labels: {} };
     // When preflight compares the desired config.
-    const reasons = bringUpRecreateReasons(plan, service, snapshot, { skipAbsentFields: true });
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, service, snapshot));
     // Then missing labels request the migration recreation.
     expect(reasons).toEqual(["config"]);
+  });
+
+  test("returns a typed lowering failure for a service whose create configuration cannot be lowered", () => {
+    // Given a desired service whose Compose knob the create request cannot hold.
+    const invalid = { ...service, extensions: { compose: { privileged: "sometimes" } } };
+    // When the running container is compared with it.
+    const reasons = bringUpRecreateReasons(plan, invalid, { labels: {} });
+    // Then the comparison fails with the field to correct instead of throwing.
+    expect(loweringFailure(reasons)).toMatchObject({
+      _tag: "ServiceLoweringError",
+      service: "web",
+      fragment: "compose",
+      field: "privileged",
+    });
   });
 
   test("preserves existing reason priority before config drift", () => {
@@ -221,7 +230,7 @@ describe("bringUpRecreateReasons", () => {
       networkNames: ["unrelated"],
     };
     // When the shared recreation policy runs.
-    const reasons = bringUpRecreateReasons(plan, service, snapshot);
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, service, snapshot));
     // Then config follows the existing port, mount, and network reasons.
     expect(reasons).toEqual(["publish-port", "bind-source", "network", "config"]);
   });
@@ -229,24 +238,22 @@ describe("bringUpRecreateReasons", () => {
   test("recreates when publication bindAddress changes on a running container", () => {
     // Given a running container published on loopback.
     const running = service;
-    const desired: ServicePlan = {
+    const desired: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [
         {
-          _tag: "published",
+          kind: "published",
           port: 8080,
           protocol: "http",
           name: "http",
           publication: { bindAddress: "0.0.0.0", hostPort: 18080 },
         },
       ],
-    };
-    const snapshot = { labels: commonContainerLabels(plan, running) };
+    });
+    const snapshot = { labels: Result.getOrThrow(commonContainerLabels(plan, running)) };
     // When the desired bind changes.
-    const reasons = bringUpRecreateReasons(
-      { ...plan, services: { [desired.name]: desired } },
-      desired,
-      snapshot,
+    const reasons = Result.getOrThrow(
+      bringUpRecreateReasons({ ...plan, services: { [desired.name]: desired } }, desired, snapshot),
     );
     // Then create-config mismatch recreates the container.
     expect(reasons).toEqual(["config"]);
@@ -254,33 +261,40 @@ describe("bringUpRecreateReasons", () => {
 
   test("keeps a container with matching desired config labels", () => {
     // Given the labels actually emitted for the desired service.
-    const snapshot = { labels: commonContainerLabels(plan, service) };
+    const snapshot = { labels: Result.getOrThrow(commonContainerLabels(plan, service)) };
     // When only config metadata is available at custom-provider preflight.
-    const reasons = bringUpRecreateReasons(plan, service, snapshot, { skipAbsentFields: true });
+    const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, service, snapshot));
     // Then no recreation is needed.
     expect(reasons).toEqual([]);
   });
-  test("skipAbsentFields ignores drift when inspect snapshot fields are omitted", () => {
-    expect(bringUpRecreateReasons(plan, service, {}, { skipAbsentFields: true })).toEqual([]);
+  test("keeps a container when inspect reports matching evidence for every field", () => {
+    expect(
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, service, {
+          publishFingerprint: "8080/tcp@127.0.0.1:18080",
+          bindSources: {},
+          networkNames: landoServiceNetworkAttachments(plan, service).map(({ name }) => name),
+          labels: Result.getOrThrow(commonContainerLabels(plan, service)),
+        }),
+      ),
+    ).toEqual([]);
   });
 
   test("reports publish-port, bind-source, and network drift when snapshot fields are present", () => {
     expect(
-      bringUpRecreateReasons(
-        plan,
-        service,
-        {
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, service, {
           publishFingerprint: "8080/tcp@127.0.0.1:18081",
           bindSources: { "/run/lando/ssh-agent": "bind:/tmp/old" },
           networkNames: ["unrelated"],
-        },
-        { skipAbsentFields: true },
+          labels: Result.getOrThrow(commonContainerLabels(plan, service)),
+        }),
       ),
     ).toEqual(["publish-port", "bind-source", "network"]);
   });
 
   test("does not recreate when only an app-mount bind source spelling changes", () => {
-    const withAppMount: ServicePlan = {
+    const withAppMount: ServicePlan = makeServicePlanFixture({
       ...service,
       mounts: [
         {
@@ -291,17 +305,15 @@ describe("bringUpRecreateReasons", () => {
           realization: "passthrough",
         },
       ],
-    };
+    });
     expect(
-      bringUpRecreateReasons(
-        plan,
-        withAppMount,
-        {
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, withAppMount, {
           bindSources: {
             "/app": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\embedded-app",
           },
-        },
-        { skipAbsentFields: true },
+          labels: Result.getOrThrow(commonContainerLabels(plan, withAppMount)),
+        }),
       ),
     ).toEqual([]);
   });
@@ -310,34 +322,35 @@ describe("bringUpRecreateReasons", () => {
 describe("agent socket storage reconciliation", () => {
   test.each(["ssh", "gpg"] as const)("compares %s sidecar storage using the volume name", (kind) => {
     const target = PortablePath.make(`/run/lando/${kind}-agent`);
-    const sidecar: ServicePlan = {
+    const sidecar: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [],
       mounts: [{ type: "volume", store: "agent-volume", target, readOnly: false }],
-    };
-    expect(bringUpRecreateReasons(plan, sidecar, { bindSources: {} }, { skipAbsentFields: true })).toEqual([
+    });
+    const labels = Result.getOrThrow(commonContainerLabels(plan, sidecar));
+    expect(Result.getOrThrow(bringUpRecreateReasons(plan, sidecar, { bindSources: {}, labels }))).toEqual([
       "bind-source",
     ]);
     expect(
-      bringUpRecreateReasons(
-        plan,
-        sidecar,
-        { bindSources: { [target]: "volume:agent-volume" } },
-        { skipAbsentFields: true },
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, sidecar, {
+          bindSources: { [target]: "volume:agent-volume" },
+          labels,
+        }),
       ),
     ).toEqual([]);
     expect(
-      bringUpRecreateReasons(
-        plan,
-        sidecar,
-        { bindSources: { [target]: "volume:previous-volume" } },
-        { skipAbsentFields: true },
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, sidecar, {
+          bindSources: { [target]: "volume:previous-volume" },
+          labels,
+        }),
       ),
     ).toEqual(["bind-source"]);
   });
 
   test("does not turn unrelated data storage into an agent socket recreation condition", () => {
-    const dataService: ServicePlan = {
+    const dataService: ServicePlan = makeServicePlanFixture({
       ...service,
       endpoints: [],
       mounts: [
@@ -348,15 +361,20 @@ describe("agent socket storage reconciliation", () => {
           readOnly: false,
         },
       ],
-    };
+    });
     expect(
-      bringUpRecreateReasons(plan, dataService, { bindSources: {} }, { skipAbsentFields: true }),
+      Result.getOrThrow(
+        bringUpRecreateReasons(plan, dataService, {
+          bindSources: {},
+          labels: Result.getOrThrow(commonContainerLabels(plan, dataService)),
+        }),
+      ),
     ).toEqual([]);
   });
 });
 
 test("an ordinary app bind at the sidecar host endpoint does not grant sidecar drift ownership", () => {
-  const ordinary: ServicePlan = {
+  const ordinary: ServicePlan = makeServicePlanFixture({
     ...service,
     endpoints: [],
     mounts: [
@@ -368,13 +386,49 @@ test("an ordinary app bind at the sidecar host endpoint does not grant sidecar d
         realization: "passthrough",
       },
     ],
-  };
+  });
   expect(
-    bringUpRecreateReasons(
-      plan,
-      ordinary,
-      { bindSources: { "/ssh-auth": "/previous/auth" } },
-      { skipAbsentFields: true },
+    Result.getOrThrow(
+      bringUpRecreateReasons(plan, ordinary, {
+        bindSources: { "/ssh-auth": "/previous/auth" },
+        labels: Result.getOrThrow(commonContainerLabels(plan, ordinary)),
+      }),
     ),
   ).toEqual([]);
+});
+
+test("recreates a container whose numeric image-renumber label named the old explicit user", () => {
+  // Given a container created under the old numeric image-renumber projection, where the
+  // explicit root user lost to the host ids while the label still hashed "root".
+  const desired: ServicePlan = makeServicePlanFixture({
+    ...service,
+    user: "root",
+    processUser: { source: "user", user: "root" },
+    projectUser: { name: "1000", uid: 1000, gid: 1000 },
+    extensions: { ...service.extensions, "@lando/core/project-user-mapping": "image-renumber" },
+  });
+  const oldLabels = {
+    [CREATE_CONFIG_LABEL]: "v4:f8e8e8d54c682e6324fb59330a3f40a3c0d82c3c625377ba5a30e2dce764a4c9",
+  };
+
+  // When bring-up compares the desired service with that existing container.
+  const reasons = Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels: oldLabels }));
+
+  // Then the corrected explicit user forces a replacement.
+  expect(reasons).toEqual(["config"]);
+});
+
+test("keeps an ordinary container whose create fingerprint bytes are unchanged", () => {
+  // Given a container created by the previous release for an ordinary explicit user.
+  const desired: ServicePlan = makeServicePlanFixture({
+    ...service,
+    user: "node",
+    processUser: { source: "user", user: "node" },
+  });
+  const labels = {
+    [CREATE_CONFIG_LABEL]: "v4:dd5cd07fb2e8c27e40f883d031c4b1b47868b0d2276cd94a5ce83a5ab6e50870",
+  };
+
+  // When bring-up compares the desired service with that existing container.
+  expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }))).toEqual([]);
 });

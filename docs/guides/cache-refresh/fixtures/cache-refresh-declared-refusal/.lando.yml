@@ -1,0 +1,12 @@
+# lando-lint: expect-invalid app:config:lint landofile.capability@services.web.healthcheck.start_interval
+name: cache-refresh-declared-refusal
+provider: docker
+services:
+  web:
+    type: compose
+    image: docker.io/library/alpine:3.20
+    command: sleep infinity
+    healthcheck:
+      command: "true"
+      startPeriodSeconds: 10
+      startIntervalSeconds: 2

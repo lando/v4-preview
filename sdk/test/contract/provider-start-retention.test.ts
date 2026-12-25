@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect } from "effect";
-
-import { ServiceStartError } from "@lando/sdk/errors";
-import { type AppId, type AppPlan, ProviderId, type ServiceName } from "@lando/sdk/schema";
+import { ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
+import {
+  type AppId,
+  type AppPlan,
+  type AppPlanBase,
+  ProviderId,
+  type ServiceName,
+  landoServiceContainerName,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   ContractFailure,
@@ -10,12 +15,13 @@ import {
   TestRuntimeProvider,
   runProviderStartRetentionContract,
 } from "@lando/sdk/test";
+import { Cause, Effect } from "effect";
 
 const testProviderId = ProviderId.make(TestRuntimeProvider.id);
 
 /** Private mirror of the contract's native container name convention. */
 const retentionContainerName = (slug: string, service: string): string =>
-  `lando-${slug}-${service}`.replace(/[^a-zA-Z0-9_.-]+/gu, "-");
+  landoServiceContainerName(slug, String(service));
 
 /**
  * In-memory provider double that retains resources on start failure / interrupt
@@ -31,18 +37,21 @@ const makeRetentionDouble = (): {
   const containers = new Map<string, { id: string; running: boolean; app: AppId; service: ServiceName }>();
   let generation = 0;
   const failStartFor = new Set<string>();
+  const refusedStarts = new Set<string>();
   let abortAfterStarts = 0;
   let abortController: AbortController | undefined;
   let successfulStarts = 0;
 
-  const containerName = (plan: AppPlan, service: string) => retentionContainerName(plan.slug, service);
-  const networkName = (plan: AppPlan) => `lando-${plan.slug}`.replace(/[^a-zA-Z0-9_.-]+/gu, "-");
+  const containerName = (plan: AppPlanBase, service: string) => retentionContainerName(plan.slug, service);
+  const networkName = (plan: AppPlanBase) => `lando-${plan.slug}`.replace(/[^a-zA-Z0-9_.-]+/gu, "-");
 
   const hooks: ProviderStartRetentionHooks = {
     setFailStartFor: (names) => {
       failStartFor.clear();
+      refusedStarts.clear();
       for (const name of names) failStartFor.add(name);
     },
+    didRefuseStartFor: (name) => refusedStarts.has(name),
     setAbortAfterStarts: (count, controller) => {
       abortAfterStarts = count;
       abortController = controller;
@@ -55,7 +64,7 @@ const makeRetentionDouble = (): {
   const inspectRecord = (target: {
     readonly app: AppId;
     readonly service: ServiceName;
-    readonly plan?: AppPlan;
+    readonly plan?: AppPlanBase;
   }): ServiceRuntimeInfo => {
     const name = target.plan === undefined ? undefined : containerName(target.plan, String(target.service));
     const record = name === undefined ? undefined : containers.get(name);
@@ -64,7 +73,7 @@ const makeRetentionDouble = (): {
         app: target.app,
         service: target.service,
         providerId: testProviderId,
-        status: "stopped",
+        status: "absent",
         publications: { status: "unknown" },
       };
     }
@@ -72,7 +81,7 @@ const makeRetentionDouble = (): {
       app: record.app,
       service: record.service,
       providerId: testProviderId,
-      status: record.running ? "running" : "stopped",
+      status: record.running ? "running" : "exited",
       publications: { status: "unknown" },
       containerId: record.id,
     };
@@ -123,6 +132,7 @@ const makeRetentionDouble = (): {
         containers.set(name, record);
       }
       if (failStartFor.has(name)) {
+        refusedStarts.add(name);
         return yield* Effect.fail(
           new ServiceStartError({
             providerId: "test",
@@ -149,7 +159,7 @@ const makeRetentionDouble = (): {
     ...TestRuntimeProvider,
     apply: (plan, options) => apply(plan, options),
     inspect: (target) => Effect.succeed(inspectRecord(target)),
-    destroy: (target, destroyOptions) =>
+    bringDown: (target, destroyOptions) =>
       Effect.sync(() => {
         const plan = target.plan;
         if (plan === undefined) return { kind: "no-op" as const, reason: "no-applied-plan" as const };
@@ -157,10 +167,13 @@ const makeRetentionDouble = (): {
           containers.delete(containerName(plan, service.name));
         }
         networks.delete(networkName(plan));
+        const volumesRemoved = { data: 0, cache: 0 };
         if (destroyOptions?.volumes === true) {
-          for (const store of plan.stores) volumes.delete(store.name);
+          for (const store of plan.stores) {
+            if (volumes.delete(store.name)) volumesRemoved[store.kind === "cache" ? "cache" : "data"] += 1;
+          }
         }
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved };
       }),
   };
 
@@ -178,6 +191,37 @@ describe("runProviderStartRetentionContract", () => {
     await Effect.runPromise(runProviderStartRetentionContract(provider, hooks));
   });
 
+  test.each([
+    new ProviderUnavailableError({
+      providerId: testProviderId,
+      operation: "ensureReady",
+      message: "runtime socket unavailable before start",
+      remediation: "Start the runtime.",
+    }),
+    new ServiceStartError({
+      providerId: testProviderId,
+      operation: "bringUp.start",
+      service: "web",
+      message: "web start was rejected before contacting the runtime",
+      remediation: "Inspect the service configuration.",
+    }),
+  ])("reports %s when apply never reaches the injected start refusal", async (error) => {
+    const { provider, hooks } = makeRetentionDouble();
+    const earlyFailure = { ...provider, apply: () => Effect.fail(error) };
+
+    const result = await Effect.runPromise(
+      Effect.result(runProviderStartRetentionContract(earlyFailure, hooks)),
+    );
+
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ContractFailure",
+        message: expect.stringContaining(`${error._tag}: ${error.message}`),
+      },
+    });
+  });
+
   test("rejects a double that drops containers after start failure", async () => {
     const { provider, hooks } = makeRetentionDouble();
     const wiping: RuntimeProviderShape = {
@@ -187,7 +231,7 @@ describe("runProviderStartRetentionContract", () => {
           app: target.app,
           service: target.service,
           providerId: testProviderId,
-          status: "stopped",
+          status: "absent",
           publications: { status: "unknown" },
         }),
     };

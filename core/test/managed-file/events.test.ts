@@ -2,18 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Effect, Layer, Queue, type Scope } from "effect";
-
-import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
-import { EventService, type LandoEvent, ManagedFileService } from "@lando/sdk/services";
-
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import * as ManagedFileLayer from "@lando/managed-file/service";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
+import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
+import { EventService, type LandoEvent, ManagedFileService } from "@lando/sdk/services";
+import { Effect, Layer, Queue, type Scope } from "effect";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+
 const managedFileLayer = ManagedFileLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
+
 import { RedactionService } from "@lando/redaction/service";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
 
@@ -142,7 +141,6 @@ describe("ManagedFile lifecycle events", () => {
     const backend = await run(
       makeDiskBackend({
         defaultBase: () => "/noop",
-        ledgerRoot: () => "/noop",
         privateFileAccess: ownerOnlyFileAccess,
       }),
     );
@@ -271,12 +269,10 @@ describe("ManagedFile lifecycle events (real EventService wiring)", () => {
 describe("ManagedFile conflict backups", () => {
   test("overwrite backup file is written 0600", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-base-")));
-    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfb-data-")));
     try {
       const service = await run(
         makeDiskBackend({
           defaultBase: () => base,
-          ledgerRoot: () => dataRoot,
           privateFileAccess: ownerOnlyFileAccess,
         }).pipe(Effect.flatMap((backend) => makeManagedFileService(backend))),
       );
@@ -292,7 +288,6 @@ describe("ManagedFile conflict backups", () => {
       expect(stats.mode & 0o777).toBe(0o600);
     } finally {
       await rm(base, { recursive: true, force: true });
-      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

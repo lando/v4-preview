@@ -16,10 +16,10 @@ beforeAll(async () => {
 }, 120_000);
 
 test("publishes the Landofile editor artifact at the SDK modeline URL", async () => {
-  const config = await Bun.file(resolve(root, "docs/astro.config.mjs")).text();
-  const site = /export default defineConfig\(\{\s*site:\s*"([^"]+)",\s*base,/.exec(config)?.[1];
-  const base = /^const base = "([^"]+)";$/m.exec(config)?.[1];
-  if (site === undefined || base === undefined) throw new Error("Astro site and base must be configured");
+  const repository = await Bun.file(resolve(root, "docs/src/lib/repository.ts")).text();
+  const site = /^export const DOCS_SITE = "([^"]+)";$/m.exec(repository)?.[1];
+  const base = /^export const DOCS_BASE = "([^"]+)";$/m.exec(repository)?.[1];
+  if (site === undefined || base === undefined) throw new Error("Docs site and base must be configured");
 
   const publishedUrl = new URL(`${base}schemas/landofile.schema.json`, site).href;
 

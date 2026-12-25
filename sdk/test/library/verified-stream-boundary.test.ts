@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
-
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 
 describe("@lando/sdk/verified-stream import boundary", () => {
   test("stays independent of core runtime and OCLIF", async () => {
@@ -10,7 +9,13 @@ describe("@lando/sdk/verified-stream import boundary", () => {
       (match) => match[1] ?? match[2],
     );
 
-    expect(importSpecifiers).toEqual(["node:crypto", "node:fs/promises", "node:path", "effect"]);
+    expect(importSpecifiers).toEqual([
+      "node:crypto",
+      "node:fs/promises",
+      "node:path",
+      "effect",
+      "./errors.ts",
+    ]);
     expect(source).not.toMatch(/\b(?:Context|Layer|Runtime|ManagedRuntime)\b/u);
   });
 });

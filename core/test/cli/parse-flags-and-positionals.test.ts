@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  type OclifFlagDefinition,
-  parseFlagsAndPositionals,
-  parseStringFlag,
-} from "../../src/cli/compiled-argv.ts";
+import { parseFlagsAndPositionals, parseStringFlag } from "../../src/cli/command-input.ts";
+import type { CliFlagDefinition } from "../../src/cli/spec/metadata.ts";
 
-const definitions: Readonly<Record<string, OclifFlagDefinition>> = {
+const definitions: Readonly<Record<string, CliFlagDefinition>> = {
   service: { type: "option", char: "s", multiple: true },
   tail: { type: "option", valueType: "integer" },
   verbose: { type: "boolean", char: "v" },
@@ -42,6 +39,12 @@ describe("parseFlagsAndPositionals", () => {
     const argv = ["--unknown", "web", "-x"];
     expect(parseFlagsAndPositionals(argv, definitions, { strict: true }).positionals).toEqual(["web"]);
     expect(parseFlagsAndPositionals(argv, definitions, { strict: false }).positionals).toEqual(argv);
+  });
+
+  test("strict mode preserves bare - as a positional stdio selector", () => {
+    const parsed = parseFlagsAndPositionals(["-", "--service", "db", "-"], definitions, { strict: true });
+    expect(parsed.flags).toEqual({ service: ["db"] });
+    expect(parsed.positionals).toEqual(["-", "-"]);
   });
 
   test("a trailing value-flag with no value is dropped without consuming anything", () => {

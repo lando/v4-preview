@@ -1,111 +1,69 @@
-import { ConfigTranslateError, Lando3UnsupportedRecipeError } from "@lando/sdk/errors";
-import { isPlainRecord, landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
-import type {
-  ConfigTranslateDiagnostic,
-  ConfigTranslateOutput,
-  ConfigTranslateSourceId,
-  LandofileLayer,
-} from "@lando/sdk/schema";
-import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { ConfigTranslateError } from "@lando/sdk/errors";
+import { landofileLayerRank, mergeLandofiles } from "@lando/sdk/landofile";
+import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import {
-  dedupeDiagnostics,
-  droppedConfigKey,
-  generatedRecipe,
-  invalidOptionValue,
-  unsupportedRecipe,
-} from "./diagnostics.ts";
+import { droppedConfigKey, generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
-import { replayDecodedDeltas } from "./layer-delta-replay.ts";
-import { equal, record, sorted } from "./layer-delta-values.ts";
-import { type DesiredPrefix, planLayerDeltas } from "./layer-delta.ts";
+import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
+import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
-import { BUNDLED_RECIPE_OPTION_MAPS, classifyRecipe, mapConfigOptions } from "./recipe-options.ts";
-import type { LoweredServicePrefix } from "./service-lowering.ts";
+import {
+  liveRecipeVariantMatcher,
+  recipeFailure,
+  recipeGeneration,
+  recipeViewWithLiveVariants,
+} from "./recipe-generation.ts";
+import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
+import { spanOf } from "./service-diagnostics.ts";
 
 interface LoweredPrefix {
   readonly targetLayer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
-interface LoweredRecipes {
+export interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly decomposeCalls: number;
 }
-/** A layer core already validated as v4. Its fragment is the desired prefix, not a legacy source. */
+/** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
   readonly layer: LandofileLayer;
   readonly sourceIds: ReadonlyArray<ConfigTranslateSourceId>;
   readonly fragment: Readonly<Record<string, unknown>>;
 }
-/** Recipe identity recovered from an established layer's provenance. */
-export interface EstablishedRecipe {
-  readonly recipeId: string;
-  readonly options: Readonly<Record<string, string | boolean>>;
-  readonly fragment: Readonly<Record<string, unknown>>;
-}
-
-const recipeFailure = (
-  view: LegacyPrefixView,
-  details: {
-    readonly recipeId: string;
-    readonly reason: Lando3UnsupportedRecipeError["reason"];
-    readonly message: string;
-    readonly remediation: string;
-    readonly keyPath: ReadonlyArray<string>;
-  },
-): ConfigTranslateError =>
-  new ConfigTranslateError({
-    message: details.message,
-    remediation: details.remediation,
-    translator: "lando3",
-    cause: new Lando3UnsupportedRecipeError({ ...details, sourceLayer: view.layer }),
-  });
-
-const sortFragment = (fragment: object): Readonly<Record<string, unknown>> => record(sorted(fragment));
-
-const optionMemoKey = (recipeId: string, options: Readonly<Record<string, string | boolean>>): string =>
-  JSON.stringify({ recipeId, options: Object.fromEntries(Object.entries(options).sort()) });
 
 export const lowerRecipeViews = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   folded: ReadonlyArray<LegacyPrefixView>,
-  established?: EstablishedRecipe,
+  established: readonly EstablishedLayer[] = [],
 ): Effect.fn.Return<LoweredRecipes, ConfigTranslateError, never> {
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const memo = new Map<string, LoweredPrefix["fragment"]>();
-  let decomposeCalls = 0;
-  if (established !== undefined)
-    memo.set(optionMemoKey(established.recipeId, established.options), established.fragment);
-  const views =
-    established === undefined
-      ? requiredOptionViews(folded)
-      : folded.filter((view) => view.recipe !== undefined || view.config !== undefined);
-  for (const view of views) {
+  const generation = recipeGeneration(ports);
+  for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
+    const rank = landofileLayerRank(view.targetLayer);
+    const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
+    const establishedPrefix = mergeLandofiles(layers.map(({ fragment }) => fragment));
+    const current = establishedRecipe(establishedPrefix);
     let classification = classifyRecipe(view.recipe);
-    if (classification === undefined && established !== undefined && view.config !== undefined) {
-      const map = BUNDLED_RECIPE_OPTION_MAPS.get(established.recipeId);
-      if (map === undefined)
-        return yield* Effect.fail(
-          new ConfigTranslateError({
-            translator: "lando3",
-            message: `The already converted ${established.recipeId} recipe has no bundled option map.`,
-            remediation: `Convert the app in one pass, or replace recipe ${established.recipeId} with explicit v4 services.`,
-          }),
-        );
+    const serviceComposer = occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1);
+    if (
+      classification === undefined &&
+      current !== undefined &&
+      (view.config !== undefined || serviceComposer !== undefined)
+    ) {
       classification = {
         _tag: "supported",
-        recipeId: established.recipeId,
-        legacyId: established.recipeId,
+        recipeId: current.provenance.id,
         pinned: {},
-        map,
       };
     }
     if (classification === undefined) continue;
-    const occurrence = occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1);
+    const occurrence =
+      occurrencesAt(view.recipe, []).at(-1) ?? occurrencesAt(view.config, []).at(-1) ?? serviceComposer;
     if (occurrence === undefined) continue;
     switch (classification._tag) {
       case "unsupported": {
@@ -126,8 +84,44 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         return classification satisfies never;
     }
     const { recipeId } = classification;
-    const factory = ports.decomposers.get(recipeId);
-    if (factory === undefined)
+    const oldMetadata = current === undefined ? undefined : ports.recipeOptions.get(current.provenance.id);
+    const oldOptions =
+      current === undefined || oldMetadata === undefined
+        ? undefined
+        : replayableOptions(current.provenance.options, oldMetadata.optionTypes);
+    const oldInput =
+      current === undefined || oldOptions === undefined || !ports.decomposers.has(current.provenance.id)
+        ? undefined
+        : { recipeId: current.provenance.id, options: oldOptions };
+    const isLive = liveRecipeVariantMatcher(layers.map(({ fragment }) => fragment));
+    const switching = current !== undefined && recipeId !== current.provenance.id;
+    const switchVariants =
+      switching && oldInput !== undefined && isLive !== undefined
+        ? (yield* generation.generate(oldInput, view)).fragment.variants
+        : undefined;
+    if (switching && isLive !== undefined && Array.isArray(switchVariants) && switchVariants.some(isLive)) {
+      const span = spanOf(occurrence);
+      const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
+      const message = `${location}: This file can't switch the app from the ${current.provenance.id} recipe to ${recipeId}.`;
+      const remediation = `Remove the recipe line from this file, or create a new app with lando init --recipe ${recipeId}.`;
+      return yield* new ConfigTranslateError({
+        translator: "lando3",
+        message,
+        remediation,
+        diagnostics: [
+          {
+            kind: "unsupported",
+            sourceId: occurrence.sourceId,
+            keyPath: occurrence.keyPath,
+            ...span,
+            message,
+            remediation,
+          },
+        ],
+      });
+    }
+    const metadata = ports.recipeOptions.get(recipeId);
+    if (metadata === undefined)
       return yield* Effect.fail(
         recipeFailure(view, {
           recipeId,
@@ -137,12 +131,14 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           remediation: `Provide the missing bundled ${recipeId} decomposer before converting.`,
         }),
       );
-    const mapped = mapConfigOptions(
-      classification,
-      view.config,
-      established?.recipeId === recipeId ? established.options : undefined,
-    );
-    if (mapped.blocked !== undefined)
+    const composerFacts = ports.serviceFacts.php?.composer;
+    const mapped = mapConfigOptions(classification, view, {
+      metadata,
+      baseOptions: current?.provenance.id === recipeId ? oldOptions : undefined,
+      established: current?.fragment,
+      serviceFacts: ports.serviceFacts,
+    });
+    if (mapped.blocked)
       return yield* Effect.fail(
         new ConfigTranslateError({
           translator: "lando3",
@@ -157,9 +153,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         legacyKey: invalid.legacyKey,
         option: invalid.option,
         occurrence: invalid.occurrences.at(-1) ?? occurrence,
-        ...(invalid.spec.kind === "enum"
-          ? { kind: "enum" as const, allowed: invalid.spec.values }
-          : { kind: invalid.spec.kind }),
+        descriptor: invalid.spec,
       });
       return yield* Effect.fail(
         recipeFailure(view, {
@@ -175,136 +169,57 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       for (const authored of entry.occurrences) {
         diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
       }
-    const key = optionMemoKey(recipeId, mapped.options);
-    let fragment = memo.get(key);
-    if (fragment === undefined) {
-      const decomposer = factory({ redactor: ports.redactor });
-      if (decomposer.producer.recipeId !== recipeId)
-        return yield* Effect.fail(
-          recipeFailure(view, {
-            recipeId,
-            reason: "unknown",
-            keyPath: ["recipe"],
-            message: `The bundled ${recipeId} decomposer has a mismatched producer.`,
-            remediation: `Provide the bundled ${recipeId} decomposer with a matching producer recipeId.`,
-          }),
-        );
-      decomposeCalls += 1;
-      const decomposed = yield* decomposer
-        .decompose({ producer: decomposer.producer, options: mapped.options, secrets: {} })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new ConfigTranslateError({
-                translator: "lando3",
-                cause,
-                message: ports.redactor.redactString(cause.message),
-                remediation: ports.redactor.redactString(cause.remediation),
-              }),
-          ),
-        );
-      if (!isPlainRecord(decomposed.fragment))
-        return yield* Effect.fail(
-          new ConfigTranslateError({
-            translator: "lando3",
-            message: `The bundled ${recipeId} decomposer returned a non-mapping fragment.`,
-            remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
-          }),
-        );
-      fragment = sortFragment({ recipe: decomposed.provenance, ...decomposed.fragment });
-      memo.set(key, fragment);
-    }
-    prefixes.push({ targetLayer: view.targetLayer, sourceIds: view.sourceIds, fragment });
+    diagnostics.push(...mapped.diagnostics);
+    const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
+    const before =
+      current === undefined
+        ? undefined
+        : priorGenerated === undefined
+          ? { provenance: current.provenance, fragment: {} }
+          : yield* recipeViewWithLiveVariants(priorGenerated, isLive);
+    const generated = yield* generation.generate({ recipeId, options: mapped.options }, view);
+    const recipe = yield* recipeViewWithLiveVariants(
+      generated,
+      current?.provenance.id === recipeId ? isLive : undefined,
+    );
+    const composer =
+      mapped.composer === undefined
+        ? undefined
+        : withRecipeServiceComposer(
+            { generated: recipe.fragment, current: current?.fragment },
+            mapped.composer,
+            composerFacts,
+          );
+    if (composer?.diagnostic !== undefined) diagnostics.push(composer.diagnostic);
+    const withComposer = composer?.fragment ?? recipe.fragment;
+    const after = {
+      provenance: recipe.provenance,
+      fragment: mapped.composerOff ? withoutComposerTooling(withComposer) : withComposer,
+    };
+    const rebased =
+      current === undefined || before === undefined
+        ? undefined
+        : reconcileEstablishedRecipe({
+            established: current,
+            establishedVariants: layers.map(({ fragment }) => fragment.variants),
+            before,
+            after,
+            occurrence,
+            optionOccurrences: mapped.optionOccurrences,
+            explicitComposer: withComposer !== recipe.fragment,
+            composerOff: mapped.composerOff,
+            composerFacts,
+          });
+    if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
+    const newRecipe = { ...after.fragment, recipe: after.provenance };
+    prefixes.push({
+      targetLayer: view.targetLayer,
+      sourceIds: view.sourceIds,
+      fragment:
+        rebased?.fragment ??
+        record(sorted(layers.length === 0 ? newRecipe : mergeLandofiles([establishedPrefix, newRecipe]))),
+    });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls };
-});
-
-interface RecipeLayerOutputPlan {
-  readonly outputs: ReadonlyArray<ConfigTranslateOutput>;
-  readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
-  readonly required: ReadonlyArray<LandofileLayer>;
-}
-
-export const recipeLayerOutputs: (
-  folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
-  names: ReadonlyArray<ConfigTranslateOutput>,
-  established?: ReadonlyArray<EstablishedLayer>,
-  authored?: ReadonlyArray<LoweredServicePrefix>,
-) => Effect.Effect<RecipeLayerOutputPlan, ConfigTranslateError> = Effect.fnUntraced(function* (
-  folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
-  names: ReadonlyArray<ConfigTranslateOutput>,
-  established: ReadonlyArray<EstablishedLayer> = [],
-  authored: ReadonlyArray<LoweredServicePrefix> = [],
-): Effect.fn.Return<RecipeLayerOutputPlan, ConfigTranslateError> {
-  let desired: LoweredPrefix["fragment"] = {};
-  let authoredDesired: LoweredPrefix["fragment"] = {};
-  const prefixes: DesiredPrefix[] = [];
-  const layers = new Map([
-    ...folded.map(({ targetLayer, sourceIds }) => [targetLayer, sourceIds] as const),
-    ...established.map(({ layer, sourceIds }) => [layer, sourceIds] as const),
-  ]);
-  for (const { targetLayer, sourceIds } of authored) {
-    layers.set(targetLayer, [...new Set([...(layers.get(targetLayer) ?? []), ...sourceIds])]);
-  }
-  for (const [layer, sourceIds] of [...layers].sort(
-    ([a], [b]) => landofileLayerRank(a) - landofileLayerRank(b),
-  )) {
-    const known = established.find((item) => item.layer === layer);
-    desired = known
-      ? mergeLandofiles([desired, known.fragment])
-      : (lowered.prefixes.find(({ targetLayer }) => targetLayer === layer)?.fragment ?? desired);
-    // A layer with no authored prefix keeps the previous authored services in force,
-    // but an established overlay already merged into `desired` must stay on top.
-    // A layer that does author services still overrides the recipe fragment.
-    const authoredHere = authored.find((prefix) => prefix.targetLayer === layer);
-    if (authoredHere !== undefined) authoredDesired = authoredHere.fragment;
-    prefixes.push({
-      layer,
-      sourceIds,
-      desired: mergeLandofiles(
-        authoredHere === undefined ? [authoredDesired, desired] : [desired, authoredDesired],
-      ),
-    });
-  }
-  const plan = planLayerDeltas(prefixes);
-  const replayed = yield* replayDecodedDeltas(prefixes, plan.emitted);
-  const outputs: ConfigTranslateOutput[] = [];
-  for (const { layer, fragment } of replayed) {
-    const known = established.find((item) => item.layer === layer);
-    if (known !== undefined && equal(known.fragment, fragment)) continue;
-    const name = names.find(({ targetLayer }) => targetLayer === layer);
-    const combined = sortFragment({ ...fragment, ...(isPlainRecord(name?.fragment) ? name.fragment : {}) });
-    if (Object.keys(combined).length === 0) continue;
-    const wire = yield* Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(combined, {
-      onExcessProperty: "error",
-    }).pipe(
-      Effect.flatMap((value) =>
-        Schema.encodeEffect(LandofileAuthoringFragment)(value, { onExcessProperty: "error" }),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new ConfigTranslateError({
-            message: `Invalid directive fragment at ${layer}.`,
-            cause,
-            remediation: `Correct the recipe directive fragment for layer ${layer} so it validates as Landofile authoring.`,
-          }),
-      ),
-    );
-    outputs.push({
-      targetLayer: layer,
-      fragment: wire,
-      sourceIds:
-        Object.keys(fragment).length === 0
-          ? (name?.sourceIds ?? [])
-          : (folded.find(({ targetLayer }) => targetLayer === layer)?.sourceIds ?? known?.sourceIds ?? []),
-    });
-  }
-  return {
-    outputs,
-    diagnostics: dedupeDiagnostics(lowered.diagnostics),
-    required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
-  };
+  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls };
 });

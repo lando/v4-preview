@@ -1,9 +1,15 @@
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
+import {
+  CommandWarnings,
+  EventSubscriptionSeed,
+  makeCommandWarnings,
+} from "@lando/engine/services/command-warnings";
+import * as LandoEventService from "@lando/engine/services/event-service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import * as RendererRuntime from "@lando/renderer/runtime";
+import { renderPlain } from "@lando/renderer/runtime";
 import {
   type LandoEvent,
   MessageInfoEvent,
@@ -16,14 +22,14 @@ import {
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
 import { EventService, Renderer } from "@lando/sdk/services";
-
-import * as LandoEventService from "@lando/engine/services/event-service";
-import { createBufferedRendererIO } from "@lando/renderer/io";
-import * as RendererRuntime from "@lando/renderer/runtime";
-import { renderPlain } from "@lando/renderer/runtime";
+import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { renderLandoLine } from "../src/format.ts";
-import { makeLandoEventConsumer, makeLandoService } from "../src/renderer-runtime.ts";
+import {
+  landoRendererContribution,
+  makeLandoEventConsumer,
+  makeLandoService,
+} from "../src/renderer-runtime.ts";
 import { TaskTreeViewModel } from "../src/task-tree-tail.ts";
 
 class RecordingLiveRegion {
@@ -67,7 +73,7 @@ const taskTreeStart = (label: string, children: ReadonlyArray<string>): LandoEve
     _tag: "task.tree.start",
     parentId: "visual-fixture",
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 
@@ -184,7 +190,7 @@ const successEvents = (): ReadonlyArray<LandoEvent> => [
 ];
 
 const drivePainter = (events: ReadonlyArray<LandoEvent>, columns: number): ReadonlyArray<string> => {
-  const vm = new TaskTreeViewModel({ terminalColumns: columns });
+  const vm = new TaskTreeViewModel({ color: true, terminalColumns: columns });
   for (const event of events) vm.apply(event);
   expect(vm.frameLines().map(stripAnsi)).toEqual([...vm.snapshot().frameLines]);
   return vm.snapshot().frameLines;
@@ -227,10 +233,10 @@ describe("lando renderer visual language", () => {
     const detailRows = frame.filter(
       (line) => line.includes("LANDO_NETWORK_CA_CERTS") || line.includes("NO_PROXY"),
     );
-    expect(detailRows.length).toBeGreaterThan(1);
-    for (const line of detailRows) {
-      expect(line).toStartWith("│   ");
-    }
+    expect(detailRows.map((line) => line.trimEnd())).toEqual([
+      "│   using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem",
+      "│   with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
+    ]);
   });
 
   test("TTY lando output includes ANSI accents while non-TTY fallback remains plain", async () => {
@@ -276,6 +282,94 @@ describe("lando renderer visual language", () => {
       expect(joined).not.toContain("failed");
       expect(maxFrameWidth(frame)).toBeLessThanOrEqual(columns);
     }
+  });
+
+  test("a coded warning painted inside a live task tree carries its remediation", async () => {
+    const noticePainted = Promise.withResolvers<void>();
+    const controller = new (class extends RecordingLiveRegion {
+      override commitScrollback(text: string): void {
+        super.commitScrollback(text);
+        noticePainted.resolve();
+      }
+    })();
+    const tty = substrateIo(createBufferedRendererIO({ isTTY: true, terminalColumns: 100 }));
+    const warning = Schema.decodeUnknownSync(MessageWarnEvent)({
+      _tag: "message.warn",
+      body: "Quota is nearly used.",
+      code: "FIXTURE_QUOTA_LOW",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+      timestamp: ts,
+    });
+    const program = Effect.gen(function* () {
+      const service = yield* EventService;
+      yield* service.publish(taskTreeStart("Starting app", ["appserver"]));
+      yield* service.publish(taskStart("appserver", "appserver"));
+      yield* service.publish(warning);
+      yield* Effect.promise(() => noticePainted.promise).pipe(Effect.timeout("1 second"));
+      yield* service.publish(taskComplete("appserver", "appserver online"));
+      yield* service.publish(taskTreeComplete("App online", 1, 0));
+    });
+    await Effect.runPromise(
+      Effect.scoped(
+        program.pipe(
+          Effect.provide(
+            Layer.provideMerge(
+              makeLandoEventConsumer(tty, { createLiveRegion: () => Promise.resolve(controller) }),
+              LandoEventService.layer,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(controller.footers.some((lines) => stripAnsi(lines.join("\n")).includes("appserver"))).toBe(true);
+    const scrollback = controller.scrollback.map(stripAnsi).join("");
+    expect(scrollback).toContain("╭─ WARNING");
+    expect(scrollback).toContain("│ Quota is nearly used. Run `lando quota:raise`.");
+    expect(stripAnsi(tty.stderr())).not.toContain("Quota is nearly used.");
+  });
+
+  test("a warning published between subscriptions reaches the live tree once, in order", async () => {
+    const collector = makeCommandWarnings();
+    const controller = new RecordingLiveRegion();
+    const tty = substrateIo(createBufferedRendererIO({ isTTY: true, terminalColumns: 100 }));
+    const warning = MessageWarnEvent.make({
+      code: "FIXTURE_QUOTA_LOW",
+      body: "Quota is nearly used.",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+      timestamp: DateTime.makeUnsafe(ts),
+    });
+    const program = Effect.gen(function* () {
+      const events = yield* EventService;
+      const scope = yield* Effect.scope;
+      // Force the notification subscription to be first, independently of Layer.merge scheduling.
+      const notifications = landoRendererContribution.makeNotificationConsumer?.(tty);
+      if (notifications === undefined) throw new Error("Expected the Lando notification consumer.");
+      yield* Layer.buildWithScope(notifications, scope);
+      yield* events.publish(messageInfo("before the tree"));
+      yield* events.publish(warning);
+      yield* Layer.buildWithScope(
+        makeLandoEventConsumer(tty, { createLiveRegion: () => Promise.resolve(controller) }),
+        scope,
+      );
+      yield* events.publish(messageInfo("after the warning"));
+    });
+    await Effect.runPromise(
+      Effect.scoped(program).pipe(
+        Effect.provide(LandoEventService.layer),
+        Effect.provideService(CommandWarnings, collector),
+        Effect.provideService(EventSubscriptionSeed, {
+          owner: collector,
+          events: () => collector.ledger.eventsBetween(0, collector.ledger.count()),
+        }),
+      ),
+    );
+    const output = stripAnsi(tty.stderr());
+    expect(output.split("Quota is nearly used. Run `lando quota:raise`.").length - 1).toBe(1);
+    expect(output).not.toContain("before the tree");
+    expect(output.indexOf("after the warning")).toBeGreaterThan(output.indexOf("Quota is nearly used."));
+    expect(controller.scrollback.join("")).not.toContain("Quota is nearly used.");
   });
 
   test.each([
@@ -352,7 +446,7 @@ describe("lando renderer visual language", () => {
       "Installing local certificate trust.\nWindows may open a Security Warning. Approve it to continue.\n--yes cannot answer Windows security prompts.",
     );
     const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 38 });
-    const line = renderLandoLine(event, true, io.terminalColumns);
+    const line = renderLandoLine(event, true, io.terminalColumns, true);
     expect(line).not.toBeNull();
     const lines = stripAnsi(line ?? "").split("\n");
     expect(lines[0]).toContain("INFO");
@@ -367,7 +461,7 @@ describe("lando renderer visual language", () => {
     const body =
       "Port 80 is in use; using 8000.\nPort 443 is in use; using 4443.\n\nRun lando info to see the alternate URL.";
     for (const columns of [3, 8, 12, 38, 80]) {
-      const output = renderLandoLine(messageWarn(body), true, columns);
+      const output = renderLandoLine(messageWarn(body), true, columns, true);
       const lines = stripAnsi(output ?? "").split("\n");
       expect(lines.every((line) => Bun.stringWidth(line) < columns)).toBe(true);
       if (columns >= 12) {
@@ -376,12 +470,23 @@ describe("lando renderer visual language", () => {
       }
     }
 
-    const unicode = renderLandoLine(messageWarn("占用端口 🐉 測試 443 → 4443"), true, 12);
+    const unicode = renderLandoLine(messageWarn("占用端口 🐉 測試 443 → 4443"), true, 12, true);
     const unicodeLines = stripAnsi(unicode ?? "").split("\n");
     expect(unicodeLines.every((line) => Bun.stringWidth(line) < 12)).toBe(true);
     expect(unicodeLines.join("\n")).toContain("占用端口");
     expect(unicodeLines.join("\n")).toContain("🐉");
     expect(unicodeLines.join("\n")).not.toContain("�");
+  });
+
+  test("decorated warnings show the structured issue line and remediation", () => {
+    const event = {
+      ...messageWarn("Issues remain."),
+      remediation: "Fix the setting.",
+      issues: [{ path: ["services", "web", "environment", "API_TOKEN"], message: "Expected string." }],
+    };
+    const output = stripAnsi(renderLandoLine(event, true, 100, true) ?? "");
+    expect(output).toContain("services.web.environment.API_TOKEN: Expected string.");
+    expect(output).toContain("Fix the setting.");
   });
 
   test("json renderer stays undecorated NDJSON with no spaceship styling", async () => {
@@ -432,7 +537,6 @@ describe("renderer visual language docs", () => {
       "cached",
       "skipped",
       "40 columns",
-      "plain, json, non-TTY, and CI output stay undecorated",
       "identity-only titles",
       "two-space row rhythm",
       "glyph plus compact optional metadata",

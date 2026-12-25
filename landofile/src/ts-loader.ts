@@ -5,18 +5,29 @@
  * imports (host shell-out, network fetch, host filesystem access outside the
  * app root), and bounds module evaluation with a configurable timeout.
  */
-import { dirname, isAbsolute, relative, resolve } from "node:path";
-
-import { Clock, Duration, Effect, Predicate } from "effect";
-
+import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
 import { normalizeHostPlatform } from "@lando/paths";
 import {
+  HostApprovalRequiredError,
   LandofileParseError,
   LandofileSandboxError,
   LandofileTimeoutError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { importAuthorModule, missingPackageRemediation } from "./author-modules.ts";
+import { Duration, Effect, Predicate } from "effect";
+import { assertContainedImports, layerHasVerifiedEdges } from "./author-edge-replay.ts";
+import { authorImportViolation, literalRequireCalls } from "./author-import-policy.ts";
+import { authorTranspiler } from "./author-imports.ts";
+import { ensureHostModules, missingPackageRemediation } from "./author-modules.ts";
+import type { EnvironmentRecorder } from "./environment-dependencies.ts";
+import { assertUnderRoot } from "./include-guard.ts";
+import { hostExpressionEnvironment } from "./recipe-expressions.ts";
+import {
+  type ApprovedTypeScriptEvaluation,
+  reviewedTypeScriptEvaluation,
+  typeScriptApprovalRequired,
+} from "./typescript-evaluation.ts";
 
 export const DEFAULT_TS_TIMEOUT_MS = 5000;
 export const TS_TIMEOUT_ENV = "LANDO_LANDOFILE_TS_TIMEOUT_MS";
@@ -26,48 +37,10 @@ const SANDBOX_REMEDIATION =
 
 const TIMEOUT_REMEDIATION = `Reduce work in the Landofile or raise the timeout via the ${TS_TIMEOUT_ENV} environment variable.`;
 
-const FORBIDDEN_NODE_MODULES: ReadonlySet<string> = new Set([
-  "fs",
-  "fs/promises",
-  "child_process",
-  "http",
-  "https",
-  "http2",
-  "net",
-  "tls",
-  "dgram",
-  "cluster",
-  "worker_threads",
-  "vm",
-  "dns",
-  "dns/promises",
-  "repl",
-  "inspector",
-]);
-
-// Matches bare `require("x")`, `(require)("x")`, and template-literal forms
-// like ``require(`x`)``.
-const FORBIDDEN_REQUIRE_REGEX =
-  /(?:\brequire\b|\(\s*require\s*\))\s*\(\s*(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)\s*\)/g;
-
 interface ImportLike {
   readonly path: string;
   readonly kind: string;
 }
-
-const isUrlProtocol = (path: string): string | undefined => {
-  const match = path.match(/^([a-z][a-z0-9+.-]*):/i);
-  if (match === null) return undefined;
-  const protocol = match[1]?.toLowerCase();
-  if (protocol === "node") return undefined;
-  return protocol;
-};
-
-const stripNodePrefix = (path: string): string =>
-  path.startsWith("node:") ? path.slice("node:".length) : path;
-
-const isRelative = (path: string): boolean =>
-  path.startsWith("./") || path.startsWith("../") || path === "." || path === "..";
 
 const violationFor = (filePath: string, importPath: string, reason: string): LandofileSandboxError =>
   new LandofileSandboxError({
@@ -82,57 +55,25 @@ const checkImport = (
   appRoot: string,
   importPath: string,
 ): LandofileSandboxError | undefined => {
-  const protocol = isUrlProtocol(importPath);
-  if (protocol !== undefined) {
-    if (protocol === "bun" || protocol === "data") {
-      return violationFor(filePath, importPath, `${protocol}: imports are not allowed`);
-    }
-    return violationFor(filePath, importPath, `remote module fetch via ${protocol}: is not allowed`);
-  }
-
-  const normalized = stripNodePrefix(importPath);
-  if (FORBIDDEN_NODE_MODULES.has(normalized)) {
-    return violationFor(filePath, importPath, `import of node built-in "${normalized}" is not allowed`);
-  }
-
-  if (isRelative(importPath)) {
-    const resolved = resolve(dirname(filePath), importPath);
-    const rel = relative(appRoot, resolved);
-    if (rel.startsWith("..") || isAbsolute(rel)) {
-      return violationFor(filePath, importPath, "relative import resolves outside the app root");
-    }
-  }
-
-  return undefined;
+  const reason = authorImportViolation(filePath, appRoot, importPath);
+  return reason === undefined ? undefined : violationFor(filePath, importPath, reason);
 };
 
-const scanImports = (content: string): ReadonlyArray<ImportLike> => {
-  const transpiler = new Bun.Transpiler({ loader: "ts" });
-  const scanned = transpiler.scan(content);
+const scanImports = (filePath: string, content: string): ReadonlyArray<ImportLike> => {
+  const scanned = authorTranspiler(filePath).scan(content);
   return scanned.imports.map((entry) => ({ path: entry.path, kind: entry.kind }));
 };
 
-const scanRequireCalls = (content: string): ReadonlyArray<string> => {
-  const found: string[] = [];
-  FORBIDDEN_REQUIRE_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null = FORBIDDEN_REQUIRE_REGEX.exec(content);
-  while (match !== null) {
-    const captured = match[1] ?? match[2] ?? match[3];
-    if (captured !== undefined) found.push(captured);
-    match = FORBIDDEN_REQUIRE_REGEX.exec(content);
-  }
-  return found;
-};
-
+/** Reject disallowed imports; on success, return the module's direct import specifiers in source order. */
 export const sandboxScan = (
   filePath: string,
   appRoot: string,
   content: string,
-): Effect.Effect<void, LandofileSandboxError | LandofileParseError> =>
-  Effect.suspend((): Effect.Effect<void, LandofileSandboxError | LandofileParseError> => {
+): Effect.Effect<readonly string[], LandofileSandboxError | LandofileParseError> =>
+  Effect.suspend((): Effect.Effect<readonly string[], LandofileSandboxError | LandofileParseError> => {
     let imports: ReadonlyArray<ImportLike>;
     try {
-      imports = scanImports(content);
+      imports = scanImports(filePath, content);
     } catch (cause) {
       return Effect.fail(
         new LandofileParseError({
@@ -151,7 +92,7 @@ export const sandboxScan = (
       if (failure !== undefined) return Effect.fail(failure);
     }
 
-    const requiredCalls = scanRequireCalls(content);
+    const requiredCalls = literalRequireCalls(content);
     for (const required of requiredCalls) {
       const failure = checkImport(filePath, appRoot, required);
       if (failure !== undefined) return Effect.fail(failure);
@@ -164,11 +105,11 @@ export const sandboxScan = (
       );
     }
 
-    return Effect.void;
+    return Effect.succeed([...new Set(imports.map(({ path }) => path))]);
   });
 
-export const resolveTimeoutMs = (): number => {
-  const raw = process.env[TS_TIMEOUT_ENV];
+export const resolveTimeoutMs = (env: Readonly<Record<string, string | undefined>> = process.env): number => {
+  const raw = env[TS_TIMEOUT_ENV];
   if (raw === undefined || raw === "") return DEFAULT_TS_TIMEOUT_MS;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_TS_TIMEOUT_MS;
@@ -186,19 +127,27 @@ export interface LandofileContext {
   };
 }
 
-const buildContext = (filePath: string): LandofileContext => {
+const buildContext = (
+  filePath: string,
+  env: Readonly<Record<string, string | undefined>>,
+): LandofileContext => {
   const platform = process.platform;
   const isWsl = normalizeHostPlatform() === "wsl";
   return {
     cwd: dirname(filePath),
-    env: process.env,
+    // Read-only captured snapshot; prefer ctx.env over process.env so reads are tracked.
+    env,
     host: { os: platform, arch: process.arch, platform, isWsl },
   };
 };
 
 const isModuleObject: (value: unknown) => value is object = Predicate.isObjectOrArray;
 
-const unwrapDefault = async (filePath: string, module: unknown): Promise<unknown> => {
+const unwrapDefault = async (
+  filePath: string,
+  module: unknown,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<unknown> => {
   if (!isModuleObject(module)) {
     throw new LandofileParseError({
       message: `Programmatic Landofile at ${filePath} did not export a module object.`,
@@ -219,7 +168,7 @@ const unwrapDefault = async (filePath: string, module: unknown): Promise<unknown
     });
   }
   if (typeof exported === "function") {
-    const ctx = buildContext(filePath);
+    const ctx = buildContext(filePath, env);
     const result = (exported as (ctx: LandofileContext) => unknown)(ctx);
     return await resolveTsModuleResult(result);
   }
@@ -237,26 +186,44 @@ export const resolveTsModuleResult = async (result: unknown): Promise<unknown> =
   return result;
 };
 
-const evaluateImport = Effect.fnUntraced(function* (filePath: string) {
-  const importTime = yield* Clock.currentTimeMillis;
+const evaluateImport = Effect.fnUntraced(function* (
+  {
+    appRoot,
+    filePath,
+    contained,
+    approvedSnapshot,
+  }: Pick<LoadLandofileTsOptions, "appRoot" | "filePath" | "contained"> & {
+    readonly approvedSnapshot: NonNullable<ReturnType<typeof reviewedTypeScriptEvaluation>>;
+  },
+  env: Readonly<Record<string, string | undefined>>,
+) {
   return yield* Effect.tryPromise({
     try: async () => {
-      const module = await importAuthorModule(`${filePath}?t=${importTime}`);
-      return await unwrapDefault(filePath, module);
+      await ensureHostModules();
+      if (!(await approvedSnapshot.verifyRoot().catch(() => false)))
+        throw typeScriptApprovalRequired({ appRoot, filePath });
+      const bytes = Buffer.from(`${approvedSnapshot.javascript}\n// ${randomUUID()}\n`);
+      const module = await import(`data:text/javascript;base64,${bytes.toString("base64")}`);
+      return await unwrapDefault(filePath, module, env);
     },
-    catch: (cause) =>
-      cause instanceof LandofileParseError
-        ? cause
-        : new LandofileParseError({
-            message: `Failed to load programmatic Landofile at ${filePath}: ${causeMessage(cause)}`,
-            filePath,
-            line: undefined,
-            column: undefined,
-            remediation:
-              missingPackageRemediation(causeMessage(cause)) ??
-              `Fix the TypeScript, imports, and default export in ${filePath} so the module evaluates successfully.`,
-            cause,
-          }),
+    catch: (cause) => {
+      if (cause instanceof LandofileParseError || cause instanceof HostApprovalRequiredError) return cause;
+      const detail = causeMessage(cause);
+      const missing = missingPackageRemediation(detail);
+      const remediation =
+        contained && (missing !== undefined || /Cannot find module '[^']+'/u.test(detail))
+          ? "Use a literal import for cross-package dependencies or keep the computed load within the copied package files. A full fork does not install packages."
+          : (missing ??
+            `Fix the TypeScript, imports, and default export in ${filePath} so the module evaluates successfully.`);
+      return new LandofileParseError({
+        message: `Failed to load programmatic Landofile at ${filePath}: ${detail}`,
+        filePath,
+        line: undefined,
+        column: undefined,
+        remediation,
+        cause,
+      });
+    },
   });
 });
 
@@ -265,14 +232,61 @@ export interface LoadLandofileTsOptions {
   readonly appRoot: string;
   readonly content: string;
   readonly timeoutMs?: number;
+  readonly contained?: boolean;
+  readonly approvedSnapshot?: ApprovedTypeScriptEvaluation;
+  /**
+   * Captured host environment. When `environmentRecorder` is set, `ctx.env` is
+   * its read-only view so factory reads are tracked; otherwise a frozen copy of
+   * this snapshot (default: captured via `hostExpressionEnvironment()`).
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly environmentRecorder?: EnvironmentRecorder;
 }
 
+// Any of these can reach the environment without going through ctx.env. The import scan does not
+// report CommonJS loads, so `require` counts too.
+const AMBIENT_ENVIRONMENT_REFERENCE =
+  /\bprocess\b|\bBun\b|\bimport\s*\.\s*meta\b|\bglobalThis\b|\bimport\s*\(|\brequire\b/u;
 export const loadLandofileTs = Effect.fnUntraced(function* (
   options: LoadLandofileTsOptions,
-): Effect.fn.Return<unknown, LandofileSandboxError | LandofileTimeoutError | LandofileParseError> {
-  yield* sandboxScan(options.filePath, options.appRoot, options.content);
-  const timeoutMs = options.timeoutMs ?? resolveTimeoutMs();
-  return yield* Effect.timeoutOrElse(evaluateImport(options.filePath), {
+): Effect.fn.Return<
+  unknown,
+  HostApprovalRequiredError | LandofileSandboxError | LandofileTimeoutError | LandofileParseError
+> {
+  const approvedSnapshot = reviewedTypeScriptEvaluation(options.approvedSnapshot, options);
+  if (approvedSnapshot === undefined) return yield* typeScriptApprovalRequired(options);
+  const physical = options.contained
+    ? yield* Effect.tryPromise({
+        try: () => assertUnderRoot(options.appRoot, options.filePath, options.filePath),
+        catch: (cause) => violationFor(options.filePath, options.filePath, causeMessage(cause)),
+      })
+    : options.filePath;
+  yield* sandboxScan(physical, options.appRoot, options.content);
+  if (options.contained && !(yield* layerHasVerifiedEdges(options, physical)))
+    yield* Effect.tryPromise({
+      // Bun resolves dependencies of a symlinked module relative to its physical target.
+      try: () => assertContainedImports({ ...options, filePath: physical, scanOnly: true }),
+      catch: (cause) =>
+        cause instanceof LandofileParseError || cause instanceof LandofileSandboxError
+          ? cause
+          : new LandofileSandboxError({
+              message: `Cannot load a copied Landofile module at ${options.filePath}: ${causeMessage(cause)}`,
+              filePath: options.filePath,
+              violation: causeMessage(cause),
+              remediation: "Keep Landofile module files and project imports inside the copied app.",
+            }),
+    });
+  // Reads that bypass ctx.env cannot be recorded, so the load depends on the whole environment.
+  // A module graph Lando cannot analyze counts as reading the environment.
+  if (AMBIENT_ENVIRONMENT_REFERENCE.test(approvedSnapshot.javascript))
+    options.environmentRecorder?.recordComplete();
+  const timeoutMs = options.timeoutMs ?? resolveTimeoutMs(options.env);
+  const env =
+    options.environmentRecorder?.view ??
+    Object.freeze({
+      ...(options.env !== undefined ? hostExpressionEnvironment(options.env) : hostExpressionEnvironment()),
+    });
+  return yield* Effect.timeoutOrElse(evaluateImport({ ...options, approvedSnapshot }, env), {
     duration: Duration.millis(timeoutMs),
     orElse: () =>
       Effect.fail(

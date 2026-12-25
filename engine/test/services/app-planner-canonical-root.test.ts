@@ -3,22 +3,27 @@ import * as fs from "node:fs/promises";
 import { mkdtemp, realpath as realpathNative, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Effect, Layer } from "effect";
-
 import { AbsolutePath, type LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalTestLandofile } from "../compiled-landofile.ts";
-
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestFileSyncEngine,
+  TestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+  planWithCapabilities,
+} from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { validateResolvedAppTarget } from "../../src/operations/applied-state-target.ts";
+import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const slowBindCapabilities = {
   ...TestRuntimeProvider.capabilities,
   bindMountPerformance: "slow" as const,
+  fileSyncTargets: "prepared-volume" as const,
 };
 
 test("uses the canonical Windows root when planning a teardown target", async () => {
@@ -34,8 +39,12 @@ test("uses the canonical Windows root when planning a teardown target", async ()
   try {
     // When: the real planner produces the root-bound plan consumed by teardown.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, TestRuntimeProvider.capabilities)).pipe(
-        Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(PluginRegistryLayer.layer))),
+      planWithCapabilities(landofile, TestRuntimeProvider.capabilities).pipe(
+        Effect.provide(
+          AppPlannerLayer.layer.pipe(
+            Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
+          ),
+        ),
       ),
     );
 
@@ -47,14 +56,7 @@ test("uses the canonical Windows root when planning a teardown target", async ()
     const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
     await Effect.runPromise(
       validateResolvedAppTarget(target).pipe(
-        Effect.provideService(RuntimeProviderRegistry, {
-          appliedPlansFor: () => Effect.succeed([]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          list: Effect.succeed([]),
-          capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-          select: () => Effect.succeed(TestRuntimeProvider),
-        }),
+        Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
       ),
     );
   } finally {
@@ -88,8 +90,21 @@ test("plans file-sync sessions and bind mounts on the canonical Windows root", a
   );
   try {
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, slowBindCapabilities)).pipe(
-        Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(PluginRegistryLayer.layer))),
+      planWithCapabilities(landofile, slowBindCapabilities).pipe(
+        Effect.provide(
+          AppPlannerLayer.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                PluginRegistryLayer.layer,
+                FileSyncResolver.layerWithEngine(
+                  { ...TestFileSyncEngine, id: "mutagen" },
+                  { platform: ["linux", "darwin", "win32"] },
+                ),
+                pathsServiceLayer(),
+              ),
+            ),
+          ),
+        ),
         Effect.provideService(HostProviderOverride, ProviderId.make(TestRuntimeProvider.id)),
       ),
     );
@@ -112,4 +127,5 @@ test("plans file-sync sessions and bind mounts on the canonical Windows root", a
     await rm(canonicalRoot, { recursive: true, force: true });
   }
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

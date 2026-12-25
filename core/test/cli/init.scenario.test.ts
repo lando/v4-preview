@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import { InitTargetExistsError } from "@lando/core/errors";
 import { ServiceName } from "@lando/core/schema";
 import { LandofileService } from "@lando/core/services";
+import { Cause, Effect, Exit } from "effect";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -67,7 +66,7 @@ const discoverFrom = async (cwd: string) => {
 };
 
 describe("lando init --recipe (non-node-postgres)", () => {
-  test("rejects file rendering for a local recipe that is not node-postgres", async () => {
+  test("rejects a local recipe without config before writing", async () => {
     await withTempCwd(async (dir) => {
       await Bun.write(
         join(dir, "my-recipe", "recipe.yml"),
@@ -77,24 +76,21 @@ describe("lando init --recipe (non-node-postgres)", () => {
       const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
       let caught: unknown;
       try {
-        await initApp({ cwd: dir, full: false, recipe: "./my-recipe", nonInteractive: true });
+        await initApp({ cwd: dir, recipe: "./my-recipe", nonInteractive: true });
       } catch (err) {
         caught = err;
       }
       expect(caught).toBeInstanceOf(Error);
-      const message = (caught as Error).message;
-      expect(message).toContain("not supported");
-      expect(message).toContain("only bundled built-in recipes");
-      expect(message).not.toMatch(/\bAlpha\b/);
-      expect(message).not.toMatch(/\bBeta\b/);
+      expect(caught).toMatchObject({ _tag: "RecipeManifestValidationError" });
+      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(false);
     });
   });
 });
 
-describe("lando init --full", () => {
+describe("lando init", () => {
   test("scaffolds a Node and Postgres app", async () => {
     await withTempCwd(async (dir) => {
-      const result = await runCli(["init", "--full", "--name=mvp"], dir);
+      const result = await runCli(["init", "--recipe=node-postgres", "--name=mvp"], dir);
 
       expect(result.exitCode).toBe(0);
       expect(result.stderr).not.toContain("Error");
@@ -131,7 +127,6 @@ describe("lando init --full", () => {
 
       const result = await initApp({
         cwd: dir,
-        full: true,
         answersFile: "answers.json",
         destination: join(dir, "from-file"),
         nonInteractive: true,
@@ -160,7 +155,7 @@ describe("lando init --full", () => {
       await mkdir(join(dir, "existing"));
       await Bun.write(join(dir, "existing", ".lando.yml"), "name: already\n");
 
-      const result = await runCli(["init", "--full", "--name=existing"], dir);
+      const result = await runCli(["init", "--name=existing"], dir);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain("Init target already has a Landofile");
 
@@ -170,7 +165,7 @@ describe("lando init --full", () => {
             const { initAppWithOwnerOnlyFileAccess: initApp } = await import(
               "../_support/private-file-access.ts"
             );
-            await initApp({ cwd: dir, full: true, name: "existing", nonInteractive: true });
+            await initApp({ cwd: dir, name: "existing", nonInteractive: true });
           },
           catch: (cause) => cause,
         }),
@@ -195,7 +190,7 @@ describe("lando init --full", () => {
       const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
       const result = await initApp({
         cwd: dir,
-        full: true,
+        recipe: "node-postgres",
         name: "existing",
         nonInteractive: true,
       });
@@ -209,13 +204,13 @@ describe("lando init --full", () => {
 });
 
 describe("lando init --recipe (non-node-postgres)", () => {
-  test("rejects file rendering for a local recipe that is not node-postgres", async () => {
+  test("rejects invalid local config before creating the named app", async () => {
     await withTempCwd(async (dir) => {
       const recipeDir = join(dir, "my-recipe");
       await mkdir(recipeDir, { recursive: true });
       await writeFile(
         join(recipeDir, "recipe.yml"),
-        "id: my-recipe\ntitle: My Recipe\ndescription: A test local recipe.\nversion: 0.1.0\n",
+        "id: my-recipe\ntitle: My Recipe\ndescription: A test local recipe.\nversion: 0.1.0\nconfig:\n  runtime: invalid\n",
       );
 
       const { initAppWithOwnerOnlyFileAccess: initApp } = await import("../_support/private-file-access.ts");
@@ -223,7 +218,6 @@ describe("lando init --recipe (non-node-postgres)", () => {
       try {
         await initApp({
           cwd: dir,
-          full: false,
           recipe: "./my-recipe",
           name: "test-app",
           nonInteractive: true,
@@ -232,11 +226,8 @@ describe("lando init --recipe (non-node-postgres)", () => {
         caught = err;
       }
       expect(caught).toBeInstanceOf(Error);
-      const message = (caught as Error).message;
-      expect(message).toContain("not supported");
-      expect(message).toContain("only bundled built-in recipes");
-      expect(message).not.toMatch(/\bAlpha\b/);
-      expect(message).not.toMatch(/\bBeta\b/);
+      expect(caught).toMatchObject({ _tag: "RecipeInitBlockedError", stage: "translate" });
+      expect(await Bun.file(join(dir, "test-app", ".lando.yml")).exists()).toBe(false);
     });
   });
 });

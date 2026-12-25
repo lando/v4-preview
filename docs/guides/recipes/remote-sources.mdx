@@ -3,24 +3,529 @@ id: remote-sources
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, recipes, git]
+tags: [docs, recipes, git]
 ---
 
-# Init from a remote recipe source
+# Write a recipe and init from a remote source
 
-The git source supports cloning and parsing a recipe, but this alpha path does not yet write its application files. Use a bundled recipe when you need a working initialization path. To inspect remote-source behavior, replace `<git-url>` below with the recipe repository URL; `--yes` accepts the remaining prompts.
+A recipe is a `recipe.yml` with metadata and an ordinary Landofile-shaped `config`. Lando compiles it into the app's `.lando.yml` and derives every digest and producer identity itself; you never write a snapshot, an expression tree, or a hash. The same file initializes from a local directory and from git, a tarball, npm, or the registry:
 
 ```sh
 lando init --source=git --url=<git-url> --yes
 ```
 
-Alpha still cannot write files for that recipe. After the clone and parse, init throws that file rendering is not implemented yet and that only bundled built-in recipes are supported. Use a bundled recipe id when you need a Landofile on disk.
+Replace `<git-url>` with the repository URL. `--yes` accepts the remaining prompts. A remote tree is read as YAML only: `recipe.ts` is never evaluated from a clone, download, or package, so publish `recipe.yml` for anything you install remotely. See [Init from a remote recipe](../cli/init-from-remote.mdx) for the flags each source takes.
 
-Use the commands below to understand source validation and caching, not as a complete app-creation walkthrough.
+Three steps get a recipe from an idea to a running app: write it, validate it, init from it.
+
+## Write recipe.yml
+
+Save these three files in a directory named `tool-runner`. The directory basename must equal `id`.
+
+`recipe.yml` declares one BusyBox service and two auxiliary files:
+
+```yaml
+id: tool-runner
+title: Tool Runner
+description: One disposable BusyBox service for running one-off commands.
+version: 1.0.0
+config:
+  runtime: 4
+  services:
+    tools:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+files:
+  - src: README.tmpl
+    dest: README.md
+  - src: banner.txt
+    dest: banner.txt
+```
+
+`README.tmpl`:
+
+```text
+# {{ app.name }}
+
+Run `lando start`, then `lando exec tools -- busybox --help`.
+```
+
+`banner.txt`:
+
+```text
+Static files are copied byte for byte, so {{ app.name }} stays literal here.
+```
+
+`config` is the Landofile Lando writes, minus `name:` and the `recipe:` provenance block it adds. `lando init` asks for the app name itself, so a recipe never declares a `name` option. `files` lists files next to `recipe.yml`: a plain file copies byte for byte. A `.tmpl` file is decoded as UTF-8 and rendered with the Lando engine. Use `app.name` for the new app name and `options` for its recipe answers. A file with `when: "{{ options.<name> }}"` is included only when that boolean option is true.
+
+Recipe support files and [local project templates](../cli/create-project.mdx) use the same suffix rule. When two engines match a filename, Lando uses the longer suffix. In a recipe, set `dest` to the exact output name you want.
+
+Write a populated mapping as an indented block. An empty `{}` is fine, and a list can use `[one, two]`. Leave `options:` out when the recipe has none.
+
+`recipe.yml` reads the same YAML as a Landofile except for the Landofile-only `!override` and `!reset` tags. You can use block scalars for multiline text and anchors to reuse settings. `yes` is text, while `True`, `~`, `1e3`, and `"\q"` are errors. See [Type and quote values](../landofile/your-landofile.mdx#type-and-quote-values). A value Lando can't read fails with `RecipeManifestParseError`, the line and column, and the fix. Lando writes every number in `config` to the app's `.lando.yml` as plain decimal digits, including a number inside an expression, so the generated file reads back with the values you wrote.
+
+## Validate before you push
+
+From the parent directory:
+
+```sh
+lando meta recipes validate ./tool-runner --format=json
+```
+
+`readiness` is `ready` and `preview.landofile` shows the `.lando.yml` prepared with default option answers, an app name derived from the current directory, and the current directory as the destination. `preview.outputs` lists every prepared file's destination, mode, byte count, and digest. Inspection and init share the same preparation, but init with a different name, answers, or destination produces a different preview. Validation is read-only: it creates no directories and contacts no provider. It also lints the Landofile the default answers generate, and `lint.status` is `checked` here; [Lint the Landofile a recipe generates](./extending-recipes.mdx#lint-the-landofile-a-recipe-generates) covers what that check reports. `lando meta recipes describe ./tool-runner` reports the same preparation fields with the recipe metadata, without the lint.
+
+When Lando can prepare the recipe with default answers but the current directory already has a `.lando.yml` or `.lando.ts`, both commands name the conflicting files and report `readiness: conflict`. Remove the existing Landofile or choose a different directory before running init. In JSON, `conflicts` lists the paths relative to the current directory and is empty when no conflict is reported. Describe suggests a complete validate command only for a local recipe directory.
+
+In JSON, `historyEligible` is `true` for this YAML recipe because every resolved source is declarative and can produce inert declarative history without evaluating recipe code. It does not promise external published versions or installed migration edges. A local YAML recipe that inherits from any evaluated `recipe.ts` reports `false`; remote trees and their ancestry remain YAML-only.
+
+A `recipe.yml` without `config:`, or whose `config` isn't a valid Landofile shape, fails with `RecipeManifestValidationError`. In JSON output, each entry in `error.issues` identifies the field in the recipe and explains what is wrong. Once the file reads as a recipe, Lando compiles it, and each issue compilation reports also carries a `source` naming the recipe that declares the field and the `recipe.yml` Lando read it from. A problem found before compiling, such as a missing `config:` or an `id` that doesn't match the directory name, reports the field without a `source`. An undeclared option reference includes a suggestion when a nearby declared name exists. Init runs the same compilation first, so an invalid recipe fails before anything is written.
+
+One run reports every mistake it can check independently, so an invalid field in `config` and a misspelled option in a `when` come back together as two issues. Each issue carries a machine-readable `reason`, such as `config-invalid` for a `config` value or `condition-invalid` for a `when`. A check that depends on another waits for it: Lando skips the expression checks in a `config` block whose structure is invalid until you fix that structure.
+
+## Init from a local directory
+
+A local directory goes through the same compilation as a remote one, so test a recipe before publishing it. With the three files saved in `tool-runner/`:
+
+```sh
+lando init --recipe=./tool-runner --name=demo-app --yes
+```
+
+Init creates `demo-app/` in the current directory with `.lando.yml`, `README.md`, and `banner.txt`. Verify from inside the new app directory with `lando app:config --format=json`.
+
+Paste `${{ github.sha }}` into a recipe value as-is. Lando keeps it as [literal text](../landofile/expressions.mdx), while a neighboring `{{ app.name }}` stays active.
+
+<Guide>
+  <Scenario id="init-from-local-snapshot-recipe" render>
+    <Step name="validate-before-init">
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando meta recipes validate ./tool-runner --format=json" />
+      <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\"ready\"" } }} />
+      <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"historyEligible\":\\s*true" } }} />
+      <Verify command="lando meta recipes validate ./tool-runner --format=json" expect={{ stdout: { regex: "\"lint\":\\s*\\{\\s*\"status\":\\s*\"checked\"" } }} />
+    </Step>
+    <Hidden reason="A remote subdirectory flag on a local recipe must leave the destination free">
+      <Step name="reject-orphan-path">
+        <Run command="lando init --recipe=./tool-runner --name=demo-app --path=other --yes --format=json" expectExit={1} />
+        <Verify errorTag="RecipeSourceError" expect={{ regex: "--path requires --source" }} />
+      </Step>
+    </Hidden>
+    <Step name="init-from-directory">
+      <Run command="lando init --recipe=./tool-runner --name=demo-app --yes" />
+      <Verify file="tool-runner-recipes/demo-app/.lando.yml" expect={{ regex: "name: demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/README.md" expect={{ regex: "^# demo-app" }} />
+      <Verify file="tool-runner-recipes/demo-app/banner.txt" expect={{ regex: "\\{\\{ app\\.name \\}\\} stays literal" }} />
+    </Step>
+    <Step name="read-generated-config">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"lando\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"busybox:1\\.37\"" } }} />
+    </Step>
+    <Step name="cleanup-generated-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-scalar-rules" render={false} reason="Regression for #3024 to #3027: recipe.yml shares the Landofile scalar rules and generated numbers reload as numbers.">
+    <Step name="compile-scalar-recipe">
+      <Run runtime="library" displayCode="lando meta recipes validate ./scalar-recipe --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const dir = join(context.testDir, "scalar-recipe");
+const bs = String.fromCharCode(92);
+const write = (lines: ReadonlyArray<string>) => Effect.promise(() => Bun.write(join(dir, "recipe.yml"), [
+  "id: scalar-recipe", "title: Scalar Recipe", "description: Recipe values follow the Landofile scalar rules.",
+  "version: 1.0.0", "config:", "  runtime: 4", "  services:", "    tools:", "      type: lando",
+  "      image: busybox:1.37", "      command: sleep infinity",
+  ...lines.map((line) => "  " + line), "",
+].join("\n")));
+yield* Effect.promise(() => fs.mkdir(dir, { recursive: true }));
+
+const cases = [
+  { line: 'x-note: "' + bs + 'q"', column: 12, fix: /single quotes/ },
+  { line: "x-note: b: c", column: 12, fix: /Quote the whole value/ },
+  { line: "x-note: @home", column: 11, fix: /Quote the whole value/ },
+  { line: "x-note: |2", column: 11, fix: /indentation digit/ },
+  { line: "x-note: True", column: 11, fix: /true or false for a boolean, or quote the value/ },
+  { line: "x-note: 1e3", column: 11, fix: /plain decimal, or quote the value/ },
+  { line: "007: a", column: 3, fix: /Quote the key/ },
+];
+for (const { line, column, fix } of cases) {
+  yield* write([line]);
+  const refused = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+  expect(refused.exitCode, line + refused.stdout).toBe(1);
+  const error = JSON.parse(refused.stdout).error;
+  expect(error, line).toMatchObject({ _tag: "RecipeManifestParseError", line: 12, column });
+  expect(error.remediation, line).toMatch(fix);
+}
+
+yield* write([
+  "x-note: &note |-", "  first", "  second", "x-copy: *note",
+  "x-text:", "  - yes", "  - 'True'", '  - "~"', "  - '1e3'", "  - 8080:80",
+  'x-escaped: "' + bs + 'x41"',
+  "x-single: 'C:" + bs + "Users" + bs + "me'",
+  "x-small: 0.0000001",
+  'x-expression: "{{ app.name ? 0.0000001 : 2 }}"',
+]);
+const valid = yield* context.runCli("lando meta recipes validate ./scalar-recipe --format=json");
+expect(valid.exitCode, valid.stdout).toBe(0);
+const init = yield* context.runCli("lando init --recipe=./scalar-recipe --name=scalar-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const written = yield* Effect.promise(() => fs.readFile(join(context.testDir, "scalar-app", ".lando.yml"), "utf8"));
+expect(written).toContain("x-small: 0.0000001" + String.fromCharCode(10));
+expect(written).toContain("{{ app.name ? 0.0000001 : 2 }}");
+expect(written).not.toContain("1e-7");
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+  name: "scalar-app",
+  "x-note": "first\nsecond",
+  "x-copy": "first\nsecond",
+  "x-text": ["yes", "True", "~", "1e3", "8080:80"],
+  "x-escaped": "A",
+  "x-single": "C:" + bs + "Users" + bs + "me",
+  "x-small": 0.0000001,
+  "x-expression": "{{ app.name ? 0.0000001 : 2 }}",
+});
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compiled-literals-roundtrip" layer="e2e" render={false} reason="Regression: the compiled CLI preserves literal escapes, comments, and expression grouping.">
+    <Step name="init-escaped-expression-recipe">
+      <UseFixture name="escaped-expression-recipe" />
+      <Run command="lando init --recipe=./escaped-actions --name=demo-app --yes --format=json" />
+    </Step>
+    <Step name="read-generated-config">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-ci":\\s*"echo \\$\\{\\{ github\\.sha \\}\\}"' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-mixed":\\s*"echo \\$\\$\\{\\{ github\\.sha \\}\\} \\{\\{#  keep literal  #\\}\\}from \\{\\{ app\\.name \\}\\}"' } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"x-group":\\s*"\\{\\{ \\(app\\.name \\? true : false\\) \\? 1 : 2 \\}\\}"' } }} />
+    </Step>
+    <Step name="cleanup-generated-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="init-with-typed-option" render>
+    <Step name="init-with-worker">
+      <UseFixture name="worker-recipe" />
+      <Run command="lando init --recipe=./tool-runner-worker --name=worker-app --answer worker=true --yes" />
+      <Verify file="worker-recipe/worker-app/.lando.yml" expect={{ regex: "name: worker-app" }} />
+      <Verify file="worker-recipe/worker-app/.lando.yml" expect={{ regex: "worker:" }} />
+    </Step>
+    <Step name="read-worker-config">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{" } }} />
+    </Step>
+    <Step name="cleanup-worker-app">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="validate-rejects-missing-config" render>
+    <Step name="recipe-without-config">
+      <UseFixture name="broken-recipe" />
+      <Run command="lando meta recipes validate ./broken --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "config" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-compile-diagnostics" render={false} reason="Regression for issue 3169: both commands report the authored field and expected type.">
+    <Step name="invalid-config">
+      <UseFixture name="invalid-field-recipe" />
+      <Run command="lando meta recipes validate ./invalid-field --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "Expected string" }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"source":\\s*\\{\\s*"layer":\\s*"recipe",\\s*"recipe":\\s*"invalid-field",\\s*"file":\\s*"[^"]*invalid-field[\\\\/]+recipe\\.yml"' }} />
+      <Run command="lando init --recipe=./invalid-field --name=demo-app --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"kind":\\s*"type"' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: "Expected string" }} />
+    </Step>
+    <Step name="invalid-recipe-metadata-and-option">
+      <Run command="lando meta recipes validate ./misnamed --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["id"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ not: { regex: '"source":\\s*\\{' } }} />
+      <Run command="lando meta recipes validate ./typo-option --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Did you mean' }} />
+    </Step>
+    <Step name="invalid-expression-scope-and-shell-text">
+      <Run command="lando meta recipes validate ./wrong-scope --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["variants",0,"when"\\][^}]*Expression scope .{1,2}env.{1,2} is not available at this field[^}]*Scopes this field can read: recipe' }} />
+      <Run command="lando meta recipes validate ./shell-config --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"path":\\s*\\["config","services","web","command"\\][^}]*.\\$\\{HOME\\}. is shell syntax Lando does not expand' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-secret-in-command" render={false} reason="Regression for #3207: a recipe writes a secret reference wherever the generated Landofile admits it, and the generated task substitutes it.">
+    <Step name="init-and-run-secret-command">
+      <Run runtime="library" displayCode="lando meta recipes validate ./deployer --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const recipe = (id: string, config: readonly string[]) =>
+  Effect.promise(async () => {
+    const dir = join(context.testDir, id);
+    await fs.mkdir(dir, { recursive: true });
+    await Bun.write(join(dir, "recipe.yml"), [
+      "id: " + id,
+      "title: Secret recipe",
+      "description: Reads a secret in a command.",
+      "version: 1.0.0",
+      "config:",
+      "  runtime: 4",
+      ...config,
+      "",
+    ].join("\n"));
+  });
+const ref = "$" + "{secret:DEPLOY_TOKEN}";
+yield* recipe("deployer", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo deploy-" + ref + "-done\""]);
+const validate = yield* context.runCli("lando meta recipes validate ./deployer --format=json");
+expect(validate.exitCode, validate.stdout).toBe(0);
+expect(JSON.parse(validate.stdout).result.readiness).toBe("ready");
+const init = yield* context.runCli("lando init . --recipe=./deployer --name=deployer-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
+expect(landofile).toContain("echo deploy-" + ref + "-done");
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
+const run = yield* context.runCli("lando deploy", { env: { LANDO_SECRET_DEPLOY_TOKEN: "token-value" } });
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+expect(run.stdout).toContain("deploy-");
+expect(run.stdout).toContain("-done");
+expect(run.stdout).not.toContain("token-value");
+yield* recipe("dotenv-secret", ["  services:", "    web:", "      type: nginx", "      dotenv:", "        values:", "          TOKEN: \"" + ref + "\""]);
+const dotenv = yield* context.runCli("lando meta recipes validate ./dotenv-secret --format=json");
+expect(dotenv.exitCode).toBe(1);
+expect(dotenv.stdout).toContain("Secret references are not supported at services.web.dotenv.values.TOKEN.");
+yield* recipe("comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo ok # " + ref + "\""]);
+const comment = yield* context.runCli("lando meta recipes validate ./comment-secret --format=json");
+expect(comment.exitCode).toBe(1);
+expect(comment.stdout).toContain("Secret references are not supported at tooling.deploy.cmd in a shell comment.");
+const suggestion = "Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.";
+expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe(suggestion);
+yield* recipe("deferred-comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const deferredComment = yield* context.runCli("lando meta recipes validate ./deferred-comment-secret --format=json");
+expect(deferredComment.exitCode, deferredComment.stdout).toBe(1);
+const refused = JSON.parse(deferredComment.stdout);
+expect(refused).toMatchObject({ ok: true, result: { valid: false } });
+expect(refused.result.lint.result.violations).toContainEqual(expect.objectContaining({ path: ["tooling", "deploy", "cmd"], severity: "error", suggestion }));
+yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }}-" + ref + "\""]);
+const deferred = yield* context.runCli("lando meta recipes validate ./deferred-secret --format=json");
+expect(deferred.exitCode, deferred.stdout).toBe(0);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored key through init and reload; only the value is an expression site.">
+    <Step name="init-and-reload-list-entries">
+      <Run runtime="library" displayCode="lando init . --recipe=./list-entries --yes" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const dir = join(context.testDir, "list-entries");
+const key = "$" + "$" + "{KEY}";
+const secret = "TOKEN=$" + "{secret:A}";
+yield* Effect.promise(async () => {
+  await fs.mkdir(dir, { recursive: true });
+  await Bun.write(join(dir, "recipe.yml"), [
+    "id: list-entries",
+    "title: List entries",
+    "description: Writes KEY=value list entries.",
+    "version: 1.0.0",
+    "config:",
+    "  runtime: 4",
+    "  services:",
+    "    web:",
+    "      type: lando",
+    "      image: busybox:1.37",
+    "      command: sleep infinity",
+    "      labels:",
+    "        - " + JSON.stringify(key + "={{ app.name }}"),
+    "        - \"PLAIN={{ app.name }}\"",
+    "      environment:",
+    "        - " + JSON.stringify(secret),
+    "",
+  ].join("\n"));
+});
+const init = yield* context.runCli("lando init . --recipe=./list-entries --name=list-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
+expect(landofile).toContain(JSON.stringify(key) + ": \"{{ app.name }}\"");
+expect(landofile).toContain("PLAIN: \"{{ app.name }}\"");
+expect(landofile).toContain("TOKEN: \"$" + "{secret:A}\"");
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stdout).toBe(0);
+const web = JSON.parse(config.stdout).result.landofile.services.web;
+expect(web.labels).toEqual({ [key]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
+expect(web.environment.TOKEN).toEqual({ _tag: "SecretRef", reference: "A" });
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-value-site-parity" render={false} reason="Recipe validation refuses a value where loading the generated Landofile would, with the loader's message, and admitted extra_hosts entries reload unchanged.">
+    <Step name="validate-and-init-site-checked-values">
+      <Run runtime="library" displayCode="lando meta recipes validate ./route-dir --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const recipe = (id: string, config: readonly string[]) =>
+  Effect.promise(async () => {
+    const dir = join(context.testDir, id);
+    await fs.mkdir(dir, { recursive: true });
+    await Bun.write(join(dir, "recipe.yml"), [
+      "id: " + id,
+      "title: Site checks",
+      "description: Writes values the generated Landofile checks by site.",
+      "version: 1.0.0",
+      "config:",
+      "  runtime: 4",
+      "  services:",
+      "    web:",
+      "      type: lando",
+      "      image: busybox:1.37",
+      "      command: sleep infinity",
+      ...config,
+      "",
+    ].join("\n"));
+  });
+yield* recipe("route-dir", ["  tooling:", "    open:", "      service: web", "      dir: \"/srv/{{ services.web.hostname }}\"", "      cmd: ls"]);
+const route = yield* context.runCli("lando meta recipes validate ./route-dir --format=json");
+expect(route.exitCode).toBe(1);
+expect(route.stdout).toContain("services.web.hostname is not supported at tooling.open.dir.");
+yield* recipe("plan-time-host", ["      extra_hosts:", "        - \"{{ app.name }}.test=192.0.2.1\""]);
+const host = yield* context.runCli("lando meta recipes validate ./plan-time-host --format=json");
+expect(host.exitCode).toBe(1);
+expect(host.stdout).toContain("Key expressions are not supported at services.web.extra_hosts.0.");
+yield* recipe("hosts", ["      extra_hosts:", "        - \"peer.test={{ app.name }}.internal\"", "        - \"{{ default(env.PEER_HOST, 'alias.test') }}=192.0.2.9\""]);
+const init = yield* context.runCli("lando init . --recipe=./hosts --name=hosts-app --yes --format=json");
+expect(init.exitCode, init.stdout).toBe(0);
+const config = yield* context.runCli("lando app:config --format=json", { env: { PEER_HOST: "pinned.test" } });
+expect(config.exitCode, config.stdout).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.services.web.extra_hosts).toEqual({
+  "peer.test": "{{ app.name }}.internal",
+  "pinned.test": "192.0.2.9",
+});
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="validate-reports-every-mistake" render={false} reason="One validation run reports independent mistakes together, from every recipe in an extends chain, each with its own reason.">
+    <Step name="two-independent-mistakes">
+      <UseFixture name="invalid-field-recipe" />
+      <Run command="lando meta recipes validate ./two-mistakes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: 'Recipe source is invalid \\(2 issues\\)' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"config-invalid",\\s*"path":\\s*\\["config","services","web","webroot"\\]' }} />
+      <Verify errorTag="RecipeManifestValidationError" expect={{ regex: '"reason":\\s*"condition-invalid",\\s*"path":\\s*\\["variants",0,"when"\\][^}]*Did you mean' }} />
+    </Step>
+    <Step name="variant-condition-and-config-rules">
+      <Verify command={`lando meta recipes validate ./options-scope --format=json --jq '.error.issues[] | [.reason, (.path | map(tostring) | join(".")), .message]'`} expectExit={1} expect={{ stdout: "[\"condition-invalid\",\"variants.0.when\",\"A variant condition must use recipe.<option>, not options.<option>.\"]\n" }} />
+      <Verify command={`lando meta recipes validate ./optional-unguarded --format=json --jq '.error.issues[] | [.reason, .suggestion]'`} expectExit={1} expect={{ stdout: "[\"condition-invalid\",\"Declare a default or use default(recipe.mode, false).\"]\n" }} />
+      <Verify command={`lando meta recipes validate ./variant-include --format=json --jq '.error.issues[] | [.reason, (.path | map(tostring) | join(".")), .message]'`} expectExit={1} expect={{ stdout: "[\"config-invalid\",\"variants.0.config.includes\",\"A variant cannot declare includes.\"]\n" }} />
+    </Step>
+    <Step name="mistakes-across-an-extends-chain">
+      <Verify command={`lando meta recipes validate ./chain/child --format=json --jq '.error.issues[] | [.source.recipe, (.path | map(tostring) | join(".")), .reason]'`} expectExit={1} expect={{ stdout: "[\"parent\",\"variants.0.when\",\"condition-invalid\"]\n[\"parent\",\"files.0.src\",\"asset-invalid\"]\n[\"child\",\"variants.0.when\",\"condition-invalid\"]\n" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="git-recipe-locator" render={false} reason="Git selectors on --recipe use the same pre-fetch checks as --source=git.">
+    <Step name="refuse-unsafe-ref">
+      <Run command="lando init --recipe=github:acme/lando-recipes/drupal@--option --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: '"kind":\\s*"clone-failed"' }} />
+    </Step>
+    <Step name="check-explicit-path-before-fetch">
+      <Run command="lando init --recipe=git+file:///recipes.git@topic/one#drupal --path=../escape --yes --format=json" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: '"kind":\\s*"subpath-invalid"' }} />
+    </Step>
+  </Scenario>
+  <Scenario id="git-without-url" render>
+    <Step name="missing-url">
+      <Run command="lando init --source=git --yes --no-interactive" expectExit={1} />
+      <Verify errorTag="RecipeSourceError" expect={{ regex: "requires --url" }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+`README.md` came from `README.tmpl` with `{{ app.name }}` replaced. `banner.txt` is static, so its `{{ app.name }}` text is still there. `.lando.yml` is your `config` plus `name:` and a `recipe:` block recording the chosen options and the producer identity Lando computed from the recipe content.
+
+## Add a typed option
+
+Declare each option once under `options:` with a closed `type`, an optional typed `default`, and an optional `prompt`. Lando derives the init question from the type. An option without a default is required, and `lando init --no-interactive` fails for it with `InteractionRequiredError` instead of writing anything. Put conditional config under `variants:`; each `when` is an expression over `recipe` that Lando evaluates when it loads the Landofile. A `when` that reads anything else fails validation: `when: "{{ env.CI }}"` reports `Expression scope "env" is not available at this field.` at `["variants", 0, "when"]`, and a misspelled option name suggests the declared one.
+
+```yaml
+id: tool-runner-worker
+title: Tool Runner with optional worker
+description: One BusyBox service plus an optional worker service.
+version: 1.0.0
+options:
+  worker:
+    type:
+      kind: boolean
+    default: false
+    prompt:
+      message: Add a worker service?
+config:
+  runtime: 4
+  services:
+    tools:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+variants:
+  - when: "{{ recipe.worker }}"
+    config:
+      services:
+        worker:
+          type: lando
+          image: busybox:1.37
+          command: sleep infinity
+```
+
+Answer it on the command line with `--answer worker=true`, or let `--yes` take the default. Option types are `string`, `number`, `boolean`, `enum`, `array`, and `optional`; reference a chosen value inside `config` as `{{ recipe.<option> }}`.
+
+### Know when each condition is decided
+
+Init doesn't pick a variant and throw the others away. It writes every variant into the app's `.lando.yml` as a `variants:` entry and records the answers under `recipe.options`. Your users can then change an answer and restart, with nothing extra from you; [Change recipe options after init](./recipe-options.mdx) is their side of it. An `enum` or `boolean` option also gets its choices written beside it as a comment.
+
+That is why the two kinds of condition read different names:
+
+| Where | Reads | Decided |
+| --- | --- | --- |
+| `variants[].when` and `{{ recipe.<option> }}` in `config` | `recipe.<option>` | Every time Lando loads the generated Landofile |
+| `files[].when`, `.tmpl` files, and `messages` | `options.<option>` | Once, at init |
+
+A variant `when` is checked when you validate the recipe:
+
+- It is one `{{ }}` expression that returns `true` or `false`. Compare a text option with `eq(...)` or `ne(...)`.
+- `and`, `or`, and `default` return one of the values you give them, so each value must be true or false too. Write `and(recipe.worker, ne(recipe.database, "sqlite"))`, not `and(recipe.worker, recipe.database)`.
+- It reads only `recipe`. `options.<option>` there fails with `A variant condition must use recipe.<option>, not options.<option>.`
+- It can't read a secret option.
+- An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
+
+A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `runtime`, `lando`, `recipe`, `includes`, `include`, `toolingIncludes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
+
+Lando applies the base `config` first and then each matching variant in the order you list them, so a later variant wins. Add as many variants as the recipe needs.
+
+## Use a secret in a recipe command
+
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secrets-in-commands.mdx).
+
+```yaml
+id: deployer
+title: Deployer
+description: A host task that posts a deploy hook.
+version: 1.0.0
+config:
+  runtime: 4
+  tooling:
+    deploy:
+      service: ":host"
+      cmd: "curl -fsS -H 'Authorization: Bearer ${secret:DEPLOY_TOKEN}' https://deploy.example.com/hooks"
+```
+
+`lando meta recipes validate` accepts this recipe, and `lando init` writes the command exactly as shown. Validation refuses a reference where loading the generated Landofile would, before init writes a file, and with the same message. A reference in `dotenv.values` reports `Secret references are not supported at services.web.dotenv.values.TOKEN.` and points you to the service `environment`. In a command made only of text and references, one in a shell position Lando can't substitute, such as a comment, reports `Secret references are not supported at tooling.deploy.cmd in a shell comment.` Its suggestion is the one loading gives: set `tooling.deploy.env.DEPLOY_TOKEN` to the reference and write `$DEPLOY_TOKEN` in the command. A command that also holds a `{{ ... }}` expression gets that position check when it runs, as it does in a Landofile you write yourself.
 
 ## Fail fast before a clone
 
-The git source without a url exits `1` with `RecipeSourceError` kind `missing-url`.
+The git source without a url exits `1` with `RecipeSourceError` kind `missing-url`:
 
 ```sh
 lando init --source=git --yes --no-interactive
@@ -30,31 +535,29 @@ A tarball source needs a url. A registry source needs an id. Any other source va
 
 `--path=packages/my-recipe` selects a subdirectory. Absolute paths and `..` escapes fail with `subpath-invalid` before cloning. A valid `--path` without `recipe.yml` at its top level is `subpath-missing`.
 
-## How git caching works
+## How source caching works
 
-Append `@ref` to the URL to pick a tag, branch, or full 40-character commit SHA. Without it, Lando uses the repository's default branch.
+Append `@ref` to the URL to pick a tag, branch, or full 40-character commit SHA. Without it, Lando uses the repository's default branch. These commands select the same recipe:
 
 ```sh
 lando init --source=git --url=https://github.com/acme/lando-recipes.git@v2.1.0 --path=drupal
+lando init --recipe=acme/lando-recipes/drupal@v2.1.0
 ```
 
-A recipe's `extends:` takes the same suffix, such as `extends: github:acme/lando-recipes/drupal@v2.1.0`.
+A recipe's `extends:` takes the same [Git references](../cli/init-from-remote.mdx#git), such as `extends: github:acme/lando-recipes/drupal@v2.1.0`.
 
-Lando fetches exactly that ref, shallow and without tags, and caches the files under the Lando user data root at `<userDataRoot>/recipe-cache/git/<commitSha>/`. A full commit SHA that's already cached is reused without touching the network. A branch, tag, or the default branch is fetched again on every init so you get its current commit. If that fetch fails for a reason other than authentication and an earlier init cached the same URL and ref, `lando init --source=git` warns and uses the cached commit. An `extends:` parent on a branch or tag has no such fallback and fails instead.
+Lando fetches HTTP and HTTPS repositories itself, so they work without Git installed on your host, including recipes inherited through `extends:`. SSH URLs and local repository paths use host Git. Lando lets host Git use only the protocol the URL names, so a `url.<base>.insteadOf` rewrite in your Git config can't send a source over another transport, and an HTTPS source can't be redirected to plain HTTP. Invalid Git URLs, such as `--source=git --url=ext::command`, fail before Git runs. If a server moves a repository and redirects to its new URL, Lando follows the redirect for the whole fetch.
 
-Interactive git prompts are off (`GIT_TERMINAL_PROMPT=0`). Auth failures fail fast as `RecipeSourceError` kind `auth`. A ref that isn't a valid tag, branch, or full commit SHA fails before Lando runs git.
+A private HTTPS repository uses the credentials your Git credential helper already stores for that server. When the server asks for credentials, Lando retries the fetch through host Git, which signs in with them. If your Git config rewrites that server's HTTPS URLs to SSH with `url.<base>.insteadOf`, a common GitHub setup, Lando follows the rewrite and Git signs in with your SSH keys instead. Git never opens a password prompt or sign-in window for Lando, so if no stored credentials work, init fails with `RecipeSourceError` kind `auth` naming the server. Store credentials for it (on GitHub, `gh auth login` followed by `gh auth setup-git`), or use the repository's SSH URL. Signing in that way needs Git on your host, as do SSH URLs and local paths. Without it, init fails with `RecipeSourceError` kind `missing-executable` rather than `auth`, so install Git or switch to a public HTTPS URL.
 
-Other source kinds parse the same way and hit the same file-rendering stop. They are not a finished init path either.
+Lando fetches the selected ref, shallow and without following other tags, drops the `.git` directory, and stores the tree in the source store under your user cache root at `sources/git/<commitSha>/`. Tarball and npm recipes land in the same store at `sources/archive/<sha256>/`, where `<sha256>` is the digest of the downloaded archive. Landofile remote includes and plugin installs use the same store, so one fetch serves all of them. A full commit SHA that's already stored is reused without touching the network, as is a tarball whose `--checksum` matches a stored archive. A tarball without `--checksum` is downloaded and reported with warning `LANDO_RECIPE_CHECKSUM_UNVERIFIED`, which carries the archive's `sha256` for you to pass as `--checksum` next time.
 
-<Guide>
-  <Scenario id="git-without-url" render>
-    <Step name="missing-url">
-      <Run command="lando init --source=git --yes --no-interactive" expectExit={1} />
-      <Verify errorTag="RecipeSourceError" expect={{ regex: "requires --url" }} />
-    </Step>
-  </Scenario>
-</Guide>
+For a branch, tag, or default branch, Lando checks the remote's current commit on every init. Annotated tags resolve to the commit they point to. If that commit is already stored, Lando reuses its tree; otherwise it fetches the ref. Ambiguous names go through fetch so Git resolves them. An invalid ref fails before acquisition begins.
+
+If a fetch fails temporarily, for example because the connection times out, the server is briefly unavailable, or the server's name doesn't resolve while you're offline, `lando init` reuses the commit it cached for the same URL and ref and reports warning `LANDO_RECIPE_SOURCE_STALE`, whose context names the `source`, `ref`, and cached `commit`. With `--format=json` it appears in the result's `warnings`. That also applies to a remote `extends:` parent on a branch or tag. Authentication failures, missing repositories, malformed responses, and integrity failures don't fall back, and a full commit SHA never substitutes another commit.
+
+Init copies the recipe files out of the store into your app, so nothing in your app points back at it. Store entries are immutable once written.
 
 ## Next
 
-See [Init from a remote recipe](../cli/init-from-remote.mdx) for the remaining flag names. Use a bundled recipe when you want `lando init` to write files.
+See [Extend a bundled recipe](./extending-recipes.mdx) to build on `lamp` instead of starting from scratch, [Write a programmatic recipe](./programmatic-recipe.mdx) for the same recipe as `recipe.ts`, and [Init from a remote recipe](../cli/init-from-remote.mdx) for the tarball, npm, and registry flags.

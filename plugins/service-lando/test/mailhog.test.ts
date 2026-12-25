@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Option, Schema } from "effect";
+import type { DeprecationUse } from "@lando/sdk/schema";
 
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import type { DeprecationUse } from "@lando/sdk/schema";
 import { MAILHOG_DEPRECATION_NOTICE, MailhogServiceConfig } from "@lando/sdk/schema/services/mailhog";
 import type { DeprecationSummaryEntry, ServiceType } from "@lando/sdk/services";
 import { DeprecationService } from "@lando/sdk/services";
+import { Effect, Layer, Option, Schema } from "effect";
 import {
   MAILHOG_FEATURE_ID,
   MAILHOG_IMAGE,
@@ -41,6 +41,7 @@ const testDeprecationLayer = () => {
       lookup: () => Effect.succeed(Option.none()),
       register: () => Effect.void,
       registerAlias: () => Effect.void,
+      claimWarning: () => Effect.succeed(true),
     }),
   );
 };
@@ -75,8 +76,8 @@ describe("mailhog ServiceType", () => {
     expect(plan.type).toBe("mailhog");
     expect(plan.artifact).toEqual({ kind: "ref", ref: MAILHOG_IMAGE });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 1025, protocol: "tcp", name: "smtp", primary: true },
-      { _tag: "internal", port: 8025, protocol: "http", name: "ui" },
+      { kind: "internal", port: 1025, protocol: "tcp", name: "smtp", primary: true },
+      { kind: "internal", port: 8025, protocol: "http", name: "ui", scan: { path: "/" } },
     ]);
     expect(plan.environment).toMatchObject({ MH_SMTP_BIND_ADDR: "0.0.0.0:1025" });
   });
@@ -85,8 +86,8 @@ describe("mailhog ServiceType", () => {
     const plan = await planMailhogService(mailhogServiceType, { type: "mailhog", port: 2525 });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 2525, protocol: "tcp", name: "smtp", primary: true },
-      { _tag: "internal", port: 8025, protocol: "http", name: "ui" },
+      { kind: "internal", port: 2525, protocol: "tcp", name: "smtp", primary: true },
+      { kind: "internal", port: 8025, protocol: "http", name: "ui", scan: { path: "/" } },
     ]);
     expect(plan.environment).toMatchObject({ MH_SMTP_BIND_ADDR: "0.0.0.0:2525" });
   });

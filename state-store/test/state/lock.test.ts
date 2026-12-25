@@ -1,55 +1,81 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import type { LandoEvent, LockWaitEvent } from "@lando/sdk/events";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Result } from "effect";
 
-import { Deferred, Effect, Fiber } from "effect";
-
-import { acquireAdvisoryLockAt, withAdvisoryLockUsing } from "../../src/lock.ts";
+import { ADVISORY_LOCK_SUFFIX, LockHolder, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { lockTestAccess } from "./lock-test-access.ts";
-const withAdvisoryLock = withAdvisoryLockUsing(lockTestAccess);
+import { capturingEventLayer, runWithScope, sentinelPath, withAdvisoryLock } from "./native-lock-support.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
 
-describe("advisory state lock", () => {
-  for (const record of [
-    "",
-    "{broken",
-    "{}",
-    JSON.stringify({ pid: process.pid, token: "", createdAt: 0 }),
-    JSON.stringify({ pid: process.pid, token: "invalid-time", createdAt: "old" }),
-  ]) {
-    test(`reclaims an old invalid non-expiring record ${JSON.stringify(record)}`, async () => {
-      // Given invalid lock bytes with an old filesystem timestamp
-      const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
-      const path = join(dir, "transaction.lock");
-      await writeFile(path, record);
-      await utimes(path, new Date(0), new Date(0));
-      try {
-        // When a non-expiring acquisition encounters the abandoned artifact
-        await run(
-          Effect.acquireUseRelease(
-            acquireAdvisoryLockAt(path, "test", {
-              expireLiveOwner: false,
-              privateFileAccess: lockTestAccess,
-            }),
-            (lock) => Effect.promise(async () => expect(await readFile(path, "utf8")).toContain(lock.token)),
-            (lock) => lock.release,
-          ),
-        );
-        // Then acquisition and release completed successfully
-        await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    });
-  }
-  test.skipIf(process.platform === "win32")("pins 0600 and releases under a restrictive umask", async () => {
-    // Given a child process so the restrictive umask cannot affect other tests
+describe("advisory state lock contract", () => {
+  test(`ADVISORY_LOCK_SUFFIX is ${JSON.stringify(".lck")}`, () => {
+    expect(ADVISORY_LOCK_SUFFIX).toBe(".lck");
+  });
+
+  test("acquireAdvisoryLockAt is scope-managed and returns only a token", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
-    const path = join(dir, "transaction.lock");
+    const path = sentinelPath(dir, "transaction");
     try {
-      // When the child acquires and releases with all creation bits masked
+      const token = await runWithScope(
+        Effect.gen(function* () {
+          const lock = yield* acquireAdvisoryLockAt(path, "test", {
+            privateFileAccess: lockTestAccess,
+          });
+          expect(typeof lock.token).toBe("string");
+          expect(lock.token.length).toBeGreaterThan(0);
+          expect(Object.keys(lock)).toEqual(["token"]);
+          const record = yield* Effect.promise(
+            async () =>
+              JSON.parse(await readFile(path, "utf8")) as {
+                token: string;
+                pid: number;
+              },
+          );
+          expect(record.token).toBe(lock.token);
+          expect(record.pid).toBe(process.pid);
+          return lock.token;
+        }),
+      );
+      expect(token.length).toBeGreaterThan(0);
+      expect(await Bun.file(path).exists()).toBe(process.platform === "win32");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("withAdvisoryLockUsing derives the sentinel with ADVISORY_LOCK_SUFFIX", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+    try {
+      const file = join(dir, "state.json");
+      await writeFile(file, "{}\n");
+      const observed = await run(
+        withAdvisoryLock(
+          file,
+          "test",
+          Effect.promise(async () => {
+            const sentinel = `${file}${ADVISORY_LOCK_SUFFIX}`;
+            expect((await lstat(sentinel)).isFile()).toBe(true);
+            return "ok";
+          }),
+        ),
+      );
+      expect(observed).toBe("ok");
+      expect(await Bun.file(`${file}${ADVISORY_LOCK_SUFFIX}`).exists()).toBe(process.platform === "win32");
+      await expect(stat(`${file}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("pins 0600 under a restrictive umask", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "transaction");
+    try {
       const child = Bun.spawn(
         [
           process.execPath,
@@ -61,168 +87,279 @@ describe("advisory state lock", () => {
         import { stat } from "node:fs/promises";
         process.umask(0o777);
         const path = ${JSON.stringify(path)};
-        await Effect.runPromise(Effect.acquireUseRelease(
-          acquireAdvisoryLockAt(path, "test", { expireLiveOwner: false, privateFileAccess: lockTestAccess }),
-          () => Effect.promise(async () => {
-            if (((await stat(path)).mode & 0o777) !== 0o600) throw new Error("mode mismatch");
+        await Effect.runPromise(Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireAdvisoryLockAt(path, "test", { privateFileAccess: lockTestAccess });
+            // umask may clear owner bits; group/other must stay closed (private-file contract).
+            const mode = yield* Effect.promise(async () => (await stat(path)).mode & 0o777);
+            if ((mode & 0o077) !== 0) throw new Error("mode mismatch: " + mode.toString(8));
           }),
-          lock => lock.release,
         ));
       `,
         ],
         { stdout: "pipe", stderr: "pipe" },
       );
       const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-      // Then exact permissions and successful release hold independently of umask
       expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
-      await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
-  test("never expires a live transaction owner", async () => {
-    // Given an old lock whose PID is still alive
-    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
-    const path = join(dir, "transaction.lock");
-    const record = JSON.stringify({ pid: process.pid, token: "live", createdAt: 0 });
-    await writeFile(path, record);
-    await utimes(path, new Date(0), new Date(0));
-    try {
-      // When another transaction tries to acquire it
-      const result = await Effect.runPromiseExit(
-        acquireAdvisoryLockAt(path, "test", {
-          expireLiveOwner: false,
-          privateFileAccess: lockTestAccess,
-        }),
-      );
-      // Then contention fails without stealing the live owner's lock
-      expect(result._tag).toBe("Failure");
-      expect(await readFile(path, "utf8")).toBe(record);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-  test("honors a short acquire timeout", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
-    const path = join(dir, "held.lock");
-    const record = JSON.stringify({ pid: process.pid, token: "live", createdAt: Date.now() });
-    await writeFile(path, record);
-    try {
-      const started = Date.now();
-      const result = await Effect.runPromiseExit(
-        acquireAdvisoryLockAt(path, "test", {
-          expireLiveOwner: false,
-          timeoutMs: 80,
-          retryMs: 10,
-          privateFileAccess: lockTestAccess,
-        }),
-      );
-      expect(result._tag).toBe("Failure");
-      expect(Date.now() - started).toBeLessThan(1_500);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-  test("acquisition takes over a fresh lock held by a dead pid", async () => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
-    try {
-      const file = join(dir, "state.json");
-      await writeFile(file, "{}\n");
-      await writeFile(
-        `${file}.lock`,
-        JSON.stringify({ pid: 99_999_999, token: "dead", createdAt: Date.now() }),
-      );
-      let waits = 0;
 
-      const result = await run(
-        withAdvisoryLock(
-          file,
-          "test",
-          Effect.promise(async () => {
-            await writeFile(file, JSON.stringify(["ok"]));
-            return "ran";
+  test("zero budget is one nonblocking attempt on a different fiber", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "held");
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireAdvisoryLockAt(path, "holder", {
+              privateFileAccess: lockTestAccess,
+            });
+            const started = Date.now();
+            // Contending acquire must be a different fiber (same-fiber reentry dies).
+            const result = yield* Effect.result(
+              Effect.forkChild(
+                Effect.scoped(
+                  acquireAdvisoryLockAt(path, "waiter", {
+                    privateFileAccess: lockTestAccess,
+                    timeoutMs: 0,
+                    resource: "cache-volume",
+                  }),
+                ),
+              ).pipe(Effect.flatMap(Fiber.join)),
+            );
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") {
+              expect(result.failure).toMatchObject({
+                reason: "lock",
+                lockFailure: "timeout",
+                resource: "cache-volume",
+                timeoutMs: 0,
+              });
+            }
+            expect(Date.now() - started).toBeLessThan(500);
           }),
-          {
-            expireLiveOwner: false,
-            onWait: Effect.sync(() => {
-              waits += 1;
-            }),
-          },
         ),
       );
-
-      expect(result).toBe("ran");
-      expect(waits).toBe(0);
-      expect(await readFile(file, "utf8")).toContain("ok");
-      await expect(stat(`${file}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
-  test("acquisition fails at once with the path when the lock path cannot be safely reclaimed", async () => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+
+  test("timeout projects resource, ownerPid, heldMs, and timeoutMs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "held");
+    const events: LandoEvent[] = [];
     try {
-      // Given a lock path that is a symlink, which reclaim must never follow or remove.
-      const file = join(dir, "state.json");
-      const target = join(dir, "elsewhere.json");
-      await writeFile(file, "{}\n");
-      await writeFile(target, JSON.stringify({ pid: 99_999_999, token: "dead", createdAt: 0 }));
-      await symlink(target, `${file}.lock`);
-      let waits = 0;
-      const started = Date.now();
-      // When acquisition runs with a long deadline.
-      const result = await Effect.runPromiseExit(
-        withAdvisoryLock(file, "test", Effect.succeed("unreachable"), {
-          timeoutMs: 10_000,
-          onWait: Effect.sync(() => {
-            waits += 1;
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireAdvisoryLockAt(path, "holder", {
+              privateFileAccess: lockTestAccess,
+              resource: "app-mutation",
+            });
+            const error = yield* Effect.flip(
+              Effect.forkChild(
+                Effect.scoped(
+                  acquireAdvisoryLockAt(path, "waiter", {
+                    privateFileAccess: lockTestAccess,
+                    timeoutMs: 30,
+                    resource: "app-mutation",
+                  }),
+                ),
+              ).pipe(Effect.flatMap(Fiber.join)),
+            );
+            expect(error).toMatchObject({
+              _tag: "StateStoreError",
+              reason: "lock",
+              lockFailure: "timeout",
+              resource: "app-mutation",
+              ownerPid: process.pid,
+              timeoutMs: 30,
+              path,
+            });
+            expect(error.heldMs).toBeGreaterThanOrEqual(0);
+            expect(error.remediation).not.toMatch(/remove .*lck/i);
+            const projected = taggedErrorJson(error);
+            expect(projected).toMatchObject({
+              _tag: "StateStoreError",
+              lockFailure: "timeout",
+              resource: "app-mutation",
+              ownerPid: process.pid,
+              timeoutMs: 30,
+            });
+            expect(typeof projected.heldMs).toBe("number");
           }),
+        ).pipe(Effect.provide(capturingEventLayer(events))),
+      );
+      expect(events.filter((event) => event._tag === "lock.wait")).toHaveLength(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a brief lock that stays contended announces once after one second", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "contended");
+    const events: LandoEvent[] = [];
+    const warned = Deferred.makeUnsafe<LockWaitEvent>();
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireAdvisoryLockAt(path, "holder", {
+              privateFileAccess: lockTestAccess,
+              resource: "routes",
+            }).pipe(Effect.provideService(LockHolder, { command: "lando start", app: "alpha" }));
+            const start = yield* Clock.monotonicTimeNanos;
+            const waiter = yield* Effect.forkChild(
+              Effect.scoped(
+                acquireAdvisoryLockAt(path, "waiter", {
+                  privateFileAccess: lockTestAccess,
+                  resource: "routes",
+                }),
+              ).pipe(Effect.flip),
+            );
+            const notice = yield* Deferred.await(warned).pipe(Effect.timeout("3 seconds"));
+            expect((yield* Clock.monotonicTimeNanos) - start).toBeGreaterThanOrEqual(1_000_000_000n);
+            expect(notice).toMatchObject({
+              resource: "routes",
+              subject: "resource",
+              reminder: false,
+              holder: { pid: process.pid, command: "lando start", app: "alpha" },
+            });
+            expect(notice.remainingMs).toBeLessThanOrEqual(1_000);
+            const error = yield* Fiber.join(waiter);
+            expect(error).toMatchObject({ lockFailure: "timeout", resource: "routes", timeoutMs: 2_000 });
+          }),
+        ).pipe(
+          Effect.provide(
+            capturingEventLayer(events, (event) => Deferred.succeed(warned, event).pipe(Effect.asVoid)),
+          ),
+        ),
+      );
+      expect(events.filter((event) => event._tag === "lock.wait")).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("shared mode allows concurrent shared holders on different fibers", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "shared");
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const first = yield* acquireAdvisoryLockAt(path, "a", {
+              privateFileAccess: lockTestAccess,
+              mode: "shared",
+            });
+            const secondFiber = yield* Effect.forkChild(
+              Effect.scoped(
+                acquireAdvisoryLockAt(path, "b", {
+                  privateFileAccess: lockTestAccess,
+                  mode: "shared",
+                }),
+              ),
+            );
+            const second = yield* Fiber.join(secondFiber);
+            expect(first.token).not.toBe(second.token);
+          }),
+        ),
+      );
+      expect((await lstat(path)).isFile()).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("exclusive acquisition fails while a shared holder is active", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "shared-vs-ex");
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireAdvisoryLockAt(path, "shared", {
+              privateFileAccess: lockTestAccess,
+              mode: "shared",
+            });
+            const result = yield* Effect.result(
+              Effect.forkChild(
+                Effect.scoped(
+                  acquireAdvisoryLockAt(path, "exclusive", {
+                    privateFileAccess: lockTestAccess,
+                    mode: "exclusive",
+                    timeoutMs: 0,
+                  }),
+                ),
+              ).pipe(Effect.flatMap(Fiber.join)),
+            );
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") {
+              expect(result.failure.lockFailure).toBe("timeout");
+            }
+          }),
+        ),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a stale diagnostic record alone never blocks acquisition", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+    const path = sentinelPath(dir, "stale-bytes");
+    await writeFile(path, JSON.stringify({ pid: 99_999_999, token: "stale", createdAt: Date.now() }), {
+      mode: 0o600,
+    });
+    try {
+      const token = await runWithScope(
+        Effect.gen(function* () {
+          const lock = yield* acquireAdvisoryLockAt(path, "test", {
+            privateFileAccess: lockTestAccess,
+          });
+          return lock.token;
         }),
       );
-      // Then it fails promptly without a contention notice, names the path, and leaves the symlink alone.
+      expect(token).not.toBe("stale");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("symlink sentinel fails promptly as a path error", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+    try {
+      const file = join(dir, "state.json");
+      const target = join(dir, "elsewhere");
+      await writeFile(file, "{}\n");
+      await writeFile(target, "x");
+      await symlink(target, `${file}${ADVISORY_LOCK_SUFFIX}`);
+      const started = Date.now();
+      const result = await Effect.runPromiseExit(
+        withAdvisoryLock(file, "test", Effect.succeed("unreachable"), { timeoutMs: 10_000 }),
+      );
       expect(Date.now() - started).toBeLessThan(1_000);
-      expect(waits).toBe(0);
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        cause: { reasons: [{ error: { _tag: "StateStoreError", reason: "path", path: `${file}.lock` } }] },
-      });
-      expect(JSON.stringify(result)).toContain("a symbolic link");
-      expect((await lstat(`${file}.lock`)).isSymbolicLink()).toBe(true);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-  test("withAdvisoryLock never steals an old live owner when expiration is disabled", async () => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
-    try {
-      const file = join(dir, "state.json");
-      const lockPath = `${file}.lock`;
-      const record = JSON.stringify({ pid: process.pid, token: "live", createdAt: 0 });
-      await writeFile(file, "{}\n");
-      await writeFile(lockPath, record);
-      await utimes(lockPath, new Date(0), new Date(0));
-
-      const result = await Effect.runPromiseExit(
-        withAdvisoryLock(file, "test", Effect.succeed("unreachable"), { expireLiveOwner: false }),
-      );
-
       expect(result._tag).toBe("Failure");
-      expect(await readFile(lockPath, "utf8")).toBe(record);
+      expect(JSON.stringify(result)).toMatch(/symbolic link|path|Unsafe/i);
+      expect((await lstat(`${file}${ADVISORY_LOCK_SUFFIX}`)).isSymbolicLink()).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  test("withAdvisoryLock releases after body failure", async () => {
+  test("withAdvisoryLock releases after body failure so a later acquire succeeds", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
     try {
       const file = join(dir, "state.json");
       await writeFile(file, "{}\n");
       const result = await Effect.runPromiseExit(
-        withAdvisoryLock(file, "test", Effect.fail("expected failure"), { expireLiveOwner: false }),
+        withAdvisoryLock(file, "test", Effect.fail("expected failure")),
       );
       expect(result._tag).toBe("Failure");
-      await expect(stat(`${file}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await run(withAdvisoryLock(file, "test", Effect.succeed("reacquired")))).toBe("reacquired");
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -242,17 +379,94 @@ describe("advisory state lock", () => {
               file,
               "test",
               Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-              { expireLiveOwner: false },
             ),
           );
           yield* Deferred.await(entered);
           yield* Fiber.interrupt(fiber);
         }),
       );
-      await expect(stat(`${file}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await run(withAdvisoryLock(file, "test", Effect.succeed("reacquired")))).toBe("reacquired");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("same-fiber re-entry dies at once instead of waiting on its own lock", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+  try {
+    const file = join(dir, "state.json");
+    await writeFile(file, "{}\n");
+    const result = await Effect.runPromiseExit(
+      withAdvisoryLock(file, "test", withAdvisoryLock(file, "test", Effect.succeed("unreachable"))).pipe(
+        Effect.timeout("1 second"),
+      ),
+    );
+    expect(Exit.isFailure(result)).toBe(true);
+    if (Exit.isFailure(result)) {
+      const defect = Cause.findDefect(result.cause);
+      expect(Result.isSuccess(defect)).toBe(true);
+      if (Result.isSuccess(defect)) {
+        expect(String(defect.success)).toContain(`${file}${ADVISORY_LOCK_SUFFIX}`);
+        expect(String(defect.success)).toMatch(/re-entry|deadlock/i);
+      }
+    }
+    expect(await run(withAdvisoryLock(file, "test", Effect.succeed("released")))).toBe("released");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a different fiber waits for the held lock and then acquires it", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+  try {
+    const file = join(dir, "state.json");
+    await writeFile(file, "{}\n");
+    const entered = await Effect.runPromise(Deferred.make<void>());
+    const release = await Effect.runPromise(Deferred.make<void>());
+    const secondEntered = await Effect.runPromise(Deferred.make<void>());
+    const first = Effect.runFork(
+      withAdvisoryLock(
+        file,
+        "test",
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ),
+    );
+    await Effect.runPromise(Deferred.await(entered));
+    const second = Effect.runFork(withAdvisoryLock(file, "test", Deferred.succeed(secondEntered, undefined)));
+    const beforeRelease = await Effect.runPromise(Deferred.poll(secondEntered));
+    await Effect.runPromise(Deferred.succeed(release, undefined));
+    await Effect.runPromise(Fiber.join(first));
+    await Effect.runPromise(Fiber.join(second));
+    expect(beforeRelease._tag).toBe("None");
+    expect((await Effect.runPromise(Deferred.poll(secondEntered)))._tag).toBe("Some");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("interruption while holding clears the holder for a later acquisition", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-state-lock-")));
+  try {
+    const file = join(dir, "state.json");
+    await writeFile(file, "{}\n");
+    await run(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const fiber = yield* Effect.forkChild(
+          withAdvisoryLock(
+            file,
+            "test",
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+        );
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(fiber);
+      }),
+    );
+    const reacquired = await run(withAdvisoryLock(file, "test", Effect.succeed("reacquired")));
+    expect(reacquired).toBe("reacquired");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

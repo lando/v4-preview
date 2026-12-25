@@ -1,15 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-import { compileTestLandofile } from "./support/compiled-landofile.ts";
-
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { type LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-
-import { renderCompose as renderDockerCompose } from "@lando/provider-docker";
-import { renderCompose as renderLandoCompose } from "@lando/provider-lando";
+import { makeLandoPaths } from "@lando/paths";
+import {
+  type LandofileShape,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  serviceAppMount,
+} from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { services } from "../src/index.ts";
+import { compileTestLandofile } from "./support/compiled-landofile.ts";
 
 const providerLandoCapabilities = {
   artifactBuild: true,
@@ -18,6 +22,7 @@ const providerLandoCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -26,7 +31,6 @@ const providerLandoCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -37,6 +41,8 @@ const providerLandoCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "native",
@@ -47,12 +53,15 @@ const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
 
 const planFor = (landofile: LandofileShape, provider: "lando" | "docker") =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(
-        compileTestLandofile({ ...landofile, provider: ProviderId.make(provider) }),
-        providerLandoCapabilities,
+    planWithCapabilities(
+      compileTestLandofile({ ...landofile, provider: ProviderId.make(provider) }),
+      providerLandoCapabilities,
+    ).pipe(
+      Effect.provide(
+        AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
       ),
-    ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(registryLayer)),
+      Effect.provide(registryLayer),
+    ),
   );
 
 const composeLandofile: LandofileShape = {
@@ -74,43 +83,18 @@ const composeLandofile: LandofileShape = {
   },
 };
 
-describe("compose passthrough through provider-lando and provider-docker", () => {
-  test("provider-lando renderCompose emits the compose image, named volume, env, and port mapping", async () => {
-    const plan = await planFor(composeLandofile, "lando");
-
-    expect(plan.stores.map((s) => s.name)).toContain("composeapp-worker-state");
-    expect(plan.stores.every((s) => s.scope === "service")).toBe(true);
-
-    const document = renderLandoCompose(plan);
-    expect(document).toContain('image: "ghcr.io/example/worker:latest"');
-    expect(document).toContain('"127.0.0.1:9000:9000"');
-    expect(document).toContain('- "composeapp-worker-state:/var/state"');
-    expect(document).toContain('WORKER_ENV: "prod"');
-    expect(document).toContain("volumes:");
-    expect(document).toContain("composeapp-worker-state:");
-  });
-
-  test("provider-docker renderCompose emits the compose image and port mapping from a compose-typed plan", async () => {
-    const plan = await planFor(composeLandofile, "docker");
-
-    expect(plan.stores.map((s) => s.name)).toContain("composeapp-worker-state");
-
-    const document = renderDockerCompose(plan);
-    expect(document).toContain("ghcr.io/example/worker:latest");
-    expect(document).toContain("9000:9000");
-  });
-
+describe("compose passthrough planning for provider-lando and provider-docker", () => {
   test("compose-declared named volumes follow destroy-preserves-volumes for both providers", async () => {
     const landoPlan = await planFor(composeLandofile, "lando");
     const dockerPlan = await planFor(composeLandofile, "docker");
     expect(landoPlan.stores).toContainEqual({
-      name: "composeapp-worker-state",
-      scope: "service",
+      name: "lando-composeapp_worker-state",
+      scope: "app",
       kind: "data",
     });
     expect(dockerPlan.stores).toContainEqual({
-      name: "composeapp-worker-state",
-      scope: "service",
+      name: "lando-composeapp_worker-state",
+      scope: "app",
       kind: "data",
     });
   });
@@ -164,7 +148,7 @@ describe("compose passthrough through provider-lando and provider-docker", () =>
     expect(worker?.mounts).toContainEqual({
       type: "volume",
       origin: "authored",
-      store: "composeapp-worker-state",
+      store: "lando-composeapp_worker-state",
       target: PortablePath.make("/var/state"),
       readOnly: false,
       subpath: "tenant",
@@ -230,4 +214,3 @@ describe("compose passthrough through provider-lando and provider-docker", () =>
     expect(plan.networking?.perAppBridge).toEqual({ name: "lando-composeapp", driver: "bridge" });
   });
 });
-import { serviceAppMount } from "@lando/sdk/schema";

@@ -2,21 +2,18 @@ import { expect } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Clock, Effect, Schema } from "effect";
-
+import { allocateFreePort } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import { dispatchesArtifactBuild } from "@lando/engine/services/build-artifact-runner";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import {
-  bringDown,
-  bringUp,
-  makePodmanApiClient,
-  layer as makeProviderLayer,
-  pullImage,
-} from "@lando/provider-lando";
+import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { bringDown, bringUp, layer as makeProviderLayer } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
-  CurrentExecutableAppPlan,
+  type CurrentExecutableAppPlan,
   LandofileShape,
   ProviderId,
   type ServiceConfig,
@@ -25,13 +22,17 @@ import {
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider, type ServiceType } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Clock, Effect, Schema } from "effect";
 
+import { apacheServiceType } from "../../src/services/apache.ts";
 import { landoErrorPageBytes } from "../../src/services/http-errors.ts";
 import { nginxServiceType } from "../../src/services/nginx.ts";
 import { php83ServiceType } from "../../src/services/php.ts";
-import { staticNginxServiceType } from "../../src/services/static.ts";
+import { staticCaddyServiceType, staticNginxServiceType } from "../../src/services/static.ts";
 import { composeServicePlan } from "./compose-harness.ts";
 import type { ErrorPageCase } from "./http-error-pages-cases.ts";
+import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 
 const providerId = ProviderId.make("lando");
 const metadata = {
@@ -40,14 +41,16 @@ const metadata = {
   runtime: 4 as const,
 };
 
-export type ErrorPageServer = "static" | "nginx" | "nginx-fpm" | "apache";
-
-const HOST_PORTS: Readonly<Record<ErrorPageServer, number>> = {
-  static: 31088,
-  "nginx-fpm": 31089,
-  apache: 31090,
-  nginx: 31091,
-};
+export type ErrorPageServer =
+  | "static"
+  | "nginx"
+  | "nginx-fpm"
+  | "nginx-fpm-upload-dirs"
+  | "apache"
+  | "apache-static"
+  | "apache-port"
+  | "apache-upload-dirs"
+  | "caddy";
 
 interface ServiceSpec {
   readonly name: string;
@@ -61,6 +64,14 @@ interface ServiceSpec {
 const serviceSpecs = (server: ErrorPageServer, hostPort: number): ReadonlyArray<ServiceSpec> => {
   const ports = [`127.0.0.1:${hostPort}:80`];
   switch (server) {
+    case "apache-static":
+      return [
+        {
+          name: "web",
+          serviceType: apacheServiceType,
+          config: { type: "apache", webroot: "/app/dist", ports },
+        },
+      ];
     case "static":
       return [
         {
@@ -77,6 +88,14 @@ const serviceSpecs = (server: ErrorPageServer, hostPort: number): ReadonlyArray<
           config: { type: "nginx", webroot: "/app/dist", ports },
         },
       ];
+    case "caddy":
+      return [
+        {
+          name: "web",
+          serviceType: staticCaddyServiceType,
+          config: { type: "static:caddy", webroot: "/app/dist", ports },
+        },
+      ];
     case "nginx-fpm":
       return [
         {
@@ -90,12 +109,52 @@ const serviceSpecs = (server: ErrorPageServer, hostPort: number): ReadonlyArray<
           config: { type: "nginx", backend: "appserver", ports },
         },
       ];
-    case "apache":
+    case "nginx-fpm-upload-dirs":
       return [
         {
           name: "appserver",
           serviceType: php83ServiceType,
-          config: { type: "php:8.3", via: "apache", xdebug: false, allowOverride: true, ports },
+          config: { type: "php:8.3", via: "fpm", xdebug: false },
+        },
+        {
+          name: "edge",
+          serviceType: nginxServiceType,
+          config: {
+            type: "nginx",
+            backend: "appserver",
+            uploadDirs: ["sites/*/files", "uploads*"],
+            ports,
+          },
+        },
+      ];
+    case "apache":
+    case "apache-port":
+      return [
+        {
+          name: "appserver",
+          serviceType: php83ServiceType,
+          config: {
+            type: "php:8.3",
+            via: "apache",
+            xdebug: false,
+            allowOverride: true,
+            ...(server === "apache-port" ? { port: 8080, ports: [`127.0.0.1:${hostPort}:8080`] } : { ports }),
+          },
+        },
+      ];
+    case "apache-upload-dirs":
+      return [
+        {
+          name: "appserver",
+          serviceType: php83ServiceType,
+          config: {
+            type: "php:8.3",
+            via: "apache",
+            xdebug: false,
+            allowOverride: true,
+            uploadDirs: ["sites/*/files", "uploads*"],
+            ports,
+          },
         },
       ];
     default: {
@@ -152,9 +211,10 @@ export const startErrorPageStack = async ({
   const slug = `errpages-${server}-${crypto.randomUUID().slice(0, 8)}`;
   const root = await mkdtemp(join(tmpdir(), `lando-${slug}-`));
   await writeFixtures(root, files);
+  const hostPort = await allocateFreePort();
 
   const services: Array<ServicePlan> = [];
-  for (const spec of serviceSpecs(server, HOST_PORTS[server])) {
+  for (const spec of serviceSpecs(server, hostPort)) {
     services.push(
       await composeServicePlan({
         serviceType: spec.serviceType,
@@ -168,27 +228,23 @@ export const startErrorPageStack = async ({
   }
   const [first] = services;
   if (first === undefined) throw new Error(`${server} stack has no services`);
-  const plan = CurrentExecutableAppPlan.make({
-    valueModel: 1,
+  const plan = makeExecutableAppPlanFixture({
     id: AppId.make(slug),
     name: slug,
     slug,
     root: AbsolutePath.make(root),
     provider: providerId,
     services: Object.fromEntries(services.map((service) => [service.name, service])),
-    routes: [],
     networking: landoNetworkingPlan({
       slug,
       serviceNames: services.map((service) => service.name),
       sharedCrossAppNetwork: false,
     }),
-    stores: [],
-    fileSync: [],
+    primaryService: undefined,
     metadata: first.metadata,
-    extensions: {},
   });
-  const api = makePodmanApiClient(socketPath);
-  const baseUrl = `http://127.0.0.1:${HOST_PORTS[server]}`;
+  const api = makeLiveBuildApi(socketPath);
+  const baseUrl = `http://127.0.0.1:${hostPort}`;
   const provider = await Effect.runPromise(
     RuntimeProvider.pipe(
       Effect.provide(
@@ -201,29 +257,37 @@ export const startErrorPageStack = async ({
     ),
   );
 
-  const built: Array<Parameters<typeof provider.removeArtifact>[0]> = [];
   let activePlan: CurrentExecutableAppPlan = plan;
   const stop = async () => {
-    await Effect.runPromise(Effect.result(bringDown(activePlan, { api })));
-    for (const artifact of built) {
-      await Effect.runPromise(Effect.result(provider.removeArtifact(artifact)));
+    try {
+      await Effect.runPromise(
+        bringDown(activePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    await rm(root, { recursive: true, force: true });
   };
 
   try {
-    for (const service of services) {
-      if (service.artifact?.kind === "ref") await Effect.runPromise(pullImage(api, service.artifact.ref));
-    }
+    await Effect.runPromise(acquirePlanImages(plan, api));
     // The generated pages and Apache's retired default site are image content,
-    // so the stack has to run the derived images rather than the stock bases.
+    // so a service with image build steps runs its derived image; one without
+    // runs the pulled base image, as Lando does.
     const derived: Array<ServicePlan> = [];
     for (const service of services) {
+      if (!dispatchesArtifactBuild(service)) {
+        derived.push(service);
+        continue;
+      }
       const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
-      const artifact = await Effect.runPromise(
-        Effect.scoped(provider.buildArtifact({ app: plan.id, service: service.name, plan, buildKey })),
-      );
-      built.push(artifact);
+      const artifact = await buildArtifactWithSources(provider, {
+        labels: liveBuildLabels(),
+        app: plan.id,
+        service: service.name,
+        plan,
+        buildKey,
+        ref: `lando-build-test-${crypto.randomUUID()}-${service.name}`,
+      });
       derived.push({ ...service, artifact: { kind: "ref", ref: artifact.ref } });
     }
     activePlan = {
@@ -234,7 +298,9 @@ export const startErrorPageStack = async ({
     expect(applied.changed).toBe(true);
     await waitForIndex(request, baseUrl, 120_000);
   } catch (error) {
-    await stop();
+    await stop().catch((cleanupError: unknown) => {
+      throw new AggregateError([error, cleanupError], `${slug} failed to start, and its cleanup failed too`);
+    });
     throw error;
   }
   return { server, baseUrl, request, stop };

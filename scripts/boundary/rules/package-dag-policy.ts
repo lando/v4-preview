@@ -18,10 +18,7 @@ export type WorkspaceManifest = {
   readonly devDependencies: readonly string[];
 };
 
-export const GENERATED_COMPOSITION_PREFIXES = [
-  "core/src/plugins/generated/",
-  "core/src/runtime/generated/layers/",
-] as const;
+export const GENERATED_COMPOSITION_PREFIXES = ["core/src/plugins/generated/"] as const;
 
 const PLUGIN_RUNTIME_TARGETS = [
   "@lando/sdk",
@@ -59,11 +56,22 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     dependencies: ["@lando/sdk", "@lando/paths"],
     devDependencies: [],
   },
-  "@lando/container-runtime": { dependencies: ["@lando/sdk", "@lando/redaction"], devDependencies: [] },
+  "@lando/container-runtime": {
+    dependencies: ["@lando/sdk", "@lando/redaction", "@lando/paths", "@lando/state-store"],
+    devDependencies: [],
+    // Historical applied-state bytes exercise the real disk store at their owning package.
+    testTargets: ["@lando/sdk", "@lando/redaction", "@lando/paths", "@lando/state-store"],
+  },
   "@lando/redaction": { dependencies: ["@lando/sdk"], devDependencies: [] },
   "@lando/http-client": { dependencies: ["@lando/redaction", "@lando/sdk"], devDependencies: [] },
   "@lando/managed-file": {
     dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store", "@lando/redaction"],
+    devDependencies: [],
+  },
+  "@lando/scaffold": { dependencies: ["@lando/sdk"], devDependencies: [] },
+  "@lando/git": { dependencies: ["@lando/sdk", "@lando/redaction"], devDependencies: [] },
+  "@lando/source-acquisition": {
+    dependencies: ["@lando/git", "@lando/sdk", "@lando/paths", "@lando/redaction", "@lando/state-store"],
     devDependencies: [],
   },
   "@lando/data-mover": {
@@ -93,21 +101,32 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/mcp": {
-    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/redaction"],
+    dependencies: ["@lando/sdk", "@lando/engine", "@lando/landofile", "@lando/paths", "@lando/redaction"],
     // Pipe regressions exercise the renderer-owned production Stdio adapter.
     devDependencies: ["@lando/renderer"],
   },
   "@lando/landofile": {
-    dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store"],
+    dependencies: [
+      "@lando/git",
+      "@lando/sdk",
+      "@lando/paths",
+      "@lando/state-store",
+      "@lando/managed-file",
+      "@lando/source-acquisition",
+    ],
     devDependencies: [],
   },
   "@lando/engine": {
     dependencies: [
+      "@lando/git",
       "@lando/sdk",
       "@lando/paths",
       "@lando/state-store",
       "@lando/container-runtime",
+      "@lando/data-mover",
       "@lando/landofile",
+      "@lando/managed-file",
+      "@lando/source-acquisition",
       "@lando/redaction",
       "@lando/http-client",
       "@lando/telemetry",
@@ -117,15 +136,18 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     // Engine scenario/contract tests still compose bundled plugins and renderer IO directly. Each
     // entry below is an inherited inversion to retire, not a licence for new ones.
     testTargets: [
+      "@lando/git",
       "@lando/sdk",
       "@lando/paths",
       "@lando/state-store",
       "@lando/container-runtime",
+      "@lando/data-mover",
       "@lando/landofile",
       "@lando/redaction",
       "@lando/http-client",
       "@lando/telemetry",
       "@lando/managed-file",
+      "@lando/source-acquisition",
       "@lando/renderer",
       "@lando/service-lando",
       "@lando/provider-docker",
@@ -136,13 +158,36 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
       "@lando/template-mustache",
     ],
   },
-  "@lando/ca-mkcert": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
-  "@lando/file-sync-mutagen": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
-  "@lando/notify-lando": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
-  "@lando/sql": {
+  "@lando/ca-mkcert": {
+    dependencies: PLUGIN_RUNTIME_TARGETS,
+    devDependencies: [],
+    // The live Homebrew trust suite gates on the engine's answering-socket resolver, never core.
+    testTargets: [...PLUGIN_RUNTIME_TARGETS, ...PLUGIN_TEST_TARGETS],
+  },
+  "@lando/file-sync-mutagen": {
+    // Mutagen failures carry a bounded stderr tail built by the canonical diagnostic redactor.
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction"],
+    devDependencies: PLUGIN_TEST_TARGETS,
+    // The live client suite provisions the pinned Mutagen through the real downloader.
+    testTargets: [...PLUGIN_RUNTIME_TARGETS, ...PLUGIN_TEST_TARGETS, "@lando/http-client"],
+  },
+  "@lando/notify-lando": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
+  "@lando/github-actions": {
+    dependencies: ["@lando/git", "@lando/sdk"],
+    // The verified-source cache test proves quarantine against the real TestStateStore backend.
+    devDependencies: ["@lando/state-store"],
+    // The git comparison suite drives host git through the engine's argv-precise ProcessRunner.
+    testTargets: ["@lando/git", "@lando/sdk", "@lando/state-store", ...PLUGIN_TEST_TARGETS],
+  },
+  "@lando/sql": {
+    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction", "@lando/data-mover"],
     // Recovery retention tests compose the real snapshot store without a live container runtime.
-    devDependencies: ["@lando/data-mover", "@lando/paths", "@lando/state-store"],
+    devDependencies: ["@lando/state-store"],
+  },
+  "@lando/schedule": {
+    // Run-output tails read from a sidecar are redacted with the runtime's redactor before display.
+    dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/redaction"],
+    devDependencies: PLUGIN_TEST_TARGETS,
   },
   "@lando/provider-docker": {
     dependencies: PLUGIN_RUNTIME_TARGETS,
@@ -176,8 +221,13 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
   "@lando/proxy-traefik": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/http-client"],
     devDependencies: [],
-    // Diagnostic regressions register process-global canaries; runtime imports remain forbidden.
-    testTargets: [...PLUGIN_RUNTIME_TARGETS, "@lando/http-client", "@lando/redaction"],
+    // Diagnostics use redaction canaries; global-service plans exercise engine layers, never core.
+    testTargets: [
+      ...PLUGIN_RUNTIME_TARGETS,
+      ...PLUGIN_TEST_TARGETS,
+      "@lando/http-client",
+      "@lando/redaction",
+    ],
   },
   "@lando/renderer-lando": {
     dependencies: [...PLUGIN_RUNTIME_TARGETS, "@lando/renderer"],
@@ -194,7 +244,6 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
   },
   "@lando/ssh-agent": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
   "@lando/secret-store-1password": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
-  "@lando/template-handlebars": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
   "@lando/template-mustache": { dependencies: PLUGIN_RUNTIME_TARGETS, devDependencies: [] },
 };
 

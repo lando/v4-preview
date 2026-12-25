@@ -2,10 +2,12 @@
 id: mailpit
 provider: test
 timeout: 90000
-tags: [beta, docs, mailpit, mailhog, service]
+tags: [docs, mailpit, mailhog, service]
 ---
 
 # Add Mailpit
+
+To add an inbox to an existing app in one command, run [`lando create mailpit --add`](../../../templates/mailpit/README.mdx). This page covers the service itself.
 
 Add `type: mailpit` under `services` in `.lando.yml` to capture this app's outgoing mail. Lando gives the inbox a web URL:
 
@@ -16,12 +18,21 @@ services:
     type: mailpit
 ```
 
-Mailpit listens on SMTP port `1025` and serves its UI on `8025`. Open
-`https://inbox.mailpit-demo.lndo.site` after start.
+From the app directory on your host, start the app and find the inbox URL:
+
+```sh
+lando start
+lando info
+```
+
+Mailpit listens on SMTP port `1025` and serves its UI on `8025`. Open the
+inbox URL from `lando info` and check that the inbox loads.
 
 This is separate from the **global** Mailpit that lives in the host-level
 Lando app at `https://mailpit.lndo.site`. Its hostname follows global
 `proxy.defaultDomain`; see [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
+
+Global startup waits for Mailpit's own readiness check. This confirms Mailpit answers inside its service. Use the global URL to check routing, or send a message from your app to check SMTP delivery.
 Keep the global one when every app on the machine should share one inbox.
 Use `type: mailpit` when this app needs its own capture server.
 
@@ -44,10 +55,18 @@ Use `type: mailpit` when this app needs its own capture server.
       <UseFixture name="mailhog-legacy" />
     </Step>
     <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mailhog\"" } }} />
-      <Run command="lando doctor --deprecations" />
-      <Verify command="lando doctor --deprecations" expect={{ stdout: { regex: "mailhog" } }} />
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const config = yield* context.runCli(["app:config", "--format=json"]);
+expect(config.exitCode).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.services.inbox.type).toBe("mailhog");`} />
+      <Run runtime="library" displayCode="lando doctor --deprecations --format=json" code={`const run = yield* context.runCli(["doctor", "--deprecations", "--format=json"]);
+const report = JSON.parse(run.stdout);
+expect(report.result.checks).toContainEqual(
+  expect.objectContaining({
+    section: "deprecations",
+    name: "deprecation",
+    context: expect.objectContaining({ kind: "service-type", id: "mailhog" }),
+  }),
+);`} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -78,9 +97,39 @@ lando exec web -- php -r 'mail("you@example.test", "Mailpit check", "Hello from 
 lando info
 ```
 
-Open the inbox URL printed by `lando info` and check for the message. For the PHP services selected by `mailFrom`, Lando installs a pinned `msmtp` from a `snapshot.debian.org` snapshot matched to the PHP image's Debian family, then sets PHP's `sendmail_path`. Stock Lando PHP images are `bookworm`. A custom `image:` counts only when it is a canonical upstream `php:` tag ending in `-bookworm` or `-bullseye`; each family carries its own pin. If Lando can't prove a custom image's family, planning fails before any provider action instead of guessing. Use a canonical `php:` tag, or leave that service out with `mailFrom` (list the other services, or set `mailFrom: false`). Here, `worker` keeps its existing mail configuration. Duplicate names are removed in first-occurrence order. Unknown names and non-PHP targets fail planning before any provider action. An app with no PHP services needs no opt-out.
+Open the inbox URL printed by `lando info` and check for the message. For the
+PHP services selected by `mailFrom`, Lando installs a pinned `msmtp` from a
+`snapshot.debian.org` snapshot matched to the PHP image's Debian family, then
+sets PHP's `sendmail_path`. Here, `worker` keeps its existing mail configuration.
 
-## Open the UI
+Stock Lando PHP images use Bookworm. A custom `image:` qualifies when it is a
+canonical upstream PHP tag ending in `-bookworm` or `-bullseye`, for example
+`php:8.3-fpm-bookworm` or `docker.io/library/php:8.3-fpm-bookworm`. A similarly
+named image under another namespace does not prove its family. Each supported
+family has its own pin. Additive `build.artifact` and `build.app` steps alone
+keep the stock-family selection.
+
+If planning says it cannot pin msmtp for a PHP service, choose the recovery
+that matches the cause:
+
+- `replacement-build`: your Dockerfile controls the resulting image, so an
+  `image:` reference cannot prove its family, even if the Dockerfile starts
+  from an official PHP image. Exclude the sender with `mailFrom: false` or a
+  list of other PHP services, or use a known image **without** a replacement build.
+- `unproven-image-family`: use a canonical upstream PHP reference ending in
+  `-bookworm` or `-bullseye`, or exclude that sender with `mailFrom`.
+
+The underlying `MailpitMsmtpBaseFamilyError` carries the PHP `service`, `reason`,
+and `image` when a reference is available. The CLI reports this planning failure
+as `LandofileValidationError`, preserving the specific recovery and the source
+error's identifiers in `error.context`. Lando validates all selected senders before adding any mail wiring;
+an unsupported sender fails planning before provider action. After changing
+the selection, run `lando app:cache:refresh --format=json` from the app directory
+to check planning without starting containers.
+
+Duplicate names are removed in first-occurrence order. Unknown names and
+non-PHP targets also fail planning. An app with no PHP services needs no opt-out.
+
   <Scenario id="selected-php" render>
     <Step name="plan-senders">
       <UseFixture name="selected-php" />
@@ -97,16 +146,125 @@ Open the inbox URL printed by `lando info` and check for the message. For the PH
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="reject-replacement-sender" render={false} reason="A selected replacement build cannot prove its msmtp base family">
+    <Step name="reject-context-build">
+      <UseFixture name="replacement-sender" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"MailpitMsmtpBaseFamilyError\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"replacement-build\"" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*mailFrom" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="moved-http-listener" render={false} reason="Permit SMTP on the old UI port when the Mailpit HTTP listener moves">
+    <Step name="plan-listeners">
+      <UseFixture name="moved-http-listener" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "0.0.0.0:18025" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reject-smtp-ui-collision" render={false} reason="Reject SMTP on Mailpit's effective HTTP port before provider action">
+    <Step name="reject-collision">
+      <UseFixture name="smtp-ui-collision" />
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="mailhog-moved-http-listener" render={false} reason="Preserve MailHog shared UI and API bind settings when SMTP reclaims the old HTTP port">
+    <Step name="plan-listeners">
+      <UseFixture name="mailhog-moved-http-listener" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "0.0.0.0:18026" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="mailhog-reject-smtp-ui-collision" render={false} reason="Reject SMTP on MailHog's effective HTTP port before provider action">
+    <Step name="reject-collision">
+      <UseFixture name="mailhog-smtp-ui-collision" />
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reject-loopback-bind" render={false} reason="Reject a container-local UI bind that cannot serve the typed service's network connections">
+    <Step name="reject-bind">
+      <UseFixture name="loopback-bind" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"inbox\",\\s*\"environment\",\\s*\"MP_UI_BIND_ADDR\"\\s*\\]" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
 </Guide>
 
-SMTP stays on `1025` unless you set `port:`. The UI stays on `8025`. Lando
-adds a default hostname route to that UI port; override `routes:` when you
+## Open the UI
+
+SMTP stays on `1025` unless you set `port:`. The UI defaults to `8025`. Lando
+adds a default hostname route to the UI listener; override `routes:` when you
 want a different URL. SMTP is the service's primary listener, but the route
 still lands on the UI because it's the only HTTP listener. `lando info` lists
 both as App Network connections, `tcp://inbox:1025` and `http://inbox:8025`.
+
+## Change the SMTP or UI port
+
+Set `port:` for SMTP and Mailpit's `MP_UI_BIND_ADDR` environment setting for
+the UI and HTTP API. In `.lando.yml`, for example:
+
+```yaml
+services:
+  inbox:
+    type: mailpit
+    port: 8025
+    environment:
+      MP_UI_BIND_ADDR: "0.0.0.0:18025"
+```
+
+This moves the UI and API to container port `18025`, freeing `8025` for SMTP.
+Lando uses the effective UI port for its endpoint and routes. The ports must be
+different: setting SMTP to the UI's current port fails planning before a
+container starts. Typed mail services must bind on all container interfaces so
+their App Network connections and routes can reach them. Use a literal
+`:port`, `0.0.0.0:port`, or `[::]:port`, with ports from `1` to `65535`.
+Loopback addresses, named hosts, and container-specific IPs are rejected with
+an issue at the environment setting. Lando preserves accepted bind strings;
+it does not silently rewrite them.
+
+This container bind is separate from host exposure. A wildcard container bind
+does not publish a host port. Use `ports:` for an explicit host publication;
+keep its host address loopback-only unless you intend to expose it elsewhere.
+Use an explicitly managed Compose service if you need a process that listens
+only on its own container loopback interface.
+
+From your app directory, run `lando start`, then check readiness and connections:
+
+```sh
+lando exec inbox -- /mailpit readyz
+lando info
+```
+
+Look for SMTP on `8025` and the HTTP UI on `18025`, then open the UI route.
+If planning reports a collision, change one listener's port. If you also author
+`MP_SMTP_BIND_ADDR`, its port must match `port:`; use `port:` alone when you
+don't need a specific SMTP bind address. An authored `command:` or `entrypoint:`
+remains your responsibility and must use the declared listeners.
 
 ## Replace MailHog
 
 `type: mailhog` still plans as a working SMTP + UI service, but it is
 deprecated since 4.2.0 and scheduled for removal in 5.0.0. Switch to
-`type: mailpit`. `lando doctor --deprecations` reports the old type.
+`type: mailpit`. `lando doctor --deprecations` reports the old type. In `--format=json`, it is a check named `deprecation` in section `deprecations`, with `context.kind` set to `service-type` and `context.id` set to `mailhog`. The same `context` carries `since`, `source`, and `count`, plus `removeIn`, `replacement`, and `docsUrl` when the deprecation declares them.
+
+For a MailHog app that must stay on the legacy image, `port:` still selects
+SMTP. To move its shared HTTP listener, set **both** `MH_UI_BIND_ADDR` and
+`MH_API_BIND_ADDR` to the same literal address, for example `0.0.0.0:18026`.
+Lando preserves these values and reports the matching UI endpoint. If you give
+them different ports, MailHog starts separate UI and API listeners, so choose
+`endpoint: ui` or `endpoint: api` in each route. Configure MailHog's
+`MH_API_HOST` when the browser UI needs a separate API URL. Two different bind
+strings on the same HTTP port are rejected; MailHog only shares the listener
+when the strings are identical. Neither HTTP listener may use the SMTP port.
+
+In doctor JSON, the deprecation's `context.kind` and `context.id` remain strings. Resource lists, such as listener `bindings` and global-app `services`, are arrays of strings.

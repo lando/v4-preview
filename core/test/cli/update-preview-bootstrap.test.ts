@@ -5,20 +5,14 @@ import { join } from "node:path";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { Effect } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input";
 import { resolveCompiledCommandRuntime } from "../../src/cli/compiled-runtime";
-import { setActiveCommandInvocation } from "../../src/cli/compiled-session";
 import { makeLandoRuntime } from "../../src/runtime/layer";
 
 const roots: string[] = [];
 const priorEnv = { ...process.env };
 afterEach(async () => {
-  for (const key of [
-    "LANDO_USER_DATA_ROOT",
-    "LANDO_USER_CONF_ROOT",
-    "LANDO_USER_CACHE_ROOT",
-    "LANDO_TELEMETRY_ENABLED",
-  ]) {
+  for (const key of ["LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT"]) {
     if (priorEnv[key] === undefined) delete process.env[key];
     else process.env[key] = priorEnv[key];
   }
@@ -50,18 +44,21 @@ test.each([false, true])("update preview bootstrap preserves persistent bytes (w
     process.env[key] = join(root, directory);
     await mkdir(join(root, directory));
   }
-  process.env.LANDO_TELEMETRY_ENABLED = "false";
-  if (warm) await writeFile(join(root, "cache", "plugin-command-cache.bin"), new Uint8Array([0, 255, 42]));
+  if (warm) {
+    const toolingDir = join(root, "cache", "apps", "tooling-previewfixture");
+    await mkdir(toolingDir, { recursive: true });
+    await writeFile(join(toolingDir, "commands.bin"), new Uint8Array([0, 255, 42]));
+  }
   const entry = resolveBuiltInCommand("meta:update");
   if (entry === undefined) throw new Error("missing update command");
-  const input = compiledCommandInputFromArgv(entry.spec.id, ["--only=plugins", "--dry-run"]);
-  setActiveCommandInvocation(entry.spec.id, input);
+  const input = compiledCommandInputFromArgv(entry.id, ["--only=plugins", "--dry-run"]);
+  expect(input.flags.only).toBe("plugins");
   const before = await persistentBytes(root);
   // When: the real command bootstrap selection is acquired, without invoking the CLI or update action.
   const declared = makeLandoRuntime(
-    cliRuntimeOptions({ bootstrap: entry.spec.bootstrap, plugins: { policy: "discovery" } }),
+    cliRuntimeOptions({ bootstrap: entry.meta.bootstrap, plugins: { policy: "discovery" } }),
   );
-  const runtime = resolveCompiledCommandRuntime(entry.spec.id, entry.spec.bootstrap, declared);
+  const runtime = resolveCompiledCommandRuntime(entry.id, entry.meta.bootstrap, declared);
   await Effect.runPromise(Effect.void.pipe(Effect.provide(runtime)));
   // Then: bootstrap creates or modifies no persistent file, including cold command caches.
   expect(await persistentBytes(root)).toEqual(before);

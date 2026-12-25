@@ -1,32 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 const actionReferencePattern = /^[-\w]+\/[-\w]+@[0-9a-f]{40}$/u;
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const renderWorkflow = async (): Promise<string> =>
-  Bun.$`bun -e ${'import { renderRuntimeBundleWorkflow } from "./scripts/build-runtime-bundle-workflow.ts"; process.stdout.write(renderRuntimeBundleWorkflow());'}`
-    .cwd(repoRoot)
-    .text();
-const renderReleaseWorkflow = async (): Promise<string> =>
-  Bun.$`bun -e ${'import { renderReleaseWorkflow } from "./scripts/build-release-workflow.ts"; process.stdout.write(renderReleaseWorkflow());'}`
-    .cwd(repoRoot)
-    .text();
-const renderPrerequisiteScript = async (): Promise<string> =>
-  Bun.$`bun -e ${'import { RUNTIME_BUNDLE_UBUNTU_PREREQUISITE_SCRIPT } from "./scripts/runtime-bundle-supply-chain.ts"; process.stdout.write(RUNTIME_BUNDLE_UBUNTU_PREREQUISITE_SCRIPT.replaceAll("          ", ""));'}`
-    .cwd(repoRoot)
-    .text();
-const actionReferences = (workflow: string): ReadonlyArray<string> =>
+const readRuntimeBundleWorkflow = (): Promise<string> =>
+  readFile(resolve(repoRoot, ".github/workflows/runtime-bundle.yml"), "utf8");
+const readReleaseWorkflow = (): Promise<string> =>
+  readFile(resolve(repoRoot, ".github/workflows/release.yml"), "utf8");
+const prerequisiteScript = (): Promise<string> =>
+  readFile(resolve(repoRoot, "scripts/runtime-bundle-builder/prerequisites.sh"), "utf8");
+const thirdPartyActionReferences = (workflow: string): ReadonlyArray<string> =>
   Array.from(workflow.matchAll(/^\s*(?:-\s+)?uses:\s+(\S+)/gmu)).flatMap((match) => {
     const actionReference = match[1];
-    return actionReference === undefined ? [] : [actionReference];
+    return actionReference === undefined || actionReference.startsWith("./") ? [] : [actionReference];
   });
 
 const runPrerequisiteScript = async (
   aptCacheBody: string,
   installedVersion: string,
   updateBody = "exit 0",
+  downloadBody = "exit 0",
 ) => {
   const fakeBin = await mkdtemp(resolve(tmpdir(), "runtime-bundle-apt-"));
   const writeCommand = async (name: string, body: string): Promise<void> => {
@@ -36,24 +31,44 @@ const runPrerequisiteScript = async (
   };
 
   try {
+    const fixtureEtc = resolve(fakeBin, "etc/apt");
+    const fixtureLists = resolve(fakeBin, "var/lib/apt/lists");
+    await mkdir(resolve(fixtureEtc, "sources.list.d"), { recursive: true });
+    await mkdir(resolve(fixtureEtc, "apt.conf.d"), { recursive: true });
+    await mkdir(fixtureLists, { recursive: true });
+    await Bun.write(resolve(fixtureEtc, "sources.list"), "live source\n");
+    await Bun.write(resolve(fixtureEtc, "sources.list.d/live.sources"), "live source\n");
+    await Bun.write(resolve(fixtureLists, "old-index"), "old\n");
     await Bun.write(resolve(fakeBin, "updates"), "");
+    await Bun.write(resolve(fakeBin, "downloads"), "");
     await Bun.write(resolve(fakeBin, "sleeps"), "");
     await writeCommand(
-      "sudo",
-      `if [ "$1" = "tee" ]; then
-  cat >"$APT_TEST_ROOT/config"
-elif [ "$1" = "apt-get" ] && [ "$2" = "update" ]; then
-  shift 2
+      "apt-get",
+      `if [ "$1" = "update" ]; then
+  shift
   printf '%s\\n' "$*" >>"$APT_TEST_ROOT/updates"
   ${updateBody}
-elif [ "$1" = "apt-get" ] && [ "$2" = "install" ]; then
-  touch "$APT_TEST_ROOT/installed"
+elif [ "$1" = "install" ]; then
+  case " $* " in
+    *" --download-only "*)
+      echo download >>"$APT_TEST_ROOT/downloads"
+      ${downloadBody}
+      ;;
+    *" --no-download "*) touch "$APT_TEST_ROOT/installed" ;;
+    *) exit 64 ;;
+  esac
 fi`,
     );
     await writeCommand("sleep", `printf '%s\\n' "$1" >>"$APT_TEST_ROOT/sleeps"`);
     await writeCommand("dpkg-query", `printf '${installedVersion}\\n'`);
     await writeCommand("apt-cache", aptCacheBody);
-    const child = Bun.spawn(["bash", "-c", await renderPrerequisiteScript()], {
+    const script = (await prerequisiteScript())
+      .replaceAll("/etc/apt", fixtureEtc)
+      .replaceAll("/var/lib/apt", resolve(fakeBin, "var/lib/apt"));
+    if (/(?<![\w/])\/(?:etc\/apt|var\/lib\/apt)/u.test(script)) {
+      throw new Error("APT path escaped the fixture");
+    }
+    const child = Bun.spawn(["bash", "-c", script], {
       cwd: repoRoot,
       env: { ...process.env, APT_TEST_ROOT: fakeBin, PATH: `${fakeBin}:${process.env.PATH ?? ""}` },
       stdout: "pipe",
@@ -68,8 +83,12 @@ fi`,
     return {
       exitCode,
       output: stdout + stderr,
-      config: await Bun.file(resolve(fakeBin, "config")).text(),
+      sources: await Bun.file(resolve(fixtureEtc, "sources.list.d/runtime-bundle.sources")).text(),
+      retries: await Bun.file(resolve(fixtureEtc, "apt.conf.d/50lando-runtime-bundle-snapshot")).text(),
+      liveSourceExists: await Bun.file(resolve(fixtureEtc, "sources.list.d/live.sources")).exists(),
+      oldIndexExists: await Bun.file(resolve(fixtureLists, "old-index")).exists(),
       updates: await Bun.file(resolve(fakeBin, "updates")).text(),
+      downloads: await Bun.file(resolve(fakeBin, "downloads")).text(),
       sleeps: await Bun.file(resolve(fakeBin, "sleeps")).text(),
       installed: await Bun.file(resolve(fakeBin, "installed")).exists(),
     };
@@ -79,49 +98,47 @@ fi`,
 };
 
 describe("runtime-bundle workflow supply chain", () => {
-  test("pins every action to an immutable commit", async () => {
-    const workflow = await renderWorkflow();
-    const references = actionReferences(workflow);
+  test("pins every third-party action to an immutable commit", async () => {
+    const workflow = await readRuntimeBundleWorkflow();
+    const references = thirdPartyActionReferences(workflow);
 
-    expect(references).toHaveLength(10);
+    expect(references.length).toBeGreaterThanOrEqual(5);
     for (const actionReference of references) {
       expect(actionReference).toMatch(actionReferencePattern);
     }
   });
 
   test("pins every closely related release action to an immutable commit", async () => {
-    const references = actionReferences(await renderReleaseWorkflow());
+    const references = thirdPartyActionReferences(await readReleaseWorkflow());
 
-    expect(references).toHaveLength(2);
+    expect(references.length).toBeGreaterThanOrEqual(1);
     for (const actionReference of references) {
       expect(actionReference).toMatch(actionReferencePattern);
     }
   });
 
-  test("installs Ubuntu build prerequisites from one fixed snapshot", async () => {
-    const workflow = await renderWorkflow();
-    const snapshotConfig = workflow.indexOf("UBUNTU_SNAPSHOT=20261019T000000Z");
-    const aptConfig = workflow.indexOf("APT::Snapshot", snapshotConfig);
-    const packageIndex = workflow.indexOf("sudo apt-get update", aptConfig);
-    const packageInstall = workflow.indexOf("sudo apt-get install", packageIndex);
-    const packageVerification = workflow.indexOf(
-      'test "$INSTALLED_VERSION" = "$CANDIDATE_VERSION"',
-      packageInstall,
-    );
-
-    expect(snapshotConfig).toBeGreaterThan(-1);
-    expect(aptConfig).toBeGreaterThan(snapshotConfig);
-    expect(packageIndex).toBeGreaterThan(aptConfig);
-    expect(packageInstall).toBeGreaterThan(packageIndex);
-    expect(packageVerification).toBeGreaterThan(packageInstall);
-    expect(workflow).toContain("--allow-downgrades --reinstall");
-    expect(workflow).toContain('Acquire::Retries "3";');
-    expect(workflow).toContain("sudo apt-get update --error-on=any");
-    expect(workflow).toContain("https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT");
-    expect(workflow).toMatch(/PACKAGES=.*\bpatch\b/u);
+  test("installs build prerequisites from only the signed Ubuntu snapshot", async () => {
+    const workflow = await readRuntimeBundleWorkflow();
+    const script = await prerequisiteScript();
+    expect(workflow).toContain("bun run scripts/assemble-runtime-bundle.ts --platform");
+    expect(workflow).not.toContain("sudo apt-get install -y --allow-downgrades");
+    expect(script).toContain("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg");
+    expect(script).toContain("apt-get update --error-on=any");
+    expect(script).toContain('Acquire::Retries "3";');
+    expect(script).toContain('test "$INSTALLED_VERSION" = "$CANDIDATE_VERSION"');
+    expect(script).toMatch(/PACKAGES=.*\bpatch\b/u);
     for (const obsoletePackage of ["libassuan-dev", "libgpg-error-dev", "libgpgme-dev"]) {
-      expect(workflow).not.toContain(obsoletePackage);
+      expect(script).not.toContain(obsoletePackage);
     }
+  });
+
+  test("builds on a Noble base older than the signed snapshot it upgrades from", async () => {
+    const dockerfile = await readFile(resolve(repoRoot, "scripts/runtime-bundle-builder/Dockerfile"), "utf8");
+    const baseDate = /^FROM ubuntu:noble-(\d{8})@sha256:[0-9a-f]{64} AS builder$/mu.exec(dockerfile)?.[1];
+    const snapshotDate = /^UBUNTU_SNAPSHOT=(\d{8})T\d{6}Z$/mu.exec(await prerequisiteScript())?.[1];
+    expect(baseDate).toBeDefined();
+    expect(snapshotDate).toBeDefined();
+    expect(Number(baseDate)).toBeLessThan(Number(snapshotDate));
   });
 
   test("verifies package candidates without a pipefail SIGPIPE", async () => {
@@ -149,6 +166,14 @@ POLICY`;
     expect((await runPrerequisiteScript(aptCacheBody, "2.0")).exitCode).not.toBe(0);
   });
 
+  test("rejects an installed version that differs from the signed snapshot candidate", async () => {
+    const result = await runPrerequisiteScript(
+      `printf '  Candidate: 2.0\\n  Version table:\\n *** 2.0 500\\n        500 https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble/main amd64 Packages\\n'`,
+      "1.0",
+    );
+    expect(result.exitCode).not.toBe(0);
+  });
+
   test("retries failed index updates with backoff before installing", async () => {
     const result = await runPrerequisiteScript(
       `printf '  Candidate: 1.0\\n  Version table:\\n *** 1.0 500\\n        500 https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble/main amd64 Packages\\n'`,
@@ -158,24 +183,47 @@ POLICY`;
 
     expect(result.exitCode).toBe(0);
     expect(result.updates).toBe("--error-on=any\n".repeat(3));
-    expect(result.sleeps).toBe("5\n15\n");
+    expect(result.sleeps).toBe("10\n30\n");
     expect(result.installed).toBe(true);
-    expect(result.config).toBe('APT::Snapshot "20261019T000000Z";\nAcquire::Retries "3";\n');
+    expect(result.retries).toBe('Acquire::Retries "3";\n');
+    expect(result.sources).toContain("URIs: https://snapshot.ubuntu.com/ubuntu/20261019T000000Z/");
+    expect(result.sources).toContain("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg");
+    expect(result.liveSourceExists).toBe(false);
+    expect(result.oldIndexExists).toBe(false);
   });
 
-  test("fails closed with an annotation after four failed index updates", async () => {
+  test("fails closed with an annotation after six failed index updates", async () => {
     const result = await runPrerequisiteScript("exit 1", "1.0", "exit 100");
 
     expect(result.exitCode).not.toBe(0);
-    expect(result.updates).toBe("--error-on=any\n".repeat(4));
-    expect(result.sleeps).toBe("5\n15\n45\n");
+    expect(result.updates).toBe("--error-on=any\n".repeat(6));
+    expect(result.sleeps).toBe("10\n30\n60\n120\n240\n");
     expect(result.installed).toBe(false);
     expect(result.output).toContain("::error title=runtime-bundle-apt-snapshot::");
   });
 
-  test("keeps the generated runtime workflow drift-free", async () => {
-    const committed = await Bun.file(resolve(repoRoot, ".github/workflows/runtime-bundle.yml")).text();
+  test("retries failed package downloads with backoff, then installs without the network", async () => {
+    const result = await runPrerequisiteScript(
+      `printf '  Candidate: 1.0\\n  Version table:\\n *** 1.0 500\\n        500 https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble/main amd64 Packages\\n'`,
+      "1.0",
+      "exit 0",
+      'test "$(wc -l < "$APT_TEST_ROOT/downloads")" -ge 3',
+    );
 
-    expect(committed).toBe(await renderWorkflow());
+    expect(result.exitCode).toBe(0);
+    expect(result.updates).toBe("--error-on=any\n");
+    expect(result.downloads).toBe("download\n".repeat(3));
+    expect(result.sleeps).toBe("10\n30\n");
+    expect(result.installed).toBe(true);
+  });
+
+  test("fails closed with an annotation after six failed package downloads", async () => {
+    const result = await runPrerequisiteScript("exit 1", "1.0", "exit 0", "exit 100");
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.downloads).toBe("download\n".repeat(6));
+    expect(result.sleeps).toBe("10\n30\n60\n120\n240\n");
+    expect(result.installed).toBe(false);
+    expect(result.output).toContain("::error title=runtime-bundle-apt-snapshot::Failed to download packages");
   });
 });

@@ -1,45 +1,77 @@
-import { Effect, Option, Schema } from "effect";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { type AppliedStateVersionError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AppId, AppPlan, type AppPlan as AppPlanShape, type AppliedStateInventory } from "@lando/sdk/schema";
-import { AppPlanSanitizer } from "@lando/sdk/services";
+import {
+  type AppId,
+  type AppPlanBase,
+  type AppliedAppPlan,
+  type AppliedStateInventory,
+  ProviderId,
+  type UnreadableAppliedState,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import {
+  AppPlanSanitizer,
+  type PruneAppliedPlanOutcome,
+  type PruneAppliedPlanTarget,
+} from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 
-import { APPLIED_PLAN_NAMESPACE, listAppliedPlanInventory } from "./applied-state-inventory.ts";
+import { AppliedPlan, AppliedPlans, requireMigrated } from "./applied-state-codec.ts";
+import {
+  APPLIED_PLAN_NAMESPACE,
+  appliedPlanInventoryFromReads,
+  listAppliedPlanInventory,
+} from "./applied-state-inventory.ts";
 import {
   APPLIED_STATE_VERSION,
-  migrateAppliedPlan,
-  migrateAppliedPlansRecord,
+  migrateAppliedPlanWithCoordinate,
+  migrateAppliedPlansRecordWithCoordinate,
 } from "./applied-state-migrate.ts";
 import {
+  APPLIED_PLANS_KEY,
   type AppliedPlanRead,
+  appliedStateInspectError,
+  classifyAppliedStateStoreError,
   inspectAppliedPlanBucket,
   inspectAppliedPlansRecordBucket,
+  unreadableEntryFromRead,
+} from "./applied-state-read.ts";
+import { makeUnchangedWriteCheck } from "./unchanged-state-write.ts";
+
+export { appliedPlanPath, appliedPlansDir } from "./applied-state-inventory.ts";
+export { APPLIED_STATE_VERSION, migrateAppliedPlan } from "./applied-state-migrate.ts";
+export {
+  /** @public Provider declaration emit names the result of `inspectAppliedPlan` through this subpath. */
+  type AppliedPlanRead,
+  appliedStateInspectError,
   unreadableAppliedStateError,
 } from "./applied-state-read.ts";
 
-export { appliedPlanPath, appliedPlansDir } from "./applied-state-inventory.ts";
-export { type AppliedPlanRead, unreadableAppliedStateError } from "./applied-state-read.ts";
-export {
-  APPLIED_STATE_VERSION,
-  migrateAppliedPlan,
-  migrateAppliedPlansRecord,
-} from "./applied-state-migrate.ts";
+export type AppliedPlanStoreError = ProviderUnavailableError | AppliedStateVersionError;
 
-const APPLIED_PLANS_KEY = "applied-plans.json";
-const AppliedPlans = Schema.Record(AppId, AppPlan);
+export const inventoryProtectsApp = (entry: UnreadableAppliedState, appId: string): boolean =>
+  entry.appId === undefined || entry.appId === appId;
+
+export const protectedSlotError = (providerId: string, entry: UnreadableAppliedState, appId = entry.appId) =>
+  appliedStateInspectError({
+    providerId,
+    ...(appId === undefined ? {} : { appId }),
+    layout: entry.appId === undefined ? "record" : "per-app",
+    read:
+      entry.reason === "newer-version"
+        ? { ...entry, status: "newer-version" }
+        : { path: entry.path, status: "unreadable" },
+  });
 
 /**
  * Applied state records what the provider realized. Landofile events are not
  * provider state: lifecycle operations resolve them from the current Landofile,
  * so a record never carries hooks that could run stale.
  */
-const appliedPlanRecord = Effect.fnUntraced(function* (plan: AppPlanShape) {
+const recordAppliedPlan = Effect.fnUntraced(function* (plan: AppPlanBase): Effect.fn.Return<AppliedAppPlan> {
   const sanitizer = yield* Effect.serviceOption(AppPlanSanitizer);
-  const { events: _events, ...applied } = Option.isSome(sanitizer)
-    ? sanitizer.value.sanitizeForPersistence(plan)
-    : plan;
-  return applied;
+  return Option.isSome(sanitizer) ? sanitizer.value.sanitizeForPersistence(plan) : appliedPlanRecord(plan);
 });
 
 interface AppliedPlanOperations {
@@ -47,37 +79,33 @@ interface AppliedPlanOperations {
   readonly loadAppliedPlanStrict: (
     stateStore: PluginStateStore,
     appId: AppId,
-  ) => Effect.Effect<AppPlanShape | undefined, ProviderUnavailableError>;
+  ) => Effect.Effect<AppliedAppPlan | undefined, AppliedPlanStoreError>;
   readonly persistAppliedPlan: (
     stateStore: PluginStateStore,
-    plan: AppPlanShape,
-  ) => Effect.Effect<string, ProviderUnavailableError>;
-  readonly loadAppliedPlan: (
-    stateStore: PluginStateStore,
-    appId: AppId,
-  ) => Effect.Effect<AppPlanShape | undefined, never>;
+    plan: AppPlanBase,
+  ) => Effect.Effect<string, AppliedPlanStoreError>;
   readonly removeAppliedPlan: (
     stateStore: PluginStateStore,
     appId: AppId,
-  ) => Effect.Effect<void, ProviderUnavailableError>;
+  ) => Effect.Effect<void, AppliedPlanStoreError>;
+  readonly pruneAppliedPlan: (
+    stateStore: PluginStateStore,
+    target: PruneAppliedPlanTarget,
+  ) => Effect.Effect<PruneAppliedPlanOutcome, StateStoreError>;
 }
 
 export interface PerAppAppliedPlanStore extends AppliedPlanOperations {
-  readonly listObservedPlans: (
-    stateStore: PluginStateStore,
-    stateDir: string,
-  ) => Effect.Effect<ReadonlyArray<AppPlanShape>>;
   readonly listAppliedPlans: (
     stateStore: PluginStateStore,
     stateDir: string,
-  ) => Effect.Effect<AppliedStateInventory, ProviderUnavailableError>;
+    scope?: { readonly appId: AppId },
+  ) => Effect.Effect<AppliedStateInventory, AppliedPlanStoreError>;
 }
 
 export interface RecordAppliedPlanStore extends AppliedPlanOperations {
-  readonly listObservedPlans: (stateStore: PluginStateStore) => Effect.Effect<ReadonlyArray<AppPlanShape>>;
   readonly listAppliedPlans: (
     stateStore: PluginStateStore,
-  ) => Effect.Effect<AppliedStateInventory, ProviderUnavailableError>;
+  ) => Effect.Effect<AppliedStateInventory, AppliedPlanStoreError>;
 }
 
 interface AppliedPlanStoreOptions {
@@ -96,6 +124,25 @@ export function makeAppliedPlanStore(options: {
 export function makeAppliedPlanStore(
   options: AppliedPlanStoreOptions,
 ): PerAppAppliedPlanStore | RecordAppliedPlanStore {
+  const planWrites = makeUnchangedWriteCheck(AppliedPlan);
+  const recordWrites = makeUnchangedWriteCheck(AppliedPlans);
+  const mutationError = (operation: "persist" | "remove", cause: StateStoreError, appId?: AppId) => {
+    if (cause.reason !== "decode" && cause.reason !== "version" && cause.reason !== "newer-version") {
+      return error(operation, cause);
+    }
+    const record = options.layout === "record";
+    return appliedStateInspectError({
+      ...options,
+      operation,
+      read: classifyAppliedStateStoreError(
+        cause,
+        record ? "apps" : "plan",
+        appId === undefined || record ? APPLIED_PLANS_KEY : `${APPLIED_PLAN_NAMESPACE}/${appId}.json`,
+      ),
+      ...(appId === undefined ? {} : { appId }),
+      cause,
+    });
+  };
   const error = (operation: "list" | "persist" | "remove", cause: unknown) =>
     new ProviderUnavailableError({
       providerId: options.providerId,
@@ -105,18 +152,67 @@ export function makeAppliedPlanStore(
       cause,
     });
 
+  const protectOrFail = (
+    cause: StateStoreError,
+    appId: AppId,
+  ): Effect.Effect<PruneAppliedPlanOutcome, StateStoreError> => {
+    const record = options.layout === "record";
+    const root = record ? "apps" : "plan";
+    const fallbackPath =
+      cause.path ?? (record ? APPLIED_PLANS_KEY : `${APPLIED_PLAN_NAMESPACE}/${appId}.json`);
+    const read = classifyAppliedStateStoreError(cause, root, fallbackPath);
+    if (read.status === "newer-version") {
+      return Effect.succeed({
+        status: "protected",
+        failure: {
+          reason: "newer-version",
+          providerId: ProviderId.make(options.providerId),
+          path: read.path,
+          appId,
+          storedVersion: read.storedVersion,
+          supportedVersion: read.supportedVersion,
+          ...(read.writtenBy === undefined ? {} : { writtenBy: read.writtenBy }),
+          message: cause.message,
+          remediation: cause.remediation,
+        },
+      });
+    }
+    const isCorrupt = cause.reason === "decode" || cause.reason === "version";
+    if (record && isCorrupt) {
+      const wrapped = appliedStateInspectError({
+        providerId: options.providerId,
+        layout: "record",
+        operation: "remove",
+        read,
+        appId,
+        cause,
+      });
+      return Effect.fail(
+        new StateStoreError({
+          reason: cause.reason,
+          operation: cause.operation,
+          path: read.path,
+          remediation: wrapped.remediation,
+          cause: wrapped,
+        }),
+      );
+    }
+    return Effect.fail(cause);
+  };
+
   if (options.layout === "per-app") {
     const open = (stateStore: PluginStateStore, appId: AppId) =>
       stateStore.open({
         namespace: APPLIED_PLAN_NAMESPACE,
         key: `${appId}.json`,
-        schema: AppPlan,
+        schema: AppliedPlan,
         version: APPLIED_STATE_VERSION,
         codec: "json",
         mode: 0o600,
         lock: "advisory",
         onCorrupt: "fail",
-        onVersionMismatch: migrateAppliedPlan,
+        onVersionMismatch: (raw, version) =>
+          planWrites.migrated(requireMigrated(migrateAppliedPlanWithCoordinate(raw, version), version)),
       });
     const inspectAppliedPlan = (stateStore: PluginStateStore, appId: AppId): Effect.Effect<AppliedPlanRead> =>
       inspectAppliedPlanBucket(open(stateStore, appId), `${APPLIED_PLAN_NAMESPACE}/${appId}.json`);
@@ -129,42 +225,69 @@ export function makeAppliedPlanStore(
             case "readable":
               return Effect.succeed(read.plan);
             case "unreadable":
-              return Effect.fail(unreadableAppliedStateError({ ...options, path: read.path }));
+            case "newer-version":
+              return Effect.fail(appliedStateInspectError({ ...options, read, appId }));
+            default: {
+              const exhaustive: never = read;
+              return exhaustive;
+            }
           }
         }),
       );
-    const loadAppliedPlan = (stateStore: PluginStateStore, appId: AppId) =>
-      loadAppliedPlanStrict(stateStore, appId).pipe(Effect.catch(() => Effect.succeed(undefined)));
-    const list = (stateStore: PluginStateStore, stateDir: string) =>
-      listAppliedPlanInventory(
-        stateDir,
-        (appId) => inspectAppliedPlan(stateStore, appId),
-        (cause) => error("list", cause),
-      );
+    const list = (stateStore: PluginStateStore, stateDir: string, scope?: { readonly appId: AppId }) =>
+      scope === undefined
+        ? listAppliedPlanInventory(
+            stateDir,
+            (appId) => inspectAppliedPlan(stateStore, appId),
+            (cause) => error("list", cause),
+          )
+        : inspectAppliedPlan(stateStore, scope.appId).pipe(
+            Effect.map((read) => appliedPlanInventoryFromReads([{ appId: scope.appId, read }])),
+          );
     return {
       inspectAppliedPlan,
       loadAppliedPlanStrict,
-      loadAppliedPlan,
       listAppliedPlans: list,
-      listObservedPlans: (stateStore, stateDir) =>
-        list(stateStore, stateDir).pipe(
-          Effect.map((inventory) => inventory.plans),
-          Effect.catch(() => Effect.succeed([])),
-        ),
       persistAppliedPlan: (stateStore, plan) =>
         open(stateStore, plan.id).pipe(
           Effect.flatMap((bucket) =>
-            appliedPlanRecord(plan).pipe(
-              Effect.flatMap((applied) => bucket.set(applied)),
-              Effect.as(bucket.path),
+            recordAppliedPlan(plan).pipe(
+              Effect.flatMap((applied) =>
+                bucket.mutate((current) =>
+                  Effect.succeed(
+                    planWrites.unchanged(current, applied)
+                      ? { _tag: "Keep" as const, result: bucket.path }
+                      : { _tag: "Set" as const, value: applied, result: bucket.path },
+                  ),
+                ),
+              ),
             ),
           ),
-          Effect.mapError((cause) => error("persist", cause)),
+          mapFailures((cause) => mutationError("persist", cause, plan.id)),
         ),
       removeAppliedPlan: (stateStore, appId) =>
         open(stateStore, appId).pipe(
           Effect.flatMap((bucket) => bucket.remove),
-          Effect.mapError((cause) => error("remove", cause)),
+          mapFailures((cause) => mutationError("remove", cause, appId)),
+        ),
+      pruneAppliedPlan: (stateStore, target) =>
+        open(stateStore, target.appId).pipe(
+          Effect.flatMap((bucket) =>
+            bucket.mutate<boolean>((plan) => {
+              if (
+                plan === null ||
+                plan.id !== target.appId ||
+                (plan.identity?.appRoot ?? plan.root) !== target.appRoot
+              ) {
+                return Effect.succeed({ _tag: "Keep", result: false });
+              }
+              return Effect.succeed({ _tag: "Remove", result: true });
+            }),
+          ),
+          Effect.map(
+            (removed): PruneAppliedPlanOutcome => (removed ? { status: "removed" } : { status: "kept" }),
+          ),
+          Effect.catchTag("StateStoreError", (cause) => protectOrFail(cause, target.appId)),
         ),
     };
   }
@@ -178,23 +301,37 @@ export function makeAppliedPlanStore(
       mode: 0o600,
       lock: "advisory",
       onCorrupt: "fail",
-      onVersionMismatch: migrateAppliedPlansRecord,
+      onVersionMismatch: (raw, version) =>
+        recordWrites.migrated(
+          requireMigrated(migrateAppliedPlansRecordWithCoordinate(raw, version), version),
+        ),
     });
   const inspectRecord = (stateStore: PluginStateStore) =>
     inspectAppliedPlansRecordBucket(open(stateStore), APPLIED_PLANS_KEY);
-  const readRecord = (stateStore: PluginStateStore) =>
+  const readRecord = (stateStore: PluginStateStore, appId?: AppId) =>
     inspectRecord(stateStore).pipe(
       Effect.flatMap((read) => {
         switch (read.status) {
           case "unreadable":
-            return Effect.fail(unreadableAppliedStateError({ ...options, path: read.path }));
+          case "newer-version":
+            return Effect.fail(
+              appliedStateInspectError({
+                ...options,
+                read,
+                ...(appId === undefined ? {} : { appId }),
+              }),
+            );
           case "readable":
             return Effect.succeed(read.plans);
+          default: {
+            const exhaustive: never = read;
+            return exhaustive;
+          }
         }
       }),
     );
   const loadAppliedPlanStrict = (stateStore: PluginStateStore, appId: AppId) =>
-    readRecord(stateStore).pipe(Effect.map((plans) => plans?.[appId]));
+    readRecord(stateStore, appId).pipe(Effect.map((plans) => plans?.[appId]));
   return {
     loadAppliedPlanStrict,
     inspectAppliedPlan: (stateStore, appId) =>
@@ -202,10 +339,15 @@ export function makeAppliedPlanStore(
         Effect.map((read): AppliedPlanRead => {
           switch (read.status) {
             case "unreadable":
+            case "newer-version":
               return read;
             case "readable": {
               const plan = read.plans?.[appId];
               return plan === undefined ? { status: "missing" } : { status: "readable", plan };
+            }
+            default: {
+              const exhaustive: never = read;
+              return exhaustive;
             }
           }
         }),
@@ -213,16 +355,21 @@ export function makeAppliedPlanStore(
     persistAppliedPlan: (stateStore, plan) =>
       open(stateStore).pipe(
         Effect.flatMap((bucket) =>
-          appliedPlanRecord(plan).pipe(
+          recordAppliedPlan(plan).pipe(
             Effect.flatMap((applied) =>
-              bucket.modify((current) => [bucket.path, { ...(current ?? {}), [plan.id]: applied }]),
+              bucket.mutate((current) => {
+                const next = { ...(current ?? {}), [plan.id]: applied };
+                return Effect.succeed(
+                  recordWrites.unchanged(current, next)
+                    ? { _tag: "Keep" as const, result: bucket.path }
+                    : { _tag: "Set" as const, value: next, result: bucket.path },
+                );
+              }),
             ),
           ),
         ),
-        Effect.mapError((cause) => error("persist", cause)),
+        mapFailures((cause) => mutationError("persist", cause)),
       ),
-    loadAppliedPlan: (stateStore, appId) =>
-      loadAppliedPlanStrict(stateStore, appId).pipe(Effect.catch(() => Effect.succeed(undefined))),
     listAppliedPlans: (stateStore: PluginStateStore) =>
       inspectRecord(stateStore).pipe(
         Effect.map((read): AppliedStateInventory => {
@@ -230,24 +377,50 @@ export function makeAppliedPlanStore(
             case "readable":
               return { plans: Object.values(read.plans ?? {}), unreadable: [] };
             case "unreadable":
-              return { plans: [], unreadable: [{ path: read.path }] };
+            case "newer-version":
+              return { plans: [], unreadable: [unreadableEntryFromRead(read)] };
+            default: {
+              const exhaustive: never = read;
+              return exhaustive;
+            }
           }
         }),
-      ),
-    listObservedPlans: (stateStore: PluginStateStore) =>
-      readRecord(stateStore).pipe(
-        Effect.map((plans) => Object.values(plans ?? {})),
-        Effect.catch(() => Effect.succeed([])),
       ),
     removeAppliedPlan: (stateStore, appId) =>
       open(stateStore).pipe(
         Effect.flatMap((bucket) =>
-          bucket.modify((current) => {
-            const { [appId]: _removed, ...remaining } = current ?? {};
-            return [undefined, remaining];
+          bucket.mutate((current) => {
+            if (current === null || !Object.hasOwn(current, appId)) {
+              return Effect.succeed({ _tag: "Keep", result: undefined });
+            }
+            const { [appId]: _removed, ...remaining } = current;
+            return Effect.succeed({ _tag: "Set", value: remaining, result: undefined });
           }),
         ),
-        Effect.mapError((cause) => error("remove", cause)),
+        mapFailures((cause) => mutationError("remove", cause)),
+      ),
+    pruneAppliedPlan: (stateStore, target) =>
+      open(stateStore).pipe(
+        Effect.flatMap((bucket) =>
+          bucket.mutate<boolean>((current) => {
+            const entry =
+              current === null || !Object.hasOwn(current, target.appId) ? undefined : current[target.appId];
+            if (
+              current === null ||
+              entry === undefined ||
+              entry.id !== target.appId ||
+              (entry.identity?.appRoot ?? entry.root) !== target.appRoot
+            ) {
+              return Effect.succeed({ _tag: "Keep", result: false });
+            }
+            const { [target.appId]: _removed, ...remaining } = current;
+            return Effect.succeed({ _tag: "Set", value: remaining, result: true });
+          }),
+        ),
+        Effect.map(
+          (removed): PruneAppliedPlanOutcome => (removed ? { status: "removed" } : { status: "kept" }),
+        ),
+        Effect.catchTag("StateStoreError", (cause) => protectOrFail(cause, target.appId)),
       ),
   };
 }

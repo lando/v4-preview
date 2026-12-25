@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { makeNestedExecute } from "@lando/mcp/execute";
 import { normalizeDefect, resolveCommandCompletion } from "@lando/sdk/command-result";
+import { RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, Effect, Exit, Schema } from "effect";
 import type { McpCommandExecutorShape } from "../src/port";
 
@@ -25,7 +26,7 @@ describe("nested MCP stream drain lifecycle", () => {
     };
     const defect = new Error("flush defect");
     const execute = makeNestedExecute(
-      Context.makeUnsafe<unknown>(new Map()),
+      Context.makeUnsafe<unknown>(Context.make(RuntimeCwd, "/captured-app").mapUnsafe),
       {
         sink: { emit: () => Effect.void },
         finish: () =>
@@ -39,6 +40,7 @@ describe("nested MCP stream drain lifecycle", () => {
     const outcome = await Effect.runPromise(
       execute(
         {
+          kind: "command" as const,
           spec: {
             id: "app:exec",
             summary: "Scoped",
@@ -57,15 +59,25 @@ describe("nested MCP stream drain lifecycle", () => {
     // Then drain defects share the command Exit rather than escaping transport dispatch.
     expect(order).toEqual(["producer", "flush"]);
     expect(captured !== undefined && Exit.isFailure(captured) && Cause.hasDies(captured.cause)).toBe(true);
-    expect(outcome).toEqual({ _tag: "failure", error: normalizeDefect(defect), additionalErrors: [] });
+    expect<unknown>(outcome).toEqual({
+      _tag: "failure",
+      kind: "defect",
+      error: normalizeDefect(defect),
+      additionalErrors: [],
+    });
   });
 
   test("keeps producer typed failures primary when draining also defects", async () => {
     // Given a typed command failure and a failing final drain.
-    const primary = { _tag: "ExecError", message: "execution failed" };
+    const primary = {
+      _tag: "ExecError",
+      message: "execution failed",
+      remediation: "Repair the command.",
+      code: "exec-failed",
+    };
     const secondary = new Error("flush defect");
     const execute = makeNestedExecute(
-      Context.makeUnsafe<unknown>(new Map()),
+      Context.makeUnsafe<unknown>(Context.make(RuntimeCwd, "/captured-app").mapUnsafe),
       { sink: { emit: () => Effect.void }, finish: () => Effect.die(secondary) },
       {
         execute: (command, execution) =>
@@ -82,6 +94,7 @@ describe("nested MCP stream drain lifecycle", () => {
     const outcome = await Effect.runPromise(
       execute(
         {
+          kind: "command" as const,
           spec: {
             id: "app:exec",
             summary: "Fail",
@@ -93,10 +106,12 @@ describe("nested MCP stream drain lifecycle", () => {
       ),
     );
     // Then neither failure is dropped or promoted above the typed primary.
-    expect(outcome).toEqual({
+    expect<unknown>(outcome).toEqual({
       _tag: "failure",
+      kind: "typed",
+      source: "elected",
       error: primary,
-      additionalErrors: [{ role: "peer", error: normalizeDefect(secondary) }],
+      additionalErrors: [{ role: "cleanup", error: normalizeDefect(secondary) }],
     });
   });
 });

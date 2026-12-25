@@ -1,23 +1,16 @@
+import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
+import { createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
-import { bringUp } from "../src/podman/bring-up.ts";
+import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
+import { bringUp } from "./support/service-creation.ts";
 
 interface CreateRequest {
   readonly url: string;
@@ -32,43 +25,23 @@ interface IpcFixture {
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-27T00:00:00Z"),
-  source: "container-runtime/compose-knobs-transport.test.ts",
-  runtime: 4 as const,
-};
-
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("compose-knob-transport"),
   name: "Compose Knob Transport",
   slug: "compose-knob-transport",
   root: AbsolutePath.make("/tmp/lando-compose-knob-transport"),
   provider: providerId,
   services: {
-    [serviceName]: {
+    [serviceName]: makeServicePlanFixture({
       name: serviceName,
       type: "web",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: { compose: { privileged: true } },
-    } satisfies ServicePlan,
+    }),
   },
-  routes: [],
   networking: { perAppBridge: { name: "compose-knob-transport-network", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const readBody = async (request: IncomingMessage): Promise<unknown> => {
   const chunks: Uint8Array[] = [];
@@ -90,10 +63,15 @@ const withIpcServer = async <A>(action: (fixture: IpcFixture) => Promise<A>): Pr
       : join(root, "podman.sock");
   const createRequests: CreateRequest[] = [];
   let running = false;
-  const server = createServer(async (request, response) => {
+  const http = createServer(async (request, response) => {
     const url = request.url ?? "";
+    if (request.method === "GET" && url.includes("/containers/json?")) {
+      respond(response, 200, "[]");
+      return;
+    }
     if (request.method === "GET" && url.includes("/networks/")) {
-      respond(response, 200, "{}");
+      const name = decodeURIComponent(url.slice(url.indexOf("/networks/") + "/networks/".length));
+      respond(response, 200, JSON.stringify(ownedNetworkInspection(plan, name)));
       return;
     }
     if (request.method === "GET" && url.endsWith("/json")) {
@@ -112,6 +90,8 @@ const withIpcServer = async <A>(action: (fixture: IpcFixture) => Promise<A>): Pr
     }
     respond(response, 500, JSON.stringify({ method: request.method, url }));
   });
+  // Bun's HTTP server cannot listen on a Windows named pipe, but its socket server can.
+  const server = createSocketServer((socket) => http.emit("connection", socket));
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -141,7 +121,7 @@ describe("Podman Compose knob transport", () => {
 
       // Then
       expect(createRequests).toHaveLength(1);
-      expect(createRequests[0]?.url).toBe("/v6.0.0/containers/create?name=lando-compose-knob-transport-web");
+      expect(createRequests[0]?.url).toBe("/v6.0.0/containers/create?name=lando-compose-knob-transport--web");
       expect(field(field(createRequests[0]?.body, "HostConfig"), "Privileged")).toBe(true);
     });
   });

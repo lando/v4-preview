@@ -1,0 +1,5 @@
+name: mariadb-legacy
+services:
+  db:
+    type: mariadb
+    image: mariadb:10.3

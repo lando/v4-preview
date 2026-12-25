@@ -15,6 +15,9 @@ export interface LegacyFailureSource {
   readonly validCanonicalFile?: string;
 }
 
+export const isDuplicateKeyFailure = (error: LandofileParseError | LandofileValidationError): boolean =>
+  error._tag === "LandofileParseError" && error.duplicateKey !== undefined;
+
 /** Called only for native parse/schema failures, after transaction recovery. */
 export const legacyLoadFailure = Effect.fnUntraced(function* (
   original: LandofileParseError | LandofileValidationError,
@@ -24,6 +27,7 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
   never,
   LandofileParseError | LandofileValidationError | Lando3LandofileDetected | LandofileDialectMixError
 > {
+  if (isDuplicateKeyFailure(original)) return yield* Effect.fail(original);
   const canonical = source.sourceFile === join(source.appRoot, ".lando.yml");
   if (!canonical && source.validCanonicalFile === undefined) return yield* Effect.fail(original);
   const legacy =

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Layer, Schema } from "effect";
-
+import * as LandoEventService from "@lando/engine/services/event-service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import {
+  TASK_DETAIL_TAIL_CAPACITY,
+  TaskDetailRing,
+  TaskTreeViewModel,
+  csi,
+} from "@lando/renderer-lando/task-tree-tail";
 import {
   type LandoEvent,
   TaskCompleteEvent,
@@ -10,18 +16,8 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
-import { Effect } from "effect";
-
 import { EventService } from "@lando/sdk/services";
-
-import * as LandoEventService from "@lando/engine/services/event-service";
-import {
-  TASK_DETAIL_TAIL_CAPACITY,
-  TaskDetailRing,
-  TaskTreeViewModel,
-  csi,
-} from "@lando/renderer-lando/task-tree-tail";
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { Effect, Layer, Schema } from "effect";
 import { landoRenderer } from "../../src/cli/renderer/bundled-renderers.ts";
 
 const ts = "2026-05-19T12:00:00.000Z";
@@ -31,7 +27,7 @@ const treeStart = (parentId: string, label: string, children: ReadonlyArray<stri
     _tag: "task.tree.start",
     parentId,
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 
@@ -53,9 +49,15 @@ const detail = (taskId: string, line: string, stream: "stdout" | "stderr" = "std
     timestamp: ts,
   });
 
-const taskComplete = (taskId: string, summary?: string, durationMs?: number): LandoEvent =>
+const taskComplete = (
+  taskId: string,
+  summary?: string,
+  durationMs?: number,
+  disposition?: TaskCompleteEvent["disposition"],
+): LandoEvent =>
   Schema.decodeUnknownSync(TaskCompleteEvent)({
     _tag: "task.complete",
+    disposition,
     taskId,
     ...(summary === undefined ? {} : { summary }),
     ...(durationMs === undefined ? {} : { durationMs }),
@@ -128,7 +130,7 @@ describe("TaskDetailRing", () => {
 
 describe("TaskTreeViewModel — tail panel", () => {
   test("surfaces the most recent 4 detail lines as an indented panel", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
     for (const line of ["l1", "l2", "l3", "l4", "l5", "l6"]) {
@@ -146,7 +148,7 @@ describe("TaskTreeViewModel — tail panel", () => {
   });
 
   test("collapses the panel on task.complete leaving only a summary line", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(detail("a", "compiling..."));
@@ -164,7 +166,7 @@ describe("TaskTreeViewModel — tail panel", () => {
   });
 
   test("collapses the panel on task.fail and marks the task failed", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "npm ci", "build"));
     painter.apply(detail("a", "downloading..."));
@@ -178,7 +180,7 @@ describe("TaskTreeViewModel — tail panel", () => {
 
 describe("TaskTreeViewModel — tree start metadata", () => {
   test("uses declared tree children as the running denominator before all siblings start", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a", "b", "c", "d"]));
     expect(painter.snapshot().frameLines.at(-1)).toContain("0/4 running");
 
@@ -189,14 +191,14 @@ describe("TaskTreeViewModel — tree start metadata", () => {
 
 describe("TaskTreeViewModel — frame content", () => {
   test("first paint exposes styled and logical lines for the same frame", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     expect(painter.frameLines().map(stripCsi)).toEqual([...painter.snapshot().frameLines]);
     expect(painter.snapshot().frameLines.join("\n")).toContain("◌ a");
   });
 
   test("a subsequent event replaces the pending row with running task content", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     expect(painter.snapshot().frameLines.join("\n")).toContain("◌ a");
     painter.apply(taskStart("a", "step a", "build"));
@@ -206,7 +208,7 @@ describe("TaskTreeViewModel — frame content", () => {
   });
 
   test("wraps long detail rows to the configured physical width", () => {
-    const painter = new TaskTreeViewModel({ terminalColumns: 60 });
+    const painter = new TaskTreeViewModel({ color: true, terminalColumns: 60 });
     painter.apply(treeStart("build", "Run", ["a"]));
     painter.apply(taskStart("a", "a", "build"));
     painter.apply(detail("a", "abcdefghij ".repeat(12).trim()));
@@ -215,7 +217,7 @@ describe("TaskTreeViewModel — frame content", () => {
 
   test("wraps using the current terminal width read live on each render", () => {
     let columns = 120;
-    const painter = new TaskTreeViewModel({ getTerminalColumns: () => columns });
+    const painter = new TaskTreeViewModel({ color: true, getTerminalColumns: () => columns });
     painter.apply(treeStart("build", "Run", ["a"]));
     painter.apply(taskStart("a", "a", "build"));
     painter.apply(detail("a", "abcdefghij ".repeat(12).trim()));
@@ -224,7 +226,7 @@ describe("TaskTreeViewModel — frame content", () => {
   });
 
   test("a collapsing frame leaves no stale panel content", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(detail("a", "l1"));
@@ -238,7 +240,7 @@ describe("TaskTreeViewModel — frame content", () => {
   });
 
   test("detail panel lines are dimmed", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(detail("a", "hello"));
@@ -250,7 +252,7 @@ describe("TaskTreeViewModel — frame content", () => {
 
 describe("TaskTreeViewModel — concurrent sibling panels", () => {
   test("keeps a tail panel for each running sibling in the current frame", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a", "b"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(taskStart("b", "step b", "build"));
@@ -264,7 +266,7 @@ describe("TaskTreeViewModel — concurrent sibling panels", () => {
   });
 
   test("tree.complete collapses to a passive summary line", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a", "b"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(taskStart("b", "step b", "build"));
@@ -281,7 +283,7 @@ describe("TaskTreeViewModel — concurrent sibling panels", () => {
   });
 
   test("tree.complete hides pending placeholders for children that never started", () => {
-    const painter = new TaskTreeViewModel();
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a", "b"]));
     painter.apply(taskStart("a", "step a", "build"));
     painter.apply(taskFail("a", "step a failed", 1));
@@ -294,83 +296,27 @@ describe("TaskTreeViewModel — concurrent sibling panels", () => {
   });
 });
 
-describe("TaskTreeViewModel — cached/skipped badges", () => {
-  const completeWith = (summary: string, durationMs = 12400): string => {
-    const painter = new TaskTreeViewModel();
+describe("TaskTreeViewModel — completion disposition", () => {
+  const completeWith = (summary?: string, disposition?: TaskCompleteEvent["disposition"]): string => {
+    const painter = new TaskTreeViewModel({ color: true });
     painter.apply(treeStart("build", "Building", ["a"]));
     painter.apply(taskStart("a", "step a", "build"));
-    painter.apply(taskComplete("a", summary, durationMs));
-    return painter.snapshot().frameLines.join("\n");
+    painter.apply(taskComplete("a", summary, 12400, disposition));
+    return stripCsi(painter.frameLines().join("\n"));
   };
 
-  test("renders a [CACHED] badge, keeps the success glyph, and strips the parenthetical marker", () => {
-    const frame = completeWith("composer install (cached)");
-    expect(frame).toContain("│ ✓ composer install  cached  12.4s");
-    expect(frame).not.toContain("[CACHED]");
-    expect(frame).not.toContain("(cached)");
-  });
+  test.each(["composer install (cached)", "deps · cached", "seed (Skipped)", "node  cached", "warm cache"])(
+    "keeps the ordinary success glyph and summary for %s without a disposition",
+    (summary) => {
+      expect(completeWith(summary)).toContain(`│ ✓ ${summary}  12.4s`);
+    },
+  );
 
-  test("renders a [CACHED] badge for the cockpit `· cached` marker form", () => {
-    const frame = completeWith("deps · cached");
-    expect(frame).toContain("│ ✓ deps  cached");
-    expect(frame).not.toContain("· cached");
-  });
-
-  test("renders a [SKIPPED] badge and strips the parenthetical marker", () => {
-    const frame = completeWith("run migrations (skipped)");
-    expect(frame).toContain("│ – run migrations  skipped");
-    expect(frame).not.toContain("[SKIPPED]");
-    expect(frame).not.toContain("(skipped)");
-  });
-
-  test("renders a [SKIPPED] badge for the cockpit `· skipped` marker form", () => {
-    const frame = completeWith("seed · skipped");
-    expect(frame).toContain("│ – seed  skipped");
-  });
-
-  test("matches the cached/skipped marker case-insensitively", () => {
-    expect(completeWith("Build (CACHED)")).toContain("│ ✓ Build  cached");
-    expect(completeWith("Build (Skipped)")).toContain("│ – Build  skipped");
-  });
-
-  test("does not treat undelimited prose as a badge (no false positives)", () => {
-    expect(completeWith("warm cache")).toContain("│ ✓ warm cache");
-    expect(completeWith("warm cache")).not.toContain("cached");
-    expect(completeWith("skipped migrations were applied")).toContain("│ ✓ skipped migrations were applied");
-    expect(completeWith("skipped migrations were applied")).not.toContain("  skipped");
-  });
-
-  test("a child whose label is literally 'cache' stays ONLINE without a marker", () => {
-    const painter = new TaskTreeViewModel();
-    painter.apply(treeStart("build", "Building", ["cache"]));
-    painter.apply(taskStart("cache", "cache", "build"));
-    painter.apply(taskComplete("cache", "cache", 500));
-    const frame = painter.snapshot().frameLines.join("\n");
-    expect(frame).toContain("│ ✓ cache  500ms");
-    expect(frame).not.toContain("cached");
-  });
-
-  test("falls back to the task label when stripping the marker empties the summary", () => {
-    const painter = new TaskTreeViewModel();
-    painter.apply(treeStart("build", "Building", ["a"]));
-    painter.apply(taskStart("a", "warm step", "build"));
-    painter.apply(taskComplete("a", "(cached)", 100));
-    const frame = painter.snapshot().frameLines.join("\n");
-    expect(frame).toContain("│ ✓ warm step  cached  100ms");
-  });
-
-  test("cached and skipped rows are color-accented in TTY but never status-by-color-only", () => {
-    const painter = new TaskTreeViewModel();
-    painter.apply(treeStart("build", "Building", ["a", "b"]));
-    painter.apply(taskStart("a", "a", "build"));
-    painter.apply(taskStart("b", "b", "build"));
-    painter.apply(taskComplete("a", "a (cached)", 10));
-    const cachedFrame = painter.frameLines().join("\n");
-    painter.apply(taskComplete("b", "b (skipped)", 10));
-    const skippedFrame = painter.frameLines().join("\n");
-    expect(cachedFrame.includes(String.fromCharCode(27))).toBe(true);
-    expect(stripCsi(skippedFrame)).toContain("cached");
-    expect(stripCsi(skippedFrame)).toContain("skipped");
+  test("uses only the disposition for the glyph, even when the summary suggests otherwise", () => {
+    expect(completeWith("Already available", "cached")).toContain("│ ✓ Already available  12.4s");
+    expect(completeWith("deps · cached", "skipped")).toContain("│ – deps · cached  12.4s");
+    expect(completeWith(undefined, "cached")).toContain("│ ✓ step a  12.4s");
+    expect(completeWith(undefined, "skipped")).toContain("│ – step a  12.4s");
   });
 });
 

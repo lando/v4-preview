@@ -2,7 +2,7 @@
 id: bun-shell-scripts
 provider: test
 timeout: 90000
-tags: [beta, docs, tooling, bun, host]
+tags: [docs, tooling, bun, host]
 ---
 
 # Add project commands with Bun Shell scripts
@@ -21,14 +21,15 @@ cp src/index.html dist/index.html
 echo "built dist/ from src/"
 ```
 
-From the app directory, refresh the command cache once, then run the script:
+From the app directory, review the script and approve the project's host code before running it. Lando saves the approval for the reviewed script contents. If you edit a script, review it and approve the new contents before the next run.
 
 ```sh
-lando app:cache:refresh
+lando app:trust
 lando build
+lando bun -e 'console.log(await Bun.file("dist/index.html").text())'
 ```
 
-The script prints `built dist/ from src/` and `lando build` exits with the script's own exit code.
+The script prints `built dist/ from src/` and `lando build` exits with the script's own exit code. The final command reads the copied HTML; check that it matches `src/index.html`.
 
 ## Write the front matter
 
@@ -38,45 +39,246 @@ Every script opens with a front-matter block. It sits on the first lines of the 
 | --- | --- |
 | `desc`, `description`, or `summary` | Help text for the command |
 | `service` | Where the script runs. Only `:host`, which is also the default |
+| `flags` | Named options with aliases, defaults, choices, required values, and boolean switches |
+| `args` | Named positional arguments with ordering, defaults, choices, and required values |
+| `arguments` | Set `false` to reject positional arguments; do not combine it with declared `args` |
+| `env` | Environment values for the script process: literal text, or a public service route fact such as `{{ services.web.url }}` |
+| `disabled` | `true` hides the command and refuses execution; omitted or `false` keeps it enabled |
+| `destructive` | `true` makes Lando ask before the script runs; `--yes` answers |
 
-That is the whole list. Landofile tooling keys such as `aliases`, `flags`, or `args` refuse with `NotImplementedError` and name the field. Any other unknown key, or a file with no block, refuses with `BunShellScriptFrontMatterError`. An empty file refuses with `BunShellScriptEmptyError`.
+Use indented YAML mappings for `flags` and `args`, as in the next example. Front matter uses the same restricted YAML parser as a Landofile, not a separate shell-comment syntax. Quote strings containing YAML punctuation; inside a single-quoted value, double an apostrophe, as in `# desc: 'Print the team''s greeting'`.
 
-## Refresh when the shape changes
+Other tooling features are not script metadata. Keys such as `aliases`, `engine`, `bootstrap`, `sources`, and `run` refuse with `NotImplementedError` and name the field. Unknown keys, malformed YAML, conflicting input declarations, or a file with no block refuse with `BunShellScriptFrontMatterError`. An empty file refuses with `BunShellScriptEmptyError`.
 
-The first run in a fresh clone needs one `lando app:cache:refresh`. `lando start` and `lando rebuild` refresh it too. After that:
+Missing or malformed front matter makes that script's own command and help fail with its tagged error. Your other commands still work. `lando start`, `lando restart`, `lando rebuild`, and `lando app:cache:refresh` warn with `LANDO_SCRIPT_INVALID` and continue unless a hook explicitly calls the broken script. Root help lists the script with an `[unavailable]` marker and a correction hint; MCP leaves it out.
 
-| You changed | Run |
+Here is an app with a healthy `build.bun.sh` and a `bad.bun.sh` that has no front matter. Refresh warns about the bad script and still succeeds:
+
+```console
+$ lando app:cache:refresh
+⚠ .bun.sh script at /tmp/myapp/.lando/scripts/bad.bun.sh is missing the front-matter block. Run lando app:config:lint to see every finding. Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled, destructive.
+refreshed: myapp (2 commands)
+```
+
+The healthy script runs as usual:
+
+```console
+$ lando build
+▼ app:build (1 step)
+[tooling:app:build:exec] start: executing
+built
+[tooling:app:build:exec] ✓ complete (15ms)
+▶ complete (1 ✓ · 0 ✗) (15ms)
+```
+
+The `THIS APP` section of `lando --help` marks the broken one:
+
+```text
+THIS APP
+  app:bad    [unavailable] Run lando app:config:lint.
+  app:build  Build dist/ from src/ on the host
+```
+
+Calling the broken script fails with its own error and exits 1. The report starts like this:
+
+```console
+$ lando bad
+.bun.sh script at /tmp/myapp/.lando/scripts/bad.bun.sh is missing the front-matter block.
+  ↳ Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled, destructive.
+code: BunShellScriptFrontMatterError
+```
+
+To find every broken script at once, with the file, line, and column, run lint from the app directory:
+
+```sh
+lando app:config:lint
+```
+
+Each script problem is a `script.front-matter` finding named by the script's path relative to the app. If the block is missing, there’s no YAML key to point to. For a key inside the block, count the column from the start of the script line, including `# `: in `#   LANDO_URL: value`, the reserved name starts at column 5. Lint reports script problems even when the Landofile itself fails to load. Fix the script and run your command again. See [Read script findings](../landofile/config-lint.mdx#read-script-findings) for the full list and the JSON shape.
+
+## Declare flags and read inputs by name
+
+Declare inputs when you want help text, defaults, and validation before the script runs. Save this as `.lando/scripts/greet.bun.sh` in the same app:
+
+```sh
+# ---
+# description: Greet a target environment
+# flags:
+#   name:
+#     alias: n
+#     default: world
+#   loud:
+#     boolean: true
+#     default: false
+# args:
+#   target:
+#     order: 0
+#     required: true
+#     choices: [dev, prod]
+#   label:
+#     order: 1
+#     default: latest
+# ---
+printf 'Hello %s: target=%s label=%s loud=%s\n' "$LANDO_FLAG_NAME" "$LANDO_ARG_TARGET" "$LANDO_ARG_LABEL" "$LANDO_FLAG_LOUD"
+```
+
+Check the help, then call it from the app directory:
+
+```sh
+lando greet --help
+lando greet dev
+lando greet prod release -n team --loud
+```
+
+The first call prints a greeting for `world` with `target=dev`, `label=latest`, and `loud=false`. The second uses `team`, `prod`, `release`, and `loud=true`. This example prints the switch's value; it does not change the greeting's case. `lando greet` without a target, or `lando greet staging`, fails with `ToolingInputError` before running the body. Supply `dev` or `prod` to recover.
+
+`lando greet --help` ends with `Runs .lando/scripts/greet.bun.sh on the host.`, so you can tell a script from a Landofile task without opening the file. For a structured description of this script, run `lando help app:greet --format=json` from the same app. Read `result.target.input` for its flags, arguments, and declaration revision, and `result.target.runs` for the same path as `{ "kind": "script", "path": ".lando/scripts/greet.bun.sh" }`. Unknown targets and unavailable metadata return a tagged failure instead of an unrelated command catalog.
+
+The nested declarations follow the [tooling flag and argument rules](./flags-and-args.mdx): flags accept `alias`, `boolean`, `choices`, `default`, `required`, `description`, and `sensitive: true`; arguments accept `order`, `choices`, `default`, `required`, `description`, and `sensitive: true`. Use `required: true` or a `default`, not both. Boolean flags accept `--loud`, `--loud=true`, or `--loud=false`; explicit false overrides a true default. Lando does not generate `--no-loud`, and `--loud false` does not set the flag to false. Booleans cannot have choices.
+
+Flags and defaults are literal values, not expressions or secret lookups. Sensitive inputs cannot declare defaults or choices, because metadata is retained in command caches and exposed through help and catalogs.
+
+Use the named environment variables rather than counting `$1` positions when you declare inputs:
+
+| Read inside the script | Value |
 | --- | --- |
-| A script body | Nothing. The next call runs the new body |
-| A new script file | Nothing. The next call finds it |
-| A script's front matter | `lando app:cache:refresh` |
-| The Landofile | `lando app:cache:refresh` |
+| `LANDO_FLAG_NAME` | Resolved `name` flag, including its default |
+| `LANDO_ARG_TARGET` | Resolved `target` positional argument |
+| `LANDO_FLAG_LOUD` | The string `true` or `false` when the boolean has a value |
+| `LANDO_INPUT` | `ToolingInputValues` JSON with exactly `flags` and `args` |
 
-Skip the refresh after a front-matter or Landofile edit and app commands answer with `ToolingCompileError`: the app command cache is missing, stale, or does not contain that task. The refresh fixes it.
+Lando replaces every character outside ASCII letters, digits, and `_` with `_`, then uppercases the result. For example, `output-dir` becomes `LANDO_FLAG_OUTPUT_DIR`. Two names in the same group cannot produce the same suffix: `output-dir` and `output_dir` together fail with `BunShellScriptFrontMatterError`. Rename one and run the command again. A flag and an argument may share a suffix because their prefixes differ.
+
+An optional input with no supplied value or default has an empty-string environment variable and is omitted from its JSON map. A boolean with no default is also absent until supplied; declare `default: false` if you need an explicit false value. `LANDO_INPUT` contains data only, not IO handles or the full command invocation. Lando replaces inherited `LANDO_INPUT` and clears inherited `LANDO_FLAG_*` and `LANDO_ARG_*` values before setting the current inputs, so stale values cannot leak into the script.
+
+Named input preserves the difference between omission, an empty string, and boolean false. MCP and library callers can supply a later optional argument by name while leaving an earlier optional argument absent. Scripts read those maps directly; Lando does not create command-line tokens from them. An argv-only Landofile task instead rejects an interior positional gap before execution.
+
+For a CLI call, `$1` through `$9` receive the command's tokens after Lando handles its own flags and splits short bundles for declared inputs. In `lando greet prod release -nteam`, `$1` is `prod` and `$3` is `-n=team`. Lando does not reorder tokens or insert defaults. Prefer named environment variables or `LANDO_INPUT` for declared inputs so the script also works for named-map callers. Without declarations, the JSON maps are empty and bundles stay unchanged; see [Pass arguments](#pass-arguments) for raw CLI tokens.
+
+### Use a flag name Lando also has
+
+Lando's own flags are `--format`, `--json`, `-j`, `--jq`, `--renderer`, `--color`, `--verbose`, `--debug`, `--log-level`, and `--trace`. Before the command name they're always Lando's. After the name, a flag your script declares is the script's, even when the spelling matches. Save this as `.lando/scripts/report.bun.sh`:
+
+```sh
+# ---
+# desc: Print a report in the chosen format
+# flags:
+#   format:
+#     description: Report format
+#     default: text
+# ---
+echo "format=$LANDO_FLAG_FORMAT"
+```
+
+```sh
+lando report --format=csv
+lando --format=json report --format=csv
+```
+
+The first prints `format=csv`. The second also gives the script `csv`, and Lando wraps the run in its JSON envelope with `format=csv` in `result.stdout`. `lando report --help` ends with the reminder:
+
+```
+`--format` after `report` is this command's flag. Put Lando's own before the name, as in `lando --format=<value> report`.
+```
+
+Lando flags the script doesn't declare stay Lando's after the name, so `lando report --format=csv --verbose` still turns on Lando's verbose output.
+
+## Mark sensitive inputs
+
+Add `sensitive: true` to any flag or argument that may carry a private value, even if its name is innocuous. Save this as `.lando/scripts/show-note.bun.sh`:
+
+```sh
+# ---
+# desc: Demonstrate protected input
+# flags:
+#   note:
+#     sensitive: true
+#     required: true
+# ---
+printf '%s\n' "$LANDO_FLAG_NOTE"
+```
+
+Test with a fake value, never a real credential:
+
+```sh
+lando show-note --note=guide-canary-note --format=json
+```
+
+Check that the collected output contains `[redacted]`, not the fake value. Lando protects supplied sensitive values in its output, errors, events, and traces, including invalid, stale, or disabled calls. Names recognized by Lando's existing secret-name rules are sensitive too; there is no `sensitive: false` opt-out. Remove any `default` or `choices` from a sensitive declaration if metadata validation refuses it.
+
+This protection covers Lando's observable output, not arbitrary files or external logs your script writes. The script still receives the literal value. Do not write it to a file or pass it to an external logger and expect Lando to redact that destination.
+
+## Ask before a script deletes something
+
+Add `# destructive: true` to the front matter of a script that deletes or overwrites something you would miss. Save this as `.lando/scripts/drop-cache.bun.sh`:
+
+```sh fixture="declared-inputs/.lando/scripts/drop-cache.bun.sh"
+# ---
+# desc: Delete the build cache
+# destructive: true
+# ---
+echo "dropped $1"
+```
+
+`lando drop-cache` now asks before the body runs, and `lando drop-cache --yes` answers ahead of time. Without a terminal, or with `--format=json`, a run without `--yes` fails with `CommandConfirmationError` and the body never starts. Lando takes `--yes` and `-y` for itself, so the script doesn't see them; put them after `--` to pass them through. A script can't declare its own `yes` flag or argument next to `destructive: true`.
+
+Scripts follow the same rules as Landofile tasks, including how event steps and MCP clients approve a run. See [Ask before a task deletes something](./flags-and-args.mdx#ask-before-a-task-deletes-something).
+
+## Disable a script without deleting it
+
+Add `# disabled: true` inside the script's front-matter block. Check `lando --help`: the script is absent from the app command list. Calling it directly, including with `--help`, fails with `ToolingDisabledError` before environment resolution, task progress, or the body runs. To restore it, remove `disabled` or set it to `false`. Both changes take effect on the next invocation.
+
+Disabled scripts are also absent from the MCP tooling catalog. Enabled scripts and their declared inputs use the existing tooling discovery path when you opt in with `lando mcp --tooling`; the server reads your app's commands when the session starts. See [Drive Lando through MCP](../agent-native/mcp.mdx).
+
+A running MCP session retains the revision of the input declaration it advertised. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy make old calls fail with `ToolingInputError` before the body runs. Reconnect the client to load the new catalog, then decide whether to retry. Lando does not reload that session's catalog or replay the failed call automatically. Description-only changes and script-body edits keep the input revision compatible.
+
+## Change a script and run it again
+
+Lando keeps your app's command index current on the host CLI. Any app tooling command or script, `lando --help`, `lando help`, `lando help <task>`, and `lando <task> --help` rebuild it first when it is missing, unreadable, or out of date. You never run `lando app:cache:refresh` just to make a command appear or pick up new metadata, and you never start or rebuild services for that:
+
+| You changed | What happens |
+| --- | --- |
+| A script body | The next call runs the new body; no rebuild |
+| A new or removed script file | The next call or help picks it up |
+| A script's front matter, including declaration order | The next call or help picks it up |
+| The Landofile, an include, or a file it loads | The next call or help picks it up |
+| Lando itself (an upgrade) | The next call or help rebuilds for the new version |
+
+A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line naming the cause, such as `Updating this app's commands (scripts changed)...`. The rebuild plans the Landofile the same way `lando app:cache:refresh` does, including fetching and pinning includes, without starting services or the provider. Built-in commands such as `lando start` never trigger it, and neither do `lando` calls from inside a container through the host proxy.
+
+If the rebuild fails because of broken Landofile YAML, invalid config, or a bad tooling definition, the command fails with that error, such as `LandofileParseError` or `LandofileValidationError`, as `error._tag` in `--format=json`. Fix the reported input and run the command again; Lando retries the rebuild.
+
+A broken script stays listed as unavailable while other commands keep working, even with an empty command cache. The automatic refresh is silent about script problems; explicit refresh and app lifecycle commands report the warnings. Adding, editing, or fixing an invalid script updates its metadata on the next relevant command or help listing. A collision between filenames produces one unavailable command naming every conflicting path, even if one file also has malformed front matter. Rename a conflicting file or fix the front matter and run the command again. A Landofile task with the same id still wins. A filename that cannot form a command name appears only in lint findings.
+
+Machine help catalogs carry the unavailable row's `loadError` with `_tag`, `message`, and remediation. `lando help <broken> --format=json` fails with the script's current tagged error and includes the cached `loadError` under `error.loadError`. Neither help form runs the body. Unreadable script files or directories still fail refresh with their own path and error; Lando cannot safely index files it cannot read.
+
+A name that matches no script, task, or other command fails with `UnknownCommandError`, the same error you get for any mistyped command. When a command is spelled close to what you typed, Lando names it: `lando gret` suggests `lando greet`, and `--format=json` lists the suggestions, best first, in `error.suggestions`.
+
+`ToolingCommandUnavailableError` means Lando could not read this app's command metadata. Its `reason` is `missing-cache`, `stale-cache`, or `invalid-cache`, and it only happens when the app changed while Lando was reading it, so run the command again. The error also carries `commandId`, `tool`, and `remediation`, with `staleReason` and `sourcePath` when available. Help does not start a provider or fall back to live discovery. To inspect status, run:
+
+```sh
+lando help --format=json
+```
+
+Read `result.toolingMetadata.status`: `fresh`, `not-app`, or `unavailable`. After a failed rebuild, `status` is `unavailable` with `reason: "rebuild-failed"`, a `remediation`, and the underlying `error` as `{ _tag, message }`; human help prints `This app's commands are unavailable:` with the same message while still listing built-in and plugin commands. Fix the reported problem and run help again. `toolingMetadata` covers only scripts and Landofile tooling; plugin commands report through the separate `result.pluginMetadata` and don't depend on this cache.
+
+`lando <name> --help` and `lando <name> -h` show Lando's help without running the script. Either spelling works anywhere before the first `--`. To pass help to the script, run `lando <name> -- --help`: Lando consumes that first `--` and the script receives `--help`. If any declared flag is named `help` or aliased to `h`, Lando leaves both help spellings to the script's input parser instead of showing its own help.
+
+A lone `lando <name> --version` fails with `ToolingInputError` before the body runs, unless a declared flag is named `version`. Run `lando version` for Lando's version, or `lando <name> -- --version` to pass the option to the script. With other tokens, such as `lando <name> --version 2.0`, it is ordinary script input. `wrapper` is not a front-matter key; a thin CLI wrapper belongs in a Landofile task with [`wrapper: true`](./flags-and-args.mdx#forward-undeclared-input).
 
 ## List your commands
 
-Run `lando --help` inside the app. Scripts show up under `THIS APP` with their `desc` line, next to any Landofile tooling. With every script and the `curl` task from this page in place:
+Run `lando --help` inside the app. Enabled scripts show up under `THIS APP` with their description, next to any Landofile tooling:
 
 ```sh
 lando --help
 ```
 
-```text
-THIS APP
-  app:build      Build dist/ from src/ on the host
-  app:curl
-  app:env:init   Create .env from .env.example if it is missing
-  app:peek       Start the app and print the stamp web serves
-  app:smoke      Fetch a URL from the running site and fail loudly
-  app:stamp      Write a version stamp into dist/
-```
-
-`lando help --all` prints the same list after every built-in command.
+`lando help --all` prints the same list after every built-in and plugin command. In `--format=json`, your scripts are the `all[]` rows with `source: "tooling"`; plugin commands carry `source: "plugin"`.
 
 ## Pass arguments
 
-Arguments after the command name land in the script as `$1` through `$9`. Save this as `.lando/scripts/stamp.bun.sh`:
+Without `flags` or `args` declarations, arguments after the command name pass through unchanged and are available as `$1` through `$9`. Save this as `.lando/scripts/stamp.bun.sh`:
 
 ```sh
 # ---
@@ -92,15 +294,19 @@ Stamp the build with the current commit:
 lando stamp "$(git rev-parse --short HEAD)"
 ```
 
-Your own shell runs `git` before Lando sees the line, so the script gets the short SHA and prints `stamped dist/version.txt with 9f100f9` (your SHA, not ours).
+Your own shell runs `git` before Lando sees the line, so the script receives the short SHA. Check `dist/version.txt` for that same value.
 
-Bun Shell does not expand `$@` or `$#`. They come through as literal text, so name each argument you need with `$1`, `$2`, and so on.
+Bun Shell does not expand `$@` or `$#`, so name each argument you need with `$1`, `$2`, and so on. A script that uses `$@`, `$#`, or another form Bun Shell can't run fails before it starts; see [Write host commands in Bun Shell syntax](#write-host-commands-in-bun-shell-syntax).
 
-Lando reads its own global flags, such as `--format` and `--verbose`, anywhere on the line. Put `--` in front when the script should get them instead:
+Lando has flags of its own, such as `--format` and `--verbose`. When your script needs one of those names, declare it: a declared flag is the script's after the command name. See [Use a flag name Lando also has](#use-a-flag-name-lando-also-has).
+
+A script that doesn't declare the flag leaves it to Lando anywhere before the first `--`. Put `--` in front for a one-off when the script should get it instead:
 
 ```sh
 lando stamp -- --format=json
 ```
+
+Here `$1` is `--format=json`. Without the `--`, Lando would print its JSON envelope and the script would get no argument.
 
 ## Feed a script stdin
 
@@ -120,13 +326,17 @@ lando count < src/index.html
 
 The first prints `3`. Commands inside the script share that input, so a `seed` script can take `lando seed < dump.sql` and hand the dump to whatever client it runs.
 
-Run it from a terminal with nothing piped in and the script inherits your keyboard. Lando retires its task-tree consumer before starting it. stdout and stderr still stream through the byte sink, with registered values masked even when a write splits a secret. The script does not write around that redaction boundary. Ctrl+C stops the script and `lando` exits `130`.
+Run it from a terminal with nothing piped in and the script inherits your keyboard. Lando retires its task-tree consumer before starting it. stdout and stderr still stream through the byte sink, with registered values masked even when a write splits a secret. The script does not write around that redaction boundary.
 
-With `--format=json`, `--format=yaml`, or `--renderer=json`, piped input still arrives but the keyboard does not. A script that waits for typed input reads end of input instead of hanging your agent or CI job.
+Ctrl+C (`SIGINT`) cancels the active command with exit status `130`; `SIGTERM` uses `143`, and closing the terminal (`SIGHUP`) uses `129`. A Lando started with that signal ignored, such as under `nohup`, keeps ignoring it. After your own Ctrl+C, Lando prints nothing more. Any other interruption-only failure, and every one in `--format=json` output, is `CommandInterruptedError`, with the signal when known, rather than internal Effect interruption text. Lando releases scoped resources; if execution or cleanup also failed, those failures remain visible rather than being replaced by a cancellation message. Cancellation does not undo files or other effects the script already produced. Inspect those effects before running the command again.
+
+With `--format=json`, `--format=yaml`, or `--renderer=json`, piped input still arrives but the keyboard does not. A script that waits for typed input reads end of input instead of hanging an automated caller.
 
 ## Capture output as JSON or YAML
 
 Add `--format=json` or `--format=yaml` and Lando collects the script instead of streaming it. You get one envelope on stdout with the script's output and exit code under `result`:
+
+Captured `result.stdout` and `result.stderr` are present even for empty output. A result returned through a live sink omits both fields because the sink already received the bytes; MCP carries them in `output.chunks` instead.
 
 ```sh
 lando stamp abc1234 --format=json
@@ -139,9 +349,9 @@ lando stamp abc1234 --format=yaml
 | `result.stderr` | Everything it wrote to stderr |
 | `result.exitCode` | The script's exit code |
 
-A script that exits nonzero still gets its output collected, and `lando` exits with that same code. The envelope's `ok` only says Lando ran the script, so branch on `result.exitCode`, not on `ok`. Without a format flag, output streams to your terminal as it happens. Both formats run the script with Lando's embedded Bun, so a host with no Bun installed works the same.
+A script that exits nonzero still gets its output collected, and `lando` exits with that same code. With `--format=json` or `--format=yaml`, the envelope sets `ok: false`, keeps the script payload under `result` (including `result.exitCode`), and adds a tagged `LandoCommandError`. Branch on `result.exitCode` when you care about the script's status; use `ok` and `error._tag` when you care about the command outcome. Without a format flag, output streams to your terminal as it happens. Both formats run the script with the Bun that Lando ships, so a host with no separate Bun install works the same.
 
-The envelope, `--json=<key>`, and `--jq` work the way they do for every other command. See [Script Lando with JSON](../../scripting-with-json/) for the full contract.
+The envelope, `--json=<key>`, and `--jq` work the way they do for every other command. See [Script Lando with JSON](../scripting-with-json.mdx) for the full contract.
 
 ## Group commands in folders
 
@@ -167,36 +377,109 @@ The first run prints `created .env`. Run it again and it prints `.env already ex
 
 Lando lowercases each path segment, turns anything outside `a-z`, `0-9`, `_`, and `-` into `-`, collapses repeated `-` into one, and trims `-` from both ends.
 
-`lando app:cache:refresh` rejects a script whose canonical command or active top-level name collides with a built-in command. You get `CommandAliasConflictError`, and the invalid command cache is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. Rename the script and refresh again. Disabling or remapping aliases does not free a built-in canonical id such as `app:info`.
+A script whose canonical command or active top-level name collides with a built-in command fails the rebuild with `CommandAliasConflictError`, and the invalid command index is not written. For example, `info.bun.sh` collides with `app:info`, while `version.bun.sh` collides with the default `version` alias. A built-in canonical id such as `app:info` can only be renamed: disabling or remapping aliases doesn't free it, so the error's remediation offers only the rename. An alias collision has two more fixes, and the remediation names them: map the name to the script with `commandAliases.custom.version: app:version`, or list `version` under `commandAliases.disabled` to turn the built-in alias off. `lando app:config:lint` reports the same collision before any rebuild, as a `script.front-matter` error at the script with `reason` `built-in-command-id` or `built-in-alias`. Either change takes effect on the next command, with no refresh. With the name mapped, `lando version` runs the script. With the alias disabled, `lando version` fails as an unknown command, and the script answers only to `lando app:version`.
+
+A script named after a scratch command, such as `run.bun.sh` or `scratch/clean.bun.sh`, doesn't fail the rebuild, so your other commands keep working. Running that script, as `lando app:run` or `lando app:scratch:clean`, fails with `CommandAliasConflictError` and tells you to rename it; no `commandAliases` setting frees a scratch name.
 
 Folders do not claim bare namespaced aliases. `.lando/scripts/db/seed.bun.sh` registers `app:db:seed`, so run `lando app:db:seed`, not `lando db:seed`. A plugin command named `db:seed` does not collide with that script. A folder path that produces an existing canonical id, such as `.lando/scripts/cache/refresh.bun.sh` producing `app:cache:refresh`, still fails.
 
 ## Use Bun Shell and your host tools
 
-Bun Shell reads like bash: pipes, redirects, `$(...)`, `&&`, `||`, environment variables, and `if ... then ... fi`. `rm`, `mkdir`, `cp`, `echo`, `cat`, and friends are Bun Shell builtins. Everything else (`git`, `curl`, `test`, `lando`, your package managers) comes from your host `PATH`.
+Bun Shell supports pipes, redirection, `$(...)`, `&&`, `||`, environment variables, and `if ... then ... fi`. It is a separate shell language, not Bash, zsh, or a promise of full POSIX shell compatibility. Use the [Bun Shell syntax reference](https://bun.com/docs/runtime/shell) when writing scripts. Commands can use shell builtins or executables found on your host `PATH`. Host tools such as `git`, `curl`, and your package managers must be available in that environment.
+
+### Write host commands in Bun Shell syntax
+
+Every host command uses the same Bun Shell on Linux, macOS, and Windows: `.bun.sh` scripts, `service: ":host"` tooling and event steps, host readiness probes, and `lando shell` lines. A few everyday POSIX forms either fail in Bun Shell or silently mean something else. Write the Bun Shell form instead:
+
+| POSIX habit | Write in a host command |
+| --- | --- |
+| `${NAME}` | `$NAME`, or `"$NAME"` when a letter, digit, or `_` follows it |
+| `${NAME:-default}` | `$NAME`, with the default set in the task's `env:` |
+| `echo oops >&2` | `echo oops 1>&2` |
+| `cmd > out.log 2>&1` | `cmd &> out.log`, or `&>>` to append |
+| `cmd 2>&-` | `cmd 2>/dev/null` to discard the output |
+| `$?` | `cmd && echo ok \|\| echo failed` |
+| `$@`, `$#`, `$*` | `$1` through `$9` in a script. A `:host` task appends the arguments you pass to its command |
+| `$((1 + 2))` | `$(bun -e "console.log(1 + 2)")` |
+| `cat <<EOF` here-documents | `printf` or `echo` piped into the command, or a file |
+| `for`, `while`, `case`, or a function | A script you run by path; see [Run sh or bash when you need them](#run-sh-or-bash-when-you-need-them) |
+| `set -e` | Commands chained with `&&` |
+| `command -v NAME`, `type`, `hash` | `which NAME` |
+| `source .env`, `. .env` | Values set in the task's `env:` |
+| `:` | `true` |
+| `{ a; b; }`, `! cmd` | `( a; b )`, `cmd \|\| other` |
+| `( a; b ) > out.log` | `( a > out.log; b >> out.log )`, so the second command appends instead of truncating |
+| A word broken across lines with `\` | The word on one line |
+
+Lando also rejects `<<<` here-strings, a quote that's never closed, descriptor duplication other than `1>&2` and `2>&1`, such as `3>&1`, and the other builtins Bun Shell lacks, such as `eval`, `exec`, `read`, `trap`, and `shift`. Bun Shell reports a missing builtin as a missing command and keeps running the rest of the line. It refuses the other forms without saying where the problem is. Lando stops first, with a position. Text you mean literally still works: `'${NAME}'` and `\${NAME}` aren't flagged.
+
+Lando looks for these forms before running anything, so a host command doesn't quietly pass `${NAME}` through as text or stop with Bun Shell's bare `Redirection with no file` error. Each diagnostic names the form, its column, and the fix:
+
+- `lando app:config:lint` reports a `landofile.host-shell` error for each one in a `:host` tooling or event step and in a host readiness command. In a Landofile, an unescaped `${NAME}` already fails to load (`landofile.load`), so the form lint reports there is the escaped `$${NAME}`, which would reach Bun Shell as `${NAME}`.
+- A `:host` step in a lifecycle event such as `pre-start`, or a host readiness command, also stops `lando start` before it changes anything. `lando stop` and `lando destroy` still tear the app down but skip the Landofile's events, as they do whenever the Landofile can't be planned.
+- A host tooling task fails with `ToolingCompileError` when you run it, before any of its steps start. A broken task you never run doesn't block the rest of the app, but `lando app:cache:refresh` warns about it (`LANDO_HOST_SHELL_SYNTAX` in `--format=json` output) so you hear about it before you need it.
+- A `.bun.sh` script fails with `ToolingCompileError` before it starts, with the line and column. `lando app:config:lint` reports the same form ahead of time as a `script.host-shell` error at the script's path, line, and column, for every enabled script that a Landofile task of the same name does not shadow. Scripts may use `$1` through `$9`.
+- `lando shell` prints the problem for that line and, when the fix is mechanical, offers the corrected line at the next prompt for you to run or edit.
+
+Run lint after you edit a host command:
+
+```sh
+lando app:config:lint
+```
+
+Container commands are different. They run through the service's own `sh -c`, so `${NAME}` works there, and you write it as `$${NAME}` in a Landofile so Lando passes it through. See [Landofile expressions](../landofile/expressions.mdx#keep-var-and--as-text).
+
+A few differences depend on values or files, so Lando can't see them in the command. Bun Shell keeps a variable's value as one argument instead of splitting it at spaces and doesn't expand patterns inside it, expands `*` patterns you write but leaves `?` and `[...]` as written, and its `echo` prints backslashes as written and treats `-e` as an option. A `*` matches the same files `sh` would, but Bun Shell lists them in directory order instead of sorting them. Like bash, it expands `{a,b}`. Quote your variables, match files with `*`, name the files in order when order matters, such as migrations you pipe to a database, and use `printf` when you need escapes.
+
+#### Run sh or bash when you need them
+
+Loops, functions, and `set -e` belong in a script file that its own shell runs. Call the script from the task, and Lando appends the arguments you pass:
+
+```yaml
+tooling:
+  seed:
+    service: ":host"
+    cmd: bash ./scripts/seed.sh
+```
+
+`lando seed db/one.sql db/two.sql` runs `bash ./scripts/seed.sh 'db/one.sql' 'db/two.sql'`, so the script reads them as `$1`, `$2`, and `"$@"` like any bash script. This needs `bash` on the host, which macOS and Linux have and Windows does not. For a task that must also run on Windows, write the logic as a Bun program and use `cmd: bun ./scripts/seed.ts`; Lando uses the Bun it ships when your host has none.
 
 Scripts always run from the app root, even when you call them from a subdirectory. Relative paths such as `src/` and `dist/` mean the same thing everywhere in the repo.
 
+Lando resolves the working directory before starting a command, so relative paths and `$PWD` refer to the same directory, including through symbolic links. An explicitly configured `PWD` overrides this default, even when it is empty. Host tooling commands use the same rule. If the working directory is missing, inaccessible, or not a directory, the command does not start; fix the reported directory and rerun it.
+
+Lint lists detected host scripts as `landofile.host-access` informational findings. These findings name the file without printing the script or changing lint's exit code.
+
 ## Smoke test the running site
 
-Host scripts can poke the app through its public URL. Save this as `.lando/scripts/smoke.bun.sh`:
+A script can fetch the app through its public URL. Declare the address in the front-matter `env` map, where `{{ services.web.url }}` is the address the router publishes for `web`. Save this as `.lando/scripts/smoke.bun.sh`:
 
 ```sh
 # ---
-# desc: Fetch a URL from the running site and fail loudly
+# description: Fetch a path from the running site and fail loudly
+# env:
+#   SITE_URL: "{{ services.web.url }}"
+# args:
+#   path:
+#     order: 0
+#     required: true
+#     description: Path to fetch, such as version.txt
 # ---
-curl -sf "$1"
+curl -fsS "$SITE_URL/$LANDO_ARG_PATH"
 ```
 
-Start the app and pass the `web` URL from `lando info`. Lando adds a port such as `:8443` when 443 was taken:
+Start the app, then run the script:
 
 ```sh
 lando start
-lando info
-lando smoke https://web.scripts-demo.lndo.site/version.txt
+lando smoke version.txt
 ```
 
-That prints the stamped SHA. Ask for a path that does not exist and `curl -f` exits `22`, so `lando smoke` exits `22` too. Drop it straight into CI or a git hook.
+Lando fills in `SITE_URL` each time the script runs, including a port such as `:8443` when the router is on a [fallback port](../subsystems/proxy-traefik.mdx#fallback-ports). Before the first `lando start` there's no address to read, so the script fails without running `curl`. The other facts work the same way: `{{ services.web.hostname }}`, `{{ services.web.origin }}`, `{{ services.web.publicPort }}`, and `{{ services.web.scheme }}`. [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events) covers each one, and when a fact is available.
+
+An `env` value takes literal text and those route facts, nothing else, and Lando passes it as data rather than expanding it again. A computed service name, another scope such as `{{ env.HOME }}`, a `${NAME}` shell parameter, a key containing `=`, or a `LANDO` or `LANDO_*` key refuses with `BunShellScriptFrontMatterError`, and `lando app:config:lint` reports it before you run the script. `LANDO` and `LANDO_*` are reserved whatever their case. Quote values that YAML would otherwise read as numbers or booleans, such as `'443'` or `'false'`. A refused expression suggests doubling the opening braces to `{{{{`; quoting a value does not turn off interpolation. Lint reports every independent front-matter finding in one pass, and each carries a stable `reason` such as `other-scope` or `non-route-fact`. A script that reads no route fact never reads applied state or the router. A route fact does not register a redaction value; normal redaction still applies to the child environment.
+
+That prints the stamped SHA. Ask for a path that does not exist and `curl -f` exits `22`, so `lando smoke` exits `22` too. You can use that exit code in a git hook. For HTTPS, host `curl` must trust the [local CA](../subsystems/certificates-mkcert.mdx#skip-host-trust). If you chose not to install it into your trust store, set `CURL_CA_BUNDLE` to the public CA PEM for this command.
 
 ## Call `lando` from a script
 
@@ -216,9 +499,9 @@ lando peek
 
 That starts the app, then prints the stamped SHA from inside `web`. The app and its URL stay up after the script exits, the same as a `lando start` you type yourself.
 
-`lando` in a script is the `lando` on your `PATH`. If your `PATH` has none, it is the Lando that started the script, so `./lando peek` from a download folder works too. Call it by name: a path such as `./bin/lando` inside the script runs as Bun instead of Lando.
+`lando` in a script is the Lando that started the script, even when another Lando, such as Lando 3, comes first on your `PATH`. So `./lando peek` from a download folder works too, and the nested call reads the same app state. Call it by name. A path-qualified binary such as `./bin/lando` inside the script still runs as Bun instead of Lando: Bun Shell file mode exports Lando's embedded-Bun switches (`BUN_BE_BUN` and related flags) and has no `unset` for them. That upstream shell limitation also applies to other Bun-compiled CLIs the script starts by path. Prefer the bare `lando` name for nested Lando calls.
 
-Package scripts you run with `lando bun run` follow the same rule: `lando` in them runs Lando, and `bun` runs the Bun Lando ships. A nested `lando bun` is refused.
+Package scripts you run with `lando bun run` follow the same rule: `lando` in them runs Lando, and `bun` runs the Bun the Lando executable provides. A nested `lando bun` inside one of those scripts fails with `BunSelfReentryError` before another Bun child starts; call `bun` directly instead. How `lando bun` reports its child's exit and output is in [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands).
 
 ## Run service work from the Landofile
 
@@ -248,7 +531,7 @@ That curl runs inside `web` against nginx on port `80`. If a Landofile task and 
 
 ## Declare a host task in the Landofile
 
-A one-liner does not need its own file. Set `service: ":host"` on a Landofile task: no services required, no Bun install, and the task's exit code becomes `lando`'s exit code. Host output streams as the command writes it, value-only redacted and byte-exact, the same sink container tooling uses. Task progress stays on stderr, so `lando <task> > out.txt` captures only the command's output. A string `cmd` goes through a shell. A list is argv, and arguments you pass on the line are appended to it:
+A one-liner does not need its own file. Set `service: ":host"` on a Landofile task: no services required, no Bun install, and the task's exit code becomes `lando`'s exit code. Host output streams as the command writes it, value-only redacted and byte-exact, the same sink container tooling uses. Task progress stays on stderr, so `lando <task> > out.txt` captures only the command's output. A string `cmd` uses Bun Shell, written in [Bun Shell syntax](#write-host-commands-in-bun-shell-syntax). A list runs as exact arguments with no shell, and the arguments you pass on the line are appended to it:
 
 ```yaml
 name: host-task-demo
@@ -264,7 +547,7 @@ tooling:
 ```
 
 ```sh
-lando app:cache:refresh
+lando app:trust
 lando greet
 lando stamp abc1234
 ```
@@ -274,10 +557,46 @@ lando stamp abc1234
 ## Build, stamp, and seed an env file
 
 <Guide>
+  <Scenario id="raw-script-help-does-not-run" render={false} reason="An undeclared script leaves help and Lando flags to Lando until a leading separator">
+    <Step name="prepare-raw-script">
+      <UseFixture name="raw-help" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="show-raw-script-help">
+      <Verify command="lando wipe --help" expect={{ stdout: { regex: "lando wipe" } }} />
+      <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
+      <Verify command="lando wipe -h" expect={{ stdout: { regex: "lando wipe" } }} />
+      <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
+    </Step>
+    <Step name="refuse-lone-script-version">
+      <Verify command="lando wipe --version --format=json" expectExit={2} expect={{ stdout: { regex: "ToolingInputError[\\s\\S]*\"field\":\\s*\"version\"", not: { regex: "\"remediation\":\\s*\"[^\"]*wrapper" } } }} />
+      <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
+    </Step>
+    <Step name="forward-help-after-separator">
+      <Run command="lando wipe -- --help" />
+      <Verify file="raw-help/marker" expect={{ regex: "^first=--help\nsecond=\n$" }} />
+    </Step>
+    <Step name="forward-lando-flag-after-separator">
+      <Verify command="lando wipe one --format=json" expect={{ stdout: { regex: "\"command\":\"app:wipe\"[\\s\\S]*\"exitCode\":0" } }} />
+      <Verify file="raw-help/marker" expect={{ regex: "^first=one\nsecond=\n$" }} />
+      <Run command="lando wipe -- --format=json" />
+      <Verify file="raw-help/marker" expect={{ regex: "^first=--format=json\nsecond=\n$" }} />
+    </Step>
+    <Step name="cleanup-raw-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
   <Scenario id="happy-path" render>
     <Step name="scaffold">
       <UseFixture name="scripts-demo" />
-      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Hidden reason="An unapproved project script never creates build output">
+      <Step name="refuse-unapproved-script">
+        <Verify command="lando build --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+      </Step>
+    </Hidden>
+    <Step name="review-project-host-code">
+      <Run command="lando app:trust" />
     </Step>
     <Step name="build">
       <Run command="lando build" />
@@ -304,10 +623,77 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
-  <Scenario id="missing-front-matter" render={false} reason="Regression coverage: a script without a front-matter block refuses with a tagged error">
-    <Step name="run-missing-front-matter">
+  <Scenario id="script-route-facts" render={false} reason="A script reads declared route facts from applied state and refuses before start">
+    <Step name="scaffold-route-facts"><UseFixture name="scripts-demo" /></Step>
+    <Step name="lint-route-facts">
+      <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule | startswith("script."))] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="list-host-scripts">
+      <Verify command="lando app:config:lint" expect={{ stdout: { regex: "smoke[.]bun[.]sh: info \\[landofile[.]host-access\\]" } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule == "landofile.host-access" and .reason == "script" and .severity == "info" and (.source.file | endswith("smoke.bun.sh")))] | length'`} expect={{ stdout: "1\n" }} />
+    </Step>
+    <Step name="refuse-unstarted-route-facts">
+      <Verify command="lando smoke version.txt --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"app-not-started\"[\\s\\S]*\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
+    </Step>
+    <Step name="cleanup-route-facts"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="route-fact-refusal" render={false} reason="Lint reports script env values that are not literal text or a literal route fact">
+    <Step name="lint-route-fact-refusal">
+      <UseFixture name="route-fact-refusal" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"SITE_URL\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"env\",\\s*\"LANDO_URL\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"environment\\.equals-in-name\"[^{}]*\"path\":\\s*\\[\\s*\"env\",\\s*\"EXAMPLE=\"\\s*\\][^{}]*\"suggestion\":\\s*\"Rename the key without =\\.", not: { regex: "value-canary" } } }} />
+    </Step>
+    <Step name="locate-reserved-name-in-script">
+      <Run command="lando app:reserved --format=json" expectExit={1} />
+      <Verify errorTag="BunShellScriptFrontMatterError" expect={{ regex: '"path":\\s*\\["env","LANDO_URL"\\]\\s*\\},\\s*"line":\\s*4,\\s*"column":\\s*5\\b' }} />
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="smoke-published-url" layer="e2e" timeout={300000} render={false} reason="Run the smoke script against the URL the router publishes">
+    <Step name="scaffold-smoke">
+      <UseFixture name="scripts-demo" />
+      <Run command="lando app:trust" />
+      <Run command="lando build" />
+      <Run command="lando stamp abc1234" />
+    </Step>
+    <Step name="refuse-smoke-before-start">
+      <Verify command="lando smoke version.txt --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"app-not-started\"" } }} />
+    </Step>
+    <Step name="start-smoke"><Run command="lando start --format=json" /></Step>
+    <Step name="smoke">
+      <Verify command="lando smoke version.txt" expect={{ stdout: { regex: "abc1234" } }} />
+      <Verify command="lando smoke missing.txt" expectExit={22} />
+    </Step>
+    <Step name="cleanup-smoke">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="missing-front-matter" render>
+    A missing front-matter block does not prevent the refresh that `lando start` also performs. Lint locates it, refresh warns and succeeds, and healthy commands still run. Only the broken script refuses execution.
+    <Step name="lint-missing-front-matter">
       <UseFixture name="missing-front-matter" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\"[\\s\\S]*\"layer\":\\s*\"script\",\\s*\"file\":\\s*\"[^\"]*hello\\.bun\\.sh\"" } }} />
+      <Verify command="lando app:config:lint" expectExit={1} expect={{ stdout: { regex: "\\.lando/scripts/hello\\.bun\\.sh: error \\[script\\.front-matter\\]" } }} />
+    </Step>
+    <Step name="refresh-missing-front-matter">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*LANDO_SCRIPT_INVALID" } }} />
+    </Step>
+    <Step name="run-healthy-commands">
+      <Run command="lando healthy --format=json" />
+      <Verify command="lando healthy --format=json" expect={{ stdout: { regex: "healthy-task" } }} />
+      <Run command="lando valid --format=json" />
+      <Verify command="lando valid --format=json" expect={{ stdout: { regex: "healthy-script" } }} />
+    </Step>
+    <Step name="invoke-broken-script">
       <Run command="lando hello --format=json" expectExit={1} />
       <Verify errorTag="BunShellScriptFrontMatterError" expect={{ regex: "missing the front-matter block" }} />
     </Step>
@@ -316,10 +702,181 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
+  <Scenario id="declared-inputs" render>
+    <Step name="prepare-declared-inputs">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+      <Verify command="lando help app:greet --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"app:greet\"[\\s\\S]*\"revision\":\"[^\"]+\"" } }} />
+      <Verify command="lando help app:greet --format=json" expect={{ stdout: { regex: "\"runs\":\\s*\\{\"kind\":\"script\",\"path\":\"\\.lando/scripts/greet\\.bun\\.sh\"\\}" } }} />
+      <Verify command="lando greet --help" expect={{ stdout: { regex: "Runs \\.lando/scripts/greet\\.bun\\.sh on the host\\." } }} />
+    </Step>
+    <Step name="use-declared-defaults">
+      <Verify command="lando greet dev --format=json" expect={{ stdout: { regex: "\"exitCode\":\\s*0[\\s\\S]*\"stdout\":\\s*\"Hello world: target=dev label=latest loud=false\\\\n\"" } }} />
+      <Verify file="declared-inputs/last-input.json" expect={{ regex: "^\\{\"flags\":\\{\"name\":\"world\",\"loud\":false\\},\"args\":\\{\"target\":\"dev\",\"label\":\"latest\"\\}\\}\\n$" }} />
+    </Step>
+    <Step name="use-alias-and-named-positionals">
+      <Verify command="lando greet prod release -n team --loud --format=json" expect={{ stdout: { regex: "\"exitCode\":\\s*0[\\s\\S]*\"stdout\":\\s*\"Hello team: target=prod label=release loud=true\\\\n\"" } }} />
+      <Verify file="declared-inputs/last-input.json" expect={{ regex: "^\\{\"flags\":\\{\"name\":\"team\",\"loud\":true\\},\"args\":\\{\"target\":\"prod\",\"label\":\"release\"\\}\\}\\n$" }} />
+    </Step>
+    <Step name="cleanup-declared-inputs">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="declared-script-short-args" render={false} reason="A newly discovered declared script receives the normalized short option in numeric parameters">
+    <Step name="short-alias-and-numeric-parameter">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+      <Verify command="lando greet prod release -nteam --format=json" expect={{ stdout: { regex: "Hello team: target=prod label=release" } }} />
+      <Verify file="declared-inputs/last-third-arg.txt" expect={{ regex: "^-n=team\\n$" }} />
+    </Step>
+    <Step name="cleanup-declared-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="declared-flag-shares-a-lando-flag-name" render>
+    <Step name="prepare-report-script">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="give-the-script-its-declared-flag">
+      <Verify command="lando report --format=csv" expect={{ stdout: "format=csv\n" }} />
+      <Verify command="lando report" expect={{ stdout: "format=text\n" }} />
+    </Step>
+    <Step name="keep-lando-format-before-the-name">
+      <Verify command="lando --format=json report --format=csv" expect={{ stdout: { regex: "\"command\":\"app:report\"[\\s\\S]*\"stdout\":\"format=csv\\\\n\"" } }} />
+      <Verify command="lando --format=json report" expect={{ stdout: { regex: "\"stdout\":\"format=text\\\\n\"" } }} />
+    </Step>
+    <Step name="name-the-flag-in-help">
+      <Verify command="lando report --help" expect={{ stdout: { regex: "`--format` after `report` is this command.s flag\\. Put Lando.s own before the name, as in `lando --format=<value> report`\\." } }} />
+    </Step>
+    <Step name="cleanup-report-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="explicit-false-over-true-default" render={false} reason="CLI false remains a boolean instead of being replaced by a true default">
+    <Step name="prepare-boolean-default">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="read-explicit-false">
+      <Verify command="lando boolean-default --loud=false" expect={{ stdout: "{\"flags\":{\"loud\":false},\"args\":{}}\n" }} />
+    </Step>
+    <Step name="reject-positionals-with-arguments-false">
+      <Run command="lando boolean-default unexpected --format=json" expectExit={1} />
+      <Verify errorTag="ToolingInputError" />
+    </Step>
+    <Step name="cleanup-boolean-default">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="redact-explicit-sensitive-input" render={false} reason="An innocuous sensitive name protects a supplied fake canary in collected output">
+    <Step name="prepare-sensitive-script">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="read-redacted-output">
+      <Verify command="lando show-note dev --note=guide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note dev -nguide-canary-note --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*\\[redacted\\]" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^ran\\n$" }} />
+    </Step>
+    <Step name="cleanup-sensitive-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-sensitive-invalid-input-before-body" render={false} reason="Invalid input cannot reveal the sensitive canary or execute the script body">
+    <Step name="prepare-sensitive-validation">
+      <UseFixture name="declared-inputs" />
+    </Step>
+    <Step name="reject-invalid-target-with-sensitive-note">
+      <Verify command="lando show-note staging --note=guide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify command="lando show-note staging -nguide-canary-note --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*guide-canary-note)[\\s\\S]*ToolingInputError" }, stderr: { not: { regex: "guide-canary-note" } } }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="cleanup-sensitive-validation">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="repair-missing-command-cache" render={false} reason="Help rebuilds a missing tooling index without running the script body">
+    <Step name="prepare-app">
+      <UseFixture name="declared-inputs" />
+    </Step>
+    <Step name="inspect-help-without-refresh">
+      <Run command="lando help --format=json" />
+      <Verify command="lando help --format=json" expect={{ stdout: { regex: "\"toolingMetadata\":\\s*\\{\\s*\"status\":\\s*\"fresh\"" } }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="cleanup-command-cache">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-invalid-declared-inputs" render={false} reason="Declared script input fails before the host body can change its marker">
+    <Step name="prepare-input-validation">
+      <UseFixture name="declared-inputs" />
+    </Step>
+    <Step name="reject-missing-required-target">
+      <Run command="lando greet --format=json" expectExit={1} />
+      <Verify errorTag="ToolingInputError" expect={{ regex: "Missing required argument target" }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="reject-invalid-target-choice">
+      <Run command="lando greet staging --format=json" expectExit={1} />
+      <Verify errorTag="ToolingInputError" expect={{ regex: "Argument target must match a declared choice" }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="cleanup-input-validation">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ask-before-a-destructive-script" render={false} reason="A script marked destructive refuses an unapproved run before its body, runs with --yes, and receives a --yes passed after the separator">
+    <Step name="prepare-destructive-script">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="refuse-then-approve">
+      <Verify command="lando drop-cache --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"[\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:drop-cache\",\\s*\"flag\":\\s*\"yes\"", not: { regex: "dropped" } } }} />
+      <Verify command="lando drop-cache --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"dropped \\\\n\"" } }} />
+      <Verify command="lando drop-cache -y --format=json -- --yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"dropped --yes\\\\n\"" } }} />
+      <Verify command="lando drop-cache --format=json -- --yes" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"" } }} />
+      <Verify command="lando help drop-cache --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"asks\":\\s*\"always\"" } }} />
+    </Step>
+    <Step name="cleanup-destructive-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="hide-and-refuse-disabled-script" render={false} reason="Disabled script is absent from help and refuses direct calls without body execution">
+    <Step name="prepare-disabled-script">
+      <UseFixture name="declared-inputs" />
+    </Step>
+    <Step name="hide-disabled-script">
+      <Verify command="lando --help" expect={{ stdout: { not: { regex: "retired-script" } } }} />
+    </Step>
+    <Step name="refuse-disabled-script">
+      <Run command="lando retired-script --format=json" expectExit={1} />
+      <Verify errorTag="ToolingDisabledError" expect={{ regex: "retired-script" }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="refuse-disabled-script-help">
+      <Run command="lando retired-script --help --format=json" expectExit={1} />
+      <Verify errorTag="ToolingDisabledError" expect={{ regex: "retired-script" }} />
+      <Verify file="declared-inputs/body-marker.txt" expect={{ regex: "^not-run\\n$" }} />
+    </Step>
+    <Step name="cleanup-disabled-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="nonzero-exit" render={false} reason="Regression coverage: collected scripts keep their exit codes in JSON and YAML">
     <Step name="run-nonzero-exit">
       <UseFixture name="exit-code" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust" />
       <Run command="lando fail --format=json" expectExit={22} />
       <Run command="lando fail --format=yaml" expectExit={22} />
     </Step>
@@ -331,7 +888,7 @@ lando stamp abc1234
   <Scenario id="host-task" render>
     <Step name="scaffold-host-task">
       <UseFixture name="host-task" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust" />
     </Step>
     <Step name="run-host-task">
       <Run command="lando greet" />
@@ -344,10 +901,38 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
+  <Scenario id="host-shell-syntax" render={false} reason="Lint flags POSIX-only host forms, and a broken task neither runs nor blocks a valid one">
+    <Step name="lint-host-shell-syntax">
+      <UseFixture name="host-shell-syntax" />
+      <Run command="lando app:trust" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_HOST_SHELL_SYNTAX\"[\\s\\S]*\"path\":\\s*\"tooling.notify-posix.cmd\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"landofile.host-shell\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify-posix\",\\s*\"cmd\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\"rule\":\\s*\"landofile\\.host-shell\"[^}]*\"path\":\\s*\\[\\s*\"tooling\",\\s*\"notify\",\\s*\"cmd\"" } } }} />
+    </Step>
+    <Step name="refuse-posix-task">
+      <Run command="lando notify-posix --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "Bun Shell" }} />
+    </Step>
+    <Step name="run-bun-shell-task">
+      <Verify command="lando notify --format=json" expect={{ stdout: { regex: "\"stderr\":\\s*\"posting to deploys" } }} />
+    </Step>
+    <Step name="refuse-posix-loop">
+      <Run command="lando seed-posix --format=json" expectExit={1} />
+      <Verify errorTag="ToolingCompileError" expect={{ regex: "for" }} />
+    </Step>
+    <Step name="run-loop-as-bun-program">
+      <Verify command="lando seed one two --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"seeding one\\\\nseeding two\\\\n\"" } }} />
+    </Step>
+    <Step name="cleanup-host-shell-syntax">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="service-front-matter" render={false} reason="Regression coverage: service-targeted scripts refuse and point at Landofile tooling">
     <Step name="run-service-front-matter">
       <UseFixture name="service-front-matter" />
-      <Run command="lando app:cache:refresh" />
       <Run command="lando hello --format=json" expectExit={1} />
       <Verify errorTag="NotImplementedError" expect={{ regex: "service-targeted .bun.sh scripts are not supported" }} />
     </Step>
@@ -355,21 +940,88 @@ lando stamp abc1234
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="duplicate-front-matter-key" render={false} reason="Lint locates both repeated keys in the script, not its extracted YAML.">
+    <Step name="report-physical-script-coordinates">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+const scripts = join(context.testDir, ".lando", "scripts");
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: shell-duplicate\n"));
+yield* Effect.promise(() => Bun.write(join(scripts, "hello.bun.sh"), [
+  "#!/usr/bin/env bun", "", "# ---", "# description: first", "# description: second", "# ---", "echo hello", "",
+].join("\n")));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(1);
+expect(JSON.parse(lint.stdout).result.violations).toMatchObject([{
+  rule: "script.front-matter",
+  reason: "invalid-yaml",
+  line: 5,
+  column: 3,
+  duplicateKey: {
+    coordinateSpace: "authored",
+    first: { line: 4, column: 3 },
+    repeated: { line: 5, column: 3 },
+  },
+}, {
+  rule: "landofile.host-access",
+  reason: "script",
+  severity: "info",
+  source: { layer: "script", file: join(scripts, "hello.bun.sh"), path: [] },
+}]);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="built-in-command-conflict" render={false} reason="Regression: cache refresh rejects scripts that collide with built-in commands">
     <Step name="reject-info-script">
       <UseFixture name="command-conflict" />
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
       <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:info" }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"Rename the \\.bun\\.sh script", not: { regex: "commandAliases\\.(custom|disabled)" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-command-id\"[^}]*app:info" } }} />
+    </Step>
+    <Step name="reject-alias-script-with-alias-fixes">
+      <UseFixture name="alias-conflict" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "meta:version" }} />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"[^\"]*commandAliases\\.custom\\.version: app:version[^\"]*commandAliases\\.disabled" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"script\\.front-matter\",\\s*\"reason\":\\s*\"built-in-alias\"[^}]*meta:version" } }} />
+    </Step>
+    <Step name="remap-alias-to-script">
+      <UseFixture name="alias-conflict-remapped" />
+      <Run command="lando app:trust" />
+      <Verify command="lando version --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"app:version\"[\\s\\S]*script version" } }} />
+    </Step>
+    <Step name="disable-alias-for-script">
+      <UseFixture name="alias-conflict-disabled" />
+      <Run command="lando app:trust" />
+      <Verify command="lando app:version --format=json" expect={{ stdout: { regex: "script version" } }} />
+      <Verify command="lando version --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCommandError\"" } }} />
     </Step>
     <Step name="cleanup-command-conflict">
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="reserved-name-script" render={false} reason="Regression: a scratch-name script fails only when it runs, not the rebuild">
+    <Step name="refresh-keeps-siblings">
+      <UseFixture name="reserved-name-script" />
+      <Run command="lando app:trust" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"commandsCompiled\":\\s*3" } }} />
+      <Verify command="lando hello --format=json" expect={{ stdout: { regex: "hello script" } }} />
+    </Step>
+    <Step name="refuse-reserved-scripts">
+      <Run command="lando app:run --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "apps:scratch:run" }} />
+      <Verify command="lando app:run --format=json" expectExit={1} expect={{ stdout: { regex: "\"remediation\":\\s*\"Rename script-backed tooling task app:run\\.", not: { regex: "commandAliases\\.(custom|disabled)" } } }} />
+      <Verify command="lando app:scratch:clean --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandAliasConflictError\"[\\s\\S]*\"remediation\":\\s*\"Rename script-backed tooling task app:scratch:clean\\." } }} />
+    </Step>
+    <Step name="cleanup-reserved-name-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
 
-If you started the app for the smoke test, run `lando destroy -y` when you are done to remove its containers and networks. `dist/` and `.env` stay on your host until you delete them.
+If you started the app for the smoke test, run `lando destroy --keep-data` when you are done to remove its containers and networks. `dist/` and `.env` stay on your host until you delete them.
 
-## Next
+## Add related tooling
 
-- [Declare flags and args on a tooling task](../flags-and-args/)
-- [Set tooling defaults and command aliases](../defaults-and-aliases/)
+- [Declare flags and args on a tooling task](./flags-and-args.mdx)
+- [Set tooling defaults and command aliases](./defaults-and-aliases.mdx)

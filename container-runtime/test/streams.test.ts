@@ -26,8 +26,8 @@ describe("container stream protocol helpers", () => {
     merged.set(stdout);
     merged.set(stderr, stdout.length);
 
-    expect(decode(merged.slice(0, 6))).toEqual([]);
-    expect(decode(merged.slice(6))).toEqual([
+    expect(decode.feed(merged.slice(0, 6))).toEqual([]);
+    expect(decode.feed(merged.slice(6))).toEqual([
       { stream: "stdout", payload: bytes("hello") },
       { stream: "stderr", payload: bytes("bad") },
     ]);

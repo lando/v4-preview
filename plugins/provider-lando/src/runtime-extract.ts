@@ -1,10 +1,22 @@
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { gunzipSync, inflateRawSync } from "node:zlib";
-
-import { Clock, Effect } from "effect";
-
+import { MANAGED_RUNTIME_BUNDLE_MARKER as MARKER_FILE } from "@lando/container-runtime/podman/managed-status";
+import {
+  hasManagedBundleEntrypoints,
+  readManagedBundleMarker,
+} from "@lando/container-runtime/podman/managed-status-io";
 import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
+import { Clock, Effect } from "effect";
+
+import { isUsableManagedCatatonit, verifyManagedCatatonitNotices } from "./catatonit-installation.ts";
+import { verifyStaticCatatonit } from "./catatonit-payload.ts";
+import {
+  type CatatonitPackage,
+  catatonitPackageForArch,
+  managedCatatonitPath,
+  runtimeRecipeIncludesNativeInitHelper,
+} from "./catatonit-pins.ts";
 
 const PROVIDER_ID = "lando";
 const OPERATION = "setup";
@@ -55,6 +67,10 @@ export interface InstallRuntimeBundleOptions {
   readonly platform: HostPlatform;
   readonly extractImpl?: ExtractEntries;
   readonly maxDecompressedBytes?: number | undefined;
+  /** Host arch used to select the catatonit pin for helper-bearing Linux payloads. */
+  readonly arch?: string | undefined;
+  /** Test override for the native-init helper pin. */
+  readonly nativeInitHelper?: CatatonitPackage | undefined;
 }
 
 export interface InstallRuntimeBundleResult {
@@ -68,7 +84,6 @@ const ZIP_LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 const ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014b50;
 const ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
 const ZIP_DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
-const MARKER_FILE = ".runtime-installed-version";
 
 const isGzip = (bytes: Uint8Array): boolean => bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 const isZip = (bytes: Uint8Array): boolean => bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
@@ -331,28 +346,12 @@ const stringJoin = (base: string, relativePath: string): string => {
   return `${base}/${relativePath}`;
 };
 
-const markerPath = (runtimeBinDir: string): string => stringJoin(runtimeBinDir, MARKER_FILE);
-
-const readInstalledVersion = (runtimeBinDir: string): Effect.Effect<string | undefined, never> =>
-  Effect.promise(() =>
-    readFile(markerPath(runtimeBinDir), "utf8").then(
-      (content) => content.trim(),
-      () => undefined,
-    ),
-  );
-
-const runtimeEntrypointNames = (platform: HostPlatform): readonly string[] =>
-  hostPlatformFamily(platform) === "win32" ? ["podman.exe", "gvproxy.exe", "win-sshproxy.exe"] : ["podman"];
+/** Version recorded by the last runtime extraction into `runtimeBinDir`, if any. */
+export const readInstalledVersion = (runtimeBinDir: string): Effect.Effect<string | undefined, never> =>
+  Effect.promise(() => readManagedBundleMarker(runtimeBinDir).catch(() => undefined));
 
 const hasInstalledRuntimeEntrypoint = (runtimeBinDir: string, platform: HostPlatform): Promise<boolean> =>
-  Promise.all(
-    runtimeEntrypointNames(platform).map((name) =>
-      access(stringJoin(runtimeBinDir, name)).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  ).then((results) => results.every(Boolean));
+  hasManagedBundleEntrypoints(runtimeBinDir, platform).catch(() => false);
 
 const toExtractError = (message: string, cause: unknown): ProviderRuntimeExtractError =>
   cause instanceof ProviderRuntimeExtractError ? cause : new ProviderRuntimeExtractError(message, cause);
@@ -394,17 +393,82 @@ const stripRuntimeBinPrefix = (safePath: string, stripTopLevelBin: boolean): str
   return safePath.startsWith("bin/") ? safePath.slice("bin/".length) : safePath;
 };
 
+const resolveNativeInitHelperPackage = (
+  platform: HostPlatform,
+  arch: string | undefined,
+  override: CatatonitPackage | undefined,
+): CatatonitPackage | undefined => {
+  if (hostPlatformFamily(platform) !== "linux") return undefined;
+  if (override !== undefined) return override;
+  return catatonitPackageForArch(arch ?? process.arch);
+};
+
+const verifyHelperEntryBytes = (bytes: Uint8Array, pkg: CatatonitPackage): void => {
+  try {
+    verifyStaticCatatonit(bytes, pkg);
+  } catch (cause) {
+    throw new ProviderRuntimeExtractError(
+      "Runtime bundle native init helper failed verification.",
+      cause,
+      "The Lando runtime bundle appears corrupt or unsafe. Retry `lando setup`; if it fails again, report the runtime bundle artifact.",
+    );
+  }
+};
+
+/** Notice/license texts keep archive modes; other runtime members stay executable. */
+const extractedFileMode = (safePath: string, mode: number): number => {
+  const underLicenses = safePath === "licenses" || safePath.startsWith("licenses/");
+  if (!underLicenses) return 0o755;
+  const bits = mode & 0o777;
+  if (bits === 0) return 0o644;
+  // Drop execute and shared write bits on notice payloads.
+  return bits & 0o644 || 0o644;
+};
+
+const helperReadyOnDisk = async (
+  runtimeBinDir: string,
+  pkg: CatatonitPackage | undefined,
+  requireHelper: boolean,
+): Promise<boolean> => {
+  if (pkg === undefined) return !requireHelper;
+  const path = managedCatatonitPath(runtimeBinDir);
+  const usable = await isUsableManagedCatatonit(path, pkg);
+  if (usable) return true;
+  return !requireHelper;
+};
+
+const noticesReadyOnDisk = async (
+  runtimeBinDir: string,
+  pkg: CatatonitPackage | undefined,
+  requireHelper: boolean,
+): Promise<boolean> => {
+  if (!requireHelper || pkg === undefined) return true;
+  return verifyManagedCatatonitNotices(runtimeBinDir, pkg);
+};
+
 export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundle")(function* (
   options: InstallRuntimeBundleOptions,
 ): Effect.fn.Return<InstallRuntimeBundleResult, ProviderRuntimeExtractError> {
   const family = hostPlatformFamily(options.platform);
+  const helperPkg = resolveNativeInitHelperPackage(options.platform, options.arch, options.nativeInitHelper);
+  const requireHelper = family === "linux" && runtimeRecipeIncludesNativeInitHelper(options.version);
+  if (requireHelper && helperPkg === undefined) {
+    return yield* Effect.fail(
+      new ProviderRuntimeExtractError(
+        `No pinned native init helper is available for ${options.platform}/${options.arch ?? process.arch}.`,
+      ),
+    );
+  }
   const installedVersion = yield* readInstalledVersion(options.runtimeBinDir);
-  const entrypointReady =
-    installedVersion === options.version
-      ? yield* Effect.promise(() => hasInstalledRuntimeEntrypoint(options.runtimeBinDir, options.platform))
-      : false;
-  if (entrypointReady) {
-    return { installed: false, runtimeBinDir: options.runtimeBinDir, version: options.version };
+  if (installedVersion === options.version) {
+    const ready = yield* Effect.tryPromise({
+      try: async () =>
+        (await hasInstalledRuntimeEntrypoint(options.runtimeBinDir, options.platform)) &&
+        (await helperReadyOnDisk(options.runtimeBinDir, helperPkg, requireHelper)) &&
+        (await noticesReadyOnDisk(options.runtimeBinDir, helperPkg, requireHelper)),
+      catch: (cause) => toExtractError("Cannot verify the installed runtime helper and notices.", cause),
+    });
+    if (ready) return { installed: false, runtimeBinDir: options.runtimeBinDir, version: options.version };
   }
 
   const clock = yield* Clock.Clock;
@@ -426,15 +490,15 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
           normalizedEntries.every((entry) => entry.safePath === "bin" || entry.safePath.startsWith("bin/"));
         let fileCount = 0;
         await rm(tempDir, { recursive: true, force: true });
-        await mkdir(tempDir, { recursive: true });
+        await mkdir(tempDir, { recursive: true, mode: 0o755 });
         for (const entry of normalizedEntries) {
           const safePath = stripRuntimeBinPrefix(entry.safePath, stripTopLevelBin);
           if (safePath === "") continue;
           const target = stringJoin(tempDir, safePath);
-          await mkdir(stringParentDir(target), { recursive: true });
-          await writeFile(target, entry.bytes);
+          await mkdir(stringParentDir(target), { recursive: true, mode: 0o755 });
+          await writeFile(target, entry.bytes, { mode: 0o644 });
           if (family !== "win32") {
-            await chmod(target, 0o755);
+            await chmod(target, extractedFileMode(safePath, entry.mode));
           }
           fileCount += 1;
         }
@@ -442,12 +506,50 @@ export const installRuntimeBundle = Effect.fn("ProviderLando.installRuntimeBundl
           throw new ProviderRuntimeExtractError("Runtime bundle archive does not contain any files.");
         }
         if (!(await hasInstalledRuntimeEntrypoint(tempDir, options.platform))) {
+          const requiredEntrypoints =
+            family === "win32" ? "podman.exe, gvproxy.exe, win-sshproxy.exe" : "podman";
           throw new ProviderRuntimeExtractError(
-            `Runtime bundle archive is missing required ${options.platform} entrypoints: ${runtimeEntrypointNames(options.platform).join(", ")}.`,
+            `Runtime bundle archive is missing required ${options.platform} entrypoints: ${requiredEntrypoints}.`,
           );
         }
-        await writeFile(markerPath(tempDir), options.version);
-        await mkdir(stringParentDir(options.runtimeBinDir), { recursive: true });
+        if (family === "linux" && helperPkg !== undefined) {
+          const helperEntries = normalizedEntries
+            .map((entry) => ({
+              ...entry,
+              safePath: stripRuntimeBinPrefix(entry.safePath, stripTopLevelBin),
+            }))
+            .filter((entry) => entry.safePath === "catatonit");
+          if (helperEntries.length > 1) {
+            throw new ProviderRuntimeExtractError(
+              "Runtime bundle archive contains multiple native init helper payloads.",
+            );
+          }
+          const helperEntry = helperEntries[0];
+          if (requireHelper && helperEntry === undefined) {
+            throw new ProviderRuntimeExtractError(
+              `Helper-bearing runtime bundle ${options.version} is missing the required catatonit helper.`,
+            );
+          }
+          if (helperEntry !== undefined) {
+            verifyHelperEntryBytes(helperEntry.bytes, helperPkg);
+          }
+          if (requireHelper || helperEntry !== undefined) {
+            if (!(await isUsableManagedCatatonit(managedCatatonitPath(tempDir), helperPkg))) {
+              throw new ProviderRuntimeExtractError(
+                "Runtime bundle native init helper is missing or failed verification after extraction.",
+              );
+            }
+          }
+          if (requireHelper) {
+            if (!(await verifyManagedCatatonitNotices(tempDir, helperPkg))) {
+              throw new ProviderRuntimeExtractError(
+                "Helper-bearing runtime bundle is missing verified native init license notices at licenses/catatonit.",
+              );
+            }
+          }
+        }
+        await writeFile(stringJoin(tempDir, MARKER_FILE), options.version, { mode: 0o644 });
+        await mkdir(stringParentDir(options.runtimeBinDir), { recursive: true, mode: 0o755 });
         await replaceRuntimeBinDir(tempDir, options.runtimeBinDir, clock.currentTimeMillisUnsafe());
       } catch (cause) {
         await rm(tempDir, { recursive: true, force: true });

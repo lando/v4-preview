@@ -1,15 +1,12 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { ComposeKeyRejectedError, LandofileParseError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
-
 import { composeServiceDispositions } from "@lando/sdk/landofile";
-import { resolveAuthoredIncludes as resolveLandofileIncludesPackage } from "./include-pipeline.ts";
+import type { LandofileShape } from "@lando/sdk/schema";
+import { Effect } from "effect";
+import { resolveAuthoredDocument as resolveLandofileIncludesPackage } from "./include-pipeline.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 const resolveLandofileIncludes = (options: Parameters<typeof resolveLandofileIncludesPackage>[0]) =>
@@ -68,6 +65,15 @@ describe("Compose include fragments", () => {
     const remediation = composeServiceDispositions.container_name?.remediation;
     if (remediation === undefined) throw new Error("container_name must declare remediation");
     expect(error.remediation).toBe(remediation);
+  });
+
+  test("locates an invalid service name in a top-level Compose include", async () => {
+    const file = join(appRoot, "frag.yml");
+    await writeFile(file, "services:\n  bad/name:\n    image: nginx\n");
+    await expect(resolve({ include: ["./frag.yml"] }, appRoot)).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [{ path: ["services", "bad/name"], source: { file, path: ["services", "bad/name"] } }],
+    });
   });
 
   test("merges a top-level Compose include when the fragment declares a service", async () => {

@@ -1,25 +1,26 @@
 {
   "name": "@lando/service-lando",
-  "description": "The opinionated `lando` service base \u2014 boot scaffolding, env layer, packages, app mounts, healthchecks, certs, SSH agent, and run hooks.",
-  "version": "0.0.0",
+  "description": "Bundled service types and shared features for the `lando` service base.",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "plugins/service-lando"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./php-internals": "./src/php-internals.ts"
+    "./php-internals": "./src/php-internals.ts",
+    "./services/default-images": "./src/services/default-images.ts"
   },
   "files": [
     "./src",
@@ -38,19 +39,19 @@
     "@lando/sdk": "workspace:*"
   },
   "dependencies": {
+    "@lando/container-runtime": "workspace:*",
     "effect": "catalog:",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   },
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   },
   "devDependencies": {
-    "@lando/container-runtime": "workspace:*",
     "@lando/engine": "workspace:*",
     "@lando/provider-docker": "workspace:*",
     "@lando/provider-lando": "workspace:*",
-    "@types/semver": "^7.7.1"
+    "@types/semver": "^7.8.0"
   }
 }

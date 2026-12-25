@@ -1,9 +1,9 @@
 # lando-lint: expect-invalid deliberate invalid build user for build-steps guide
 name: build-steps-invalid-user
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     build:
       artifact:
         - run: apt-get install -y jq

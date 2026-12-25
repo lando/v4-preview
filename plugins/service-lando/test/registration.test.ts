@@ -1,13 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { AppPlan, LandofileShape, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry } from "@lando/sdk/services";
-
+import { makeLandoPaths } from "@lando/paths";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { LandofileValidationError } from "@lando/sdk/errors";
+import { describeFailure } from "@lando/sdk/renderer";
+import {
+  AppPlan,
+  LandofileShape,
+  PortablePath,
+  ProviderId,
+  type ServiceConfig,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
+import { PathsService, PluginRegistry } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { globalServices, services } from "../src/index.ts";
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
+import { mssqlHealthcheck } from "../src/services/mssql-healthcheck.ts";
+import { SUPPORTED_PHP_FRAMEWORKS } from "../src/services/php.ts";
+import { SUPPORTED_PYTHON_FRAMEWORKS } from "../src/services/python.ts";
+import { rabbitmqProbes } from "../src/services/rabbitmq-probes.ts";
+import { SUPPORTED_RUBY_FRAMEWORKS } from "../src/services/ruby.ts";
+import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { compileTestLandofile } from "./support/compiled-landofile.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
 import { expectPhpFpmPathInfoWire } from "./support/php-fpm-path-info-wire.ts";
@@ -19,6 +38,7 @@ const providerCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -27,7 +47,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -38,19 +57,24 @@ const providerCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: true,
   composeSpec: "native",
   providerExtensions: ["compose", "labels", "registryCredentials"],
 } as const;
 
-const registryLayer = Layer.merge(services, PluginRegistryLayer.layer);
+const registryLayer = Layer.mergeAll(services, PluginRegistryLayer.layer, BunFileSystem.layer);
 
 const plan = (landofile: LandofileShape) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (appPlanner) =>
-      appPlanner.plan(compileTestLandofile(landofile), providerCapabilities),
-    ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(registryLayer)),
+    planWithCapabilities(compileTestLandofile(landofile), providerCapabilities).pipe(
+      Effect.provide(
+        AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
+      ),
+      Effect.provide(registryLayer),
+    ),
   );
 
 describe("@lando/service-lando registration", () => {
@@ -65,6 +89,7 @@ describe("@lando/service-lando registration", () => {
     expect(manifest.contributes.serviceTypes).toEqual([
       "apache",
       "compose",
+      "desktop",
       "dotnet",
       "dotnet:8.0",
       "dotnet:9.0",
@@ -86,9 +111,6 @@ describe("@lando/service-lando registration", () => {
       "mssql:2019",
       "mssql:2022",
       "mysql",
-      "mysql:8.0",
-      "mysql:8.4",
-      "mysql:9.7",
       "nginx",
       "node",
       "node:lts",
@@ -103,6 +125,8 @@ describe("@lando/service-lando registration", () => {
       "php:8.4",
       "php:8.5",
       "php:8.6",
+      "adminer",
+      "adminer:6",
       "phpmyadmin",
       "phpmyadmin:5",
       "phpmyadmin:latest",
@@ -126,6 +150,7 @@ describe("@lando/service-lando registration", () => {
       "varnish",
       "varnish:6",
       "varnish:7",
+      "xhgui",
     ]);
   });
 
@@ -144,6 +169,15 @@ describe("@lando/service-lando registration", () => {
     expect(appPlan.provider).toBe(ProviderId.make("lando"));
     expect(appPlan.services[ServiceName.make("web")]?.type).toBe("node:lts");
     expect(appPlan.services[ServiceName.make("db")]?.type).toBe("postgres");
+    expect(appPlan.stores).toContainEqual({
+      name: "lando-cache-node-packages",
+      scope: "global",
+      kind: "cache",
+      key: "node-packages",
+    });
+    expect(appPlan.services[ServiceName.make("web")]?.environment.NODE_OPTIONS).toBe(
+      "--require=/usr/local/lib/lando/node-package-cache.cjs",
+    );
   });
 
   test("AppPlanner composes RabbitMQ, MinIO, and LocalStack through PluginRegistry", async () => {
@@ -153,7 +187,11 @@ describe("@lando/service-lando registration", () => {
       runtime: 4,
       services: {
         [ServiceName.make("queue")]: { type: "rabbitmq" },
-        [ServiceName.make("object-store")]: { type: "minio", database: "uploads" },
+        [ServiceName.make("object-store")]: {
+          type: "minio",
+          bucket: "uploads",
+          image: "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z",
+        },
         [ServiceName.make("aws")]: { type: "localstack" },
       },
     };
@@ -178,13 +216,18 @@ describe("@lando/service-lando registration", () => {
     expect(queue.mounts).toContainEqual({
       origin: "service",
       type: "volume",
-      store: "catalog-app-rabbitmq-data",
+      store: "lando-catalog-app--queue--rabbitmq-data",
       target: PortablePath.make("/var/lib/rabbitmq"),
       readOnly: false,
     });
-    expect(queue.healthcheck?.command).toEqual(["rabbitmq-diagnostics", "-q", "ping"]);
+    const queueProbes = rabbitmqProbes(5672);
+    expect(queue.healthcheck).toEqual(queueProbes.healthcheck);
+    expect(queue.readiness).toEqual(queueProbes.readiness);
 
-    expect(objectStore.artifact).toEqual({ kind: "ref", ref: "quay.io/minio/minio:latest" });
+    expect(objectStore.artifact).toEqual({
+      kind: "ref",
+      ref: "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z",
+    });
     expect(
       objectStore.endpoints.flatMap((endpoint) =>
         "port" in endpoint ? [[endpoint.protocol, endpoint.port]] : [],
@@ -195,12 +238,13 @@ describe("@lando/service-lando registration", () => {
     ]);
     expect(objectStore.environment.MINIO_BUCKET).toBe("uploads");
     expect(objectStore.command).toEqual([
-      "mkdir -p /data/$MINIO_BUCKET && exec minio server /data --address :9000 --console-address :9001",
+      'mkdir -p /data/$MINIO_BUCKET && exec minio server /data --address :9000 --console-address :9001 "$@"',
+      "minio",
     ]);
     expect(objectStore.mounts).toContainEqual({
       origin: "service",
       type: "volume",
-      store: "catalog-app-minio-data",
+      store: "lando-catalog-app--object-store--minio-data",
       target: PortablePath.make("/data"),
       readOnly: false,
     });
@@ -213,7 +257,7 @@ describe("@lando/service-lando registration", () => {
     expect(aws.mounts).toContainEqual({
       origin: "service",
       type: "volume",
-      store: "catalog-app-localstack-data",
+      store: "lando-catalog-app--aws--localstack-data",
       target: PortablePath.make("/var/lib/localstack"),
       readOnly: false,
     });
@@ -289,14 +333,12 @@ describe("@lando/service-lando registration", () => {
               service,
               appName: "tooling-app",
               appRoot: "/srv/apps/tooling-app",
-              provider: ProviderId.make("lando"),
-              primary: true,
               metadata: {
                 resolvedAt: "2026-05-18T08:00:00Z",
                 source: "@lando/service-lando/test/registration",
                 runtime: 4,
               },
-              capabilities: providerCapabilities,
+              placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities },
             }),
           ),
         ).pipe(Effect.provide(registryLayer)),
@@ -338,7 +380,7 @@ describe("@lando/service-lando registration", () => {
       kind: "cache",
       key: "nuget",
     });
-    expect(api.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(api.command).toEqual(["tail", "-f", "/dev/null"]);
   });
 
   test("AppPlanner composes mssql environment, storage, and healthcheck through PluginRegistry", async () => {
@@ -358,39 +400,18 @@ describe("@lando/service-lando registration", () => {
     expect(database.environment).toMatchObject({ ACCEPT_EULA: "Y", MSSQL_PID: "Developer" });
     const saPassword = database.environment.SA_PASSWORD;
     if (typeof saPassword !== "string") throw new Error("default mssql SA_PASSWORD must be literal");
-    expect(saPassword).toStartWith("Lando!");
+    expect(saPassword).toBe(MSSQL_DEFAULT_PASSWORD);
     expect(database.environment.SQLCMDPASSWORD).toBe(saPassword);
     expect(database.environment.LANDO_DB_USER).toBe("sa");
     expect(database.environment.LANDO_DB_PASSWORD).toBe(saPassword);
     expect(database.mounts).toContainEqual({
       origin: "service",
       type: "volume",
-      store: "sql-app-mssql-data",
+      store: "lando-sql-app--database--mssql-data",
       target: PortablePath.make("/var/opt/mssql"),
       readOnly: false,
     });
-    expect(database.healthcheck?.command).toEqual([
-      "/bin/bash",
-      "-c",
-      'export SQLCMDPASSWORD="$SA_PASSWORD"; exec "$@"',
-      "lando-mssql-health",
-      "/opt/mssql-tools18/bin/sqlcmd",
-      "-S",
-      "localhost,1433",
-      "-U",
-      "sa",
-      "-C",
-      "-b",
-      "-r1",
-      "-d",
-      "master",
-      "-l",
-      "2",
-      "-t",
-      "5",
-      "-Q",
-      "IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = N'sql-app' AND state_desc = 'ONLINE' AND HAS_DBACCESS(name) = 1) THROW 50000, 'Database is not accessible', 1;",
-    ]);
+    expect(database.healthcheck?.command).toEqual([...mssqlHealthcheck(1433)]);
   });
 
   for (const phpmyadminType of ["phpmyadmin", "phpmyadmin:5", "phpmyadmin:latest"] as const) {
@@ -436,7 +457,7 @@ describe("@lando/service-lando registration", () => {
         [ServiceName.make("pma")]: {
           type: "phpmyadmin",
           hosts: ["db-a", "db-b"],
-          creds: { user: "pmauser", password: "pmapass", database: "pmadb" },
+          creds: { user: "pmauser", password: "pmapass" },
           certs: false,
         },
       },
@@ -483,15 +504,15 @@ describe("@lando/service-lando registration", () => {
     if (web === undefined || api === undefined) throw new Error("php services missing");
 
     expect(web.type).toBe("php:8.2");
-    expect(String(web.workingDirectory)).toBe("/app/web");
+    expect(String(web.workingDirectory)).toBe("/app");
     expect(web.environment.LANDO_APP_NAME).toBe("php-app");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("php:8.2");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/web");
-    expect(web.healthcheck?.kind).toBe("command");
-    expect(web.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/80"]);
+    expect(web.healthcheck?.kind).toBe("tcp");
+    expect(web.healthcheck).toEqual(tcpProbe(80, 10));
 
     expect(api.type).toBe("php:8.3");
-    expect(String(api.workingDirectory)).toBe("/app/public");
+    expect(String(api.workingDirectory)).toBe("/app");
     expect(api.environment.LANDO_SERVICE_TYPE).toBe("php:8.3");
     expect(api.environment.LANDO_WEBROOT).toBe("/app/public");
   });
@@ -512,24 +533,35 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("python:3.12");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("python:3.12");
-    expect(web.environment.DJANGO_SETTINGS_MODULE).toBe("config.settings");
+    expect(web.environment.DJANGO_SETTINGS_MODULE).toBeUndefined();
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(8000);
 
     expect(api.type).toBe("python:3.12");
-    expect(api.environment.FLASK_APP).toBe("app");
+    expect(api.environment.FLASK_APP).toBeUndefined();
+    expect(api.environment.FLASK_RUN_HOST).toBe("0.0.0.0");
     expect(api.healthcheck).toBeUndefined();
     expect(firstEndpointPort(api)).toBe(5000);
   });
 
   test("AppPlanner rejects unsupported python versions with Python-family remediation", async () => {
-    await expect(
-      plan({
-        name: "py-bad",
-        runtime: 4,
-        services: { [ServiceName.make("web")]: { type: "python:3.11" } },
-      }),
-    ).rejects.toThrow(/Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/);
+    const pending = plan({
+      name: "py-bad",
+      runtime: 4,
+      services: { [ServiceName.make("web")]: { type: "python:3.11" } },
+    });
+    const failure = await pending.catch((error: unknown) => {
+      if (!(error instanceof LandofileValidationError)) throw error;
+      return error;
+    });
+    if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
+    expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
+    expect(failure.issues[0]?.message).toMatch(
+      /Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/,
+    );
+    expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toMatch(
+      /services\.web\.type:.*Supported alternatives:.*python:3\.12/,
+    );
   });
 
   test.each(["8.0", "9.0"])(
@@ -541,11 +573,19 @@ describe("@lando/service-lando registration", () => {
           runtime: 4,
           services: { [ServiceName.make("web")]: { type: `php:${version}` } },
         }),
-      ).rejects.toThrow(
-        new RegExp(
-          `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
-        ),
-      );
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            path: ["services", "web", "type"],
+            message: expect.stringMatching(
+              new RegExp(
+                `Unsupported service type php:${version.replace(".", "\\.")}.*Supported alternatives:.*php:8\\.1.*php:8\\.5`,
+              ),
+            ),
+          }),
+        ],
+      });
     },
   );
 
@@ -565,7 +605,8 @@ describe("@lando/service-lando registration", () => {
 
     expect(web.type).toBe("ruby:3.3");
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("ruby:3.3");
-    expect(web.environment.RAILS_ENV).toBe("development");
+    expect(web.environment.RAILS_ENV).toBeUndefined();
+    expect(web.environment.RAILS_LOG_TO_STDOUT).toBe("true");
     expect(web.environment.LANDO_WEBROOT).toBe("/app/public");
     expect(web.healthcheck).toBeUndefined();
     expect(firstEndpointPort(web)).toBe(3000);
@@ -583,7 +624,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "ruby:3.2" } },
       }),
-    ).rejects.toThrow(/Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type ruby:3\.2.*Supported alternatives:.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves go:1.22 and go:1.23 through PluginRegistry with framework=none defaults", async () => {
@@ -621,7 +672,17 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "go:1.21" } },
       }),
-    ).rejects.toThrow(/Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/);
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/,
+          ),
+        }),
+      ],
+    });
   });
 
   test("AppPlanner resolves explicit static:nginx through PluginRegistry as static:nginx alias", async () => {
@@ -644,9 +705,38 @@ describe("@lando/service-lando registration", () => {
         runtime: 4,
         services: { [ServiceName.make("web")]: { type: "totally-fake-type" } },
       }),
-    ).rejects.toThrow(
-      /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
+    ).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "type"],
+          message: expect.stringMatching(
+            /Unsupported service type totally-fake-type.*Registered service types:.*node:22.*node:lts.*php:8\.1.*php:8\.4.*postgres.*python:3\.12.*ruby:3\.3/,
+          ),
+        }),
+      ],
+    });
+  });
+
+  test("AppPlanner keeps a catalog listener for an authored TCP follow-up command", async () => {
+    const appPlan = await plan(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "tcp-follow-up",
+        runtime: 4,
+        services: {
+          [ServiceName.make("queue")]: {
+            type: "rabbitmq",
+            readiness: { kind: "tcp", command: ["rabbitmq-diagnostics", "-q", "ping"] },
+          },
+        },
+      }),
     );
+    const queue = appPlan.services[ServiceName.make("queue")];
+    expect(queue?.readiness).toMatchObject({
+      kind: "tcp",
+      target: { port: 5672, transport: "tcp", names: [], primary: false },
+      command: ["rabbitmq-diagnostics", "-q", "ping"],
+    });
   });
 
   test("AppPlanner composes Tomcat and Varnish through PluginRegistry", async () => {
@@ -668,9 +758,9 @@ describe("@lando/service-lando registration", () => {
     }
 
     expect(java.artifact).toEqual({ kind: "ref", ref: TOMCAT_CATALOG["11"].image });
-    expect(java.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]);
+    expect(java.healthcheck).toEqual(tcpProbe(8080, 20));
     expect(cache.artifact).toEqual({ kind: "ref", ref: "varnish:7" });
-    expect(cache.healthcheck?.command).toEqual(["varnishadm", "ping"]);
+    expect(cache.healthcheck).toEqual(tcpProbe(80, 5));
     expect(cache.dependsOn).toEqual([
       { service: ServiceName.make("appserver"), condition: "service_healthy", required: true },
     ]);
@@ -700,7 +790,38 @@ describe("@lando/service-lando registration", () => {
         : "";
     expect(command).toContain("fastcgi_pass appserver:9070");
     expectPhpFpmPathInfoWire(command);
+    expect(command).not.toContain("location ~* ^/");
     expect(appserver.command?.[2]).toContain("listen = 9070");
+  });
+
+  test("AppPlanner denies PHP under nginx uploadDirs inside FastCGI", async () => {
+    const landofile: LandofileShape = {
+      name: "php-fpm-nginx-upload-dirs",
+      runtime: 4,
+      services: {
+        [ServiceName.make("appserver")]: { type: "php:8.3", via: "fpm", port: 9070 },
+        [ServiceName.make("edge")]: {
+          type: "nginx",
+          backend: "appserver",
+          uploadDirs: ["sites/*/files"],
+        },
+      },
+    };
+
+    const appPlan = await plan(landofile);
+    const edge = appPlan.services[ServiceName.make("edge")];
+    if (edge === undefined) throw new Error("nginx uploadDirs planner service missing");
+
+    const command = Array.isArray(edge.command)
+      ? edge.command.join(" ")
+      : typeof edge.command === "string"
+        ? edge.command
+        : "";
+    const deny = `if ($fastcgi_script_name ~* "^/(?:${uploadDirRegex("sites/*/files")})/") { return 403; }`;
+    expect(command).toContain(deny);
+    expect(command.indexOf(deny)).toBeGreaterThan(command.indexOf("fastcgi_split_path_info"));
+    expect(command.indexOf(deny)).toBeLessThan(command.indexOf("if (!-f"));
+    expectPhpFpmPathInfoWire(command);
   });
 
   test("AppPlanner installs PHP db clients from sibling database types", async () => {
@@ -709,7 +830,7 @@ describe("@lando/service-lando registration", () => {
       runtime: 4,
       services: {
         [ServiceName.make("web")]: { type: "php:8.2" },
-        [ServiceName.make("api")]: { type: "php:8.3", db_client: "postgres:16" },
+        [ServiceName.make("api")]: { type: "php:8.3", dbClient: "postgres:16" },
         [ServiceName.make("db")]: { type: "mysql" },
         [ServiceName.make("cache")]: { type: "redis" },
       },
@@ -751,5 +872,48 @@ describe("@lando/service-lando registration", () => {
     };
 
     await expect(plan(landofile)).rejects.toThrow(/missing service missing.*service_healthy/);
+  });
+
+  test("no language service type or framework preset exports framework/entrypoint selector env vars", async () => {
+    const forbiddenSelectorEnv = [
+      "NODE_ENV",
+      "RAILS_ENV",
+      "RACK_ENV",
+      "DJANGO_SETTINGS_MODULE",
+      "FLASK_APP",
+      "APP_ENV",
+      "SYMFONY_ENV",
+    ] as const;
+
+    const servicesToCheck: Record<ServiceName, ServiceConfig> = {
+      [ServiceName.make("node-svc")]: { type: "node:22" },
+      [ServiceName.make("go-svc")]: { type: "go:1.22" },
+      [ServiceName.make("dotnet-svc")]: { type: "dotnet:9.0" },
+    };
+
+    for (const framework of SUPPORTED_PHP_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`php-${framework}`)] = { type: "php:8.3", framework };
+    }
+    for (const framework of SUPPORTED_PYTHON_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`python-${framework}`)] = { type: "python:3.12", framework };
+    }
+    for (const framework of SUPPORTED_RUBY_FRAMEWORKS) {
+      servicesToCheck[ServiceName.make(`ruby-${framework}`)] = { type: "ruby:3.3", framework };
+    }
+
+    const appPlan = await plan({
+      name: "selector-env-check",
+      runtime: 4,
+      services: servicesToCheck,
+    });
+
+    for (const [serviceName, servicePlan] of Object.entries(appPlan.services)) {
+      for (const envKey of forbiddenSelectorEnv) {
+        expect(
+          Object.hasOwn(servicePlan.environment, envKey),
+          `service ${serviceName} (${servicePlan.type}) must not export ${envKey}`,
+        ).toBe(false);
+      }
+    }
   });
 });

@@ -1,37 +1,36 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { meanDecomposer } from "../../src/recipes/builtin/mean/decomposer.ts";
-import { meanRecipeYaml } from "../../src/recipes/builtin/mean/manifest.ts";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "../../src/recipes/builtin/mean/scaffold.ts";
-import {
-  MEAN_CONTENT_DIGEST,
-  meanDefaults,
-  meanProducer,
-  meanSnapshot,
-} from "../../src/recipes/builtin/mean/snapshot.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: meanDecomposer,
+  defaults: meanDefaults,
+  producer: meanProducer,
+  snapshot: meanSnapshot,
+  contentDigest: MEAN_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("mean");
+
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const defaults = { ...meanDefaults };
 const validInput: RecipeDecomposeInput = { producer: meanProducer, options: defaults, secrets: {} };
 const decomposer = meanDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const decompose = (options: RecipeDecomposeInput["options"]) =>
   Effect.runSync(decomposer.decompose({ producer: meanProducer, options, secrets: {} }));
-const authoringOf = (options: RecipeDecomposeInput["options"]) => {
-  const { recipe: _recipe, ...authoring } = decompose(options).fragment;
+
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(meanRecipeYaml));
 
 describe("mean decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -51,38 +50,43 @@ describe("mean decomposition", () => {
     const result = decompose(defaults);
     const provenance = { id: "mean", version: "0.1.0", producer: meanProducer, options: defaults };
     expect(result.provenance).toEqual(provenance);
-    expect(result.fragment).toEqual({
+    expect(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
+      primary: "api",
       recipe: provenance,
       services: {
         api: {
           type: "node:{{ recipe.node }}",
-          primary: true,
           port: 3000,
-          command: "npm install --no-audit --no-fund && exec node server.js",
+          command: [":node-install-run", "start"],
           environment: {
-            NODE_ENV: "development",
-            PORT: 3000,
-            MONGO_URL:
-              "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
+            MONGO_URL: "{{ services.database.connectionUrl }}",
           },
-          dependsOn: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "mongodb" },
       },
       tooling: {
-        npm: { service: "api", description: "Run npm inside the api service.", cmds: ["npm"] },
-        node: { service: "api", description: "Run Node inside the api service.", cmds: ["node"] },
+        node: {
+          service: "api",
+          description: "Run Node inside the api service.",
+          cmds: ["node"],
+          wrapper: true,
+        },
       },
     });
   });
 
   test("appends the cache when nondefault options enable Redis", () => {
-    const { services } = authoringOf({ node: "22", redis: true });
-    expect(services.api.environment.REDIS_URL).toBe("redis://cache:6379");
-    expect(services.api.dependsOn).toEqual(["database", "cache"]);
-    expect(services.cache?.type).toBe("redis");
+    const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+      authoringOf({ node: "22", redis: true }).services,
+    );
+    expect(services.api).toMatchObject({
+      environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
+      depends_on: ["database", "cache"],
+    });
+    expect(services.cache).toMatchObject({ type: "redis" });
     expect(Object.keys(services)).toEqual(["api", "database", "cache"]);
   });
 
@@ -103,40 +107,35 @@ describe("mean decomposition", () => {
     }
   });
 
-  test("publishes the auxiliary inventory with declared files and postInit", () => {
+  test("publishes the auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-      { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-      { src: "templates/server.js.tmpl", dest: "server.js", template: true },
+      { src: "templates/package.json.tmpl", dest: "package.json" },
+      { src: "templates/server.js.tmpl", dest: "server.js" },
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
-      { dest: "package.json", digest: recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE), template: true },
-      { dest: "server.js", digest: recipeAssetDigest(MEAN_SERVER_JS), template: true },
+      { dest: "package.json", digest: recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE) },
+      { dest: "server.js", digest: recipeAssetDigest(MEAN_SERVER_JS) },
     ]);
     expect(recipeAssetDigest(MEAN_PACKAGE_JSON_TEMPLATE)).toBe(
       "sha256:494be86d9ac5c547086e9ad5a231f926852ada98db9dcd88412765bf0ca92cdb",
     );
     expect(recipeAssetDigest(MEAN_SERVER_JS)).toBe(
-      "sha256:540dfe82273a2308d18fe047c50788e950147abe7b970fab40d1738df4a9c9a9",
+      "sha256:c74f85eb2a02be9025f4b79b12c28e0b98f94f0e6540e8107302a7c2f9950ae3",
     );
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(MEAN_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(MEAN_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(meanSnapshot);
     expect(meanSnapshot.identity.contentDigest).toBe(MEAN_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
-    expect(MEAN_CONTENT_DIGEST).toBe(
-      "sha256:32b53b5bcf4b6deb9060cd5a7656e847ffab4b6d28e77edf9b26a037f9398186",
-    );
+    expect(MEAN_CONTENT_DIGEST).toBe(meanSnapshot.identity.contentDigest);
   });
 
   test.each([defaults, { node: "22", redis: false }, { node: "lts", redis: true }])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(meanSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(meanSnapshot, options, decompose(options)),
   );
 
   test("preserves neutral scaffold bytes when rendering the probe app", async () => {
@@ -144,7 +143,7 @@ describe("mean decomposition", () => {
     const packageJson = await source({ src: "templates/package.json", dest: "package.json" });
     expect(packageJson).toBe(MEAN_PACKAGE_JSON_TEMPLATE);
     if (packageJson === undefined) throw new Error("Missing package scaffold");
-    expect(renderAuxiliaryScaffold(packageJson, "probe")).toBe(
+    expect(await renderRecipeTemplate(packageJson, "probe")).toBe(
       MEAN_PACKAGE_JSON_TEMPLATE.replaceAll("{{ app.name }}", "probe"),
     );
     expect(await source({ src: "templates/server.js", dest: "server.js" })).toBe(MEAN_SERVER_JS);

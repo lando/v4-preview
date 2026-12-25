@@ -25,7 +25,6 @@ export const mcpCompletionFixture = async () => {
   const env = {
     ...inherited,
     LANDO_PROVIDER: "lando",
-    LANDO_TELEMETRY_ENABLED: "false",
     MCP_ACCEPTANCE_TOKEN: token,
   };
   const artifactRoot = process.env.LANDO_TEST_ARTIFACT_ROOT;
@@ -54,14 +53,14 @@ export const mcpCompletionFixture = async () => {
       "provider: lando",
       "router:",
       "  enabled: false",
+      "primary: app",
       "services:",
       "  app:",
       "    type: compose",
       "    image: docker.io/library/alpine:3.21",
       "    home: false",
       "    appMount: false",
-      "    workingDirectory: /",
-      "    primary: true",
+      "    working_dir: /",
       `    command: [sh, -c, ${JSON.stringify("printf 'quiet-ready\\n'; exec sleep infinity")}]`,
       "    environment:",
       `      MCP_ACCEPTANCE_TOKEN: ${token}`,

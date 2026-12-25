@@ -1,10 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { sameRealpath } from "@lando/paths";
 import {
   AbsolutePath,
@@ -16,10 +13,10 @@ import {
   type FileSyncSessionSpec,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { TestFileSyncEngine } from "@lando/sdk/test";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { DateTime, Effect } from "effect";
 
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -27,36 +24,22 @@ import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "canonical-root-lifecycle.test",
-  runtime: 4 as const,
-};
 
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
-      _tag: "published",
+      kind: "published",
       port: 3000,
       protocol: "http",
       name: "http",
       publication: { hostPort: 3000 },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const acceleratedPlanFor = (root: AbsolutePath): AppPlan => {
   const id = AppId.make("canonical-sync");
@@ -70,14 +53,14 @@ const acceleratedPlanFor = (root: AbsolutePath): AppPlan => {
     mode: "two-way-safe",
     excludes: [".git"],
   };
-  return {
+  return makeAppPlanFixture({
     id,
     name: "canonical-sync",
     slug: "canonical-sync",
     root,
     provider: providerId,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [
           {
@@ -92,14 +75,11 @@ const acceleratedPlanFor = (root: AbsolutePath): AppPlan => {
             mountKey: "app-mount",
           },
         ],
-      },
+      }),
     },
-    routes: [],
-    stores: [],
     fileSync: [{ engineId: "mutagen", session }],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const listed = (spec: FileSyncSessionSpec, ref = FileSyncSessionRef.make("legacy")): FileSyncSessionInfo => ({

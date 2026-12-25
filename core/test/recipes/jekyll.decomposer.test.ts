@@ -1,23 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest, type RecipeOptionValue } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { jekyllDecomposer } from "../../src/recipes/builtin/jekyll/decomposer.ts";
-import { jekyllRecipeSource, jekyllRecipeYaml } from "../../src/recipes/builtin/jekyll/manifest.ts";
-import {
-  JEKYLL_CONTENT_DIGEST,
-  jekyllDefaults,
-  jekyllProducer,
-  jekyllSnapshot,
-} from "../../src/recipes/builtin/jekyll/snapshot.ts";
-import { parseRecipeYaml } from "../../src/recipes/manifest/parser.ts";
+import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+
+const {
+  decomposer: jekyllDecomposer,
+  defaults: jekyllDefaults,
+  producer: jekyllProducer,
+  snapshot: jekyllSnapshot,
+  contentDigest: JEKYLL_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("jekyll");
 
 const defaults = { ...jekyllDefaults };
 const validInput: RecipeDecomposeInput = { producer: jekyllProducer, options: defaults, secrets: {} };
@@ -32,10 +28,6 @@ const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
   )(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(
-  Effect.runSync(parseRecipeYaml({ source: jekyllRecipeSource, content: jekyllRecipeYaml })),
-);
 
 describe("jekyll decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -61,25 +53,24 @@ describe("jekyll decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "builder",
       services: {
         builder: {
           type: "ruby:3.3",
-          primary: true,
           framework: "none",
           build: {
             artifact: [
               "apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev",
             ],
           },
-          command: "bundle exec jekyll serve --host 0.0.0.0 --port 4000",
+          command: "bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}",
           port: 4000,
         },
         web: {
           type: "static:nginx",
-          primary: false,
           appMount: { target: "/app" },
           webroot: "_site",
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
       },
       tooling: {
@@ -87,11 +78,15 @@ describe("jekyll decomposition", () => {
           service: "builder",
           description: "Run the Jekyll CLI inside the builder service.",
           cmds: ["bundle exec jekyll"],
+          wrapper: true,
+          whenStopped: "park",
         },
         bundle: {
           service: "builder",
           description: "Run Bundler inside the builder service.",
           cmds: ["bundle"],
+          wrapper: true,
+          whenStopped: "park",
         },
       },
     });
@@ -108,10 +103,16 @@ describe("jekyll decomposition", () => {
     const result = decompose(defaults);
 
     // Then native gem prerequisites are baked into the builder, not an app build step.
-    expect(result.fragment.services?.builder?.build).toEqual({
-      artifact: [
-        "apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev",
-      ],
+    expect(result.fragment).toMatchObject({
+      services: {
+        builder: {
+          build: {
+            artifact: [
+              "apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev",
+            ],
+          },
+        },
+      },
     });
   });
 
@@ -136,16 +137,14 @@ describe("jekyll decomposition", () => {
     },
   );
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+    expect(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(JEKYLL_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(JEKYLL_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(jekyllSnapshot);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });

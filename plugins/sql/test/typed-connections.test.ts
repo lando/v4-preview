@@ -3,7 +3,7 @@ import { SecretStoreUnavailableError } from "@lando/sdk/errors";
 import { type DatabaseConnection, PortNumber, ServiceName, encodeUriComponent } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Option } from "effect";
 import { executeDbCommand } from "../src/execute.ts";
-import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, sqlResult } from "./support/fakes.ts";
 import { sourcePlan } from "./support/source-plan.ts";
 import { valueResolver } from "./support/value-resolver.ts";
 
@@ -36,10 +36,10 @@ test("exports the applied connection rather than desired credentials or native e
     },
   };
   const result = await Effect.runPromise(
-    Effect.scoped(executeDbCommand(deps, { action: "export", file: "out.sql", yes: true })),
+    Effect.scoped(executeDbCommand(deps, { action: "export", file: "out.sql" })),
   );
   expect(result.family).toBe("postgres");
-  const endpoint = harness.transfers()[0]?.from;
+  const endpoint = harness.reads()[0];
   if (endpoint?._tag !== "serviceCmd") throw new Error("Expected database command");
   expect(endpoint.command).toEqual([
     "pg_dump",
@@ -90,23 +90,19 @@ test("shares one scoped memo across count, version, readiness retries and import
       commands.push({ command, ...(env === undefined ? {} : { env }) });
       if (initialCount && command.some((argument) => argument.includes("COUNT(*)"))) {
         initialCount = false;
-        return Effect.succeed({ exitCode: 0, stdout: "0", stderr: "" });
+        return sqlResult({ exitCode: 0, stdout: "0", stderr: "" });
       }
       return harness.deps.exec(service, command, env);
     },
   };
-  await Effect.runPromise(
-    Effect.scoped(executeDbCommand(deps, { action: "import", file: "dump.sql", yes: true })),
-  );
+  await Effect.runPromise(Effect.scoped(executeDbCommand(deps, { action: "import", file: "dump.sql" })));
   expect(harness.countAttempts()).toBeGreaterThan(2);
   expect(commands.every((spec) => spec.env?.PGPASSWORD === "same-session-secret")).toBe(true);
   expect(harness.transfers()[0]?.to).toMatchObject({ env: { PGPASSWORD: "same-session-secret" } });
   expect(values.sessions()).toBe(1);
   expect(closed).toBe(1);
   expect(values.reads).toEqual(["DATABASE"]);
-  await Effect.runPromise(
-    Effect.scoped(executeDbCommand(deps, { action: "export", file: "next.sql", yes: true })),
-  );
+  await Effect.runPromise(Effect.scoped(executeDbCommand(deps, { action: "export", file: "next.sql" })));
   expect(values.sessions()).toBe(2);
   expect(closed).toBe(2);
   expect(values.reads).toEqual(["DATABASE", "DATABASE"]);
@@ -129,7 +125,7 @@ test("uses one resolver session for source and target bindings during cross-app 
     Effect.scoped(
       executeDbCommand(
         { ...harness.deps, environmentResolver: values.resolver },
-        { action: "seed", fromApp: "shop", yes: true },
+        { action: "seed", fromApp: "shop" },
       ),
     ),
   );
@@ -153,16 +149,16 @@ test("preserves typed Mongo URI encoding until concrete command dispatch", async
     Effect.scoped(
       executeDbCommand(
         { ...harness.deps, environmentResolver: values.resolver },
-        { action: "export", file: "out.archive", yes: true },
+        { action: "export", file: "out.archive" },
       ),
     ),
   );
-  const endpoint = harness.transfers()[0]?.from;
+  const endpoint = harness.reads()[0];
   if (endpoint?._tag !== "serviceCmd") throw new Error("Expected Mongo command");
   expect(endpoint.env?.MONGO_URI).toBe(
     `mongodb://a%40b:${encodeUriComponent(raw)}@127.0.0.1:5544/db%20name?authSource=admin`,
   );
-  expect(values.environments[0]?.MONGO_URI).toEqual({
+  expect(values.environments.find((environment) => environment.MONGO_URI !== undefined)?.MONGO_URI).toEqual({
     _tag: "BoundText",
     parts: [
       "mongodb://a%40b:",
@@ -183,12 +179,13 @@ test.each(["export", "import", "seed"] as const)(
       Effect.scoped(
         executeDbCommand(
           { ...harness.deps, environmentResolver: values.resolver },
-          { action, file: action === "export" ? "out.sql" : "dump.sql", yes: true },
+          { action, file: action === "export" ? "out.sql" : "dump.sql" },
         ),
       ),
     );
     expect(failure(exit)).toMatchObject({ _tag: "SecretNotFoundError", secret: "DATABASE" });
     expect(harness.transfers()).toEqual([]);
+    expect(harness.reads()).toEqual([]);
     expect(harness.snapshots()).toEqual([]);
     expect(harness.countAttempts()).toBe(0);
   },
@@ -203,14 +200,16 @@ test("propagates wrong-store errors before dispatch", async () => {
     remediation: "Select the configured store.",
   });
   const environmentResolver = {
-    openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.fail(error) }),
+    openSession: () =>
+      Effect.succeed({
+        resolveSecretFiles: () => Effect.succeed([]),
+        resolveBuildSecrets: () => Effect.succeed([]),
+        resolveEnvironment: () => Effect.fail(error),
+      }),
   };
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
-      executeDbCommand(
-        { ...harness.deps, environmentResolver },
-        { action: "import", file: "dump.sql", yes: true },
-      ),
+      executeDbCommand({ ...harness.deps, environmentResolver }, { action: "import", file: "dump.sql" }),
     ),
   );
   expect(failure(exit)).toBe(error);
@@ -224,9 +223,7 @@ test("requires replan for a legacy target before any action", async () => {
   if (original === undefined) throw new Error("Missing fixture service");
   const { connection: _connection, ...legacy } = original;
   const deps = { ...harness.deps, plan: { ...harness.deps.plan, services: { database: legacy } } };
-  const exit = await Effect.runPromiseExit(
-    Effect.scoped(executeDbCommand(deps, { action: "reset", yes: true })),
-  );
+  const exit = await Effect.runPromiseExit(Effect.scoped(executeDbCommand(deps, { action: "reset" })));
   expect(failure(exit)).toMatchObject({
     _tag: "PlanReplanRequiredError",
     app: "sql-app",
@@ -247,7 +244,7 @@ test("requires source applied connection facts before seed inspects or mutates t
     appliedPlans: Effect.succeed([{ ...source, services: { database: legacy } }]),
   });
   const exit = await Effect.runPromiseExit(
-    Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop", yes: true })),
+    Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop" })),
   );
   expect(failure(exit)).toMatchObject({ _tag: "PlanReplanRequiredError", app: "shop" });
   expect(harness.lifecycle()).toEqual([]);

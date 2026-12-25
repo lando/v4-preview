@@ -3,7 +3,7 @@ id: release-linux-acceptance-rehearsal
 provider: test
 platforms: [linux, wsl]
 timeout: 60000
-tags: [beta, docs, release, acceptance]
+tags: [docs, release, acceptance]
 ---
 
 # Linux acceptance rehearsal
@@ -42,15 +42,15 @@ and update spot checks that prove criteria 1-9 pass on the reference
 
   The release compile stamps the real release version into the binary;
   unstamped builds report the `@lando/core` workspace package version.
-- **Criterion 17:** AOT bootstrap layers are committed as generated
-  per-level modules at `core/src/runtime/generated/layers/<level>.ts` and
-  consumed by the runtime layer factory. The factory is guarded against
-  hand-written `Layer.mergeAll` or `Layer.provide` composition
-  (`core/test/runtime/generated-bootstrap-layers.test.ts`).
+- **Criterion 17:** bootstrap layers are committed as per-level modules at
+  `core/src/runtime/layers/<level>.ts`, which own all Layer composition.
+  The runtime layer factory only consumes them and never calls
+  `Layer.mergeAll` or `Layer.provide` itself
+  (`core/test/runtime/bootstrap-layers.test.ts`).
 
 ## Criteria 18-19  performance and level-none
 
-- **Criterion 18:** the `guide-scenarios-linux-x64` job runs the compiled-binary e2e `@smoke` subset with provider diagnostics. The `perf-budget-linux-x64` job downloads the built binary and runs the release-blocking benchmark surface:
+- **Criterion 18:** the `guide-e2e-linux-x64` job runs the compiled-binary e2e `@smoke` subset across timing-balanced shards with provider diagnostics. The `perf-budget-linux-x64` job downloads the built binary and runs the release-blocking benchmark surface:
 
   ```sh
   bun run bench:tooling-hot-path -- --binary dist/lando

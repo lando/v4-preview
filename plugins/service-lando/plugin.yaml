@@ -1,5 +1,5 @@
 name: "@lando/service-lando"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "The opinionated `lando` service base."
 enabled: true
@@ -7,9 +7,15 @@ updateable: true
 entry: ./src/index.ts
 
 contributes:
+  commands:
+    - id: "profile:list"
+      summary: "List the PHP requests and scripts XHProf profiled, newest first."
+    - id: "profile:show"
+      summary: "Show which functions took the time in a PHP profile, and what called them."
   serviceTypes:
     - "apache"
     - "compose"
+    - "desktop"
     - "dotnet"
     - "dotnet:8.0"
     - "dotnet:9.0"
@@ -31,9 +37,6 @@ contributes:
     - "mssql:2019"
     - "mssql:2022"
     - "mysql"
-    - "mysql:8.0"
-    - "mysql:8.4"
-    - "mysql:9.7"
     - "nginx"
     - "node"
     - "node:lts"
@@ -48,6 +51,8 @@ contributes:
     - "php:8.4"
     - "php:8.5"
     - "php:8.6"
+    - "adminer"
+    - "adminer:6"
     - "phpmyadmin"
     - "phpmyadmin:5"
     - "phpmyadmin:latest"
@@ -71,18 +76,22 @@ contributes:
     - "varnish"
     - "varnish:6"
     - "varnish:7"
+    - "xhgui"
   serviceFeatures:
-    - "lando.boot"
     - "lando.user-id"
+    - "lando.gpg-agent"
     - "lando.storage"
     - "lando.env"
     - "lando.app-mount"
     - "lando.healthcheck"
     - "lando.certs"
     - "lando.security"
+    - "lando.ssh-agent"
+    - "lando.host-proxy"
     - "lando.user"
     - "service-lando.apache"
     - "service-lando.compose"
+    - "service-lando.desktop"
     - "service-lando.dotnet"
     - "service-lando.elasticsearch"
     - "service-lando.go"
@@ -99,8 +108,10 @@ contributes:
     - "service-lando.mysql"
     - "service-lando.nginx"
     - "service-lando.node"
+    - "service-lando.node-package-cache"
     - "service-lando.opensearch"
     - "service-lando.php"
+    - "service-lando.adminer"
     - "service-lando.phpmyadmin"
     - "service-lando.postgres"
     - "service-lando.python"
@@ -112,9 +123,22 @@ contributes:
     - "service-lando.tomcat"
     - "service-lando.valkey"
     - "service-lando.varnish"
+    - "service-lando.xhgui"
   appFeatures:
+    - "service-lando.mailpit.wire"
+    - "service-lando.php.db-client"
+    - "service-lando.adminer.wire"
     - "service-lando.phpmyadmin.wire"
     - "service-lando.nginx.php-fpm.wire"
+    - "service-lando.xhgui.wire"
+  globalServices:
+    - id: "mailpit"
+      module: "./src/global-services/mailpit.ts"
+      enabledByDefault: true
+      requires:
+        providerCapabilities:
+          - "sharedCrossAppNetwork"
+      summary: "Global Mailpit SMTP capture server with web UI"
 
 requires:
   "@lando/core": "^4.0.0"

@@ -5,28 +5,27 @@
  * published `InteractionService` Effect interface. `PromptIO` is an internal
  * Live-layer detail here, not the public prompting surface.
  *
+ * A batch that reads the terminal first takes it from the command's live progress
+ * (`suspendCommandProgress`): a drawn task tree holds stdin in raw mode, so a
+ * line-mode answer would never arrive and Ctrl-C would not reach the prompt.
+ *
  * Renderer-boundary carve-out: this module owns the Live-layer stdin reader
- * and the no-renderer fallback writer. Prompt output
- * routes through `Renderer.output.stderr` whenever a `Renderer` is
- * resolvable via `Effect.serviceOption`; only with no renderer active does it
- * fall back to a direct stdio write (via the reused `createStdioPromptIO`).
+ * and the no-renderer fallback writer. Prompt questions use the renderer
+ * host's acknowledged stderr write when available; other diagnostics use
+ * `Renderer.output.stderr`.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Semaphore } from "effect";
-
-import { Cause, type Context, Effect, Layer, Option, Redacted } from "effect";
-
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
   PromptValidationError,
-  RecipeChoicesError,
   RecipeMissingAnswerError,
   RecipePromptValidationError,
-  RecipeRunNotAllowedError,
   causeMessage,
 } from "@lando/sdk/errors";
 import type {
@@ -48,25 +47,139 @@ import {
   type SecretSpec,
   type SelectSpec,
 } from "@lando/sdk/services";
+import { Cause, Context, Effect, Layer, Option, Redacted, Semaphore } from "effect";
 
+import { suspendCommandProgress } from "../cli/command-progress.ts";
+import { withPromptOutput } from "../cli/run-output";
+import type { PromptDriverRequest } from "../recipes/prompts/driver";
 import {
-  type ChoicesCommandRunner,
   type CollectPromptsOptions,
+  type EditorRunner,
   type PromptAnswers as EnginePromptAnswers,
   PromptCancelledError,
   type PromptDriver,
   type PromptIO,
   type PromptLineReader,
   collectPrompts,
+  createDefaultEditorRunner,
   createLineReader,
   createStdioPromptIO,
 } from "../recipes/prompts/index";
+import { CliInvocation } from "../runtime/invocation-context";
 import { type InteractiveDriverGate, resolveInteractivePromptDriver } from "./interactive-driver";
 import { getInteractionServiceOverride } from "./testing-override";
 
 const STDIO_INTERACTION_ID = "stdio";
 
 type RendererService = Context.Service.Shape<typeof Renderer>;
+
+/** A choice without a label shows its value, so a value that needs masking gets a masked label. */
+const redactChoice = (choice: PromptChoice, redact: (text: string) => string): PromptChoice => {
+  const shown = typeof choice === "object" ? (choice.label ?? String(choice.value)) : String(choice);
+  const label = redact(shown);
+  if (typeof choice !== "object") return label === shown ? choice : { value: choice, label };
+  return {
+    ...choice,
+    ...(choice.label === undefined && label === shown ? {} : { label }),
+    ...(choice.description === undefined ? {} : { description: redact(choice.description) }),
+  };
+};
+
+const redactChoices = (
+  choices: ReadonlyArray<PromptChoice>,
+  redact: (text: string) => string,
+): ReadonlyArray<PromptChoice> => choices.map((choice) => redactChoice(choice, redact));
+
+const redactPromptText = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest => ({
+  ...request,
+  prompt: {
+    ...request.prompt,
+    message: redact(request.prompt.message),
+    ...(request.prompt.choices === undefined
+      ? {}
+      : { choices: redactChoices(request.prompt.choices, redact) }),
+  },
+  ...(request.choices === undefined ? {} : { choices: redactChoices(request.choices, redact) }),
+  ...(request.issue === undefined ? {} : { issue: redact(request.issue) }),
+  ...(request.help === undefined ? {} : { help: redact(request.help) }),
+  ...(request.footer === undefined
+    ? {}
+    : {
+        footer: request.footer.map((line) => ({
+          ...line,
+          render: (raw: string) => redact(line.render(raw)),
+        })),
+      }),
+  ...(request.step === undefined
+    ? {}
+    : {
+        step: {
+          ...request.step,
+          ...(request.step.header === undefined ? {} : { header: redact(request.step.header) }),
+          summary: request.step.summary.map((item) => ({
+            ...item,
+            label: redact(item.label),
+            value: redact(item.value),
+          })),
+        },
+      }),
+});
+
+/** A confirm control reads its seed only as yes or no and never displays it. */
+const seedNeverShown = (request: PromptDriverRequest): boolean =>
+  request.mode === "confirm" || (request.mode === "normal" && request.prompt.type === "confirm");
+
+/**
+ * Text controls prefill the previous answer or the default and show the default as
+ * a placeholder, so each seed that needs masking is withheld rather than shown or
+ * submitted as the sentinel; a safe one is kept. The runtime still applies the real
+ * default to an empty answer, and choice controls preselect from `selected`, not seed text.
+ */
+const withholdMaskedSeeds = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest => {
+  const needsMasking = (seed: string | undefined): boolean => seed !== undefined && redact(seed) !== seed;
+  const { defaultRaw, initialRaw, ...unseeded } = request;
+  const { default: promptDefault, ...prompt } = request.prompt;
+  const withholdDefault =
+    needsMasking(defaultRaw) || needsMasking(promptDefault === undefined ? undefined : String(promptDefault));
+  return {
+    ...unseeded,
+    prompt: withholdDefault ? prompt : request.prompt,
+    ...(withholdDefault || defaultRaw === undefined ? {} : { defaultRaw }),
+    ...(initialRaw === undefined || needsMasking(initialRaw) ? {} : { initialRaw }),
+  };
+};
+
+const redactPromptRequest = (
+  request: PromptDriverRequest,
+  redact: (text: string) => string,
+): PromptDriverRequest =>
+  redactPromptText(seedNeverShown(request) ? request : withholdMaskedSeeds(request, redact), redact);
+
+interface PromptIoOptions {
+  readonly renderer: Option.Option<RendererService>;
+  readonly host: typeof RendererHost.Service;
+  readonly signal: AbortSignal;
+  readonly redact: (text: string) => string;
+  readonly beforePaint: () => Promise<void>;
+}
+
+interface OpenBatch {
+  readonly service: Semaphore.Semaphore;
+  readonly parent: OpenBatch | undefined;
+  open: boolean;
+}
+
+const CurrentBatch = Context.Reference<OpenBatch | undefined>("@lando/core/OpenPromptBatch", {
+  defaultValue: () => undefined,
+});
+// Prompt callbacks can enter a new Effect runtime, outside the calling fiber's context.
+const callbackBatch = new AsyncLocalStorage<OpenBatch | undefined>();
 
 /** Driver-resolution seam: render rich (e.g. OpenTUI) controls when interactive on a TTY. */
 export type ResolveInteractionDriver = (gate: {
@@ -100,15 +213,20 @@ export interface InteractionServiceDeps {
   readonly stdin?: NodeJS.ReadableStream;
   readonly stdout?: NodeJS.WritableStream;
   readonly stderr?: NodeJS.WritableStream;
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly resolveDriver?: ResolveInteractionDriver;
+  /** Opens `editor` prompts; defaults to the user's `$VISUAL`/`$EDITOR`. */
+  readonly editorRunner?: EditorRunner;
   readonly id?: string;
   readonly defaultMode?: PromptMode;
 }
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
-  readonly choicesRunner?: ChoicesCommandRunner;
   readonly chrome?: CollectPromptsOptions["chrome"];
+  readonly header?: CollectPromptsOptions["header"];
+  readonly context?: CollectPromptsOptions["context"];
+  /** Mark standalone confirmations as contextual so drivers that cannot paint inline decline them. */
+  readonly contextualConfirm?: boolean;
+  readonly phpComposerCompat?: CollectPromptsOptions["phpComposerCompat"];
 };
 
 const isTtyStdin = (stdin: NodeJS.ReadableStream): boolean =>
@@ -151,25 +269,6 @@ const mapInteractionError = (cause: unknown, serviceId: string): InteractionErro
       promptName: cause.promptName,
       promptType: cause.promptType,
       issue: cause.issue,
-      remediation: cause.remediation,
-    });
-  }
-  if (cause instanceof RecipeChoicesError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.promptName,
-      command: cause.command,
-      kind: cause.kind,
-      remediation: cause.remediation,
-      ...(cause.exitCode === undefined ? {} : { exitCode: cause.exitCode }),
-    });
-  }
-  if (cause instanceof RecipeRunNotAllowedError) {
-    return new ChoicesUnavailableError({
-      message: cause.message,
-      promptName: cause.commandId,
-      command: cause.commandId,
-      kind: "command-failed",
       remediation: cause.remediation,
     });
   }
@@ -228,75 +327,112 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     isTtyStdin(stdin) && "isTTY" in stderr && stderr.isTTY === true;
   const id = deps.id ?? STDIO_INTERACTION_ID;
   const defaultMode: PromptMode = deps.defaultMode ?? "auto";
-  // One reader per service instance: buffered-ahead stdin survives across batches.
+  // One reader per service instance; it hands unread input back to stdin after every read.
   const lineReader: PromptLineReader = createLineReader(stdin);
-  // Serialize batches: the shared reader and its buffer are mutable single-stream state.
+  // Serialize batches: every batch reads the one stdin stream.
   const promptLock = Semaphore.makeUnsafe(1);
 
-  const buildIo = (rendererOption: Option.Option<RendererService>, signal: AbortSignal): PromptIO => {
+  const buildIo = ({ renderer, host, signal, redact, beforePaint }: PromptIoOptions): PromptIO => {
     const base = createStdioPromptIO({
       stdin,
       lineReader,
       ...(deps.stderr === undefined ? {} : { stderr: deps.stderr }),
       signal,
     });
-    if (Option.isNone(rendererOption)) return base;
-    const renderer = rendererOption.value;
-    return {
-      isTTY: base.isTTY,
-      readLine: base.readLine,
-      write: (chunk) => {
-        Effect.runSync(renderer.output.stderr(chunk));
-      },
-      writeError: (chunk) => {
-        Effect.runSync(renderer.output.stderr(chunk));
-      },
+    const write = async (chunk: string): Promise<void> => {
+      await beforePaint();
+      if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
+      const safe = redact(chunk);
+      // Once submitted, even an uncooperative sink must settle before the batch releases the terminal.
+      if (host !== undefined) await writePromptToHost(host.io, safe);
+      else if (Option.isSome(renderer)) await Effect.runPromise(renderer.value.output.stderr(safe));
+      else await base.write(safe);
     };
+    return { ...base, write, writeError: write };
   };
 
-  const runEngine = (
+  const runEngine = Effect.fnUntraced(function* (
     collect: Omit<CollectPromptsOptions, "io">,
-    rendererOption: Option.Option<RendererService>,
-  ): Effect.Effect<EnginePromptAnswers, InteractionError> =>
-    Effect.uninterruptibleMask((restore) =>
+    output: Pick<PromptIoOptions, "renderer" | "host"> & { readonly intervene: Effect.Effect<void> },
+  ) {
+    const batch = yield* CurrentBatch;
+    const redaction = yield* Effect.serviceOption(RedactionService);
+    const scoped = { sourceEnv: (yield* CliInvocation).env };
+    const redactor =
+      redaction._tag === "Some"
+        ? yield* redaction.value.forProfile("secrets", scoped)
+        : createStandaloneRedactor("secrets", scoped);
+    const redact = redactor.redactString;
+    const maskRequest = (request: PromptDriverRequest): PromptDriverRequest =>
+      redactPromptRequest(request, redact);
+    return yield* Effect.uninterruptibleMask((restore) =>
       restore(
         Effect.callback<EnginePromptAnswers, InteractionError>((resume, signal) => {
+          let separation: Promise<void> | undefined;
+          const beforePaint = async (): Promise<void> => {
+            if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
+            // Every paint joins the one barrier, which can itself paint a sentinel.
+            separation ??= Effect.runPromise(output.intervene);
+            await separation;
+            if (signal.aborted) throw new PromptCancelledError("Prompt aborted.");
+          };
+          const editorRunner =
+            deps.editorRunner ??
+            createDefaultEditorRunner({ beforeSpawn: beforePaint, stdoutToStderr: true });
+          // An editor buffer is the answer being edited: withhold a seed that needs masking instead of masking it.
+          const maskedEditorRunner: EditorRunner = async (request) => {
+            if (deps.editorRunner !== undefined) await beforePaint();
+            const content = redact(request.content) === request.content ? request.content : "";
+            return editorRunner({ ...request, content, signal });
+          };
           const rawModeBefore = readRawMode(stdin);
-          const io = buildIo(rendererOption, signal);
+          const io = buildIo({ ...output, signal, redact, beforePaint });
           const driver = collect.interactiveDriver;
-          const activeCollect: Omit<CollectPromptsOptions, "io"> =
+          const openSession = driver?.openSession;
+          const interactiveDriver: typeof driver =
             driver === undefined
-              ? collect
+              ? undefined
               : {
-                  ...collect,
-                  interactiveDriver: {
-                    readRaw: (request) => driver.readRaw(request, signal),
+                  readRaw: async (request) => {
+                    await beforePaint();
+                    return driver.readRaw(maskRequest(request), signal);
                   },
+                  ...(driver.declines === undefined ? {} : { declines: driver.declines }),
+                  ...(driver.supportsOmission === true ? { supportsOmission: true } : {}),
+                  ...(openSession === undefined
+                    ? {}
+                    : {
+                        openSession: async () => {
+                          await beforePaint();
+                          const session = await openSession(signal);
+                          return {
+                            readRaw: async (request, readSignal) => {
+                              await beforePaint();
+                              return session.readRaw(maskRequest(request), readSignal);
+                            },
+                            close: () => session.close(),
+                          };
+                        },
+                      }),
                 };
-          let settled = false;
-          const collectPromise = collectPrompts({ ...activeCollect, io });
+          const collectPromise = callbackBatch.run(batch, () =>
+            collectPrompts({
+              ...collect,
+              editorRunner: maskedEditorRunner,
+              ...(interactiveDriver === undefined ? {} : { interactiveDriver }),
+              io,
+            }),
+          );
           collectPromise.then(
-            (answers) => {
-              settled = true;
-              resume(Effect.succeed(answers));
-            },
-            (cause) => {
-              settled = true;
-              resume(Effect.fail(mapInteractionError(cause, id)));
-            },
+            (answers) => resume(Effect.succeed(answers)),
+            (cause) => resume(Effect.fail(mapInteractionError(cause, id))),
           );
-          return Effect.sync(() => {
-            if (!settled) restoreTty(stdin, rawModeBefore);
-          }).pipe(
-            Effect.andThen(
-              Effect.promise(() =>
-                collectPromise.then(
-                  () => undefined,
-                  () => undefined,
-                ),
-              ),
+          return Effect.promise(() =>
+            collectPromise.then(
+              () => undefined,
+              () => undefined,
             ),
-          );
+          ).pipe(Effect.ensuring(Effect.sync(() => restoreTty(stdin, rawModeBefore))));
         }),
       ).pipe(
         Effect.catchCause((cause) =>
@@ -304,6 +440,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
         ),
       ),
     );
+  });
 
   const resolveDriver = (
     interactive: boolean,
@@ -330,7 +467,18 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     specs: ReadonlyArray<PromptSpec>,
     options: PromptBatchOptions | undefined,
   ): Effect.fn.Return<EnginePromptAnswers, InteractionError> {
+    const parent = (yield* CurrentBatch) ?? callbackBatch.getStore();
+    for (let active = parent; active !== undefined; active = active.parent) {
+      if (active.open && active.service === promptLock)
+        return yield* new InteractionUnavailableError({
+          message: "A prompt cannot open while another prompt is waiting for an answer.",
+          serviceId: id,
+          capability: "prompt",
+          remediation: "Ask the next question after the current prompt batch returns.",
+        });
+    }
     const rendererOption = yield* Effect.serviceOption(Renderer);
+    const host = yield* RendererHost;
     const loggerOption = yield* Effect.serviceOption(Logger);
     const runtime = yield* Effect.context<never>();
     const tty = isInteractiveTerminal();
@@ -340,8 +488,11 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     const answersFilePath =
       options?.answersFile === undefined ? undefined : resolve(cwd, options.answersFile);
     const internal = options as InternalPromptBatchOptions | undefined;
-    const choicesRunner = internal?.choicesRunner ?? deps.choicesRunner;
     const chrome = internal?.chrome;
+    const header = internal?.header;
+    const context = internal?.context;
+    const contextualConfirm = internal?.contextualConfirm === true;
+    const phpComposerCompat = internal?.phpComposerCompat === true;
     const fromFile =
       answersFilePath === undefined
         ? {}
@@ -368,12 +519,35 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       yes: gate.yes,
       nonInteractive: gate.nonInteractive,
       cwd,
-      ...(options?.runs === undefined ? {} : { runs: options.runs }),
-      ...(choicesRunner === undefined ? {} : { choicesRunner }),
       ...(chrome === undefined ? {} : { chrome }),
+      ...(header === undefined ? {} : { header }),
+      ...(context === undefined ? {} : { context }),
+      ...(contextualConfirm ? { contextualConfirm: true } : {}),
+      ...(phpComposerCompat ? { phpComposerCompat: true } : {}),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };
-    return yield* promptLock.withPermits(1)(runEngine(collect, rendererOption));
+    const canPaint =
+      gate.interactive &&
+      !gate.yes &&
+      specs.some(({ name }) => !Object.hasOwn(answers, name) || answers[name] === undefined);
+    const batch: OpenBatch = { service: promptLock, parent, open: true };
+    return yield* promptLock.withPermits(1)(
+      withPromptOutput((lease) => {
+        const engine = runEngine(collect, {
+          renderer: lease === undefined ? rendererOption : Option.some(lease.base),
+          host,
+          intervene: lease?.intervene ?? Effect.void,
+        });
+        return canPaint ? suspendCommandProgress(engine) : engine;
+      }).pipe(
+        Effect.provideService(CurrentBatch, batch),
+        Effect.ensuring(
+          Effect.sync(() => {
+            batch.open = false;
+          }),
+        ),
+      ),
+    );
   });
 
   const promptAll = Effect.fn("InteractionService.promptAll")(
@@ -385,7 +559,10 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
 
   const prompt = Effect.fn("InteractionService.prompt")(
     (spec: PromptSpec): Effect.Effect<SdkPromptAnswer, InteractionError> =>
-      runBatch([spec], undefined).pipe(Effect.map((answers) => answers[spec.name] as SdkPromptAnswer)),
+      runBatch(
+        [spec],
+        spec.type === "confirm" ? ({ contextualConfirm: true } as InternalPromptBatchOptions) : undefined,
+      ).pipe(Effect.map((answers) => answers[spec.name] as SdkPromptAnswer)),
   );
 
   const confirm = Effect.fn("InteractionService.confirm")(
@@ -397,7 +574,9 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
         message: spec.message,
         ...(spec.default === undefined ? {} : { default: spec.default }),
       };
-      return runBatch([promptSpec], spec).pipe(Effect.map((answers) => answers[name] === true));
+      return runBatch([promptSpec], { ...spec, contextualConfirm: true } as InternalPromptBatchOptions).pipe(
+        Effect.map((answers) => answers[name] === true),
+      );
     },
   );
 
@@ -430,12 +609,39 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
 
   return InteractionService.of({
     id,
-    isInteractive: Effect.sync(isInteractiveTerminal),
+    // The same decision a prompt batch without per-call overrides makes.
+    isInteractive: Effect.sync(
+      () => resolveGate(undefined, isInteractiveTerminal(), defaultMode).interactive,
+    ),
     prompt,
     promptAll,
     confirm,
     select,
     secret,
+  });
+};
+
+/**
+ * The same service, answering for a non-interactive invocation: `isInteractive` is false and
+ * prompts without their own interactivity choice resolve as non-interactive. Nested commands that
+ * reuse a host's service (event-dispatched commands) use it so they never take the terminal.
+ */
+export const nonInteractiveView = (service: InteractionServiceShape): InteractionServiceShape => {
+  const pinned = <O extends PromptBatchOptions>(options: O): O =>
+    options.mode === undefined && options.interactive === undefined
+      ? { ...options, mode: "non-interactive" }
+      : options;
+  return InteractionService.of({
+    id: service.id,
+    isInteractive: Effect.succeed(false),
+    prompt: (spec) =>
+      service
+        .promptAll([spec], { mode: "non-interactive" })
+        .pipe(Effect.map((answers) => answers[spec.name] as SdkPromptAnswer)),
+    promptAll: (specs, options) => service.promptAll(specs, pinned(options ?? {})),
+    confirm: (spec) => service.confirm(pinned(spec)),
+    select: (spec) => service.select(pinned(spec)),
+    secret: (spec) => service.secret(pinned(spec)),
   });
 };
 

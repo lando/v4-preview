@@ -2,25 +2,48 @@ export interface GitHttpRequest {
   readonly method: string;
   readonly path: string;
   readonly protocol: string;
+  readonly fetch: boolean;
 }
 
 export interface GitHttpServer {
   readonly url: (repoName: string) => string;
   readonly requests: readonly GitHttpRequest[];
+  /** Answer every later request with this HTTP status until called with `undefined`. */
+  readonly failWith: (status: number | undefined) => void;
   readonly stop: () => Promise<void>;
 }
 
 /** Serve caller-owned bare repositories; stop before removing the project root. */
-export const startGitHttpServer = (root: string): GitHttpServer => {
+export const startGitHttpServer = (
+  root: string,
+  aliases?: Readonly<Record<string, string>>,
+): GitHttpServer => {
   const requests: GitHttpRequest[] = [];
+  const backends = new Set<Bun.Subprocess>();
+  let failure: number | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      if (failure !== undefined) return new Response("Unavailable", { status: failure });
       const url = new URL(request.url);
       const protocol = request.headers.get("git-protocol") ?? "";
-      requests.push({ method: request.method, path: url.pathname, protocol });
       const body = request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
+      const upload = new TextDecoder().decode(body);
+      requests.push({
+        method: request.method,
+        path: url.pathname,
+        protocol,
+        fetch: upload.includes("command=fetch") || upload.includes("want "),
+      });
+      const segments = url.pathname.split("/");
+      const repo = segments[1];
+      const canonical = repo === undefined ? undefined : aliases?.[repo];
+      if (canonical !== undefined) {
+        segments[1] = canonical;
+        url.pathname = segments.join("/");
+        return Response.redirect(url.href, 302);
+      }
       const proc = Bun.spawn(["git", "http-backend"], {
         env: {
           ...process.env,
@@ -38,6 +61,8 @@ export const startGitHttpServer = (root: string): GitHttpServer => {
         stdout: "pipe",
         stderr: "pipe",
       });
+      backends.add(proc);
+      void proc.exited.then(() => backends.delete(proc));
       const [output, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).arrayBuffer(),
         new Response(proc.stderr).text(),
@@ -63,6 +88,14 @@ export const startGitHttpServer = (root: string): GitHttpServer => {
   return {
     url: (repoName) => `${origin}/${encodeURIComponent(repoName)}`,
     requests,
-    stop: () => server.stop(true),
+    failWith: (status) => {
+      failure = status;
+    },
+    // Reap in-flight backends so callers can remove the repositories they still hold open.
+    stop: async () => {
+      await server.stop(true);
+      for (const backend of backends) backend.kill();
+      await Promise.allSettled([...backends].map((backend) => backend.exited));
+    },
   };
 };

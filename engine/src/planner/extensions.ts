@@ -1,21 +1,30 @@
-import type { BuildScript, BuildScriptStep, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
+import { ServiceFeatureError } from "@lando/sdk/errors";
+import type {
+  ArtifactBuildScript,
+  ArtifactBuildScriptStep,
+  ServiceConfig,
+  ServicePlan,
+} from "@lando/sdk/schema";
 import { serviceAppMount } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent, ServiceMountIntent, ServiceTypeResolution } from "@lando/sdk/services";
 import { Predicate } from "effect";
 
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
-import type { DraftServicePlan } from "../services/draft.ts";
-import { sortRecord } from "../services/draft.ts";
+import type { DraftServicePlan, PreFinalizationServicePlan } from "../services/draft.ts";
+import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
+import { readStorageOwnership } from "../services/storage-ownership.ts";
 
 export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
-export const LOG_SOURCES_EXTENSION_KEY = "@lando/core/log-sources";
 
-type NormalizedBuildStep = Exclude<BuildScriptStep, string>;
+type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 
-const normalizeBuildStep = (step: BuildScriptStep): NormalizedBuildStep =>
+const normalizeBuildStep = (step: ArtifactBuildScriptStep): NormalizedBuildStep =>
   typeof step === "string" ? { run: step } : step;
 
-export const normalizeBuildScripts = (value: BuildScript | undefined): ReadonlyArray<NormalizedBuildStep> => {
+/** `build.app` scripts are the `build.artifact` form without `sources`, so both normalize here. */
+export const normalizeBuildScripts = (
+  value: ArtifactBuildScript | undefined,
+): ReadonlyArray<NormalizedBuildStep> => {
   if (value === undefined) return [];
   if (typeof value === "string") return [{ run: value }];
   if ("run" in value) return [value];
@@ -26,16 +35,18 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
   servicePlan: S,
   service: ServiceConfig,
 ): S => {
-  const startInterval = service.healthcheck === false ? undefined : service.healthcheck?.startInterval;
+  // Native start_interval comes only from healthcheck (not readiness): Compose
+  // start_interval stays lossless; Lando startIntervalSeconds lowers as numeric seconds.
+  const healthcheck = service.healthcheck === false ? undefined : service.healthcheck;
+  const startInterval = healthcheck?.start_interval ?? healthcheck?.startIntervalSeconds;
   const hasDependencyRestart =
-    service.dependsOn?.some((dependency) => dependency.restart !== undefined) ?? false;
+    service.depends_on?.some((dependency) => dependency.restart !== undefined) ?? false;
   const authoredExtensions = Object.entries(service).filter(([key]) => key.startsWith("x-"));
   if (
     service.labels === undefined &&
     startInterval === undefined &&
     !hasDependencyRestart &&
     service.configs === undefined &&
-    service.secrets === undefined &&
     service.profiles === undefined &&
     authoredExtensions.length === 0
   )
@@ -54,7 +65,7 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
   }
   if (hasDependencyRestart) {
     const dependsOn = Predicate.isObject(compose.depends_on) ? { ...compose.depends_on } : {};
-    for (const dependency of service.dependsOn ?? []) {
+    for (const dependency of service.depends_on ?? []) {
       if (dependency.restart === undefined) continue;
       const existing = dependsOn[dependency.service];
       dependsOn[dependency.service] = {
@@ -65,7 +76,6 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
     compose.depends_on = dependsOn;
   }
   if (service.configs !== undefined) compose.configs = service.configs;
-  if (service.secrets !== undefined) compose.secrets = service.secrets;
   if (service.profiles !== undefined) compose.profiles = service.profiles;
   for (const [key, value] of authoredExtensions) compose[key] = value;
 
@@ -87,46 +97,40 @@ export const serviceFeatureBuildSteps = (extensions: ServicePlan["extensions"]):
   return Array.isArray(buildSteps) ? buildSteps.map((step) => ({ ...(step as ServiceBuildStepIntent) })) : [];
 };
 
-/** Data trees a service declared the planned user must own, across passes. */
-const serviceFeatureDataTrees = (
-  extensions: ServicePlan["extensions"],
-): Array<{ target: string; seededOwners: ReadonlyArray<string> }> => {
-  const trees = serviceFeatureExtension(extensions)?.dataTrees;
-  return Array.isArray(trees)
-    ? trees.map((tree) => {
-        const entry = tree as { target: string; seededOwners: ReadonlyArray<string> };
-        return { target: entry.target, seededOwners: [...entry.seededOwners] };
-      })
-    : [];
-};
-
-export const toAppFeatureDraft = (
-  name: string,
-  servicePlan: ServicePlan,
-  serviceResolution: ServiceTypeResolution,
-  featureIds: ReadonlyArray<string>,
-): AppFeatureServiceDraft => {
+export const toAppFeatureDraft = ({
+  name,
+  servicePlan,
+  serviceResolution,
+  featureIds,
+  primary,
+}: {
+  readonly name: string;
+  readonly servicePlan: PreFinalizationServicePlan;
+  readonly serviceResolution: ServiceTypeResolution;
+  readonly featureIds: ReadonlyArray<string>;
+  readonly primary: boolean;
+}): AppFeatureServiceDraft | ServiceFeatureError => {
+  const storageOwnership = readStorageOwnership(serviceFeatureExtension(servicePlan.extensions)?.dataTrees);
+  if (storageOwnership instanceof ServiceFeatureError) return storageOwnership;
   const appMount = serviceAppMount(servicePlan);
+  const { derivedFrom: _derivedFrom, ...provenance } = serviceResolution.metadata ?? {};
   return {
     name: servicePlan.name,
     serviceName: name,
     type: servicePlan.type,
-    ...(servicePlan.serviceTypeId === undefined ? {} : { serviceTypeId: servicePlan.serviceTypeId }),
     serviceType: servicePlan.type,
     provider: servicePlan.provider,
-    primary: servicePlan.primary,
+    primary,
     base: serviceResolution.base,
     framework: serviceResolution.normalizedConfig.framework,
     featureIds,
     normalizedConfig: serviceResolution.normalizedConfig,
-    ...(servicePlan.artifact === undefined ? {} : { artifact: servicePlan.artifact }),
-    ...(servicePlan.command === undefined ? {} : { command: servicePlan.command }),
-    ...(servicePlan.entrypoint === undefined ? {} : { entrypoint: servicePlan.entrypoint }),
+    resolutionMetadata: serviceResolution.metadata,
+    ...pickDraftOptionalServicePlanFields(servicePlan),
     environment: { ...servicePlan.environment },
     ...(servicePlan.connection === undefined ? {} : { connection: servicePlan.connection }),
     ...(servicePlan.nonSqlCreds === undefined ? {} : { nonSqlCreds: servicePlan.nonSqlCreds }),
-    ...(servicePlan.user === undefined ? {} : { user: servicePlan.user }),
-    ...(servicePlan.workingDirectory === undefined ? {} : { workingDirectory: servicePlan.workingDirectory }),
+    ...(servicePlan.sqlite === undefined ? {} : { sqlite: servicePlan.sqlite }),
     ...(appMount === undefined
       ? {}
       : {
@@ -145,9 +149,14 @@ export const toAppFeatureDraft = (
           return role === "app" ? [] : [intent];
         }
         case "tmpfs":
+        case "inline":
           return [mount];
         case "volume":
           return [];
+        default: {
+          const exhaustive: never = mount;
+          return exhaustive;
+        }
       }
     }),
     buildSteps: serviceFeatureBuildSteps(servicePlan.extensions),
@@ -159,14 +168,11 @@ export const toAppFeatureDraft = (
         readOnly: mount.readOnly,
         ...(mount.subpath === undefined ? {} : { subpath: mount.subpath }),
       })),
-    storageOwnership: serviceFeatureDataTrees(servicePlan.extensions),
+    storageOwnership,
     endpoints: servicePlan.endpoints.map((endpoint) => ({ ...endpoint })),
     dependsOn: servicePlan.dependsOn.map((dependency) => ({ ...dependency })),
-    ...(servicePlan.healthcheck === undefined ? {} : { healthcheck: servicePlan.healthcheck }),
-    ...(servicePlan.readiness === undefined ? {} : { readiness: servicePlan.readiness }),
-    ...(servicePlan.certs === undefined ? {} : { certs: servicePlan.certs }),
     hostAliases: servicePlan.hostAliases.map((alias) => ({ ...alias })),
-    ...(serviceResolution.metadata === undefined ? {} : { provenance: serviceResolution.metadata }),
+    ...(serviceResolution.metadata === undefined ? {} : { provenance }),
   };
 };
 
@@ -175,23 +181,19 @@ export const servicePlanFromDraft = (
   routes: ServicePlan["routes"],
   metadata: ServicePlan["metadata"],
   extensions: ServicePlan["extensions"],
-): ServicePlan => ({
+): PreFinalizationServicePlan => ({
   name: draft.name,
   type: draft.type,
-  ...(draft.serviceTypeId === undefined ? {} : { serviceTypeId: draft.serviceTypeId }),
   provider: draft.provider,
-  primary: draft.primary,
-  ...(draft.artifact === undefined ? {} : { artifact: draft.artifact }),
-  ...(draft.command === undefined ? {} : { command: draft.command }),
-  ...(draft.entrypoint === undefined ? {} : { entrypoint: draft.entrypoint }),
+  ...pickDraftOptionalServicePlanFields(draft),
   environment: sortRecord(draft.environment),
-  ...(draft.connection !== undefined
-    ? { connection: draft.connection }
-    : draft.nonSqlCreds === undefined
-      ? {}
-      : { nonSqlCreds: draft.nonSqlCreds }),
-  ...(draft.user === undefined ? {} : { user: draft.user }),
-  ...(draft.workingDirectory === undefined ? {} : { workingDirectory: draft.workingDirectory }),
+  ...(draft.sqlite !== undefined
+    ? { sqlite: draft.sqlite }
+    : draft.connection !== undefined
+      ? { connection: draft.connection }
+      : draft.nonSqlCreds === undefined
+        ? {}
+        : { nonSqlCreds: draft.nonSqlCreds }),
   mounts: [
     ...(draft.appMount === undefined
       ? []
@@ -215,12 +217,8 @@ export const servicePlanFromDraft = (
   endpoints: draft.endpoints.map((endpoint) => ({ ...endpoint })),
   routes: routes.map((route) => ({ ...route })),
   dependsOn: draft.dependsOn.map((dependency) => ({ ...dependency })),
-  ...(draft.healthcheck === undefined ? {} : { healthcheck: draft.healthcheck }),
-  ...(draft.readiness === undefined ? {} : { readiness: draft.readiness }),
-  ...(draft.certs === undefined ? {} : { certs: draft.certs }),
   hostAliases: draft.hostAliases.map((alias) => ({ ...alias })),
   metadata,
-  ...(draft.provenance === undefined ? {} : { provenance: draft.provenance }),
   extensions: servicePlanExtensionsFromDraft(draft, extensions),
 });
 
@@ -243,8 +241,11 @@ const servicePlanExtensionsFromDraft = (
       ...serviceFeatureExtension(extensions),
       ...(featureIds.length === 0 ? {} : { featureIds: [...featureIds] }),
       dataTrees: dataTrees.map((tree) => ({ ...tree })),
+      // An image step inherits the planned process user. A userless app step
+      // keeps no user so it runs as the command identity: the applied project
+      // user, else the container default, which is that same process user.
       buildSteps: draft.buildSteps.map(({ user: authoredUser, ...step }) => {
-        const user = authoredUser ?? draft.user;
+        const user = authoredUser ?? (step.phase === "app" ? undefined : draft.user);
         return { ...step, ...(user === undefined ? {} : { user }) };
       }),
     },

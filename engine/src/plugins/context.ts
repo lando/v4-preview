@@ -8,17 +8,11 @@
 // real runtime client with no silent fake fallback.
 
 import { posix as pathPosix } from "node:path";
-
-import { Effect } from "effect";
-import type { Context, Scope } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
-
 import { EventError, ManagedFileError } from "@lando/sdk/errors";
 import type { RenderEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
   ManagedFile,
-  ManagedFileInfo,
   ManagedFilePlan,
   ManagedFileResult,
   PortablePath,
@@ -29,6 +23,9 @@ import type {
   ManagedFileService,
   StateStoreShape,
 } from "@lando/sdk/services";
+import type { Context, Scope } from "effect";
+import { Effect } from "effect";
+import type * as HttpClient from "effect/http/HttpClient";
 
 import { type PluginStateStore, makePluginStateStore } from "./context-state.ts";
 
@@ -59,22 +56,17 @@ export interface PluginManagedFiles {
   readonly remove: (
     selector?: PluginManagedFileSelector,
   ) => Effect.Effect<ManagedFileResult, ManagedFileError>;
-  readonly status: Effect.Effect<ReadonlyArray<ManagedFileInfo>, ManagedFileError>;
-  readonly adopt: (path: PortablePath) => Effect.Effect<void, ManagedFileError>;
-  readonly release: (path: PortablePath) => Effect.Effect<void, ManagedFileError>;
 }
 
-type PluginManagedFileOperation = "plan" | "apply" | "remove" | "adopt" | "release";
+type PluginManagedFileOperation = "plan" | "apply" | "remove";
 
 const ownerOf = (value: { readonly owner?: unknown }): unknown => value.owner;
 const normalizeManagedPath = (path: PortablePath): string => pathPosix.normalize(path);
 
 /**
  * Build a `ManagedFileService` view that forces `owner: ownerId` on every write
- * and refuses to touch another owner's files. A foreign `owner` passed by a
- * non-typed (JS) caller is rejected rather than silently coerced, and any
- * path-keyed operation (`apply`/`plan`/`remove({ path })`/`adopt`/`release`)
- * fails when the ledger already records that path under a different owner.
+ * and refuses to touch another owner's files. Cross-owner conflicts on disk are
+ * enforced inline by `ManagedFileService` via self-describing ownership markers.
  */
 export const makePluginManagedFiles = (
   ownerId: string,
@@ -114,50 +106,14 @@ export const makePluginManagedFiles = (
     return Effect.void;
   };
 
-  const assertNoForeignPath = (
-    paths: ReadonlyArray<PortablePath>,
-    operation: PluginManagedFileOperation,
-  ): Effect.Effect<void, ManagedFileError> =>
-    service.status.pipe(
-      Effect.flatMap((infos) => {
-        const normalizedPaths = new Set(paths.map(normalizeManagedPath));
-        const foreign = infos.find(
-          (info) => normalizedPaths.has(normalizeManagedPath(info.path)) && info.owner !== ownerId,
-        );
-        return foreign === undefined
-          ? Effect.void
-          : Effect.fail(
-              ownershipError(
-                operation,
-                foreign.path,
-                `Managed file "${foreign.path}" is owned by "${foreign.owner}", not "${ownerId}".`,
-              ),
-            );
-      }),
-    );
-
   const withOwner = (file: PluginManagedFile): ManagedFile =>
     ({ ...file, path: normalizeManagedPath(file.path) as PortablePath, owner: ownerId }) as ManagedFile;
 
   const plan: PluginManagedFiles["plan"] = (files) =>
-    rejectDeclaredForeignOwner(files, "plan").pipe(
-      Effect.andThen(
-        assertNoForeignPath(
-          files.map((file) => file.path),
-          "plan",
-        ),
-      ),
-      Effect.andThen(service.plan(files.map(withOwner))),
-    );
+    rejectDeclaredForeignOwner(files, "plan").pipe(Effect.andThen(service.plan(files.map(withOwner))));
 
   const apply: PluginManagedFiles["apply"] = (files, opts) =>
     rejectDeclaredForeignOwner(files, "apply").pipe(
-      Effect.andThen(
-        assertNoForeignPath(
-          files.map((file) => file.path),
-          "apply",
-        ),
-      ),
       Effect.andThen(service.apply(files.map(withOwner), opts)),
     );
 
@@ -183,33 +139,18 @@ export const makePluginManagedFiles = (
     }
     const normalizedPath =
       selector.path === undefined ? undefined : (normalizeManagedPath(selector.path) as PortablePath);
+    const normalizedPaths = selector.paths?.map((path) => normalizeManagedPath(path) as PortablePath);
     const scoped: ManagedFileSelector = {
       ...(selector.id === undefined ? {} : { id: selector.id }),
+      ...(selector.marker === undefined ? {} : { marker: selector.marker }),
       ...(normalizedPath === undefined ? {} : { path: normalizedPath }),
+      ...(normalizedPaths === undefined ? {} : { paths: normalizedPaths }),
       owner: ownerId,
     };
-    const pathCheck =
-      normalizedPath === undefined ? Effect.void : assertNoForeignPath([normalizedPath], "remove");
-    return pathCheck.pipe(Effect.andThen(service.remove(scoped)));
+    return service.remove(scoped);
   };
 
-  const status: PluginManagedFiles["status"] = service.status.pipe(
-    Effect.map((infos) => infos.filter((info) => info.owner === ownerId)),
-  );
-
-  const adopt: PluginManagedFiles["adopt"] = (path) => {
-    const normalizedPath = normalizeManagedPath(path) as PortablePath;
-    return assertNoForeignPath([normalizedPath], "adopt").pipe(Effect.andThen(service.adopt(normalizedPath)));
-  };
-
-  const release: PluginManagedFiles["release"] = (path) => {
-    const normalizedPath = normalizeManagedPath(path) as PortablePath;
-    return assertNoForeignPath([normalizedPath], "release").pipe(
-      Effect.andThen(service.release(normalizedPath)),
-    );
-  };
-
-  return { pluginId: ownerId, plan, apply, remove, status, adopt, release };
+  return { pluginId: ownerId, plan, apply, remove };
 };
 
 /** Constrained context a plugin receives at runtime. */

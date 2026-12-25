@@ -8,42 +8,55 @@ import {
   LandofileShape,
   MountPlan,
   ServiceName,
+  type ServicePlan,
   bindSyncIgnores,
   plannedFileSyncSessions,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { fileSyncEngineLayer } from "../file-sync-engine.ts";
 
-const plan = async (service: Record<string, unknown>, accelerated = false): Promise<AppPlan> => {
+const plan = async (
+  service: Record<string, unknown>,
+  accelerated = false,
+  keepId = false,
+): Promise<AppPlan> => {
   const root = await mkdtemp(join(tmpdir(), "lando-mount-list-"));
   try {
     const document = Schema.decodeUnknownSync(LandofileShape)({
       name: "mountapp",
       runtime: 4,
-      services: { web: { type: "node:22", home: false, ...service } },
+      services: {
+        web: {
+          ...(service.type === undefined ? { type: "compose", image: "alpine" } : {}),
+          home: false,
+          ...service,
+        },
+      },
     });
     const layer = AppPlannerLayer.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           PluginRegistryLayer.layer,
           BunFileSystem.layer,
+          fileSyncEngineLayer({ ...TestFileSyncEngine, id: "mutagen" }),
           Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", home: root, env: {} })),
         ),
       ),
     );
     return await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalTestLandofile(document, root), {
-          ...TestRuntimeProvider.capabilities,
-          bindMountPerformance: accelerated ? "slow" : "native",
-        }),
-      ).pipe(Effect.provide(layer)),
+      planWithCapabilities(literalTestLandofile(document, root), {
+        ...TestRuntimeProvider.capabilities,
+        bindMountPerformance: accelerated ? "slow" : "native",
+        fileSyncTargets: "prepared-volume",
+        ...(keepId ? { projectUserMapping: "userns-keep-id", artifactBuild: true } : {}),
+      }).pipe(Effect.provide(layer)),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -60,8 +73,72 @@ const web = (app: AppPlan) => {
 const wireMounts = (app: AppPlan): ReadonlyArray<typeof MountPlan.Encoded> =>
   Schema.encodeSync(Schema.Array(MountPlan))(web(app).mounts);
 
+test("an authored app mount covers stock configuration inline mounts", async () => {
+  for (const type of ["nginx", "static"] as const) {
+    // Given: an nginx-served service whose authored app mount owns conf.d.
+    // When: the planner composes it.
+    const app = await plan({ type, appMount: { target: "/etc/nginx/conf.d" } });
+    // Then: the app mount remains and Lando's default-site inline mount is dropped.
+    expect(web(app).mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", target: "/etc/nginx/conf.d", role: "app" }),
+    );
+    expect(web(app).mounts).not.toContainEqual(
+      expect.objectContaining({ type: "inline", target: "/etc/nginx/conf.d/default.conf" }),
+    );
+  }
+});
+
+test("an authored mount above the certificate leaf directory keeps certificate leaf binds", async () => {
+  // Given: a generated-certificate service with an authored mount above the leaf directory.
+  // When: the planner composes it.
+  const app = await plan({
+    type: "node:22",
+    certs: true,
+    mounts: [{ source: "./certs", target: "/etc/lando/certs", readOnly: true }],
+  });
+  const service = web(app);
+  // Then: the authored mount and the required certificate leaf binds both remain.
+  expect(service.mounts).toContainEqual(
+    expect.objectContaining({ type: "bind", target: "/etc/lando/certs", origin: "authored" }),
+  );
+  expect(
+    service.mounts.filter((mount) => String(mount.target).startsWith("/etc/lando/certs/leaf/")),
+  ).toHaveLength(2);
+  expect(service.environment.LANDO_SERVICE_CERT).toBe("/etc/lando/certs/leaf/web.crt");
+  expect(service.environment.LANDO_SERVICE_KEY).toBe("/etc/lando/certs/leaf/web.key");
+});
+
+test("#2461 records fresh-volume root initialization for authored storage and nested app bind parents", async () => {
+  const app = await plan(
+    {
+      type: "php:8.4",
+      composer: false,
+      home: {},
+      storage: ["/app"],
+      appMount: { target: "/app/web/modules/custom/example" },
+    },
+    false,
+    true,
+  );
+  const mounts = web(app).mounts;
+  expect(mounts.find((mount) => mount.type === "volume" && mount.target === "/var/www")).toMatchObject({
+    initialization: { owner: "user", user: "www-data", mode: 0o755 },
+  });
+  expect(mounts.find((mount) => mount.type === "volume" && mount.target === "/app")).toMatchObject({
+    initialization: {
+      owner: "user",
+      user: "33:33",
+      mode: 0o775,
+      mountParents: ["/app/web/modules/custom"],
+    },
+  });
+});
+
 test("nested authored bind coexists with its parent shadow", async () => {
-  const app = await plan({ mounts: ["./vendor/acme/sdk:/app/vendor/acme/sdk"] });
+  const app = await plan({
+    appMount: { target: "/app", excludes: ["vendor"] },
+    mounts: ["./vendor/acme/sdk:/app/vendor/acme/sdk"],
+  });
   const mounts = web(app).mounts;
   expect(mounts.find((mount) => mount.target === "/app/vendor")?.type).toBe("volume");
   expect(mounts.find((mount) => mount.target === "/app/vendor/acme/sdk")).toMatchObject({
@@ -72,7 +149,9 @@ test("nested authored bind coexists with its parent shadow", async () => {
 });
 
 test("nested includes reopen their own shadow", async () => {
-  const app = await plan({ appMount: { target: "/app", includes: ["vendor/acme/sdk"] } });
+  const app = await plan({
+    appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/acme/sdk"] },
+  });
   expect(web(app).mounts.find((mount) => mount.target === "/app/vendor/acme/sdk")).toMatchObject({
     type: "bind",
     source: join(app.root, "vendor/acme/sdk"),
@@ -81,9 +160,19 @@ test("nested includes reopen their own shadow", async () => {
   });
 });
 
+test.each(["vendor", "vendor/acme"])(
+  "native vendor include %s adds no overlay without a shadow",
+  async (include) => {
+    const app = await plan({ appMount: { target: "/app", includes: [include] } });
+    expect(
+      web(app).mounts.filter(({ target }) => target === "/app/vendor" || target.startsWith("/app/vendor/")),
+    ).toEqual([]);
+  },
+);
+
 test("includes never cross an intervening authored mount", async () => {
   const app = await plan({
-    appMount: { target: "/app", includes: ["vendor/acme/sdk"] },
+    appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/acme/sdk"] },
     mounts: ["./other:/app/vendor/acme"],
   });
   expect(web(app).mounts.some((mount) => mount.target === "/app/vendor/acme/sdk")).toBe(false);
@@ -99,7 +188,10 @@ test.each(["/absolute", "../outside", "vendor/../outside", "vendor/*", "vendor/?
 );
 
 test("authored bind at the exclude target replaces its shadow", async () => {
-  const app = await plan({ mounts: ["./alternate:/app/vendor"] });
+  const app = await plan({
+    appMount: { target: "/app", excludes: ["vendor"] },
+    mounts: ["./alternate:/app/vendor"],
+  });
   expect(web(app).mounts.filter((mount) => mount.target === "/app/vendor")).toMatchObject([
     { type: "bind", source: join(app.root, "alternate") },
   ]);
@@ -113,18 +205,19 @@ test("authored tmpfs replaces a shadow and contributes a sync ignore", async () 
   expect(wireMounts(app).filter((mount) => mount.target === "/app/node_modules")).toEqual([
     { type: "tmpfs", target: "/app/node_modules", readOnly: false, origin: "authored" },
   ]);
-  expect(bind === undefined ? [] : bindSyncIgnores(service, bind)).toContain("node_modules");
+  expect(bind === undefined ? [] : bindSyncIgnores(service, bind)).toContain("/node_modules");
 });
 
-test("authored storage and excludes produce equivalent mount targets and sync ignores", async () => {
+test("authored storage and excludes mount the same targets, and only the exclude reaches other folders", async () => {
   const excluded = web(await plan({ appMount: { target: "/app", excludes: ["vendor"] } }, true));
   const stored = web(await plan({ storage: ["/app/vendor"] }, true));
   expect(stored.mounts.map(({ type, target }) => ({ type, target }))).toEqual(
     excluded.mounts.map(({ type, target }) => ({ type, target })),
   );
-  expect(plannedFileSyncSessions({ name: "mountapp", services: { web: stored } })?.[0]?.excludes).toEqual(
-    plannedFileSyncSessions({ name: "mountapp", services: { web: excluded } })?.[0]?.excludes,
-  );
+  const patterns = (service: ServicePlan) =>
+    plannedFileSyncSessions({ name: "mountapp", services: { web: service } })?.[0]?.excludes;
+  expect(patterns(stored)).toEqual(["/vendor", ".git"]);
+  expect(patterns(excluded)).toEqual(["vendor", ".git"]);
 });
 
 test("every authored bind can create exclude shadows", async () => {
@@ -150,6 +243,7 @@ test("every authored bind can create exclude shadows", async () => {
       target: "/packages/vendor",
       readOnly: false,
       origin: "derived",
+      initialization: { owner: "user", mode: 0o755 },
     },
     {
       type: "bind",
@@ -205,12 +299,12 @@ test("named mounts volumes register an owned store", async () => {
   const app = await plan({ mounts: [{ type: "volume", source: "named", target: "/named" }] });
   expect(wireMounts(app)).toContainEqual({
     type: "volume",
-    store: "mountapp-named",
+    store: "lando-mountapp_named",
     origin: "authored",
     target: "/named",
     readOnly: false,
   });
-  expect(app.stores).toContainEqual({ name: "mountapp-named", scope: "service", kind: "data" });
+  expect(app.stores).toContainEqual({ name: "lando-mountapp_named", scope: "app", kind: "data" });
 });
 
 test("authored bind replaces type data volume and removes its ownership tree", async () => {
@@ -248,14 +342,7 @@ test("mount order and identity keys do not depend on authored order", async () =
   const first = await plan({ mounts: entries }, true);
   const second = await plan({ mounts: [...entries].reverse() }, true);
   const service = web(first);
-  expect(wireMounts(first).map(({ target }) => target)).toEqual([
-    "/aaa",
-    "/app",
-    "/app/node_modules",
-    "/app/tmp",
-    "/app/vendor",
-    "/app/deep/z",
-  ]);
+  expect(wireMounts(first).map(({ target }) => target)).toEqual(["/aaa", "/app", "/app/deep/z"]);
   expect(serviceAppMount(service)).toMatchObject({ realization: "accelerated", mountKey: "app-mount" });
   expect(
     service.mounts

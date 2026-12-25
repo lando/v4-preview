@@ -1,5 +1,5 @@
 import { ServiceNotReadyError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import {
   publishTaskComplete,
@@ -10,10 +10,11 @@ import {
   startChildTaskId,
 } from "@lando/sdk/task-progress";
 import { Cause, Clock, Effect, Exit, Option, Semaphore } from "effect";
+import { type ServiceAddressObservation, serviceStateSummary } from "./connection-collector.ts";
 import { startReadinessTreeId } from "./start-progress.ts";
 
 export const makeReadinessProgress = Effect.fnUntraced(function* (
-  plan: Pick<AppPlan, "id" | "name">,
+  plan: Pick<AppPlanBase, "id" | "name">,
   services: ReadonlyArray<ServiceName>,
 ) {
   const selected = yield* Effect.serviceOption(EventService);
@@ -25,13 +26,17 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
   const succeeded = new Set<string>();
   let opened = false;
   let hasRestarting = false;
+  let hasUnhealthy = false;
+  let hasParked = false;
   let openedAt = 0;
-  const startRow = (name: string) =>
-    publishTaskStart(events, {
-      parentId,
-      taskId: startChildTaskId(parentId, name),
-      label: `Wait for ${name}`,
-    });
+  const readinessChild = (name: string) => ({
+    id: startChildTaskId(parentId, name),
+    label: `Wait for ${name}`,
+  });
+  const startRow = (name: string) => {
+    const { id, label } = readinessChild(name);
+    return publishTaskStart(events, { parentId, taskId: id, label });
+  };
   const show = Effect.sleep("100 millis").pipe(
     Effect.andThen(
       mutex.withPermits(1)(
@@ -43,7 +48,7 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
           yield* publishTreeStart(events, {
             parentId,
             label: `Readiness ${plan.name}`,
-            children: [...visible].map((name) => startChildTaskId(parentId, name)),
+            children: [...visible].map(readinessChild),
             mode: "list",
           });
           for (const name of visible) yield* startRow(name);
@@ -51,17 +56,20 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
       ),
     ),
   );
-  const complete = (row: { readonly name: string; readonly state: string }) =>
+  const complete = (row: ServiceAddressObservation) =>
     mutex.withPermits(1)(
       Effect.gen(function* () {
         hasRestarting ||= row.state === "restarting";
+        hasUnhealthy ||= row.state === "unhealthy";
+        // Parking is intended, so it is a caution in the summary, never a warning outcome.
+        hasParked ||= row.runtime?.parked === true;
         waiting.delete(row.name);
         if (!opened || !visible.has(row.name)) return;
         succeeded.add(row.name);
         yield* publishTaskComplete(events, {
           taskId: startChildTaskId(parentId, row.name),
-          summary: `${row.name} (${row.state})`,
-          ...(row.state === "restarting" ? { outcome: "warn" as const } : {}),
+          summary: serviceStateSummary(row),
+          ...(row.state === "restarting" || row.state === "unhealthy" ? { outcome: "warn" as const } : {}),
         });
       }),
     );
@@ -70,9 +78,13 @@ export const makeReadinessProgress = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         if (!opened) return;
         let failed = 0;
-        let summary = hasRestarting
-          ? `${plan.name} checked; supervised services restarting`
-          : `${plan.name} ready`;
+        const cautions = [
+          ...(hasRestarting ? ["supervised services restarting"] : []),
+          ...(hasUnhealthy ? ["credentials unavailable"] : []),
+          ...(hasParked ? ["parked services"] : []),
+        ];
+        let summary =
+          cautions.length > 0 ? `${plan.name} checked; ${cautions.join("; ")}` : `${plan.name} ready`;
         if (Exit.isFailure(exit)) {
           const primary = Cause.findErrorOption(exit.cause);
           const error =

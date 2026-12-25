@@ -4,9 +4,8 @@ const store = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
 export const {
   listAppliedPlans,
-  listObservedPlans,
-  loadAppliedPlan,
   loadAppliedPlanStrict,
   persistAppliedPlan,
+  pruneAppliedPlan,
   removeAppliedPlan,
 } = store;

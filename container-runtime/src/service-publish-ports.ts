@@ -1,8 +1,5 @@
 import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
-
-import { Effect } from "effect";
-
 import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import {
   DEFAULT_ROUTER_HTTPS_PORTS,
@@ -14,6 +11,7 @@ import {
   type PublishedEndpoint,
   hostPlatformFamily,
 } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import type { EngineHttpResponse } from "./engine-api.ts";
 import { matchPublicationBindings, physicalPublicationIdentity } from "./physical-publications.ts";
@@ -173,7 +171,7 @@ export const copyInspectHostPorts = (
 ): ReadonlyArray<EndpointPlan> => {
   const matches = matchPublicationBindings(endpoints, inspectPublicationBindings(inspect));
   return endpoints.map((endpoint) => {
-    if (endpoint._tag !== "published" || endpoint.publication.hostPort !== undefined) return endpoint;
+    if (endpoint.kind !== "published" || endpoint.publication.hostPort !== undefined) return endpoint;
     const hostPort = matches.get(physicalPublicationIdentity(endpoint))?.[0]?.hostPort;
     return hostPort === undefined ? endpoint : withHostPort(endpoint, hostPort);
   });
@@ -182,7 +180,7 @@ export const copyInspectHostPorts = (
 const assignedHostPorts = (endpoints: ReadonlyArray<EndpointPlan>): ReadonlySet<number> => {
   const ports = new Set<number>();
   for (const endpoint of endpoints) {
-    if (endpoint._tag !== "published") continue;
+    if (endpoint.kind !== "published") continue;
     const hostPort = endpoint.publication.hostPort;
     if (hostPort !== undefined) ports.add(hostPort);
   }
@@ -216,7 +214,7 @@ export const probeUnpinnedServicePublishPorts = Effect.fnUntraced(function* (
   const assigned: EndpointPlan[] = [];
   const allocations = new Map<string, number>();
   for (const endpoint of endpoints) {
-    if (endpoint._tag !== "published" || endpoint.publication.hostPort !== undefined) {
+    if (endpoint.kind !== "published" || endpoint.publication.hostPort !== undefined) {
       assigned.push(endpoint);
       continue;
     }
@@ -258,7 +256,7 @@ export const prepareCreatePublishEndpoints = Effect.fnUntraced(function* (input:
   });
 });
 
-/** Classifies daemon host-port bind rejections during container create or start. */
+/** Compatibility check for retrying an automatically assigned port, not refusal evidence. */
 export const isHostPortBindRejection = (response: EngineHttpResponse): boolean =>
   response.status >= 400 &&
   (/address already in use/iu.test(response.body) ||

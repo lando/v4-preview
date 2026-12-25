@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 /**
  * Regenerate `mcp/src/generated/mcp-allowlist.ts` from every
- * `LandoCommandSpec` with `mcpAllowed: true`.
+ * reviewed built-in and bundled plugin commands with `mcpAllowed: true`.
  *
  * Inputs:
  *   - `core/src/cli/built-in-command-registry.ts` (the canonical command index)
+ *   - `core/src/cli/generated/bundled-command-descriptors.ts` (reviewed plugin metadata)
  *
  * Output:
  *   - `mcp/src/generated/mcp-allowlist.ts` — plain literal data (no
@@ -17,9 +18,19 @@
  */
 import { resolve } from "node:path";
 
-import { computeMcpDefaultAllowlist } from "@lando/mcp/allowlist";
-import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
-import { mcpRegistryFromBuiltIns } from "../core/src/cli/commands/meta/mcp.ts";
+import {
+  assertMcpAllowlistSafe,
+  computeMcpDefaultAllowlist,
+  isAppConfigMcpUnsafeId,
+  isMcpNeverAllowed,
+} from "@lando/mcp/allowlist";
+import {
+  APP_CONFIG_MCP_META,
+  BUILT_IN_COMMAND_META,
+  TEMPLATE_MCP_META,
+} from "../core/src/cli/built-in-command-meta.ts";
+import { destructivePolicyOf } from "../core/src/cli/destructive-policy.ts";
+import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -30,11 +41,7 @@ const HEADER = `/**
  *
  * Regenerate via \`bun run scripts/build-mcp-allowlist.ts\`.
  *
- * Source of truth: every \`LandoCommandSpec\` with \`mcpAllowed: true\`.
- *
- * This is deliberately a literal-data module with no command or Effect imports,
- * so a consumer can read the default MCP allowlist without pulling the compiled
- * CLI command graph into scope (a cold-start regression).
+ * Source of truth: pure built-in command metadata and bundled plugin descriptors with \`mcpAllowed: true\`.
  */`;
 
 const renderModule = (ids: ReadonlyArray<string>): string => {
@@ -45,8 +52,23 @@ const renderModule = (ids: ReadonlyArray<string>): string => {
 };
 
 const main = async (): Promise<void> => {
-  const specs = mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec);
-  const ids = computeMcpDefaultAllowlist(specs);
+  const builtInSpecs = BUILT_IN_COMMAND_META.flatMap<
+    Parameters<typeof computeMcpDefaultAllowlist>[0][number]
+  >((meta) => {
+    if (isMcpNeverAllowed(meta.id)) return [];
+    assertMcpAllowlistSafe(meta);
+    if (isAppConfigMcpUnsafeId(meta.id) && meta.id !== "app:config") return [];
+    if (meta.id === "app:config") return APP_CONFIG_MCP_META;
+    if (meta.id === "meta:templates:validate") return TEMPLATE_MCP_META;
+    return [meta];
+  });
+  const ids = computeMcpDefaultAllowlist([
+    ...builtInSpecs,
+    ...BUNDLED_COMMAND_DESCRIPTORS.map(({ destructive, ...descriptor }) => {
+      const policy = destructivePolicyOf(destructive);
+      return policy === undefined ? descriptor : { ...descriptor, destructive: policy };
+    }),
+  ]);
   await writeFormattedOutput(OUTPUT, renderModule(ids));
   console.log(`[build-mcp-allowlist] wrote ${OUTPUT} (${ids.length} tools)`);
 };

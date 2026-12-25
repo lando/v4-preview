@@ -1,14 +1,20 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
   AbsolutePath,
   AppId,
   AppPlan,
   type CurrentExecutableAppPlan,
+  type EventStep,
   GlobalConfig,
   type LandofileEvents,
-  ProviderId,
   ServiceName,
+  type ToolingInvocationInput,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import {
@@ -17,52 +23,55 @@ import {
   ConfigService,
   EnvironmentValueResolver,
   type ExecTarget,
+  InteractionService,
   LandofileService,
   RuntimeProviderRegistry,
   ShellRunner,
+  StreamFrameSink,
+  type StreamFrameSinkFrame,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Option, Redacted, Schema, Stream } from "effect";
-
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
+import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
-import { StreamFrameSink, type StreamFrameSinkFrame } from "../../src/operations/stream-frame-sink.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import {
+  type ToolingProvenance,
   attachEffectiveTooling,
   compileEffectiveTooling,
-  disabledToolingSources,
+  resolveEffectiveTooling,
 } from "../../src/planner/effective-tooling.ts";
+import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import {
+  type DecideProjectApproval,
+  ReserveProjectApprovalPrompt,
+} from "../../src/project-approval/authorize.ts";
+import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
+import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
+import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { provenanceIn } from "../provenance-support.ts";
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"),
-  source: "tooling-events.test",
-  runtime: 4 as const,
-} as const;
-
-const service = {
-  name: ServiceName.make("web"),
+const service = makeServicePlanFixture({
   type: "node",
-  provider: ProviderId.make("test"),
-  primary: true,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 /**
  * Records the shell text of every executed step so bracket ordering is observable
@@ -71,52 +80,103 @@ const service = {
 const executedLabel = (command: ReadonlyArray<string>, fallback: string): string =>
   command[2]?.replace(/ "[$]@"$/u, "") ?? fallback;
 
+/** Real approval over an empty store: a host callback, or a terminal that asks once per invocation. */
+const realApproval = (decide?: DecideProjectApproval) =>
+  Layer.mergeAll(
+    projectToolingApprovalLayer(undefined, decide),
+    projectEventApprovalLayer(undefined, decide),
+    projectScriptApprovalLayer(decide),
+  ).pipe(Layer.provide(makeTestStateStore().layer));
+const promptedApproval = (prompts: string[]) => {
+  let asked = false;
+  return Layer.mergeAll(
+    realApproval(),
+    Layer.succeed(ReserveProjectApprovalPrompt, () => {
+      if (asked) return false;
+      asked = true;
+      return true;
+    }),
+    Layer.succeed(InteractionService, {
+      id: "test",
+      isInteractive: Effect.succeed(true),
+      prompt: () => Effect.die("unexpected prompt"),
+      promptAll: () => Effect.die("unexpected prompt"),
+      select: () => Effect.die("unexpected selection"),
+      secret: () => Effect.die("unexpected secret prompt"),
+      confirm: ({ message }) =>
+        Effect.sync(() => {
+          prompts.push(message);
+          return true;
+        }),
+    }),
+  );
+};
+
 const harness = (input: {
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
-  readonly disabledSources?: Readonly<Record<string, string>>;
+  readonly provenance?: ToolingProvenance;
   readonly events?: LandofileEvents;
   readonly failOn?: string;
+  readonly abortOn?: { readonly label: string; readonly controller: AbortController };
+  readonly waitForAbort?: string;
   readonly omitEventRuntime?: boolean;
+  readonly omitApproval?: boolean;
+  /** Replaces the approved fixture. */
+  readonly approval?: ReturnType<typeof realApproval> | ReturnType<typeof promptedApproval>;
+  /** Files under `.lando/scripts/`. */
+  readonly scripts?: Readonly<Record<string, string>>;
   readonly live?: boolean;
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  for (const [path, content] of Object.entries(input.scripts ?? {})) {
+    const file = join(root, ".lando/scripts", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
   const executed: string[] = [];
+  const shellCalls: Array<{
+    readonly source: string;
+    readonly env: Readonly<Record<string, string | undefined>> | undefined;
+  }> = [];
+  const targets: string[] = [];
   const frames: StreamFrameSinkFrame[] = [];
   const selections: string[] = [];
   const redaction = makeRedactionService();
   const resolverLayer = testEnvironmentResolverLayerFor(redaction);
-  const basePlan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("tooling-events"),
     name: "tooling-events",
     slug: "tooling-events",
-    root: AbsolutePath.make(process.cwd()),
+    root: AbsolutePath.make(root),
     provider: service.provider,
-    services: { [service.name]: service },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
-  const plan = attachEffectiveTooling(
-    input.events === undefined ? basePlan : withProjectEvents(basePlan, input.events),
-    input.tooling,
-    {},
-    input.disabledSources,
+    primaryService: service.name,
+    services: {
+      [service.name]: service,
+      [ServiceName.make("worker")]: makeServicePlanFixture({ ...service, name: ServiceName.make("worker") }),
+    },
+  });
+  const plan = attachInvocationAuthority(
+    attachEffectiveTooling(
+      input.events === undefined ? basePlan : withProjectEvents(basePlan, input.events),
+      input.tooling,
+      input.provenance === undefined ? {} : { provenance: input.provenance },
+    ),
+    { sites: authoredInvocationSites({ tooling: input.tooling }, "<test>") },
   );
 
   const record = (label: string) => {
     executed.push(label);
+    if (label === input.abortOn?.label) input.abortOn.controller.abort();
     return label === input.failOn ? 7 : 0;
   };
   const provider = {
     ...TestRuntimeProvider,
     execStream: (_target: ExecTarget, spec: CommandSpec) =>
       Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
-    readAppEnvironment: () =>
-      Effect.sync(() => (input.appSecrets?.(executed) ?? []).map((value) => Redacted.make(value))),
+    readContainerSecrets: () => Effect.sync(() => containerHolding(input.appSecrets?.(executed) ?? [])),
     exec: (_target: ExecTarget, spec: CommandSpec) =>
       Effect.sync(() => {
         const exitCode = record(executedLabel(spec.command, "exec"));
@@ -132,8 +192,10 @@ const harness = (input: {
           Layer.succeed(RedactionService, redaction),
         );
   const layer = Layer.mergeAll(
+    BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
+    input.approval ?? (input.omitApproval === true ? Layer.empty : approvedToolingFixture(root)),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
@@ -148,12 +210,13 @@ const harness = (input: {
               }).pipe(Effect.provide(resolverLayer)),
             );
             const { exitCode, stdout: output } = yield* selected.exec(
-              { app: plan.id, service: service.name, plan },
+              { app: plan.id, service: ServiceName.make(invocation.service ?? service.name), plan },
               {
                 command: invocation.commands[0] ?? [invocation.tool],
                 env,
               },
             );
+            targets.push(invocation.service ?? service.name);
             // A live sink receives provider output directly, so the result carries none of it.
             const sink = yield* Effect.serviceOption(StreamFrameSink);
             if (Option.isSome(sink) && output.length > 0) {
@@ -174,11 +237,14 @@ const harness = (input: {
     Layer.succeed(
       LandofileService,
       LandofileService.of({
-        discover: compileTestLandofile({
-          name: "tooling-events",
-          tooling: input.tooling,
-          ...(input.events === undefined ? {} : { events: input.events }),
-        }),
+        discover: compileTestLandofile(
+          {
+            name: "tooling-events",
+            tooling: input.tooling,
+            ...(input.events === undefined ? {} : { events: input.events }),
+          },
+          root,
+        ),
       }),
     ),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
@@ -188,12 +254,8 @@ const harness = (input: {
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([service.provider]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () =>
           Effect.sync(() => {
             selections.push("select");
@@ -205,12 +267,23 @@ const harness = (input: {
       ShellRunner,
       ShellRunner.of({
         exec: (source, options) =>
-          Effect.sync(() => ({
-            exitCode: record([source, ...(options?.argv ?? [])][2] ?? source),
-            stdout: "",
-            stderr: "",
-          })),
-        runScript: () => Effect.die("unused script"),
+          Effect.suspend(() => {
+            shellCalls.push({ source, env: options?.env });
+            const label = [source, ...(options?.argv ?? [])][2] ?? source;
+            const exitCode = record(label);
+            if (label !== input.waitForAbort) return Effect.succeed({ exitCode, stdout: "", stderr: "" });
+            const signal = options?.signal;
+            if (signal === undefined)
+              return Effect.succeed({ exitCode, stdout: "ran without cancellation", stderr: "" });
+            return Effect.callback<never>((resume) => {
+              const abort = () => resume(Effect.interrupt);
+              if (signal.aborted) abort();
+              else signal.addEventListener("abort", abort, { once: true });
+              return Effect.sync(() => signal.removeEventListener("abort", abort));
+            });
+          }),
+        runScript: (path) =>
+          Effect.sync(() => ({ exitCode: record(basename(path)), stdout: "", stderr: "" })),
         run: () => Effect.die("unused run"),
         interactive: () => Effect.die("unused interactive"),
       }),
@@ -220,16 +293,289 @@ const harness = (input: {
     input.live === true
       ? Layer.succeed(StreamFrameSink, { emit: (frame) => Effect.sync(() => frames.push(frame)) })
       : Layer.empty;
+  const canonical = Layer.succeed(EventCommandExecutor, {
+    run: (resolved) => {
+      const name = resolved.command.slice(4);
+      const task = input.tooling[name];
+      return task === undefined
+        ? Effect.die(new TypeError(`Unexpected canonical command ${resolved.command}`))
+        : runEventToolingCommand({
+            plan,
+            name,
+            task,
+            input: {
+              _tag: "NamedMaps",
+              flags: resolved.flags,
+              args: resolved.args,
+              passthroughArgv: resolved.argv,
+            },
+          }).pipe(Effect.provide(layer));
+    },
+  });
   return {
     redaction,
     executed,
+    shellCalls,
+    targets,
     frames,
     selections,
     plan,
-    run: (name: string) =>
-      Effect.runPromise(runTooling({ name }).pipe(Effect.provide(Layer.merge(layer, sink)), Effect.result)),
+    run: (name: string, input?: ToolingInvocationInput) =>
+      Effect.runPromise(
+        runTooling({ name, ...(input === undefined ? {} : { input }) }).pipe(
+          Effect.provide(Layer.merge(layer, sink)),
+          Effect.result,
+        ),
+      ),
+    runWithSignal: (name: string, signal: AbortSignal) =>
+      Effect.runPromiseExit(
+        runTooling({ name, signal }).pipe(Effect.provide(Layer.mergeAll(layer, sink, canonical))),
+      ),
   };
 };
+
+test("an unapproved canonical host event refuses before the shell or provider", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: "web", cmd: "container-fixture" },
+      child: { service: ":host", cmd: "echo inert" },
+    },
+    events: { "pre-build": [{ command: "app:child" }] },
+    omitApproval: true,
+  });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
+  expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+    _tag: "Some",
+    value: { _tag: "HostApprovalRequiredError" },
+  });
+  expect(h.executed).toEqual([]);
+  expect(h.selections).toEqual([]);
+});
+
+/** `build` runs on its own; its post hook reaches the host in every way a command step can. */
+const reachingBuild = {
+  tooling: {
+    build: { service: "web", cmd: "body" },
+    child: { service: "web", cmd: "child-body" },
+    leaf: { service: ":host", cmd: "leaf-body" },
+  },
+  scripts: { "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n" },
+  events: {
+    "post-build": [{ command: "app:child" }],
+    "pre-child": [{ cmd: "pre-host", service: ":host" }, { command: "app:leaf" }],
+    "pre-leaf": [{ cmd: "nested-host", service: ":host" }],
+    "post-child": [{ cmd: "post-container" }, { task: "greet" }, { cmd: "post-host", service: ":host" }],
+  },
+} satisfies Partial<Parameters<typeof harness>[0]>;
+const reachedItems = [
+  "events.post-build.0",
+  "events.pre-child.0",
+  "events.pre-child.1",
+  "tooling.leaf.cmd",
+  "events.pre-leaf.0",
+  "events.post-child.1",
+  "events.post-child.2",
+  ".lando/scripts/greet.bun.sh",
+];
+const reachedOrder = [
+  "body",
+  "pre-host",
+  "nested-host",
+  "leaf-body",
+  "child-body",
+  "post-container",
+  "greet.bun.sh",
+  "post-host",
+];
+
+test.each<[EventStep, boolean]>([
+  [{ task: "greet" }, true],
+  [{ task: "app:greet" }, true],
+  [{ task: "child" }, true],
+  [{ task: "app:child" }, false],
+  // A task named like a script takes the bare name, and the script keeps its id.
+  [{ task: "both" }, true],
+  [{ task: "app:both" }, true],
+  [{ task: "app:wipe" }, false],
+  [{ task: "app:wipe", flags: { yes: true } }, true],
+  [{ task: "app:parked" }, false],
+  [{ task: "app:nosuch" }, false],
+])("lint accepts the step %j only when it runs", async (step, runs) => {
+  // Given
+  const tooling = {
+    build: { service: "web", cmd: "body" },
+    child: { service: "web", cmd: "child-body" },
+    both: { service: "web", cmd: "task-body" },
+  };
+  const events = { "post-build": [step] };
+  const scripts = {
+    "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n",
+    "both.bun.sh": "# ---\n# desc: Both\n# ---\necho both\n",
+    "wipe.bun.sh": "# ---\n# desc: Wipe\n# destructive: true\n# ---\necho wipe\n",
+    "parked.bun.sh": "# ---\n# desc: Parked\n# disabled: true\n# ---\necho parked\n",
+  };
+  // When it runs
+  const h = harness({ tooling, events, scripts, approval: promptedApproval([]) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  // And when the same app is linted
+  const root = h.plan.root;
+  await Bun.write(
+    join(root, ".lando.yml"),
+    Bun.YAML.stringify({ name: "parity", services: { web: { type: "nginx" } }, tooling, events }, null, 2),
+  );
+  const lint = await Effect.runPromise(
+    appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+  );
+  // Then
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(runs);
+  expect(lint.violations.filter(({ severity }) => severity === "error").map(({ rule }) => rule)).toEqual(
+    runs ? [] : ["landofile.event"],
+  );
+});
+
+test("one prompt lists and covers everything a new event step reaches", async () => {
+  const prompts: string[] = [];
+  const h = harness({ ...reachingBuild, approval: promptedApproval(prompts) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
+  expect(h.executed).toEqual(reachedOrder);
+  expect(prompts).toHaveLength(1);
+  const [, ...lines] = prompts[0]?.split("\n") ?? [];
+  expect(lines).toEqual(reachedItems.map((item) => expect.stringContaining(item)));
+});
+
+test("a refused event step lists everything it reaches and runs none of it", async () => {
+  const h = harness({ ...reachingBuild, approval: realApproval() });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
+  const refusal = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  if (refusal?._tag !== "HostApprovalRequiredError") throw new Error("Expected the host approval refusal");
+  expect(refusal.items.map(({ file, path }) => path.join(".") || file)).toEqual(
+    reachedItems.map((item) => expect.stringContaining(item)),
+  );
+  expect(h.executed).toEqual(["body"]);
+});
+
+test("an embedding host's approval callback decides once for an event step", async () => {
+  let asked = 0;
+  const decide = () =>
+    Effect.sync(() => {
+      asked += 1;
+      return true;
+    });
+  const h = harness({ ...reachingBuild, approval: realApproval(decide) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
+  expect(h.executed).toEqual(reachedOrder);
+  expect(asked).toBe(1);
+});
+
+test.each(["nested-var", "nested-body"] as const)(
+  "interrupts a canonical post-hook while running %s",
+  async (active) => {
+    const controller = new AbortController();
+    const h = harness({
+      tooling: {
+        build: { service: ":host", cmd: "body" },
+        child: {
+          service: ":host",
+          cmd: "nested-body",
+          ...(active === "nested-var" ? { vars: { V: { sh: "nested-var" } } } : {}),
+        },
+      },
+      events: { "post-build": [{ command: "app:child" }] },
+      abortOn: { label: active, controller },
+      waitForAbort: active,
+    });
+    const exit = await h.runWithSignal("build", controller.signal);
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(h.executed).toEqual(["body", active]);
+  },
+);
+
+test.each(["absent", "skipped", "runnable", "next step", "failed body"] as const)(
+  "settles an abort after the body with %s",
+  async (pending) => {
+    const controller = new AbortController();
+    const h = harness({
+      tooling: {
+        build: {
+          service: ":host",
+          cmds: pending === "next step" ? ["body", { cmd: "later", service: "web" }] : ["body"],
+        },
+      },
+      abortOn: { label: "body", controller },
+      ...(pending === "failed body" ? { failOn: "body" } : {}),
+      ...(pending === "skipped" || pending === "runnable" || pending === "failed body"
+        ? { events: { "post-build": [{ cmd: "after", service: ":host", if: pending !== "skipped" }] } }
+        : {}),
+    });
+    const exit = await h.runWithSignal("build", controller.signal);
+    if (pending === "runnable" || pending === "next step") {
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    } else {
+      expect(Exit.isSuccess(exit) && exit.value.exitCode).toBe(pending === "failed body" ? 7 : 0);
+    }
+    expect(h.executed).toEqual(["body"]);
+  },
+);
+
+test("keeps the observed dynamic-var failure when the caller aborts as the var exits", async () => {
+  const controller = new AbortController();
+  const h = harness({
+    tooling: { build: { service: ":host", cmd: "body", vars: { X: { sh: "fail-var" } } } },
+    failOn: "fail-var",
+    abortOn: { label: "fail-var", controller },
+  });
+  const exit = await h.runWithSignal("build", controller.signal);
+  if (Exit.isSuccess(exit)) throw new TypeError("Expected an observed var failure");
+  expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+    _tag: "Some",
+    value: { _tag: "ToolingExecError", variable: "X", exitCode: 7 },
+  });
+  expect(h.executed).toEqual(["fail-var"]);
+});
+
+test("dynamic failure precedes task brackets and does not reach the ambient output sink", async () => {
+  const h = harness({
+    tooling: { build: { service: ":host", cmd: "body", vars: { X: { sh: "fail-var" } } } },
+    events: { "pre-build": [{ service: ":host", cmd: "pre-marker" }] },
+    failOn: "fail-var",
+    live: true,
+  });
+  const result = await h.run("build");
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingExecError", variable: "X", exitCode: 7 },
+  });
+  expect(h.executed).toEqual(["fail-var"]);
+  expect(h.frames).toEqual([]);
+});
+
+test.each(["", false, 0])(
+  "inline event task keeps caller var %j and skips its dynamic command",
+  async (value) => {
+    const h = harness({
+      tooling: {
+        build: { service: ":host", cmd: "build-body" },
+        child: { service: ":host", cmd: 'echo "{{ vars.V }}"', vars: { V: { sh: "never" } } },
+      },
+      events: {
+        "pre-build": [{ task: "child", vars: { V: value } }],
+        "pre-child": [{ service: ":host", cmd: "must-not-bracket" }],
+      },
+    });
+    const result = await h.run("build");
+    expect(result._tag).toBe("Success");
+    expect(h.executed).toHaveLength(2);
+    expect(h.executed[1]).toBe("build-body");
+    const host = h.shellCalls[0];
+    const binding = Object.entries(host?.env ?? {}).find(([, candidate]) => candidate === String(value));
+    expect(binding).toBeDefined();
+    expect(host?.source).toContain(binding?.[0] ?? "<missing>");
+  },
+);
 
 test.each(["command", "task"] as const)(
   "retains disabled origin for a plan-backed event %s",
@@ -259,14 +605,23 @@ test.each(["command", "task"] as const)(
     const tooling = compileEffectiveTooling({ landofile: compiled.document, services: [] });
     const h = harness({
       tooling,
-      disabledSources: disabledToolingSources(compiled.document, tooling),
+      provenance: resolveEffectiveTooling({
+        landofile: compiled.document,
+        provenance: provenanceIn(compiled),
+        services: [],
+      }).provenance,
       events: { "pre-build": [{ task: "off" }] },
     });
     const persisted = Schema.decodeUnknownSync(AppPlan)(Schema.encodeSync(AppPlan)(h.plan));
     const result =
       kind === "command"
         ? await Effect.runPromise(
-            runEventToolingCommand(persisted, "off", tooling.off ?? {}, []).pipe(
+            runEventToolingCommand({
+              plan: persisted,
+              name: "off",
+              task: tooling.off ?? {},
+              input: { _tag: "RawArgv", argv: [] },
+            }).pipe(
               Effect.provide(testEnvironmentResolverLayerFor(h.redaction)),
               Effect.result,
               Effect.provideService(
@@ -278,12 +633,7 @@ test.each(["command", "task"] as const)(
               ),
               Effect.provideService(
                 RuntimeProviderRegistry,
-                RuntimeProviderRegistry.of({
-                  appliedPlansFor: () => Effect.succeed([]),
-                  resolveAppliedPlan: () => Effect.succeed(undefined),
-                  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                  list: Effect.succeed([]),
-                  capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
+                makeTestRuntimeProviderRegistry({
                   select: () => Effect.die("disabled task selected provider"),
                 }),
               ),
@@ -316,6 +666,84 @@ test("brackets a top-level tooling run with its pre and post task events", async
   // Then the pre bracket, both authored steps, and the post bracket run in that order
   expect(result._tag).toBe("Success");
   expect(h.executed).toEqual(["echo before", "echo body-one", "echo body-two", "echo after"]);
+});
+
+test("bare task brackets follow the invocation's flag-selected service", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo body" },
+    },
+    events: {
+      "pre-build": [{ cmd: "echo before" }, { cmd: "echo explicit", service: "web" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  const result = await h.run("build", { _tag: "RawArgv", argv: ["--target", "worker"] });
+  expect(result._tag).toBe("Success");
+  expect(h.targets).toEqual(["worker", "web", "worker", "worker"]);
+});
+
+test.each([
+  [
+    "fixed task service",
+    { service: "worker", cmds: [{ service: "web", cmd: "echo body" }] },
+    ["worker", "web", "worker"],
+  ],
+  ["omitted task service", { cmds: [{ service: "worker", cmd: "echo body" }] }, ["web", "worker", "web"]],
+  ["host task service", { service: ":host", cmd: "echo body" }, ["web", "web"]],
+] as const)("bare task brackets honor the %s", async (_label, task, targets) => {
+  const h = harness({
+    tooling: { build: task },
+    events: {
+      "pre-build": [{ cmd: "echo before" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.targets).toEqual([...targets]);
+});
+
+test("bare task brackets keep the primary service when an optional selector flag is omitted", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":target", flags: { target: {} }, cmds: [{ service: "worker", cmd: "echo body" }] },
+    },
+    events: {
+      "pre-build": [{ cmd: "echo before" }],
+      "post-build": [{ cmd: "echo after" }],
+    },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.targets).toEqual(["web", "worker", "web"]);
+});
+
+test("inline event tasks ignore an omitted selector flag their steps never use", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: "web", cmd: "echo outer" },
+      child: { service: ":target", flags: { target: {} }, cmds: [{ service: "web", cmd: "echo child" }] },
+    },
+    events: { "pre-build": [{ task: "child" }] },
+  });
+  expect((await h.run("build"))._tag).toBe("Success");
+  expect(h.executed).toEqual(["echo child", "echo outer"]);
+});
+
+test("canonical commands reached from events bracket the flag-selected service", async () => {
+  const h = harness({
+    tooling: {
+      build: { service: ":host", cmd: "echo outer" },
+      child: { service: ":target", flags: { target: { default: "web" } }, cmd: "echo child" },
+    },
+    events: {
+      "pre-build": [{ command: "app:child", flags: { target: "worker" } }],
+      "pre-child": [{ cmd: "echo before" }],
+      "post-child": [{ cmd: "echo after" }],
+    },
+  });
+  const result = await h.runWithSignal("build", new AbortController().signal);
+  expect(result._tag).toBe("Success");
+  expect(h.targets).toEqual(["worker", "worker", "worker"]);
 });
 
 test("resolves brackets for the canonical app-prefixed task name", async () => {

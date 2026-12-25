@@ -1,13 +1,7 @@
-import { Effect } from "effect";
-
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "@lando/engine/services/base/l337";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "@lando/engine/services/base/lando";
 import { type ComposeServiceFeature, composeService } from "@lando/engine/services/feature";
-import {
-  applyAuthoredHealthcheck,
-  mergeDefaultExcludes,
-  validateAuthoredAppMount,
-} from "@lando/engine/services/planner";
+import { applyAuthoredHealthcheck, validateAuthoredAppMount } from "@lando/engine/services/planner";
 import {
   type PlanMetadata,
   ProviderId,
@@ -16,6 +10,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType, ServiceTypeHostFacts } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 export interface ComposeServicePlanArgs {
   readonly serviceType: ServiceType;
@@ -23,7 +19,6 @@ export interface ComposeServicePlanArgs {
   readonly appRoot: string;
   readonly appName?: string;
   readonly provider?: ProviderId;
-  readonly primary?: boolean;
   readonly serviceName?: string;
   readonly metadata: typeof PlanMetadata.Encoded;
   readonly host?: ServiceTypeHostFacts;
@@ -62,8 +57,6 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       appRoot: args.appRoot,
       metadata: args.metadata,
       ...(args.appName === undefined ? {} : { appName: args.appName }),
-      ...(args.provider === undefined ? {} : { provider: args.provider }),
-      ...(args.primary === undefined ? {} : { primary: args.primary }),
       ...(args.host === undefined ? {} : { host: args.host }),
     }),
   );
@@ -80,7 +73,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
         name: ServiceName.make(serviceName),
         type: resolution.normalizedConfig.type ?? args.serviceType.id,
         provider,
-        primary: resolution.normalizedConfig.primary ?? serviceName === "web",
+        primary: serviceName === "web",
         ...(resolution.normalizedConfig.environment === undefined
           ? {}
           : { environment: resolution.normalizedConfig.environment }),
@@ -88,6 +81,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       },
       baseKind: resolution.base,
       appName: args.appName,
+      appSlug: args.appName ?? "myapp",
       appRoot: args.appRoot,
       normalizedConfig: resolution.normalizedConfig,
       features,
@@ -97,5 +91,5 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
 
   const appMountError = validateAuthoredAppMount(args.service, args.appRoot, serviceName);
   if (appMountError !== undefined) throw appMountError;
-  return applyAuthoredHealthcheck(mergeDefaultExcludes(rawPlan), args.service);
+  return makeServicePlanFixture(applyAuthoredHealthcheck(rawPlan, args.service));
 };

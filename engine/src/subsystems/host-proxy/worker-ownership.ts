@@ -1,14 +1,13 @@
-import { readdir, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-
-import { Effect } from "effect";
-
-import type { AppRef } from "@lando/sdk/schema";
-
 import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
+import type { AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { isOwnerOnlyRecordFile, withDetachedWorkerLock } from "../detached-worker/state-file.ts";
+import { Cause, Effect } from "effect";
+import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
+import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
+import { removeHostProxyRunDirectory, resetHostProxyRunDirectory } from "./run-directory.ts";
 import { terminateControlRecord } from "./worker-control.ts";
 import {
   readLegacyWorkerRecordAt,
@@ -18,61 +17,100 @@ import {
   workerStatePath,
 } from "./worker-state-file.ts";
 
-export interface TerminateHostProxyWorkerOptions {
+interface TerminateHostProxyWorkerOptions {
   readonly paths?: RootOverrides;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
   readonly privateFileAccess: PrivateFileAccess;
 }
 
-export type TerminateOwnershipResult = "terminated" | "absent";
+type TerminateOwnershipResult = "terminated" | "absent";
 
-const removeRunDir = (app: Pick<AppRef, "id" | "root">, paths?: RootOverrides): Effect.Effect<void> =>
-  Effect.promise(() => rm(dirname(workerStatePath(app, paths)), { recursive: true, force: true }));
+/**
+ * Retiring the app's host-proxy removes the whole run directory. Stopping the app or replacing its
+ * worker resets it instead and keeps the container-facing directory with its generation: stopped
+ * containers start again in place and running ones reach the successor's session, both without
+ * being recreated.
+ */
+type RunDirRemoval = "retire" | "reset";
 
-export const replaceExistingHostProxyWorker = (
+const removeRunDir = (
+  app: Pick<AppRef, "id" | "root">,
+  options: Pick<TerminateHostProxyWorkerOptions, "paths" | "privateFileAccess">,
+  removal: RunDirRemoval,
+): Effect.Effect<void> => {
+  const runDir = dirname(workerStatePath(app, options.paths));
+  const remove = removal === "retire" ? removeHostProxyRunDirectory : resetHostProxyRunDirectory;
+  return Effect.promise(() => remove(runDir, options.privateFileAccess));
+};
+
+const removeHostProxyClaim = (
+  claim: WorkerClaim,
   app: Pick<AppRef, "id" | "root">,
   options: TerminateHostProxyWorkerOptions,
+  removal: RunDirRemoval,
 ) =>
-  readWorkerRecordStateAt(workerStatePath(app, options.paths)).pipe(
-    Effect.flatMap(
-      Effect.fnUntraced(function* (state) {
-        if (!(yield* isOwnerOnlyRecordFile(workerStatePath(app, options.paths), options.privateFileAccess)))
-          return yield* removeRunDir(app, options.paths);
-        if (state._tag === "absent" || state._tag === "malformed")
-          return yield* removeRunDir(app, options.paths);
-        const root = state._tag === "current" ? state.record.appRoot : state.appRoot;
-        if (state.record.appId !== app.id || (root !== undefined && root !== app.root))
-          return yield* removeRunDir(app, options.paths);
-        return yield* terminateControlRecord(state.record, options, removeRunDir(app, options.paths));
-      }),
+  isOwnerOnlyRecordFile(claim.path, options.privateFileAccess).pipe(
+    Effect.flatMap((trusted) =>
+      trusted ? readWorkerRecordStateAt(claim.path) : Effect.succeed({ _tag: "malformed" as const }),
     ),
+    Effect.flatMap((state) => {
+      const reap = changeWorkerClaim(claim, "reap-stale", removeRunDir(app, options, removal)).pipe(
+        Effect.as("absent" as const),
+      );
+      switch (state._tag) {
+        case "absent":
+        case "malformed":
+          return reap;
+        case "current":
+        case "legacy": {
+          const root = state._tag === "current" ? state.record.appRoot : state.appRoot;
+          if (state.record.appId !== app.id || (root !== undefined && root !== app.root)) return reap;
+          return terminateControlRecord(
+            state.record,
+            { ...options, claim },
+            removeRunDir(app, options, removal),
+          ).pipe(Effect.as("terminated" as const));
+        }
+        default: {
+          const exhaustive: never = state;
+          return exhaustive;
+        }
+      }
+    }),
   );
+
+/** Replaces whatever worker the held claim names; the caller already owns the record lock. */
+export const replaceExistingHostProxyWorker = (
+  claim: WorkerClaim,
+  app: Pick<AppRef, "id" | "root">,
+  options: TerminateHostProxyWorkerOptions,
+) => removeHostProxyClaim(claim, app, options, "reset").pipe(Effect.asVoid);
 
 export const terminateOwnedHostProxyWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateHostProxyWorkerOptions,
-) =>
+): Effect.Effect<TerminateOwnershipResult | "retained"> =>
   withWorkerRecordLock(
     app,
     options.paths,
-    isOwnerOnlyRecordFile(workerStatePath(app, options.paths), options.privateFileAccess).pipe(
-      Effect.flatMap((trusted) =>
-        trusted
-          ? readWorkerRecordStateAt(workerStatePath(app, options.paths))
-          : Effect.succeed({ _tag: "malformed" as const }),
-      ),
-      Effect.flatMap((state): Effect.Effect<TerminateOwnershipResult> => {
-        if (state._tag === "absent" || state._tag === "malformed")
-          return removeRunDir(app, options.paths).pipe(Effect.as("absent" as const));
-        const root = state._tag === "current" ? state.record.appRoot : state.appRoot;
-        if (state.record.appId !== app.id || (root !== undefined && root !== app.root))
-          return removeRunDir(app, options.paths).pipe(Effect.as("absent" as const));
-        return terminateControlRecord(state.record, options, removeRunDir(app, options.paths)).pipe(
-          Effect.as("terminated" as const),
-          Effect.catch(() => Effect.succeed("absent" as const)),
-        );
-      }),
+    (claim) => removeHostProxyClaim(claim, app, options, "retire"),
+    options.privateFileAccess,
+  ).pipe(
+    Effect.catch(() => Effect.succeed("retained" as const)),
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed("retained" as const),
     ),
+  );
+
+/** Stops the app's worker and resets its run directory, keeping the container-facing directory. */
+export const stopOwnedHostProxyWorker = (
+  app: Pick<AppRef, "id" | "root">,
+  options: TerminateHostProxyWorkerOptions,
+): Effect.Effect<TerminateOwnershipResult> =>
+  withWorkerRecordLock(
+    app,
+    options.paths,
+    (claim) => removeHostProxyClaim(claim, app, options, "reset"),
     options.privateFileAccess,
   ).pipe(Effect.catch(() => Effect.succeed("absent" as const)));
 
@@ -88,9 +126,13 @@ export const removeOwnedHostProxyWorkerState = (
 export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
   function* (
     userDataRoot: string,
-    options: Omit<TerminateHostProxyWorkerOptions, "paths">,
+    options: Omit<TerminateHostProxyWorkerOptions, "paths"> & {
+      readonly removeDir?: (path: string) => Promise<void>;
+    },
   ): Effect.fn.Return<void, never> {
     const paths = makeLandoPaths({ userDataRoot });
+    const removeDir = (dir: string) =>
+      Effect.promise(() => removeHostProxyRunDirectory(dir, options.privateFileAccess, options.removeDir));
     const entries = yield* Effect.promise(() =>
       readdir(paths.hostProxyRunRoot, { withFileTypes: true }).catch(() => []),
     );
@@ -111,9 +153,9 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
           paths: { userDataRoot },
           privateFileAccess: options.privateFileAccess,
         },
-        Effect.gen(function* () {
+        Effect.fnUntraced(function* (claim) {
           if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) {
-            yield* Effect.promise(() => rm(runDir, { recursive: true, force: true }));
+            yield* changeWorkerClaim(claim, "reap-stale", removeDir(runDir));
             return;
           }
           const record = yield* readWorkerRecordAt(recordPath);
@@ -127,19 +169,11 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
                 ? resolve(paths.hostProxyRunRoot, sanitizeAppName(legacyRecord.appId))
                 : resolve(paths.hostProxyRunDir(legacyRecord.appId, state.appRoot));
             if (legacyDir !== runDir) return;
-            yield* terminateControlRecord(
-              legacyRecord,
-              options,
-              Effect.promise(() => rm(legacyDir, { recursive: true, force: true })),
-            );
+            yield* terminateControlRecord(legacyRecord, { ...options, claim }, removeDir(legacyDir));
             return;
           }
           if (resolve(paths.hostProxyRunDir(record.appId, record.appRoot)) !== runDir) return;
-          yield* terminateControlRecord(
-            record,
-            options,
-            Effect.promise(() => rm(runDir, { recursive: true, force: true })),
-          );
+          yield* terminateControlRecord(record, { ...options, claim }, removeDir(runDir));
         }),
       ).pipe(Effect.catch(() => Effect.void));
     }

@@ -1,0 +1,385 @@
+---
+id: github-actions-inspection
+provider: test
+platforms: [darwin, linux, win32, wsl]
+timeout: 60000
+tags: [docs, plugins, github-actions]
+---
+
+# Inspect GitHub Actions workflows with Lando
+
+`lando github-actions:list` reads the workflow files under `.github/workflows/`
+in a repository and reports what each one declares: its name, triggers, jobs,
+declared `needs`, runner labels, step kinds, and any file-level problem with a
+line and column. It reads files on your machine and nothing else. It does not
+run a workflow, resolve expressions, or fetch a reusable workflow. To ask which
+workflows and jobs an event would start, use
+[`github-actions:plan`](./github-actions-planning.mdx).
+
+The command ships with Lando in the bundled `@lando/github-actions` plugin.
+
+## Check that the command is available
+
+List the plugin's commands:
+
+```sh
+lando help github-actions
+```
+
+The `GITHUB-ACTIONS` topic lists `github-actions:list` and
+`github-actions:plan` under the plugin's description. The same commands appear
+in `lando help --all` with every other built-in and plugin command. For the
+command's own flags, ask it directly:
+
+```sh
+lando github-actions:list --help
+```
+
+The help text lists `--root` and `--workflow`.
+
+## Run lando github-actions:list
+
+Run the command from the repository you want to inspect:
+
+```sh
+cd /path/to/your/repo
+lando github-actions:list
+```
+
+Without flags the command inspects the directory you ran it from. The report
+below is what the plugin prints for a repository containing these two files.
+`ci.yml` is a valid workflow:
+
+```yaml
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bun install
+      - run: bun test
+  lint:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/lint
+```
+
+`broken.yml` has a YAML syntax error on its second line (`on: [` never closes):
+
+```yaml
+name: Broken
+on: [
+jobs:
+  build:
+    runs-on: ubuntu-latest
+```
+
+The plugin's renderer produces this text for those files:
+
+```text
+GitHub Actions (offline): 2 workflows, 2 jobs, 1 with errors
+
+.github/workflows/broken.yml  1 error
+  .github/workflows/broken.yml:3:1  yaml-syntax
+    Correct YAML syntax at the source location, then inspect again.
+
+.github/workflows/ci.yml  Checks  ok
+  on: pull_request, push
+   7 | build  ubuntu-latest  2 scripts, 1 action
+  13 | lint  ubuntu-latest  1 local action
+     |   needs: build
+
+Nothing was executed. Expressions, reusable workflow bodies, matrix expansion,
+and runner compatibility were not evaluated.
+```
+
+A malformed workflow is a finding, not a failure of the command. The command
+exits `0` for a completed inspection, even when every file has a problem. Read
+the per-file errors and the summary to decide what to fix. Reports omit scripts,
+environment values, input values, and raw parser messages. They include workflow
+names, job IDs, runner labels, and paths; review that metadata before sharing.
+
+Use YAML aliases to reuse values from the same workflow within the limits
+below. Write mapping keys directly.
+
+The same report in a directory with no `.github/workflows/` folder says
+`No workflow files found in .github/workflows` and suggests `--root <directory>`
+if you started outside the repository, still with exit `0`.
+
+## Get the report as JSON
+
+Scripts and agents should ask for the structured result:
+
+```sh
+lando github-actions:list --format=json
+```
+
+The envelope is `{ "ok": true, "result": { ... } }`. The `result` object carries:
+
+| Field | Meaning |
+| --- | --- |
+| `workflows[]` | One row per discovered file, sorted by path. Each row has `source`, `status`, optional `name`, `triggers`, `jobs`, `diagnostics`, and `diagnosticsTruncated`. |
+| `workflows[].status` | `inspected` (parsed with no errors), `failed` (read or parse problem, see `diagnostics`), or `uninspected` (the aggregate read budget ran out before this file). |
+| `workflows[].jobs[]` | `id`, `source`, `kind` (`job` or `reusable-workflow`), `needs`, `runnerLabels`, `runnerAssessment`, `matrix`, and `steps[]` with a `category` each. |
+| `summary` | Counts of `discovered`, `inspected`, `failed`, and `uninspected` files. |
+| `complete` | `true` when `uninspected` is `0`. |
+| `diagnosticsTruncated` | `true` when any file hit the 50-diagnostic cap. |
+| `assessment` | Always `execution-unassessed`. Nothing in the report says a workflow can or cannot run. |
+
+Every `source` is `{ workflow, line?, column? }`. `line` and `column` are
+1-based and are omitted when the plugin could not place the item.
+
+Runner and step facts are observations, not verdicts. `runnerAssessment` is
+`literal` only when every `runs-on` label is a plain string; an expression or
+a `group:`/`labels:` mapping is `unresolved`. A step `category` of
+`unresolved-action` means the `uses:` value contains `${{ }}`. `matrix` is
+either `absent` or `unassessed`; the plugin never expands a strategy.
+
+## Inspect one workflow or another directory
+
+`--workflow` takes one exact repository-relative path under
+`.github/workflows/` ending in `.yml` or `.yaml`. There are no globs, and no
+other inspection options exist:
+
+```sh
+lando github-actions:list --workflow .github/workflows/ci.yml
+```
+
+`--root` points the command at a different repository without changing
+directory. A relative `--root` resolves against the directory you run `lando`
+from:
+
+```sh
+lando github-actions:list --root /path/to/other/repo --format=json
+```
+
+Both flags combine. `github-actions:list` accepts no other flags; choosing an
+event, a job, or matrix legs belongs to
+[`github-actions:plan`](./github-actions-planning.mdx).
+
+## Fix a command that would not start
+
+When the command cannot begin inspection it exits nonzero with a tagged
+`GithubActionsWorkflowError`. In `--format=json` output the error carries
+`_tag`, `reason`, and `remediation`; input problems add an `issue` with the
+offending `path` (`root` or `workflow`) and `rule`. Fix the input named by
+`reason` and run again:
+
+| `reason` | Cause |
+| --- | --- |
+| `invalid-root` | `--root` is not a readable directory. |
+| `invalid-workflow` | `--workflow` is not an exact `.github/workflows/<file>.yml` or `.yaml` path, or contains traversal or control characters. |
+| `workflow-not-found` | The exact `--workflow` path could not be found. |
+| `unsafe-directory` | `.github` or `.github/workflows` is a symlink or not a directory. |
+| `unreadable-directory` | The plugin cannot list `.github/workflows`. |
+| `inventory-limit` | More than 100 workflow files or 1000 directory entries. Pick one file with `--workflow`. |
+| `invalid-options`, `unknown-input`, `root-required` | The options object passed from a program is malformed. The CLI always supplies `root`. |
+
+Anything that goes wrong after the command starts, such as an unreadable or
+oversized file, becomes a diagnostic on that file's row with exit `0`.
+
+## Read file diagnostics
+
+Each diagnostic has a `code`, a `source` position, and a `remediation` sentence.
+The codes are:
+
+| `code` | What happened |
+| --- | --- |
+| `yaml-syntax` | The file is not valid YAML. The position is the first error. |
+| `yaml-alias-key` | An alias is used as a mapping key, not a value. |
+| `yaml-alias-unresolved` | An alias has no matching preceding anchor in the same file. |
+| `yaml-alias-cycle` | Following an alias leads back to the same value. |
+| `yaml-expansion-limit` | The alias count or expanded scalar size exceeds the inspection budget. |
+| `yaml-depth` | YAML nesting deeper than 64 levels. |
+| `yaml-nodes` | More than 50,000 YAML nodes, counting mapping pairs. |
+| `workflow-invalid` | Valid YAML, but not a valid GitHub Actions workflow at that position. Up to 50 are reported per file; `diagnosticsTruncated` is `true` past that. |
+| `workflow-required` | A required property is missing; the safe diagnostic path identifies it. |
+| `workflow-duplicate-key` | A mapping declares the same key more than once. |
+| `workflow-unknown-key` | A mapping contains a property not accepted by the Actions schema. |
+| `workflow-type` | A property has the wrong value type. |
+| `parser-failure` | The workflow parser threw. Simplify the file and validate its syntax. |
+| `file-limit` | The file exceeds the 256 KiB read limit. |
+| `aggregate-limit` | The 8 MiB total read budget ran out. This file is `uninspected`; use `--workflow` to inspect it alone. |
+| `unreadable-file` | The plugin lacks read access. |
+| `invalid-encoding` | The file contains invalid UTF-8 bytes. Save it as UTF-8 and inspect again. |
+| `unsafe-file` | The file is a symlink, not a regular file, or changed identity while being read. |
+
+## Limits
+
+The plugin limits admitted input and parsing work. These checks are not hard
+CPU or memory isolation for hostile files:
+
+| Limit | Value |
+| --- | --- |
+| Workflow files per inspection | 100 |
+| Entries in `.github/workflows/` | 1000 |
+| Bytes per file | 256 KiB |
+| Bytes per inspection | 8 MiB |
+| YAML nesting depth | 64 |
+| YAML nodes per file | 50,000 |
+| YAML alias occurrences per file, including repeated expansions | 1,000 |
+| YAML scalar source bytes per file, counting every expanded occurrence | 1 MiB |
+| Diagnostics per file | 50 |
+
+Files past the per-inspection budget stay `uninspected` and `complete` turns
+`false`. Narrow the run with `--workflow` to inspect them individually.
+
+## What inspection does not do
+
+Treat the report as a map of what the files declare, nothing more. The plugin:
+
+- never executes a job, step, or action, and never registers a runner;
+- never evaluates `${{ }}` expressions, expands a `strategy.matrix`, or fetches a reusable workflow body;
+- never reads a Landofile, selects a provider, uses the network, or touches credentials;
+- never states whether a workflow is compatible with Lando or with any runner.
+
+A workflow with no diagnostics is one the parser accepted. It is not a promise
+that the workflow runs anywhere.
+
+## Call the inspection from a program
+
+The same operation that backs the command is exported as `listWorkflows` from
+`@lando/github-actions/operations`. It takes `{ root, workflow? }`, returns the
+report described above as an Effect, and fails with `GithubActionsWorkflowError`
+for the start-up problems listed earlier. The package is not published to npm,
+so import it from a program that runs inside a Lando source checkout, where Bun
+resolves `@lando/github-actions` from the workspace. A relative `root` resolves
+against the program's working directory; the command resolves it against the
+directory you ran `lando` from.
+
+<Guide>
+  <Scenario id="inspect-repository" render>
+    <Step name="check-commands">
+      <Run command="lando help github-actions" />
+      <Run command="lando github-actions:list --help" />
+    </Step>
+    <Hidden reason="The topic and the command help name both commands and every list flag">
+      <Step name="verify-help">
+        <Verify command="lando help github-actions" expect={{ stdout: { regex: "\\n  github-actions:list  Inspect local GitHub Actions workflows without executing or fetching anything\\.\\n  github-actions:plan  Show which local GitHub Actions workflows" } }} />
+        <Verify command="lando github-actions:list --help" expect={{ stdout: { regex: "\\n  lando github-actions:list \\[flags\\]\\n[\\s\\S]*\\n  --root <value>      Repository directory \\(defaults to invocation working directory\\)\\.\\n  --workflow <value>  Exact \\.github/workflows/<filename>\\.yml or \\.yaml path; no glob patterns\\.\\n" } }} />
+      </Step>
+    </Hidden>
+    <Step name="inspect-two-workflows">
+      <UseFixture name="demo-repo" />
+      <Run command="lando github-actions:list" />
+    </Step>
+    <Hidden reason="The rendered report is exactly the text the page shows">
+      <Step name="verify-rendered-report">
+        <Verify command="lando github-actions:list" expect={{ stdout: "GitHub Actions (offline): 2 workflows, 2 jobs, 1 with errors\n\n.github/workflows/broken.yml  1 error\n  .github/workflows/broken.yml:3:1  yaml-syntax\n    Correct YAML syntax at the source location, then inspect again.\n\n.github/workflows/ci.yml  Checks  ok\n  on: pull_request, push\n   7 | build  ubuntu-latest  2 scripts, 1 action\n  13 | lint  ubuntu-latest  1 local action\n     |   needs: build\n\nNothing was executed. Expressions, reusable workflow bodies, matrix expansion,\nand runner compatibility were not evaluated.\n", stderr: "" }} />
+      </Step>
+    </Hidden>
+    <Step name="inspect-as-json">
+      <Run command="lando github-actions:list --format=json" />
+    </Step>
+    <Hidden reason="The JSON report carries the facts the table documents and no scripts">
+      <Step name="verify-json-report">
+        <Verify command="lando github-actions:list --jq '.result | {summary, complete, assessment}'" expect={{ stdout: '{"summary":{"discovered":2,"inspected":1,"failed":1,"uninspected":0},"complete":true,"assessment":"execution-unassessed"}\n' }} />
+        <Verify command="lando github-actions:list --jq '[.result.workflows[] | {workflow: .source.workflow, status, diagnostics: [.diagnostics[] | {code, source}]}]'" expect={{ stdout: '[{"workflow":".github/workflows/broken.yml","status":"failed","diagnostics":[{"code":"yaml-syntax","source":{"workflow":".github/workflows/broken.yml","line":3,"column":1}}]},{"workflow":".github/workflows/ci.yml","status":"inspected","diagnostics":[]}]\n' }} />
+        <Verify command="lando github-actions:list --jq '.result.workflows[1] | {name, triggers, jobs: [.jobs[] | {id, needs, runnerLabels, runnerAssessment, matrix, steps: [.steps[].category]}]}'" expect={{ stdout: '{"name":"Checks","triggers":["pull_request","push"],"jobs":[{"id":"build","needs":[],"runnerLabels":["ubuntu-latest"],"runnerAssessment":"literal","matrix":"absent","steps":["repository-action","script","script"]},{"id":"lint","needs":["build"],"runnerLabels":["ubuntu-latest"],"runnerAssessment":"literal","matrix":"absent","steps":["local-action"]}]}\n' }} />
+        <Verify command="lando github-actions:list --format=json" expect={{ stdout: { not: { regex: "bun install" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="inspect-one-workflow-or-directory">
+      <UseFixture name="yaml-aliases" />
+      <UseFixture name="demo-repo" />
+      <Variable name="otherRepo" value="../yaml-aliases" display="/path/to/other/repo" />
+      <Run command="lando github-actions:list --workflow .github/workflows/ci.yml" />
+      <Run command="lando github-actions:list --root {{otherRepo}} --format=json" />
+    </Step>
+    <Hidden reason="The selector narrows discovery to one file, and a relative root resolves against the invocation directory">
+      <Step name="verify-selected-workflow-and-root">
+        <Verify command="lando github-actions:list --workflow .github/workflows/ci.yml --jq '[.result.summary, [.result.workflows[].source.workflow], [.result.workflows[].jobs[].matrix]]'" expect={{ stdout: '[{"discovered":1,"inspected":1,"failed":0,"uninspected":0},[".github/workflows/ci.yml"],["absent","absent"]]\n' }} />
+        <Verify command="lando github-actions:list --root ../yaml-aliases --jq '.result.workflows[0] | {status, triggers, jobs: [.jobs[] | [.id, .runnerLabels]], diagnostics}'" expect={{ stdout: '{"status":"inspected","triggers":["push"],"jobs":[["build",["ubuntu-latest"]],["publish",["ubuntu-latest"]]],"diagnostics":[]}\n' }} />
+        <Verify command="lando github-actions:list --root ../yaml-aliases --format=json" expect={{ stdout: { not: { regex: "echo build" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="empty-repository" render={false} reason="A repository without workflows succeeds with zero rows and the documented hint">
+    <Step name="inspect-no-workflows">
+      <UseFixture name="no-workflows" />
+      <Verify command="lando github-actions:list" expect={{ stdout: "GitHub Actions (offline): 0 workflows\n  No workflow files found in .github/workflows (.yml or .yaml). Add one there,\n  or pass --root <directory> when this is not the repository root.\n" }} />
+      <Verify command="lando github-actions:list --jq '.result | {workflows, summary, complete}'" expect={{ stdout: '{"workflows":[],"summary":{"discovered":0,"inspected":0,"failed":0,"uninspected":0},"complete":true}\n' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-bad-selector" render={false} reason="Traversal, missing selectors, and a bad root fail with a tagged error, never a partial report">
+    <Step name="reject-traversal-and-missing-file">
+      <UseFixture name="demo-repo" />
+      <Verify command="lando github-actions:list --workflow=../ci.yml --jq '.error | {_tag, reason, issue}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"invalid-workflow","issue":{"path":"workflow","rule":"path"}}\n' }} />
+      <Verify command="lando github-actions:list --workflow=../ci.yml --format=json" expectExit={1} expect={{ stdout: { not: { regex: "\\.\\./ci\\.yml" } } }} />
+      <Verify command="lando github-actions:list --workflow .github/workflows/missing.yml --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"workflow-not-found"}\n' }} />
+      <Verify command="lando github-actions:list --root does-not-exist --jq '.error | {_tag, reason}'" expectExit={1} expect={{ stdout: '{"_tag":"GithubActionsWorkflowError","reason":"invalid-root"}\n' }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="yaml-alias-diagnostics" render={false} reason="Unresolved aliases and alias expansion past the budget become located findings">
+    <Step name="inspect-alias-failures">
+      <Run
+        runtime="library"
+        displayCode="lando github-actions:list --format=json"
+        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const workflows = join(context.testDir, ".github", "workflows");
+yield* Effect.promise(() => Bun.write(join(workflows, "missing.yml"), "on: push\nname: *missing\njobs: {}\n"));
+const aliases = Array.from({ length: 1001 }, (_, i) => "  key" + i + ": *name");
+yield* Effect.promise(() => Bun.write(join(workflows, "over-limit.yml"), ["name: &name demo", "on: push", "env:", ...aliases, "jobs: {}", ""].join("\n")));
+const report = yield* listWorkflows({ root: context.testDir });
+expect(report.complete).toBe(true);
+expect(report.summary).toEqual({ discovered: 2, inspected: 0, failed: 2, uninspected: 0 });
+expect(report.workflows.flatMap((row) => row.diagnostics.map(({ code, source }) => ({ code, source })))).toEqual([
+  { code: "yaml-alias-unresolved", source: { workflow: ".github/workflows/missing.yml", line: 2, column: 7 } },
+  { code: "yaml-expansion-limit", source: { workflow: ".github/workflows/over-limit.yml", line: 1004, column: 12 } },
+]);`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="call-from-a-program" render>
+    <Step name="list-workflows-from-a-program">
+      <UseFixture name="demo-repo" />
+      <Run
+        runtime="library"
+        code={`const { listWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const root = join(context.testDir, "demo-repo");
+const report = yield* listWorkflows({ root });
+expect(report.summary).toEqual({ discovered: 2, inspected: 1, failed: 1, uninspected: 0 });
+expect(report.workflows.map((row) => [row.source.workflow, row.status])).toEqual([
+  [".github/workflows/broken.yml", "failed"],
+  [".github/workflows/ci.yml", "inspected"],
+]);
+const missing = yield* Effect.flip(listWorkflows({ root, workflow: ".github/workflows/missing.yml" }));
+expect(missing).toMatchObject({ _tag: "GithubActionsWorkflowError", reason: "workflow-not-found" });
+expect(missing.remediation.length).toBeGreaterThan(0);`}
+        displayCode={`import { Effect } from "effect";
+import { listWorkflows } from "@lando/github-actions/operations";
+
+const report = await Effect.runPromise(listWorkflows({ root: "/path/to/your/repo" }));
+console.log(report.summary);
+for (const workflow of report.workflows) {
+  console.log(workflow.source.workflow, workflow.status, workflow.triggers);
+  for (const item of workflow.diagnostics) {
+    console.log(\`  \${item.source.line}:\${item.source.column} \${item.code}: \${item.remediation}\`);
+  }
+}
+
+const outcome = await Effect.runPromise(
+  Effect.result(listWorkflows({ root: "/path/to/your/repo", workflow: ".github/workflows/missing.yml" })),
+);
+if (outcome._tag === "Failure") {
+  console.error(outcome.failure.reason, outcome.failure.remediation);
+}`}
+      />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Plan which GitHub Actions workflows an event starts](./github-actions-planning.mdx) to ask what an event would run.
+- [Run Lando in GitHub Actions](../install/ci-github-actions.mdx) to run Lando itself inside CI. That is a separate workflow; this plugin does not set it up.

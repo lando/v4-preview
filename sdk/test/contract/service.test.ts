@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, Effect, Schema } from "effect";
-
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { AbsolutePath, LogSourceId, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import type { ServiceType, ServiceTypeInput, ServiceTypeResolution } from "@lando/sdk/services";
@@ -11,6 +8,7 @@ import {
   TestServiceType,
   runServiceCompositionContract,
 } from "@lando/sdk/test";
+import { Cause, Effect, Schema } from "effect";
 
 const baseInput = (
   overrides?: Partial<ServiceCompositionContractInput>,
@@ -110,12 +108,12 @@ describe("runServiceCompositionContract", () => {
           Schema.decodeUnknownSync(ServicePlan)({
             name: ServiceName.make(input.name),
             type: "test",
-            provider: input.provider ?? ProviderId.make("test"),
-            primary: false,
+            provider: input.placement?.provider ?? ProviderId.make("test"),
             artifact: { kind: "ref", ref: "alpine:3.20" },
             environment: {},
+            processUser: { source: "image" },
             mounts: [],
-            endpoints: [{ _tag: "internal", port: 8080, protocol: "tcp", name: input.name }],
+            endpoints: [{ kind: "internal", port: 8080, protocol: "tcp", name: input.name }],
             routes: [],
             dependsOn: [],
             hostAliases: [],

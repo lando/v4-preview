@@ -1,47 +1,43 @@
-import { Effect, Option, Schema } from "effect";
-
+import { withAgentContextEnv } from "@lando/engine/config/agent-env";
+import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
+import { execServiceCommand } from "@lando/engine/operations/exec";
+import { UnobservedServiceExit } from "@lando/engine/operations/exec-stream-drain";
+import {
+  acquireScratchAppWithPlan,
+  detachScratchApp,
+  readScratchLandofile,
+} from "@lando/engine/scratch-app/service";
+import { resolveScopedHostEnv } from "@lando/engine/services/host-execution-context";
+import { RedactionService } from "@lando/redaction/service";
+import { isStdioRendererIO } from "@lando/renderer/io";
+import { writeDiagnosticLine } from "@lando/renderer/output";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   type AppPlacementError,
+  type DebuggerHostUnavailableError,
   type LandofileVersionConstraintError,
   ScratchAppError,
   type ScratchAppNotFoundError,
-  type ScratchIsolationConflictError,
   ScratchRunTargetError,
-  type ScratchSourceUnresolvedError,
+  ScratchSourceUnresolvedError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import {
   type ConfigService,
   type FileSystem,
   type ProviderError,
   RuntimeProviderRegistry,
   type ScratchAppService,
+  type StateStore,
+  StreamFrameSink,
 } from "@lando/sdk/services";
-
-import { withAgentContextEnv } from "@lando/engine/config/agent-env";
-import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
-import { execServiceCommand } from "@lando/engine/operations/exec";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
-import {
-  acquireScratchAppWithPlan,
-  detachScratchApp,
-  findPrimaryServiceName,
-  readScratchLandofile,
-} from "@lando/engine/scratch-app/service";
-import { RedactionService } from "@lando/redaction/service";
-import { writeDiagnosticLine } from "@lando/renderer/output";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Option, Schema } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
 import { finishCommandProgress } from "../command-progress";
 import { withInheritedStdinRawMode } from "../exec-host-io";
 import type { ScratchRunOptions } from "./scratch-run-input";
 
-export {
-  type ScratchRunOptions,
-  normalizeScratchRunArgvForParsing,
-  parseScratchRunArgv,
-  scratchRunHasCommandTail,
-  scratchRunOptionsFromInput,
-} from "./scratch-run-input";
+export { type ScratchRunOptions, scratchRunOptionsFromInput } from "./scratch-run-input";
 
 export const DEFAULT_SCRATCH_RUN_RECIPE = "toolbox";
 
@@ -67,13 +63,14 @@ export const ScratchRunResultSchema = Schema.Struct({
 });
 
 export type ScratchRunError =
+  | import("@lando/sdk/errors").RouteUrlBindingError
   | ProviderError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | ScratchAppError
   | ScratchAppNotFoundError
   | ScratchRunTargetError
+  | DebuggerHostUnavailableError
   | LandofileVersionConstraintError;
 
 export type ScratchRunServices =
@@ -81,23 +78,18 @@ export type ScratchRunServices =
   | ScratchAppService
   | ConfigService
   | FileSystem
-  | PrivateFileAccessService
+  | StateStore
   | RuntimeProviderRegistry;
 
 export interface ScratchRunDeps {
   readonly acquireWithPlan: typeof acquireScratchAppWithPlan;
-  readonly detach: (
-    id: string,
-  ) => Effect.Effect<void, ScratchAppError | ScratchAppNotFoundError, PrivateFileAccessService>;
+  readonly detach: (id: string) => Effect.Effect<void, ScratchAppError | ScratchAppNotFoundError, StateStore>;
   readonly readLandofile: typeof readScratchLandofile;
 }
 
 export const defaultScratchRunDeps: ScratchRunDeps = {
   acquireWithPlan: acquireScratchAppWithPlan,
-  detach: (id) =>
-    PrivateFileAccessService.pipe(
-      Effect.flatMap((privateFileAccess) => detachScratchApp(id, privateFileAccess)),
-    ),
+  detach: detachScratchApp,
   readLandofile: readScratchLandofile,
 };
 
@@ -119,7 +111,7 @@ const usageError = (message: string): ScratchAppError =>
 
 const resolveRunService = (
   requested: string | undefined,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ScratchRunTargetError> => {
   const available = Object.keys(plan.services).sort();
   if (requested !== undefined && requested.length > 0) {
@@ -134,18 +126,20 @@ const resolveRunService = (
       }),
     );
   }
-  const primaryName = findPrimaryServiceName(plan);
-  const primary =
-    primaryName === undefined
-      ? undefined
-      : Object.values(plan.services).find((service) => service.name === primaryName);
-  if (primary !== undefined) return Effect.succeed(primary);
+  const target = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
+  if (target !== undefined) return Effect.succeed(target);
   return Effect.fail(
     new ScratchRunTargetError({
-      message: "The resolved recipe defines no services to run the command in.",
+      message:
+        available.length === 0
+          ? "The resolved recipe defines no services to run the command in."
+          : "The resolved recipe has no default service to run the command in.",
       service: "",
       available,
-      remediation: "Use --from with a recipe that defines at least one service.",
+      remediation:
+        available.length === 0
+          ? "Use --from with a recipe that defines at least one service."
+          : `Pass --service with one of: ${available.join(", ")}.`,
     }),
   );
 };
@@ -154,24 +148,36 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
   options: ScratchRunOptions,
   deps: ScratchRunDeps = defaultScratchRunDeps,
 ): Effect.fn.Return<ScratchRunResult, ScratchRunError, ScratchRunServices> {
-  const issue = options.issues[0];
-  if (issue !== undefined) return yield* Effect.fail(usageError(issue));
   if (options.command.length === 0) {
     return yield* Effect.fail(usageError("apps:scratch:run requires a command to run."));
   }
   const registry = yield* RuntimeProviderRegistry;
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const { handle, plan } = yield* deps.acquireWithPlan({
-        source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
-        isolate: options.mount ? "cwd" : "baked",
-        detached: false,
-        ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
-        ...(options.mount ? { mountCwd: {} } : {}),
-      });
+      const { handle, plan } = yield* deps
+        .acquireWithPlan({
+          source: { kind: "recipe", ref: options.from ?? DEFAULT_SCRATCH_RUN_RECIPE },
+          isolate: options.mount ? "cwd" : "baked",
+          detached: false,
+          ...(Object.keys(options.answers).length === 0 ? {} : { answers: options.answers }),
+          ...(options.recipeTsConsent === undefined ? {} : { recipeTsConsent: options.recipeTsConsent }),
+          ...(options.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+        })
+        .pipe(
+          mapFailures((cause) =>
+            cause instanceof ScratchSourceUnresolvedError
+              ? new ScratchSourceUnresolvedError({
+                  message: cause.message,
+                  source: cause.source,
+                  attempts: cause.attempts,
+                  remediation: `Check --from or try \`lando scratch:run --from ${DEFAULT_SCRATCH_RUN_RECIPE} -- pwd\`.`,
+                })
+              : cause,
+          ),
+        );
       const service = yield* resolveRunService(options.service, plan);
       const provider = yield* registry.select(plan).pipe(
-        Effect.mapError(
+        mapFailures(
           (cause) =>
             new ScratchAppError({
               message: `Unable to select a provider for scratch app ${handle.id}.`,
@@ -183,15 +189,17 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         ),
       );
       const landofile = yield* deps.readLandofile(handle.id);
-      const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.agentEnv, process.env);
-      const env = withAgentContextEnv(undefined, process.env, {
+      const invocation = yield* CliInvocation;
+      const sourceEnv = (yield* resolveScopedHostEnv()) ?? invocation.env;
+      const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.agentEnv, sourceEnv);
+      const env = withAgentContextEnv(undefined, sourceEnv, {
         allowlist,
         lowerThanEnv: service.environment,
       });
       // Chunks stream before the result exists, so forwarded values must reach sinks already built.
       const redaction = yield* Effect.serviceOption(RedactionService);
       if (Option.isSome(redaction)) yield* redaction.value.registerValues(redactionTokensFromEnv(env));
-      const cliTextOutput = options.hostIo === "cli" && options.envelopeFormat !== true;
+      const cliTextOutput = options.hostIo === "cli" && options.machineFormat !== true;
       if (cliTextOutput) yield* finishCommandProgress();
       const sink = yield* Effect.serviceOption(StreamFrameSink);
       const execute = execServiceCommand(
@@ -203,18 +211,22 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         },
         sink,
       ).pipe(
-        Effect.mapError(
+        mapFailures(
           (cause) =>
             new ScratchAppError({
-              message: `Unable to run ${options.command.join(" ")} in scratch app ${handle.id}.`,
+              message: `Unable to complete the command in scratch app ${handle.id}.`,
               operation: "run",
               cause,
               remediation:
-                "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
+                cause instanceof UnobservedServiceExit
+                  ? cause.remediation
+                  : "Fix the command failure inside the scratch app, then rerun `lando run -- <command>`.",
             }),
         ),
       );
-      const result = yield* options.hostIo === "cli" && options.tty === true
+      const result = yield* options.hostIo === "cli" &&
+      options.tty === true &&
+      isStdioRendererIO(invocation.io)
         ? withInheritedStdinRawMode(true, execute)
         : execute;
       if (options.keep) {
@@ -227,8 +239,8 @@ export const scratchRun = Effect.fn("ScratchRun.run")(function* (
         command: options.command,
         exitCode: result.exitCode,
         kept: options.keep,
-        stdout: result.stdout,
-        stderr: result.stderr,
+        stdout: result.stdout ?? "",
+        stderr: result.stderr ?? "",
         redactionTokens: redactionTokensFromEnv(env),
       } satisfies ScratchRunResult;
     }),

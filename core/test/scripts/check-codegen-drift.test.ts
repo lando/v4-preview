@@ -1,8 +1,7 @@
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
-import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   CATALOG_OUTPUT_PATHS,
@@ -11,15 +10,18 @@ import {
 } from "../../../scripts/check-codegen-drift.ts";
 
 const EXPECTED_CATALOG_PATHS = [
-  ".github/workflows",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",
   "plugins/file-sync-mutagen/mutagen-versions.json",
   "plugins/file-sync-mutagen/docker-cli-versions.json",
+  "plugins/service-lando/src/services/php-extension-pins.json",
   "plugins/service-lando/src/services/php-msmtp-pins.json",
+  "plugins/service-lando/src/services/php-xdebug-pins.json",
+  "plugins/github-actions/src/pins.json",
   "plugins/service-lando/tomcat/pins.json",
+  "plugins/service-lando/node/releases.json",
   "plugins/service-lando/tomcat/server-*.xml",
   "recipes/*/.scaffold/*",
   "sdk/src/schema/generated/core-service-env.ts",
@@ -30,16 +32,15 @@ const GITIGNORED_DERIVED_PATHS = [
   "core/src/cli/generated",
   "container-runtime/src/generated/provider-images.ts",
   "core/src/plugins/generated",
-  "core/src/recipes/bundled.ts",
-  "core/src/runtime/generated/layers",
+  "scaffold/src/generated",
   "dist/command-schemas",
   "dist/schemas",
   "docs/reference/schemas",
   "scripts/generated/opentui-native",
+  "plugins/service-lando/src/services/generated/node-releases.ts",
 ] as const;
 
 const TRACKED_CATALOG_SENTINELS = [
-  ".github/workflows/ci.yml",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "images/php/8.4/Dockerfile",
@@ -112,7 +113,7 @@ const makeRepository = async (): Promise<Fixture> => {
   const env = await makeIsolatedGitEnv(root);
   await runGit(root, env, ["init", "-b", "main"]);
   await write(root, ".gitignore", "ignored-output.json\n");
-  await write(root, ".github/workflows/old.yml", "name: old\n");
+  await write(root, "images/php/old.Dockerfile", "FROM php:8.4\n");
   await write(root, "docs/reference/commands.mdx", "# Commands\n");
   await write(root, "README.md", "# Fixture\n");
   await write(root, "recipes/demo/.scaffold/default.md", "# Default scaffold\n");
@@ -152,13 +153,13 @@ describe("check:codegen-drift", () => {
   test("fails when an untracked file appears in a catalog directory", async () => {
     // Given: an untracked generated file under a committed catalog path.
     const { root, env } = await makeRepository();
-    await write(root, ".github/workflows/new.yml", "name: new\n");
+    await write(root, "images/php/new.Dockerfile", "FROM php:8.4\n");
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });
 
     // Then: the untracked catalog file is reported.
-    expect(result).toEqual({ dirtyPaths: [".github/workflows/new.yml"], ok: false });
+    expect(result).toEqual({ dirtyPaths: ["images/php/new.Dockerfile"], ok: false });
   });
 
   test("fails when a tracked catalog file is deleted", async () => {
@@ -192,14 +193,14 @@ describe("check:codegen-drift", () => {
   test("consumes both NUL path fields for a tracked rename", async () => {
     // Given: a tracked catalog file renamed within a catalog directory.
     const { root, env } = await makeRepository();
-    await runGit(root, env, ["mv", ".github/workflows/old.yml", ".github/workflows/new.yml"]);
+    await runGit(root, env, ["mv", "images/php/old.Dockerfile", "images/php/new.Dockerfile"]);
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });
 
     // Then: both rename paths are reported without treating the extra field as a status record.
     expect(result).toEqual({
-      dirtyPaths: [".github/workflows/new.yml", ".github/workflows/old.yml"],
+      dirtyPaths: ["images/php/new.Dockerfile", "images/php/old.Dockerfile"],
       ok: false,
     });
   });
@@ -220,7 +221,7 @@ describe("check:codegen-drift", () => {
   test("ignores gitignored files in a catalog directory", async () => {
     // Given: a gitignored generated file under a catalog path.
     const { root, env } = await makeRepository();
-    await write(root, ".github/workflows/ignored-output.json", "{}\n");
+    await write(root, "images/php/ignored-output.json", "{}\n");
 
     // When: catalog drift is checked.
     const result = await checkCodegenDrift({ env, root });
@@ -234,6 +235,30 @@ describe("check:codegen-drift", () => {
     // When: the checker path set is inspected.
     // Then: all committed output paths and no others are present in documented order.
     expect(CATALOG_OUTPUT_PATHS).toEqual(EXPECTED_CATALOG_PATHS);
+  });
+
+  test("checks the generated Landofile beside each recipe fixture spec", async () => {
+    // Given: a committed spec with an untracked generated Landofile and an unrelated hand-written fixture edit.
+    const { root, env } = await makeRepository();
+    await write(
+      root,
+      "docs/guides/demo/fixtures/recipe-derived/recipe-fixture.yml",
+      "recipe: laravel\nname: recipe-derived\n",
+    );
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: handwritten\n");
+    await runGit(root, env, ["add", "."]);
+    await runGit(root, env, ["commit", "-m", "recipe fixture spec"]);
+    await write(root, "docs/guides/demo/fixtures/recipe-derived/.lando.yml", "name: recipe-derived\n");
+    await write(root, "docs/guides/demo/fixtures/handwritten/.lando.yml", "name: changed\n");
+
+    // When: catalog drift is checked.
+    const result = await checkCodegenDrift({ env, root });
+
+    // Then: only the spec's sibling generated Landofile is inspected.
+    expect(result).toEqual({
+      dirtyPaths: ["docs/guides/demo/fixtures/recipe-derived/.lando.yml"],
+      ok: false,
+    });
   });
 
   test("excludes gitignored derived outputs from the git-status drift check", () => {
@@ -307,15 +332,16 @@ describe("check:codegen-drift package wiring", () => {
     expect(driftIndex).toBeGreaterThan(codegenIndex);
   });
 
-  test("keeps gate:pr as the local pre-PR quality chain", async () => {
+  test("keeps gate:pr as the local pre-PR quality chain, run in one heavy-command slot", async () => {
     // Given: the monorepo package.json scripts table.
     const scripts = await readPackageJsonScripts(repoRoot);
-    const gatePr = scripts["gate:pr"];
-    if (gatePr === undefined) throw new TypeError("package.json is missing gate:pr");
 
-    // When / Then: the chain runs check:types, typecheck, lint, codegen:check, boundaries, then guide-drift.
-    expect(gatePr).toBe(
-      "bun run check:types && bun run typecheck && bun run lint && bun run codegen:check && bun run check:boundaries && GUIDE_DRIFT_BASE_REF=origin/main bun run check:guide-drift",
+    // When / Then: gate:pr holds one slot for the whole chain.
+    expect(scripts["gate:pr"]).toBe("bun run scripts/heavy-command.ts gate-pr -- bun run gate:pr:steps");
+
+    // Then: the chain runs typecheck:tsc, lint, unused exports, codegen:check, test ownership, boundaries, then guide-drift.
+    expect(scripts["gate:pr:steps"]).toBe(
+      "bun run typecheck:tsc && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     );
   });
 });

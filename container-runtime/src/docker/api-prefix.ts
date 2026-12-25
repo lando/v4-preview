@@ -1,7 +1,5 @@
-import { normalizeNamedPipePath } from "../transport.ts";
 import {
   type DockerApiNegotiationFail,
-  dockerApiPrefixFor,
   dockerApiVersionFromPrefix,
   extractDockerDaemonApiRange,
   isDockerApiVersionRejection,
@@ -51,14 +49,27 @@ export const resolvedPrefix = (prefix: string, source: DockerApiPrefixSource): R
   return version === undefined ? { prefix, source } : { prefix, source, version };
 };
 
+const settledOrAborted = async (flight: Promise<void>, signal: AbortSignal): Promise<void> => {
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(new DOMException("Docker API request aborted.", "AbortError"));
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    await Promise.race([flight, aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+};
+
 export const runDockerApiPrefixFlight = async <A>(
   key: string,
   owner: () => Promise<A>,
   waiter: () => Promise<A>,
+  signal: AbortSignal,
 ): Promise<A> => {
   const existing = prefixFlights.get(key);
   if (existing !== undefined) {
-    await existing;
+    await settledOrAborted(existing, signal);
     return waiter();
   }
   let release = (): void => undefined;
@@ -74,62 +85,16 @@ export const runDockerApiPrefixFlight = async <A>(
   }
 };
 
+/**
+ * Long-lived Docker requests (container wait) must not own the prefix single-flight: an unresolved
+ * flight holds every other request behind the wait body. Callers settle the prefix first, then arm.
+ */
+export const isDockerWaitRequest = (input: { readonly method: string; readonly path: string }): boolean =>
+  input.method === "POST" && /^\/containers\/[^/?]+\/wait(?:\?|$)/u.test(input.path);
+
 export const isDockerApiPrefixFailure = (
   value: ResolvedDockerApiPrefix | DockerApiNegotiationFail,
 ): value is DockerApiNegotiationFail => "ok" in value && value.ok === false;
-
-const prefixFromPathname = (pathname: string): string | undefined => {
-  const trimmed = pathname.replace(/\/+$/u, "");
-  return trimmed === "" || trimmed === "/" ? undefined : trimmed;
-};
-
-export const explicitDockerApiPrefixFromHost = (dockerHost: string): string | undefined => {
-  if (dockerHost.startsWith("tcp://")) {
-    try {
-      return prefixFromPathname(new URL(`http://${dockerHost.slice("tcp://".length)}`).pathname);
-    } catch {
-      return undefined;
-    }
-  }
-  if (dockerHost.startsWith("http://") || dockerHost.startsWith("https://")) {
-    try {
-      return prefixFromPathname(new URL(dockerHost).pathname);
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
-};
-
-export const dockerHttpBaseUrl = (dockerHost: string): string => {
-  if (dockerHost.startsWith("tcp://")) return `http://${dockerHost.slice("tcp://".length)}`;
-  return dockerHost;
-};
-
-export const dockerApiEndpointKey = (dockerHost: string): string => {
-  if (dockerHost.startsWith("npipe:") || dockerHost.startsWith("\\\\.\\pipe\\")) {
-    return `npipe:${normalizeNamedPipePath(dockerHost)}`;
-  }
-  if (dockerHost.startsWith("unix://")) return `unix:${dockerHost.slice("unix://".length)}`;
-  if (dockerHost.startsWith("/")) return `unix:${dockerHost}`;
-  if (dockerHost.startsWith("tcp://")) {
-    try {
-      const parsed = new URL(`http://${dockerHost.slice("tcp://".length)}`);
-      return `tcp://${parsed.host}`;
-    } catch {
-      return dockerHost;
-    }
-  }
-  if (dockerHost.startsWith("http://") || dockerHost.startsWith("https://")) {
-    try {
-      const parsed = new URL(dockerHost);
-      return `${parsed.protocol}//${parsed.host}`;
-    } catch {
-      return dockerHost;
-    }
-  }
-  return dockerHost;
-};
 
 export const dockerApiPrefixFromEnv = (
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -217,5 +182,3 @@ export const learnDockerApiPrefix = (input: {
     retry: negotiation.prefix !== input.usedPrefix,
   };
 };
-
-export const preferredPrefixFromVersion = dockerApiPrefixFor;

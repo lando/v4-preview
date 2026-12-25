@@ -1,13 +1,28 @@
 import { sameRealpath } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef } from "@lando/sdk/schema";
-import { FileSyncEngine, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import {
+  type AppPlanBase,
+  type AppRef,
+  type ServiceName,
+  fileSyncInvalidationRequired,
+} from "@lando/sdk/schema";
+import {
+  type AppliedFileSyncInspection,
+  type FileSyncEngineShape,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { Effect } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
-import { type PendingStart, matchesRecordedTargets } from "./accelerated-start-record.ts";
+import {
+  type PendingStart,
+  matchesRecordedTargets,
+  recordedStartCommand,
+} from "./accelerated-start-record.ts";
+import { acquireFileSyncEngine, requireFileSyncProvider } from "./file-sync-acquire.ts";
+import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
-import { hasExactFileSyncSessionCoverage } from "./file-sync.ts";
 import { verifyPreparedFileSyncTargets } from "./prepared-file-sync-targets.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 
@@ -15,19 +30,32 @@ const resumeError = (record: PendingStart, message: string, cause?: unknown) =>
   new FileSyncStartError({
     engineId: record.engineId,
     message,
-    remediation: `Restore attempt ${record.attemptId}'s recorded provider, engine, mount settings and owned session state, then run \`lando start\` (or restart/rebuild). Unknown resources have been left untouched.`,
+    remediation: `Restore attempt ${record.attemptId}'s recorded provider, engine, mount settings and owned session state, then run \`${recordedStartCommand(record)}\`. Unknown resources have been left untouched.`,
     ...(cause === undefined ? {} : { cause }),
   });
 
 export const recordedSessionInventory = Effect.fnUntraced(function* (
   app: AppRef,
-  record: PendingStart,
-  plan: AppPlan,
+  pending: { readonly record: PendingStart; readonly plan: AppPlanBase },
+  options: {
+    readonly prior?: AppliedFileSyncInspection | undefined;
+    readonly engine?: FileSyncEngineShape;
+  } = {},
 ) {
-  const selected = yield* Effect.serviceOption(FileSyncEngine);
-  if (Option.isNone(selected) || selected.value.id !== record.engineId)
-    return yield* Effect.fail(resumeError(record, "Resume requires the recorded file-sync engine."));
-  const engine = selected.value;
+  const { record, plan } = pending;
+  const { prior } = options;
+  const bundle = yield* fileSyncBundle(plan);
+  if (bundle.kind !== "accelerated" || bundle.id !== record.engineId)
+    return yield* Effect.fail(resumeError(record, "The recorded engine disagrees with the executable plan."));
+  if (prior?.status === "accelerated" && prior.engineId !== record.engineId)
+    return yield* Effect.fail(resumeError(record, "Applied and pending file-sync engines disagree."));
+  const applied = prior?.status === "accelerated" ? prior.sessions : [];
+  const expected = [...applied, ...bundle.sessions];
+  const engine =
+    options.engine ??
+    (yield* acquireFileSyncEngine(record.engineId).pipe(
+      mapFailures((cause) => resumeError(record, "Resume requires the recorded file-sync engine.", cause)),
+    ));
   const sessions = yield* engine.listSessions({ app });
   const identities = new Set<string>();
   const refs = new Set<string>();
@@ -47,24 +75,31 @@ export const recordedSessionInventory = Effect.fnUntraced(function* (
         spec.app.kind !== app.kind ||
         spec.app.id !== app.id ||
         !sameRealpath(spec.app.root, app.root) ||
-        !record.sessions.some(({ name }) => name === identity) ||
-        !plan.fileSync.some(({ session }) => sameFileSyncSessionSpec(session, spec))
+        !expected.some((session) => sameFileSyncSessionSpec(session, spec))
       );
     })
   )
     return yield* Effect.fail(
       resumeError(record, "Unknown file-sync sessions exist for this app; resume is blocked."),
     );
-  return { engine, sessions };
+  return { engine, sessions, applied, pending: bundle.sessions };
 });
 
-export const verifyPendingStartResume = Effect.fnUntraced(function* (app: AppRef, plan: AppPlan) {
-  const record = yield* readPendingAcceleratedStart(app, plan);
+export const verifyPendingStartResume = Effect.fnUntraced(function* (
+  app: AppRef,
+  plan: AppPlanBase,
+  services?: readonly ServiceName[],
+) {
+  const record = yield* readPendingAcceleratedStart(app, plan, services);
   if (record === null) return null;
   const registry = yield* RuntimeProviderRegistry;
+  // A provider may report protected applied state as an `unknown` file-sync verdict; read it
+  // strictly first so a record a newer Lando wrote never admits target preparation.
+  yield* registry.readAppliedPlanStrict(plan);
   const provider = yield* registry
     .select(plan)
     .pipe(mapFailureErrors((cause) => resumeError(record, "The recorded provider is unavailable.", cause)));
+  yield* requireFileSyncProvider(yield* fileSyncBundle(plan), provider);
   if (provider.prepareFileSyncTargets === undefined || provider.inspectAppliedFileSync === undefined)
     return yield* Effect.fail(
       resumeError(record, "The recorded provider cannot verify accelerated targets."),
@@ -86,12 +121,20 @@ export const verifyPendingStartResume = Effect.fnUntraced(function* (app: AppRef
     return yield* Effect.fail(
       resumeError(record, "The provider ownership manifest records foreign ownership."),
     );
-  const { engine, sessions } = yield* recordedSessionInventory(app, record, plan);
   const prior = yield* provider.inspectAppliedFileSync(plan);
+  const { engine, sessions, applied, pending } = yield* recordedSessionInventory(
+    app,
+    { record, plan },
+    { prior },
+  );
   if (
-    prior.status === "accelerated" &&
-    (prior.engineId !== record.engineId ||
-      (engine.appLifecycle !== undefined && !hasExactFileSyncSessionCoverage(prior.sessions, sessions)))
+    engine.appLifecycle !== undefined &&
+    applied.some((spec) => {
+      if (sessions.some((session) => sameFileSyncSessionSpec(spec, session.spec))) return false;
+      return (
+        record.phase !== "apply-intent" || !pending.some((entry) => sameFileSyncSessionSpec(spec, entry))
+      );
+    })
   )
     return yield* Effect.fail(
       resumeError(record, "Applied accelerated state has missing or changed durable sessions."),
@@ -104,7 +147,7 @@ export const verifyPendingStartResume = Effect.fnUntraced(function* (app: AppRef
   if (engine.appLifecycle !== undefined) {
     const phase = yield* engine.appLifecycle.disposalPhase(app);
     // A new replacement journal may exist before its first session. Creation clears the completed marker.
-    if (sessions.length > 0 || (phase !== "completed" && phase !== "absent"))
+    if (fileSyncInvalidationRequired(phase, sessions.length > 0))
       yield* engine.appLifecycle.invalidateDrain(app);
   }
   return prepared.targets;

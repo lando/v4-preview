@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { GlobalAppError, ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
-import { CommandWarnings, makeCommandWarnings } from "../../src/landofile/command-warnings.ts";
 import { mergeFailure } from "../../src/lifecycle/failure-compensation.ts";
-import { withIncompleteStartNotice } from "../../src/operations/start-incomplete-notice.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
+import { withIncompleteStartNotice } from "../../src/operations/start-incomplete-notice.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -53,18 +54,18 @@ test("a failed user start preserves the primary tag without rollback-role errors
   expect(destroyed).toBe(0);
 });
 
-// Placement reads the global paths before any global mutation, so the stub returns real paths.
-const globalPaths = {
-  root: AbsolutePath.make("/tmp/start-failure-roles/global"),
-  distLandofile: AbsolutePath.make("/tmp/start-failure-roles/global/.lando.dist.yml"),
-  userLandofile: AbsolutePath.make("/tmp/start-failure-roles/global/.lando.yml"),
-};
+const fixtureGlobalPaths = (harness: ReturnType<typeof makeHarness>) => ({
+  root: harness.globalAdmission.root,
+  distLandofile: AbsolutePath.make(join(harness.globalAdmission.root, ".lando.dist.yml")),
+  userLandofile: AbsolutePath.make(join(harness.globalAdmission.root, ".lando.yml")),
+});
 
 test("startForTarget global error mapping preserves secondary roles and reasons", async () => {
   const primary = new GlobalAppError({ message: "global start", remediation: "repair" });
   const rollback = new GlobalAppError({ message: "global rollback", remediation: "undo" });
   const cause = mergeFailure(Cause.fail(primary), Cause.fail(rollback), "rollback");
-  const harness = makeHarness();
+  const harness = makeHarness({ globalServiceIds: ["traefik"] });
+  const globalPaths = fixtureGlobalPaths(harness);
   const plannedApp = { ...plan, requires: { globalServices: ["traefik"] } };
   const exit = await Effect.runPromiseExit(
     startAppForTarget(
@@ -78,11 +79,11 @@ test("startForTarget global error mapping preserves secondary roles and reasons"
       Effect.provideService(GlobalAppService, {
         id: "global",
         providerId: Effect.succeed(plan.provider),
-        root: Effect.succeed(plan.root),
+        root: Effect.succeed(globalPaths.root),
         paths: Effect.succeed(globalPaths),
-        ensureRoot: Effect.failCause(cause),
+        ensureRoot: Effect.die("unused"),
         ensureUserLandofile: Effect.die("unused"),
-        regenerateDist: () => Effect.die("unused"),
+        regenerateDist: () => Effect.failCause(cause),
         ensureRunning: () => Effect.die("unused"),
       }),
       Effect.provide(harness.layer),
@@ -103,7 +104,7 @@ const noticeTarget = {
 };
 
 test("a pending resume preparation failure records the mutated-case notice", async () => {
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings({ failureNotices: true });
   const preparedTargets: string[] = [];
   const harness = await Effect.runPromise(
     recoveryHarness({
@@ -133,7 +134,7 @@ test("a pending resume preparation failure records the mutated-case notice", asy
     }),
   );
   const exit = await Effect.runPromiseExit(
-    withIncompleteStartNotice(startAppForTarget({}, target)).pipe(
+    withIncompleteStartNotice(startAppForTarget({}, target), { verb: "start" }).pipe(
       Effect.provideService(CommandWarnings, warnings),
       Effect.provide(harness.layer),
     ),
@@ -148,7 +149,7 @@ test("a pending resume preparation failure records the mutated-case notice", asy
 
 test("a provider apply failure records the left-in-place inventory notice", async () => {
   // Given: a start whose provider apply fails after the attempt began changing the app.
-  const warnings = makeCommandWarnings(false);
+  const warnings = makeCommandWarnings({ failureNotices: true });
   const harness = makeHarness({
     apply: () =>
       Effect.fail(
@@ -171,7 +172,7 @@ test("a provider apply failure records the left-in-place inventory notice", asyn
   });
   // When: the start fails under the CLI notice wrapper.
   const exit = await Effect.runPromiseExit(
-    withIncompleteStartNotice(startAppForTarget({}, noticeTarget)).pipe(
+    withIncompleteStartNotice(startAppForTarget({}, noticeTarget), { verb: "start" }).pipe(
       Effect.provideService(CommandWarnings, warnings),
       Effect.provide(harness.layer),
     ),
@@ -185,20 +186,24 @@ test("a provider apply failure records the left-in-place inventory notice", asyn
 
 test("a failure before any app mutation records the no-change notice", async () => {
   // Given: global auto-start fails before any app-owned acquisition or provider apply.
-  const warnings = makeCommandWarnings(false);
-  const harness = makeHarness();
+  const warnings = makeCommandWarnings({ failureNotices: true });
+  const harness = makeHarness({ globalServiceIds: ["traefik"] });
+  const globalPaths = fixtureGlobalPaths(harness);
   const plannedApp = { ...plan, requires: { globalServices: ["traefik"] } };
   // When: the start fails under the CLI notice wrapper.
   const exit = await Effect.runPromiseExit(
-    withIncompleteStartNotice(startAppForTarget({}, { ...noticeTarget, plan: plannedApp })).pipe(
+    withIncompleteStartNotice(startAppForTarget({}, { ...noticeTarget, plan: plannedApp }), {
+      verb: "start",
+    }).pipe(
       Effect.provideService(GlobalAppService, {
         id: "global",
         providerId: Effect.succeed(plan.provider),
-        root: Effect.succeed(plan.root),
+        root: Effect.succeed(globalPaths.root),
         paths: Effect.succeed(globalPaths),
-        ensureRoot: Effect.fail(new GlobalAppError({ message: "global start", remediation: "repair" })),
+        ensureRoot: Effect.die("unused"),
         ensureUserLandofile: Effect.die("unused"),
-        regenerateDist: () => Effect.die("unused"),
+        regenerateDist: () =>
+          Effect.fail(new GlobalAppError({ message: "global start", remediation: "repair" })),
         ensureRunning: () => Effect.die("unused"),
       }),
       Effect.provideService(CommandWarnings, warnings),

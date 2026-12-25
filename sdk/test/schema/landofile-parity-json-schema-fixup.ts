@@ -53,6 +53,12 @@ export function importableNode(node: JsonSchema.JsonSchema): JsonSchema.JsonSche
   return node;
 }
 
+const isExtensionValueRef = (value: unknown): boolean =>
+  Predicate.isObject(value) &&
+  typeof value.$ref === "string" &&
+  Object.keys(value).length === 1 &&
+  /^#\/(?:definitions|\$defs)\/LandofileExtensionValueAuthoring(?:Fragment)?$/u.test(value.$ref);
+
 function collapseRecordAllOf(
   node: JsonSchema.JsonSchema,
   properties: Record<string, unknown>,
@@ -60,14 +66,35 @@ function collapseRecordAllOf(
 ): JsonSchema.JsonSchema | undefined {
   if (!Predicate.isObject(restSchema) || !Predicate.isObject(restSchema.additionalProperties))
     return undefined;
-  const matchesEveryProperty = Object.values(properties).every(
-    (property) => JSON.stringify(property) === JSON.stringify(restSchema.additionalProperties),
-  );
-  if (!matchesEveryProperty) return undefined;
+  const extensionRest = isExtensionValueRef(restSchema.additionalProperties);
+  const matchesEveryProperty = Object.values(properties).every((property) => {
+    if (!Predicate.isObject(property)) return false;
+    const { allOf, ...constraints } = property;
+    const annotationOnly =
+      Array.isArray(allOf) &&
+      allOf.every(
+        (entry: unknown) =>
+          Predicate.isObject(entry) &&
+          typeof entry.description === "string" &&
+          Object.keys(entry).length === 1,
+      );
+    return (
+      JSON.stringify(annotationOnly ? constraints : property) ===
+      JSON.stringify(restSchema.additionalProperties)
+    );
+  });
+  if (!matchesEveryProperty && !extensionRest) return undefined;
   expect(Object.keys(restSchema).sort()).toEqual(["additionalProperties", "type"]);
   expect(restSchema.type).toBe("object");
-  const { properties: _properties, allOf: _allOf, ...rest } = node;
-  return { ...rest, additionalProperties: restSchema.additionalProperties };
+  if (matchesEveryProperty) {
+    const { properties: _properties, allOf: _allOf, ...rest } = node;
+    return { ...rest, additionalProperties: restSchema.additionalProperties };
+  }
+  // Effect's JSON Schema importer rejects typed additionalProperties alongside named properties;
+  // full x-*/extension value parity is exercised directly through AJV in landofile-parity-harness.
+  expect(node.additionalProperties).toBeUndefined();
+  const { allOf: _allOf, ...rest } = node;
+  return { ...rest, additionalProperties: true };
 }
 
 function expandRequiredChoice(
@@ -121,8 +148,8 @@ function openExtensionRecord(
 ): JsonSchema.JsonSchema {
   const patterns = Object.entries(patternProperties);
   for (const [, value] of patterns) {
-    expect(Predicate.isObject(value)).toBe(true);
-    if (Predicate.isObject(value)) {
+    expect(value === true || Predicate.isObject(value)).toBe(true);
+    if (Predicate.isObject(value) && !isExtensionValueRef(value)) {
       expect(Object.keys(value).filter((key) => !["$id", "title", "description"].includes(key))).toEqual([]);
     }
   }
@@ -145,8 +172,7 @@ function openExtensionRecord(
 function negateConstLiteral(node: JsonSchema.JsonSchema, literal: string): JsonSchema.JsonSchema {
   if (!Predicate.isObject(node.not)) return node;
   expect(Object.keys(node.not)).toEqual(["const"]);
-  expect(node.pattern).toBeUndefined();
   const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const { not: _not, ...rest } = node;
-  return { ...rest, pattern: `^(?!${escaped}$)` };
+  const { not: _not, pattern, ...rest } = node;
+  return { ...rest, pattern: `^(?!${escaped}$)${typeof pattern === "string" ? `(?=${pattern})` : ""}` };
 }

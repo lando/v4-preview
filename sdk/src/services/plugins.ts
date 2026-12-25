@@ -1,6 +1,7 @@
 import { Context, type Effect, type Schema } from "effect";
 
 import type {
+  CapabilityError,
   PluginLoadError,
   PluginManifestError,
   ServiceTypeCollisionError,
@@ -11,18 +12,31 @@ import type {
   ContainerUser,
   DatabaseConnection,
   HostPlatform,
+  KeyValueEndpoint,
   LogSource,
   PlanMetadata,
   PluginManifest,
+  PortNumber,
   ProviderCapabilities,
   ProviderId,
   ServiceConfig,
   ServiceCreds,
   ServiceName,
+  ServiceProjectUser,
   ToolingTaskShape,
 } from "../schema/index.ts";
+import type { RegisteredCommand } from "../schema/registered-command.ts";
+import type { GeneratedCertificateEndpoint } from "../schema/service-resolution.ts";
 import type { AppFeatureDefinition } from "./app-features.ts";
 import type { ServiceFeatureDefinition } from "./features.ts";
+import type { ProviderPlacement } from "./provider.ts";
+
+export type { RegisteredCommand } from "../schema/registered-command.ts";
+
+export interface LoadedFeature<Definition> {
+  readonly definition: Definition;
+  readonly pluginId: string;
+}
 
 export class PluginRegistry extends Context.Service<
   PluginRegistry,
@@ -42,10 +56,11 @@ export class PluginRegistry extends Context.Service<
     ) => Effect.Effect<ServiceType, PluginLoadError | PluginManifestError | ServiceTypeCollisionError>;
     readonly loadServiceFeature: (
       id: string,
-    ) => Effect.Effect<ServiceFeatureDefinition, PluginLoadError | PluginManifestError>;
+      requestedBy: string,
+    ) => Effect.Effect<LoadedFeature<ServiceFeatureDefinition>, PluginLoadError | PluginManifestError>;
     readonly loadAppFeature: (
       id: string,
-    ) => Effect.Effect<AppFeatureDefinition, PluginLoadError | PluginManifestError>;
+    ) => Effect.Effect<LoadedFeature<AppFeatureDefinition>, PluginLoadError | PluginManifestError>;
   }
 >()("@lando/core/PluginRegistry") {}
 
@@ -84,11 +99,12 @@ export interface ServiceTypeInput {
   readonly service: ServiceConfig;
   readonly appRoot: string;
   readonly appName?: string;
-  readonly provider?: ProviderId;
-  readonly primary?: boolean;
+  /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
+  readonly dataName?: string;
   readonly metadata: typeof PlanMetadata.Encoded;
   readonly host?: ServiceTypeHostFacts | undefined;
-  readonly capabilities?: ProviderCapabilities;
+  /** The plan's provider and its capabilities; absent when no capability set is known. */
+  readonly placement?: ProviderPlacement;
   readonly projectFiles?: ReadonlyArray<ServiceTypeProjectFileInput>;
   readonly parentResolution?: ServiceTypeResolution | undefined;
 }
@@ -97,17 +113,26 @@ export interface ServiceTypeInput {
  * A reference to a composable feature the planner applies to the seeded base
  * draft in priority order. `config` carries the feature's resolved
  * options; the planner reads the feature's priority from its definition.
- * A non-empty string at `config.webroot` declares that the composed feature
- * handles the effective root, whether as server configuration or context.
- * The declaring plugin must implement that meaning; this is not proof of HTTP
- * serving. Explicit authored webroot requires at least one such declaration
- * after inheritance and planner substitutions, before app-plan cache lookup.
- * Features own path validation and must not declare roots they silently ignore.
+ * Service-field support is declared explicitly by the feature definition's
+ * `validateEffective` result, never inferred from keys in this config. Validation
+ * sees Original decoded config and final inherited immutable facts before cache
+ * lookup, including when authored endpoints replace discovery. Claims name only
+ * fields the feature actually represents; findings use ServiceFeatureError.issues.
  */
 export interface FeatureRef {
   readonly id: string;
   readonly config?: Record<string, unknown>;
 }
+
+import type { ServiceLaunchers as ServiceLaunchersTable } from "../schema/service-launchers.ts";
+import {
+  ServiceLauncherMarker as ServiceLauncherMarkerSchema,
+  ServiceLaunchers as ServiceLaunchersSchema,
+} from "../schema/service-launchers.ts";
+
+export const ServiceLauncherMarker = ServiceLauncherMarkerSchema;
+export const ServiceLaunchers = ServiceLaunchersSchema;
+export type ServiceLaunchers = ServiceLaunchersTable;
 
 /**
  * The output of {@link ServiceType.resolve}: normalized config plus the
@@ -115,8 +140,11 @@ export interface FeatureRef {
  * A service type MUST NOT hand-build a `ServicePlan`.
  */
 export interface ServiceTypeResolution {
+  readonly launchers?: ServiceLaunchersTable;
   readonly connection?: DatabaseConnection;
   readonly nonSqlCreds?: ServiceCreds;
+  /** Lets peers read a `redis://` `connectionUrl`; the password comes from `nonSqlCreds`. */
+  readonly keyValueEndpoint?: KeyValueEndpoint;
   readonly base: "l337" | "lando";
   readonly normalizedConfig: ServiceConfig;
   readonly features: ReadonlyArray<FeatureRef>;
@@ -135,6 +163,16 @@ export interface ServiceTypeResolution {
    */
   readonly connectionClientNames?: readonly string[];
   readonly metadata?: Record<string, unknown>;
+  /**
+   * The owned launcher's generated HTTPS listener, when it can serve the
+   * service's own generated certificate. The resolver reports it for every
+   * Lando-owned launcher, including one whose authored `user:` cannot read the
+   * generated key, so route planning can explain that opt-out. It declares a
+   * port, not a certificate request: the demand phase requires a root parent and
+   * activates the association only for a materialized generated certificate and
+   * an HTTPS route that actually selects this port.
+   */
+  readonly generatedCertificateEndpoint?: GeneratedCertificateEndpoint;
 }
 
 /**
@@ -149,6 +187,14 @@ export interface ServiceImageIdentity {
   readonly defaultUser: ContainerUser;
   /** Home directory per user principal, keyed without any `:group` suffix. */
   readonly homes: Readonly<Record<string, AbsoluteContainerPath>>;
+  /**
+   * The identity that owns files this image's service creates on a provider
+   * that maps one container id to the host user. Omitted when the image
+   * ships no such principal.
+   */
+  readonly projectUser?: ServiceProjectUser;
+  /** Require a command that opts into the catalog account and this stock image. */
+  readonly projectUserDefault?: { readonly launcherImage: string };
   /** Principals whose passwd home the image does not create or give to that user.
    * Lando creates and owns it in a root build step so a fresh home store seeds correctly. */
   readonly preparedHomes?: ReadonlyArray<string>;
@@ -173,39 +219,21 @@ export interface ServiceType {
     connection: DatabaseConnection,
   ) => Readonly<Record<string, ToolingTaskShape>>;
   readonly projectFiles?: (service: ServiceConfig) => ReadonlyArray<ServiceTypeProjectFileDeclaration>;
+  /** User guidance when this configuration has no launcher that accepts extraArgs. */
+  readonly extraArgsRemediation?: string | ((config: ServiceConfig) => string);
+  /** Pure selection of the container port for service.port, independent of endpoint declarations. */
+  readonly plannedPort?: (
+    service: Pick<ServiceConfig, "port" | "framework" | "via" | "type">,
+  ) => PortNumber | undefined;
   readonly schema: Schema.Codec<unknown, unknown>;
-  readonly resolve: (input: ServiceTypeInput) => Effect.Effect<ServiceTypeResolution, ServiceTypeError>;
-}
-
-/** Normalized flag metadata carried alongside a registered tooling command. */
-export interface RegisteredCommandFlag {
-  readonly name: string;
-  readonly alias?: string;
-  readonly boolean: boolean;
-  readonly choices?: ReadonlyArray<string>;
-  readonly default?: string | boolean;
-  readonly required: boolean;
-  readonly description?: string;
-}
-
-/** Normalized positional-argument metadata carried alongside a registered tooling command. */
-export interface RegisteredCommandArg {
-  readonly name: string;
-  readonly order: number;
-  readonly choices?: ReadonlyArray<string>;
-  readonly default?: string;
-  readonly required: boolean;
-  readonly description?: string;
-}
-
-export interface RegisteredCommand {
-  readonly id: string;
-  readonly summary: string;
-  readonly hidden: boolean;
-  readonly input?: {
-    readonly flags: ReadonlyArray<RegisteredCommandFlag>;
-    readonly args: ReadonlyArray<RegisteredCommandArg>;
-  };
+  /**
+   * Fails with {@link CapabilityError}, naming `input.placement.provider`, when the configuration
+   * needs a provider capability that `input.placement` lacks, so callers can ask a provider that may
+   * have it. Every other refusal is a {@link ServiceTypeError}.
+   */
+  readonly resolve: (
+    input: ServiceTypeInput,
+  ) => Effect.Effect<ServiceTypeResolution, ServiceTypeError | CapabilityError>;
 }
 
 export class CommandRegistry extends Context.Service<

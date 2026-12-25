@@ -1,0 +1,41 @@
+{
+  "name": "@lando/git",
+  "description": "Private Git transport and repository inspection for Lando runtimes.",
+  "version": "4.0.0-dev",
+  "author": "Lando Alliance",
+  "license": "MIT",
+  "homepage": "https://github.com/lando/v4-preview",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lando/v4-preview.git",
+    "directory": "git"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "exports": {
+    "./git-file-states": "./src/git-file-states.ts",
+    "./ignore-rules": "./src/ignore-rules.ts",
+    "./ref": "./src/ref.ts",
+    "./repository": "./src/repository.ts",
+    "./repository-request": "./src/repository-request.ts",
+    "./transport": "./src/transport.ts",
+    "./transport-error": "./src/transport-error.ts"
+  },
+  "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
+  "keywords": ["lando", "git"],
+  "dependencies": {
+    "@lando/redaction": "workspace:*",
+    "@lando/sdk": "workspace:*",
+    "effect": "catalog:",
+    "isomorphic-git": "1.44.20"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist .tsbuildinfo",
+    "test": "bun --cwd=.. test ./git/test",
+    "typecheck": "bun check --no-script -b -i"
+  }
+}

@@ -12,6 +12,7 @@ import {
   TaskDetailEvent,
   TaskFailEvent,
   TaskStartEvent,
+  type TaskTreeChild,
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "../events/task.ts";
@@ -28,7 +29,7 @@ const publishEvent = (
 export interface TreeStartArgs {
   readonly parentId: string;
   readonly label: string;
-  readonly children: ReadonlyArray<string>;
+  readonly children: ReadonlyArray<TaskTreeChild>;
   readonly mode?: "list" | "grid";
 }
 
@@ -101,6 +102,7 @@ export interface TaskCompleteArgs {
   readonly taskId: string;
   readonly summary?: string;
   readonly outcome?: TaskOutcome;
+  readonly disposition?: TaskCompleteEvent["disposition"];
   readonly durationMs?: number;
 }
 
@@ -115,6 +117,7 @@ export const publishTaskComplete = Effect.fnUntraced(function* (
       taskId: args.taskId,
       ...(args.summary === undefined ? {} : { summary: args.summary }),
       ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
+      ...(args.disposition === undefined ? {} : { disposition: args.disposition }),
       ...(args.durationMs === undefined ? {} : { durationMs: args.durationMs }),
       timestamp,
     }),
@@ -153,6 +156,7 @@ export interface TreeCompleteArgs {
   readonly succeeded: number;
   readonly failed: number;
   readonly durationMs?: number;
+  readonly outcome?: "failure" | "interrupted";
 }
 
 export const publishTreeComplete = Effect.fnUntraced(function* (
@@ -168,6 +172,7 @@ export const publishTreeComplete = Effect.fnUntraced(function* (
       succeeded: args.succeeded,
       failed: args.failed,
       ...(args.durationMs === undefined ? {} : { durationMs: args.durationMs }),
+      ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
       timestamp,
     }),
   );

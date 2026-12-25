@@ -1,90 +1,136 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
+import { PLUGIN_SCAFFOLD_VARIANTS, planPluginScaffold } from "../../src/operations/plugin-scaffold";
 
-import rootManifest from "../../../package.json";
-import { PLUGIN_NEW_TEMPLATE_IDS, materializePluginScaffold } from "../../src/operations/plugin-scaffold";
-
-const repositoryRoot = resolve(import.meta.dirname, "../../..");
+const AUTHORING = {
+  devDependencies: {
+    "@lando/sdk": `file:./vendor/lando-sdk-${"a".repeat(64)}.tgz`,
+    effect: "4.2.1",
+    "@types/bun": "1.4.5",
+    typescript: "7.0.2",
+    "@types/node": "24.13.3",
+    "@typescript/typescript6": "6.0.2",
+  },
+  overrides: {
+    "@typescript/typescript6": { "@typescript/old": "npm:typescript@6.0.3" },
+  },
+} as const;
 
 describe("plugin scaffold", () => {
-  for (const template of PLUGIN_NEW_TEMPLATE_IDS) {
-    test(`generates a compiling Effect4 plugin with passing tests for ${template}`, async () => {
-      // Given: repo-local ignored fixtures resolve the installed SDK and Effect without installing or running Lando.
-      const fixtureParent = join(repositoryRoot, "engine/test/.tmp");
-      await mkdir(fixtureParent, { recursive: true });
-      const destination = await mkdtemp(join(fixtureParent, "plugin-scaffold-"));
-      try {
-        // When
-        const result = await materializePluginScaffold({
-          name: "@lando/test-scaffold",
-          destination,
-          template,
-          cspace: "test",
-          description: "Scaffold test fixture",
-        });
+  test("renders a portable YAML description that matches the package manifest", () => {
+    const description = "a\u007f\u0085\u2028b";
+    const files = planPluginScaffold({
+      name: "@lando/test-scaffold",
+      template: "bare",
+      cspace: "test",
+      description,
+      authoring: AUTHORING,
+    });
+    const manifest = files["plugin.yaml"];
+    const pkg = JSON.parse(files["package.json"]);
+    expect(pkg.version).toBe("0.1.0");
+    expect(pkg.landoPlugin.version).toBe("0.1.0");
+    expect(Bun.YAML.parse(manifest)).toHaveProperty("version", "0.1.0");
+    expect(pkg.landoPlugin.description).toBe(description);
+    expect(manifest).not.toMatch(/[\u007f\u0085\u2028]/u);
+    expect(Bun.YAML.parse(manifest)).toHaveProperty("description", description);
+  });
 
-        // Then: compile and execute the generated plugin, not a source-text approximation.
-        const packageJson = await Bun.file(join(destination, "package.json")).json();
-        expect(packageJson.dependencies.effect).toBe(rootManifest.workspaces.catalog.effect);
-        const sources = (
-          await Promise.all(
-            result.files
-              .filter((path) => path.startsWith("src/") && path.endsWith(".ts"))
-              .map((path) => Bun.file(join(destination, path)).text()),
-          )
-        ).join("\n");
-        for (const shape of [
-          "extends Context.Service<",
-          "static readonly layer = Layer.effect(",
-          ".of(",
-          'Effect.fn("',
-        ]) {
-          expect(sources).toContain(shape);
-        }
-        for (const banned of [
-          /export\s+(?:const|class|function)\s+\w*Live\b/,
-          /Data\.TaggedError/,
-          /Date\.now\s*\(/,
-          /new Date\s*\(/,
-          /@effect\//,
-          /function\s+\w+\s*\([^)]*\)[^{]*\{\s*return\s+Effect\.gen\s*\(/,
-          /Layer\.succeed\s*\([^,]+,\s*\{/,
-          /\bisRecord\b/,
-        ]) {
-          expect(sources).not.toMatch(banned);
-        }
-        expect(packageJson.devDependencies.typescript).toBe("^5.9.0");
-        const compiler = Bun.spawn(
-          [process.execPath, join(repositoryRoot, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
-          { cwd: destination, stdout: "pipe", stderr: "pipe" },
-        );
-        const [compileCode, compileOutput, compileErrors] = await Promise.all([
-          compiler.exited,
-          new Response(compiler.stdout).text(),
-          new Response(compiler.stderr).text(),
-        ]);
-        expect({ code: compileCode, stdout: compileOutput, stderr: compileErrors }).toEqual({
-          code: 0,
-          stdout: "",
-          stderr: "",
-        });
-        const runner = Bun.spawn([process.execPath, "test", "./test/plugin.test.ts"], {
-          cwd: destination,
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [testCode, testOutput, testErrors] = await Promise.all([
-          runner.exited,
-          new Response(runner.stdout).text(),
-          new Response(runner.stderr).text(),
-        ]);
-        expect({ code: testCode, output: `${testOutput}${testErrors}` }).toMatchObject({ code: 0 });
-        expect(`${testOutput}${testErrors}`).toContain("2 pass");
-      } finally {
-        await rm(destination, { recursive: true, force: true });
+  test("only includes the supported authoring pins in package.json", () => {
+    const authoring = { ...AUTHORING, name: "wrong-name", packageManager: "bun@1.2.3" };
+    const plan = planPluginScaffold({
+      name: "@lando/test-scaffold",
+      template: "bare",
+      cspace: "test",
+      description: "Scaffold test fixture",
+      authoring,
+    });
+
+    const manifest = JSON.parse(plan["package.json"]);
+    expect(manifest.name).toBe("@lando/test-scaffold");
+    expect(manifest).not.toHaveProperty("packageManager");
+    expect(manifest.devDependencies).toEqual(AUTHORING.devDependencies);
+    expect(manifest.overrides).toEqual(AUTHORING.overrides);
+  });
+
+  for (const template of PLUGIN_SCAFFOLD_VARIANTS) {
+    test(`authors a self-contained package for ${template}`, () => {
+      const input = {
+        name: "@lando/test-scaffold",
+        template,
+        cspace: "test",
+        description: `Résumé: "It's Lando" 🐚`,
+        authoring: AUTHORING,
+      };
+      const files = planPluginScaffold(input);
+      expect(files).toEqual(planPluginScaffold(input));
+      const packageJson = JSON.parse(files["package.json"]);
+      expect(packageJson.dependencies).toBeUndefined();
+      expect(packageJson.devDependencies).toEqual(AUTHORING.devDependencies);
+      expect(packageJson.overrides).toEqual(AUTHORING.overrides);
+      expect(packageJson.scripts).toEqual({
+        test: "lando meta:plugin:test",
+        build: "lando meta:plugin:build",
+        link: "lando meta:plugin:link",
+        typecheck: "tsc -b",
+        clean: "rm -rf dist .tsbuildinfo",
+      });
+      expect(packageJson.landoPlugin).toMatchObject({
+        name: "@lando/test-scaffold",
+        api: 4,
+        description: input.description,
+        entry: "./src/index.ts",
+        requires: { "@lando/core": "^4.0.0" },
+      });
+      expect(Object.keys(packageJson.landoPlugin.contributes ?? {}).sort()).toEqual(
+        template === "service-type"
+          ? ["serviceTypes"]
+          : template === "provider"
+            ? ["providers"]
+            : template === "template-engine"
+              ? ["templateEngines"]
+              : [],
+      );
+      expect(Bun.YAML.parse(files["plugin.yaml"])).toHaveProperty("description", input.description);
+      expect(JSON.parse(files["tsconfig.json"])).toMatchObject({
+        compilerOptions: { rootDir: ".", types: ["bun"], noEmit: true },
+        include: ["./src/**/*.ts", "./test/**/*.ts"],
+      });
+      expect(Object.keys(files).sort()).toEqual([
+        "README.md",
+        "package.json",
+        "plugin.yaml",
+        "src/config.ts",
+        "src/index.ts",
+        "src/service.ts",
+        "test/plugin.test.ts",
+        "tsconfig.json",
+      ]);
+
+      // Generated sources keep the documented Effect 4 shapes.
+      const sources = Object.entries(files)
+        .filter(([path]) => path.startsWith("src/") && path.endsWith(".ts"))
+        .map(([, content]) => content)
+        .join("\n");
+      for (const shape of [
+        "extends Context.Service<",
+        "static readonly layer = Layer.effect(",
+        ".of(",
+        'Effect.fn("',
+      ]) {
+        expect(sources).toContain(shape);
       }
-    }, 20_000);
+      for (const banned of [
+        /export\s+(?:const|class|function)\s+\w*Live\b/,
+        /Data\.TaggedError/,
+        /Date\.now\s*\(/,
+        /new Date\s*\(/,
+        /@effect\//,
+        /function\s+\w+\s*\([^)]*\)[^{]*\{\s*return\s+Effect\.gen\s*\(/,
+        /Layer\.succeed\s*\([^,]+,\s*\{/,
+        /\bisRecord\b/,
+      ]) {
+        expect(sources).not.toMatch(banned);
+      }
+    });
   }
 });

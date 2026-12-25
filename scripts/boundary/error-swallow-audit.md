@@ -14,25 +14,22 @@ The fixture record is exhaustive over `ProviderError["_tag"]`, including all thr
 | EnvironmentValueResolutionError | pass | pass | pass | pass | pass | pass | pass |
 | SecretNotFoundError | pass | pass | pass | pass | pass | pass | pass |
 | SecretStoreUnavailableError | pass | pass | pass | pass | pass | pass | pass |
+| SecretsUnavailableError | pass | pass | pass | pass | pass | pass | pass |
 | SecretReferenceInvalidError | pass | pass | pass | pass | pass | pass | pass |
 | ArtifactBuildError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderCapabilityError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderConfigError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderInternalError | pass | pass | pass | pass | pass | pass | pass |
-| ProviderSetupConsentDeniedError | pass | pass | pass | pass | pass | pass | pass |
-| ProviderSetupPrivilegeUnavailableError | pass | pass | pass | pass | pass | pass | pass |
-| ProviderSetupProvisioningError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderSetupUnsupportedHostError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderUnavailableError | pass | pass | pass | pass | pass | pass | pass |
 | ServiceExecError | pass | pass | pass | pass | pass | pass | pass |
 | ServiceNotFoundError | pass | pass | pass | pass | pass | pass | pass |
-| ServiceRestartWouldRecreateError | pass | pass | pass | pass | pass | pass | pass |
 | ServiceStartError | pass | pass | pass | pass | pass | pass | pass |
 | VolumeOperationError | pass | pass | pass | pass | pass | pass | pass |
 | ServiceCopyError | pass | pass | pass | pass | pass | pass | pass |
 | ArtifactTransferError | pass | pass | pass | pass | pass | pass | pass |
 
-Initial execution: 145 pass, 2 fail. Both failures swallowed `ServiceNotFoundError` in selected-service `stop` calls in `engine/src/operations/rebuild.ts` and `restart.ts`. Removing those catches makes a vanished service fail rather than reporting a completed stop and continuing to apply. The two matrix cases are the regressions. Final focused matrix execution: **147 pass, 0 fail, 588 assertions, 2.63 seconds** before final formatting.
+Initial execution: 145 pass, 2 fail. Both failures swallowed `ServiceNotFoundError` in selected-service `stop` calls in `engine/src/operations/rebuild.ts` and `restart.ts`. A selected relaunch now shares one stop owner that treats a vanished container as already stopped, so the two selected-stop matrix cases assert that exception instead of the provider error. Final focused matrix execution: **147 pass, 0 fail, 588 assertions, 2.63 seconds** before final formatting.
 
 ## Audit scope and searches
 
@@ -71,7 +68,6 @@ Promise results were restricted to `undefined`, `null`, `[]`, `{}`, and `false`,
 | engine/src/services/host-opener.ts:62 | 1 | preserve | Local opener errors retain process failures, including timeout versus executable/permission problems, in an optional local cause field. |
 | engine/src/subsystems/gpg-agent/discovery.ts:56 | 1 | preserve | Failure to launch gpgconf retains the process error under the unavailable diagnostic instead of discarding its explanation/remediation. |
 | core/src/recipes/init-pipeline.ts:163, :185, :198, :211, :214, :224 | 6 | keep | The pipeline explicitly checks secret-bearing answers/fragments and refuses to write them. Stage-specific safe failures intentionally avoid storing input-bearing schema/translator failures; public diagnostics are redacted separately. |
-| engine/src/plugins/file-sync-from-modules.ts:49 | 1 | keep | AbsolutePath validation of the bundled plugin-state path has one fixed failure contract: the required bundled contribution cannot be constructed. No provider action is swallowed. |
 | plugins/provider-docker/src/agent-socket-relay.ts:104, :199 | 2 | preserve | API and image-pull errors retain their tagged transport/provider causes under the relay wrapper. |
 | plugins/provider-docker/src/agent-socket-relay.ts:206 | 1 | keep | A malformed container-identifier response gets a fixed safe diagnostic, without retaining arbitrary response bytes. |
 | plugins/provider-docker/src/agent-socket-relay.ts:246 | 1 | keep | runProbe has no recoverable error channel here; failed samples become probe verdicts. This mapping is not hiding a provider error from the operation. |
@@ -85,7 +81,7 @@ Promise results were restricted to `undefined`, `null`, `[]`, `{}`, and `false`,
 | plugins/provider-lando/src/windows-sync-recovery.ts:84 | 1 | preserve | Retained-writer inventory errors retain the provider API cause before any destructive action. |
 | plugins/provider-lando/src/windows-sync-helper.ts:209 | 1 | preserve | Image-inspection failure retains the original tagged provider cause under the image-verification wrapper. |
 
-Result: **16 preserved, 32 kept**. No blanket mapError ban: legitimate validation, payload-safety, and primary-error-preservation uses remain.
+Result: **16 preserved, 32 kept**; `mapFailures`/`mapStreamFailures` from `@lando/sdk/command-result` now preserve every reason and annotation without changing safe payload mappings.
 
 ### Promise decisions
 
@@ -112,7 +108,7 @@ Result: **6 narrowed, 8 kept**. The baseline return counts were undefined 11, nu
 
 Extend the existing `effect-idioms` rule, not the registry count, to reject **zero-argument `.catch` arrow handlers returning null**. Parenthesized expressions, optional chaining and a single block return are covered. A handler that inspects an error and returns null only for ENOENT remains allowed. Tests also retain legitimate undefined/empty-array cleanup handlers. The registry justification and inventory row record why package dependency direction cannot enforce this behavior.
 
-Do not ban all zero-argument mapError handlers or all promise swallows. The audit above supplies their remaining legitimate uses. Do not add a blanket false/empty-object ban just because those forms were never found.
+The `effect-idioms` ban replaces `Effect.mapError`/`Stream.mapError` in every shipped source root, including zero-argument handlers, with SDK failure mappers; promise swallows, including false/empty-object returns, retain the audit's existing policy.
 
 ## Effect.catch follow-up hotspots
 
@@ -130,7 +126,7 @@ core/src/cli/commands/update-plugins.ts: 3
 engine/src/planner/assemble.ts: 3
 engine/src/services/command-registry.ts: 3
 plugins/proxy-traefik/src/doctor-tls.ts: 3
-core/src/cli/command-specs/meta/setup-steps.ts: 2
+core/src/cli/commands/setup/setup-steps.ts: 2
 core/src/cli/commands/doctor-plugin-context.ts: 2
 core/src/cli/commands/doctor-proxy-check.ts: 2
 core/src/cli/commands/setup-readiness.ts: 2

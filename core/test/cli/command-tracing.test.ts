@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { CORE_VERSION } from "@lando/engine/version";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -6,19 +6,11 @@ import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, ErrorReporter, Layer, Schema, Tracer } from "effect";
 import { formatCommandTrace, makeCommandTracer } from "../../src/cli/command-tracer";
 import { withCommandTracing } from "../../src/cli/command-tracing";
-import {
-  runCompiledCommand,
-  setActiveCommandId,
-  setActiveResultFormat,
-} from "../../src/cli/compiled-runtime";
+import { runCompiledCommand } from "../../src/cli/compiled-runtime";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
-import { resolveTrace, setActiveTrace } from "../../src/cli/trace-selection";
+import { resolveTrace } from "../../src/cli/renderer-selection";
 import { runTracingCommand as run } from "./command-tracing-fixture";
-
-afterEach(() => {
-  setActiveTrace(undefined);
-  setActiveResultFormat("text");
-});
 
 const ResultSchema = Schema.Struct({ message: Schema.String });
 
@@ -36,6 +28,29 @@ test("tracing classifies command flags as structural names rather than env names
       expect(tokens).toEqual(["private-trace-token", "private-api-key"]);
     },
     flags,
+  );
+});
+
+test("tracing retains non-secret-named sensitive flag tokens across spans and forwarded redaction tokens (#3223)", async () => {
+  const selection = resolveTrace({ argv: ["--trace"], env: {} });
+  const planted = "sensitive-header-trace-canary";
+  await withCommandTracing(
+    selection,
+    async (capture, tokens) => {
+      expect(tokens).toContain(planted);
+      await Effect.runPromise(
+        Effect.useSpan(
+          "lando probe",
+          { root: true, attributes: { detail: `saw ${planted}` } },
+          () => Effect.void,
+        ).pipe(Effect.provideService(Tracer.Tracer, capture.tracer)),
+      );
+      expect(JSON.stringify(capture.snapshot())).not.toContain(planted);
+      expect(capture.snapshot().spans[0]?.attributes).toMatchObject({ detail: "saw [redacted]" });
+    },
+    { header: planted },
+    undefined,
+    [planted],
   );
 });
 
@@ -252,15 +267,20 @@ test("omits tracing and makes no request when tracing and endpoint are unset", a
 });
 
 test("passes the selected tracer through the compiled command boundary", async () => {
-  setActiveTrace(resolveTrace({ argv: ["--trace"], env: {} }));
-  setActiveCommandId("meta:version");
-  setActiveResultFormat("json");
   const io = createBufferedRendererIO();
   await runCompiledCommand(
     Effect.succeed({ core: "test", bun: "test", platform: "linux" }),
     Layer.empty,
     () => "version",
-    { io },
+    {
+      commandId: "meta:version",
+      selections: {
+        ...DEFAULT_CLI_OUTPUT_SELECTION,
+        resultFormat: "json",
+        trace: resolveTrace({ argv: ["--trace"], env: {} }),
+      },
+      io,
+    },
   );
   const envelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(io.stdout()));
   expect(envelope.trace?.spans[0]?.name).toBe("lando meta:version");

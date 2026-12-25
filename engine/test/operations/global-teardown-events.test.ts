@@ -6,18 +6,30 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
-import type { LandoEvent } from "@lando/sdk/services";
-import { EventService, PathsService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import type { AppliedTeardownEvidence } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
+import type { AppliedTeardownEvidence, LandoEvent, ServiceRuntimeInfo } from "@lando/sdk/services";
+import {
+  EventService,
+  PathsService,
+  RouterService,
+  RuntimeProviderRegistry,
+  StateStore,
+} from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { executeGlobalTeardown } from "../../src/operations/global-teardown.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test.each(["applied", "orphans", "owned", "absent"] as const)(
   "global executor brackets %s evidence and completes routes before post",
@@ -29,40 +41,33 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
     const appId = AppId.make("global");
     const calls: string[] = [];
     const events: LandoEvent[] = [];
-    const plan: AppPlan = {
-      id: appId,
-      name: "global",
-      slug: "global",
-      provider: providerId,
-      services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-        source: "global-app",
-        runtime: 4,
-      },
-      extensions: {},
-      root,
-      identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-    };
+    const plan: AppliedAppPlan = appliedPlanRecord(
+      makeAppPlanFixture({
+        id: appId,
+        name: "global",
+        slug: "global",
+        provider: providerId,
+        services: {},
+        root,
+        identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+      }),
+    );
     const provider = {
       ...TestRuntimeProvider,
-      destroy: () =>
+      bringDown: () =>
         Effect.sync(() => {
           calls.push("destroy");
-          return { kind: "destroyed" as const };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
-      removeObservedService: () =>
+      bringDownObserved: (observed: ServiceRuntimeInfo) =>
         Effect.sync(() => {
           calls.push("orphan");
-          return { kind: "removed" as const };
+          return { service: observed.service, action: "removed" as const };
         }),
       cleanupOwnedResources: () =>
         Effect.sync(() => {
           calls.push("owned");
-          return { servicesRemoved: [], networksRemoved: 1, volumesRemoved: 0 };
+          return { servicesRemoved: [], networksRemoved: 1, volumesRemoved: { data: 0, cache: 0 } };
         }),
     };
     let evidence: AppliedTeardownEvidence;
@@ -108,6 +113,7 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
         return kind satisfies never;
     }
     const layer = Layer.mergeAll(
+      Layer.succeed(StateStore, makeTestStateStore().service),
       PrivateFileAccessService.layer,
       Layer.succeed(
         PathsService,
@@ -122,12 +128,8 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
       ),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          appliedPlansFor: () => Effect.succeed([]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(provider.capabilities),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -152,6 +154,7 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
           subscribe: () => Stream.empty,
           subscribeQueue: Effect.die("unused queue"),
           waitFor: () => Effect.never,
+          subscribeWithHistory: () => Effect.never,
           waitForAny: () => Effect.never,
           query: () => Effect.succeed([]),
         }),
@@ -170,6 +173,7 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
             provider,
             evidence,
             materialized: false,
+            explicit: false,
           },
           { intent: "destroy", volumes: false, removeState: true },
         ).pipe(Effect.provide(layer)),
@@ -183,7 +187,12 @@ test.each(["applied", "orphans", "owned", "absent"] as const)(
         expect(calls.indexOf("task.tree.start")).toBeGreaterThan(0);
         expect(calls.indexOf("routes")).toBeGreaterThan(calls.indexOf("task.tree.start"));
         expect(calls.at(-1)).toBe("post-global-destroy");
-        expect(events[0]).toMatchObject({ evidence: kind, purge: false, app: { kind: "global", root } });
+        expect(events[0]).toMatchObject({
+          evidence: kind,
+          volumes: false,
+          purge: false,
+          app: { kind: "global", root },
+        });
         expect(events.at(-1)).toMatchObject({ outcome: "destroyed", evidence: kind });
       }
     } finally {

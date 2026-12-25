@@ -3,7 +3,7 @@ id: link-local-plugin
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, authoring]
+tags: [docs, plugins, authoring]
 ---
 
 # Link a local plugin
@@ -25,6 +25,20 @@ lando meta:plugin:link ../lando-plugin-demo
 
 After linking, check that `<userDataRoot>/plugins/<name>` points to your checkout,
 where `<name>` is the plugin manifest's name.
+
+Edits to the linked checkout take effect on the next command or MCP call,
+including edits to modules imported by the entry. If an MCP call is still using
+the previous code, a call that needs the edited plugin waits for it to finish
+before loading the new code. Lando also invalidates saved app plans produced by
+the previous plugin implementation.
+Change detection excludes hidden directories and tracks installed dependencies
+through their package metadata.
+
+Linking also loads the plugin's command modules once, in a separate process, so
+[Tab completion](../cli/shell-completion.mdx) knows their flags right away. A
+module that throws or hangs there doesn't change the link's result. After you
+edit a command's flags, run the command or its `--help` once to update what Tab
+offers.
 
 ## Fix a rejected manifest
 
@@ -60,12 +74,16 @@ the link command. Lando validates the manifest before creating the link.
 
 ## What it writes
 
-The link target is `<userDataRoot>/plugins/<manifest.name>`. State also lands in:
+The symlink is `<userDataRoot>/plugins/<manifest.name>`. Lando records its claim
+in `<userDataRoot>/plugins/registry.json` with `source: "linked"` and the checkout's
+absolute path in `linkedPath`. Registry changes share a lock so concurrent plugin
+commands cannot overwrite each other's entries.
 
-- `<userDataRoot>/plugins/.lando-linked.json`
-- `<userDataRoot>/plugins/registry.json` with `source: "linked"`
-
-An existing non-linked install of the same name is left alone. Unlink or remove it first. `file:` on `plugin:add` is `NotImplementedError` in this Beta. Link is the local path.
+An existing installed plugin of the same name is left alone. Remove it before
+linking. Lando also refuses to replace a regular file or directory at the symlink
+path. A path like `file:./my-plugin` isn't an install source. A
+[`file:///` Git URL](./install-from-npm.mdx#install-from-git) installs a copy
+of a commit instead of following edits to your checkout.
 
 Also trust the absolute checkout if you need postinstall or authoring-root checks:
 
@@ -82,7 +100,10 @@ paths are rejected.
 lando meta:plugin:unlink @acme/lando-plugin-demo
 ```
 
-Only linked names unlink. A registry install is `lando plugin:remove`.
+Unlink requires a linked entry in the registry. It removes that entry and the
+symlink, leaving your checkout untouched. If the symlink is already missing,
+unlink still removes the registry entry. It does not restore an earlier install.
+Use `lando plugin:remove` for an installed plugin.
 
 ## Verify
 

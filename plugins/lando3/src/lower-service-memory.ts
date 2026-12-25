@@ -1,4 +1,6 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { serviceCursor } from "./claims.ts";
+import { numericPort } from "./lower-listen-port.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -7,11 +9,32 @@ import {
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
+const generatedMemcachedPort = (command: unknown): number | undefined => {
+  if (!Array.isArray(command) || command.length !== 5) return undefined;
+  const [program, portFlag, portText, memoryFlag, size] = command;
+  if (
+    program !== "memcached" ||
+    portFlag !== "-p" ||
+    memoryFlag !== "-m" ||
+    typeof portText !== "string" ||
+    typeof size !== "string"
+  )
+    return undefined;
+  const port = numericPort(portText);
+  const numericSize = Number(size);
+  return port !== undefined &&
+    String(port) === portText &&
+    (/^\d+$/.test(size) || (Number.isFinite(numericSize) && String(numericSize) === size))
+    ? port
+    : undefined;
+};
+
 export const lowerServiceMemory = (
   service: Record<string, unknown>,
   lowered: { readonly id: string; readonly patch: Readonly<Record<string, unknown>> },
   ctx: ServiceLoweringContext,
 ): LoweringPatch => {
+  const cursor = serviceCursor(service, ctx);
   const { id } = lowered;
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -19,6 +42,7 @@ export const lowerServiceMemory = (
   const search = id === "elasticsearch" || id === "opensearch";
   for (const key of ["mem", "plugins"] as const) {
     if (!Object.hasOwn(service, key)) continue;
+    cursor.mapTo([key]);
     const relative = [key];
     if (key === "plugins" && search) {
       blocked = true;
@@ -35,8 +59,20 @@ export const lowerServiceMemory = (
       const mem = service.mem;
       const valid =
         (typeof mem === "number" && Number.isFinite(mem)) || (typeof mem === "string" && /^\d+$/u.test(mem));
-      if (valid && !Object.hasOwn(service, "command")) {
-        patch.command = ["memcached", "-p", String(lowered.patch.port ?? 11211), "-m", String(mem)];
+      const inheritedCommand = ctx.inherited?.command;
+      const commandPort = generatedMemcachedPort(inheritedCommand);
+      const commandSource =
+        service.command !== undefined
+          ? "authored"
+          : inheritedCommand !== undefined && commandPort === undefined
+            ? "established"
+            : undefined;
+      const port =
+        numericPort(lowered.patch.port) ??
+        commandPort ??
+        (ctx.inherited?.port === undefined ? 11211 : numericPort(ctx.inherited.port));
+      if (valid && commandSource === undefined && port !== undefined) {
+        patch.command = ["memcached", "-p", String(port), "-m", String(mem)];
         diagnostics.push(
           rewrittenServiceKey({
             ctx,
@@ -50,12 +86,17 @@ export const lowerServiceMemory = (
           droppedServiceKey({
             ctx,
             relative,
-            message: valid
-              ? "The authored command takes precedence over mem."
-              : "mem requires a number or digit-string.",
-            remediation: valid
-              ? `Keep the authored command and add -m ${mem} to command.`
-              : "Set a numeric memory size in MiB with -m in command.",
+            message: !valid
+              ? "mem requires a number or digit-string."
+              : commandSource === "established"
+                ? "The command from the established Landofile takes precedence over mem."
+                : commandSource === "authored"
+                  ? "The authored command takes precedence over mem."
+                  : "Conversion cannot determine the inherited Memcached port.",
+            remediation:
+              valid && commandSource !== undefined
+                ? `Keep the ${commandSource} command and add -m ${mem} to command.`
+                : "Set a numeric memory size in MiB with -m in command.",
           }),
         );
       }
@@ -99,5 +140,5 @@ export const lowerServiceMemory = (
       );
     }
   }
-  return { patch, diagnostics, ...(blocked ? { blocked: true as const } : {}) };
+  return { patch, claims: cursor.claims, diagnostics, ...(blocked ? { blocked: true as const } : {}) };
 };

@@ -7,6 +7,7 @@ import { Schema } from "effect";
 export class ScratchAppError extends Schema.TaggedError<ScratchAppError>()("ScratchAppError", {
   message: Schema.String,
   operation: Schema.optional(Schema.String),
+  scratchId: Schema.optionalKey(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   cause: Schema.optional(Schema.Unknown),
 }) {}
@@ -36,15 +37,6 @@ export class ScratchAppIdInvalidError extends Schema.TaggedError<ScratchAppIdInv
   {
     message: Schema.String,
     id: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
-export class ScratchIsolationConflictError extends Schema.TaggedError<ScratchIsolationConflictError>()(
-  "ScratchIsolationConflictError",
-  {
-    message: Schema.String,
-    flags: Schema.Array(Schema.String),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}

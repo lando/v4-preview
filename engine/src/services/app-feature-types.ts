@@ -1,7 +1,6 @@
-import type { AppFeatureError } from "@lando/sdk/errors";
+import type { AppFeatureFromConfigResolver } from "@lando/sdk/app-features";
 import type { ProviderCapabilities, ServiceConfig } from "@lando/sdk/schema";
-import type { AppFeatureDefinition, AppFeatureServiceView } from "@lando/sdk/services";
-import type { Effect } from "effect";
+import type { AppFeatureDefinition, AppFeatureServiceView, ClonedServiceRequest } from "@lando/sdk/services";
 import type { DraftServicePlan } from "./draft.ts";
 
 export interface AppFeatureServiceDraft extends DraftServicePlan {
@@ -11,6 +10,7 @@ export interface AppFeatureServiceDraft extends DraftServicePlan {
   readonly framework?: string | undefined;
   readonly featureIds: readonly string[];
   readonly normalizedConfig: ServiceConfig;
+  readonly resolutionMetadata?: AppFeatureServiceView["resolutionMetadata"];
 }
 export interface ComposeAppFeature {
   readonly id: string;
@@ -18,20 +18,12 @@ export interface ComposeAppFeature {
   readonly config?: Readonly<Record<string, unknown>>;
   readonly pluginId?: string | undefined;
 }
-export type FromConfigSelectorResolver = (
-  expression: string,
-  context: {
-    readonly appName?: string | undefined;
-    readonly appRoot: string;
-    readonly services: readonly AppFeatureServiceView[];
-  },
-) => Effect.Effect<readonly string[], AppFeatureError>;
 export interface AppFeatureSelectionInput {
   readonly appName?: string | undefined;
   readonly appRoot: string;
   readonly services: readonly AppFeatureServiceView[];
   readonly features: readonly ComposeAppFeature[];
-  readonly resolveFromConfig?: FromConfigSelectorResolver | undefined;
+  readonly resolveFromConfig?: AppFeatureFromConfigResolver | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 export interface ComposeAppFeaturesInput extends AppFeatureSelectionInput {
@@ -49,9 +41,12 @@ export interface AppFeatureRequires {
   readonly providerCapabilities: readonly (keyof ProviderCapabilities)[];
   readonly globalServices: readonly string[];
 }
+export type RecordedClonedService = ClonedServiceRequest & { readonly feature: string };
+
 export interface ComposeAppFeaturesResult {
   readonly activatedFeatures: readonly ActivatedAppFeature[];
   readonly requires: AppFeatureRequires;
+  readonly clones: readonly RecordedClonedService[];
 }
 export interface OrderedAppFeature extends ComposeAppFeature {
   readonly index: number;
@@ -60,14 +55,6 @@ export interface ActivationPlan {
   readonly feature: OrderedAppFeature;
   readonly triggeredByServices: readonly string[];
   readonly selectedServices: readonly string[];
+  /** Selected services the feature's `mutates` declaration lets it write. */
+  readonly writableServices: readonly string[];
 }
-export const viewOf = (view: AppFeatureServiceView): AppFeatureServiceView => ({
-  serviceName: view.serviceName,
-  serviceType: view.serviceType,
-  base: view.base,
-  framework: view.framework,
-  primary: view.primary,
-  featureIds: view.featureIds,
-  normalizedConfig: view.normalizedConfig,
-  connection: view.connection,
-});

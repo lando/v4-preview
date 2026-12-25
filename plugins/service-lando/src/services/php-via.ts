@@ -1,38 +1,55 @@
 import type { LogSource, ServiceConfig } from "@lando/sdk/schema";
-import { AbsolutePath, LogSourceId, sameImageReference } from "@lando/sdk/schema";
+import { LogSourceId, PortNumber } from "@lando/sdk/schema";
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import type { ListenerContract } from "./_port-helpers.ts";
 import { apacheDirectivePath } from "./apache.ts";
+import {
+  type ApacheNativeTls,
+  nativeTlsVirtualHosts,
+  plainListenerCanonicalDirectives,
+} from "./apache-native-tls.ts";
+import { PHP_VIA_MODES, type PhpVia } from "./default-images.ts";
 import { apacheErrorPageDirectives } from "./http-errors.ts";
-
-export const PHP_VIA_MODES = ["apache", "fpm", "cli"] as const;
-export type PhpVia = (typeof PHP_VIA_MODES)[number];
+import { apacheHiddenPathDirectives } from "./http-hidden-paths.ts";
+import { uploadDirRegex } from "./upload-dirs.ts";
 
 export const APACHE_DEFAULT_SITE_BUILD_STEP_ID = "service-lando.php:apache-default-site" as const;
 
 export const PHP_FPM_PORT = 9000;
 export const PHP_APACHE_PORT = 80;
-export const PHP_CLI_KEEP_ALIVE: ReadonlyArray<string> = ["sh", "-c", "tail -f /dev/null"];
+export const PHP_LISTENERS = {
+  apache: {
+    port: PHP_APACHE_PORT,
+    daemon: "Apache",
+    when: "via omitted or apache",
+    launcher: { setting: (port: number) => `Listen ${port}` },
+    image: { setting: (port: number) => `Listen ${port}` },
+  },
+  fpm: {
+    port: PHP_FPM_PORT,
+    daemon: "php-fpm",
+    when: "via: fpm",
+    launcher: { setting: (port: number) => `listen = ${port}` },
+    image: { setting: (port: number) => `listen = ${port}` },
+  },
+} as const satisfies Readonly<Record<"apache" | "fpm", ListenerContract>>;
+export const PHP_LISTENER = PHP_LISTENERS.apache;
+export const PHP_CLI_KEEP_ALIVE: ReadonlyArray<string> = ["tail", "-f", "/dev/null"];
 
 export const PHP_FPM_LOG_SOURCES: ReadonlyArray<LogSource> = [
   {
     id: LogSourceId.make("access"),
-    label: "php-fpm access log",
-    path: AbsolutePath.make("/var/log/php-fpm/access.log"),
-    stream: "stdout",
-    strategy: "redirect",
-    required: false,
-    timestamps: false,
+    label: "php-fpm access (shared stderr)",
+    stream: "stderr",
+    strategy: "console",
   },
   {
     id: LogSourceId.make("error"),
-    label: "php-fpm error log",
-    path: AbsolutePath.make("/var/log/php-fpm/error.log"),
+    label: "php-fpm error (shared stderr)",
     stream: "stderr",
-    strategy: "redirect",
-    required: false,
-    timestamps: false,
+    strategy: "console",
   },
 ];
 
@@ -40,30 +57,26 @@ export const PHP_APACHE_LOG_SOURCES: ReadonlyArray<LogSource> = [
   {
     id: LogSourceId.make("access"),
     label: "Apache access log",
-    path: AbsolutePath.make("/var/log/apache2/access.log"),
     stream: "stdout",
-    strategy: "redirect",
-    required: false,
-    timestamps: false,
+    strategy: "console",
   },
   {
     id: LogSourceId.make("error"),
     label: "Apache error log",
-    path: AbsolutePath.make("/var/log/apache2/error.log"),
     stream: "stderr",
-    strategy: "redirect",
-    required: false,
-    timestamps: false,
+    strategy: "console",
   },
 ];
 
-export const phpLogSources = (via: PhpVia): ReadonlyArray<LogSource> => {
-  switch (via) {
-    case "apache":
+export const phpLogSources = (
+  mode: "apache-console" | "fpm-shared-stderr" | "console-only",
+): ReadonlyArray<LogSource> => {
+  switch (mode) {
+    case "apache-console":
       return PHP_APACHE_LOG_SOURCES;
-    case "fpm":
+    case "fpm-shared-stderr":
       return PHP_FPM_LOG_SOURCES;
-    case "cli":
+    case "console-only":
       return [];
   }
 };
@@ -82,30 +95,15 @@ export const resolvePhpVia = (value: unknown): PhpVia => {
   );
 };
 
-// Official Hub publishes PHP 8.6 as RC bookworm tags until GA. Other minors use the GA tag.
-const phpUpstreamVersion = (version: string): string => (version === "8.6" ? "8.6-rc" : version);
+export const phpListenPort = (via: Exclude<PhpVia, "cli">, authoredPort: number | undefined): PortNumber =>
+  PortNumber.make(authoredPort ?? PHP_LISTENERS[via].port);
 
-export const phpImageFor = (version: string, via: PhpVia): string =>
-  `php:${phpUpstreamVersion(version)}-${via}-bookworm`;
-
-export const hasCustomPhpImage = (service: ServiceConfig): boolean => {
-  if (service.image === undefined) return false;
-  const version = service.type?.startsWith("php:") === true ? service.type.slice("php:".length) : undefined;
-  return version === undefined || !sameImageReference(service.image, phpImageFor(version, "apache"));
-};
-
-export const phpListenPort = (via: Exclude<PhpVia, "cli">, authoredPort: number | undefined): number => {
-  if (authoredPort !== undefined) return authoredPort;
-  switch (via) {
-    case "apache":
-      return PHP_APACHE_PORT;
-    case "fpm":
-      return PHP_FPM_PORT;
-    default: {
-      const exhaustive: never = via;
-      return exhaustive;
-    }
-  }
+export const phpPlannedPort = ({
+  via,
+  port,
+}: Pick<ServiceConfig, "via" | "port">): PortNumber | undefined => {
+  const mode = via ?? "apache";
+  return mode === "apache" || mode === "fpm" ? phpListenPort(mode, port) : undefined;
 };
 
 /** CLI has no listener. Apache must retain whether its port was explicitly authored. */
@@ -136,7 +134,7 @@ export const assertPhpViaKeys = (via: PhpVia, service: ServiceConfig): void => {
       `Remove allowOverride: from this ${via} service. ${VIA_REMEDIATION}`,
     );
   }
-  if (via === "cli" && service.routes !== undefined) {
+  if (via === "cli" && (service.routes?.length ?? 0) > 0) {
     throw new ServiceConfigIssue(
       ["routes"],
       "HTTP routes: are not valid for via: cli.",
@@ -152,15 +150,20 @@ export const assertPhpViaKeys = (via: PhpVia, service: ServiceConfig): void => {
  * configuration tree is read, but they land on the main server, and a virtual
  * host keeps its own `DocumentRoot` through the merge — so a directive alone
  * cannot move the document root while that site is enabled. Retiring the site
- * during the image build leaves the main server answering every request, which
- * is the configuration the launcher's directives then describe in full.
+ * during the image build lets the launcher own the document root. Debian's
+ * additive access-log config must also be retired so only the launcher's
+ * inherited-stream logger remains, including for its generated virtual host.
  */
 export const apacheDefaultSiteRemovalBuildStep = (): ServiceBuildStepIntent => ({
   id: APACHE_DEFAULT_SITE_BUILD_STEP_ID,
   phase: "build",
   user: "root",
   // `rm -f` rather than `a2dissite`, which fails when the site is already gone.
-  command: ["sh", "-c", "a2enmod rewrite env && rm -f /etc/apache2/sites-enabled/000-default.conf"],
+  command: [
+    "sh",
+    "-c",
+    "a2enmod rewrite env setenvif && rm -f /etc/apache2/sites-enabled/000-default.conf /etc/apache2/conf-enabled/other-vhosts-access-log.conf",
+  ],
 });
 
 /**
@@ -198,7 +201,8 @@ export const windowsBindWorkerIdentity = (preserveExplicitApacheIdentity = false
  * lines. Emitting them directly is what removes the write: the command mutates
  * no filesystem path. For the default image user, a shell prelude maps the
  * www-data worker to the Windows project mount owner before it execs Apache.
- * An authored non-root service user runs the same directives directly.
+ * Every user saves stderr on fd 3 before exec: Apache redirects its main piped
+ * logger's stderr to stdout, so that logger must use the saved descriptor.
  *
  * An authored `port:` moves the site into a virtual host bound to that port and
  * declares the matching listener, still in the same directive stream. The
@@ -210,29 +214,88 @@ export const apacheStartCommand = (
   allowOverride: boolean,
   listenPort: number | undefined,
   mapWindowsWorker = true,
+  uploadDirs: ReadonlyArray<string> = [],
+  tls?: ApacheNativeTls,
+  frontController?: string,
 ): ReadonlyArray<string> => {
   const path = apacheDirectivePath(webroot);
-  const site = [
+  const site = (forwardedScheme: boolean) => [
     `DocumentRoot "${path}"`,
     `<Directory "${path}">`,
     "Options -Indexes +FollowSymLinks",
     `AllowOverride ${allowOverride ? "All" : "None"}`,
     "Require all granted",
+    ...(frontController === undefined ? [] : [`FallbackResource ${frontController}`]),
     "</Directory>",
+    // The plain listener keeps header-based HTTPS for TLS-terminating clients and
+    // explicitly selected HTTP backends. It is not evidence of native TLS, and
+    // the TLS listener never needs it: native TLS sets the scheme itself.
+    ...(forwardedScheme ? ['SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on'] : []),
+    // The PHP handler only claims lowercase extensions; variants must never serve source.
+    '<FilesMatch "\\.(?!php$)(?i:php)$">',
+    "Require all denied",
+    "</FilesMatch>",
+    // engine off cannot be overridden by an uploaded .htaccess AddHandler.
+    // FilesMatch also gives PHP requests the same 403 page as nginx.
+    ...(uploadDirs.length === 0
+      ? []
+      : [
+          `<DirectoryMatch "(?i)^${apacheDirectivePath(webroot.replace(/\/$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}/(?:${apacheDirectivePath(uploadDirs.map(uploadDirRegex).join("|"))})(?:/|$)">`,
+          "<IfModule php_module>",
+          "php_admin_flag engine off",
+          "</IfModule>",
+          '<FilesMatch "(?i)\\.php$">',
+          "Require all denied",
+          "</FilesMatch>",
+          "</DirectoryMatch>",
+        ]),
     ...apacheErrorPageDirectives(),
+    ...apacheHiddenPathDirectives(),
   ];
   const directives = [
     "ServerName localhost",
-    ...(listenPort === undefined
-      ? site
-      : [`Listen ${String(listenPort)}`, `<VirtualHost *:${String(listenPort)}>`, ...site, "</VirtualHost>"]),
+    `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
+    'CustomLog "|/bin/cat" vhost_combined',
+    // Server scope covers both plain and native TLS listeners.
+    "LimitRequestBody 0",
   ];
+  if (tls === undefined) {
+    directives.push(
+      ...(listenPort === undefined
+        ? site(true)
+        : [
+            `Listen ${String(listenPort)}`,
+            `<VirtualHost *:${String(listenPort)}>`,
+            ...plainListenerCanonicalDirectives,
+            ...site(true),
+            "</VirtualHost>",
+          ]),
+    );
+  } else {
+    // An authored port already retired the image's own listener at build time.
+    if (listenPort !== undefined) directives.push(`Listen ${String(listenPort)}`);
+    directives.push(
+      `Listen ${String(tls.tlsPort)}`,
+      ...nativeTlsVirtualHosts({
+        family: "php-apache",
+        plainPort: tls.plainPort,
+        tlsPort: tls.tlsPort,
+        serverName: tls.serverName,
+        plainSite: site(true),
+        tlsSite: site(false),
+      }),
+    );
+  }
   const flags = directives.flatMap((directive) => ["-c", directive]);
-  if (!mapWindowsWorker) return ["apache2-foreground", ...flags];
   return [
     "sh",
     "-c",
-    ["set -eu", ...windowsBindWorkerIdentity(true), 'exec apache2-foreground "$@"'].join("\n"),
+    [
+      "set -eu",
+      "exec 3>&2",
+      ...(mapWindowsWorker ? windowsBindWorkerIdentity(true) : []),
+      'exec apache2-foreground "$@"',
+    ].join("\n"),
     "lando-apache",
     ...flags,
   ];

@@ -1,0 +1,15 @@
+<?php
+
+namespace Tests\Feature;
+
+use Tests\TestCase;
+
+class ConnectionProbeTest extends TestCase
+{
+    public function test_it_reports_the_connection(): void
+    {
+        fwrite(STDOUT, 'probe-connection='.config('database.default').PHP_EOL);
+        fwrite(STDOUT, 'probe-database='.config('database.connections.sqlite.database').PHP_EOL);
+        $this->assertTrue(true);
+    }
+}

@@ -6,7 +6,7 @@ from `appserver`, where PHP runs and tooling commands execute.
 
 ## Host prerequisites
 
-- Lando v4 alpha install with `provider-lando` or `provider-docker`.
+- Lando v4 install with `provider-lando` or `provider-docker`.
 
 ## Serve PHP
 
@@ -17,7 +17,7 @@ and waits for the PHP-FPM backend to be healthy before starting nginx.
 ## Generated services
 
 - `web`: `nginx`, serves `/app` and forwards PHP requests to `appserver` via FastCGI.
-- `appserver`: `php:8.4` by default, with `via: fpm`, `framework: none`, and app-root webroot `.`.
+- `appserver`: `php:8.4` by default, with `via: fpm` and app-root webroot `.`.
   This is the primary service for tooling, with no separate HTTP route.
 - `database`: `mariadb`.
 
@@ -28,4 +28,7 @@ version supports every PHP version. Choose a version supported by your project.
 ## Generated tooling
 
 - `lando composer …`: Composer.
+- `lando create-project <package> [<version>]`: Stage a Composer project outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place. Add `--no-scripts` to skip the project's Composer hooks.
 - `lando php …`: PHP CLI inside the appserver service.
+
+The container helper mounts `lando-create-project` on the service PATH, so this recipe declares the task rather than the program; disabling Composer removes the tool entry.

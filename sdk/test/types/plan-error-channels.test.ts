@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { Context, Effect } from "effect";
-
 import type {
   AppPlanResolutionError,
   ExecAppError,
@@ -22,13 +20,17 @@ import type {
   ComposeKeyRejectedError,
   ConfigExpressionError,
   DataTreeOwnershipCapabilityError,
+  DebuggerHostUnavailableError,
   EventError,
   FileSyncDriftError,
+  FileSyncSelectionError,
   FileSyncStartError,
   FileSyncStopError,
   GlobalAutoStartError,
   GpgAgentTransportError,
   GpgAgentUnavailableError,
+  HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
   HostProxySocketStaleError,
   HostProxyTransportUnavailableError,
   Lando3LandofileDetected,
@@ -40,6 +42,7 @@ import type {
   LandofileFormConflictError,
   LandofileImportRefMisuseError,
   LandofileIncludeError,
+  LandofileLoadError,
   LandofileLoadExpressionError,
   LandofileLoadLimitError,
   LandofileLoadOutsideRootError,
@@ -53,6 +56,7 @@ import type {
   ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
+  PendingStartScopeError,
   ProviderConfigError,
   ProviderUnavailableError,
   ProxyApplyError,
@@ -68,6 +72,7 @@ import type {
   SecretReferenceInvalidError,
   SecretStoreError,
   SecretStoreUnavailableError,
+  ServiceNotFoundError,
   ServiceNotReadyError,
   ShellExecError,
   ShellScriptOutsideRootError,
@@ -95,6 +100,7 @@ import type {
   ShellInteractiveSpec,
   UserLandofileError,
 } from "@lando/sdk/services";
+import type { Context, Effect } from "effect";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(value: T): T => value;
@@ -104,6 +110,10 @@ type ErrOf<E extends Effect.Effect<unknown, unknown, unknown>> = Effect.Error<E>
 // allow: SIZE_OK — independent verbatim union fixtures must stay in the requested single SDK test file.
 // Given: these member lists are frozen from the pre-refactor contracts, not derived from them.
 type LegacyAppPlannerChannel =
+  | HostApprovalRequiredError
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | HealthcheckTargetUnsupportedError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | LandofileValidationError
   | RouteInputError
@@ -114,6 +124,7 @@ type LegacyAppPlannerChannel =
   | ConfigExpressionError;
 
 type LegacyBuildChannel =
+  | HostApprovalRequiredError
   | EventError
   | NoProviderInstalledError
   | ProviderConfigError
@@ -138,8 +149,10 @@ type LegacyDiscoverChannel =
   | RouteInputError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileFormConflictError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileImportRefMisuseError
   | LandofileLoadLimitError
@@ -150,6 +163,8 @@ type LegacyDiscoverChannel =
 
 // The app contract's local LandofileNotFoundError alias includes LandofileFormConflictError.
 type LegacyStartAppError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -170,9 +185,11 @@ type LegacyStartAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLoadExpressionError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
@@ -207,6 +224,8 @@ type LegacyStartAppError =
   | VolumeOperationError;
 
 type LegacyStopAppError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -226,9 +245,11 @@ type LegacyStopAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
   | NotImplementedError
@@ -246,6 +267,8 @@ type LegacyStopAppError =
   | VolumeOperationError;
 
 type LegacyInfoAppError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -257,9 +280,11 @@ type LegacyInfoAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLoadExpressionError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
@@ -276,6 +301,8 @@ type LegacyInfoAppError =
   | ProviderUnavailableError;
 
 type LegacyExecAppError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -290,9 +317,11 @@ type LegacyExecAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLoadExpressionError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
@@ -305,7 +334,10 @@ type LegacyExecAppError =
   | ToolingExecError;
 
 type LegacyToolingError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | CommandAliasConflictError
+  | import("@lando/sdk/errors").CommandConfirmationError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -325,9 +357,11 @@ type LegacyToolingError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLoadExpressionError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
@@ -345,6 +379,8 @@ type LegacyToolingError =
   | ToolingExecError;
 
 type LegacyLogsAppError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError
@@ -355,9 +391,11 @@ type LegacyLogsAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileValidationError
   | RouteInputError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
   | NotImplementedError
@@ -374,8 +412,13 @@ type LegacyLogsAppError =
 
 describe("SDK plan-carrying error channels", () => {
   // When: extract each public channel. Then: require exact member-set equality under tsc.
-  test("AppPlanner.plan retains its pre-refactor members", () => {
-    assertType<Equal<ErrOf<ReturnType<ServiceOf<typeof AppPlanner>["plan"]>>, LegacyAppPlannerChannel>>(true);
+  test("AppPlanner.plan adds only provider selection to the planner members", () => {
+    assertType<
+      Equal<
+        ErrOf<ReturnType<ServiceOf<typeof AppPlanner>["plan"]>>,
+        LegacyAppPlannerChannel | ProviderSelectionError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -398,16 +441,6 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("RuntimeProviderRegistry.capabilities retains its pre-refactor members", () => {
-    assertType<
-      Equal<
-        ErrOf<ServiceOf<typeof RuntimeProviderRegistry>["capabilities"]>,
-        NoProviderInstalledError | ProviderConfigError | ProviderUnavailableError
-      >
-    >(true);
-    expect(true).toBe(true);
-  });
-
   test("RuntimeProviderRegistry.select retains its pre-refactor members", () => {
     assertType<
       Equal<
@@ -418,21 +451,39 @@ describe("SDK plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("StartAppError retains its pre-refactor members", () => {
+  test("StartAppError retains its existing members and reports a pending scope refusal", () => {
     assertType<
       Equal<
         StartAppError,
         | LegacyStartAppError
+        | import("@lando/sdk/errors").RouteUrlBindingError
+        | import("@lando/sdk/errors").CaError
+        | import("@lando/sdk/services").FileSystemError
         | ServiceNotReadyError
+        | import("@lando/sdk/errors").ServiceDataVersionError
+        | import("@lando/sdk/errors").ServiceRestorePointError
+        | DebuggerHostUnavailableError
         | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
+        | import("@lando/sdk/errors").ManagedFileError
+        | ServiceNotFoundError
+        | PendingStartScopeError
+        | import("@lando/sdk/errors").ServiceParkError
       >
     >(true);
     expect(true).toBe(true);
   });
 
   test("StopAppError retains its pre-refactor members", () => {
-    assertType<Equal<StopAppError, LegacyStopAppError>>(true);
+    assertType<
+      Equal<
+        StopAppError,
+        | LegacyStopAppError
+        | import("@lando/sdk/errors").AppPlacementError
+        | import("@lando/sdk/errors").ProxyError
+        | import("@lando/sdk/errors").ProxyApplyError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -441,6 +492,7 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         InfoAppError,
         | LegacyInfoAppError
+        | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
         | import("@lando/sdk/errors").StateStoreError
       >
@@ -449,12 +501,12 @@ describe("SDK plan-carrying error channels", () => {
   });
 
   test("ExecAppError retains its pre-refactor members", () => {
-    assertType<Equal<ExecAppError, LegacyExecAppError>>(true);
+    assertType<Equal<ExecAppError, LegacyExecAppError | import("@lando/sdk/errors").AppPlacementError>>(true);
     expect(true).toBe(true);
   });
 
-  test("ToolingError retains its pre-refactor members", () => {
-    assertType<Equal<ToolingError, LegacyToolingError>>(true);
+  test("ToolingError retains its existing members and carries every selected-start failure", () => {
+    assertType<Equal<ToolingError, LegacyToolingError | StartAppError>>(true);
     expect(true).toBe(true);
   });
 
@@ -463,6 +515,7 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         LogsAppError,
         | LegacyLogsAppError
+        | import("@lando/sdk/errors").AppPlacementError
         | import("@lando/sdk/errors").AppResolveError
         | import("@lando/sdk/errors").StateStoreError
       >
@@ -515,14 +568,20 @@ describe("SDK named error channels", () => {
     expect(assertType<Equal<AppPlannerError, LegacyAppPlannerChannel>>(true)).toBe(true);
   });
 
-  test("BuildError composes event and provider failures", () => {
-    expect(assertType<Equal<BuildError, EventError | ProviderSelectionError | ProviderError>>(true)).toBe(
-      true,
-    );
+  test("BuildError composes event, approval, and provider failures", () => {
+    expect(
+      assertType<
+        Equal<BuildError, EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError>
+      >(true),
+    ).toBe(true);
   });
 
   test("BuildAppError adds only build-phase failures", () => {
-    expect(assertType<Equal<BuildAppError, BuildError | BuildPhaseFailedError>>(true)).toBe(true);
+    expect(
+      assertType<
+        Equal<BuildAppError, EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError>
+      >(true),
+    ).toBe(true);
   });
 
   test("AppPlanResolutionError composes the three resolution channels", () => {

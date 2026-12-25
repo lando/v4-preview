@@ -1,15 +1,13 @@
 import { expect, test } from "bun:test";
-
-import { Effect, Queue, Stream } from "effect";
-
 import type { DependencyPlan, HealthcheckPlan, ServicePlan } from "@lando/sdk/schema";
 import { ServiceName } from "@lando/sdk/schema";
-import { BuildOrchestrator, EventService } from "@lando/sdk/services";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { BuildOrchestrator, EventService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Queue, Stream } from "effect";
 
 import { appSteps } from "../../src/services/build-app-plan.ts";
-import { makeLayer, planWith, withTempRoots } from "./build-app-runner-test-support.ts";
+import { makeLayer, planWith, providerId, withTempRoots } from "./build-app-runner-test-support.ts";
 
 const healthcheck: HealthcheckPlan = {
   kind: "command",
@@ -31,6 +29,97 @@ const dependsOn = (...dependencies: ReadonlyArray<DependencyPlan>): Partial<Serv
 
 const install = (id = "install") => ({ id, phase: "app", command: { command: [id] } });
 
+test("projects a failed healthy gate listener onto the app build failure", async () => {
+  await withTempRoots(async () => {
+    const { provider } = recordingProvider({
+      exec: () => Effect.succeed({ exitCode: 1, stderr: "missing probe tool", stdout: "" }),
+      execStream: () =>
+        Stream.make(
+          {
+            kind: "stdout",
+            chunk: new TextEncoder().encode(
+              "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n0: 00000000:18EB 00000000:0000 0A 0:0 0:0 0 0 0 1\n",
+            ),
+          },
+          { exitCode: 1 },
+        ),
+    });
+    const plan = planWith(
+      { db: [], web: [install()] },
+      {
+        db: {
+          healthcheck,
+          endpoints: [{ kind: "internal", protocol: "tcp", port: 6380, primary: true }],
+          listenerAuthority: { owner: "launcher", daemon: "Redis", port: 6380, setting: "--port 6380" },
+        },
+        web: dependsOn(dependency("db", "service_healthy")),
+      },
+    );
+    const error = await Effect.runPromise(
+      Effect.flip(Effect.flatMap(BuildOrchestrator, (orchestrator) => orchestrator.buildApp(plan))).pipe(
+        Effect.provide(makeLayer(provider)),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "BuildPhaseFailedError",
+      listener: {
+        service: "db",
+        port: 6380,
+        state: "not-listening",
+        listening: [{ address: "0.0.0.0", port: 6379 }],
+      },
+    });
+    if (error._tag !== "BuildPhaseFailedError") throw error;
+    expect(error.failures[0]?.message).toBe(
+      "Build step web:app:install for service web did not run: blocked by db:healthy: no TCP listener observed on 6380; observed ports: 6379.",
+    );
+    expect(error.remediation.split("\n")[0]).toStartWith("Make db listen on 6380");
+    expect(error.remediation.split("\n")[1]).toBe(
+      "Pass `--port 6380` to Redis in your command or entrypoint; Lando sets the listener from port: only in its own launcher.",
+    );
+    expect(error.remediation).toContain("lando logs -s db");
+    expect(error.remediation).not.toContain("observed ports");
+  });
+});
+
+test("retains the primary required gate observation when an earlier independent build step also fails", async () => {
+  await withTempRoots(async () => {
+    const { provider } = recordingProvider({
+      exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "probe failed" }),
+      execStream: (_target, command) =>
+        command.command[0] === "cat"
+          ? Stream.make(
+              {
+                kind: "stdout",
+                chunk: new TextEncoder().encode(
+                  "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n0: 00000000:18EB 00000000:0000 0A 0:0 0:0 0 0 0 1\n",
+                ),
+              },
+              { exitCode: 1 },
+            )
+          : Stream.make({ exitCode: 1 }),
+    });
+    const plan = planWith(
+      { assets: [install()], db: [], web: [install()] },
+      {
+        db: { healthcheck, endpoints: [{ kind: "internal", protocol: "tcp", port: 6380, primary: true }] },
+        web: dependsOn(dependency("db", "service_healthy")),
+      },
+    );
+    const error = await Effect.runPromise(
+      Effect.flip(Effect.flatMap(BuildOrchestrator, (orchestrator) => orchestrator.buildApp(plan))).pipe(
+        Effect.provide(makeLayer(provider)),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "BuildPhaseFailedError",
+      listener: { service: "db", state: "not-listening" },
+    });
+    if (error._tag !== "BuildPhaseFailedError") throw error;
+    expect(error.failures[0]?.step.service).toBe(ServiceName.make("assets"));
+  });
+});
+
 interface Recorder {
   readonly calls: Array<string>;
   readonly provider: RuntimeProviderShape;
@@ -43,6 +132,15 @@ const recordingProvider = (
   calls,
   provider: {
     ...TestRuntimeProvider,
+    inspect: (target) =>
+      Effect.succeed({
+        app: target.app,
+        service: target.service,
+        providerId,
+        publications: { status: "unknown" },
+        status: "running",
+        containerId: `${target.service}-1`,
+      }),
     exec: (target, command) => {
       calls.push(`exec:${String(target.service)}:${command.command.join(" ")}`);
       return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
@@ -55,13 +153,13 @@ const recordingProvider = (
   } satisfies RuntimeProviderShape,
 });
 
-test("resolves a service_started gate without inspecting provider state", async () => {
+test("resolves a service_started gate without inspecting the prerequisite", async () => {
   await withTempRoots(async () => {
     // Given
-    let inspectCalls = 0;
+    const inspected: ServiceName[] = [];
     const { calls, provider } = recordingProvider({
       inspect: (target) => {
-        inspectCalls += 1;
+        inspected.push(target.service);
         return TestRuntimeProvider.inspect(target);
       },
     });
@@ -78,7 +176,7 @@ test("resolves a service_started gate without inspecting provider state", async 
     );
 
     // Then
-    expect(inspectCalls).toBe(0);
+    expect(inspected).toEqual([ServiceName.make("web")]);
     expect(calls).toEqual(["build:web:install"]);
   });
 });
@@ -133,8 +231,12 @@ test("blocks a required dependent with one failure when its service_healthy gate
     expect(calls).toEqual([]);
     expect(error).toMatchObject({ _tag: "BuildPhaseFailedError", phase: "app" });
     if (error._tag !== "BuildPhaseFailedError") throw error;
-    expect(error.failures.map((failure) => [failure.step.id, failure.summary, failure.exitCode])).toEqual([
-      ["web:app:install", "web:app:install blocked by db:healthy", 1],
+    expect(error.failures.map((failure) => [failure.step.id, failure.message, failure.exitCode])).toEqual([
+      [
+        "web:app:install",
+        "Build step web:app:install for service web did not run: blocked by db:healthy.",
+        undefined,
+      ],
     ]);
   });
 });
@@ -160,8 +262,11 @@ test("fails waiting steps on a non-zero service_completed_successfully exit whil
     // Then
     expect(calls).toEqual(["build:assets:build"]);
     if (error._tag !== "BuildPhaseFailedError") throw error;
-    expect(error.failures.map((failure) => [failure.step.id, failure.summary])).toEqual([
-      ["web:app:install", "web:app:install blocked by seed:completed"],
+    expect(error.failures.map((failure) => [failure.step.id, failure.message])).toEqual([
+      [
+        "web:app:install",
+        "Build step web:app:install for service web did not run: blocked by seed:completed.",
+      ],
     ]);
   });
 });
@@ -235,8 +340,10 @@ test("keeps gate nodes out of the task tree, its counts, and every build-step ev
     // Then
     const treeStart = events.find((event) => event._tag === "task.tree.start");
     if (treeStart?._tag !== "task.tree.start") throw new TypeError("task tree start event is missing");
-    if (!Array.isArray(treeStart.children)) throw new TypeError("task tree children are missing");
-    expect(treeStart.children).toEqual(["web:app:install", "cache:app:install"]);
+    expect(treeStart.children).toEqual([
+      { id: "web:app:install", label: "Build web" },
+      { id: "cache:app:install", label: "Build cache" },
+    ]);
     const gatePattern = /:(running|healthy|completed)$/u;
     expect(
       events.filter((event) => "taskId" in event && gatePattern.test(String(event.taskId))),
@@ -287,8 +394,8 @@ test("blocks a cached step on a newly failed gate instead of short-circuiting it
     // Then
     expect(healthy.calls).toEqual(["exec:db:pg_isready", "build:web:install"]);
     if (result.error._tag !== "BuildPhaseFailedError") throw result.error;
-    expect(result.error.failures.map((failure) => failure.summary)).toEqual([
-      "web:app:install blocked by db:healthy",
+    expect(result.error.failures.map((failure) => failure.message)).toEqual([
+      "Build step web:app:install for service web did not run: blocked by db:healthy.",
     ]);
     expect(
       result.events

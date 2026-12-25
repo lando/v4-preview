@@ -2,10 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, type AppPlan, type BindMountPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type BindMountPlan,
+  PortablePath,
+  type SecretFilePlan,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { applyMountCwd, isolateScratchMounts } from "../../src/scratch-app/mount-isolation.ts";
+import { isolateScratchMounts, rebindScratchAppMounts } from "../../src/scratch-app/mount-isolation.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { plan, service } from "../operations/info-storage-fixture.ts";
 
@@ -42,33 +50,73 @@ test.each([
     const name = ServiceName.make("worker");
     const relativeBind = bind(source, "/etc/config");
     const absolute = absoluteBind(source, "/absolute");
-    const session = {
-      app: { kind: "user" as const, id: plan.id, root: AbsolutePath.make(root) },
-      service: name,
-      mountKey: "/etc/config",
-      source: AbsolutePath.make(source),
-      target: { _tag: "volume" as const, name: "sync", path: PortablePath.make("/") },
-      mode: "two-way-safe" as const,
-      excludes: [],
-    };
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
       services: {
         [service.name]: service,
-        [name]: { ...service, name, primary: false, mounts: [relativeBind, absolute] },
+        [name]: makeServicePlanFixture({ ...service, name, mounts: [relativeBind, absolute] }),
       },
-      fileSync: [{ engineId: "mutagen", session }],
-    };
+      primaryService: plan.primaryService,
+    });
     // When bare cwd isolation is applied.
-    const result = applyMountCwd(input, undefined, cwd);
+    const result = rebindScratchAppMounts(input, cwd);
     // Then the relative bind is plain passthrough, independent of its container target.
-    expect(result?.services[name]?.mounts[0]).toMatchObject({ source: expected, realization: "passthrough" });
-    expect(result?.services[name]?.mounts[0]).not.toHaveProperty("mountKey");
+    expect(result.services[name]?.mounts[0]).toMatchObject({ source: expected, realization: "passthrough" });
+    expect(result.services[name]?.mounts[0]).not.toHaveProperty("mountKey");
     expect(result?.services[name]?.mounts[1]).toEqual(absolute);
-    expect(result?.fileSync).toEqual([]);
   },
 );
+
+test("cwd rebases secrets read from project files and leaves every other source alone", () => {
+  const secret = (name: string, source: SecretFilePlan["source"]): SecretFilePlan => ({
+    name,
+    target: PortablePath.make(`/run/secrets/${name}`),
+    uid: 0,
+    gid: 0,
+    mode: 0o444,
+    source,
+  });
+  const file = (path: string, extra: { readonly relativeTo?: "app" } = {}) =>
+    ({ kind: "file", path: AbsolutePath.make(path), ...extra }) as const;
+  const absolute = secret("absolute", file("/etc/token"));
+  const variable = secret("variable", { kind: "environment", variable: "TOKEN" });
+  const input: AppPlan = makeAppPlanFixture({
+    ...plan,
+    root: AbsolutePath.make("/project"),
+    services: {
+      [service.name]: makeServicePlanFixture({
+        ...service,
+        secretFiles: [
+          secret("relative", file("/project/config/token", { relativeTo: "app" })),
+          absolute,
+          variable,
+        ],
+        buildSecrets: [
+          {
+            name: "npm",
+            id: "npm",
+            uid: 0,
+            gid: 0,
+            mode: 0o444,
+            source: file("/project/.npm", { relativeTo: "app" }),
+          },
+        ],
+      }),
+    },
+    primaryService: plan.primaryService,
+  });
+
+  const rebound = rebindScratchAppMounts(input, "/cwd").services[service.name];
+  expect(rebound?.buildSecrets).toMatchObject([
+    { id: "npm", source: file("/cwd/.npm", { relativeTo: "app" }) },
+  ]);
+  expect(rebound?.secretFiles).toEqual([
+    secret("relative", file("/cwd/config/token", { relativeTo: "app" })),
+    absolute,
+    variable,
+  ]);
+});
 
 test("owned-root isolation drops lexical and symlink escapes, including missing descendants", async () => {
   // Given a scratch root with safe and escaping links.
@@ -87,23 +135,13 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
       bind(join(root, "inside", "missing"), "/safe"),
       absoluteBind(join(directory, "outside"), "/absolute"),
     ];
-    const input: AppPlan = {
+    const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
-      services: { [service.name]: { ...service, mounts } },
-      fileSync: mounts.map((mount) => ({
-        engineId: "mutagen",
-        session: {
-          app: { kind: "user", id: plan.id, root: AbsolutePath.make(root) },
-          service: service.name,
-          mountKey: mount.target,
-          source: AbsolutePath.make(mount.source),
-          target: { _tag: "volume", name: "sync", path: mount.target },
-          mode: "two-way-safe",
-          excludes: [],
-        },
-      })),
-    };
+      services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
+
+      primaryService: plan.primaryService,
+    });
     // When acquisition checks the materialized root.
     const { result, warnings } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -118,10 +156,21 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
       "/safe",
       "/absolute",
     ]);
-    expect(result.fileSync.map(({ session }) => session.mountKey)).toEqual(["/app", "/safe", "/absolute"]);
     expect(warnings).toHaveLength(3);
     for (const target of ["/lexical", "/symlink", "/missing"])
-      expect(warnings.filter(({ body }) => body.includes(`${service.name}:${target}`))).toHaveLength(1);
+      expect(
+        warnings.filter(
+          (warning) =>
+            warning.code === "LANDO_SCRATCH_MOUNT_DROPPED" &&
+            warning.context?.service === String(service.name) &&
+            warning.context?.target === target,
+        ),
+      ).toHaveLength(1);
+    // Each dropped mount says how to keep it.
+    for (const warning of warnings)
+      expect(warning.remediation).toBe(
+        "Use a mount source inside the scratch root if the service needs this mount.",
+      );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -190,33 +239,42 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
       readOnly: false,
     },
   ];
-  const input: AppPlan = {
+  const input: AppPlan = makeAppPlanFixture({
     ...plan,
-    services: { [service.name]: { ...service, mounts } },
-    fileSync: [mounts[0], include, nested].flatMap((mount) =>
-      mount?.type === "bind"
-        ? [
-            {
-              engineId: "mutagen",
-              session: {
-                app: { kind: "user" as const, id: plan.id, root: plan.root },
-                service: service.name,
-                mountKey: mount.target,
-                source: AbsolutePath.make(mount.source),
-                target: { _tag: "volume" as const, name: "sync", path: mount.target },
-                mode: "two-way-safe" as const,
-                excludes: [],
-              },
-            },
-          ]
-        : [],
-    ),
-  };
+    services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
+    primaryService: plan.primaryService,
+  });
   // When baked isolation removes app-relative owners.
   const result = await Effect.runPromise(
     isolateScratchMounts(input, true).pipe(Effect.provide(Events.layer)),
   );
-  // Then the deepest non-derived owner protects its includes, shadows, and sessions.
+  // Then the deepest non-derived owner protects its includes and shadows.
   expect(result.services[service.name]?.mounts).toEqual(mounts.slice(1, 4));
-  expect(result.fileSync).toEqual(input.fileSync.slice(1));
+});
+
+test("keeps inline files, which have no host source, through cwd rebasing and both isolations", async () => {
+  // Given an inline file beneath the app mount, next to a relative bind that isolation removes.
+  const file = {
+    type: "inline" as const,
+    origin: "service" as const,
+    target: PortablePath.make("/app/settings.ini"),
+    content: "memory_limit = 1G\n",
+    mode: 0o444,
+    readOnly: true as const,
+  };
+  const mounts = [bind("/original", "/app", { role: "app" }), bind("/original/config", "/config"), file];
+  const input = { ...plan, services: { [service.name]: { ...service, mounts } } };
+  // When
+  const rebased = rebindScratchAppMounts(input, "/cwd");
+  const [owned, baked] = await Effect.runPromise(
+    Effect.all([isolateScratchMounts(input, false), isolateScratchMounts(input, true)]).pipe(
+      Effect.provide(Events.layer),
+    ),
+  );
+  // Then
+  for (const result of [rebased, owned, baked])
+    expect(result.services[service.name]?.mounts.filter((mount) => mount.type === "inline")).toEqual([file]);
+  expect(baked.services[service.name]?.mounts.map((mount) => String(mount.target))).toEqual([
+    "/app/settings.ini",
+  ]);
 });

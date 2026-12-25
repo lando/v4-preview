@@ -1,12 +1,17 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
   AppId,
   type CurrentExecutableAppPlan,
+  type Environment,
   GlobalConfig,
   type LandofileEvents,
-  ProviderId,
+  ServiceName,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
@@ -14,51 +19,101 @@ import {
   AppPlanner,
   ConfigService,
   LandofileService,
+  ProcessRunner,
   RuntimeProviderRegistry,
   ShellRunner,
+  StreamFrameSink,
+  type StreamFrameSinkFrame,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Schema } from "effect";
-import { StreamFrameSink, type StreamFrameSinkFrame } from "../../src/operations/stream-frame-sink.ts";
+import { Effect, Layer, Schema } from "effect";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
+import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import * as EventRuntime from "../../src/services/event-service.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeShellRunnerService } from "../../src/services/shell-runner.ts";
+import { type FixtureProcessOutput, withFixtureProcess } from "../_support/process-transport-fixture.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+
+const processOutput = (argv: readonly string[], partialGate?: Promise<void>): FixtureProcessOutput => {
+  const args = argv.slice(argv[1] === "--no-orphans" ? 2 : 1);
+  if (argv[0] !== process.execPath) throw new Error("Unexpected executable in host output fixture");
+  if (args[0] === "-e" && args[1] === "") return { stdout: "wordpress wordpress-seo override-tail" };
+  if (args[0] !== "exec") throw new Error("Unexpected command in host output fixture");
+  switch (args[1]) {
+    case "printf '%s\\n' 'wordpress wordpress-seo override-tail'":
+      return { stdout: "wordpress wordpress-seo override-tail\n" };
+    case "printf split-host-; printf split-host- 1>&2":
+      return { stdout: "split-host-", stderr: "split-host-" };
+    case "printf secret; printf secret 1>&2":
+      return { stdout: "secret", stderr: "secret" };
+    case "printf diagnostic 1>&2; exit 7":
+      return { stdout: "", stderr: "diagnostic", exitCode: 7 };
+    case "exit 9":
+      return { stdout: "", exitCode: 9 };
+    case "printf body":
+      return { stdout: "body" };
+    case "printf host":
+      return { stdout: "host" };
+    case "printf one":
+      if (partialGate === undefined) throw new Error("Missing partial output fixture gate");
+      return {
+        stdout: new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("one"));
+            await partialGate;
+            controller.enqueue(new TextEncoder().encode("two"));
+            controller.close();
+          },
+        }),
+        finished: partialGate.then(() => 0),
+      };
+    default:
+      throw new Error("Unexpected shell source in host output fixture");
+  }
+};
 
 const harness = (
   task: ToolingTaskShape,
   events?: LandofileEvents,
   onFrame?: (frame: StreamFrameSinkFrame) => void,
+  partialGate?: Promise<void>,
 ) => {
+  const root = mkdtempSync(join(tmpdir(), "lando-host-output-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const frames: StreamFrameSinkFrame[] = [];
-  const basePlan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("host-output"),
     name: "host-output",
     slug: "host-output",
-    root: AbsolutePath.make(process.cwd()),
-    provider: ProviderId.make("test"),
-    services: {},
-    routes: [],
-    fileSync: [],
-    stores: [],
-    extensions: {},
-    metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-12T00:00:00Z"), source: "test", runtime: 4 },
-  };
-  const plan = events === undefined ? basePlan : withProjectEvents(basePlan, events);
+    root: AbsolutePath.make(root),
+    services: { [ServiceName.make("web")]: makeServicePlanFixture({ name: ServiceName.make("web") }) },
+  });
+  let plan = events === undefined ? basePlan : withProjectEvents(basePlan, events);
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(
+    BunProcessRunner.layer,
+    approvedToolingFixture(root),
     testEnvironmentResolverLayer,
     EventRuntime.layer,
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ShellRunner,
-      makeShellRunnerService(() => {
-        throw new Error("unused REPL");
-      }, ownerOnlyFileAccess),
+      makeShellRunnerService(
+        () => {
+          throw new Error("unused REPL");
+        },
+        ownerOnlyFileAccess,
+        Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer))),
+      ),
     ),
     Layer.succeed(
       ToolingEngine,
@@ -76,7 +131,9 @@ const harness = (
     ),
     Layer.succeed(
       LandofileService,
-      LandofileService.of({ discover: compileTestLandofile({ name: plan.name, tooling: { probe: task } }) }),
+      LandofileService.of({
+        discover: compileTestLandofile({ name: plan.name, tooling: { probe: task } }, root),
+      }),
     ),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
     Layer.succeed(
@@ -85,13 +142,8 @@ const harness = (
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([plan.provider]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
       }),
     ),
   );
@@ -109,8 +161,22 @@ const harness = (
   const redaction = Layer.succeed(RedactionService, redactionService);
   return {
     frames,
+    commitLiteral: (value: string) => {
+      plan = attachEffectiveTooling(
+        {
+          ...plan,
+          committedLiteralDigests: [sha256Hex(value)],
+        },
+        { probe: task },
+      );
+    },
     run: (
-      options: { readonly sink?: boolean; readonly redaction?: boolean; readonly payload?: boolean } = {},
+      options: {
+        readonly sink?: boolean;
+        readonly redaction?: boolean;
+        readonly payload?: boolean;
+        readonly env?: Environment;
+      } = {},
     ) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -124,7 +190,13 @@ const harness = (
                 frames.push({ ...frame, kind: "bytes", chunk: payloads[frame._tag].write(bytes) });
               }),
           });
-          return yield* runTooling({ name: "probe" }).pipe(
+          return yield* withFixtureProcess(
+            runTooling({
+              name: "probe",
+              ...(options.env === undefined ? {} : { env: options.env }),
+            }),
+            (argv) => processOutput(argv, partialGate),
+          ).pipe(
             Effect.provide(
               Layer.mergeAll(
                 layer,
@@ -152,6 +224,22 @@ const joined = (frames: ReadonlyArray<StreamFrameSinkFrame>, tag: "stdout" | "st
     .map((frame) => (typeof frame.chunk === "string" ? frame.chunk : new TextDecoder().decode(frame.chunk)))
     .join("");
 
+test.each([
+  [undefined, "[redacted] wordpress-seo override-tail\n"],
+  [{ OTHER_PASSWORD: "wordpress" }, "[redacted] wordpress-seo override-tail\n"],
+  [{ DB_PASSWORD: "override" }, "[redacted] wordpress-seo [redacted]-tail\n"],
+] as const)("host tooling preserves plan tiers and protects caller env %j", async (env, expected) => {
+  const h = harness({
+    service: ":host",
+    env: { DB_PASSWORD: "wordpress" },
+    cmd: "printf '%s\\n' 'wordpress wordpress-seo override-tail'",
+  });
+  h.commitLiteral("wordpress");
+  const result = await h.run({ payload: true, ...(env === undefined ? {} : { env }) });
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  expect(joined(h.frames, "stdout")).toBe(expected);
+});
+
 test("keeps a registered secret masked across separately executed host commands", async () => {
   // Given
   const h = harness({
@@ -162,31 +250,38 @@ test("keeps a registered secret masked across separately executed host commands"
   // When
   const result = await h.run({ payload: true });
   // Then
-  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0, stdout: "", stderr: "" } });
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  expect(result).not.toHaveProperty("success.stdout");
+  expect(result).not.toHaveProperty("success.stderr");
   expect(joined(h.frames, "stdout")).toBe("[redacted]");
   expect(joined(h.frames, "stderr")).toBe("[redacted]");
+});
+
+test("argv host tooling carries plan redaction tiers into the output boundary", async () => {
+  const h = harness({
+    service: ":host",
+    env: { DB_PASSWORD: "wordpress" },
+    cmd: [process.execPath, "-e", ""],
+  });
+  h.commitLiteral("wordpress");
+  const result = await h.run({ payload: true, env: { OTHER_PASSWORD: "override" } });
+  expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+  expect(joined(h.frames, "stdout")).toBe("[redacted] wordpress-seo [redacted]-tail");
 });
 
 test("delivers a host partial line before the body is allowed to finish", async () => {
   // Given
   const gate = Promise.withResolvers<void>();
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async () => {
-      await gate.promise;
-      return new Response("ok");
-    },
-  });
   const h = harness(
     {
       service: ":host",
-      cmd: `printf one; bun -e 'await fetch("http://127.0.0.1:${server.port}")'; printf two`,
+      cmd: "printf one",
     },
     undefined,
     () => {
       if (joined(h.frames, "stdout") === "one") gate.resolve();
     },
+    gate.promise,
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -198,12 +293,12 @@ test("delivers a host partial line before the body is allowed to finish", async 
       }),
     ]);
     // Then
-    expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0, stdout: "" } });
+    expect(result).toMatchObject({ _tag: "Success", success: { exitCode: 0 } });
+    expect(result).not.toHaveProperty("success.stdout");
     expect(joined(h.frames, "stdout")).toBe("onetwo");
   } finally {
     clearTimeout(timer);
     gate.resolve();
-    server.stop(true);
   }
 });
 
@@ -216,15 +311,17 @@ test("streams host channels through the sink without collecting the body", async
   });
   // When the body runs with a live sink.
   const result = await h.run();
-  // Then channels stream as authored and the collected result stays empty under a live sink.
+  // Then channels stream as authored and the result omits uncaptured output.
   expect(joined(h.frames, "stdout")).toBe("split-host-secret");
   expect(joined(h.frames, "stderr")).toBe("split-host-secret");
   expect(h.frames.every((frame) => frame.kind === "bytes")).toBe(true);
   expect(result).toMatchObject({
     _tag: "Success",
-    success: { stdout: "", stderr: "", exitCode: 0 },
+    success: { exitCode: 0 },
   });
-  if (result._tag === "Success") expect("rendered" in result.success).toBe(false);
+  expect(result).not.toHaveProperty("success.stdout");
+  expect(result).not.toHaveProperty("success.stderr");
+  expect(result).not.toHaveProperty("success.rendered");
 });
 
 test("emits failure stderr before returning the body exit code", async () => {
@@ -239,8 +336,9 @@ test("emits failure stderr before returning the body exit code", async () => {
   expect(joined(h.frames, "stderr")).toBe("diagnostic");
   expect(result).toMatchObject({
     _tag: "Success",
-    success: { exitCode: 7, stderr: "" },
+    success: { exitCode: 7 },
   });
+  expect(result).not.toHaveProperty("success.stderr");
 });
 
 test.each(["pre", "post"] as const)(
@@ -303,5 +401,6 @@ test.each([
   const hasHost = JSON.stringify(task).includes(":host");
   expect(joined(h.frames, "stdout")).toBe(hasHost ? "hostprovider" : "provider");
 });
+
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";

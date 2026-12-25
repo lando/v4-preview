@@ -1,7 +1,18 @@
 import { Schema, SchemaTransformation } from "effect";
+import { ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "./config-translate-diagnostic.ts";
+
+export {
+  ConfigTranslateDiagnostic,
+  ConfigTranslateDiagnosticKind,
+  ConfigTranslateSourceId,
+  ConfigTranslateSpan,
+} from "./config-translate-diagnostic.ts";
+
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { LandofileAuthoringFragmentWire, LandofileAuthoringShapeWire } from "./landofile-authoring.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { PortablePath, ServiceName } from "./primitives.ts";
+import { RecipeOptionType } from "./recipe-option.ts";
 import { SHA256_PREFIXED_DIGEST_PATTERN, patternString } from "./string-forms.ts";
 
 const SECRET_REFERENCE_PATTERN = /^\$\{secret:[^}]+\}$/;
@@ -21,12 +32,6 @@ const authoringFragment = (description: string): AuthoringFragmentSchema =>
 const authoringContext: AuthoringContextSchema = LandofileAuthoringShapeWire.annotate({
   description: "Complete validated authoring wire context.",
 });
-export const ConfigTranslateSourceId = Schema.String.pipe(
-  Schema.check(Schema.isMinLength(1)),
-  Schema.brand("ConfigTranslateSourceId"),
-).annotate(
-  metadata("ConfigTranslateSourceId", "Core-assigned document or synthetic recipe source identity."),
-);
 export const ConfigTranslateConfidence = Schema.Literals(["exact", "likely", "possible"]).annotate(
   metadata("ConfigTranslateConfidence", "Translator detection confidence."),
 );
@@ -80,32 +85,15 @@ const AnswerScalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]
 export const ConfigTranslateAnswerValue = Schema.Union([AnswerScalar, Schema.Array(AnswerScalar)]).annotate(
   metadata("ConfigTranslateAnswerValue", "Nonsecret scalar or scalar-array recipe answer."),
 );
-export const ConfigTranslateSecretReference = Schema.Union([
-  Schema.Struct({
-    disposition: Schema.Literal("secret-store").annotate({ description: "Stored-secret disposition." }),
-    reference: patternString(SECRET_REFERENCE_PATTERN, {
-      toJsonSchema: () => ({ pattern: SECRET_REFERENCE_PATTERN.source }),
-    }).annotate({
-      description: "One canonical ${secret:...} reference, never the secret value.",
-    }),
-  }).annotate(metadata("ConfigTranslateStoredSecretReference", "Approved stored-secret reference.")),
-  Schema.Struct({
-    disposition: Schema.Literal("postInit.stdin").annotate({
-      description: "Init-only standard-input secret sink.",
-    }),
-  }).annotate(metadata("ConfigTranslateStdinSecretReference", "Approved standard-input secret sink.")),
-  Schema.Struct({
-    disposition: Schema.Literal("postInit.secretEnv").annotate({
-      description: "Init-only environment secret sink.",
-    }),
-    name: Schema.String.annotate({ description: "Approved secret environment variable name." }),
-  }).annotate(metadata("ConfigTranslateEnvSecretReference", "Approved environment secret sink.")),
-]).annotate(
-  metadata(
-    "ConfigTranslateSecretReference",
-    "Approved secret reference or init-only sink; contains no raw secret.",
-  ),
-);
+export const ConfigTranslateSecretReference = Schema.Struct({
+  disposition: Schema.Literal("secret-store").annotate({ description: "Stored-secret disposition." }),
+  reference: patternString(SECRET_REFERENCE_PATTERN, {
+    toJsonSchema: () => ({ pattern: SECRET_REFERENCE_PATTERN.source }),
+  }).annotate({ description: "One canonical ${secret:...} reference, never the secret value." }),
+}).annotate({
+  ...metadata("ConfigTranslateSecretReference", "Approved stored-secret reference; contains no raw secret."),
+  [SchemaNotCredentialAnnotationId]: true,
+});
 export const ConfigTranslateRecipeRequestInput = Schema.Struct({
   _tag: Schema.Literal("recipe-request").annotate({ description: "Recipe request discriminator." }),
   recipe: Schema.Struct({
@@ -141,37 +129,36 @@ export const ConfigTranslateMatch = Schema.Struct({
 }).annotate(metadata("ConfigTranslateMatch", "Explicit translator detection match."));
 
 // ==== Provenance, diagnostics, and output ownership
-export const ConfigTranslateDiagnosticKind = Schema.Literals([
-  "generated",
-  "dropped",
-  "rewritten",
-  "unsupported",
-  "non-portable",
-  "needs-review",
-]).annotate(metadata("ConfigTranslateDiagnosticKind", "Translation diagnostic classification."));
-const Position = Schema.Struct({
-  line: Schema.Int.annotate({ description: "Source line number." }),
-  column: Schema.Int.annotate({ description: "Source column number." }),
-}).annotate(metadata("ConfigTranslatePosition", "Source position for diagnostic ordering."));
-export const ConfigTranslateSpan = Schema.Struct({
-  start: Position.annotate({ description: "Start of the source span." }),
-  end: Schema.optionalKey(Position.annotate({ description: "Optional end of the source span." })),
-}).annotate(metadata("ConfigTranslateSpan", "Diagnostic source span."));
-export const ConfigTranslateDiagnostic = Schema.Struct({
-  kind: ConfigTranslateDiagnosticKind.annotate({ description: "Diagnostic classification." }),
-  sourceId: ConfigTranslateSourceId.annotate({
-    description: "Input source responsible for the diagnostic.",
+const LandofileLayoutEntry = Schema.Struct({
+  path: Schema.Array(Schema.Union([Schema.String, Schema.Int])).annotate({
+    description: "Output object keys and array indices; empty for the document.",
   }),
-  keyPath: Schema.Array(Schema.Union([Schema.String, Schema.Int])).annotate({
-    description: "Source object keys and array indices.",
+  above: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description: "Comment lines before the entry, each starting with #; an empty string is one blank line.",
+    }),
+  ),
+  inline: Schema.optionalKey(
+    Schema.String.annotate({ description: "Comment after the entry's value, starting with #." }),
+  ),
+  below: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description: "Comment and blank lines after the entry's last child.",
+    }),
+  ),
+});
+const layout = Schema.optionalKey(
+  Schema.Array(LandofileLayoutEntry).annotate({
+    description:
+      "Authored comments, blank lines, and key order for the fragment, in source order. Never changes a value. Entries before the document entry carry comments without placing their key.",
   }),
-  span: Schema.optionalKey(ConfigTranslateSpan.annotate({ description: "Optional source location." })),
-  message: Schema.String.annotate({ description: "Human-readable diagnostic message." }),
-  remediation: Schema.optionalKey(Schema.String.annotate({ description: "Suggested corrective action." })),
-}).annotate(metadata("ConfigTranslateDiagnostic", "Source-attributed translation diagnostic."));
+);
+export type LandofileLayoutEntry = typeof LandofileLayoutEntry.Type;
+
 export const ConfigTranslateOutput = Schema.Struct({
   targetLayer: LandofileLayer.annotate({ description: "Unique allowlisted destination layer." }),
   fragment: authoringFragment("Authoring wire fragment for this output only."),
+  layout,
   sourceIds: Schema.Array(ConfigTranslateSourceId).annotate({
     description: "Input sources folded into this output.",
   }),
@@ -222,6 +209,12 @@ export const ConfigTranslateResult = Schema.Struct({
 export const ConfigTranslateEncodeInput = Schema.Struct({
   context: authoringContext,
   fragment: Schema.optionalKey(authoringFragment("Exact fragment to emit instead of the complete context.")),
+  layout,
+  recipeOptionTypes: Schema.optionalKey(
+    Schema.Record(Schema.String, RecipeOptionType).annotate({
+      description: "Persistable recipe option declarations for inline choice comments during initialization.",
+    }),
+  ),
 }).annotate(
   metadata("ConfigTranslateEncodeInput", "Complete context and optional exact fragment for text encoding."),
 );
@@ -233,7 +226,6 @@ export const ConfigTranslateEncodeResult = Schema.Struct({
 }).annotate(metadata("ConfigTranslateEncodeResult", "Encoded text and target-specific diagnostics."));
 
 // ==== Schema-inferred data types
-export type ConfigTranslateSourceId = typeof ConfigTranslateSourceId.Type;
 export type ConfigTranslateConfidence = typeof ConfigTranslateConfidence.Type;
 export type ConfigTranslateMode = typeof ConfigTranslateMode.Type;
 export type ConfigTranslateDocumentBytes = typeof ConfigTranslateDocumentBytes.Type;
@@ -246,9 +238,6 @@ export type ConfigTranslateRecipeRequestInput = typeof ConfigTranslateRecipeRequ
 export type ConfigTranslateInput = typeof ConfigTranslateInput.Type;
 export type ConfigTranslateDetectInput = typeof ConfigTranslateDetectInput.Type;
 export type ConfigTranslateMatch = typeof ConfigTranslateMatch.Type;
-export type ConfigTranslateDiagnosticKind = typeof ConfigTranslateDiagnosticKind.Type;
-export type ConfigTranslateSpan = typeof ConfigTranslateSpan.Type;
-export type ConfigTranslateDiagnostic = typeof ConfigTranslateDiagnostic.Type;
 export type ConfigTranslateOutput = typeof ConfigTranslateOutput.Type;
 export type ConfigTranslateDeletion = typeof ConfigTranslateDeletion.Type;
 export type ConfigTranslateExpectation = typeof ConfigTranslateExpectation.Type;

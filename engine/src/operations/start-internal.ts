@@ -1,6 +1,8 @@
-import { DateTime, Effect, Option, Schema } from "effect";
-
+import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { ensureConsistentRoot } from "@lando/landofile/service";
+import type { RedactionService } from "@lando/redaction/service";
 import type { StartAppError as SdkStartAppError, StartAppOptions, StartAppResult } from "@lando/sdk/app";
+import { causeRemediation } from "@lando/sdk/command-result";
 import {
   AppPlacementError,
   type ComposeKeyRejectedError,
@@ -9,81 +11,74 @@ import {
   type LandofileLoadExpressionError,
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
-import {
-  MessageWarnEvent,
-  PostAppStartEvent,
-  PostStartEvent,
-  PreAppStartEvent,
-  PreStartEvent,
-} from "@lando/sdk/events";
-import { CheckResult, type PreparedFileSyncTarget, StartedService } from "@lando/sdk/schema";
+import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
+import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
   type BuildOptions,
   BuildOrchestrator,
   EventService,
-  FileSyncEngine,
   type FileSystem,
   type GlobalAppService,
   type LandofileService,
-  ManagedFileTransactionGuard,
   type PathsService,
   type PluginRegistry,
   RouterService,
   RuntimeProviderRegistry,
-  type ServiceRuntimeInfo,
   type ShellRunner,
   type StateStore,
-  UrlScanner,
 } from "@lando/sdk/services";
-
-import type { RedactionService } from "@lando/redaction/service";
-import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { DateTime, Effect, Option } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
-import { resolveRouterConfigForApp } from "../config/router-config.ts";
-import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
+import {
+  type DesiredAppTarget,
+  type ResolvedAppTarget,
+  withTargetPlan,
+} from "../landofile/app-resolution.ts";
+import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { completeStartup } from "../lifecycle/startup-completion.ts";
-import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
-import { volumeCreationRecorder } from "../lifecycle/volume-initialization.ts";
-import { taggedErrorRemediation } from "../providers/managed.ts";
-import { applyWithResolvedEnvironment } from "../services/apply-environment.ts";
+import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
+import { type PreparedCertificates, prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
+import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { verifyPendingStartResume } from "./accelerated-start-resume.ts";
-import { collectPlanConnections, observeService, startedServices } from "./connection-collector.ts";
+import { activateUserServices, firstWavePlan } from "./activate-user-services.ts";
+import type { AdmittedApp } from "./app-activation.ts";
+import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { ensureGlobalServicesRunning, requiredGlobalServicesForPlan } from "./ensure-global-services.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent } from "./events.ts";
-import {
-  guardOrdinaryFileSyncFallback,
-  resolveFileSyncMountPlan,
-  withOrdinaryMounts,
-} from "./file-sync-plan.ts";
 import { hasExactFileSyncSessionCoverage } from "./file-sync.ts";
-import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
+import {
+  acquireFileSyncEngine,
+  acquirePlannedFileSyncEngine,
+  requireFileSyncProvider,
+  validateDesiredFileSyncEngine,
+} from "./file-sync-acquire.ts";
+import { fileSyncBundle } from "./file-sync-bundle.ts";
+import { resolveFileSyncMountPlan } from "./file-sync-plan.ts";
+import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
+import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
-import { inspectAppliedService } from "./service-readiness.ts";
+import { scanAppUrls } from "./scan-app-urls.ts";
+import { convergeRemovedServices } from "./start-convergence.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
-import { resolveStartGpgAgentIntent } from "./start-gpg-agent-intent.ts";
-import { withStartedGpgAgent } from "./start-gpg-agent.ts";
-import { withStartedHostProxy } from "./start-host-proxy.ts";
+import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
+import { retireUnusedHostProxyWorker } from "./start-host-proxy.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import { resolveStartSshAgentIntent } from "./start-ssh-agent-intent.ts";
-import { withStartedSshAgent } from "./start-ssh-agent.ts";
-import type { StopAppPreflight } from "./stop-internal.ts";
-
-import { withApplyProgress, withGlobalStartProgress } from "./start-progress-phases.ts";
+import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
+import { withGlobalStartProgress } from "./start-progress-phases.ts";
+import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
+import { publishStartWarnings } from "./start-warnings.ts";
+import { withStepRelayHandoff } from "./step-relay-handoff.ts";
+import type { StopPlan } from "./stop-internal.ts";
 
 export type StartAppError = SdkStartAppError | ComposeKeyRejectedError | LandofileLoadExpressionError;
 export type { StartAppOptions, StartAppResult } from "@lando/sdk/app";
-export const StartedServiceResultSchema = StartedService;
-
-export const StartAppResultSchema = Schema.Struct({
-  app: Schema.String,
-  servicesStarted: Schema.Array(StartedServiceResultSchema),
-  checks: Schema.optionalKey(Schema.Array(CheckResult)),
-});
 
 type StartAppServices =
   | EnvironmentValueResolver
@@ -93,7 +88,6 @@ type StartAppServices =
   | FileSystem
   | GlobalAppService
   | LandofileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PluginRegistry
   | PrivateFileAccessService
@@ -109,15 +103,29 @@ const now = () => DateTime.nowUnsafe();
 
 /** Private preflight shared by start, restart, and rebuild before any app hook or provider action. */
 export const ensureStartTransactionConsistent = (target: ResolvedAppTarget) =>
-  ManagedFileTransactionGuard.pipe(Effect.flatMap((guard) => guard.ensureConsistent(String(target.root))));
+  ensureConsistentRoot(String(target.root));
 
-/** Verify saved accelerated ownership and clear a prior drain before init hooks can write. */
+/**
+ * Verify saved accelerated ownership and clear a prior drain before init hooks can write. A
+ * selected start passes the plan it will execute.
+ */
 export const preflightStartAppDrain = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
-  stopPreflight?: StopAppPreflight,
+  stopPreflight?: StopPlan,
+  selected?: AppPlanBase,
 ) {
-  const preparedTargets = yield* verifyPendingStartResume(target.app, target.plan);
+  const execution = selected ?? target.plan;
+  const services =
+    selected === undefined ? undefined : Object.values(selected.services).map(({ name }) => name);
+  const bundle = yield* fileSyncBundle(execution);
+  yield* validateDesiredFileSyncEngine(execution);
+  if (bundle.kind === "accelerated") {
+    const registry = yield* RuntimeProviderRegistry;
+    yield* requireFileSyncProvider(bundle, yield* registry.select(target.plan));
+  }
+  const preparedTargets = yield* verifyPendingStartResume(target.app, execution, services);
   if (preparedTargets !== null) return preparedTargets;
+  if (services !== undefined && bundle.kind === "ordinary") return;
   const prior =
     stopPreflight?.appliedFileSync ??
     (yield* Effect.gen(function* () {
@@ -131,14 +139,19 @@ export const preflightStartAppDrain = Effect.fnUntraced(function* (
   if (prior.status === "unknown") {
     return yield* Effect.fail(
       new FileSyncStartError({
-        engineId: target.plan.fileSync[0]?.engineId ?? "unavailable",
+        engineId: bundle.kind === "accelerated" ? bundle.id : "unavailable",
         message: "Previous file sync state could not be verified before app init hooks.",
         remediation: "Inspect and repair the provider's applied file sync state, then retry start.",
       }),
     );
   }
   if (prior.status !== "accelerated") return;
-  const maybeFileSync = stopPreflight?.maybeFileSync ?? (yield* Effect.serviceOption(FileSyncEngine));
+  const maybeFileSync =
+    stopPreflight?.maybeFileSync ??
+    (yield* acquireFileSyncEngine(prior.engineId).pipe(
+      Effect.map(Option.some),
+      Effect.catch(() => Effect.succeed(Option.none())),
+    ));
   if (
     Option.isNone(maybeFileSync) ||
     maybeFileSync.value.id !== prior.engineId ||
@@ -167,73 +180,115 @@ export const preflightStartAppDrain = Effect.fnUntraced(function* (
   yield* lifecycle.invalidateDrain(target.app);
 });
 
-export const startAppForTargetUnlocked = Effect.fnUntraced(function* (
+export const launchAdmittedApp = Effect.fnUntraced(function* (
+  admitted: AdmittedApp,
   options: StartAppOptions | undefined,
-  target: ResolvedAppTarget,
-  managed?: StartManagedScope,
+  managed: StartManagedScope | undefined,
   execution: {
     readonly buildOptions?: BuildOptions;
     readonly forceAppBuild?: boolean;
     readonly preparedTargets?: readonly PreparedFileSyncTarget[];
-  } = {},
-): Effect.fn.Return<StartAppResult, SdkStartAppError, BoundStartAppServices> {
+    /** Start and restart announce replacements; rebuild recreates every container by design. */
+    readonly announceApplyOutcome?: boolean;
+    /** Whether a missing secret can still stop this launch after its builds. */
+    readonly checkSecrets?: boolean;
+  },
+): Effect.fn.Return<StartAppResult, StartAppError, BoundStartAppServices> {
   const resolvedOptions = options ?? {};
-  const registry = yield* RuntimeProviderRegistry;
-  const events = yield* EventService;
-  const builds = yield* BuildOrchestrator;
-  const proxy = yield* RouterService;
+  const { plan, certificates } = yield* preflightAppLaunch(admitted.target, admitted.provider);
+  return yield* withStepRelayHandoff(
+    admitted.target.app,
+    announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions }).pipe(
+      Effect.andThen(
+        activateAppLaunch({
+          admitted,
+          plan,
+          certificates,
+          options: resolvedOptions,
+          managed,
+          execution,
+        }),
+      ),
+    ),
+  );
+});
 
-  const candidateProvider = yield* registry.select(target.plan);
-  const inspectAppliedFileSync = candidateProvider.inspectAppliedFileSync;
+export const preflightAppLaunch = Effect.fnUntraced(function* (
+  target: DesiredAppTarget,
+  provider: PreparedRuntimeProvider,
+  services?: readonly ServiceName[],
+) {
+  const bundle = yield* fileSyncBundle(target.plan);
+  const inspectAppliedFileSync = provider.inspectAppliedFileSync;
   const inspectPrior =
-    inspectAppliedFileSync === undefined ? undefined : () => inspectAppliedFileSync(target.plan);
-  const pending = yield* readPendingAcceleratedStart(target.app, target.plan);
+    inspectAppliedFileSync === undefined
+      ? undefined
+      : () =>
+          inspectAppliedFileSync(target.plan).pipe(
+            Effect.map((prior) => {
+              if (services === undefined || prior.status !== "accelerated") return prior;
+              if (prior.sessions.some((session) => services.includes(session.service))) return prior;
+              return { status: "ordinary" as const };
+            }),
+          );
+  const pending = yield* readPendingAcceleratedStart(target.app, target.plan, services);
   const resolvedPlan =
     pending !== null ? target.plan : yield* resolveFileSyncMountPlan(target.plan, inspectPrior);
-  const selectedProvider =
-    resolvedPlan === target.plan ? candidateProvider : yield* registry.select(resolvedPlan);
+  // Desired id capabilities before hooks/provider work (pending resumes keep journal identity).
+  if (pending === null && bundle.kind === "accelerated") {
+    yield* acquirePlannedFileSyncEngine(resolvedPlan);
+  }
   if (
-    resolvedPlan.fileSync.length > 0 &&
-    selectedProvider.prepareFileSyncTargets !== undefined &&
-    selectedProvider.inspectAppliedFileSync === undefined
+    bundle.kind === "accelerated" &&
+    provider.prepareFileSyncTargets !== undefined &&
+    provider.inspectAppliedFileSync === undefined
   ) {
     return yield* Effect.fail(
       new FileSyncStartError({
-        engineId: resolvedPlan.fileSync[0]?.engineId ?? "unknown",
+        engineId: bundle.id,
         message: "The selected provider cannot verify previous accelerated mount state.",
         remediation:
           "Use a provider that implements both accelerated target preparation and prior-state inspection.",
       }),
     );
   }
-  const needsProviderFallback =
-    resolvedPlan.fileSync.length > 0 && selectedProvider.prepareFileSyncTargets === undefined;
-  if (needsProviderFallback) yield* guardOrdinaryFileSyncFallback(target.plan, inspectPrior);
-  const plan = needsProviderFallback ? withOrdinaryMounts(resolvedPlan) : resolvedPlan;
-  const engineId = plan.fileSync[0]?.engineId ?? "unknown";
-  if (plan !== target.plan) {
-    yield* events.publish(
-      MessageWarnEvent.make({
-        body: "Accelerated file sync is unavailable. Lando is using ordinary bind mounts for this app.",
-        timestamp: now(),
+  if (bundle.kind === "accelerated" && provider.prepareFileSyncTargets === undefined)
+    return yield* Effect.fail(
+      new FileSyncStartError({
+        engineId: bundle.id,
+        message: "The provider cannot prepare the planned accelerated targets.",
+        remediation: "Restore a provider with the recorded prepared-volume lifecycle before retrying start.",
       }),
     );
-  }
-  const provider = plan === resolvedPlan ? selectedProvider : yield* registry.select(plan);
-  if (plan.fileSync.length > 0 && inspectPrior !== undefined) {
+  // Prepare before hooks; the activation applier requires this proof to stamp the plan it applies.
+  const prepared = yield* prepareServiceCertificates(resolvedPlan);
+  if (bundle.kind === "accelerated" && inspectPrior !== undefined) {
     const prior = yield* inspectPrior();
-    if (prior.status === "accelerated" && prior.engineId !== plan.fileSync[0]?.engineId) {
+    if (prior.status === "accelerated" && prior.engineId !== bundle.id) {
       return yield* Effect.fail(
         new FileSyncStartError({
-          engineId,
+          engineId: bundle.id,
           message: "The applied app used a different file sync engine.",
           remediation: "Restore the engine recorded in provider state before restarting this app.",
         }),
       );
     }
   }
+  return prepared;
+});
+
+export const announceAppLaunch = Effect.fnUntraced(function* (input: {
+  readonly target: DesiredAppTarget;
+  readonly plan: AppPlan;
+  readonly options: StartAppOptions;
+  readonly services?: readonly ServiceName[];
+}) {
+  const { target, plan, options, services } = input;
+  const events = yield* EventService;
+  const proxy = yield* RouterService;
   const ref = target.app;
 
+  yield* publishStartWarnings(plan);
   yield* events.publish(
     PreAppStartEvent.make({
       eventName: "pre-app-start",
@@ -248,20 +303,33 @@ export const startAppForTargetUnlocked = Effect.fnUntraced(function* (
     app: ref,
     plan,
     triggeredBy: "app:start",
+    ...(services === undefined ? {} : { services }),
     timestamp: now(),
   });
-  yield* publishAndRunAppEvent(plan, "pre-start", preStart);
+  yield* publishAndRunAppEvent(services === undefined ? plan : target.plan, "pre-start", preStart);
 
   const neededGlobalServices = requiredGlobalServicesForPlan(plan);
-  if (plan.routes.length > 0 && neededGlobalServices.includes(proxy.id) && proxy.prepare !== undefined) {
-    const defaultDomain = yield* resolveProxyDefaultDomain;
-    const { router, routerPin } = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-    yield* proxy.prepare({ defaultDomain, router, routerPin });
-  }
-  if (neededGlobalServices.length > 0) {
+  const prepare = interruptOnAbort(
+    Effect.gen(function* () {
+      if (
+        !routerEnabled(plan) ||
+        plan.routes.length === 0 ||
+        (plan.router?.id ?? proxy.id) !== proxy.id ||
+        proxy.prepare === undefined
+      )
+        return;
+      const defaultDomain = yield* resolveProxyDefaultDomain;
+      const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
+      yield* proxy.prepare({ defaultDomain, ...config });
+    }),
+    options.signal,
+  );
+  if (neededGlobalServices.length === 0) {
+    yield* prepare;
+  } else {
     const ensureGlobals = ensureGlobalServicesRunning({
       services: neededGlobalServices,
-      ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     }).pipe(
       mapFailureErrors((cause) =>
         cause instanceof ServiceNotReadyError || cause instanceof AppPlacementError
@@ -271,124 +339,196 @@ export const startAppForTargetUnlocked = Effect.fnUntraced(function* (
               app: plan.name,
               services: [...neededGlobalServices],
               remediation:
-                taggedErrorRemediation(cause) ??
+                causeRemediation(cause) ??
                 "Lando tried to install and start the required global services automatically. Fix the underlying error, then retry `lando start`.",
               cause,
             }),
       ),
     );
-    yield* withGlobalStartProgress({ events, plan, serviceIds: neededGlobalServices, work: ensureGlobals });
+    yield* withGlobalStartProgress({
+      events,
+      plan,
+      serviceIds: neededGlobalServices,
+      work: prepare.pipe(Effect.andThen(ensureGlobals)),
+    });
   }
+});
 
-  const sshAgentIntent = yield* resolveStartSshAgentIntent(target);
-  const gpgIntent = yield* resolveStartGpgAgentIntent(target);
+const convergeAppLaunch = Effect.fnUntraced(function* (admitted: AdmittedApp, runtimePlan: AppPlan) {
+  const { target, provider } = admitted;
+  const events = yield* EventService;
+  const registry = yield* RuntimeProviderRegistry;
+  const observations = yield* provider.list({
+    app: runtimePlan.id,
+    includeUnplanned: true,
+  });
+  // Whole-app start names every service, so containers of services the Landofile no
+  // longer defines are pruned here, after accelerated-start preparation.
+  return yield* convergeRemovedServices(runtimePlan, provider, {
+    applied: admitted.placement.plan,
+    receipts: (
+      registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
+    ).pipe(Effect.map(adoptionReceiptsFromSummary)),
+    app: target.app,
+    events,
+    observations,
+    verifyAdmission: verifyGlobalConsumerAdmission,
+  });
+});
+
+export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
+  readonly target: DesiredAppTarget;
+  readonly plan: AppPlan;
+  readonly services?: readonly ServiceName[];
+}) {
+  const { target, plan, services } = input;
+  const events = yield* EventService;
+  yield* events.publish(
+    PostAppStartEvent.make({
+      eventName: "post-app-start",
+      appRef: target.app,
+      providerId: plan.provider,
+      timestamp: now(),
+    }),
+  );
+  yield* publishAndRunPostAppEvent(
+    services === undefined ? plan : target.plan,
+    "post-start",
+    PostStartEvent.make({
+      _tag: "post-start",
+      scope: "app",
+      app: target.app,
+      plan,
+      timestamp: now(),
+      ...(services === undefined ? {} : { services }),
+    }),
+  );
+});
+
+/**
+ * Checks what the first apply of a start needs, before its build. The start's own hooks have run, so
+ * the files they write are there. Later waves can need files that the first one's builds write.
+ */
+export const checkStartSecrets = Effect.fnUntraced(function* (
+  { secrets, waves }: Pick<AdmittedApp, "secrets" | "waves">,
+  plan: AppPlan,
+  reconcile: boolean,
+) {
+  const first = firstWavePlan(plan, waves);
+  if (reconcile) yield* secrets.all(first, { images: "projected" });
+  else yield* secrets.changed({ plan: first, afterStop: false });
+});
+
+const activateAppLaunch = Effect.fnUntraced(function* (input: {
+  readonly admitted: AdmittedApp;
+  readonly plan: AppPlan;
+  readonly certificates: PreparedCertificates;
+  readonly options: StartAppOptions;
+  readonly managed: StartManagedScope | undefined;
+  readonly execution: {
+    readonly buildOptions?: BuildOptions;
+    readonly forceAppBuild?: boolean;
+    readonly preparedTargets?: readonly PreparedFileSyncTarget[];
+    readonly announceApplyOutcome?: boolean;
+    readonly checkSecrets?: boolean;
+  };
+}) {
+  const { admitted, plan, certificates, options, managed, execution } = input;
+  const { target, provider, overlays } = admitted;
+  const events = yield* EventService;
+  const builds = yield* BuildOrchestrator;
+
   yield* markStartMutation(target.plan);
-  return yield* withStartedGpgAgent(plan, ref, provider.capabilities, gpgIntent, {
-    exec: provider.exec,
+  return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), overlays, {
+    provider,
+    workerPlan: plan,
+    reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
-    use: (gpgPlan, prepareGpgHome) =>
-      withStartedSshAgent(gpgPlan, ref, provider.capabilities, sshAgentIntent, {
-        platform: provider.platform,
-        ...(managed === undefined ? {} : { managed }),
-        use: (agentPlan) =>
-          withStartedHostProxy(agentPlan, ref, provider.capabilities, {
-            platform: provider.platform,
-            workerPlan: plan,
-            reusePolicy: "exact",
-            ...(managed === undefined ? {} : { managed }),
-            use: Effect.fnUntraced(function* (applyPlan) {
-              const builtPlan = yield* withBuildProvider(
-                builds.build(applyPlan, execution.buildOptions),
-                provider,
-              );
-              const serviceList = Object.values(builtPlan.services);
-              const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
-                app: ref,
-                events,
-                managed,
-                ...(execution.preparedTargets === undefined
-                  ? {}
-                  : { preparedTargets: execution.preparedTargets }),
-              });
-
-              const initialRuntime = new Map<string, ServiceRuntimeInfo>();
-              if (pendingStart !== undefined) yield* pendingStart.advance("sessions-ready");
-              const applyAndInspect = Effect.gen(function* () {
-                yield* verifyActiveVolumeCoordination(provider);
-                if (pendingStart !== undefined) yield* pendingStart.advance("apply-intent");
-                yield* Effect.scoped(
-                  applyWithResolvedEnvironment(provider, builtPlan, {
-                    reconcile: resolvedOptions.reconcile ?? false,
-                    onVolumeCreated: yield* volumeCreationRecorder(provider, builtPlan),
-                    ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
-                  }),
-                );
-                if (pendingStart !== undefined) yield* pendingStart.complete;
-                yield* prepareGpgHome;
-                return yield* Effect.forEach(serviceList, (service) =>
-                  inspectAppliedService({ provider, plan: builtPlan, service: service.name }).pipe(
-                    Effect.map((runtime) => {
-                      initialRuntime.set(String(service.name), runtime);
-                      return observeService(builtPlan, runtime);
-                    }),
-                  ),
-                );
-              });
-              yield* withApplyProgress({
-                events,
-                plan,
-                services: serviceList,
-                work: applyAndInspect,
-              });
-
-              const readyServices = yield* completeStartup({
-                policy: "user-start",
-                builds,
-                router: proxy,
-                events,
-                ...(target.landofile?.document.router === undefined
-                  ? {}
-                  : { landofileRouter: target.landofile.document.router }),
-                ...(execution.forceAppBuild === undefined ? {} : { forceAppBuild: execution.forceAppBuild }),
-                provider,
-                plan: builtPlan,
-                services: serviceList.map((service) => service.name),
-                initial: initialRuntime,
-                ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
-              });
-              const servicesStarted = startedServices(
-                yield* collectPlanConnections(builtPlan, readyServices),
-              );
-
-              yield* events.publish(
-                PostAppStartEvent.make({
-                  eventName: "post-app-start",
-                  appRef: ref,
-                  providerId: plan.provider,
-                  timestamp: now(),
-                }),
-              );
-              const postStart = PostStartEvent.make({
-                _tag: "post-start",
-                scope: "app",
-                app: ref,
-                plan,
-                timestamp: now(),
-              });
-              yield* publishAndRunPostAppEvent(plan, "post-start", postStart);
-              const scanner = yield* Effect.serviceOption(UrlScanner);
-              const checks = Option.isSome(scanner)
-                ? yield* runPostStartScan({
-                    scanner: scanner.value,
-                    plan: builtPlan,
-                    events,
-                    urls: startupScanUrls(builtPlan, servicesStarted),
-                  })
-                : undefined;
-
-              return { app: plan.name, servicesStarted, ...(checks === undefined ? {} : { checks }) };
-            }),
+    use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
+      if (execution.checkSecrets === true)
+        yield* checkStartSecrets(
+          admitted,
+          projectDebuggerOverlay(applyPlan, overlays),
+          options.reconcile === true,
+        );
+      const { plan: builtPlan, artifacts } = yield* withBuildProvider(
+        builds.build(applyPlan, execution.buildOptions),
+        provider,
+      );
+      const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
+      return yield* withGlobalConsumerAdmission(
+        {
+          plan: builtPlan,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(target.landofile?.document.router === undefined
+            ? {}
+            : { landofileRouter: target.landofile.document.router }),
+        },
+        Effect.scoped(
+          Effect.gen(function* () {
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
+            const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
+              app: target.app,
+              events,
+              managed,
+              ...(execution.preparedTargets === undefined
+                ? {}
+                : { preparedTargets: execution.preparedTargets }),
+            });
+            if (pendingStart !== undefined) yield* pendingStart.advance("record-sessions");
+            const routeUrls = yield* prepareRouteUrlBindings({
+              plan: runtimePlan,
+              routes: runtimePlan.routes,
+              router: yield* RouterService,
+            });
+            const launch = yield* activateUserServices({
+              policy: "user-start",
+              waves: admitted.waves,
+              routeUrls,
+              provider,
+              plan: runtimePlan,
+              previousPlan: admitted.placement.plan,
+              certificates,
+              reconcile: options.reconcile ?? false,
+              ...(environment === undefined ? {} : { environment }),
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+              ...(target.landofile?.document.router === undefined
+                ? {}
+                : { landofileRouter: target.landofile.document.router }),
+              ...(execution.forceAppBuild === undefined ? {} : { forceAppBuild: execution.forceAppBuild }),
+              ...(execution.announceApplyOutcome === true ? { notices: { created: false } } : {}),
+              pendingStart,
+              prepareUpgrade: admitted.prepareUpgrade,
+              prepareGpgHome,
+              converge: convergeAppLaunch(admitted, runtimePlan),
+              retire: Effect.gen(function* () {
+                // Retire only after the last apply replaced the previous realization, so a failed
+                // start keeps every worker the still-running app may still use.
+                yield* retireUnusedSshAgentWorker(plan, target.app, "retire");
+                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent, "retire");
+                yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
+              }),
+            });
+            const servicesStarted = startedServices(
+              yield* collectPlanConnections(runtimePlan, launch.ready),
+              launch.services,
+              artifacts,
+            );
+            yield* publishAppLaunchComplete({ target, plan });
+            const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
+            return {
+              app: plan.name,
+              servicesStarted,
+              servicesRemoved: launch.servicesRemoved,
+              ...(launch.credentialChanges === undefined
+                ? {}
+                : { credentialChanges: launch.credentialChanges }),
+              ...(checks === undefined ? {} : { checks }),
+            };
           }),
-      }),
+        ),
+      );
+    }),
   });
 });

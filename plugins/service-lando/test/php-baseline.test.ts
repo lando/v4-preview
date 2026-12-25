@@ -1,18 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
-
+import { Schema } from "effect";
+import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import {
   PHP_BASELINE_INI_PATH,
   PHP_BASELINE_STEP_ID,
-  PHP_SECURITY_BASELINE,
-  phpBaselineBuildStep,
   phpBaselineIniCommand,
   renderPhpBaselineIni,
 } from "../src/services/php-baseline.ts";
-import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const BuildSteps = Schema.Struct({
@@ -58,33 +54,25 @@ const buildStepsFor = (plan: ServicePlan) =>
 
 const baselineIni = renderPhpBaselineIni();
 
-describe("PHP security baseline table", () => {
-  test("renders table settings into a conf.d ini that cites the advisory", () => {
-    // Given / When: the stock baseline table is rendered.
-    // Then: comments cite the advisory and the setting is assigned, without version pins.
-    expect(baselineIni.endsWith("\n")).toBe(true);
-    expect(baselineIni).toContain("; Lando-managed PHP security baseline\n");
-    expect(baselineIni).not.toMatch(/\b\d+\.\d+\.\d+\b/u);
-    for (const entry of PHP_SECURITY_BASELINE) {
-      expect(baselineIni).toContain(`; ${entry.reason}`);
-      expect(baselineIni).toContain(`; Advisory: ${entry.advisoryUrl}`);
-      expect(baselineIni).not.toContain(entry.removeWhen);
-      expect(baselineIni).toContain(`${entry.setting} = ${entry.value}\n`);
-    }
-    expect(baselineIni).toContain("https://www.php.net/archive/2026.php#2026-10-23-1");
-    expect(baselineIni).toContain("session.upload_progress.enabled = 0\n");
-  });
-
-  test("requires an advisory URL and a non-empty removal trigger on every entry", () => {
-    expect(PHP_SECURITY_BASELINE.length).toBeGreaterThan(0);
-    for (const entry of PHP_SECURITY_BASELINE) {
-      expect(entry.advisoryUrl.length).toBeGreaterThan(0);
-      expect(entry.removeWhen.length).toBeGreaterThan(0);
-    }
+describe("PHP baseline ini", () => {
+  test("renders development upload and OPcache defaults, then advisory-backed security settings", () => {
+    // Given / When: the stock baseline is rendered.
+    // Then: a 100 MB upload fits the request and memory limits, and OPcache checks for edits on every request.
+    const [header, ...lines] = baselineIni.split("\n");
+    expect(header).toMatch(/^; /u);
+    expect(lines).toEqual([
+      "memory_limit = 512M",
+      "post_max_size = 128M",
+      "upload_max_filesize = 100M",
+      "opcache.revalidate_freq = 0",
+      "; Advisory: https://www.php.net/archive/2026.php#2026-10-23-1",
+      "session.upload_progress.enabled = 0",
+      "",
+    ]);
   });
 });
 
-describe("PHP security baseline plan", () => {
+describe("PHP baseline plan", () => {
   test.each(["apache", "fpm", "cli"] as const)(
     "writes 10-lando-baseline.ini on stock images via %s",
     async (via) => {
@@ -92,7 +80,7 @@ describe("PHP security baseline plan", () => {
       const plan = await composePhpPlan({ via });
       const step = buildStepsFor(plan).find((candidate) => candidate.id === PHP_BASELINE_STEP_ID);
 
-      // Then: the Lando-managed conf.d file is a root build step keyed by the table.
+      // Then: the root build step is keyed by the conf.d file's path and content.
       expect(step?.user).toBe("root");
       expect(step?.command).not.toMatch(/[\r\n\p{Cc}]/u);
       expect(step?.command).toContain(phpBaselineIniCommand(baselineIni));
@@ -101,7 +89,6 @@ describe("PHP security baseline plan", () => {
         phpBaseline: {
           path: PHP_BASELINE_INI_PATH,
           content: baselineIni,
-          entries: PHP_SECURITY_BASELINE,
         },
       });
     },
@@ -115,9 +102,5 @@ describe("PHP security baseline plan", () => {
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/php:8.2-custom" });
     expect(buildStepsFor(plan).some((step) => step.id === PHP_BASELINE_STEP_ID)).toBe(false);
     expect(JSON.stringify(buildStepsFor(plan))).not.toContain(PHP_BASELINE_INI_PATH);
-  });
-
-  test("emits no build step when the table is empty", () => {
-    expect(phpBaselineBuildStep([])).toBeUndefined();
   });
 });

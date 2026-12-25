@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { effectiveLeaves } from "../src/claims.ts";
 import { lowerCatalogCommon } from "../src/lower-catalog-common.ts";
 import type { ServiceLoweringContext } from "../src/lowering-contract.ts";
+import { testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
+  serviceFacts: testPorts().serviceFacts,
   serviceName: "app",
   keyPath: ["services", "app"],
   fallbackSourceId: "base",
@@ -10,7 +13,109 @@ const ctx: ServiceLoweringContext = {
   topLevel: { excludes: [], includes: [] },
 };
 
+type CredentialFinding = ["dropped" | "unsupported", Array<string | number>];
+
+type CredentialCase = {
+  readonly type: string;
+  readonly creds: unknown;
+  readonly emitted: Readonly<Record<string, string>> | undefined;
+  readonly findings: CredentialFinding[];
+};
+
 describe("lowerCatalogCommon", () => {
+  const credentialCases: ReadonlyArray<CredentialCase> = [
+    ...["mysql:8.0", "mariadb:11.4", "postgres:16"].map(
+      (type): CredentialCase => ({
+        type,
+        creds: { user: "app", password: "secret", database: "app" },
+        emitted: { user: "app", password: "secret", database: "app" },
+        findings: [],
+      }),
+    ),
+    ...["redis:7", "node:22"].map(
+      (type): CredentialCase => ({
+        type,
+        creds: { user: "app", password: "secret", database: "app" },
+        emitted: undefined,
+        findings: ["user", "password", "database"].map(
+          (key): CredentialFinding => ["dropped", [...ctx.keyPath, "creds", key]],
+        ),
+      }),
+    ),
+    {
+      type: "mongodb:7",
+      creds: { user: "app", password: "secret", database: "app" },
+      emitted: { user: "app", password: "secret", database: "app" },
+      findings: [],
+    },
+    {
+      type: "phpmyadmin:5",
+      creds: { user: "root", password: "secret", database: "ignored" },
+      emitted: { user: "root", password: "secret" },
+      findings: [["dropped", [...ctx.keyPath, "creds", "database"]]],
+    },
+    {
+      type: "phpmyadmin:5",
+      creds: { user: "app" },
+      emitted: undefined,
+      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
+    },
+    {
+      type: "mssql:2022",
+      creds: { user: "sa", password: "secret", database: "app" },
+      emitted: { user: "sa", password: "secret", database: "app" },
+      findings: [],
+    },
+    { type: "mysql:8.0", creds: {}, emitted: undefined, findings: [] },
+    {
+      type: "mysql:8.0",
+      creds: "secret",
+      emitted: undefined,
+      findings: [["unsupported", [...ctx.keyPath, "creds"]]],
+    },
+    {
+      type: "mysql:8.0",
+      creds: { password: { nested: 42 }, user: "app", extra: "ignored" },
+      emitted: { user: "app" },
+      findings: [
+        ["unsupported", [...ctx.keyPath, "creds", "password"]],
+        ["dropped", [...ctx.keyPath, "creds", "extra"]],
+      ],
+    },
+    {
+      type: "redis:7",
+      creds: { password: 42 },
+      emitted: undefined,
+      findings: [["unsupported", [...ctx.keyPath, "creds", "password"]]],
+    },
+    {
+      type: "mssql:2022",
+      creds: { user: "app" },
+      emitted: undefined,
+      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
+    },
+  ];
+
+  test.each(credentialCases)(
+    "accounts for credential leaves exactly once on $type with $creds",
+    ({ type, creds, emitted, findings }) => {
+      const result = lowerCatalogCommon({ type, creds }, ctx);
+
+      expect(result.patch).toEqual({ type, ...(emitted === undefined ? {} : { creds: emitted }) });
+      expect(result.diagnostics.map(({ kind, keyPath }) => [kind, keyPath])).toEqual(findings);
+      expect(
+        result.claims
+          ?.filter((path) => path[0] === "creds")
+          .map((path) => JSON.stringify(path))
+          .sort(),
+      ).toEqual(
+        effectiveLeaves(creds, ["creds"])
+          .map((path) => JSON.stringify(path))
+          .sort(),
+      );
+    },
+  );
+
   test.each([undefined, ".", "./", "", "././", ".///"])(
     "translates Tomcat webroot %s to the ROOT webapp",
     (webroot) => {
@@ -29,9 +134,9 @@ describe("lowerCatalogCommon", () => {
 
   test("translates Tomcat webroot when it names a relative build directory", () => {
     // Given / When: Lando 3 uses a build directory as its webroot base.
-    const result = lowerCatalogCommon({ type: "tomcat", webroot: "target/app" }, ctx);
+    const result = lowerCatalogCommon({ type: "tomcat:10", webroot: "target/app" }, ctx);
     // Then: translation selects its ROOT webapp and reports lost multi-webapp deployment.
-    expect(result.patch).toEqual({ type: "tomcat", webroot: "target/app/webapps/ROOT" });
+    expect(result.patch).toEqual({ type: "tomcat:10", webroot: "target/app/webapps/ROOT" });
     expect(result.blocked).toBeUndefined();
     expect(result.diagnostics).toEqual([
       expect.objectContaining({
@@ -47,9 +152,9 @@ describe("lowerCatalogCommon", () => {
     "normalizes Tomcat source webroot %s",
     (webroot) => {
       // Given / When: a relative or absolute-looking legacy source path is lowered.
-      const result = lowerCatalogCommon({ type: "tomcat", webroot }, ctx);
+      const result = lowerCatalogCommon({ type: "tomcat:10", webroot }, ctx);
       // Then: the source path remains app-relative and only its ROOT webapp is deployed.
-      expect(result.patch).toEqual({ type: "tomcat", webroot: "site/webapps/ROOT" });
+      expect(result.patch).toEqual({ type: "tomcat:10", webroot: "site/webapps/ROOT" });
       expect(result.diagnostics).toEqual([
         expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "webroot"] }),
       ]);
@@ -62,6 +167,18 @@ describe("lowerCatalogCommon", () => {
     readonly patch: Readonly<Record<string, unknown>>;
     readonly kinds: readonly string[];
   }> = [
+    {
+      name: "partial credentials lower member by member",
+      service: { type: "mysql:8.0", creds: { password: "app-secret" } },
+      patch: { type: "mysql:8.0", creds: { password: "app-secret" } },
+      kinds: [],
+    },
+    {
+      name: "a malformed credential member keeps its diagnostic",
+      service: { type: "mysql:8.0", creds: { password: 42 } },
+      patch: { type: "mysql:8.0" },
+      kinds: ["unsupported"],
+    },
     {
       name: "unpinned MySQL publication",
       service: {
@@ -95,10 +212,10 @@ describe("lowerCatalogCommon", () => {
       kinds: [],
     },
     {
-      name: "publication without catalog port",
+      name: "publication with the default PHP listener",
       service: { type: "php:8.3", portforward: true },
-      patch: { type: "php:8.3" },
-      kinds: ["dropped"],
+      patch: { type: "php:8.3", ports: ["80"] },
+      kinds: ["rewritten"],
     },
     {
       name: "PHP config slots",
@@ -208,8 +325,8 @@ describe("lowerCatalogCommon", () => {
     {
       name: "internal SSL port",
       service: { type: "nginx", ssl: 3000, sslExpose: false },
-      patch: { type: "nginx", certs: true, endpoints: [{ _tag: "internal", protocol: "https", port: 3000 }] },
-      kinds: ["rewritten"],
+      patch: { type: "nginx", certs: true },
+      kinds: [],
     },
     {
       name: "published SSL port",
@@ -217,15 +334,14 @@ describe("lowerCatalogCommon", () => {
       patch: {
         type: "nginx",
         certs: true,
-        endpoints: [{ _tag: "published", protocol: "https", port: 3000, publication: {} }],
       },
-      kinds: ["rewritten"],
+      kinds: ["needs-review"],
     },
     {
       name: "sport string",
       service: { type: "nginx", sport: "8443" },
-      patch: { type: "nginx", certs: true, endpoints: [{ _tag: "internal", protocol: "https", port: 8443 }] },
-      kinds: ["rewritten"],
+      patch: { type: "nginx" },
+      kinds: ["dropped"],
     },
     {
       name: "sport overrides SSL port",
@@ -233,50 +349,49 @@ describe("lowerCatalogCommon", () => {
       patch: {
         type: "nginx",
         certs: true,
-        endpoints: [{ _tag: "published", protocol: "https", port: 8443, publication: {} }],
       },
-      kinds: ["rewritten"],
+      kinds: ["needs-review"],
     },
     {
       name: "enabled certificates",
       service: { type: "nginx", ssl: true },
       patch: { type: "nginx", certs: true },
-      kinds: ["rewritten"],
+      kinds: ["needs-review"],
     },
     {
       name: "disabled certificates",
       service: { type: "nginx", ssl: false },
       patch: { type: "nginx", certs: false },
-      kinds: ["rewritten"],
+      kinds: [],
     },
     {
       name: "environment list",
-      service: { type: "node", environment: ["A=1", "B=x=y", "EMPTY="] },
-      patch: { type: "node", environment: { A: "1", B: "x=y", EMPTY: "" } },
+      service: { type: "node:22", environment: ["A=1", "B=x=y", "EMPTY="] },
+      patch: { type: "node:22", environment: { A: "1", B: "x=y", EMPTY: "" } },
       kinds: [],
     },
     {
       name: "environment mapping",
-      service: { type: "node", environment: { A: 1, B: false, EMPTY: "", OMIT: null } },
-      patch: { type: "node", environment: { A: "1", B: "false", EMPTY: "" } },
+      service: { type: "node:22", environment: { A: 1, B: false, EMPTY: "", OMIT: null } },
+      patch: { type: "node:22", environment: { A: "1", B: "false", EMPTY: "" } },
       kinds: ["dropped"],
     },
     ...["cached", "delegated", "consistent"].map((app_mount) => ({
       name: `${app_mount} mount consistency`,
-      service: { type: "node", app_mount },
-      patch: { type: "node" },
+      service: { type: "node:22", app_mount },
+      patch: { type: "node:22" },
       kinds: ["dropped"],
     })),
     ...[false, "disabled", "off"].map((app_mount) => ({
       name: `${app_mount} app mount`,
-      service: { type: "node", app_mount },
-      patch: { type: "node", appMount: false },
+      service: { type: "node:22", app_mount },
+      patch: { type: "node:22", appMount: false },
       kinds: ["rewritten"],
     })),
     {
       name: "direct common fields",
-      service: { type: "node", command: ["npm", "start"], port: "3001", webroot: "public", user: "node" },
-      patch: { type: "node", command: ["npm", "start"], port: 3001, webroot: "public", user: "node" },
+      service: { type: "node:22", command: ["npm", "start"], port: "3001", webroot: "public", user: "node" },
+      patch: { type: "node:22", command: ["npm", "start"], port: 3001, webroot: "public", user: "node" },
       kinds: [],
     },
     {
@@ -299,8 +414,8 @@ describe("lowerCatalogCommon", () => {
     },
     {
       name: "legacy path and scripts directory",
-      service: { type: "node", path: ["/tools"], scriptsDir: "scripts" },
-      patch: { type: "node" },
+      service: { type: "node:22", path: ["/tools"], scriptsDir: "scripts" },
+      patch: { type: "node:22" },
       kinds: ["dropped", "dropped"],
     },
     {
@@ -403,7 +518,7 @@ describe("lowerCatalogCommon", () => {
     expect(result.patch).toEqual({});
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.kind).toBe("unsupported");
-    expect(result.diagnostics[0]?.message).toContain(type === "php" ? "unspecified" : "1.6");
+    expect(result.diagnostics[0]?.message).toContain(type === "php" ? "Lando 3 used php 7.4" : "1.6");
     if (type === "php") expect(result.diagnostics[0]?.remediation).toContain("8.3");
   });
 
@@ -472,11 +587,11 @@ describe("lowerCatalogCommon", () => {
 
   test.each(["mem", "plugins"])("drops %s when it is not an option of the service", (key) => {
     // Given an explicitly authored key unsupported by this service type.
-    const service = { type: "node", [key]: false };
+    const service = { type: "node:22", [key]: false };
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
     // Then the key is dropped with removal remediation, without blocking.
-    expect(result.patch).toEqual({ type: "node" });
+    expect(result.patch).toEqual({ type: "node:22" });
     expect(result.blocked).toBeUndefined();
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]).toMatchObject({ kind: "dropped", keyPath: [...ctx.keyPath, key] });
@@ -486,9 +601,9 @@ describe("lowerCatalogCommon", () => {
 
   test("drops moreHttpPorts with manual endpoint remediation", () => {
     // Given / When
-    const result = lowerCatalogCommon({ type: "node", moreHttpPorts: ["8888"] }, ctx);
+    const result = lowerCatalogCommon({ type: "node:22", moreHttpPorts: ["8888"] }, ctx);
     // Then
-    expect(result.patch).toEqual({ type: "node" });
+    expect(result.patch).toEqual({ type: "node:22" });
     expect(result.blocked).toBeUndefined();
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]).toMatchObject({
@@ -501,9 +616,9 @@ describe("lowerCatalogCommon", () => {
 
   test("rewrites meUser as the service user", () => {
     // Given / When
-    const result = lowerCatalogCommon({ type: "node", meUser: "node" }, ctx);
+    const result = lowerCatalogCommon({ type: "node:22", meUser: "node" }, ctx);
     // Then
-    expect(result.patch).toEqual({ type: "node", user: "node" });
+    expect(result.patch).toEqual({ type: "node:22", user: "node" });
     expect(result.diagnostics).toEqual([
       expect.objectContaining({
         kind: "rewritten",

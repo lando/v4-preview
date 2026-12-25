@@ -1,0 +1,8 @@
+name: config-lint-shadowed
+tooling:
+  logs:
+    service: ":host"
+    cmd: cat app.log
+  version:
+    service: ":host"
+    cmd: cat VERSION

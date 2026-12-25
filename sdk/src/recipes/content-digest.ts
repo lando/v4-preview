@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { canonicalJson, sha256Hex } from "../digest/index.ts";
-import { RecipeContentDigest } from "../schema/recipe-identity.ts";
 import type { RecipeManifest, RecipePrompt } from "../schema/recipe.ts";
+import { RecipeContentDigest } from "../schema/recipe-identity.ts";
 
 /**
  * Declarative recipe inputs that form versioned identity. The digest field and
@@ -17,7 +17,7 @@ export type RecipeContentDigestProjection = {
   readonly template: unknown;
   readonly assets: unknown;
   readonly files: unknown;
-  readonly postInit: unknown;
+  readonly messages: unknown;
   readonly prompts: unknown;
 };
 
@@ -45,11 +45,9 @@ export const recipeContentDigestProjection = (manifest: RecipeManifest): RecipeC
     src: file.src,
     dest: file.dest,
     ...(file.mode === undefined ? {} : { mode: file.mode }),
-    ...(file.template === undefined ? {} : { template: file.template }),
-    ...(file.engine === undefined ? {} : { engine: file.engine }),
     ...(file.when === undefined ? {} : { when: file.when }),
   })),
-  postInit: manifest.postInit ?? [],
+  messages: manifest.messages ?? [],
   prompts: (manifest.prompts ?? []).map(projectPrompt),
 });
 

@@ -1,13 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, LandofileService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, LandofileService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 
 import * as AppCacheService from "../../src/cache/service";
 import * as PluginRegistryLayer from "../../src/plugins/registry";
@@ -33,6 +31,8 @@ export const withApp = async <A>(run: (appRoot: string) => Promise<A>): Promise<
 const discoverEffect = Effect.flatMap(LandofileService, (service) => service.discover).pipe(
   Effect.provide(TestLandofileServiceLayer.layer),
 );
+
+export const discoverCarrier = () => Effect.runPromise(discoverEffect);
 
 export const discover = () =>
   Effect.runPromise(discoverEffect.pipe(Effect.map((compiled) => compiled.document)));
@@ -70,9 +70,8 @@ export const planDiscoveredEffect = (input: { readonly appRoot: string; readonly
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
   return Effect.gen(function* () {
     const landofileService = yield* LandofileService;
-    const appPlanner = yield* AppPlanner;
     const landofile = yield* landofileService.discover;
-    return yield* appPlanner.plan(landofile, TestRuntimeProvider.capabilities);
+    return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
   }).pipe(Effect.provide(Layer.merge(dependencies, planner)));
 };
 

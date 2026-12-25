@@ -29,7 +29,6 @@ for (const action of ["snapshot", "import", "reset", "restore"] as const) {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(deps, {
           action,
-          yes: true,
           file: "dump.sql",
           ...(source === undefined ? {} : { snapshotId: source.id }),
         }),
@@ -63,6 +62,26 @@ for (const action of ["snapshot", "import", "reset", "restore"] as const) {
   );
 }
 
+for (const action of ["import", "reset", "restore"] as const) {
+  test(`${action} returns its recovery snapshot id on success`, async () => {
+    // Given a real sidecar catalog.
+    const fixture = await makeRetentionTestDeps();
+    const source = action === "restore" ? await Effect.runPromise(fixture.snapshot("manual")) : undefined;
+
+    // When the operation succeeds.
+    const result = await Effect.runPromise(
+      executeDbCommand(fixture.deps, {
+        action,
+        file: "dump.sql",
+        ...(source === undefined ? {} : { snapshotId: source.id }),
+      }),
+    );
+
+    // Then the result names the undo point it captured.
+    expect(result.recoverySnapshotId).toBe(fixture.captured[0]);
+  });
+}
+
 test.each(["task.complete", "task.tree.complete"])(
   "completion interruption at %s remains an interruption with its capture retained",
   async (eventTag) => {
@@ -75,7 +94,7 @@ test.each(["task.complete", "task.tree.complete"])(
     };
 
     // When the successful reset reaches completion publication.
-    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
     // Then cancellation is not converted into a mutation or notification error.
     if (!Exit.isFailure(exit)) throw new Error("expected interruption");

@@ -1,13 +1,11 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { IncludeEntry, type LandofileShape } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 
-import { IncludeEntry, type LandofileShape } from "@lando/sdk/schema";
-
-import { resolveAuthoredIncludes as resolveLandofileIncludes } from "./include-pipeline.ts";
+import { resolveAuthoredDocument as resolveLandofileIncludes } from "./include-pipeline.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 const failure = (landofile: LandofileShape, appRoot: string) =>
@@ -168,25 +166,22 @@ describe("tooling fragment validation", () => {
     expect(Result.isFailure(result)).toBe(true);
   });
 
-  test("a canonical tooling include rejects a remote source", async () => {
-    // Given a tooling include with a remote source
-    const landofile: LandofileShape = {
-      includes: [
-        {
-          source: "https://example.com/tasks.yml",
-          kind: "tooling",
-          namespace: "docs",
-        },
-      ],
-    };
+  test.each(["https://example.com/tasks.yml", "deploy@git.example.test:team/r.git#tasks.yml"])(
+    "a canonical tooling include rejects remote source %s",
+    async (source) => {
+      // Given a tooling include with a remote source
+      const landofile: LandofileShape = {
+        includes: [{ source, kind: "tooling", namespace: "docs" }],
+      };
 
-    // When the include is resolved
-    const error = await failure(landofile, appRoot);
+      // When the include is resolved
+      const error = await failure(landofile, appRoot);
 
-    // Then the local-file-only contract fails closed without network access
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
-  });
+      // Then the local-file-only contract fails closed without network access
+      expect(error._tag).toBe("LandofileIncludeError");
+      if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
+    },
+  );
 
   test("a tooling fragment rejects a non-mapping toolingIncludes value", async () => {
     // Given a tooling fragment whose shorthand include collection is malformed

@@ -1,0 +1,14 @@
+name: empty-map-edits
+services:
+  web:
+    image: nginx
+x-options: {} # options
+  # keep option notes
+
+# list notes
+x-items:
+  - {}
+    # keep item notes
+
+  # next item
+  - name: two

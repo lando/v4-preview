@@ -3,12 +3,12 @@ id: provider-docker-windows
 provider: test
 platforms: [win32]
 timeout: 120000
-tags: [beta, docs, provider-docker, setup, windows]
+tags: [docs, provider-docker, setup, windows]
 ---
 
 # Use Docker Desktop on Windows
 
-Download unsigned `lando-windows-x64.exe` or `lando-windows-arm64.exe` from the GitHub `v4.0.0-dev.N` prerelease. Docker Desktop is the fallback provider, not the default. You need working Docker Desktop first. [Put the Lando binary on PATH](../install/path-and-setup.mdx), then run:
+[Install Lando on Windows](../install/windows-installer.mdx) first. Docker Desktop is the fallback provider, not the default. You need working Docker Desktop first. With `lando` on PATH, run:
 
 ```sh
 lando setup --provider=docker
@@ -18,7 +18,7 @@ After setup succeeds, run `lando doctor` and check that it reports Docker.
 
 `--yes` consents to confirmation. It does not switch providers. See [What persists](./provider-selection.mdx#what-persists).
 
-Windows Docker Desktop uses the named pipe `npipe://./pipe/docker_engine` when `DOCKER_HOST` is unset. Bind mounts are VM-mediated, so `bindMountPerformance` reports `slow`.
+With `DOCKER_HOST` unset, Lando uses the endpoint of the active Docker context, as the `docker` CLI does, and falls back to the named pipe `npipe://./pipe/docker_engine` when no context is selected. `lando doctor --provider=docker --format=json` reports the endpoint in its `docker-endpoint` check. Bind mounts are VM-mediated, so `bindMountPerformance` reports `slow`.
 
 Setup fails with remediation if Docker Desktop is missing. It does not install Docker for you.
 

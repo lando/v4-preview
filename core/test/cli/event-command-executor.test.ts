@@ -1,50 +1,67 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-import { Cause, Context, DateTime, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
-
-import { normalizeDefect } from "@lando/sdk/command-result";
-import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import {
-  EventService,
-  type EventServiceShape,
-  type LandoEvent,
-  Renderer,
-  RuntimeProviderRegistry,
-  ShellRunner,
-  ToolingEngine,
-  type ToolingInvocation,
-} from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
+import { join, resolve } from "node:path";
+import { builtInEventCommands, bundledPluginModules } from "@lando/engine/composition";
 import { runAppEvent } from "@lando/engine/operations/events";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
+import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
+import { requireProjectEvent } from "@lando/engine/project-approval/events";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
 import { withResolvedCwd } from "@lando/landofile/app-resolution";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { EnvironmentValueResolver } from "@lando/sdk/services";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { annotateFailureRole, failureOutcomeFromCause } from "@lando/sdk/command-result";
+import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
+import { AbsolutePath, AppId, type AppPlan, PluginManifest, ProviderId } from "@lando/sdk/schema";
+import {
+  CommandStop,
+  EnvironmentValueResolver,
+  EventService,
+  type EventServiceShape,
+  InteractionService,
+  type LandoEvent,
+  PathsService,
+  ProcessRunner,
+  type ProcessSpawnOptions,
+  Renderer,
+  RuntimeCwd,
+  RuntimeProviderRegistry,
+  ShellRunner,
+  StreamFrameSink,
+  ToolingEngine,
+  type ToolingInvocation,
+} from "@lando/sdk/services";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { prepareDumpFile } from "@lando/sql/dump-file";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
+import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
+import {
+  type BuiltInCommandEntry,
+  builtInCommandEntries,
+  builtInEntryForSpec,
+} from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
-import { metaBunSpec } from "../../src/cli/command-specs/meta/bun.ts";
-import { metaXSpec } from "../../src/cli/command-specs/meta/x.ts";
-import { defaultBunSelfSpawner } from "../../src/cli/commands/bun-self-runner.ts";
+import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
+import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Args, Flags } from "../../src/cli/spec/metadata.ts";
+import { hostPlugins } from "../../src/recipes/candidate-lint.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { processRunnerFor } from "../_support/process-runner.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 class EventCommandTestError extends Schema.TaggedError<EventCommandTestError>()("EventCommandTestError", {
@@ -57,7 +74,9 @@ interface Harness {
   readonly presentation: string[];
 }
 
-const makeHarness = (): Harness => {
+const makeHarness = (
+  runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer))),
+): Harness => {
   const events: LandoEvent[] = [];
   const presentation: string[] = [];
   const eventService: EventServiceShape = {
@@ -69,6 +88,7 @@ const makeHarness = (): Harness => {
       return queue;
     }),
     waitFor: () => Effect.never,
+    subscribeWithHistory: () => Effect.never,
     waitForAny: () => Effect.never,
     query: () => Effect.succeed([]),
   };
@@ -89,6 +109,7 @@ const makeHarness = (): Harness => {
         Effect.sync(() =>
           presentation.push(`stderr:${typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)}`),
         ),
+      document: () => Effect.void,
     },
   } satisfies Context.Service.Shape<typeof Renderer>;
   const redaction = makeRedactionService();
@@ -105,11 +126,16 @@ const makeHarness = (): Harness => {
       Context.add(RedactionService, redaction),
       Context.add(EnvironmentValueResolver, resolver),
       Context.add(PrivateFileAccessService, ownerOnlyFileAccess),
+      Context.add(ProcessRunner, runner),
       Context.add(
         ShellRunner,
-        makeShellRunnerService(() => {
-          throw new TypeError("Interactive shell IO was not expected in this test.");
-        }, ownerOnlyFileAccess),
+        makeShellRunnerService(
+          () => {
+            throw new TypeError("Interactive shell IO was not expected in this test.");
+          },
+          ownerOnlyFileAccess,
+          runner,
+        ),
       ),
     ),
   };
@@ -121,16 +147,12 @@ const entryFor = (
     readonly flags?: NonNullable<LandoCommandSpec["flags"]>;
     readonly args?: NonNullable<LandoCommandSpec["args"]>;
   } = {},
-): BuiltInCommandEntry => {
-  return {
-    spec: {
-      ...spec,
-      flags: metadata.flags ?? {},
-      args: metadata.args ?? {},
-    },
-    status: { kind: "implemented" },
-  };
-};
+): BuiltInCommandEntry =>
+  builtInEntryForSpec({
+    ...spec,
+    flags: metadata.flags ?? {},
+    args: metadata.args ?? {},
+  });
 
 const executorFor = (entry: BuiltInCommandEntry, harness: Harness) =>
   makeEventCommandExecutor(harness.context, [entry]);
@@ -144,32 +166,98 @@ const testSpec = (run: LandoCommandSpec["run"]): LandoCommandSpec => ({
   run,
 });
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("nested-event-command"),
-  name: "nested-event-command",
-  slug: "nested-event-command",
-  root: AbsolutePath.make("/workspace/demo"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("nested-event-command"),
+    name: "nested-event-command",
+    slug: "nested-event-command",
+    root: AbsolutePath.make("/workspace/demo"),
+    services: {},
+  });
 
 describe("EventCommandExecutorLayer.layer", () => {
-  test("uses the retained result terminal instead of narration capabilities or process stdout", async () => {
+  test.each(["pre-start", "post-start", "post-rebuild"] as const)(
+    "refuses credential apply declared in %s even with yes",
+    async (event) => {
+      const harness = makeHarness();
+      const plan = withProjectEvents(eventPlan(), {
+        [event]: [{ command: "db:creds:apply", flags: { yes: true } }],
+      });
+      const exit = await Effect.runPromiseExit(
+        runAppEvent(plan, event).pipe(
+          Effect.provideService(EventCommandExecutor, makeEventCommandExecutor(harness.context)),
+          Effect.provide(harness.context),
+        ),
+      );
+      expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
+        _tag: "LandofileEventStepFailedError",
+        event,
+        kind: "command",
+        message: expect.stringContaining("Database credential changes cannot run"),
+        outputTail: "",
+        remediation: expect.stringContaining("Run `lando db:creds:apply` directly"),
+      });
+    },
+  );
+
+  test("an event step that names a native-only command says what to run instead", async () => {
+    const harness = makeHarness();
+    const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "meta:setup" }] });
+    const error = await Effect.runPromise(
+      Effect.flip(runAppEvent(plan, "post-start")).pipe(
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(harness.context, builtInCommandEntries),
+        ),
+        Effect.provide(harness.context),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      message: expect.stringContaining("Command meta:setup cannot run through an embedded command event."),
+      remediation: "Run `lando setup` through the native CLI.",
+    });
+  });
+
+  test("refuses each built-in that lint reports as refused, with the same text", async () => {
+    // Given
+    const executor = makeEventCommandExecutor(makeHarness().context, builtInCommandEntries);
+    const { refused } = builtInEventCommands();
+    expect([...refused.keys()]).toEqual(expect.arrayContaining(["meta:setup", "meta:events:follow"]));
+    for (const [command, refusal] of refused) {
+      const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" };
+      for (const attempt of [executor.validate?.(input) ?? Effect.void, executor.run(input)]) {
+        // When
+        const error = await Effect.runPromise(Effect.flip(attempt));
+        // Then
+        expect(error).toMatchObject({
+          _tag: "NotImplementedError",
+          commandId: command,
+          message: refusal.message,
+          remediation: refusal.remediation,
+        });
+      }
+    }
+  });
+
+  test.each([
+    { isTTY: true, columns: 37, colorMode: "never" as const },
+    { isTTY: false, columns: 37, colorMode: "always" as const },
+  ])("renders with retained result terminal facts (%j)", async (terminal) => {
     const harness = makeHarness();
     const spec = {
       ...testSpec(() => Effect.succeed("done")),
       render: (
         _value: unknown,
         _input: unknown,
-        ctx?: { readonly isTTY: boolean; readonly columns: number | undefined },
-      ) => `${ctx?.isTTY}:${ctx?.columns}`,
+        ctx?: {
+          readonly isTTY: boolean;
+          readonly columns: number | undefined;
+          readonly colorMode: string;
+        },
+      ) => `${ctx?.isTTY}:${ctx?.columns}:${ctx?.colorMode}`,
     } satisfies LandoCommandSpec;
-    const context = harness.context.pipe(Context.add(ResultTerminal, { isTTY: true, columns: 37 }));
+    const context = harness.context.pipe(Context.add(ResultTerminal, terminal));
     const executor = makeEventCommandExecutor(context, [entryFor(spec)]);
     await Effect.runPromise(
       executor.run({
@@ -180,7 +268,27 @@ describe("EventCommandExecutorLayer.layer", () => {
         cwd: "/workspace/demo",
       }),
     );
-    expect(harness.presentation).toContain("stdout:true:37\n");
+    expect(harness.presentation).toContain(`stdout:${terminal.isTTY}:37:${terminal.colorMode}\n`);
+  });
+
+  test("a nested command inherits the stop its caller's host requested", async () => {
+    // Given a nested command whose only end is a stop request, run by a caller whose host requested one.
+    const harness = makeHarness();
+    const spec = testSpec(() =>
+      CommandStop.pipe(
+        Effect.flatMap((stop) => stop.requested),
+        Effect.as("stopped"),
+      ),
+    );
+    const executor = makeEventCommandExecutor(harness.context, [entryFor(spec)]);
+    // When the event step runs it.
+    const result = await Effect.runPromise(
+      executor
+        .run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" })
+        .pipe(Effect.provideService(CommandStop, { requested: Effect.void })),
+    );
+    // Then the nested command returns its normal result instead of running forever.
+    expect(result.exitCode).toBe(0);
   });
 
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
@@ -191,7 +299,9 @@ describe("EventCommandExecutorLayer.layer", () => {
     });
     let secondRan = false;
     const first = {
-      ...testSpec(() => runAppEvent(plan, "pre-stop")),
+      ...testSpec(() =>
+        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(requireProjectEvent, () => Effect.void)),
+      ),
       id: "meta:test:first",
     } satisfies LandoCommandSpec;
     const second = {
@@ -301,33 +411,115 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
   });
 
-  test("redacts supplied tokens from canonical host shell lifecycle events", async () => {
-    // Given
+  test("composes a diagnostic report with result tokens and does not rescan it (#3191)", async () => {
+    // Given a report line whose path ends in a secret-named key and whose message holds a result token.
     const harness = makeHarness();
-    const secret = "canonical-host-shell-secret";
-    const spec = testSpec(() =>
-      ShellRunner.pipe(Effect.flatMap((shell) => shell.exec(`printf '${secret}'`))),
-    );
-    const input = {
-      command: spec.id,
-      flags: {},
-      args: {},
-      argv: [],
-      cwd: "/workspace/demo",
-      redactionTokens: [secret],
-    } as const;
+    const spec = {
+      ...testSpec(() => Effect.succeed("done")),
+      redactionTokens: () => ["result-secret"],
+      render: () => ({
+        _tag: "DiagnosticReport",
+        compose: (redact) => `  services.web.environment.API_TOKEN: ${redact("Rejected result-secret.")}`,
+      }),
+    } satisfies LandoCommandSpec;
 
     // When
-    await Effect.runPromise(executorFor(entryFor(spec), harness).run(input));
+    await Effect.runPromise(
+      executorFor(entryFor(spec), harness).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: "/workspace/demo",
+      }),
+    );
 
     // Then
-    const shellEvents = harness.events.filter(
-      (event) => event._tag === "pre-shell-exec" || event._tag === "post-shell-exec",
+    expect(harness.presentation).toEqual([
+      "stdout:  services.web.environment.API_TOKEN: Rejected [redacted].\n",
+    ]);
+  });
+
+  test("event-step results apply the same type-side schema redaction and line-stream redaction as direct commands (#3202)", async () => {
+    const SecretResultSchema = Schema.Struct({
+      password: Schema.String,
+      note: Schema.String,
+    });
+    const value = {
+      password: "raw-secret-password",
+      note: "value with unterminated 'quote and token=inline-secret",
+    };
+    const spec = {
+      ...testSpec(() => Effect.succeed(value)),
+      resultSchema: SecretResultSchema,
+      render: (result) => {
+        const typed = result as { readonly password: string; readonly note: string };
+        return `password=${typed.password}\nnote=${typed.note}`;
+      },
+    } satisfies LandoCommandSpec;
+
+    const eventHarness = makeHarness();
+    await Effect.runPromise(
+      executorFor(entryFor(spec), eventHarness).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: "/workspace/demo",
+      }),
     );
-    const payload = JSON.stringify(shellEvents);
-    expect(shellEvents.map((event) => event._tag)).toEqual(["pre-shell-exec", "post-shell-exec"]);
-    expect(payload).not.toContain(secret);
-    expect(payload).toContain("[redacted]");
+
+    const directIo = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed(value), {
+      runtime: Layer.empty,
+      rendererMode: "plain",
+      resultFormat: "text",
+      command: spec.id,
+      resultSchema: SecretResultSchema,
+      io: directIo,
+      sourceEnv: {},
+      render: (result) => {
+        const typed = result as { readonly password: string; readonly note: string };
+        return `password=${typed.password}\nnote=${typed.note}`;
+      },
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+
+    const eventOutput = eventHarness.presentation.map((entry) => entry.replace(/^stdout:/u, "")).join("");
+    expect(eventOutput).not.toContain("raw-secret-password");
+    expect(eventOutput).not.toContain("inline-secret");
+    expect(eventOutput).toBe(directIo.stdout());
+  });
+
+  test("redacts supplied tokens from host shell events and uses the event invocation directory", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "lando-event-shell-cwd-"));
+    try {
+      const harness = makeHarness();
+      const secret = "canonical-host-shell-secret";
+      const spec = testSpec(() =>
+        ShellRunner.pipe(Effect.flatMap((shell) => shell.exec(`printf '${secret}' > event-marker`))),
+      );
+      const input = {
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd,
+        redactionTokens: [secret],
+      } as const;
+      await Effect.runPromise(executorFor(entryFor(spec), harness).run(input));
+      expect(await Bun.file(join(cwd, "event-marker")).text()).toBe(secret);
+      const shellEvents = harness.events.filter(
+        (event) => event._tag === "pre-shell-exec" || event._tag === "post-shell-exec",
+      );
+      const payload = JSON.stringify(shellEvents);
+      expect(shellEvents.map((event) => event._tag)).toEqual(["pre-shell-exec", "post-shell-exec"]);
+      expect(payload).not.toContain(secret);
+      expect(payload).toContain("[redacted]");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   test("preserves a tagged target failure", async () => {
@@ -381,13 +573,23 @@ describe("EventCommandExecutorLayer.layer", () => {
     ).toEqual([primary, secondary]);
   });
 
-  test("keeps a nested defect a typed failure after the primary failure", async () => {
+  test("keeps a nested cleanup defect fatal without displacing the typed primary", async () => {
     // Given: a target whose operation fails and whose cleanup dies.
-    const primary = new EventCommandTestError({ message: "target failed" });
+    const primary = {
+      _tag: "EventCommandTestError",
+      message: "target failed",
+      remediation: "Repair the target.",
+    };
     const defect = new Error("cleanup crashed");
     const harness = makeHarness();
     const executor = executorFor(
-      entryFor(testSpec(() => Effect.failCause(Cause.combine(Cause.fail(primary), Cause.die(defect))))),
+      entryFor(
+        testSpec(() =>
+          Effect.fail(primary).pipe(
+            Effect.ensuring(Effect.failCause(annotateFailureRole(Cause.die(defect), "cleanup"))),
+          ),
+        ),
+      ),
       harness,
     );
     // When: the nested target executes.
@@ -400,11 +602,14 @@ describe("EventCommandExecutorLayer.layer", () => {
         cwd: "/workspace/demo",
       }),
     );
-    // Then: both values arrive as Fail reasons, so event-step error mapping still sees them.
-    expect(Exit.isFailure(exit) ? exit.cause.reasons.every(Cause.isFailReason) : false).toBe(true);
-    expect(
-      Exit.isFailure(exit) ? exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error) : [],
-    ).toEqual([primary, normalizeDefect(defect)]);
+    if (!Exit.isFailure(exit)) throw new Error("expected nested command failure");
+    expect(Cause.hasDies(exit.cause)).toBe(true);
+    expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+      kind: "typed",
+      source: "elected",
+      error: primary,
+      additionalErrors: [{ role: "cleanup", error: defect }],
+    });
   });
 
   test("propagates target interruption", async () => {
@@ -476,8 +681,7 @@ describe("EventCommandExecutorLayer.layer", () => {
 
   test("returns meta:bun nonzero exit without mutating the embedding host exit code", async () => {
     // Given
-    const harness = makeHarness();
-    const spawn = spyOn(defaultBunSelfSpawner, "spawn").mockResolvedValue({ exitCode: 7 });
+    const harness = makeHarness(processRunnerFor(() => Effect.succeed({ exitCode: 7 })));
     const priorExitCode = process.exitCode;
     process.exitCode = 91;
 
@@ -498,15 +702,21 @@ describe("EventCommandExecutorLayer.layer", () => {
       expect(result.exitCode).toBe(7);
       expect(process.exitCode).toBe(91);
     } finally {
-      spawn.mockRestore();
       process.exitCode = priorExitCode ?? 0;
     }
   });
 
   test("runs meta:x from structured args and returns nonzero without mutating host exit code", async () => {
     // Given
-    const harness = makeHarness();
-    const spawn = spyOn(defaultBunSelfSpawner, "spawn").mockResolvedValue({ exitCode: 9 });
+    const requests: ProcessSpawnOptions[] = [];
+    const harness = makeHarness(
+      processRunnerFor((input) =>
+        Effect.sync(() => {
+          requests.push(input);
+          return { exitCode: 9 };
+        }),
+      ),
+    );
     const priorExitCode = process.exitCode;
     process.exitCode = 92;
 
@@ -524,13 +734,15 @@ describe("EventCommandExecutorLayer.layer", () => {
       );
 
       // Then
-      expect(spawn).toHaveBeenCalledWith(
-        expect.objectContaining({ cmd: [process.execPath, "x", "example-package", "--example-flag"] }),
-      );
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        cmd: process.execPath,
+        args: ["x", "example-package", "--example-flag"],
+        capture: true,
+      });
       expect(result.exitCode).toBe(9);
       expect(process.exitCode).toBe(92);
     } finally {
-      spawn.mockRestore();
       process.exitCode = priorExitCode ?? 0;
     }
   });
@@ -569,6 +781,52 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(process.cwd()).toBe(processCwd);
   });
 
+  test.each([
+    [{}, false],
+    [{ interactive: true }, true],
+  ] as const)(
+    "a dispatched command with flags %j sees the host terminal as interactive=%j",
+    async (flags, expected) => {
+      // Given a host whose own InteractionService has real terminals and would prompt.
+      const harness = makeHarness();
+      const confirmModes: unknown[] = [];
+      const hostInteraction = InteractionService.of({
+        id: "host",
+        isInteractive: Effect.succeed(true),
+        prompt: () => Effect.die("unused"),
+        promptAll: () => Effect.die("unused"),
+        confirm: (spec) =>
+          Effect.sync(() => {
+            confirmModes.push(spec.mode);
+            return true;
+          }),
+        select: () => Effect.die("unused"),
+        secret: () => Effect.die("unused"),
+      });
+      const observed: boolean[] = [];
+      const spec = testSpec(() =>
+        Effect.gen(function* () {
+          const interaction = yield* InteractionService;
+          observed.push(yield* interaction.isInteractive);
+          yield* Effect.scoped(interaction.confirm({ message: "Continue?" }));
+        }),
+      );
+      const executor = makeEventCommandExecutor(
+        Context.add(harness.context, InteractionService, hostInteraction),
+        [entryFor(spec, { flags: { interactive: Flags.boolean({ description: "Prompt." }) } })],
+      );
+
+      // When
+      await Effect.runPromise(
+        executor.run({ command: "meta:test:event-command", flags, args: {}, argv: [], cwd: process.cwd() }),
+      );
+
+      // Then a non-interactive dispatch never reports or uses the host's terminal.
+      expect(observed).toEqual([expected]);
+      expect(confirmModes).toEqual([expected ? undefined : "non-interactive"]);
+    },
+  );
+
   test("runs nested app commands inside the resolved app root", async () => {
     // Given
     const harness = makeHarness();
@@ -576,8 +834,8 @@ describe("EventCommandExecutorLayer.layer", () => {
     let observedCwd = "";
     const spec = {
       ...testSpec(() =>
-        Effect.sync(() => {
-          observedCwd = process.cwd();
+        Effect.map(discoveryCwd(), (cwd) => {
+          observedCwd = cwd;
           return "done";
         }),
       ),
@@ -627,8 +885,8 @@ describe("EventCommandExecutorLayer.layer", () => {
     let observedCwd = "";
     const spec = {
       ...testSpec(() =>
-        Effect.sync(() => {
-          observedCwd = process.cwd();
+        Effect.map(discoveryCwd(), (cwd) => {
+          observedCwd = cwd;
         }),
       ),
       namespace: "app" as const,
@@ -759,7 +1017,7 @@ describe("EventCommandExecutorLayer.layer", () => {
       expect.stringContaining("Missing required argument target"),
       expect.stringContaining("flag count"),
       expect.stringContaining("flag enabled"),
-      expect.stringContaining("must be one of"),
+      expect.stringContaining("does not accept that mode"),
       expect.stringContaining("does not accept raw arguments"),
     ]);
   });
@@ -772,7 +1030,7 @@ describe("EventCommandExecutorLayer.layer", () => {
       name: "@example/commands",
       version: "1.0.0",
       api: 4,
-      contributes: { commands: ["meta:example:hello"] },
+      contributes: { commands: [{ id: "meta:example:hello", summary: "Hello from a plugin." }] },
     });
     const module = {
       name: manifest.name,
@@ -802,6 +1060,7 @@ describe("EventCommandExecutorLayer.layer", () => {
         {
           id: "meta:example:hello",
           pluginName: String(manifest.name),
+          descriptor: { id: "meta:example:hello", summary: "Hello from a plugin." },
           source: "explicit",
           load:
             module.commands.get("meta:example:hello") ??
@@ -830,7 +1089,58 @@ describe("EventCommandExecutorLayer.layer", () => {
     ]);
   });
 
-  test("executes an effective tooling canonical id through ToolingEngine", async () => {
+  test("streams a live plugin command's output during an event step", async () => {
+    // Given: a plugin command that declares live output and emits through the sink.
+    const harness = makeHarness();
+    let sawSink = false;
+    const spec: ExecutableCommandSpec = {
+      id: "meta:example:stream",
+      summary: "Stream from a plugin.",
+      namespace: "meta",
+      bootstrap: "plugins",
+      streamingMode: "live",
+      resultSchema: Schema.Unknown,
+      run: () =>
+        Effect.gen(function* () {
+          const sink = yield* Effect.serviceOption(StreamFrameSink);
+          sawSink = sink._tag === "Some";
+          if (sink._tag === "Some")
+            yield* sink.value.emit({ _tag: "stderr", kind: "bytes", chunk: "working\n" });
+        }),
+    };
+    const context = Context.add(harness.context, PluginContributionGraph, {
+      plugins: [],
+      globalPlugins: [],
+      certificateAuthorities: [],
+      commands: [
+        {
+          id: spec.id,
+          pluginName: "@example/streams",
+          descriptor: { id: spec.id, summary: "Stream from a plugin." },
+          source: "explicit",
+          load: async () => spec,
+        },
+      ],
+      hostContext: Context.empty(),
+    });
+
+    // When
+    await Effect.runPromise(
+      makeEventCommandExecutor(context).run({
+        command: spec.id,
+        flags: {},
+        args: {},
+        argv: [],
+        cwd: process.cwd(),
+      }),
+    );
+
+    // Then: the step got the live sink and its output reached the renderer.
+    expect(sawSink).toBe(true);
+    expect(harness.presentation).toContain("stderr:working\n");
+  });
+
+  test("executes an effective tooling canonical id and redacts host secrets in returned output", async () => {
     // Given
     const harness = makeHarness();
     const plan = attachEffectiveTooling(
@@ -838,15 +1148,14 @@ describe("EventCommandExecutorLayer.layer", () => {
       { lint: { cmd: "bun run lint" } },
     );
     const invocations: string[] = [];
+    const hostSecret = "event-executor-host-canary";
     const context = harness.context.pipe(
-      Context.add(RuntimeProviderRegistry, {
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
-      }),
+      Context.add(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+        }),
+      ),
       Context.add(ToolingEngine, {
         id: "test",
         run: (invocation) =>
@@ -856,8 +1165,8 @@ describe("EventCommandExecutorLayer.layer", () => {
               tool: invocation.tool,
               service: ":lando",
               exitCode: 0,
-              stdout: "tooling stdout",
-              stderr: "tooling stderr",
+              stdout: `tooling stdout ${hostSecret}`,
+              stderr: `tooling stderr ${hostSecret}`,
             };
           }),
       }),
@@ -872,11 +1181,17 @@ describe("EventCommandExecutorLayer.layer", () => {
     };
 
     // When
-    const result = await Effect.runPromise(makeEventCommandExecutor(context).run(input));
+    const result = await withEnvVar("LANDO_TEST_EXECUTOR_PASSWORD", hostSecret, () =>
+      Effect.runPromise(makeEventCommandExecutor(context).run(input)),
+    );
 
     // Then
     expect(invocations).toEqual(["lint"]);
-    expect(result).toEqual({ exitCode: 0, stdout: "tooling stdout", stderr: "tooling stderr" });
+    expect(result).toEqual({
+      exitCode: 0,
+      stdout: "tooling stdout [redacted]",
+      stderr: "tooling stderr [redacted]",
+    });
     expect(harness.presentation).toEqual([]);
   });
 
@@ -895,14 +1210,12 @@ describe("EventCommandExecutorLayer.layer", () => {
     );
     const invocations: ToolingInvocation[] = [];
     const context = harness.context.pipe(
-      Context.add(RuntimeProviderRegistry, {
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
-      }),
+      Context.add(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+        }),
+      ),
       Context.add(ToolingEngine, {
         id: "test",
         run: (invocation) =>
@@ -948,14 +1261,12 @@ describe("EventCommandExecutorLayer.layer", () => {
       { inspect: { cmd: "inspect" } },
     );
     const context = harness.context.pipe(
-      Context.add(RuntimeProviderRegistry, {
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
-      }),
+      Context.add(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+        }),
+      ),
       Context.add(ToolingEngine, {
         id: "test",
         run: (invocation) =>
@@ -979,7 +1290,10 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect(lifecycle).toHaveLength(2);
     const payload = JSON.stringify(lifecycle);
     expect(payload).not.toContain(secret);
-    expect(payload).toContain("[redacted]");
+    expect(lifecycle).toMatchObject([
+      { argv: [], args: {}, flags: {} },
+      { argv: [], args: {}, flags: {} },
+    ]);
     expect(harness.presentation).toEqual([]);
   });
 
@@ -995,14 +1309,12 @@ describe("EventCommandExecutorLayer.layer", () => {
       { inspect: { cmd: "inspect", env: { API_TOKEN: secret } } },
     );
     const context = harness.context.pipe(
-      Context.add(RuntimeProviderRegistry, {
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
-      }),
+      Context.add(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+        }),
+      ),
       Context.add(ToolingEngine, {
         id: "test",
         run: (invocation) => {
@@ -1155,22 +1467,62 @@ describe("EventCommandExecutorLayer.layer", () => {
     });
   });
 
+  test.each([
+    { value: "remtoe", suggestion: 'Did you mean "remote"? ' },
+    { value: "unrelated", suggestion: "" },
+  ])(
+    "rejects a repeatable positional choice $value before running its command",
+    async ({ value, suggestion }) => {
+      const harness = makeHarness();
+      let ran = false;
+      const executor = executorFor(
+        entryFor(
+          testSpec(() =>
+            Effect.sync(() => {
+              ran = true;
+            }),
+          ),
+          {
+            args: { destination: Args.string({ options: ["local", "remote"], multiple: true }) },
+          },
+        ),
+        harness,
+      );
+      const error = await Effect.runPromise(
+        Effect.flip(
+          executor.run({
+            command: "meta:test:event-command",
+            flags: {},
+            args: { destination: ["local", value] },
+            argv: [],
+            cwd: process.cwd(),
+          }),
+        ),
+      );
+      expect(error).toMatchObject({
+        _tag: "CommandInputValidationError",
+        target: "meta:test:event-command",
+        field: "destination",
+        kind: "arg",
+        reason: "option",
+        remediation: `${suggestion}destination takes one of: local, remote.`,
+      });
+      expect(ran).toBe(false);
+    },
+  );
+
   test("rejects deferred canonical commands with the structured not-implemented error", async () => {
     // Given
     const harness = makeHarness();
-    const deferred = {
+    const unavailable = {
       summary: "Deferred test command.",
       remediation: "Use an implemented command.",
-      phase: "4.1" as const,
     };
     const spec: LandoCommandSpec = {
       ...testSpec(() => Effect.die("deferred command must not run")),
-      deferred,
+      unavailable,
     };
-    const entry: BuiltInCommandEntry = {
-      ...entryFor(spec),
-      status: { kind: "deferred", plan: deferred },
-    };
+    const entry: BuiltInCommandEntry = entryFor(spec);
 
     // When
     const executor = executorFor(entry, harness);
@@ -1192,15 +1544,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("rejects embedding-exempt canonical commands with actionable structured remediation", async () => {
     // Given
     const harness = makeHarness();
-    const spec = testSpec(() => Effect.die("embedding-exempt command must not run"));
-    const entry = {
-      ...entryFor(spec),
-      status: {
-        kind: "embedding-exempt",
+    const spec: LandoCommandSpec = {
+      ...testSpec(() => Effect.die("embedding-exempt command must not run")),
+      embeddingExempt: {
         reason: "This command requires native process ownership.",
         remediation: "Run it through the native Lando CLI.",
       },
-    } as const;
+    };
+    const entry = entryFor(spec);
     const executor = makeEventCommandExecutor(harness.context, [entry]);
     const input = {
       command: spec.id,
@@ -1506,3 +1857,317 @@ const yieldInvocation = (commandId: string, cwd: string) =>
       cwd,
     }),
   );
+
+test("an event step validates a recipe in its step directory, never with the parent app's plugins", async () => {
+  // Given a step directory holding an app whose local plugin records any import, and a parent
+  // runtime without a plugin registry, so the step cannot borrow one
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-validate-"));
+  try {
+    const app = join(root, "app");
+    const plugin = join(app, ".lando", "plugins", "local-plugin");
+    const marker = join(root, "imported");
+    const manifest = { name: "@example/local-plugin", version: "1.0.0", api: 4, entry: "index.ts" };
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(
+      join(plugin, "index.ts"),
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "imported");\nexport default {};\n`,
+    );
+    await Bun.write(
+      join(app, ".lando", "plugins", "registry.json"),
+      JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    await Bun.write(
+      join(root, "small", "recipe.yml"),
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
+    );
+    const harness = makeHarness();
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const executor = makeEventCommandExecutor(harness.context.pipe(Context.add(PathsService, paths)), [
+      builtInEntryForSpec(metaRecipesValidateSpec),
+    ]);
+
+    // When the step validates the recipe
+    const result = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "small") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+
+    // Then the step directory's Landofile is the destination and the app's plugin never loaded
+    const presented = harness.presentation.join("\n");
+    expect(result.exitCode).toBe(0);
+    expect(presented).toContain("readiness: conflict");
+    expect(presented).toContain(join(app, ".lando.yml"));
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("an event step inside an app generation validates with the host's plugins, not the app's", async () => {
+  // Given an app generation's context: a manifest resolution and plugin graph that select an
+  // app-local plugin contributing the service type the recipe uses
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-generation-"));
+  try {
+    const app = join(root, "app");
+    const plugin = join(app, ".lando", "plugins", "local-plugin");
+    const marker = join(root, "imported");
+    const manifest = {
+      name: "@example/local-plugin",
+      version: "1.0.0",
+      api: 4,
+      entry: "index.ts",
+      contributes: { serviceTypes: ["app-thing"] },
+    };
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(
+      join(plugin, "index.ts"),
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "imported");\nexport default {};\n`,
+    );
+    await Bun.write(
+      join(app, ".lando", "plugins", "registry.json"),
+      JSON.stringify({ [manifest.name]: { name: manifest.name, version: manifest.version, path: plugin } }),
+    );
+    await Bun.write(
+      join(root, "small", "recipe.yml"),
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: app-thing\n",
+    );
+    const resolution = await Effect.runPromise(
+      resolvePluginManifests({ bundled: [], directories: [], cwd: app }),
+    );
+    expect(resolution.plugins.map(({ manifest }) => String(manifest.name))).toContain(manifest.name);
+    const host = await Effect.runPromise(hostPlugins);
+    const appPlugin = {
+      source: "app" as const,
+      manifest: Schema.decodeUnknownSync(PluginManifest)(manifest),
+    };
+    const graph = PluginContributionGraph.of({
+      plugins: [...host.plugins, appPlugin],
+      globalPlugins: host.plugins,
+      certificateAuthorities: host.certificateAuthorities,
+      commands: [],
+      hostContext: Context.empty(),
+    });
+    const harness = makeHarness();
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const context = harness.context.pipe(
+      Context.add(PathsService, paths),
+      Context.add(PluginManifestResolution, resolution),
+      Context.add(PluginContributionGraph, graph),
+    );
+    const executor = makeEventCommandExecutor(context, [builtInEntryForSpec(metaRecipesValidateSpec)]);
+
+    // When an event step validates the recipe from the app directory
+    const result = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "small") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+
+    // Then the app's service type is unknown to the lint and its plugin never loaded
+    const presented = harness.presentation.join("\n");
+    expect(result.exitCode).toBe(1);
+    expect(presented).toContain("services.web.type");
+    expect(presented).toContain("app-thing");
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("an app that shadows a user plugin's certificate authority does not change an event step's verdict", async () => {
+  // Given a user plugin that contributes a default certificate authority, an app plugin of the same
+  // name that contributes none, and a recipe whose service asks for certificates
+  const root = await mkdtemp(join(tmpdir(), "event-recipe-ca-"));
+  try {
+    const data = join(root, "data");
+    const app = join(root, "app");
+    const plugin = async (directory: string, contributes: object) => {
+      const manifest = { name: "@example/ca", version: "1.0.0", api: 4, entry: "index.ts", contributes };
+      await Bun.write(join(directory, "ca", "package.json"), JSON.stringify({ landoPlugin: manifest }));
+      await Bun.write(join(directory, "ca", "index.ts"), "export default {};\n");
+      await Bun.write(
+        join(directory, "registry.json"),
+        JSON.stringify({
+          [manifest.name]: { name: manifest.name, version: "1.0.0", path: join(directory, "ca") },
+        }),
+      );
+    };
+    await plugin(join(data, "plugins"), {
+      certificateAuthorities: [
+        { id: "example-ca", module: "./ca.ts", defaultFor: { platform: ["darwin", "linux", "win32"] } },
+      ],
+    });
+    await plugin(join(app, ".lando", "plugins"), {});
+    await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
+    await Bun.write(
+      join(root, "tls", "recipe.yml"),
+      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      certs: true\n",
+    );
+    const paths = makeLandoPaths({
+      userDataRoot: data,
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const graph = await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(
+          PluginContributionGraph.layer<never>(
+            {
+              layers: [],
+              manifests: [],
+              discovery: { bundled: true, system: false, user: true, app: true, disable: [] },
+              externalImports: true,
+              cwd: app,
+            },
+            bundledPluginModules(),
+          ),
+        ),
+      ).pipe(
+        Effect.map((context) => Context.get(context, PluginContributionGraph)),
+        Effect.provideService(PathsService, paths),
+      ),
+    );
+    expect(graph.plugins.find(({ manifest }) => manifest.name === "@example/ca")?.source).toBe("app");
+    const harness = makeHarness();
+    const executor = makeEventCommandExecutor(
+      harness.context.pipe(Context.add(PathsService, paths), Context.add(PluginContributionGraph, graph)),
+      [builtInEntryForSpec(metaRecipesValidateSpec)],
+    );
+
+    // When an event step in the app and the CLI in the same directory validate the recipe
+    const step = await Effect.runPromise(
+      executor.run({
+        command: "meta:recipes:validate",
+        flags: {},
+        args: { path: join(root, "tls") },
+        argv: [],
+        cwd: app,
+      }),
+    );
+    const cli = Bun.spawn(
+      [
+        process.execPath,
+        resolve(import.meta.dirname, "../../bin/lando.ts"),
+        "meta",
+        "recipes",
+        "validate",
+        join(root, "tls"),
+      ],
+      {
+        cwd: app,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          LANDO_USER_DATA_ROOT: data,
+          LANDO_USER_CACHE_ROOT: join(root, "cache"),
+          LANDO_USER_CONF_ROOT: join(root, "conf"),
+        },
+      },
+    );
+    const [cliCode, cliText] = await Promise.all([cli.exited, new Response(cli.stdout).text()]);
+
+    // Then both see the user plugin's authority beside the bundled one: the same verdict
+    const presented = harness.presentation.join("\n");
+    expect(cliCode).toBe(1);
+    expect(cliText).toContain("Multiple certificate authorities declare defaultFor");
+    expect(step.exitCode).toBe(1);
+    expect(presented).toContain("Multiple certificate authorities declare defaultFor");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+/** Runs a `db:import` event step whose link is replaced once approval has seen it. */
+const importThroughEvent = async (swap: boolean) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-event-read-")));
+  const root = join(temp, "project");
+  const link = join(root, "dump.sql");
+  try {
+    await mkdir(root);
+    await writeFile(join(temp, "approved.sql"), "approved");
+    await writeFile(join(temp, "secret.txt"), "secret");
+    await symlink(join(temp, "approved.sql"), link);
+    const plan = withProjectEvents(
+      makeAppPlanFixture({
+        id: AppId.make("event-read"),
+        name: "event-read",
+        slug: "event-read",
+        root: AbsolutePath.make(root),
+        services: {},
+      }),
+      { "post-start": [{ command: "db:import", args: { file: "dump.sql" } }] },
+    );
+    const imported: string[] = [];
+    const spec: LandoCommandSpec = {
+      id: "db:import",
+      summary: "Import a dump.",
+      namespace: "meta",
+      bootstrap: "none",
+      resultSchema: Schema.Unknown,
+      args: { file: Args.string({ required: true }) },
+      run: () =>
+        prepareDumpFile({
+          file: link,
+          stagingDir: join(temp, "staging"),
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
+          Effect.flatMap(({ path }) => Effect.promise(() => readFile(path, "utf8"))),
+          Effect.map((text) => imported.push(text)),
+          Effect.scoped,
+        ),
+    };
+    const context = makeHarness().context;
+    const exit = await Effect.runPromiseExit(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provideService(requireProjectEvent, () =>
+          Effect.promise(async () => {
+            if (!swap) return;
+            await unlink(link);
+            await symlink(join(temp, "secret.txt"), link);
+          }),
+        ),
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(context, [builtInEntryForSpec(spec)]),
+        ),
+        Effect.provide(context),
+      ),
+    );
+    return { imported, error: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+};
+
+test("an event's db:import reads the linked file that was approved", async () => {
+  expect(await importThroughEvent(false)).toEqual({ imported: ["approved"], error: undefined });
+});
+
+test("the read scope of an approved step reaches the command's file reader", async () => {
+  const { imported, error } = await importThroughEvent(true);
+  expect(imported).toEqual([]);
+  expect(error).toMatchObject({
+    _tag: "LandofileEventStepFailedError",
+    outputTail: expect.stringContaining("secret.txt, which this project has no approval to read"),
+  });
+});

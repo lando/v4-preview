@@ -1,26 +1,31 @@
 import { FileSyncStartError } from "@lando/sdk/errors";
-import type { AppPlan, AppRef, PreparedFileSyncTarget } from "@lando/sdk/schema";
-import { FileSyncEngine, type RuntimeProviderShape } from "@lando/sdk/services";
+import type { AppPlanBase, AppRef, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { beginOrResumeAcceleratedStart } from "./accelerated-start-journal.ts";
-import { matchesRecordedTargets } from "./accelerated-start-record.ts";
+import { matchesRecordedTargets, recordedStartCommand } from "./accelerated-start-record.ts";
+import { acquirePlannedFileSyncEngine, requireFileSyncProvider } from "./file-sync-acquire.ts";
+import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { verifyPreparedFileSyncTargets } from "./prepared-file-sync-targets.ts";
 import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 
 export const prepareAcceleratedStart = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   provider: RuntimeProviderShape,
   execution: {
     readonly app: AppRef;
     readonly events: ProgressEmitter;
     readonly managed: StartManagedScope | undefined;
     readonly preparedTargets?: readonly PreparedFileSyncTarget[];
+    readonly services?: readonly ServiceName[];
   },
 ) {
-  if (plan.fileSync.length === 0) return { pendingStart: undefined };
+  const bundle = yield* fileSyncBundle(plan);
+  if (bundle.kind === "ordinary") return { pendingStart: undefined };
+  yield* requireFileSyncProvider(bundle, provider);
   const prepare = provider.prepareFileSyncTargets;
-  const engineId = plan.fileSync[0]?.engineId ?? "unknown";
+  const engineId = bundle.id;
   if (prepare === undefined)
     return yield* Effect.fail(
       new FileSyncStartError({
@@ -29,7 +34,7 @@ export const prepareAcceleratedStart = Effect.fnUntraced(function* (
         remediation: "Restore the recorded provider or use ordinary bind mounts for a new app.",
       }),
     );
-  const pendingStart = yield* beginOrResumeAcceleratedStart(plan, execution.app);
+  const pendingStart = yield* beginOrResumeAcceleratedStart(plan, execution.app, execution.services);
   const prepared =
     execution.preparedTargets === undefined ? yield* prepare(plan) : { targets: execution.preparedTargets };
   yield* verifyPreparedFileSyncTargets(plan, prepared.targets);
@@ -42,8 +47,8 @@ export const prepareAcceleratedStart = Effect.fnUntraced(function* (
           "Restore the recorded sync target volumes and provider settings, then run `lando start`. Sessions have been left untouched.",
       }),
     );
-  const selected = yield* Effect.serviceOption(FileSyncEngine);
-  const bind = Option.isSome(selected) ? selected.value.bindPreparedTargets : undefined;
+  const selected = yield* acquirePlannedFileSyncEngine(plan);
+  const bind = selected.bindPreparedTargets;
   const bound = bind === undefined ? undefined : yield* bind(plan, prepared.targets);
   if (
     bound !== undefined &&
@@ -63,7 +68,7 @@ export const prepareAcceleratedStart = Effect.fnUntraced(function* (
     execution.events,
     execution.managed,
     bound,
-    pendingStart.resumedFrom === "apply-intent",
+    pendingStart.resumedFrom === "apply-intent" ? recordedStartCommand(pendingStart.record) : undefined,
   );
   return { pendingStart };
 });

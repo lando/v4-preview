@@ -1,25 +1,35 @@
+import {
+  incarnationLogSince,
+  startupFailureLogLines,
+  startupFailureLogLookback,
+} from "@lando/container-runtime/data-version-diagnostic";
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
-import { capRedactedLogLines } from "@lando/container-runtime/podman/bring-up";
+import {
+  compareIncarnations,
+  confirmSameIncarnation,
+  serviceIncarnation,
+} from "@lando/container-runtime/incarnation";
+import { observeTcpListener } from "@lando/container-runtime/listener-observation";
+import {
+  type BoundedLogTail,
+  SERVICE_LOG_TAIL_NOTICE,
+  SERVICE_LOG_TAIL_REPORT,
+  redactedLogTail,
+} from "@lando/container-runtime/log-tail";
+import { startLogFindings } from "@lando/container-runtime/start-failure";
 import { isSupervisedService } from "@lando/container-runtime/supervision";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { ServiceNotReadyError } from "@lando/sdk/errors";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
+import type { ServiceNotReadyError } from "@lando/sdk/errors";
+import { type AppPlanBase, type ServiceName, classifyDataVersionRefusal } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Cause, DateTime, Duration, Effect, Option, Stream } from "effect";
+import { Cause, Duration, Effect, Option, Stream } from "effect";
+import { serviceNotReady } from "./service-not-ready.ts";
 
 export interface ReadinessTarget {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly service: ServiceName;
 }
-
-export const readinessCommands = (target: ReadinessTarget) => {
-  if (target.plan.extensions["@lando/core/scratch"] !== undefined)
-    return { logs: `lando scratch logs ${target.plan.id}`, retry: undefined };
-  if (String(target.plan.id) === "global")
-    return { logs: `lando global:logs -s ${target.service}`, retry: "lando global:start" };
-  return { logs: `lando logs -s ${target.service}`, retry: "lando start" };
-};
 
 export const isSupervisedTarget = (target: ReadinessTarget): boolean => {
   const service = target.plan.services[target.service];
@@ -37,63 +47,125 @@ export const redactorForReadiness = Effect.gen(function* () {
     : createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
 });
 
+interface ReadinessFailureRecord {
+  readonly runtime: ServiceRuntimeInfo;
+  /** The short tail a restart notice quotes, bounded from the same lines as `logTail`. */
+  readonly notice: BoundedLogTail | undefined;
+}
+const failureRecords = new WeakMap<ServiceNotReadyError, ReadinessFailureRecord>();
+export const readinessFailureRuntime = (error: ServiceNotReadyError) => failureRecords.get(error)?.runtime;
+export const readinessFailureNotice = (error: ServiceNotReadyError) => failureRecords.get(error)?.notice;
+
 export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
   target: ReadinessTarget,
   evidence: {
     readonly reason: ServiceNotReadyError["reason"];
-    readonly runtime?: ServiceRuntimeInfo;
+    readonly runtime?: ServiceRuntimeInfo | undefined;
     readonly attempts?: number;
     readonly lastStatus?: string | undefined;
+    readonly replaced?: true;
   },
 ) {
   const redactor = yield* redactorForReadiness;
-  const logTail = yield* Stream.runCollect(
-    target.provider.logs({ app: target.plan.id, service: target.service }, { follow: false, tail: 50 }),
-  ).pipe(
-    Effect.map((chunks) => {
-      if (chunks.length === 0) return undefined;
-      return {
-        service: String(target.service),
-        ...capRedactedLogLines(
-          redactor.redactString(chunks.map((chunk) => chunk.line).join("\n")).split("\n"),
+  const service = target.plan.services[target.service];
+  const runtime = evidence.runtime;
+  const terminal =
+    (runtime?.status === "exited" || runtime?.status === "dead") &&
+    runtime.containerId !== undefined &&
+    runtime.lastStartedAt !== undefined
+      ? { runtime, containerId: runtime.containerId, since: runtime.lastStartedAt }
+      : undefined;
+  const contract = service?.dataVersion;
+  const tail = startupFailureLogLookback(terminal === undefined ? "newest" : "incarnation");
+  const logTarget = { app: target.plan.id, service: target.service };
+  const diagnose = evidence.reason === "healthcheck-failed" || evidence.reason === "healthcheck-timeout";
+  const [listener, logEvidence] = yield* Effect.all(
+    [
+      diagnose && service !== undefined
+        ? observeTcpListener(service, (command) =>
+            target.provider.execStream(
+              { app: target.plan.id, service: target.service, plan: target.plan },
+              command,
+            ),
+          )
+        : Effect.succeed(undefined),
+      Stream.runCollect(
+        terminal === undefined
+          ? target.provider.logs(logTarget, { follow: false, tail })
+          : target.provider.logs(
+              // By name, a replacement's lines could answer for the container that stopped.
+              { ...logTarget, containerId: terminal.containerId },
+              { follow: false, tail, since: incarnationLogSince(terminal.since.getTime()), sources: [] },
+            ),
+      ).pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (chunks) {
+            if (chunks.length === 0) return undefined;
+            // With `since`, display the same incarnation-filtered lines classification reads.
+            const shown =
+              terminal === undefined
+                ? chunks.flatMap((chunk) => chunk.line.split("\n"))
+                : startupFailureLogLines(chunks, terminal.since.getTime(), tail);
+            const dataVersion =
+              terminal !== undefined && contract !== undefined
+                ? classifyDataVersionRefusal(contract, {
+                    exitCode: terminal.runtime.exitCode,
+                    lines: shown,
+                  })
+                : undefined;
+            const current =
+              dataVersion === undefined
+                ? undefined
+                : yield* target.provider
+                    .inspect({ ...logTarget, plan: target.plan })
+                    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+            const sameIncarnation =
+              current !== undefined &&
+              terminal !== undefined &&
+              confirmSameIncarnation(serviceIncarnation(terminal.runtime), serviceIncarnation(current)) &&
+              current.status === terminal.runtime.status &&
+              current.exitCode === terminal.runtime.exitCode;
+            return {
+              tail:
+                shown.length === 0
+                  ? undefined
+                  : {
+                      service: String(target.service),
+                      ...redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_REPORT),
+                      ...(evidence.runtime?.exitCode === undefined
+                        ? {}
+                        : { exitCode: evidence.runtime.exitCode }),
+                      ...(evidence.reason === "healthcheck-timeout" ? { timedOut: true } : {}),
+                    },
+              notice: redactedLogTail(shown, redactor, SERVICE_LOG_TAIL_NOTICE),
+              findings: startLogFindings(service, runtime?.exitCode, shown),
+              dataVersion: sameIncarnation ? dataVersion : undefined,
+            };
+          }),
         ),
-        ...(evidence.runtime?.exitCode === undefined ? {} : { exitCode: evidence.runtime.exitCode }),
-        ...(evidence.reason === "healthcheck-timeout" ? { timedOut: true } : {}),
-      };
-    }),
-    Effect.timeout(Duration.seconds(4)),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined),
-    ),
+        Effect.timeout(Duration.seconds(4)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined),
+        ),
+      ),
+    ],
+    { concurrency: "unbounded" },
   );
-  const name = String(target.service);
-  const commands = readinessCommands(target);
-  const healthcheckRemediation =
-    evidence.reason === "not-running" || evidence.reason === "inspect-failed"
-      ? ""
-      : " Check the declared listener, probe executable, binding and TLS configuration. An authored healthcheck replaces startup readiness and ongoing health; healthcheck: false disables both.";
-  return yield* Effect.fail(
-    new ServiceNotReadyError({
-      message: `Service ${name} is not ready (${evidence.reason}).${target.plan.extensions["@lando/core/scratch"] === undefined ? " The applied app has been retained." : ""}`,
-      app: String(target.plan.name),
-      service: name,
-      providerId: String(target.provider.id),
-      reason: evidence.reason,
-      remediation:
-        evidence.reason === "inspect-failed"
-          ? "Run `lando doctor` to diagnose and restore the provider, then retry start."
-          : `Run \`${commands.logs}\` to diagnose the service and fix it.${commands.retry === undefined ? "" : ` Then retry \`${commands.retry}\`.`}${healthcheckRemediation}`,
-      ...(evidence.runtime?.exitCode === undefined ? {} : { exitCode: evidence.runtime.exitCode }),
-      ...(evidence.runtime === undefined
-        ? {}
-        : { state: redactor.redactString(evidence.runtime.state ?? evidence.runtime.status) }),
-      ...(evidence.attempts === undefined ? {} : { attempts: evidence.attempts }),
-      ...(evidence.lastStatus === undefined
-        ? {}
-        : { lastStatus: redactor.redactString(evidence.lastStatus) }),
-      ...(logTail === undefined ? {} : { logTail }),
-    }),
-  );
+  const error = serviceNotReady(target, redactor, {
+    reason: evidence.reason,
+    state: runtime?.status,
+    exitCode: runtime?.exitCode,
+    attempts: evidence.attempts,
+    lastStatus: evidence.lastStatus,
+    replaced: evidence.replaced,
+    listener,
+    dataVersion: logEvidence?.dataVersion,
+    logTail: logEvidence?.tail,
+    ...logEvidence?.findings,
+  });
+  if (evidence.runtime !== undefined)
+    failureRecords.set(error, { runtime: evidence.runtime, notice: logEvidence?.notice });
+  return yield* Effect.fail(error);
 });
 
 export const inspectReadinessRuntime = Effect.fn("ServiceReadiness.inspect")(function* (
@@ -106,30 +178,42 @@ export const inspectReadinessRuntime = Effect.fn("ServiceReadiness.inspect")(fun
     );
 });
 
+/** Best-effort observation used only as failure evidence; an inspection failure leaves the primary verdict intact. */
+export const observeReadinessRuntime = Effect.fn("ServiceReadiness.observeEvidence")(function* (
+  target: ReadinessTarget,
+) {
+  return yield* target.provider
+    .inspect({ app: target.plan.id, service: target.service })
+    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+});
+
 export const guardServiceRunning = Effect.fn("ServiceReadiness.guardRunning")(function* (
   target: ReadinessTarget,
   runtime: ServiceRuntimeInfo,
   initial?: ServiceRuntimeInfo,
 ) {
-  const running = runtime.status === "running" || runtime.state === "running";
+  const running = runtime.status === "running";
   const job = completionIntentServices(target.plan).has(String(target.service));
-  const restarted =
-    initial !== undefined &&
-    (initial.containerId !== runtime.containerId ||
-      (initial.lastStartedAt === undefined
-        ? undefined
-        : DateTime.toEpochMillis(DateTime.makeUnsafe(initial.lastStartedAt))) !==
-        (runtime.lastStartedAt === undefined
-          ? undefined
-          : DateTime.toEpochMillis(DateTime.makeUnsafe(runtime.lastStartedAt))));
-  if (restarted || (!running && !(job && runtime.exitCode === 0)))
+  if (initial !== undefined && readinessIncarnation(initial, runtime) !== "same")
+    return yield* failReadinessIncarnation(target, runtime);
+  if (!running && !(job && runtime.status === "exited" && runtime.exitCode === 0))
     return yield* failReadiness(target, {
       reason: "not-running",
       runtime,
-      ...(restarted ? { lastStatus: "Container replaced or restarted during readiness." } : {}),
     });
   return runtime;
 });
+
+export const readinessIncarnation = (initial: ServiceRuntimeInfo, observed: ServiceRuntimeInfo) =>
+  compareIncarnations(serviceIncarnation(initial), serviceIncarnation(observed));
+
+export const failReadinessIncarnation = (target: ReadinessTarget, runtime: ServiceRuntimeInfo) =>
+  failReadiness(target, {
+    reason: "not-running",
+    runtime,
+    lastStatus: "Container replaced or restarted during readiness.",
+    replaced: true,
+  });
 
 export const inspectServiceRunning = (target: ReadinessTarget, initial?: ServiceRuntimeInfo) =>
   inspectReadinessRuntime(target).pipe(

@@ -1,23 +1,38 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { type LandoPaths, isPathWithin } from "@lando/paths";
-import { DataTransferError, errnoCode } from "@lando/sdk/errors";
+import { sha256Hex } from "@lando/sdk/digest";
+import { DataTransferError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import type { SnapshotHandle, SnapshotInfo } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 export const ownerDirectoryPattern = /^[0-9a-f]{64}$/u;
 const segmentPattern = /^[^/\\\0:]+$/u;
 
+const sqliteStorePattern = /^sqlite-[0-9a-f]{32}$/u;
+
+/** The store a SQLite file's snapshots live under, beside the volume stores of the same owner. */
+export const sqliteSnapshotStore = (path: string): string => `sqlite-${sha256Hex(path).slice(0, 32)}`;
+
+/** True for every SQLite store, and for a volume that happens to carry such a name. */
+export const isSqliteSnapshotStore = (store: string): boolean => sqliteStorePattern.test(store);
+
 export type SnapshotAddress = Pick<SnapshotHandle, "ownerKey" | "id"> & {
   readonly store: Pick<SnapshotHandle["store"], "store">;
 };
 
+const SNAPSHOT_STORE_REMEDIATION = "Inspect the Lando snapshot store under the configured userDataRoot.";
+
+/** Map a store failure; keep upgrade remediation when the envelope is newer than this Lando. */
 export const stateFailure = (operation: string, cause: unknown): DataTransferError =>
   new DataTransferError({
     message: `Snapshot store ${operation} failed.`,
     operation,
     cause,
-    remediation: "Inspect the Lando snapshot store under the configured userDataRoot.",
+    remediation:
+      cause instanceof StateStoreError && cause.reason === "newer-version"
+        ? cause.remediation
+        : SNAPSHOT_STORE_REMEDIATION,
   });
 
 export const requireSafeSegment = (segment: string) =>
@@ -47,7 +62,7 @@ const canonicalPath = async (path: string): Promise<string> => {
 };
 
 export const containedSnapshotPath = Effect.fnUntraced(function* (
-  paths: LandoPaths,
+  paths: Pick<LandoPaths, "snapshotsDir">,
   segments: ReadonlyArray<string>,
 ) {
   yield* Effect.forEach(segments, requireSafeSegment);
@@ -64,7 +79,7 @@ export const containedSnapshotPath = Effect.fnUntraced(function* (
 });
 
 export const snapshotPaths = Effect.fn("DataMover.snapshotPaths")(function* (
-  paths: LandoPaths,
+  paths: Pick<LandoPaths, "snapshotsDir">,
   handle: SnapshotAddress,
 ) {
   yield* requireOwnerKey(handle.ownerKey);
@@ -81,7 +96,7 @@ export const snapshotPaths = Effect.fn("DataMover.snapshotPaths")(function* (
 });
 
 export const snapshotArchivePath = Effect.fn("DataMover.snapshotArchivePath")(function* (
-  paths: LandoPaths,
+  paths: Pick<LandoPaths, "snapshotsDir">,
   info: Pick<SnapshotInfo, "owner" | "store" | "id" | "format">,
 ) {
   yield* snapshotPaths(paths, { ownerKey: info.owner.ownerKey, store: info.store, id: info.id });

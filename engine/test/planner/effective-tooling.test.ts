@@ -1,11 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Schema } from "effect";
-
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
-import { rememberInternalToolingTasks } from "@lando/landofile/tooling-include-provenance";
 import { AbsolutePath, AppId, AppPlan, LandofileShape, PortablePath, ProviderId } from "@lando/sdk/schema";
-import { validEventNames } from "../../src/planner/event-names.ts";
-
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import {
   compileEffectiveEvents,
@@ -15,22 +12,36 @@ import {
 } from "../../src/planner/effective-events.ts";
 import * as toolingForPlan from "../../src/planner/effective-tooling.ts";
 import { compileEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import { validEventNames } from "../../src/planner/event-names.ts";
+import { provenanceIn } from "../provenance-support.ts";
 
-const eventPlan = (): AppPlan => ({
-  id: AppId.make("same-app"),
-  name: "same-app",
-  slug: "same-app",
-  root: AbsolutePath.make("/tmp/same-app"),
-  provider: ProviderId.make("lando"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-08-16T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-});
+const eventPlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("same-app"),
+    name: "same-app",
+    slug: "same-app",
+    root: AbsolutePath.make("/tmp/same-app"),
+    provider: ProviderId.make("lando"),
+    services: {},
+  });
 
 describe("compileEffectiveTooling", () => {
+  test.each([
+    { cmd: "inspect", env: ["COUNT=2"] },
+    { cmds: [{ cmd: "inspect", env: ["COUNT=2"] }] },
+    { cmd: "inspect", vars: { count: { sh: "inspect", env: ["COUNT=2"] } } },
+  ])("rejects an authored env list in effective tooling: %j", (task) => {
+    const plan = eventPlan();
+    const stored = {
+      ...plan,
+      extensions: {
+        ...plan.extensions,
+        "@lando/core/effective-tooling": { tasks: { inspect: task }, internalNames: [] },
+      },
+    };
+    expect(() => toolingForPlan.effectiveToolingForPlan(stored)).toThrow();
+  });
+
   test.each([false, { disabled: true }])(
     "persists the authored disable source for a service-type task %j",
     async (disabled) => {
@@ -41,19 +52,17 @@ describe("compileEffectiveTooling", () => {
           file,
         }),
       );
-      const tasks = compileEffectiveTooling({
+      const resolved = toolingForPlan.resolveEffectiveTooling({
         landofile: compiled.document,
+        provenance: provenanceIn(compiled),
         services: [{ name: "web", tooling: { inspect: { cmd: "service-type" } } }],
       });
-      const plan = toolingForPlan.attachEffectiveTooling(
-        eventPlan(),
-        tasks,
-        {},
-        toolingForPlan.disabledToolingSources(compiled.document, tasks),
-      );
+      const plan = toolingForPlan.attachEffectiveTooling(eventPlan(), resolved.tasks, {
+        provenance: resolved.provenance,
+      });
       const roundTrip = Schema.decodeUnknownSync(AppPlan)(Schema.encodeSync(AppPlan)(plan));
       expect(toolingForPlan.effectiveToolingForPlan(roundTrip)?.inspect).toEqual({ disabled: true });
-      expect(toolingForPlan.disabledToolingSourceForPlan(roundTrip, "inspect")).toBe(file);
+      expect(toolingForPlan.toolingSourceResolverForPlan(roundTrip)("inspect").path).toBe(file);
     },
   );
   test("false drops a service-type task definition wholesale", () => {
@@ -71,19 +80,19 @@ describe("compileEffectiveTooling", () => {
   });
   test("attachment preserves internal include provenance", () => {
     // Given
-    const landofile = rememberInternalToolingTasks(
-      { tooling: { "ops:migrate": { cmd: "migrate" }, inspect: { cmd: "inspect" } } },
-      ["ops:migrate"],
-    );
+    const landofile = { tooling: { "ops:migrate": { cmd: "migrate" }, inspect: { cmd: "inspect" } } };
     const tooling = compileEffectiveTooling({ landofile, services: [] });
     // When
-    const plan = toolingForPlan.attachEffectiveTooling(eventPlan(), tooling);
+    const plan = toolingForPlan.attachEffectiveTooling(eventPlan(), tooling, {
+      internalNames: ["ops:migrate"],
+    });
     const attached = toolingForPlan.effectiveToolingForPlan(plan);
     // Then
     expect(attached).toEqual(tooling);
     if (attached === undefined) throw new Error("missing attached tooling");
-    expect(validEventNames(attached)).toEqual(validEventNames(tooling));
-    expect(validEventNames(attached)).not.toContain("pre-ops:migrate");
+    expect(toolingForPlan.internalToolingNamesForPlan(plan)).toEqual(["ops:migrate"]);
+    expect(validEventNames(attached, [])).toEqual(validEventNames(tooling, []));
+    expect(validEventNames(attached, ["ops:migrate"])).not.toContain("pre-ops:migrate");
   });
   test("returns attached effective tasks when tooling is attached to a plan", () => {
     // Given
@@ -130,18 +139,41 @@ describe("compileEffectiveTooling", () => {
     });
   });
 
-  test("the lexicographically first service owns a same-tier task", () => {
-    // Given / When
-    const tooling = compileEffectiveTooling({
+  test("the lexicographically first contributor wins when the primary does not contribute the task", () => {
+    const input = {
       landofile: {},
+      primary: "web",
       services: [
+        { name: "web", tooling: { serve: { cmd: "serve" } } },
         { name: "zeta", tooling: { inspect: { cmd: "from-zeta" } } },
         { name: "alpha", tooling: { inspect: { cmd: "from-alpha" } } },
       ],
-    });
+    };
 
-    // Then
+    const tooling = compileEffectiveTooling(input);
+
     expect(tooling.inspect).toEqual({ cmd: "from-alpha", service: "alpha" });
+  });
+
+  test("the primary contributor wins collisions except for ambiguous Node manager tasks", () => {
+    const input = {
+      landofile: {},
+      primary: "web",
+      services: [
+        { name: "alpha", serviceTypeId: "node:22", tooling: { npm: { cmd: "npm" } } },
+        { name: "cli", tooling: { inspect: { cmd: "from-cli" } } },
+        {
+          name: "web",
+          serviceTypeId: "node:24",
+          tooling: { npm: { cmd: "npm" }, inspect: { cmd: "from-web" } },
+        },
+      ],
+    };
+
+    const tooling = compileEffectiveTooling(input);
+
+    expect(tooling.npm).toBeUndefined();
+    expect(tooling.inspect).toEqual({ cmd: "from-web", service: "web" });
   });
 
   test("uses ordinal ordering for non-ASCII service conflicts and output across permutations", () => {
@@ -227,9 +259,71 @@ describe("compileEffectiveTooling", () => {
       vars: { DEFAULT_VAR: "default", SERVICE_VAR: "service", SHARED_VAR: "service" },
     });
   });
+
+  test.each([
+    {
+      name: "the task's own service",
+      landofile: { tooling: { vite: { service: "web", cmd: [":node-local", "vite"] } } },
+    },
+    {
+      name: "the tooling default service",
+      landofile: { toolingDefaults: { service: "web" }, tooling: { vite: { cmd: [":node-local", "vite"] } } },
+    },
+    {
+      name: "the primary service",
+      landofile: {
+        primary: "web",
+        services: { web: { type: "node" } },
+        tooling: { vite: { cmd: [":node-local", "vite"] } },
+      },
+    },
+  ])("preserves launcher argv before binding $name", ({ landofile }) => {
+    // Given a web service that declares a pnpm :node-local launcher
+    const services = [
+      { name: "web", serviceTypeId: "node", launchers: { ":node-local": ["pnpm", "exec"] as const } },
+    ];
+
+    // When the effective tooling is compiled
+    const tooling = compileEffectiveTooling({
+      landofile: Schema.decodeUnknownSync(LandofileShape)(landofile),
+      services,
+    });
+
+    // Then the authored launcher argv is left for invocation-time lowering
+    expect(tooling.vite?.cmd).toEqual([":node-local", "vite"]);
+  });
 });
 
 describe("compileEffectiveEvents", () => {
+  test("writes canonical env descriptors without evaluating invocation operands", () => {
+    const cmd = "echo {{ event.name }}";
+    const condition = "{{ event.ready }}";
+    const env = { COUNT: "2", EMPTY: "" };
+    const landofile = Schema.decodeUnknownSync(LandofileShape)({
+      events: { "pre-start": [{ cmd, if: condition, env: ["COUNT=2", "EMPTY="] }] },
+    });
+    const compiled = compileEffectiveEvents({ landofile });
+    const encoded = Schema.encodeSync(AppPlan)({ ...eventPlan(), events: compiled });
+    expect(encoded.events?.["pre-start"]).toEqual([
+      { step: { cmd, if: condition, env }, source: "project", sourceIndex: 0, status: "active" },
+    ]);
+    expect(() =>
+      Schema.decodeUnknownSync(AppPlan)({
+        ...encoded,
+        events: {
+          "pre-start": [
+            {
+              step: { cmd, if: condition, env: ["COUNT=2"] },
+              source: "project",
+              sourceIndex: 0,
+              status: "active",
+            },
+          ],
+        },
+      }),
+    ).toThrow();
+  });
+
   test("effective events come only from the resolved landofile events map in authored order", () => {
     // Given / When
     const events = compileEffectiveEvents({
@@ -248,7 +342,7 @@ describe("compileEffectiveEvents", () => {
     });
   });
 
-  test("events are a plan value: a spread keeps them and a plan built without them has none", () => {
+  test("events are a plan value: a spread keeps them and a plan declaring none runs no steps", () => {
     // Given
     const first = withProjectEvents(eventPlan(), { "pre-start": ["echo first"] });
 
@@ -258,7 +352,7 @@ describe("compileEffectiveEvents", () => {
 
     // Then
     expect(effectiveEventsForPlan(spread)?.["pre-start"]).toEqual(["echo first"]);
-    expect(effectiveEventsForPlan(second)).toBeUndefined();
+    expect(effectiveEventsForPlan(second)).toEqual({});
   });
 
   test("a plan without event steps runs without event runtime services", async () => {

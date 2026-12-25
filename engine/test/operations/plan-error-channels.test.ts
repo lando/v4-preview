@@ -1,25 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import type { Effect } from "effect";
-import type { loadLandofileLayers } from "../../src/services/landofile-live.ts";
-
 import type { AppPlanResolutionError, RemoteSyncError } from "@lando/sdk/app";
 import type {
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
   CapabilityError,
+  CommandConfirmationError,
   ConfigExpressionError,
   DataTreeOwnershipCapabilityError,
+  DebuggerHostUnavailableError,
   EventError,
+  FileSyncSelectionError,
   GlobalAppError,
   GlobalDistConflictError,
   GlobalLandofilePathConflictError,
   GlobalServiceCollisionError,
   GlobalServiceMissingError,
+  HealthcheckTargetUnsupportedError,
+  HostApprovalRequiredError,
   Lando3LandofileDetected,
   LandofileDialectMixError,
   LandofileParseError,
   LandofileValidationError,
+  LandofileWriteValidationError,
+  ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
   PluginManifestError,
@@ -45,15 +49,16 @@ import type {
   TunnelError,
   UserLandofileError,
 } from "@lando/sdk/services";
-
+import type { Effect } from "effect";
+import type { LoadGlobalPlanError, globalInstall } from "../../src/global-app/catalog.ts";
 import type { loadUserLandofile } from "../../src/landofile/app-resolution.ts";
 import type { EnsureGlobalServicesError } from "../../src/operations/ensure-global-services.ts";
-import type { globalInstall } from "../../src/operations/global-install.ts";
-import type { LoadGlobalPlanError } from "../../src/operations/global-plan.ts";
 import type { OrphanTeardownError } from "../../src/operations/orphan-teardown.ts";
 import type { RemoteSyncCommandError } from "../../src/operations/remote.ts";
 import type { ShareListCommandError } from "../../src/operations/share.ts";
-import type { planApp } from "../../src/planner/assemble.ts";
+import type { planApp, planResolvedApp } from "../../src/planner/assemble.ts";
+import type { PlanningInputUnavailableError } from "../../src/planner/input-availability.ts";
+import type { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(value: T): T => value;
@@ -62,6 +67,11 @@ type LandofileRootLoadError = Effect.Error<ReturnType<typeof loadLandofileLayers
 
 // Given: independent member lists for the intended operation contracts.
 type ExpectedLoadGlobalPlanError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | GlobalServiceCollisionError
+  | PluginManifestError
+  | HealthcheckTargetUnsupportedError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | AppPlacementError
   | LandofileRootLoadError
@@ -80,6 +90,10 @@ type ExpectedLoadGlobalPlanError =
   | ProviderUnavailableError;
 
 type LegacyPlanAppChannel =
+  | HostApprovalRequiredError
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | HealthcheckTargetUnsupportedError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | LandofileValidationError
   | RouteInputError
@@ -98,7 +112,10 @@ type LegacyOrphanTeardownError =
   | AppLockTimeoutError
   | StateStoreError;
 
-type LegacyGlobalInstallChannel =
+type ExpectedGlobalInstallError =
+  | Exclude<LandofileRootLoadError, LandofileValidationError>
+  | LandofileWriteValidationError
+  | ManagedFileTransactionError
   | AppPlacementError
   | GlobalAppError
   | GlobalDistConflictError
@@ -110,6 +127,15 @@ type LegacyGlobalInstallChannel =
   | ProviderUnavailableError;
 
 type ExpectedEnsureGlobalServicesError =
+  | import("@lando/sdk/errors").RouteUrlBindingError
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | import("@lando/sdk/errors").CaError
+  | AppResolveError
+  | DebuggerHostUnavailableError
+  | StateStoreError
+  | LandofileWriteValidationError
+  | ManagedFileTransactionError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | AppPlacementError
   | LandofileRootLoadError
@@ -140,6 +166,9 @@ type ExpectedEnsureGlobalServicesError =
   | ToolingExecError;
 
 type LegacyRemoteSyncCommandError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | HealthcheckTargetUnsupportedError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | RemoteSyncError
   | UserLandofileError
@@ -152,6 +181,9 @@ type LegacyRemoteSyncCommandError =
   | PublicationUnsupportedError;
 
 type LegacyShareListCommandError =
+  | import("@lando/sdk/errors").AppDataIdentityError
+  | HealthcheckTargetUnsupportedError
+  | FileSyncSelectionError
   | RouteProviderMismatchError
   | UserLandofileError
   | CapabilityError
@@ -190,14 +222,19 @@ describe("Engine plan-carrying error channels", () => {
         | GlobalAppError
         | AppPlacementError
         | LandofileParseError
+        | GlobalServiceCollisionError
+        | PluginManifestError
       >
     >(true);
     expect(true).toBe(true);
   });
 
-  test("planApp retains its pre-refactor error members", () => {
-    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, LegacyPlanAppChannel>>(true);
-    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, AppPlannerError>>(true);
+  test("planApp adds only provider selection to the planner members", () => {
+    assertType<Equal<ErrOf<ReturnType<typeof planApp>>, LegacyPlanAppChannel | ProviderSelectionError>>(true);
+    // Only a lint narrows its planning inputs, so only the lint-only entry can find one unoffered.
+    assertType<
+      Equal<ErrOf<ReturnType<typeof planResolvedApp>>, AppPlannerError | PlanningInputUnavailableError>
+    >(true);
     expect(true).toBe(true);
   });
 
@@ -212,8 +249,8 @@ describe("Engine plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("globalInstall retains its pre-refactor error members", () => {
-    assertType<Equal<ErrOf<ReturnType<typeof globalInstall>>, LegacyGlobalInstallChannel>>(true);
+  test("globalInstall carries prepared compilation and publication failures", () => {
+    assertType<Equal<ErrOf<ReturnType<typeof globalInstall>>, ExpectedGlobalInstallError>>(true);
     expect(true).toBe(true);
   });
 
@@ -222,6 +259,9 @@ describe("Engine plan-carrying error channels", () => {
     assertType<
       Equal<
         EnsureGlobalServicesError,
+        | import("@lando/sdk/errors").RouteUrlBindingError
+        | import("@lando/sdk/errors").CaError
+        | DebuggerHostUnavailableError
         | ServiceNotReadyError
         | LoadGlobalPlanError
         | BuildError
@@ -234,14 +274,31 @@ describe("Engine plan-carrying error channels", () => {
         | SecretStoreUnavailableError
         | SecretReferenceInvalidError
         | ToolingExecError
+        | Effect.Error<ReturnType<typeof globalInstall>>
+        | AppResolveError
+        | StateStoreError
       >
     >(true);
     expect(true).toBe(true);
   });
 
-  test("RemoteSyncCommandError retains its pre-refactor members", () => {
-    assertType<Equal<RemoteSyncCommandError, LegacyRemoteSyncCommandError>>(true);
-    assertType<Equal<RemoteSyncCommandError, RemoteSyncError | AppPlanResolutionError>>(true);
+  test("Remote sync retains its errors and reports identity mismatches and missing consent", () => {
+    assertType<
+      Equal<
+        RemoteSyncCommandError,
+        LegacyRemoteSyncCommandError | AppResolveError | CommandConfirmationError | StateStoreError
+      >
+    >(true);
+    assertType<
+      Equal<
+        RemoteSyncCommandError,
+        | RemoteSyncError
+        | AppPlanResolutionError
+        | AppResolveError
+        | CommandConfirmationError
+        | StateStoreError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 

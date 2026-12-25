@@ -17,13 +17,18 @@ import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Layer, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
-import { planApp } from "../../src/planner/assemble.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
+import { planApp } from "../plan-app.ts";
 
-const listener = (port: number): EndpointPlan => ({ _tag: "internal", protocol: "http", port });
-const buildPlugin = (calls: string[], endpoint: number): ReturnType<typeof definePlugin> => {
+const listener = (port: number): EndpointPlan => ({ kind: "internal", protocol: "http", port });
+const buildPlugin = (
+  calls: string[],
+  endpoint: number,
+  invalid?: "app" | "service",
+): ReturnType<typeof definePlugin> => {
+  const metadata = Object.freeze({ "@test/resolution": Object.freeze({ listener: endpoint }) });
   const feature: ServiceFeatureDefinition = {
     id: "test.listener",
     priority: 700,
@@ -34,7 +39,7 @@ const buildPlugin = (calls: string[], endpoint: number): ReturnType<typeof defin
         expect("addEndpoint" in ctx).toBe(false);
         expect("addEnv" in ctx).toBe(false);
         expect(ctx.config.port).toBe(endpoint);
-        return [listener(endpoint)];
+        return invalid === "service" ? [{ ...listener(endpoint), port: 65536 }] : [`http:${endpoint}`];
       }),
     apply: () =>
       Effect.sync(() => {
@@ -49,12 +54,15 @@ const buildPlugin = (calls: string[], endpoint: number): ReturnType<typeof defin
     declareEndpoints: (ctx) =>
       Effect.sync(() => {
         calls.push("app-declaration");
-        expect("forEachSelected" in ctx).toBe(false);
+        expect("forEachMutable" in ctx).toBe(false);
         expect(ctx.selected.map((view) => view.serviceName)).toEqual(["web"]);
-        return { web: [{ ...listener(9000), name: "late" }] };
+        expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
+        return { web: invalid === "app" ? [{ ...listener(9000), port: 65536 }] : ["late=http:9000"] };
       }),
-    apply: () =>
+    apply: (ctx) =>
       Effect.sync(() => {
+        expect(ctx.selected[0]?.resolutionMetadata).toEqual(metadata);
+        ctx.forEachMutable((service) => expect(service.service.resolutionMetadata).toEqual(metadata));
         calls.push("app-apply");
       }),
   };
@@ -67,6 +75,7 @@ const buildPlugin = (calls: string[], endpoint: number): ReturnType<typeof defin
       Effect.succeed({
         base: "l337",
         normalizedConfig: service,
+        metadata,
         features: [{ id: feature.id, config: { port: endpoint } }],
       }),
   };
@@ -85,7 +94,39 @@ const buildPlugin = (calls: string[], endpoint: number): ReturnType<typeof defin
   });
 };
 
-test("lint declares service and app listeners without apply, certificates, provider or cache", async () => {
+test.each(["service", "app"] as const)(
+  "lint attributes invalid %s declarations to the plugin",
+  async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-bad-plugin-endpoint-"));
+    const registry = PluginRegistryLayer.layerWith({ app: false, user: false }, [
+      ...bundledPluginModules(),
+      buildPlugin([], 8080, kind),
+    ]);
+    try {
+      await writeFile(
+        join(root, ".lando.yml"),
+        emitYamlDocument({
+          name: "declarations",
+          services: { web: { type: "declaration", endpoints: ["http:80"] } },
+        }),
+      );
+      const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registry)));
+      const issue = result.violations.find(({ path }) => path[0] === "pluginEndpoints");
+      expect(issue?.path).toEqual(["pluginEndpoints", "web", 0, "port"]);
+      expect(issue?.message).toContain(
+        kind === "service"
+          ? "@test/declarations feature test.listener"
+          : "@test/declarations feature test.late-listener",
+      );
+      expect(issue?.message).not.toContain("65536");
+      expect(issue?.source).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("lint plans declared listeners without certificates, provider or cache", async () => {
   // Given
   const calls: string[] = [];
   const root = await mkdtemp(join(tmpdir(), "lando-declarations-"));
@@ -101,6 +142,7 @@ test("lint declares service and app listeners without apply, certificates, provi
         services: {
           web: {
             type: "declaration",
+            image: "alpine:3.22",
             certs: true,
             routes: [{ hostname: "app.lndo.site", endpoint: "late" }],
           },
@@ -132,7 +174,7 @@ test("lint declares service and app listeners without apply, certificates, provi
     );
     // Then
     expect(result.valid).toBe(true);
-    expect(calls).toEqual(["service-declaration", "app-declaration"]);
+    expect(calls).toEqual(["service-declaration", "app-declaration", "service-apply", "app-apply"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -150,35 +192,34 @@ test("planning consumes the projected declarations once before applying features
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       return yield* planApp(
-        yield* PluginRegistry,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        yield* compileTestLandofile(
-          {
-            name: "declarations",
-            services: {
-              web: {
-                type: "declaration",
-                home: false,
-                routes: [{ hostname: "app.lndo.site", endpoint: "late" }],
+        {
+          purpose: "create",
+          landofile: yield* compileTestLandofile(
+            {
+              name: "declarations",
+              services: {
+                web: {
+                  type: "declaration",
+                  image: "alpine:3.22",
+                  home: false,
+                  routes: [{ hostname: "app.lndo.site", endpoint: "late" }],
+                },
               },
             },
-          },
-          root,
-        ),
-        TestRuntimeProvider.capabilities,
-        root,
+            root,
+          ),
+          providerCapabilities: TestRuntimeProvider.capabilities,
+          appRoot: root,
+        },
+        Layer.succeed(PluginRegistry, yield* PluginRegistry),
       );
     }).pipe(Effect.provide(registry)),
   );
   // Then
   expect(calls).toEqual(["service-declaration", "app-declaration", "service-apply", "app-apply"]);
   expect(result.services[ServiceName.make("web")]?.endpoints).toEqual([
-    listener(8080),
-    { ...listener(9000), name: "late" },
+    { ...listener(8080), scan: { path: "/", okCodes: [] } },
+    { ...listener(9000), name: "late", scan: { path: "/", okCodes: [] } },
   ]);
   expect(result.routes[0]?.backend.port).toBe(9000);
 });
@@ -253,8 +294,10 @@ test("declarations receive original feature config before planner-owned SSH subs
       PluginRegistry.of({
         ...base,
         loadServiceType: (id) => (id === type.id ? Effect.succeed(type) : base.loadServiceType(id)),
-        loadServiceFeature: (id) =>
-          id === feature.id ? Effect.succeed(feature) : base.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : base.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
@@ -262,21 +305,21 @@ test("declarations receive original feature config before planner-owned SSH subs
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       return yield* planApp(
-        yield* PluginRegistry,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        yield* compileTestLandofile(
-          {
-            name: "original-config",
-            services: { web: { type: type.id, home: false, routes: ["original.lndo.site"] } },
-          },
-          "/srv/original-config",
-        ),
-        TestRuntimeProvider.capabilities,
-        "/srv/original-config",
+        {
+          purpose: "create",
+          landofile: yield* compileTestLandofile(
+            {
+              name: "original-config",
+              services: {
+                web: { type: type.id, image: "alpine:3.22", home: false, routes: ["original.lndo.site"] },
+              },
+            },
+            "/srv/original-config",
+          ),
+          providerCapabilities: TestRuntimeProvider.capabilities,
+          appRoot: "/srv/original-config",
+        },
+        Layer.succeed(PluginRegistry, yield* PluginRegistry),
       );
     }).pipe(Effect.provide(registry)),
   );

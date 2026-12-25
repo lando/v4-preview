@@ -1,7 +1,6 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { DEFAULT_SOURCE_LINK_BASE } from "../src/lib/frames.ts";
 
@@ -23,7 +22,7 @@ const MISSING_PAGE = join(DOCS_DIST, "guides", "tutorial", "app-lifecycle", "ind
 let capturedHtml = "";
 let missingHtml = "";
 let allHtml = "";
-let buildExitCode = -1;
+let buildExitCode: number | null = -1;
 let transcriptBytes: Uint8Array | undefined;
 
 /** Captured-output chrome only — Inspect's target label lives outside these blocks. */

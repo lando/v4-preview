@@ -1,32 +1,37 @@
 import * as os from "node:os";
-
-import { type Context, Effect } from "effect";
-
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import {
   LandofileValidationError,
   type PluginLoadError,
   type PluginManifestError,
   ServiceTypeCollisionError,
-  ServiceTypeError,
 } from "@lando/sdk/errors";
-import type { LogSource, ServiceConfig, ServicePlan, StorageScope } from "@lando/sdk/schema";
+import type {
+  BuildSecretPlan,
+  EndpointPlan,
+  LogSource,
+  ServiceConfig,
+  ServicePlan,
+  StorageScope,
+} from "@lando/sdk/schema";
+import { validationIssue } from "@lando/sdk/schema";
 import type {
   PluginRegistry,
   ServiceType,
   ServiceTypeHostFacts,
-  ServiceTypeProjectFileInput,
   ServiceTypeResolution,
 } from "@lando/sdk/services";
-
-import { validationIssue } from "@lando/sdk/schema";
-import type { EndpointPlan } from "@lando/sdk/schema";
+import { type Context, Effect } from "effect";
 import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "../services/base/l337.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../services/base/lando.ts";
+import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import type { ApplicationConfig, PreparedServiceComposition } from "../services/feature-preparation.ts";
+import type { AuthoredSecretFile } from "./authored-secret-files.ts";
 import type { ServiceHomeIntent } from "./home.ts";
 import type { ServiceConfigSource } from "./service-config-files.ts";
+
+export { servicePlanError, serviceTypeCollision } from "./service-errors.ts";
 
 export type ContributionRef = string | { readonly id: string };
 
@@ -36,7 +41,11 @@ export const contributionId = (entry: ContributionRef): string =>
 const imageIs = (image: string | undefined, name: string): boolean =>
   image === name || image?.startsWith(`${name}:`) === true;
 
-export const serviceTypeFor = (name: string, service: ServiceConfig): string => {
+export const serviceTypeFor = (
+  name: string,
+  service: ServiceConfig,
+  registeredTypeIds: readonly string[],
+): string => {
   if (service.type !== undefined) return service.type;
   const image = service.image;
   if (image?.startsWith("node:26")) return "node:26";
@@ -55,6 +64,8 @@ export const serviceTypeFor = (name: string, service: ServiceConfig): string => 
   if (image?.startsWith("ruby:3.3")) return "ruby:3.3";
   if (image?.startsWith("golang:1.22")) return "go:1.22";
   if (image?.startsWith("golang:1.23")) return "go:1.23";
+  const hasArtifact = image !== undefined || (service.build !== undefined && isComposeBuild(service.build));
+  if (hasArtifact && !registeredTypeIds.includes(name)) return "lando";
   return name;
 };
 
@@ -100,7 +111,7 @@ export const resolvePinnedArtifactTag = (
       new LandofileValidationError({
         message: `Service ${serviceName} requests version ${version} of service type ${serviceType.id}, but that ServiceType does not publish any supported versions. Use the bare type ${serviceType.id} or choose a ServiceType with shipped version metadata.`,
         remediation: `Use the bare type ${serviceType.id} or choose a ServiceType with shipped version metadata.`,
-        file: `${appRoot}/.lando.yml`,
+        file: appRoot,
         issues: [
           validationIssue(
             ["services", serviceName, "type"],
@@ -115,7 +126,7 @@ export const resolvePinnedArtifactTag = (
       new LandofileValidationError({
         message: `Service ${serviceName} requests unsupported version ${version} of service type ${serviceType.id}. Supported versions: ${[...declaredVersions].sort().join(", ")}.`,
         remediation: `Choose a supported version: ${[...declaredVersions].sort().join(", ")}.`,
-        file: `${appRoot}/.lando.yml`,
+        file: appRoot,
         issues: [
           validationIssue(
             ["services", serviceName, "type"],
@@ -131,7 +142,7 @@ export const resolvePinnedArtifactTag = (
     new LandofileValidationError({
       message: `Service type ${serviceType.id} declares supported version ${version} but does not publish an artifact for supported version ${version}. Fix the ServiceType metadata before using this version.`,
       remediation: "Fix the ServiceType metadata before using this version.",
-      file: `${appRoot}/.lando.yml`,
+      file: appRoot,
       issues: [
         validationIssue(
           ["services", serviceName, "type"],
@@ -161,61 +172,11 @@ export const unsupportedServiceType = (
     message: `Unsupported service type ${serviceType} for service ${serviceName}.${remediation}`,
     remediation:
       remediation.trim() || "Install a plugin that provides this service type, or choose a registered type.",
-    file: `${appRoot}/.lando.yml`,
+    file: appRoot,
     issues: [
       validationIssue(
         ["services", serviceName, "type"],
         `Unsupported service type ${serviceType} for service ${serviceName}.${remediation}`,
-      ),
-    ],
-  });
-};
-
-export const serviceTypeCollision = (
-  appRoot: string,
-  serviceName: string,
-  error: ServiceTypeCollisionError,
-): LandofileValidationError =>
-  new LandofileValidationError({
-    message: error.remediation === undefined ? error.message : `${error.message} ${error.remediation}`,
-    remediation: error.remediation ?? "Remove or rename the conflicting service type registration.",
-    file: `${appRoot}/.lando.yml`,
-    issues: [
-      validationIssue(
-        ["services", serviceName, "type"],
-        error.remediation === undefined ? error.message : `${error.message} ${error.remediation}`,
-      ),
-    ],
-  });
-
-export const servicePlanError = (appRoot: string, serviceName: string, cause: unknown) => {
-  if (cause instanceof LandofileValidationError) return cause;
-  return new LandofileValidationError({
-    message: cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
-    remediation: `Correct the configuration of service ${serviceName}.`,
-    file: `${appRoot}/.lando.yml`,
-    issues:
-      cause instanceof ServiceTypeError && cause.issues !== undefined && cause.issues.length > 0
-        ? cause.issues.map((issue) => ({ ...issue, path: ["services", serviceName, ...issue.path] }))
-        : [
-            validationIssue(
-              ["services", serviceName],
-              cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
-            ),
-          ],
-  });
-};
-
-export const appFeatureError = (appRoot: string, cause: unknown) => {
-  if (cause instanceof LandofileValidationError) return cause;
-  return new LandofileValidationError({
-    message: cause instanceof Error ? cause.message : "Invalid app-feature composition.",
-    remediation: "Correct the app-feature configuration or remove the failing feature.",
-    file: `${appRoot}/.lando.yml`,
-    issues: [
-      validationIssue(
-        ["appFeatures"],
-        cause instanceof Error ? cause.message : "Invalid app-feature composition.",
       ),
     ],
   });
@@ -233,12 +194,13 @@ export interface ResolvedService {
   readonly serviceType: ServiceType;
   readonly resolution: ServiceTypeResolution;
   readonly logSources: ReadonlyArray<LogSource>;
+  readonly plannedPort?: ServicePlan["plannedPort"];
   readonly prepared: PreparedServiceComposition;
   readonly endpointContributions: readonly EndpointPlan[];
   readonly applicationConfigs: ReadonlyMap<number, ApplicationConfig>;
   readonly resolvedArtifactTag: string | undefined;
   readonly envFileInputs: ReadonlyArray<{ readonly source: string; readonly hash: string }>;
-  readonly projectFiles: ReadonlyArray<ServiceTypeProjectFileInput>;
+  readonly projectFiles: readonly import("./project-files.ts").PlannedProjectFile[];
   readonly configSourceInputs: ReadonlyArray<ServiceConfigSource>;
 }
 
@@ -248,14 +210,22 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
   base: entry.resolution.base,
   normalizedConfig: entry.resolution.normalizedConfig,
   tooling: entry.resolution.tooling ?? {},
+  launchers: entry.resolution.launchers ?? {},
   connectionClientNames: entry.resolution.connectionClientNames ?? [],
   ...(entry.resolution.connection === undefined ? {} : { connection: entry.resolution.connection }),
   ...(entry.resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: entry.resolution.nonSqlCreds }),
+  ...(entry.resolution.keyValueEndpoint === undefined
+    ? {}
+    : { keyValueEndpoint: entry.resolution.keyValueEndpoint }),
+  ...(entry.resolution.generatedCertificateEndpoint === undefined
+    ? {}
+    : { generatedCertificateEndpoint: entry.resolution.generatedCertificateEndpoint }),
   logSources: entry.logSources,
   features: entry.prepared.features.map((feature) => ({
     id: feature.id,
     index: feature.index,
     priority: feature.definition.priority,
+    // Generated feature config also carries service-owned contracts, such as data-version evidence.
     originalConfig: feature.originalRawConfig,
     applicationConfig: entry.applicationConfigs.get(feature.index) ?? { _tag: "Original" },
   })),
@@ -267,6 +237,9 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
   })),
   metadata: entry.resolution.metadata ?? {},
   configSourceInputs: entry.configSourceInputs,
+  ...(entry.serviceType.identity?.projectUserDefault === undefined
+    ? {}
+    : { launcherScopedIdentity: entry.serviceType.identity }),
   ...(entry.resolvedArtifactTag === undefined ? {} : { resolvedArtifactTag: entry.resolvedArtifactTag }),
 });
 
@@ -278,15 +251,49 @@ export type AuthoredStorageInfo = {
 
 export type PlannedServiceDraft = {
   readonly name: string;
+  readonly extraArgsProcess?: Pick<ServicePlan, "command" | "entrypoint">;
+  readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
+  readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
+  /** Authored `build.prepare` steps, run by a generated job before the service starts. */
+  readonly buildPrepare?: ReadonlyArray<Exclude<import("@lando/sdk/schema").BuildScriptStep, string>>;
+  /**
+   * Environment variable names a service feature left for the planner to fill
+   * from this service's own primary concrete route hostname.
+   */
+  readonly routeHostnameEnv?: readonly string[];
   readonly authoredStorage: ServiceConfig["storage"];
+  /**
+   * The author's Landofile `command:` after type normalization and launcher
+   * lowering, recorded only when the Landofile sets one, and the planned field
+   * that runs it: a derived service runs it as its entrypoint. Supervision
+   * compares that planned field against it.
+   */
+  readonly authoredCommand?: {
+    readonly runsAs: "command" | "entrypoint";
+    readonly argv: ServicePlan["command"];
+  };
   readonly hostnames: ReadonlyArray<string>;
   readonly authoredArtifact: ServicePlan["artifact"];
+  readonly pullPolicy: ServicePlan["pullPolicy"];
   readonly authored: ResolvedService["authored"];
   readonly homeIntent: ServiceHomeIntent;
   readonly draft: AppFeatureServiceDraft;
+  /** A clone's own `user:`, kept apart from the inherited parent `user:`. */
+  readonly cloneLocalUser?: string;
   readonly logSources: ReadonlyArray<LogSource>;
+  readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly keyValueEndpoint?: ServicePlan["keyValueEndpoint"];
+  readonly dotenv?: ServicePlan["dotenv"];
+  readonly secretFiles?: readonly AuthoredSecretFile[];
+  readonly buildSecrets?: readonly BuildSecretPlan[];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
+  /**
+   * Service whose name keys this entry's service-scoped stores. Cloned
+   * companions share their parent's stores, so store names must follow the
+   * owner while identity, issue paths, and diagnostics keep the clone name.
+   */
+  readonly storeOwner?: string;
 };
 
 export const baseDefaultFeatureIds = (base: ServiceTypeResolution["base"]): ReadonlyArray<string> =>

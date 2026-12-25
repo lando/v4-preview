@@ -1,0 +1,7 @@
+name: build-steps-runtime-settings
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      GREETING: first

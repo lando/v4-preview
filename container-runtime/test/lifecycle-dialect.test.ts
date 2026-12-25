@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Exit } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -10,49 +8,37 @@ import {
   type ServicePlan,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { DateTime, Effect, Exit } from "effect";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
-import { commonContainerLabels } from "../src/plan.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
-import { bringUp } from "../src/podman/bring-up.ts";
+import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("lifecycle-dialect-app");
 const serviceName = ServiceName.make("web");
 const ctx = { providerId: "docker", remediation: "Repair Docker and retry.", env: {} } as const;
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "generic",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "example/web:latest" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-09-20T00:00:00Z"),
     source: "container-runtime/lifecycle-dialect.test.ts",
     runtime: 4,
   },
-  extensions: {},
-};
-const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Lifecycle Dialect App",
   slug: "lifecycle-dialect-app",
   root: AbsolutePath.make("/tmp/lifecycle-dialect-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: service.metadata,
-  extensions: {},
-};
+});
 
 const makeBringUpApi = (
   createResponses: ReadonlyArray<EngineHttpResponse> = [{ status: 201, body: "{}" }],
@@ -65,6 +51,9 @@ const makeBringUpApi = (
     request: (request) =>
       Effect.sync(() => {
         requests.push(request);
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           return { status: 404, body: "{}" };
         }
@@ -79,7 +68,7 @@ const makeBringUpApi = (
             ? {
                 status: 200,
                 body: JSON.stringify({
-                  Id: "lando-lifecycle-dialect-app-web-id",
+                  Id: "lando-lifecycle-dialect-app--web-id",
                   Config: { Labels: commonContainerLabels(options.plan ?? plan, service) },
                   State: { Running: true, Status: "running" },
                 }),
@@ -186,7 +175,7 @@ describe("lifecycle dialect", () => {
       method: "POST",
       path: "/networks/lando_bridge_network/connect",
       body: {
-        Container: "lando-lifecycle-dialect-app-web",
+        Container: "lando-lifecycle-dialect-app--web",
         EndpointConfig: { Aliases: ["web.lifecycle-dialect-app.internal"] },
       },
     });
@@ -198,10 +187,64 @@ describe("lifecycle dialect", () => {
     });
   });
 
+  test.each([
+    { dialect: dockerLifecycleDialect, startInterval: false, floors: ["1.48"] },
+    { dialect: dockerLifecycleDialect, startInterval: true, floors: ["1.48", "1.44"] },
+    { dialect: libpodLifecycleDialect, startInterval: true, floors: ["1.44"] },
+    { dialect: libpodLifecycleDialect, startInterval: false, floors: undefined },
+  ] as const)(
+    "$dialect.engine create with start interval $startInterval asks for API floors $floors",
+    async ({ dialect, startInterval, floors }) => {
+      // Given a service whose native healthcheck may carry a start interval
+      const extensions = startInterval ? { compose: { healthcheck: { start_interval: "2s" } } } : {};
+      const appliedPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };
+      const fake = makeBringUpApi([{ status: 201, body: "{}" }], { plan: appliedPlan });
+      // When
+      await Effect.runPromise(bringUp(appliedPlan, { api: fake.api, ctx, dialect }));
+      // Then the create request names every API floor its fields need
+      const create = fake.requests.find((request) => request.path.startsWith("/containers/create?"));
+      expect(create?.minimumApiVersions).toEqual(floors);
+    },
+  );
+
+  test.each([
+    { dialect: libpodLifecycleDialect, logConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
+    {
+      dialect: dockerLifecycleDialect,
+      logConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+    },
+  ] as const)(
+    "$dialect.engine create bounds log storage to about 30 MB when the service authors no logging",
+    async ({ dialect, logConfig }) => {
+      // Given
+      const fake = makeBringUpApi();
+      // When
+      await Effect.runPromise(bringUp(plan, { api: fake.api, ctx, dialect }));
+      // Then
+      const create = fake.requests.find((request) => request.path.startsWith("/containers/create?"));
+      expect(create?.body).toHaveProperty("HostConfig.LogConfig", logConfig);
+    },
+  );
+
+  test.each([{ dialect: libpodLifecycleDialect }, { dialect: dockerLifecycleDialect }] as const)(
+    "$dialect.engine create sends authored logging alone, with none of the default bound",
+    async ({ dialect }) => {
+      // Given a service that names a driver and no size options
+      const extensions = { compose: { logging: { driver: "journald" } } };
+      const appliedPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };
+      const fake = makeBringUpApi([{ status: 201, body: "{}" }], { plan: appliedPlan });
+      // When
+      await Effect.runPromise(bringUp(appliedPlan, { api: fake.api, ctx, dialect }));
+      // Then
+      const create = fake.requests.find((request) => request.path.startsWith("/containers/create?"));
+      expect(create?.body).toHaveProperty("HostConfig.LogConfig", { Type: "journald" });
+    },
+  );
+
   for (const dialect of [dockerLifecycleDialect, libpodLifecycleDialect]) {
     test(`${dialect.engine} uses explicit shared-only membership without a later connect`, async () => {
       // Given
-      const globalPlan: AppPlan = {
+      const globalPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("not-a-magic-id"),
         name: "global",
@@ -212,7 +255,8 @@ describe("lifecycle dialect", () => {
           sharedCrossAppNetwork: true,
           perAppBridge: false,
         }),
-      };
+        primaryService: plan.primaryService,
+      });
       const fake = makeBringUpApi();
 
       // When
@@ -282,7 +326,7 @@ describe("lifecycle dialect", () => {
         method: "POST",
         path: "/networks/lando_bridge_network/connect",
         body: {
-          Container: "lando-lifecycle-dialect-app-web",
+          Container: "lando-lifecycle-dialect-app--web",
           EndpointConfig: { Aliases: ["web.lifecycle-dialect-app.internal"] },
         },
       },
@@ -290,7 +334,7 @@ describe("lifecycle dialect", () => {
   });
 
   test("reattaches a global container on later Docker bring-ups without connecting redundantly on creation", async () => {
-    const globalPlan: AppPlan = {
+    const globalPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("global"),
       slug: "global",
@@ -300,7 +344,8 @@ describe("lifecycle dialect", () => {
         sharedCrossAppNetwork: true,
         perAppBridge: false,
       }),
-    };
+      primaryService: plan.primaryService,
+    });
     const fake = makeBringUpApi(undefined, { plan: globalPlan });
     const options = { api: fake.api, ctx, dialect: dockerLifecycleDialect };
 
@@ -316,7 +361,7 @@ describe("lifecycle dialect", () => {
         method: "POST",
         path: "/networks/lando_bridge_network/connect",
         body: {
-          Container: "lando-global-web",
+          Container: "lando-global--web",
           EndpointConfig: { Aliases: ["web.global.internal"] },
         },
       },
@@ -347,13 +392,50 @@ describe("lifecycle dialect", () => {
     expect(fake.requests.filter((request) => request.path.startsWith("/containers/create?"))).toHaveLength(2);
   });
 
+  test("fails a missing-image create for a Lando-built image without a forced pull", async () => {
+    // Given Docker reports the built image missing at create time.
+    const fake = makeBringUpApi([{ status: 404, body: '{"message":"No such image: lando-build-web"}' }]);
+    const forces: boolean[] = [];
+    const builtPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: {
+        [serviceName]: makeServicePlanFixture({
+          ...service,
+          artifact: { kind: "ref", ref: "lando-build-web", origin: "build" },
+        }),
+      },
+      primaryService: plan.primaryService,
+    });
+
+    // When
+    const error = await Effect.runPromise(
+      Effect.flip(
+        bringUp(builtPlan, {
+          api: fake.api,
+          ctx,
+          dialect: dockerLifecycleDialect,
+          ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.asVoid),
+          retryCreateOnMissingImage: true,
+        }),
+      ),
+    );
+
+    // Then
+    expect(error).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      remediation: "Run `lando rebuild -s web` to build it again.",
+    });
+    expect(forces).toEqual([false]);
+    expect(fake.requests.filter((request) => request.path.startsWith("/containers/create?"))).toHaveLength(1);
+  });
+
   test("does not ensure or pull-pin a build-only service", async () => {
     const fake = makeBringUpApi();
     const calls: string[] = [];
-    const buildPlan: AppPlan = {
+    const buildPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           artifact: {
             kind: "build",
@@ -361,9 +443,10 @@ describe("lifecycle dialect", () => {
             specInline: "FROM scratch",
           },
           extensions: { compose: { build: { platforms: ["linux/amd64"] } } },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     const exit = await Effect.runPromiseExit(
       bringUp(buildPlan, {
@@ -387,6 +470,10 @@ describe("lifecycle dialect", () => {
       request: (request) =>
         Effect.sync(() => {
           requests.push(request);
+          if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+            return { status: 200, body: "[]" };
+          }
+          if (request.path === "/volumes") return { status: 200, body: '{"Volumes":[]}' };
           return { status: 404, body: "{}" };
         }),
     };

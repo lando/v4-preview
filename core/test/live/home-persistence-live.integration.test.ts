@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { engineInfoArchitecture } from "@lando/container-runtime/capabilities";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
-import { AppInfoResultSchema } from "@lando/engine/operations/info";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeLandoPaths } from "@lando/paths";
 import { mvpProviderCapabilities } from "@lando/provider-lando";
 import { makePodmanApiClient, podmanCapabilitiesForPlatform } from "@lando/provider-podman";
+import { InfoAppResult } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { decodeInfoCliEnvelope } from "./convergence-cli.ts";
 import { selectCatalogHomes } from "./home-persistence-fixture.ts";
@@ -97,7 +97,7 @@ test.skipIf(socket === undefined)(
         ],
         {
           cwd: root,
-          env: { ...env, LANDO_PROVIDER: providerId, LANDO_TELEMETRY_ENABLED: "false" },
+          env: { ...env, LANDO_PROVIDER: providerId },
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
@@ -118,7 +118,7 @@ test.skipIf(socket === undefined)(
       const result = await lando(["info", "--format=json"]);
       const envelope = decodeInfoCliEnvelope(result.stdout);
       expect(envelope.ok, result.stdout).toBe(true);
-      return Schema.decodeUnknownSync(AppInfoResultSchema)(envelope.result);
+      return Schema.decodeUnknownSync(InfoAppResult)(envelope.result);
     };
     const homeFor = async (service: string) => {
       const home = (await info()).services.find((row) => row.service === service)?.home;
@@ -228,7 +228,7 @@ test.skipIf(socket === undefined)(
       throw error;
     } finally {
       try {
-        await lando(["destroy", "--yes", "--volumes", "--format=json"]);
+        await lando(["destroy", "--yes", "--volumes", "--purge-caches", "--format=json"]);
       } finally {
         // A failed cleanup assertion must not leave this test's retained stores or build images behind.
         const filters = encodeURIComponent(JSON.stringify({ label: [`dev.lando.volume-owner=${root}`] }));
@@ -246,12 +246,11 @@ test.skipIf(socket === undefined)(
           .flatMap((image) => image.RepoTags ?? [])
           .filter((tag) =>
             persistedHomes.some(({ service }) =>
-              tag
-                .replace(/^(localhost|docker.io\/library)\//u, "")
-                .startsWith(`lando-build-${providerId}-${service}-`),
+              new RegExp(`^lando-build-[0-9a-f]{8}-${providerId}-${service}-`, "u").test(
+                tag.replace(/^(localhost|docker.io\/library)\//u, ""),
+              ),
             ),
-          )
-          .sort((left, right) => Number(left.includes("-base:")) - Number(right.includes("-base:")));
+          );
         const pulledTags = afterImages
           .filter((image) => !beforeImages.has(image.Id))
           .flatMap((image) =>

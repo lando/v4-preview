@@ -1,0 +1,12 @@
+name: vendor-shadow-build-demo
+primary: app
+services:
+  app:
+    type: "php:8.4"
+    appMount:
+      target: /app
+      excludes:
+        - vendor
+    build:
+      app:
+        - composer install

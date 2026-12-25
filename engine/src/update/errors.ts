@@ -1,8 +1,21 @@
 /** Update operation error contracts. */
-import { Schema } from "effect";
 
-import type { LandoCommandError } from "@lando/sdk/errors";
+import type {
+  BunSelfReentryError,
+  ConfigError,
+  FileIoError,
+  LandoCommandError,
+  NotImplementedError,
+  PluginManifestError,
+  PluginOperationError,
+  PluginPackageOperationError,
+  PluginTrustRequiredError,
+  ProcessExecError,
+  ProcessTimeoutError,
+} from "@lando/sdk/errors";
 import { UpdateChannel as UpdateChannelSchema } from "@lando/sdk/schema";
+import type { InteractionError } from "@lando/sdk/services";
+import { Schema } from "effect";
 import type { InstallOwnershipError } from "../install/owned-executable.ts";
 
 const Remediation = Schema.NonEmptyString.check(Schema.isPattern(/\S/u));
@@ -107,6 +120,17 @@ export class UpdatePermissionError extends Schema.TaggedError<UpdatePermissionEr
 ) {}
 
 export type UpdateError =
+  | BunSelfReentryError
+  | ConfigError
+  | FileIoError
+  | InteractionError
+  | NotImplementedError
+  | PluginManifestError
+  | PluginOperationError
+  | PluginPackageOperationError
+  | PluginTrustRequiredError
+  | ProcessExecError
+  | ProcessTimeoutError
   | InstallOwnershipError
   | LandoCommandError
   | UpdateNetworkError

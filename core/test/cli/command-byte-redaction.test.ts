@@ -3,6 +3,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { Renderer } from "@lando/sdk/services";
 import { Context, Effect, Schema } from "effect";
+import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { pluginOwnedCommandEffect } from "../../src/cli/run-plugin-owned-command.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -21,7 +22,7 @@ for (const mode of ["plugin-run", "plugin-render", "event-run"] as const) {
       id: "plain",
       capabilities: RENDERER_CAPABILITIES_NONE,
       message: { info: () => Effect.void, warn: () => Effect.void, error: () => Effect.void },
-      output: { stdout: write("stdout"), stderr: write("stderr") },
+      output: { stdout: write("stdout"), stderr: write("stderr"), document: () => Effect.void },
     });
     const body = Effect.gen(function* () {
       yield* (yield* RedactionService).registerValues([secret]);
@@ -47,7 +48,7 @@ for (const mode of ["plugin-run", "plugin-render", "event-run"] as const) {
             Context.add(Renderer, renderer),
             Context.add(RedactionService, redaction),
           ),
-          [{ spec, status: { kind: "implemented" } }],
+          [builtInEntryForSpec(spec)],
         ).run({ command: spec.id, flags: {}, args: {}, argv: [], cwd: process.cwd() }),
       );
     } else {

@@ -1,8 +1,10 @@
 import { join } from "node:path";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { LandofileLockMismatchError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { LandofileShape, TaggedErrorJson } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { displaySource } from "@lando/source-acquisition";
+import { Effect, Schema, type Scope } from "effect";
 import {
   LOCK_REMEDIATION,
   type LandofileIncludeDeps,
@@ -10,12 +12,18 @@ import {
   type ResolveIncludesError,
   resolveCacheRoot,
 } from "./include-context.ts";
+import { inspectIncludeComposition } from "./include-load-stage.ts";
 import { byCodepointString, lockValue, parseLockEntries } from "./include-lockfile.ts";
-import { authoredIncludeEntries } from "./include-source.ts";
+import { loadIncludePins } from "./include-pins.ts";
+import { withIncludeSourceSession } from "./include-sources.ts";
 import { resolveTree } from "./include-tree.ts";
+import { includeVerifyConditions } from "./include-verify-conditions.ts";
+import type { PresentLandofileLayer } from "./layers.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
+import { createLoadFailureRecorder } from "./load-failures.ts";
 import type { LandofileLoadScope } from "./pipeline/materialize.ts";
 import type { LandofileRuntimePorts } from "./ports.ts";
+import { type AuthoredDocument, authoredDocumentFrom } from "./provenance.ts";
 
 export type IncludeVerifyStatus = "ok" | "mismatch" | "missing" | "stale";
 export interface IncludeVerifyEntry {
@@ -23,6 +31,7 @@ export interface IncludeVerifyEntry {
   readonly status: IncludeVerifyStatus;
   readonly expected: string | null;
   readonly actual: string | null;
+  readonly condition?: "disabled";
 }
 export interface IncludeVerifyMismatch {
   readonly _tag: "LandofileLockMismatchError";
@@ -34,12 +43,18 @@ export interface IncludeVerifyMismatch {
   readonly remediation: string;
 }
 export interface IncludeVerifyReport {
+  readonly failures: readonly (typeof TaggedErrorJson.Type)[];
   readonly lockfilePath: string;
   readonly entries: ReadonlyArray<IncludeVerifyEntry>;
   readonly mismatches: ReadonlyArray<IncludeVerifyMismatch>;
   readonly ok: boolean;
 }
 export interface VerifyLandofileIncludesOptions {
+  readonly validate?: Effect.Effect<void, ResolveIncludesError>;
+  readonly layers?: readonly {
+    readonly layer: PresentLandofileLayer;
+    readonly landofile: AuthoredDocument;
+  }[];
   readonly loadScope: LandofileLoadScope;
   readonly landofile: LandofileShape;
   readonly appRoot: string;
@@ -59,38 +74,91 @@ const verifyMismatchMessage = (source: string, status: IncludeVerifyStatus): str
 };
 export const verifyLandofileIncludes = Effect.fn("Landofile.verifyIncludes")(function* (
   options: VerifyLandofileIncludesOptions,
-): Effect.fn.Return<IncludeVerifyReport, ResolveIncludesError> {
+): Effect.fn.Return<IncludeVerifyReport, ResolveIncludesError, Scope.Scope> {
   const lockfilePath = options.lockfilePath ?? join(options.appRoot, ".lando.lock.yml");
-  const existing = yield* parseLockEntries(options.stateStore, options.appRoot, lockfilePath);
-  const includes = authoredIncludeEntries(options.landofile);
-  const ctx: ResolveContext = {
-    appRoot: options.appRoot,
-    sourceRoot: options.appRoot,
-    userOwned: false,
-    cacheRoot: yield* resolveCacheRoot(options.cacheRoot, options.ports),
-    lockfilePath,
-    deps: options.deps ?? {},
-    maxDepth: options.maxDepth ?? 8,
-    mode: "verify",
-    lockEntries: existing,
-    loadScope: options.loadScope,
-    stagedLocks: new Map(),
-    walk: { selectors: new Map(), issues: new Map(), complete: true },
-    noNetwork: false,
-    loadPolicy: DEFAULT_LANDOFILE_LOAD_POLICY,
-    ...(options.ports === undefined ? {} : { ports: options.ports }),
-    stateStore: options.stateStore,
-  };
-  if (includes.length > 0)
-    yield* resolveTree(
-      options.landofile,
-      ctx,
-      0,
-      [options.appRoot],
-      join(options.appRoot, ".lando.yml"),
-      "canonical",
-      3,
-    );
+  const recorder = options.loadScope.recorder ?? createLoadFailureRecorder();
+  const pins = yield* loadIncludePins({
+    pins: parseLockEntries(options.stateStore, options.appRoot, lockfilePath),
+    lockfile: lockfilePath,
+    recorder,
+  });
+  const existing = pins.entries;
+  const layers = options.layers ?? [
+    {
+      landofile: authoredDocumentFrom(options.landofile, {
+        file: join(options.appRoot, ".lando.yml"),
+        layer: "canonical",
+        path: [],
+      }),
+      layer: {
+        filePath: join(options.appRoot, ".lando.yml"),
+        layer: "canonical" as const,
+        order: 3 as const,
+      },
+    },
+  ];
+  const conditions = includeVerifyConditions(
+    layers.map(({ layer, landofile }) => ({
+      file: layer.filePath,
+      document: landofile.value,
+    })),
+    options.loadScope,
+  );
+  const cacheRoot = yield* resolveCacheRoot(options.cacheRoot, options.ports);
+  const ctx = yield* withIncludeSourceSession(
+    {
+      cacheRoot,
+      stateStore: options.stateStore,
+      ports: options.ports,
+      deps: options.deps,
+    },
+    (sourceSession) =>
+      Effect.gen(function* () {
+        const ctx: ResolveContext = {
+          observeInclude: conditions.observeInclude,
+          recorder,
+          pendingSites: options.loadScope.pendingSites,
+          lockAvailable: pins.available,
+          appRoot: options.appRoot,
+          sourceRoot: options.appRoot,
+          userOwned: false,
+          cacheRoot,
+          lockfilePath,
+          deps: options.deps ?? {},
+          maxDepth: options.maxDepth ?? 8,
+          mode: "verify",
+          lockEntries: existing,
+          loadScope: { ...options.loadScope, includeMode: "all" },
+          stagedLocks: new Map(),
+          walk: {
+            selectors: new Map(),
+            issues: new Map(),
+            complete: pins.available && recorder.failures.length === 0,
+          },
+          networkPolicy: "online",
+          loadPolicy: DEFAULT_LANDOFILE_LOAD_POLICY,
+          ...(options.ports === undefined ? {} : { ports: options.ports }),
+          ...(sourceSession === undefined ? {} : { sourceSession }),
+        };
+        const resolved = [];
+        for (const item of layers)
+          resolved.push(
+            yield* resolveTree(item.landofile, ctx, {
+              depth: 0,
+              stack: [options.appRoot],
+              source: item.layer.filePath,
+              layer: item.layer.layer,
+              order: item.layer.order,
+            }),
+          );
+        yield* inspectIncludeComposition(resolved, {
+          appRoot: options.appRoot,
+          scope: { ...options.loadScope, includeMode: "all" },
+          recorder,
+        });
+        return ctx;
+      }),
+  );
   const staged = ctx.stagedLocks;
   const sources = [
     ...new Set([...(ctx.walk.complete ? existing.keys() : []), ...staged.keys(), ...ctx.walk.issues.keys()]),
@@ -114,20 +182,42 @@ export const verifyLandofileIncludes = Effect.fn("Landofile.verifyIncludes")(fun
         : fresh !== undefined
           ? "missing"
           : "stale");
-    entries.push({ source, status, expected, actual });
+    const disabled = conditions.disabledSources.get(source) === true;
+    entries.push({
+      source,
+      status,
+      expected,
+      actual,
+      ...(disabled ? { condition: "disabled" as const } : {}),
+    });
     if (status !== "ok")
       mismatches.push(
         encodeLockMismatch(
           new LandofileLockMismatchError({
-            message: verifyMismatchMessage(source, status),
+            message: displaySource(verifyMismatchMessage(source, status)),
             lockfile: lockfilePath,
-            source,
+            source: displaySource(source),
             expected: expected ?? MISSING_LOCK_VALUE,
             actual: actual ?? MISSING_LOCK_VALUE,
-            remediation: LOCK_REMEDIATION,
+            remediation:
+              disabled && status === "missing"
+                ? "This include is disabled here. Run lando app:includes:update to pin it so every environment resolves the same revision."
+                : LOCK_REMEDIATION,
           }),
         ),
       );
   }
-  return { lockfilePath, entries, mismatches, ok: mismatches.length === 0 };
-});
+  const failures = recorder.failures.map(taggedErrorJson);
+  const ok = failures.length === 0 && mismatches.length === 0;
+  if (ok) {
+    yield* Effect.forEach(recorder.effectiveChecks, (check) => check);
+    if (options.validate !== undefined) yield* options.validate;
+  }
+  return {
+    lockfilePath,
+    entries,
+    mismatches,
+    failures,
+    ok,
+  };
+}, Effect.scoped);

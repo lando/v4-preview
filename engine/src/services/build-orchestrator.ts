@@ -1,296 +1,105 @@
-import { Context, DateTime, Effect, Layer } from "effect";
-
-import { ProviderInternalError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
-import type { Redactor } from "@lando/sdk/secrets";
-import type { ArtifactRef, ProviderError } from "@lando/sdk/services";
+import { annotateFailureRole, mapFailures } from "@lando/sdk/command-result";
+import {
+  type ServiceName,
+  type ServicePlan,
+  type StartedServiceArtifact,
+  clonedServiceParent,
+} from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
+  EnvironmentValueResolver,
   EventService,
   PathsService,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-
-import { RedactionService } from "@lando/redaction/service";
-import { identityRedactor } from "@lando/sdk/command-result";
-import { commandWarningsUseMachineOutput, recordCommandWarning } from "../landofile/command-warnings.ts";
-import { collectAppPlanRedactionTokens } from "./app-plan-redaction.ts";
+import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
+import { captureHostProbeRunners, validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.ts";
 import { runAppBuild } from "./build-app-runner.ts";
+import { buildStepFor } from "./build-artifact-cache.ts";
+import { publishArtifactBuildStepSkip, redactedBuildContext } from "./build-artifact-events.ts";
+import { artifactBuildStoreKey } from "./build-artifact-name.ts";
+import { ArtifactOutcomesRef, artifactOutcomesForPlan } from "./build-artifact-outcomes.ts";
+import { projectArtifacts } from "./build-artifact-projection.ts";
+import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
+import { openArtifactBuildResults } from "./build-artifact-results.ts";
+import { buildService } from "./build-artifact-service.ts";
 import {
-  type ArtifactBuildStep,
-  publishArtifactBuildStepSkip,
-  redactedBuildContext,
-} from "./build-artifact-events.ts";
-import { runProviderBuild, serviceWithArtifact } from "./build-artifact-runner.ts";
-import { buildKeyForService } from "./build-key.ts";
-import { findCompleteBuildResult, openScratchBuildResults, recordBuildResult } from "./build-results.ts";
-import { type BuildTaskProgress, makeBuildTaskProgress } from "./build-task-progress.ts";
-import { makeBuildTranscriptPath } from "./build-transcript.ts";
-
-export { BuildOrchestrator } from "@lando/sdk/services";
-
-const timestamp = DateTime.now;
-
-const isScratchPlan = (plan: AppPlan): boolean => String(plan.id).startsWith("scratch-");
+  type PlannedServices,
+  artifactBuildTargets,
+  sharedBuildSource,
+  withSharedArtifacts,
+} from "./build-artifact-sharing.ts";
+import { BuildOwner } from "./build-owner.ts";
+import { registerBuildRedaction } from "./build-redaction.ts";
+import { buildResultsError } from "./build-results.ts";
+import { openBuildSecrets } from "./build-secrets.ts";
+import { BuildSourceStore } from "./build-source-store.ts";
+import { makeBuildTaskProgress } from "./build-task-progress.ts";
+import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
+import { reportAllUnavailable } from "./needed-secrets.ts";
 
 const SelectedProvider = Context.Reference<RuntimeProviderShape | undefined>(
   "@lando/engine/SelectedBuildProvider",
-  {
-    defaultValue: (): RuntimeProviderShape | undefined => undefined,
-  },
+  { defaultValue: (): RuntimeProviderShape | undefined => undefined },
 );
+
+/**
+ * The artifact builds one lifecycle operation shares. A step that needs a service's image before
+ * the operation's own build (an ephemeral `pre-start` step) builds it with the operation's
+ * `refresh`; within the operation each service is refreshed once, and later builds reuse that
+ * result instead of refreshing it again.
+ */
+export interface OperationBuilds {
+  readonly refresh: boolean;
+  readonly built: Map<ServiceName, string>;
+}
+
+export const OperationBuildsRef = Context.Reference<OperationBuilds | undefined>(
+  "@lando/engine/OperationBuilds",
+  { defaultValue: (): OperationBuilds | undefined => undefined },
+);
+
+export const withOperationBuilds = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  options: { readonly refresh: boolean },
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() =>
+    effect.pipe(Effect.provideService(OperationBuildsRef, { refresh: options.refresh, built: new Map() })),
+  );
 
 export const withBuildProvider = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   provider: RuntimeProviderShape,
 ): Effect.Effect<A, E, R> => effect.pipe(Effect.provideService(SelectedProvider, provider));
 
-const buildStepFor = (
-  provider: RuntimeProviderShape,
-  service: ServicePlan,
-): Effect.Effect<ArtifactBuildStep, ProviderInternalError> =>
-  buildKeyForService(provider, service).pipe(
-    Effect.map((buildKey) => ({
-      phase: "artifact" as const,
-      service,
-      buildKey,
-    })),
-  );
-
-const mapBuildCacheError = (providerId: string, cause: unknown) =>
-  new ProviderInternalError({
-    providerId,
-    operation: "buildResults",
-    message: "Unable to access the scratch build-results cache.",
-    cause,
-    remediation:
-      "Re-run the command after checking provider logs; if it persists, report the internal provider error.",
-  });
-
-const transcriptPathFor = (userDataRoot: string, plan: AppPlan, step: ArtifactBuildStep) =>
-  makeBuildTranscriptPath({
-    userDataRoot,
-    appId: String(plan.id),
-    phase: step.phase,
-    serviceName: String(step.service.name),
-    buildKey: step.buildKey,
-    scratch: isScratchPlan(plan),
-  });
-
-const resolveSourceArtifact = (
-  provider: RuntimeProviderShape,
-  service: ServicePlan,
-  options: {
-    readonly refresh: boolean;
-    readonly events: Context.Service.Shape<typeof EventService>;
-    readonly redactor: Pick<Redactor, "redactString">;
-  },
-): Effect.Effect<ArtifactRef | undefined, ProviderError> => {
-  const artifact = service.artifact;
-  if (artifact?.kind !== "ref") return Effect.succeed(undefined);
-  if (!provider.capabilities.artifactPull) {
-    return Effect.succeed(
-      artifact.digest === undefined
-        ? undefined
-        : { providerId: service.provider, ref: artifact.ref, digest: artifact.digest },
-    );
-  }
-  if (!options.refresh) return provider.pullArtifact({ ref: artifact.ref, policy: "missing" });
-  return provider.pullArtifact({ ref: artifact.ref, policy: "always" }).pipe(
-    Effect.catch((error) =>
-      provider.pullArtifact({ ref: artifact.ref, policy: "never" }).pipe(
-        Effect.catch(() => Effect.fail(error)),
-        Effect.tap(() =>
-          Effect.gen(function* () {
-            const message = options.redactor.redactString(
-              `Couldn't refresh ${artifact.ref}, so ${service.name} uses the local copy. ${error.message}`,
-            );
-            yield* recordCommandWarning({
-              code: "LANDO_ARTIFACT_REFRESH_FAILED",
-              message,
-              remediation: "Rebuild again once the registry is reachable to pick up updated images.",
-              context: {
-                service: String(service.name),
-                artifact: options.redactor.redactString(artifact.ref),
-                cause: error._tag,
-              },
-            });
-            if (yield* commandWarningsUseMachineOutput) return;
-            yield* options.events
-              .publish(MessageWarnEvent.make({ body: message, timestamp: yield* timestamp }))
-              .pipe(Effect.catch(() => Effect.void));
-          }),
-        ),
-      ),
-    ),
-  );
-};
-
-const sourceIdentityMatches = (
-  complete: {
-    readonly sourceArtifactRef?: string | undefined;
-    readonly sourceArtifactDigest?: string | undefined;
-  },
-  service: ServicePlan,
-  sourceArtifact: ArtifactRef | undefined,
-): boolean => {
-  const planned = service.artifact;
-  if (planned?.kind !== "ref") return true;
-  const resolvedDigest = sourceArtifact?.digest ?? planned.digest;
-  return (
-    resolvedDigest !== undefined &&
-    complete.sourceArtifactRef === planned.ref &&
-    complete.sourceArtifactDigest === resolvedDigest
-  );
-};
-
-const buildService = Effect.fn("BuildOrchestrator.buildService")(function* (input: {
-  readonly events: Context.Service.Shape<typeof EventService>;
-  readonly paths: Context.Service.Shape<typeof PathsService>;
-  readonly provider: RuntimeProviderShape;
-  readonly refresh: boolean;
-  readonly progress: BuildTaskProgress;
-  readonly plan: AppPlan;
-  readonly redactionTokens: ReadonlyArray<string>;
-  readonly service: ServicePlan;
-  readonly stateStore: Context.Service.Shape<typeof StateStore>;
-}) {
-  const { events, paths, progress, provider, plan, redactionTokens, service, stateStore } = input;
-  const redaction = yield* Effect.serviceOption(RedactionService);
-  const redactor =
-    redaction._tag === "Some"
-      ? yield* redaction.value.forProfile("secrets", {
-          sourceEnv: process.env,
-          redactionTokens,
-        })
-      : identityRedactor;
-  const context = redactedBuildContext(redactor, plan, service);
-  const step = yield* buildStepFor(provider, service);
-  const sourceArtifact = yield* resolveSourceArtifact(provider, service, {
-    refresh: input.refresh,
-    events,
-    redactor,
-  });
-  const resolvedService =
-    service.artifact?.kind === "ref" && sourceArtifact?.digest !== undefined
-      ? {
-          ...service,
-          artifact: { ...service.artifact, digest: sourceArtifact.digest },
-        }
-      : service;
-  const resolvedPlan =
-    resolvedService === service
-      ? plan
-      : { ...plan, services: { ...plan.services, [service.name]: resolvedService } };
-  const transcriptPath = transcriptPathFor(paths.roots.userDataRoot, plan, step);
-  const started = performance.now();
-  yield* progress.startTask(service, transcriptPath);
-  return yield* Effect.gen(function* () {
-    const bucket = isScratchPlan(plan)
-      ? yield* openScratchBuildResults(stateStore).pipe(
-          Effect.mapError((cause) => mapBuildCacheError(provider.id, cause)),
-        )
-      : undefined;
-    const cached =
-      bucket === undefined
-        ? undefined
-        : yield* bucket.get.pipe(Effect.mapError((cause) => mapBuildCacheError(provider.id, cause)));
-    if (bucket !== undefined) {
-      const complete = findCompleteBuildResult(cached ?? [], {
-        buildKey: step.buildKey,
-        phase: step.phase,
-        service: service.name,
-      });
-      if (complete?.artifactRef !== undefined && sourceIdentityMatches(complete, service, sourceArtifact)) {
-        yield* publishArtifactBuildStepSkip(events, context, step);
-        const digest =
-          complete.artifactDigest ??
-          (service.artifact?.kind === "ref" && service.artifact.ref === complete.artifactRef
-            ? service.artifact.digest
-            : undefined);
-        const cachedService = serviceWithArtifact(service, {
-          providerId: plan.provider,
-          ref: complete.artifactRef,
-          ...(digest === undefined ? {} : { digest }),
-        });
-        yield* progress.completeTask(service, `${String(service.name)} cached`);
-        return cachedService;
-      }
-    }
-
-    yield* events.publish({
-      _tag: "pre-build",
-      eventName: "pre-build",
-      appRef: { ...context.appRef, root: context.appRoot },
-      serviceName: context.serviceName,
-      providerId: context.providerId,
-      timestamp: yield* timestamp,
-    });
-
-    const artifact = yield* runProviderBuild({
-      provider,
-      plan: resolvedPlan,
-      service: resolvedService,
-      buildKey: step.buildKey,
-      ...(sourceArtifact === undefined ? {} : { resolvedSource: sourceArtifact }),
-    }).pipe(
-      Effect.tapError(() =>
-        bucket === undefined
-          ? Effect.void
-          : recordBuildResult(bucket, {
-              buildKey: step.buildKey,
-              service: service.name,
-              phase: step.phase,
-              outcome: "fail",
-              exitCode: 1,
-              durationMs: performance.now() - started,
-              transcriptPath,
-            }).pipe(
-              Effect.mapError((cause) => mapBuildCacheError(provider.id, cause)),
-              Effect.exit,
-              Effect.asVoid,
-            ),
-      ),
-    );
-    if (bucket !== undefined) {
-      yield* recordBuildResult(bucket, {
-        buildKey: step.buildKey,
-        service: service.name,
-        phase: step.phase,
-        outcome: "complete",
-        exitCode: 0,
-        durationMs: performance.now() - started,
-        artifactRef: artifact.ref,
-        ...(artifact.digest === undefined ? {} : { artifactDigest: artifact.digest }),
-        ...(service.artifact?.kind !== "ref"
-          ? {}
-          : {
-              sourceArtifactRef: service.artifact.ref,
-              ...(sourceArtifact?.digest === undefined
-                ? service.artifact.digest === undefined
-                  ? {}
-                  : { sourceArtifactDigest: service.artifact.digest }
-                : { sourceArtifactDigest: sourceArtifact.digest }),
-            }),
-        transcriptPath,
-      }).pipe(Effect.mapError((cause) => mapBuildCacheError(provider.id, cause)));
-    }
-
-    yield* events.publish({
-      _tag: "post-build",
-      eventName: "post-build",
-      appRef: { ...context.appRef, root: context.appRoot },
-      serviceName: context.serviceName,
-      providerId: context.providerId,
-      timestamp: yield* timestamp,
-    });
-    yield* progress.completeTask(service, `Built ${String(service.name)}`);
-    return serviceWithArtifact(service, artifact);
-  }).pipe(Effect.tapError(() => progress.failTask(service)));
+const AppServices = Context.Reference<PlannedServices | undefined>("@lando/engine/AppBuildServices", {
+  defaultValue: (): PlannedServices | undefined => undefined,
 });
+
+/**
+ * Names the whole app to a build of only some services. A generated service selected without its
+ * parent then still finds that it shares the parent's image.
+ */
+export const withAppServices = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  services: PlannedServices,
+): Effect.Effect<A, E, R> => effect.pipe(Effect.provideService(AppServices, services));
+
+const buildWaves = (
+  services: ReadonlyArray<ServicePlan>,
+  selected: PlannedServices,
+): ReadonlyArray<ReadonlyArray<ServicePlan>> => {
+  const waitsForParent = (service: ServicePlan): boolean => {
+    const parent = clonedServiceParent(service);
+    return parent !== undefined && Object.hasOwn(selected, parent);
+  };
+  return [services.filter((service) => !waitsForParent(service)), services.filter(waitsForParent)].filter(
+    (wave) => wave.length > 0,
+  );
+};
 
 export const layer = Layer.effect(
   BuildOrchestrator,
@@ -299,73 +108,151 @@ export const layer = Layer.effect(
     const paths = yield* PathsService;
     const registry = yield* RuntimeProviderRegistry;
     const stateStore = yield* StateStore;
+    const sourceStore = yield* Effect.serviceOption(BuildSourceStore);
+    const secretResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
+    const hostProbeRunners = yield* captureHostProbeRunners;
 
     return BuildOrchestrator.of({
       build: Effect.fn("BuildOrchestrator.build")(function* (plan, options) {
+        yield* validateHealthcheckExecution(plan, hostProbeRunners);
         const refresh = options?.refresh === true;
+        const operation = yield* OperationBuildsRef;
+        const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
+        const artifacts = artifactOutcomesForPlan(yield* ArtifactOutcomesRef, plan.id);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
-        const servicePlans = Object.values(plan.services);
-        const redactionTokens = collectAppPlanRedactionTokens(plan);
-        const progress = makeBuildTaskProgress(events, plan);
-        yield* progress.startTree;
-        const services = yield* Effect.forEach(
-          servicePlans,
-          (service) =>
-            buildService({
-              events,
-              paths,
-              progress,
-              provider,
-              refresh,
-              plan,
-              redactionTokens,
-              service,
-              stateStore,
-            }),
-          { concurrency: 2 },
-        ).pipe(
-          Effect.tapError(() =>
-            Effect.gen(function* () {
-              const redaction = yield* Effect.serviceOption(RedactionService);
-              const redactor =
-                redaction._tag === "Some"
-                  ? yield* redaction.value.forProfile("secrets", {
-                      sourceEnv: process.env,
-                      redactionTokens,
-                    })
-                  : identityRedactor;
-              for (const service of progress.unsettledServices()) {
-                const step = yield* buildStepFor(provider, service);
-                const transcriptPath = transcriptPathFor(paths.roots.userDataRoot, plan, step);
-                yield* publishArtifactBuildStepSkip(
+        const redaction = yield* registerBuildRedaction(plan);
+        const app = (yield* AppServices) ?? plan.services;
+        const targets = artifactBuildTargets(plan.services, app);
+        const progress = makeBuildTaskProgress(events, { ...plan, services: targets });
+        const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot).pipe(
+          mapFailures((cause) => buildResultsError(provider.id, cause)),
+        );
+        const activity = { dispatched: false, dropped: false };
+        return yield* Effect.gen(function* () {
+          yield* progress.startTree;
+          const bucket = yield* openArtifactBuildResults(stateStore).pipe(
+            mapFailures((cause) => buildResultsError(provider.id, cause)),
+          );
+          const cachedArtifacts =
+            (yield* bucket.get.pipe(mapFailures((cause) => buildResultsError(provider.id, cause))))
+              ?.results ?? [];
+          const buildSecrets = yield* openBuildSecrets(secretResolver, plan);
+          const buildBatch = (batch: ReadonlyArray<ServicePlan>) =>
+            Effect.forEach(
+              batch,
+              (service) =>
+                buildService({
                   events,
-                  redactedBuildContext(redactor, plan, service),
-                  step,
-                  "phase-aborted",
+                  paths,
+                  progress,
+                  provider,
+                  refresh,
+                  previousBuildKey: operationKeys?.get(service.name),
+                  plan,
+                  redaction,
+                  service,
+                  stateStore,
+                  sourceStore,
+                  buildSecrets,
+                  storeKey,
+                  cachedArtifacts,
+                  activity,
+                  artifacts,
+                }),
+              { concurrency: 2 },
+            );
+          const built = yield* Effect.forEach(buildWaves(Object.values(targets), plan.services), buildBatch, {
+            concurrency: 1,
+          }).pipe(
+            Effect.map((waves) => waves.flat()),
+            // The first missing secret ends the phase, so name what the other images need as well.
+            reportAllUnavailable(
+              Effect.suspend(() => {
+                const withSecrets = Object.values(targets).filter(
+                  (service) => (service.buildSecrets?.length ?? 0) > 0,
                 );
-                yield* progress.abortTask(service, transcriptPath);
+                return refresh
+                  ? buildSecrets.unavailable(withSecrets)
+                  : projectArtifacts(
+                      { provider, plan, app, stateStore, storeKey },
+                      new Set(withSecrets.map(({ name }) => name)),
+                    ).pipe(Effect.flatMap(({ builds }) => buildSecrets.unavailable(builds)));
+              }),
+            ),
+          );
+          const realized = new Map<string, ServicePlan>();
+          for (const { service, buildKey, outcome } of built) {
+            realized.set(service.name, service);
+            artifacts.set(service.name, outcome);
+            operationKeys?.set(service.name, buildKey);
+          }
+          for (const service of Object.values(plan.services)) {
+            if (realized.has(service.name)) continue;
+            const source = buildPrepareJobConsumer(service) ?? sharedBuildSource(service, app);
+            if (source === undefined || !realized.has(source)) continue;
+            const inherited = artifacts.get(source);
+            if (inherited !== undefined) artifacts.set(service.name, inherited);
+          }
+          const services = withSharedArtifacts(plan.services, app, realized);
+          if (built.some((entry) => entry.dispatched))
+            yield* sweepAppBuildTranscripts({
+              providerId: provider.id,
+              userDataRoot: paths.roots.userDataRoot,
+              owner: BuildOwner.fromPlan(plan),
+              phase: "artifact",
+              stateStore,
+              redact: (text) => redaction.redactor.redactString(text),
+            });
+          const snapshot = new Map<string, StartedServiceArtifact>();
+          for (const service of Object.values(plan.services)) {
+            const outcome = artifacts.get(service.name);
+            if (outcome !== undefined) snapshot.set(String(service.name), outcome);
+          }
+          return { plan: { ...plan, services }, artifacts: snapshot };
+        }).pipe(
+          Effect.scoped,
+          Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit)) return progress.completeTree;
+            return Effect.gen(function* () {
+              const queued = progress.unsettledServices();
+              for (const service of queued) yield* progress.abortTask(service);
+              yield* Cause.hasInterruptsOnly(exit.cause) ? progress.interruptTree : progress.failTree;
+              if (exit.cause.reasons.every(Cause.isFailReason)) {
+                for (const service of progress.abortedServices()) {
+                  yield* buildStepFor(provider, service, plan).pipe(
+                    Effect.flatMap((step) =>
+                      publishArtifactBuildStepSkip(
+                        events,
+                        redactedBuildContext(redaction.redactor, plan, service),
+                        step,
+                        "phase-aborted",
+                      ),
+                    ),
+                    Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup"))),
+                  );
+                }
               }
-              yield* progress.failTree;
-            }),
+            });
+          }),
+          Effect.onExit((exit) =>
+            (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) ||
+            (!activity.dispatched && !activity.dropped)
+              ? Effect.void
+              : sweepBuiltArtifacts([provider.id], (text) => redaction.redactor.redactString(text)).pipe(
+                  Effect.provideService(PathsService, paths),
+                  Effect.provideService(StateStore, stateStore),
+                  Effect.provideService(RuntimeProviderRegistry, registry),
+                ),
           ),
         );
-        yield* progress.completeTree;
-        return {
-          ...plan,
-          services: Object.fromEntries(services.map((service) => [service.name, service])),
-        };
       }),
       buildApp: Effect.fn("BuildOrchestrator.buildApp")(function* (plan, options) {
+        const redaction = yield* registerBuildRedaction(plan);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
-        const redaction = yield* Effect.serviceOption(RedactionService);
-        const redactor =
-          redaction._tag === "Some"
-            ? yield* redaction.value.forProfile("secrets", {
-                sourceEnv: process.env,
-                redactionTokens: collectAppPlanRedactionTokens(plan),
-              })
-            : identityRedactor;
-        yield* runAppBuild({ events, paths, provider, plan, redactor, stateStore }, options);
+        yield* runAppBuild(
+          { events, paths, provider, plan, redaction, stateStore, hostProbeRunners },
+          options,
+        );
       }),
     });
   }),

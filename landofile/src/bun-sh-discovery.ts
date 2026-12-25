@@ -1,20 +1,27 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-
-import { Effect } from "effect";
-
+import { sha256Hex } from "@lando/sdk/digest";
 import {
-  BunShellScriptEmptyError,
+  type BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
-  NotImplementedError,
+  type NotImplementedError,
   causeMessage,
   isErrnoCode,
 } from "@lando/sdk/errors";
-import { BunShellScriptFrontMatter, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
+import type { BunShellScriptFrontMatter } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import type { BunShellFrontMatterProblem } from "./bun-sh-frontmatter.ts";
+import { BUN_SHELL_SCRIPT_EXTENSION, canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 
-import { decodeOrFail } from "./decode.ts";
-export const BUN_SHELL_SCRIPT_EXTENSION = ".bun.sh";
-export const SCRIPTS_DIRNAME = join(".lando", "scripts");
+export { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
+
+import { inspectScriptContent, readScriptFile, scriptServiceProblem } from "./bun-sh-inspection.ts";
+import { isBunShellScriptMetadataFailure } from "./bun-sh-metadata.ts";
+import { SCRIPTS_DIRNAME } from "./bun-sh-source.ts";
+import { mountedEntry, mountedMissing } from "./candidate-root.ts";
+
+export { bunShellFrontMatterCoordinates } from "./bun-sh-frontmatter.ts";
+export { inspectScriptContent, parseScriptFile } from "./bun-sh-inspection.ts";
 
 export interface DiscoveredBunShellScript {
   readonly id: string;
@@ -31,281 +38,56 @@ export type BunShellScriptDiscoveryError =
   | BunShellScriptFrontMatterError
   | NotImplementedError;
 
-const HOST_SERVICE = ":host";
-
-const UNSUPPORTED_FRONT_MATTER_KEYS: ReadonlyArray<{ key: string }> = [
-  { key: "aliases" },
-  { key: "topLevelAlias" },
-  { key: "bootstrap" },
-  { key: "flags" },
-  { key: "args" },
-  { key: "passThrough" },
-  { key: "sources" },
-  { key: "generates" },
-  { key: "status" },
-  { key: "preconditions" },
-  { key: "run" },
-  { key: "platforms" },
-  { key: "internal" },
-  { key: "disabled" },
-  { key: "engine" },
-];
-
-const UNSUPPORTED_FRONT_MATTER_REMEDIATION =
-  "Remove the field from the .bun.sh front-matter; this surface is not supported yet.";
-
-const FRONT_MATTER_REMEDIATION =
-  "Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only the supported keys: service, desc, description, summary.";
-
-const isFrontMatterFenceLine = (line: string): boolean => line.replace(/\s+$/, "") === "# ---";
-
-const isFrontMatterBodyLine = (line: string): boolean =>
-  line === "#" || line === "#\r" || line.startsWith("# ") || line.startsWith("#\t");
-
-const stripFrontMatterPrefix = (line: string): string => {
-  if (line.startsWith("# ")) return line.slice(2);
-  if (line.startsWith("#\t")) return line.slice(2);
-  if (line === "#" || line === "#\r") return "";
-  return line;
-};
-
-interface FrontMatterRegion {
-  readonly start: number;
-  readonly end: number;
-  readonly body: ReadonlyArray<string>;
+export interface BunShellScriptProblem extends Omit<BunShellFrontMatterProblem, "error"> {
+  readonly error: BunShellScriptDiscoveryError;
+  readonly duplicate?: true;
+  readonly io?: true;
+  readonly id?: string;
 }
 
-const findFrontMatterRegion = (
-  lines: ReadonlyArray<string>,
-): { region: FrontMatterRegion | undefined; reason: "missing" | "malformed" | "ok" } => {
-  let index = 0;
-  if (lines[index]?.startsWith("#!")) index += 1;
-  while (index < lines.length && lines[index]?.trim() === "") index += 1;
-
-  const startLine = lines[index];
-  if (startLine === undefined) return { region: undefined, reason: "missing" };
-  if (!isFrontMatterFenceLine(startLine)) return { region: undefined, reason: "missing" };
-
-  const start = index;
-  const bodyStart = index + 1;
-  let cursor = bodyStart;
-  while (cursor < lines.length) {
-    const current = lines[cursor] ?? "";
-    if (isFrontMatterFenceLine(current)) {
-      const body = lines.slice(bodyStart, cursor).map(stripFrontMatterPrefix);
-      return { region: { start, end: cursor, body }, reason: "ok" };
-    }
-    if (!isFrontMatterBodyLine(current)) {
-      return { region: undefined, reason: "malformed" };
-    }
-    cursor += 1;
-  }
-  return { region: undefined, reason: "malformed" };
-};
-
-const parseFrontMatterScalar = (value: string): string => {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-};
-
-const parseFrontMatterBody = (
-  body: ReadonlyArray<string>,
-): { parsed: Record<string, unknown>; malformedLine?: number } => {
-  const result: Record<string, unknown> = {};
-  for (const [index, raw] of body.entries()) {
-    const trimmed = raw.replace(/\s+$/, "");
-    if (trimmed === "") continue;
-    const match = trimmed.match(/^([A-Za-z][A-Za-z0-9_-]*):(.*)$/);
-    if (match === null) return { parsed: result, malformedLine: index };
-    const [, key, rawValue] = match as [string, string, string];
-    result[key] = parseFrontMatterScalar(rawValue);
-  }
-  return { parsed: result };
-};
-
-const validationIssues = (cause: unknown) =>
-  validationIssuesFromCause(cause, { fallback: "Invalid .bun.sh front-matter." });
-
-const decodeFrontMatter = (
-  scriptPath: string,
-  parsed: Record<string, unknown>,
-): Effect.Effect<BunShellScriptFrontMatter, BunShellScriptFrontMatterError> =>
-  decodeOrFail(
-    BunShellScriptFrontMatter,
-    (cause) =>
-      new BunShellScriptFrontMatterError({
-        message: `.bun.sh front-matter at ${scriptPath} is malformed.`,
-        path: scriptPath,
-        issues: validationIssues(cause),
-        remediation: FRONT_MATTER_REMEDIATION,
-      }),
-  )(parsed, { onExcessProperty: "error", errors: "all" });
-
-const detectUnsupportedKey = (parsed: Record<string, unknown>): { key: string } | undefined => {
-  for (const entry of UNSUPPORTED_FRONT_MATTER_KEYS) {
-    if (Object.hasOwn(parsed, entry.key)) return entry;
-  }
-  return undefined;
-};
-
-const detectUnsupportedKeyFromBody = (body: ReadonlyArray<string>): { key: string } | undefined => {
-  for (const raw of body) {
-    if (raw === "" || /^\s/.test(raw)) continue;
-    const match = raw.match(/^([A-Za-z][A-Za-z0-9_-]*):/);
-    if (match === null) continue;
-    const key = match[1];
-    const entry = UNSUPPORTED_FRONT_MATTER_KEYS.find((candidate) => candidate.key === key);
-    if (entry !== undefined) return entry;
-  }
-  return undefined;
-};
-
-const sanitizeSegment = (segment: string): string => {
-  const lowered = segment.toLowerCase();
-  return lowered
-    .replace(/[^a-z0-9_-]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
-};
-
-export const canonicalIdFromRelativePath = (relativePath: string): { name: string; id: string } | null => {
-  if (!relativePath.endsWith(BUN_SHELL_SCRIPT_EXTENSION)) return null;
-  const withoutExt = relativePath.slice(0, -BUN_SHELL_SCRIPT_EXTENSION.length);
-  const segments = withoutExt
-    .split(/[\\/]/)
-    .map(sanitizeSegment)
-    .filter((segment) => segment.length > 0);
-  if (segments.length === 0) return null;
-  const name = segments.join(":");
-  return { name, id: `app:${name}` };
-};
-
-export const parseScriptFile = Effect.fnUntraced(function* (
-  scriptPath: string,
-  relativePath: string,
-): Effect.fn.Return<DiscoveredBunShellScript, BunShellScriptDiscoveryError> {
-  const content = yield* Effect.tryPromise({
-    try: () => readFile(scriptPath, "utf-8"),
-    catch: (cause) =>
-      new BunShellScriptFrontMatterError({
-        message: `Failed to read .bun.sh script at ${scriptPath}: ${causeMessage(cause)}`,
-        path: scriptPath,
-        remediation: FRONT_MATTER_REMEDIATION,
-        cause,
-      }),
-  });
-
-  if (content.trim() === "") {
-    return yield* Effect.fail(
-      new BunShellScriptEmptyError({
-        message: `.bun.sh script at ${scriptPath} is empty.`,
-        path: scriptPath,
-        remediation: "Add a `# ---` front-matter block and a script body, or delete the file.",
-      }),
-    );
-  }
-
-  const lines = content.split(/\r?\n/);
-  const { region, reason } = findFrontMatterRegion(lines);
-  if (region === undefined) {
-    return yield* Effect.fail(
-      new BunShellScriptFrontMatterError({
-        message:
-          reason === "missing"
-            ? `.bun.sh script at ${scriptPath} is missing the front-matter block.`
-            : `.bun.sh script at ${scriptPath} has a malformed front-matter block.`,
-        path: scriptPath,
-        remediation: FRONT_MATTER_REMEDIATION,
-      }),
-    );
-  }
-
-  const unsupportedFromBody = detectUnsupportedKeyFromBody(region.body);
-  if (unsupportedFromBody !== undefined) {
-    return yield* Effect.fail(
-      new NotImplementedError({
-        message: `.bun.sh front-matter field "${unsupportedFromBody.key}:" at ${scriptPath} is not supported yet.`,
-        commandId: "landofile.parse",
-        remediation: UNSUPPORTED_FRONT_MATTER_REMEDIATION,
-      }),
-    );
-  }
-
-  const { parsed, malformedLine } = parseFrontMatterBody(region.body);
-  if (malformedLine !== undefined) {
-    return yield* Effect.fail(
-      new BunShellScriptFrontMatterError({
-        message: `.bun.sh front-matter at ${scriptPath} has a malformed YAML line.`,
-        path: scriptPath,
-        issues: [validationIssue([], `line ${malformedLine + 1}: expected "key: value"`)],
-        remediation: FRONT_MATTER_REMEDIATION,
-      }),
-    );
-  }
-
-  const unsupportedKey = detectUnsupportedKey(parsed);
-  if (unsupportedKey !== undefined) {
-    return yield* Effect.fail(
-      new NotImplementedError({
-        message: `.bun.sh front-matter field "${unsupportedKey.key}:" at ${scriptPath} is not supported yet.`,
-        commandId: "landofile.parse",
-        remediation: UNSUPPORTED_FRONT_MATTER_REMEDIATION,
-      }),
-    );
-  }
-
-  const frontMatter = yield* decodeFrontMatter(scriptPath, parsed);
-
-  const canonical = canonicalIdFromRelativePath(relativePath);
-  if (canonical === null) {
-    return yield* Effect.fail(
-      new BunShellScriptFrontMatterError({
-        message: `.bun.sh script at ${scriptPath} has no usable canonical name (relative path "${relativePath}").`,
-        path: scriptPath,
-        remediation:
-          "Rename the file or directory so each path segment matches [a-z0-9_-]+ after lower-casing.",
-      }),
-    );
-  }
-
-  const service = frontMatter.service ?? HOST_SERVICE;
-  const summary = frontMatter.description ?? frontMatter.desc ?? frontMatter.summary ?? "";
-
-  return {
-    id: canonical.id,
-    name: canonical.name,
-    path: scriptPath,
-    relativePath,
-    service,
-    summary,
-    frontMatter,
-  } satisfies DiscoveredBunShellScript;
-});
+export interface BunShellScriptInspection {
+  /** File paths observed before reading or validating any script. */
+  readonly discoveredPaths: readonly string[];
+  readonly scripts: readonly DiscoveredBunShellScript[];
+  readonly problems: readonly BunShellScriptProblem[];
+  readonly files: readonly { readonly relativePath: string; readonly contentDigest: string }[];
+}
 
 interface WalkEntry {
   readonly absolutePath: string;
   readonly relativePath: string;
 }
 
+const readEntries = async (
+  dir: string,
+): Promise<{ readonly name: string; readonly directory: boolean; readonly file: boolean }[]> => {
+  const mounted = mountedEntry(dir);
+  if (mounted === undefined)
+    return (await readdir(dir, { withFileTypes: true })).map((entry) => ({
+      name: entry.name,
+      directory: entry.isDirectory(),
+      file: entry.isFile(),
+    }));
+  if (mounted.kind !== "directory") throw mountedMissing(dir);
+  return mounted.names.map((name) => {
+    const kind = mountedEntry(join(dir, name))?.kind;
+    return { name, directory: kind === "directory", file: kind === "file" };
+  });
+};
+
 const walkScriptsDir = async (root: string): Promise<ReadonlyArray<WalkEntry>> => {
   const found: WalkEntry[] = [];
   const visit = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = await readEntries(dir);
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const absolutePath = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.directory) {
         await visit(absolutePath);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!entry.file) continue;
       if (!entry.name.endsWith(BUN_SHELL_SCRIPT_EXTENSION)) continue;
       const relativePath = relative(root, absolutePath).split(sep).join("/");
       found.push({ absolutePath, relativePath });
@@ -316,6 +98,8 @@ const walkScriptsDir = async (root: string): Promise<ReadonlyArray<WalkEntry>> =
 };
 
 const scriptsDirExists = async (scriptsDir: string): Promise<boolean> => {
+  const mounted = mountedEntry(scriptsDir);
+  if (mounted !== undefined) return mounted.kind === "directory";
   const s = await stat(scriptsDir).catch((cause: unknown) => {
     if (isErrnoCode(cause, "ENOENT")) return undefined;
     throw cause;
@@ -325,15 +109,29 @@ const scriptsDirExists = async (scriptsDir: string): Promise<boolean> => {
 
 export interface DiscoverBunShellScriptsOptions {
   readonly appRoot: string;
-  /** Fingerprints skip a script that cannot be parsed. Command discovery still fails. */
+  /** Listing may omit content failures; I/O failures still fail discovery. */
   readonly skipInvalid?: boolean;
 }
 
-export const discoverBunShellScripts = Effect.fn("Landofile.discoverBunShellScripts")(function* (
-  options: DiscoverBunShellScriptsOptions,
-): Effect.fn.Return<ReadonlyArray<DiscoveredBunShellScript>, BunShellScriptDiscoveryError> {
-  const scriptsDir = join(options.appRoot, SCRIPTS_DIRNAME);
-  const entries = yield* Effect.tryPromise({
+/**
+ * Broken scripts an index rebuild still registers, grouped by id: every problem whose id no other
+ * command claims. Each becomes an unavailable entry, so it claims its name like any script.
+ */
+export const brokenScriptClaims = (
+  inspection: BunShellScriptInspection,
+  claimed: ReadonlySet<string>,
+): ReadonlyMap<string, readonly BunShellScriptProblem[]> => {
+  const grouped = new Map<string, BunShellScriptProblem[]>();
+  for (const problem of inspection.problems) {
+    if (problem.io === true || problem.id === undefined || claimed.has(problem.id)) continue;
+    grouped.set(problem.id, [...(grouped.get(problem.id) ?? []), problem]);
+  }
+  return grouped;
+};
+
+export const bunShellScriptPaths = (appRoot: string) => {
+  const scriptsDir = join(appRoot, SCRIPTS_DIRNAME);
+  return Effect.tryPromise({
     try: async () => ((await scriptsDirExists(scriptsDir)) ? walkScriptsDir(scriptsDir) : []),
     catch: (cause) =>
       new BunShellScriptFrontMatterError({
@@ -343,30 +141,120 @@ export const discoverBunShellScripts = Effect.fn("Landofile.discoverBunShellScri
         cause,
       }),
   });
+};
 
-  const seen = new Map<string, string>();
-  const out: DiscoveredBunShellScript[] = [];
-  for (const entry of entries) {
-    const parsed = yield* Effect.result(parseScriptFile(entry.absolutePath, entry.relativePath));
-    if (parsed._tag === "Failure") {
-      if (options.skipInvalid === true) continue;
-      return yield* Effect.fail(parsed.failure);
-    }
-    const script = parsed.success;
-    const previous = seen.get(script.id);
-    if (previous !== undefined) {
-      return yield* Effect.fail(
-        new BunShellScriptFrontMatterError({
-          message: `.bun.sh scripts at ${previous} and ${entry.absolutePath} resolve to the same canonical id ${script.id}.`,
-          path: entry.absolutePath,
-          remediation:
-            "Rename one of the conflicting scripts so each canonical id (app:<segments>) is unique.",
-        }),
-      );
-    }
-    seen.set(script.id, entry.absolutePath);
-    out.push(script);
+export const scriptCollisionError = (id: string, paths: readonly string[]) =>
+  new BunShellScriptFrontMatterError({
+    message: `.bun.sh scripts at ${paths.join(" and ")} resolve to the same canonical id ${id}.`,
+    path: paths[0] ?? "<scripts>",
+    remediation: "Rename one of the conflicting scripts so each canonical id (app:<segments>) is unique.",
+  });
+
+export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScripts")(function* (options: {
+  readonly appRoot: string;
+}): Effect.fn.Return<BunShellScriptInspection> {
+  const scriptsDir = join(options.appRoot, SCRIPTS_DIRNAME);
+  const entries = yield* bunShellScriptPaths(options.appRoot).pipe(Effect.result);
+  if (Result.isFailure(entries)) {
+    const error = entries.failure;
+    return {
+      discoveredPaths: [],
+      scripts: [],
+      files: [],
+      problems: [
+        {
+          file: scriptsDir,
+          path: [],
+          message: error.message,
+          suggestion: error.remediation,
+          error,
+          io: true,
+        },
+      ],
+    };
   }
 
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  const groups = Map.groupBy(
+    entries.success,
+    (entry) => canonicalIdFromRelativePath(entry.relativePath)?.id ?? entry.relativePath,
+  );
+  const out: DiscoveredBunShellScript[] = [];
+  const problems: BunShellScriptProblem[] = [];
+  const files: { relativePath: string; contentDigest: string }[] = [];
+  for (const [id, group] of groups) {
+    if (group.length > 1) {
+      const error = scriptCollisionError(
+        id,
+        group.map((entry) => entry.absolutePath),
+      );
+      problems.push({
+        file: error.path,
+        path: [],
+        message: error.message,
+        suggestion: error.remediation,
+        error,
+        duplicate: true,
+        id,
+      });
+    }
+    for (const entry of group) {
+      const read = yield* readScriptFile(entry.absolutePath).pipe(Effect.result);
+      if (Result.isFailure(read)) {
+        const error = read.failure;
+        problems.push({
+          file: entry.absolutePath,
+          path: [],
+          message: error.message,
+          suggestion: error.remediation,
+          error,
+          io: true,
+        });
+        continue;
+      }
+      files.push({
+        relativePath: entry.relativePath,
+        contentDigest: sha256Hex(read.success.bytes),
+      });
+      if (group.length > 1) continue;
+      const parsed = yield* inspectScriptContent(
+        entry.absolutePath,
+        entry.relativePath,
+        read.success.content,
+      );
+      const canonical = canonicalIdFromRelativePath(entry.relativePath);
+      problems.push(
+        ...parsed.problems.map((problem) => ({
+          ...problem,
+          ...(canonical === null ? {} : { id: canonical.id }),
+        })),
+      );
+      if (parsed.script !== undefined) {
+        const serviceProblem = scriptServiceProblem(parsed.script, read.success.content);
+        if (serviceProblem === undefined) out.push(parsed.script);
+        else problems.push(serviceProblem);
+      }
+    }
+  }
+
+  return {
+    discoveredPaths: [...new Set(entries.success.map(({ absolutePath }) => absolutePath))],
+    scripts: out.sort((a, b) => a.id.localeCompare(b.id)),
+    problems,
+    files: files.sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+  };
+});
+
+export const discoverBunShellScripts = Effect.fn("Landofile.discoverBunShellScripts")(function* (
+  options: DiscoverBunShellScriptsOptions,
+): Effect.fn.Return<ReadonlyArray<DiscoveredBunShellScript>, BunShellScriptDiscoveryError> {
+  const inspected = yield* inspectBunShellScripts(options);
+  const failure = inspected.problems.find(
+    (problem) =>
+      problem.io === true ||
+      problem.duplicate === true ||
+      options.skipInvalid !== true ||
+      !isBunShellScriptMetadataFailure(problem.error),
+  );
+  if (failure !== undefined) return yield* Effect.fail(failure.error);
+  return inspected.scripts;
 });

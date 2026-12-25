@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { type AppConfigResult, renderAppConfigResult } from "@lando/core/cli/operations";
 import { LandofileShape, type LandofileSourceValue } from "@lando/sdk/schema";
 import { yamlRoundTripRecord } from "@lando/sdk/test";
-
-import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app/config/index.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
+import { Schema } from "effect";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { appConfigOptionsFromInput } from "../../src/cli/command-specs/app-config.ts";
 
 const landofile = Schema.decodeUnknownSync(LandofileShape)({
   name: "test-app-config",
@@ -79,13 +77,13 @@ describe("app config yaml", () => {
 
   describe("merged table", () => {
     test("reports the authored app, services, and recipe when a typed field holds an unresolved expression", () => {
-      // Given: an authored composition that effective validation would reject (primary is not a boolean yet)
+      // Given: an authored composition that effective validation would reject (init is not a boolean yet)
       const result: AppConfigResult = {
         source: "merged",
         landofile: {
           name: "distinct-app",
           recipe: "node",
-          services: { web: { type: "node", primary: "{{ app.name == 'distinct-app' }}" } },
+          services: { web: { type: "node", init: "{{ app.name == 'distinct-app' }}" } },
         },
       };
       // When

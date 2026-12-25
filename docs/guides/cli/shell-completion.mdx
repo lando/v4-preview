@@ -1,0 +1,174 @@
+---
+id: shell-completion
+provider: test
+timeout: 120000
+tags: [docs, cli, completion]
+---
+
+# Complete lando commands with Tab
+
+Type `lando`, a space, and press Tab. Your shell lists Lando's commands, and keeps completing as you type: flags, their values, your app's tasks and services, and config keys. It works in bash 3.2 and later, zsh, fish, and PowerShell 5.1 and later.
+
+`lando setup` turns it on. Open a new terminal afterward and try it from an app directory:
+
+```text
+lando st<Tab>
+lando logs --service <Tab>
+lando start --format=<Tab>
+lando config get tel<Tab>
+```
+
+## See what Tab completes
+
+| You're typing | Tab offers |
+| --- | --- |
+| A command | One name per command. Type a namespace, as in `lando app` or `lando app:`, to see the full `namespace:command` names in it. After `lando help`, help topics too. |
+| A task or script of this app | Its name, flags, and declared choices, the same way as a built-in command. |
+| A plugin command | Its name, flags, and declared choices. |
+| A flag (start with `-`) | The command's own flags, then the Lando flags that work there, such as `--format` and `--help`. |
+| A flag's value | The choices the flag declares. `--format` lists only the formats that command supports. |
+| A service | This app's service names, for `--service` and for the first word after `lando exec`. |
+| A config key | The keys of `lando config`, `lando app:config`, and `lando global:config`. A key with keys below it ends in `.` so you can press Tab again. |
+| Anything else | File names, where a file fits. After `lando exec web --` the rest of the line belongs to the program you're running, so Tab completes files there too. |
+
+Tab only reads. It never runs plugin code, loads your Landofile, talks to the container runtime, or writes a file, so it's safe to press anywhere.
+
+## Turn it on
+
+The block `lando setup` adds to your [shell startup file](../install/path-and-setup.mdx#keep-lando-on-path-in-new-terminals) puts `lando` on PATH and registers completion. New terminals pick it up with no extra step. If you set Lando up before it had completion, run `lando setup` again in a terminal, then open a new one.
+
+To turn it on in the terminal you have open, load the same snippet yourself. In bash or zsh:
+
+```sh
+eval "$(lando shellenv)"
+```
+
+In fish:
+
+```sh
+lando shellenv | source
+```
+
+The snippet doesn't carry the completion script. The first Tab in a session asks the `lando` on your PATH for it, so the script always matches the Lando you'd run, and an update never leaves an old one behind.
+
+A few limits:
+
+- Completion registers in interactive shells only. Scripts and `sh -c` are unaffected.
+- zsh completes only after `compinit` has run. Most zsh setups and frameworks run it for you. Lando waits for it and never runs it itself, so if yours doesn't, add `autoload -Uz compinit && compinit` to `~/.zshrc`.
+- csh, tcsh, ksh, and sh get the PATH entry but no completion.
+
+### Turn it on in PowerShell
+
+`lando setup` doesn't edit a PowerShell profile, so add the snippet yourself. This creates your profile if it's missing and appends Lando's PATH entry and completion to it. It works in Windows PowerShell 5.1 and in PowerShell 7:
+
+```powershell
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PROFILE) | Out-Null
+if (-not (Test-Path -LiteralPath $PROFILE)) { New-Item -ItemType File -Path $PROFILE | Out-Null }
+lando shellenv --shell=powershell | Add-Content -LiteralPath $PROFILE
+```
+
+Open a new PowerShell window. To load it into the one you have open:
+
+```powershell
+lando shellenv --shell=powershell | Out-String | Invoke-Expression
+```
+
+PowerShell falls back to file names whenever Lando has nothing to offer, even where a file makes no sense. PowerShell doesn't let a completer turn that off.
+
+## Manage the script yourself
+
+If you keep your own dotfiles or package Lando for others, skip the snippet and install the script where your shell looks for completions. `lando completion` prints it:
+
+```sh
+lando completion fish
+```
+
+<Guide>
+  <Scenario id="print-the-script" render>
+    <Step name="print">
+      <Run command="lando completion fish" expectExit={0} />
+      <Verify command="lando completion fish" expect={{ stdout: { regex: "^# lando completion 1 fish\\n" } }} />
+    </Step>
+    <Hidden reason="Every supported shell prints its own script, and any other name is refused with the list">
+      <Step name="each-shell">
+        <Verify command="lando completion bash" expect={{ stdout: { regex: "^# lando completion 1 bash\\n[\\s\\S]*complete .*-F __lando_complete lando" } }} />
+        <Verify command="lando completion zsh" expect={{ stdout: { regex: "^#compdef lando\\n" } }} />
+        <Verify command="lando completion powershell" expect={{ stdout: { regex: "^# lando completion 1 powershell\\n[\\s\\S]*Register-ArgumentCompleter -Native -CommandName lando" } }} />
+        <Verify command="lando completion pwsh" expect={{ stdout: { regex: "^# lando completion 1 powershell\\n" } }} />
+        <Verify command="lando meta:completion fish" expect={{ stdout: { regex: "^# lando completion 1 fish\\n" } }} />
+      </Step>
+      <Step name="refuse-other-shells">
+        <Run command="lando completion tcsh --format=json" expectExit={2} />
+        <Verify errorTag="CommandInputValidationError" />
+        <Verify command="lando completion tcsh --format=json" expectExit={2} expect={{ stdout: { regex: "\"remediation\":\"shell takes one of: bash, zsh, fish, powershell, pwsh\\.\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+  <Scenario id="shellenv-registers-completion" render={false} reason="The shellenv snippet registers completion for POSIX shells, fish, and PowerShell, and adds nothing for csh.">
+    <Step name="snippets">
+      <Verify command="lando shellenv --shell=posix --format=json" expect={{ stdout: { regex: "command lando meta:completion bash[\\s\\S]*command lando meta:completion zsh" } }} />
+      <Verify command="lando shellenv --shell=posix --format=json" expect={{ stdout: { regex: "case \\$- in \\*i\\*\\)" } }} />
+      <Verify command="lando shellenv --shell=fish --format=json" expect={{ stdout: { regex: "if status is-interactive[\\s\\S]*command lando meta:completion fish" } }} />
+      <Verify command="lando shellenv --shell=powershell --format=json" expect={{ stdout: { regex: "Register-ArgumentCompleter -Native -CommandName lando[\\s\\S]*meta:completion powershell" } }} />
+      <Verify command="lando shellenv --shell=csh --format=json" expect={{ stdout: { regex: "setenv LANDO_USER_DATA_ROOT", not: { regex: "meta:completion" } } }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+Name the shell: `bash`, `zsh`, `fish`, or `powershell` (`pwsh` works too). Without a name, Lando uses your `$SHELL`, or PowerShell on Windows. Any other shell is refused with the list of supported ones.
+
+Save the output where your shell loads completions from:
+
+| Shell | Where to put it |
+| --- | --- |
+| bash | With bash-completion 2: `lando completion bash > ~/.local/share/bash-completion/completions/lando`. Without it, or in bash 3.2, add `eval "$(lando completion bash)"` to `~/.bashrc`. |
+| zsh | A file named `_lando` in a directory on your `fpath`, such as `lando completion zsh > ~/.zfunc/_lando`. Create the directory first, and add it to `fpath` before `compinit` runs. |
+| fish | `lando completion fish > ~/.config/fish/completions/lando.fish` |
+| PowerShell | Add `lando completion powershell \| Out-String \| Invoke-Expression` to your `$PROFILE`. |
+
+A saved file is a copy, so print it again after you update Lando.
+
+If you [point `completion` at another command](../tooling/defaults-and-aliases.mdx#remap-a-command), use `lando meta:completion`, which always means Lando's own.
+
+## Keep your app's tasks and services in the list
+
+Lando saves a list of your app's commands and services when it reads your Landofile, and Tab offers them only while that list still matches the Landofile. After you edit the Landofile, Tab leaves your app's tasks and service names out instead of guessing. Built-in and plugin commands still complete.
+
+Tab can't rebuild the list, because that means loading the Landofile. Lando rebuilds it when you run `lando start`, `lando restart`, `lando rebuild`, `lando help`, or one of the app's tasks. [Commands update themselves](./cache-refresh.mdx#commands-update-themselves) lists every command that does, and every change that makes the list out of date. To rebuild it and nothing else:
+
+```sh
+lando app:cache:refresh
+```
+
+A new app works the same way: its tasks and services show up after your first `lando start`.
+
+Plugins need nothing from you. When you add or [link a plugin](../plugins/link-local-plugin.mdx), Lando records which flags and arguments its commands take, so they complete right away. A plugin you installed before Lando had completion gets its flags once you've run its command or its `--help`. Until then Tab completes the command's name and file names.
+
+## Fix completion that doesn't work
+
+**Tab offers only file names, or nothing.** Open a new terminal first: a terminal that was open before `lando setup` hasn't read the block. Then check that the shell has a completion registered for `lando`:
+
+```sh
+complete -p lando     # bash
+whence -w compdef     # zsh: "compdef: function" means compinit ran
+complete -c lando     # fish
+```
+
+If bash or fish prints nothing, load the snippet as shown in [Turn it on](#turn-it-on), or run `lando setup` again in a terminal. If zsh says `compdef: none`, `compinit` isn't running; add it to `~/.zshrc`.
+
+**It worked, then stopped in this terminal.** The first Tab asks the `lando` on your PATH for the script. If a different program answers, such as an older Lando earlier on PATH, the registration removes itself and your shell goes back to file names. Check which one runs:
+
+```sh
+command -v lando
+lando version
+```
+
+Put the right `lando` first on PATH and open a new terminal.
+
+**Your app's tasks or services are missing.** The Landofile changed since Lando last saved its command list. Run `lando app:cache:refresh` from the app directory. If that command fails, fix the Landofile error it reports.
+
+**A plugin command's flags are missing.** Run `lando <command> --help` once.
+
+**`--` lists nothing in Windows PowerShell 5.1.** That version doesn't ask any program for completions after a bare `-` or `--`. Type the first letter of the flag, as in `--f`, or use PowerShell 7.
+
+**You use csh, tcsh, ksh, or sh.** Lando has no completion for these shells.

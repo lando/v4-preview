@@ -1,8 +1,8 @@
 name: locale-demo
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    primary: true
     environment:
       LANG: de_DE.UTF-8
     build:

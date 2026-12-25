@@ -121,7 +121,8 @@ describe("renderer frame snapshots — prompt chrome", () => {
 describe("renderer frame snapshots — driver-owned settlement", () => {
   test("a cancelled prompt removes the driver's keypress listener and destroys the renderer once", async () => {
     const clock = new ManualClock();
-    const setup = await createTestRenderer({ width: 60, height: 12, clock });
+    // Mirror the driver's renderer config: OpenTUI's own Ctrl+C exit would destroy the renderer too.
+    const setup = await createTestRenderer({ width: 60, height: 12, clock, exitOnCtrlC: false });
     let destroyCount = 0;
     const originalDestroy = setup.renderer.destroy.bind(setup.renderer);
     setup.renderer.destroy = () => {
@@ -148,21 +149,37 @@ describe("renderer frame snapshots — driver-owned settlement", () => {
 });
 
 describe("renderer frame snapshots — declined surfaces have no frame", () => {
-  test("secret is declined before a renderer is created", async () => {
-    let created = false;
-    const driver = createOpenTuiPromptDriver<CliRenderer>({
-      loadModule: async () => openTui,
-      createRenderer: async () => {
-        created = true;
-        throw new Error("should not create renderer");
-      },
-    });
-    await expect(
-      driver.readRaw({ prompt: { name: "s", type: "secret", message: "Secret" }, mode: "normal" }),
-    ).rejects.toThrow("driver declines secret");
-    expect(created).toBe(false);
-    expect(PROMPT_FIXTURES.some((fixture) => /secret/.test(fixture.id))).toBe(false);
-  });
+  test.each([
+    { type: "secret", mode: "normal" },
+    { type: "confirm", mode: "confirm" },
+  ] as const)(
+    "$type (mode=$mode) is declined before native loading or frame creation",
+    async ({ type, mode }) => {
+      let loaded = false;
+      let created = false;
+      const driver = createOpenTuiPromptDriver<CliRenderer>({
+        loadModule: async () => {
+          loaded = true;
+          return openTui;
+        },
+        createRenderer: async () => {
+          created = true;
+          throw new Error("should not create renderer");
+        },
+      });
+      await expect(
+        driver.readRaw({
+          prompt: { name: "declined", type, message: "Declined control" },
+          mode,
+        }),
+      ).rejects.toBeInstanceOf(Error);
+      expect(loaded).toBe(false);
+      expect(created).toBe(false);
+      if (type === "secret") {
+        expect(PROMPT_FIXTURES.some((fixture) => fixture.id === "prompt.secret")).toBe(false);
+      }
+    },
+  );
 });
 
 describe("renderer frame gate discipline", () => {

@@ -1,8 +1,8 @@
-import { Effect, Schema } from "effect";
-
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingStepSelectorUnavailableError } from "@lando/sdk/errors";
 import type { EventForSelector, EventStep, ToolingVarLiteral } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import type {
   ToolingCmdStepLeaf,
@@ -62,6 +62,7 @@ const cmdLeaf = (
   ...("dir" in step && step.dir !== undefined ? { dir: String(step.dir) } : {}),
   ...("env" in step && step.env !== undefined ? { env: step.env } : {}),
   ...("user" in step && step.user !== undefined ? { user: step.user } : {}),
+  ...("ephemeral" in step && step.ephemeral === true ? { ephemeral: true as const } : {}),
 });
 
 const taskLeaf = (
@@ -73,6 +74,7 @@ const taskLeaf = (
   task: step.task,
   ...shared(step, authoredIndex, source),
   ...(step.vars === undefined ? {} : { vars: step.vars }),
+  ...(step.flags === undefined ? {} : { flags: step.flags }),
 });
 
 const commandLeaf = (
@@ -88,7 +90,8 @@ const commandLeaf = (
   ...shared(step, authoredIndex, source),
 });
 
-const compileLeaf = (
+/** Compiles one authored event step into the leaf execution runs; lint reads host commands through it too. */
+export const compileEventStepLeaf = (
   step: EventStep,
   authoredIndex: number,
   source?: "host" | "project",
@@ -138,16 +141,16 @@ const compileNode = (
       Effect.map((selector) => {
         const body =
           "defer" in step && step.defer !== undefined
-            ? deferNode(compileLeaf(step, authoredIndex, source))
-            : leafNode(compileLeaf(step, authoredIndex, source));
+            ? deferNode(compileEventStepLeaf(step, authoredIndex, source))
+            : leafNode(compileEventStepLeaf(step, authoredIndex, source));
         return { kind: "for", authoredIndex, selector, body };
       }),
     );
   }
   if (typeof step !== "string" && "defer" in step && step.defer !== undefined) {
-    return Effect.succeed(deferNode(compileLeaf(step, authoredIndex, source)));
+    return Effect.succeed(deferNode(compileEventStepLeaf(step, authoredIndex, source)));
   }
-  return Effect.succeed(leafNode(compileLeaf(step, authoredIndex, source)));
+  return Effect.succeed(leafNode(compileEventStepLeaf(step, authoredIndex, source)));
 };
 
 export interface EventStepIdentity {
@@ -155,6 +158,25 @@ export interface EventStepIdentity {
   readonly source?: "host" | "project";
   readonly invocationSites?: InvocationProgram;
 }
+
+/**
+ * Whether a `command:` step's command or input holds an expression, so the run can check it only when
+ * the step runs. Every other `command:` step is checked before the event's first step starts, where
+ * its `if` and `ignoreError` don't count yet. Site paths are relative to the step.
+ */
+export const commandWaitsForRun = (
+  sites: ReadonlyArray<{
+    readonly path: readonly (string | number)[];
+    readonly template: { readonly segments: InvocationProgram[number]["template"]["segments"] };
+  }>,
+): boolean =>
+  sites.some(
+    (site) =>
+      ["command", "flags", "args", "raw"].includes(String(site.path[0])) &&
+      site.template.segments.some(
+        (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
+      ),
+  );
 
 export const compileEventStepProgram = (
   steps: ReadonlyArray<EventStep>,
@@ -226,23 +248,15 @@ export const compileEventStepProgram = (
       Effect.tap((node) => {
         const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
         if (leaf.kind !== "command" || validateCommand === undefined) return Effect.void;
-        return leaf.invocationSites?.some(
-          (site) =>
-            ["command", "flags", "args", "raw"].includes(String(site.path[0])) &&
-            site.template.segments.some(
-              (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
-            ),
-        )
-          ? Effect.void
-          : validateCommand(leaf);
+        return commandWaitsForRun(leaf.invocationSites ?? []) ? Effect.void : validateCommand(leaf);
       }),
-      Effect.mapError(
+      mapFailures(
         (cause) =>
           new EventStepCompileError({
             message: cause.message,
             authoredIndex: identity.authoredIndex,
             ...(identity.source === undefined ? {} : { source: identity.source }),
-            kind: compileLeaf(step, identity.authoredIndex, identity.source).kind,
+            kind: compileEventStepLeaf(step, identity.authoredIndex, identity.source).kind,
             cause,
             remediation: cause.remediation,
           }),

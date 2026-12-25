@@ -1,13 +1,18 @@
 import { expect } from "bun:test";
-import type { ProviderError } from "@lando/sdk/services";
+import type { HostChangeApplyError, ProviderError } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { canary } from "./error-registry.ts";
 
-export const assertRedactedError = async (error: ProviderError, original: ProviderError) => {
+export const assertRedactedError = async (
+  error: ProviderError | HostChangeApplyError,
+  original: ProviderError,
+) => {
   expect(error._tag).toBe(original._tag);
   expect(error).toBeInstanceOf(original.constructor);
   expect(error.message).toBe(original.message.replaceAll(canary, "[redacted]"));
-  for (const exposed of [String(error), JSON.stringify(error), error.stack ?? ""]) {
+  // The stack header does not reliably carry the message, so only assert the canary is absent there.
+  expect(error.stack ?? "").not.toContain(canary);
+  for (const exposed of [String(error), JSON.stringify(error)]) {
     expect(exposed).not.toContain(canary);
     expect(exposed).toContain("[redacted]");
   }

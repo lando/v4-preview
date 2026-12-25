@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Option } from "effect";
-
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import type { ServiceFeatureDefinition } from "@lando/sdk/services";
-
 import { composeService } from "@lando/engine/services/feature";
+
+import { PortablePath, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Option, Schema } from "effect";
 import { serviceFeatures } from "../src/features/index.ts";
 
 const LANDO_CERTS_FEATURE_ID = "lando.certs";
@@ -27,13 +27,14 @@ const composeCerts = (config: Readonly<Record<string, unknown>> = {}, serviceNam
     },
     baseKind: "lando",
     appName: "certs-test",
+    appSlug: "certs-test",
     appRoot: "/srv/apps/certs-test",
     normalizedConfig: { type: "node:22" },
     features: [{ id: LANDO_CERTS_FEATURE_ID, config, definition: certsFeature() }],
   });
 
 const composeCertsPlan = (config: Readonly<Record<string, unknown>> = {}): Promise<ServicePlan> =>
-  Effect.runPromise(composeCerts(config));
+  Effect.runPromise(composeCerts(config).pipe(Effect.map(makeServicePlanFixture)));
 
 describe("lando.certs feature", () => {
   test("registers lando.certs at priority 1000", () => {
@@ -43,13 +44,17 @@ describe("lando.certs feature", () => {
     expect(definition.priority).toBe(1000);
   });
 
-  test("is completely inert for an empty config", async () => {
+  test("records no certificate for an empty config without mounts or environment", async () => {
     const plan = await composeCertsPlan({});
 
     expect(plan.mounts.filter((mount) => mount.target.startsWith("/etc/lando/certs/leaf"))).toEqual([]);
     expect(plan.environment.LANDO_SERVICE_CERT).toBeUndefined();
     expect(plan.environment.LANDO_SERVICE_KEY).toBeUndefined();
     expect(plan.certs).toBeUndefined();
+    expect(plan.extensions["@lando/core/certs"]).toBe("none");
+    expect(
+      Schema.decodeSync(ServicePlan)(Schema.encodeSync(ServicePlan)(plan)).extensions["@lando/core/certs"],
+    ).toBe("none");
   });
 
   test("mounts cert and key read-only and publishes both env vars", async () => {
@@ -108,6 +113,8 @@ describe("lando.certs feature", () => {
 
   test("records the certificate plan when cn and caId are present", async () => {
     const plan = await composeCertsPlan({
+      certPath: "/host/certs/generated.crt",
+      keyPath: "/host/certs/generated.key",
       cn: "web.certs-test.internal",
       sans: ["web", "web.certs-test.internal"],
       caId: "mkcert",
@@ -118,15 +125,62 @@ describe("lando.certs feature", () => {
       sans: ["web", "web.certs-test.internal"],
       caId: "mkcert",
     });
+    expect(plan.extensions).not.toHaveProperty("@lando/core/certs");
   });
 
-  test("omits the certificate plan for user-supplied certs", async () => {
+  test("binds generated certificate material strictly so a missing file never becomes a directory", async () => {
+    // Given: generated material that apply writes; When: the feature composes it
+    const plan = await composeCertsPlan({
+      certPath: "/host/certs/generated.crt",
+      keyPath: "/host/certs/generated.key",
+      cn: "web.certs-test.internal",
+      sans: ["web"],
+      caId: "mkcert",
+    });
+
+    // Then: both binds refuse to create their host source, and no file-mode copy is requested
+    const leafMounts = plan.mounts.filter((mount) => mount.target.startsWith("/etc/lando/certs/leaf/"));
+    expect(
+      leafMounts.map((mount) => ({
+        target: String(mount.target),
+        createHostPath: mount.type === "bind" ? mount.createHostPath : undefined,
+      })),
+    ).toEqual([
+      { target: "/etc/lando/certs/leaf/web.crt", createHostPath: false },
+      { target: "/etc/lando/certs/leaf/web.key", createHostPath: false },
+    ]);
+    expect(leafMounts.some((mount) => mount.type === "bind" && mount.fileMode !== undefined)).toBe(false);
+  });
+
+  test("records the certificate source for user-supplied certs", async () => {
     const plan = await composeCertsPlan({
       certPath: "/host/certs/custom.crt",
       keyPath: "/host/certs/custom.key",
     });
 
     expect(plan.certs).toBeUndefined();
+    expect(plan.extensions["@lando/core/certs"]).toBe("custom");
+    expect(
+      Schema.decodeSync(ServicePlan)(Schema.encodeSync(ServicePlan)(plan)).extensions["@lando/core/certs"],
+    ).toBe("custom");
+  });
+
+  test("rejects certificate names that are not CertificateName", async () => {
+    const exit = await Effect.runPromiseExit(
+      composeCerts({
+        certPath: "/host/certs/generated.crt",
+        keyPath: "/host/certs/generated.key",
+        cn: "*-app.lndo.site",
+        sans: ["web", "*-app.lndo.site"],
+        caId: "mkcert",
+      }),
+    );
+
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag !== "Failure") throw new Error("expected feature failure");
+    const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+    expect(failure._tag).toBe("ServiceFeatureError");
+    expect(failure.feature).toBe(LANDO_CERTS_FEATURE_ID);
   });
 
   test("rejects malformed config through the feature schema", async () => {

@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { SchemaIssue } from "effect";
-import { Result, Schema } from "effect";
-
 import {
   LandofileShape,
   ServiceConfig,
@@ -11,18 +8,20 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
+import { Effect, Result, Schema, SchemaIssue } from "effect";
 
 import {
   NODE_FEATURE_ID,
-  SUPPORTED_NODE_MAJORS,
-  SUPPORTED_NODE_VERSIONS,
+  VITE_ALLOWED_HOSTS_ENV,
   node22ServiceType,
   node24ServiceType,
   node26ServiceType,
   nodeLtsServiceType,
   nodeServiceFeature,
 } from "../src/services/node.ts";
+import { SUPPORTED_NODE_MAJORS, SUPPORTED_NODE_VERSIONS } from "../src/services/node-versions.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { recordFeatureContext } from "./support/record-feature-context.ts";
 
 const metadata = {
   resolvedAt: "2026-05-15T08:00:00Z",
@@ -83,6 +82,24 @@ describe("node ServiceType — supported versions", () => {
     expect([...SUPPORTED_NODE_VERSIONS]).toEqual(["lts", "22", "24", "26"]);
     expect(SUPPORTED_NODE_MAJORS.map((entry) => String(entry.major))).toEqual(["22", "24", "26"]);
   });
+
+  test("leaves Vite's allowed-host variable for the planner to fill instead of writing a value", async () => {
+    // Given
+    const { ctx, calls } = recordFeatureContext({
+      serviceType: "node:lts",
+      normalizedConfig: decodeService({ type: "node:lts" }),
+      config: { version: "lts", globals: [] },
+    });
+
+    // When
+    await Effect.runPromise(nodeServiceFeature.apply(ctx));
+
+    // Then
+    expect(calls).toContainEqual(["defaultEnvFromPrimaryRouteHostname", VITE_ALLOWED_HOSTS_ENV]);
+    expect(calls.filter(([method]) => method === "addEnv").map(([, name]) => name)).not.toContain(
+      VITE_ALLOWED_HOSTS_ENV,
+    );
+  });
 });
 
 describe("node:lts ServiceType", () => {
@@ -90,12 +107,12 @@ describe("node:lts ServiceType", () => {
     const plan = await composeNodePlan(nodeLtsServiceType, { type: "node:lts" });
 
     expect(plan.type).toBe("node:lts");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "node:24" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "node:26" });
     expect(String(plan.workingDirectory)).toBe("/app");
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
-    expect(serviceAppMount(plan)?.excludes).toEqual([]);
+    expect(serviceAppMount(plan)?.excludes).toEqual(["node_modules"]);
     expect(serviceAppMount(plan)?.includes).toEqual([]);
     expect(serviceAppMount(plan)?.realization).toBe("passthrough");
     expect(
@@ -104,8 +121,10 @@ describe("node:lts ServiceType", () => {
       ),
     ).toEqual([]);
     expect(plan.command).toEqual(idleCommand);
+    expect(plan.entrypoint).toEqual([]);
+    expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 3000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 3000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
     expect(plan.environment).toMatchObject({
@@ -129,11 +148,13 @@ describe("node:lts ServiceType", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "node:22" });
     expect(plan.command).toBe("npm start");
+    expect(plan.entrypoint).toBeUndefined();
+    expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
     expect(plan.environment).toMatchObject({ NODE_ENV: "development" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 3000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 3000, protocol: "http", name: "web", primary: true },
       {
-        _tag: "published",
+        kind: "published",
         port: 3000,
         protocol: "http",
         name: "web",
@@ -153,24 +174,24 @@ describe("node:lts ServiceType", () => {
 
     // Then
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 5173, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 5173, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.environment.PORT).toBe("5173");
     expect(plan.command).toEqual(["npm", "run", "dev"]);
     expect(plan.healthcheck).toBeUndefined();
   });
 
-  test("preserves an authored PORT override without assuming the command serves a port", async () => {
+  test("accepts an authored PORT equal to the planned port without inferring a healthcheck", async () => {
     // Given / When
     const plan = await composeNodePlan(nodeLtsServiceType, {
       type: "node:lts",
       port: 5173,
       command: "npm start",
-      environment: { PORT: "9000" },
+      environment: { PORT: "5173" },
     });
 
     // Then
-    expect(plan.environment.PORT).toBe("9000");
+    expect(plan.environment.PORT).toBe("5173");
     expect(plan.command).toBe("npm start");
     expect(plan.healthcheck).toBeUndefined();
   });
@@ -189,7 +210,7 @@ describe("node:lts ServiceType", () => {
     }
   });
 
-  test("node:lts ServiceType ignores framework but never crashes", async () => {
+  test("node:lts ServiceType does not copy framework onto the plan", async () => {
     const plan = await composeNodePlan(nodeLtsServiceType, {
       type: "node:lts",
       framework: "drupal",
@@ -240,7 +261,7 @@ describe("node:22 ServiceType", () => {
     ).toEqual([]);
     expect(plan.command).toEqual(idleCommand);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 3000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 3000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
     expect(plan.environment).toMatchObject({
@@ -264,12 +285,13 @@ describe("node:22 ServiceType", () => {
 
     expect(plan.type).toBe("node:22");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "node:22-alpine" });
+    expect(serviceAppMount(plan)?.excludes).toEqual(["node_modules"]);
     expect(plan.command).toBe("npm run dev");
     expect(plan.environment).toMatchObject({ NODE_ENV: "development" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 3000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 3000, protocol: "http", name: "web", primary: true },
       {
-        _tag: "published",
+        kind: "published",
         port: 3000,
         protocol: "http",
         name: "web",
@@ -283,12 +305,33 @@ describe("node:22 ServiceType", () => {
     const plan = await composeNodePlan(node22ServiceType, {
       type: "node:22",
       entrypoint: ["docker-entrypoint.sh"],
-      dependsOn: ["database"],
+      depends_on: ["database"],
     });
 
     expect(plan.entrypoint).toEqual(["docker-entrypoint.sh"]);
     expect(plan.dependsOn).toEqual([]);
+    expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
   });
+
+  test.each([
+    ["no entrypoint", {}],
+    ["an authored empty entrypoint", { entrypoint: [] }],
+  ])(
+    "runs the idle command directly instead of through a custom image's entrypoint with %s",
+    async (_, process) => {
+      // Given: a tool image whose ENTRYPOINT (`cypress run`) would consume the idle command as arguments.
+      const plan = await composeNodePlan(node22ServiceType, {
+        type: "node:22",
+        image: "cypress/included:16.6.0",
+        ...process,
+      });
+
+      // Then
+      expect(plan.entrypoint).toEqual([]);
+      expect(plan.command).toEqual(idleCommand);
+      expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
+    },
+  );
 
   test("rejects unsupported node versions with remediation", async () => {
     await expectRejectsToThrow(

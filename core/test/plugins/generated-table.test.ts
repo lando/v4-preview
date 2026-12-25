@@ -1,7 +1,6 @@
+import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { BUNDLED_RENDERER_MODULES } from "../../src/plugins/generated/renderers.ts";
@@ -18,9 +17,10 @@ const EXPECTED_PLUGIN_NAMES = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
+  "@lando/schedule",
+  "@lando/github-actions",
   "@lando/lando4",
   "@lando/lando3",
 ];
@@ -35,7 +35,6 @@ describe("generated bundled plugin descriptor tables", () => {
     const manifestNames = BUNDLED_PLUGIN_MODULES.map((module) => String(module.manifest.name));
 
     // Then: both projections match the stable ship list.
-    expect(BUNDLED_PLUGIN_MODULES).toHaveLength(16);
     expect(names).toEqual(EXPECTED_PLUGIN_NAMES);
     expect(manifestNames).toEqual(EXPECTED_PLUGIN_NAMES);
   });
@@ -54,7 +53,7 @@ describe("generated bundled plugin descriptor tables", () => {
     // When: its source is read.
     const source = await readFile(resolve(generatedDir, "bundled.ts"), "utf8");
     // Then: the factory receives the provider, not eagerly resolved ports.
-    expect(source.includes("makeLando3Plugin(loadLando3TranslatorPorts)")).toBe(true);
+    expect(source.includes("makeLando3Plugin(() => loadLando3TranslatorPorts(serviceTypeFacts))")).toBe(true);
   });
 
   test("loads the bundled lando3 translator", async () => {

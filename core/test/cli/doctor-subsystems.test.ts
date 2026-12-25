@@ -1,73 +1,108 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Effect, Layer, Schema } from "effect";
-
+import { EventPublicationObserver, layer as eventLayer } from "@lando/engine/services/event-service";
+import { makeUnavailableRouter } from "@lando/engine/subsystems/proxy/api";
 import { makeLandoPaths } from "@lando/paths";
-import { StreamFrame } from "@lando/sdk/schema";
-import { HostProxyService, PathsService, RouterService } from "@lando/sdk/services";
-import { makeTestHostProxyService, makeTestRouterService } from "@lando/sdk/test";
-
-import * as BunFileSystem from "@lando/engine/services/file-system";
-import type { CertsDoctorStatus } from "../../src/cli/commands/doctor-certs-status.ts";
-import { HostDnsResolver } from "../../src/cli/commands/doctor-host-dns.ts";
-import { HOST_PROXY_SPEC, PROXY_SPEC } from "../../src/cli/commands/doctor-subsystem-checks.ts";
+import { ProxyError } from "@lando/sdk/errors";
 import {
-  type SubsystemDoctorResult,
-  renderSubsystemDoctorResult,
-  renderSubsystemDoctorResultAsNdjson,
-  subsystemDoctor,
-} from "../../src/cli/commands/doctor-subsystems.ts";
-import { DefaultSubsystemDoctorLayer } from "./doctor-subsystem-fixture.ts";
+  GlobalConfig,
+  HostChangeId,
+  type RouterFallbackReason,
+  type RouterPortSelection,
+  StreamFrame,
+} from "@lando/sdk/schema";
+import { ConfigService, InteractionService, PathsService, RouterService } from "@lando/sdk/services";
+import { makeTestRouterService } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
+import type { CertsDoctorStatus } from "../../src/cli/commands/doctor-certs-status.ts";
+import { certsSubsystemCheck } from "../../src/cli/commands/doctor-certs-status.ts";
+import { DoctorFinding, type DoctorSectionResult } from "../../src/cli/commands/doctor-contract.ts";
+import { HostDnsResolver } from "../../src/cli/commands/doctor-host-dns.ts";
+import { renderDoctorReport } from "../../src/cli/commands/doctor-render-text.ts";
+import { makeDoctorReport } from "../../src/cli/commands/doctor-report.ts";
+import { HOST_DNS_SPEC, PROXY_SPEC } from "../../src/cli/commands/doctor-subsystem-checks.ts";
+import { subsystemDoctor } from "../../src/cli/commands/doctor-subsystems.ts";
+import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
+import { DefaultSubsystemDoctorLayer, doctorPathsLayer } from "./doctor-subsystem-fixture.ts";
 
-const FIXTURE_PATH = join(import.meta.dir, "fixtures", "meta-doctor.subsystems.ndjson");
-
-const EXPECTED_SUBSYSTEMS = ["router", "certs", "ssh", "host-proxy"] as const;
+const EXPECTED_SUBSYSTEMS = ["router", "ssh", "host-dns"] as const;
 
 const dnsLayer = (addresses: ReadonlyArray<string>) =>
   Layer.succeed(HostDnsResolver, HostDnsResolver.of({ lookup: () => Effect.succeed(addresses) }));
 
-const runDefault = (): Promise<SubsystemDoctorResult> =>
+const runDefault = (): Promise<DoctorSectionResult> =>
   Effect.runPromise(
     subsystemDoctor().pipe(Effect.provide(dnsLayer([])), Effect.provide(DefaultSubsystemDoctorLayer)),
   );
 
-const decodeFrames = (ndjson: string) =>
-  ndjson
-    .trimEnd()
-    .split("\n")
-    .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
-
-const eventPayloads = (ndjson: string): ReadonlyArray<Record<string, unknown>> =>
-  decodeFrames(ndjson).flatMap((frame) =>
-    frame._tag === "event" ? [frame.payload as Record<string, unknown>] : [],
+const inspectRouter = async ({
+  selection,
+  running = true,
+  fix = false,
+  afterSetup,
+  portHelper = true,
+}: {
+  readonly selection?: RouterPortSelection;
+  readonly running?: boolean;
+  readonly fix?: boolean;
+  readonly afterSetup?: RouterPortSelection;
+  readonly portHelper?: boolean;
+}) => {
+  const router = makeTestRouterService();
+  let selected = selection;
+  if (running) await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
+  const layer = Layer.succeed(
+    RouterService,
+    RouterService.of({
+      ...router,
+      id: "traefik",
+      portSelection: Effect.sync(() => selected),
+      setup: (config, options) =>
+        router.setup(config, options).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              selected = afterSetup ?? selection;
+            }),
+          ),
+        ),
+    }),
   );
-
-const resultEnvelope = (ndjson: string) => {
-  const frame = decodeFrames(ndjson).at(-1);
-  if (frame?._tag !== "result") throw new Error("expected terminal result frame");
-  return frame.envelope;
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { portHelper } });
+  const result = await Effect.runPromise(
+    subsystemDoctor({ fix }).pipe(
+      Effect.provide(Layer.merge(layer, doctorPathsLayer)),
+      Effect.provideService(ConfigService, {
+        load: Effect.succeed(config),
+        get: (key) => Effect.succeed(config[key]),
+      }),
+    ),
+  );
+  const deferred = result.fixes?.find(({ check }) => check === "router");
+  const checks = deferred === undefined ? result.checks : await Effect.runPromise(deferred.run);
+  return checks.find(({ name }) => name === "router");
 };
 
-const writeAcquisitionState = (
-  mode: string,
-): { readonly layer: Layer.Layer<PathsService>; readonly cleanup: () => void } => {
-  const root = mkdtempSync(join(tmpdir(), "lando-doctor-acquisition-"));
-  const paths = makeLandoPaths({ userDataRoot: root });
-  const stateFile = join(paths.globalAppRoot, "proxy-traefik", "dynamic", ".lando-port-acquisition.json");
-  mkdirSync(join(stateFile, ".."), { recursive: true });
-  writeFileSync(stateFile, `${JSON.stringify({ mode, httpPort: 8080, httpsPort: 8443, notices: [] })}\n`);
-  return {
-    layer: Layer.succeed(PathsService, paths),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
-  };
+const needsHelper: RouterPortSelection = {
+  mode: "needs-helper",
+  bindAddress: "127.0.0.1",
+  http: { port: 8080, preferredPort: 80, fallbackReason: "unknown" },
+  https: { port: 8443, preferredPort: 443, fallbackReason: "unknown" },
 };
+
+const fallbackSelection = (
+  http: RouterFallbackReason | undefined,
+  https: RouterFallbackReason | undefined,
+): RouterPortSelection => ({
+  mode: "fallback",
+  bindAddress: "127.0.0.1",
+  http: http === undefined ? { port: 80, preferredPort: 80 } : { ...needsHelper.http, fallbackReason: http },
+  https:
+    https === undefined ? { port: 443, preferredPort: 443 } : { ...needsHelper.https, fallbackReason: https },
+});
 
 describe("meta:doctor subsystem checks", () => {
-  test("Traefik doctor check name is router and host-proxy is unchanged", () => {
+  test("names ingress and host DNS checks distinctly", () => {
     expect(PROXY_SPEC.name).toBe("router");
-    expect(HOST_PROXY_SPEC.name).toBe("host-proxy");
+    expect(HOST_DNS_SPEC.name).toBe("host-dns");
   });
 
   test("aggregates one check per subsystem with a {status, severity, context, solution} record", async () => {
@@ -78,7 +113,7 @@ describe("meta:doctor subsystem checks", () => {
       expect(["pass", "warn", "fail"]).toContain(check.status);
       expect(["info", "warn", "error"]).toContain(check.severity);
       expect(check.context.subsystem).toBe(check.name);
-      expect(typeof check.context.subsystemId).toBe("string");
+      if (check.name !== "host-dns") expect(typeof check.context.subsystemId).toBe("string");
       expect(Array.isArray(check.solutions)).toBe(true);
     }
   });
@@ -97,45 +132,44 @@ describe("meta:doctor subsystem checks", () => {
         expect(solution?.command).toBe("lando doctor --fix");
       } else {
         expect(solution?.kind).toBe("manual");
-        if (check.name !== "host-proxy") expect(solution?.command).toBeDefined();
+        // Host DNS and an unselectable router have no single command that repairs them.
+        if (check.name !== "host-dns" && check.name !== "router") expect(solution?.command).toBeDefined();
       }
     }
     const manual = failing.filter((check) => check.recovery === "manual");
     expect(manual.length).toBeGreaterThanOrEqual(1);
     expect(
       manual
-        .filter((check) => check.name !== "host-proxy")
+        .filter((check) => check.name !== "host-dns" && check.name !== "router")
         .every((check) => check.solutions[0]?.command === "lando setup"),
     ).toBe(true);
   });
 
-  test("host-proxy check surfaces structured DNS status context", async () => {
+  test("host-dns check surfaces structured DNS observations", async () => {
     const result = await runDefault();
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostDns = result.checks.find((check) => check.name === "host-dns");
 
-    expect(hostProxy).toBeDefined();
-    expect(hostProxy?.context.active).toBe("false");
-    expect(hostProxy?.context.mode).toBe("none");
-    expect(hostProxy?.context.mechanism).toBe("skipped");
-    expect(hostProxy?.context.baseDomain).toBe("lndo.site");
-    expect(hostProxy?.context.loopback).toBe("127.0.0.1");
+    expect(hostDns?.context).toEqual({
+      subsystem: "host-dns",
+      baseDomain: "lndo.site",
+      loopback: "127.0.0.1",
+      dnsHostname: "lando-doctor-probe.lndo.site",
+      dnsResolved: "false",
+    });
   });
 
-  test("passes intentionally disabled host DNS when the hostname resolves to loopback", async () => {
+  test("passes host DNS when the hostname resolves to loopback", async () => {
     const result = await Effect.runPromise(
       subsystemDoctor().pipe(
         Effect.provide(dnsLayer(["127.0.0.1"])),
         Effect.provide(DefaultSubsystemDoctorLayer),
       ),
     );
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
-    expect(hostProxy).toMatchObject({
+    const hostDns = result.checks.find((check) => check.name === "host-dns");
+    expect(hostDns).toMatchObject({
       status: "pass",
       severity: "info",
       context: {
-        active: "false",
-        mode: "none",
-        mechanism: "skipped",
         dnsHostname: "lando-doctor-probe.lndo.site",
         dnsResolved: "true",
       },
@@ -143,9 +177,9 @@ describe("meta:doctor subsystem checks", () => {
     });
   });
 
-  test("warns with manual DNS remediation when the disabled integration cannot resolve hostnames", async () => {
+  test("warns with manual DNS remediation when the resolver cannot resolve hostnames", async () => {
     const result = await runDefault();
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostProxy = result.checks.find((check) => check.name === "host-dns");
     expect(hostProxy?.status).toBe("warn");
     expect(hostProxy?.context.dnsResolved).toBe("false");
     expect(hostProxy?.solutions[0]?.description).toContain("Add a local DNS rule");
@@ -159,21 +193,21 @@ describe("meta:doctor subsystem checks", () => {
         Effect.provide(DefaultSubsystemDoctorLayer),
       ),
     );
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostProxy = result.checks.find((check) => check.name === "host-dns");
     expect(hostProxy?.status).toBe("warn");
-    expect(hostProxy?.context.dnsAddresses).toBe("192.0.2.1");
+    expect(hostProxy?.context.dnsAddresses).toEqual(["192.0.2.1"]);
   });
 
-  test("warns when an active DNS integration no longer resolves the expected hostname", async () => {
-    const service = makeTestHostProxyService();
-    await Effect.runPromise(service.setup({ mode: "auto" }));
-    const layer = Layer.mergeAll(Layer.succeed(HostProxyService, HostProxyService.of(service)), dnsLayer([]));
+  test("skips manual DNS recovery when fix is requested", async () => {
     const result = await Effect.runPromise(
-      subsystemDoctor().pipe(Effect.provide(layer), Effect.provide(DefaultSubsystemDoctorLayer)),
+      subsystemDoctor({ fix: true }).pipe(
+        Effect.provide(dnsLayer([])),
+        Effect.provide(DefaultSubsystemDoctorLayer),
+      ),
     );
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostProxy = result.checks.find((check) => check.name === "host-dns");
     expect(hostProxy?.status).toBe("warn");
-    expect(hostProxy?.context.active).toBe("true");
+    expect(hostProxy?.context.fixOutcome).toBe("skipped-manual");
     expect(hostProxy?.context.dnsResolved).toBe("false");
     expect(hostProxy?.solutions[0]?.kind).toBe("manual");
     expect(hostProxy?.solutions[0]?.command).toBeUndefined();
@@ -193,7 +227,7 @@ describe("meta:doctor subsystem checks", () => {
         Effect.provide(DefaultSubsystemDoctorLayer),
       ),
     );
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostProxy = result.checks.find((check) => check.name === "host-dns");
     expect(hostProxy?.status).toBe("warn");
     expect(hostProxy?.context.dnsResolved).toBe("false");
     expect(JSON.stringify(hostProxy)).not.toContain("sensitive resolver detail");
@@ -207,7 +241,7 @@ describe("meta:doctor subsystem checks", () => {
         Effect.provide(DefaultSubsystemDoctorLayer),
       ),
     );
-    const hostProxy = result.checks.find((check) => check.name === "host-proxy");
+    const hostProxy = result.checks.find((check) => check.name === "host-dns");
     expect(hostProxy?.status).toBe("warn");
     expect(hostProxy?.context.dnsResolved).toBe("false");
     expect(performance.now() - started).toBeLessThan(3000);
@@ -218,71 +252,6 @@ describe("meta:doctor subsystem checks", () => {
       subsystemDoctor().pipe(Effect.provide(DefaultSubsystemDoctorLayer)),
     );
     expect(result.checks.length).toBe(EXPECTED_SUBSYSTEMS.length);
-  });
-
-  test("uses the selected certificate authority id from precomputed status", async () => {
-    // Given / When
-    const result = await Effect.runPromise(
-      subsystemDoctor({ certs: { _tag: "selected", id: "mkcert" } }).pipe(
-        Effect.provide(DefaultSubsystemDoctorLayer),
-      ),
-    );
-
-    // Then
-    const certs = result.checks.find((check) => check.name === "certs");
-    expect(certs).toBeUndefined();
-    expect(result.skipped).toContainEqual({
-      section: "certs",
-      status: "skipped",
-      reason: expect.any(String),
-    });
-  });
-
-  test("preserves tagged certificate resolution context for degraded statuses", async () => {
-    // Given
-    const cases: ReadonlyArray<{
-      readonly status: CertsDoctorStatus;
-      readonly context: Readonly<Record<string, string>>;
-    }> = [
-      {
-        status: { _tag: "unresolved" },
-        context: {},
-      },
-      {
-        status: { _tag: "ambiguous", candidateIds: ["first", "second"], detail: "choose one" },
-        context: {
-          certsReason: "ambiguous",
-          certsCandidateIds: "first,second",
-          certsDetail: "choose one",
-        },
-      },
-      {
-        status: { _tag: "load-failed", pluginName: "ca-plugin", detail: "load failed" },
-        context: {
-          certsReason: "load-failed",
-          certsPlugin: "ca-plugin",
-          certsDetail: "load failed",
-        },
-      },
-    ];
-
-    for (const fixture of cases) {
-      // When
-      const result = await Effect.runPromise(
-        subsystemDoctor({ certs: fixture.status }).pipe(Effect.provide(DefaultSubsystemDoctorLayer)),
-      );
-
-      // Then
-      const certs = result.checks.find((check) => check.name === "certs");
-      expect(certs?.status).toBe("warn");
-      expect(certs?.context).toEqual({
-        subsystem: "certs",
-        subsystemId: "unavailable",
-        ready: "false",
-        ...fixture.context,
-      });
-      expect(certs?.solutions[0]?.command).toBe("lando setup");
-    }
   });
 
   test("reports a ready subsystem as pass with no remediation when a real implementation is wired", async () => {
@@ -323,139 +292,271 @@ describe("meta:doctor subsystem checks", () => {
     expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
   });
 
-  test("surfaces needs-helper remediation from persisted acquisition state", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("needs-helper");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
+  test.each([false, true])(
+    "#2138 reports an unselectable router's reason as a manual fix (fix: %s)",
+    async (fix) => {
+      // Given: the configured router is not installed.
+      const router = makeUnavailableRouter(
+        new ProxyError({
+          message: "Router service missing is not installed.",
+          proxyId: "missing",
+          remediation:
+            "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+        }),
+      );
+      const layer = Layer.mergeAll(DefaultSubsystemDoctorLayer, Layer.succeed(RouterService, router));
 
-    try {
       // When
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
+      const result = await Effect.runPromise(subsystemDoctor({ fix }).pipe(Effect.provide(layer)));
 
-      // Then
-      expect(proxy?.context.acquisitionMode).toBe("needs-helper");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
-      expect(proxy?.solutions[0]?.description).toContain(":8080/:8443");
-      expect(proxy?.solutions[0]?.description).not.toContain(":38080");
-    } finally {
-      acquisition.cleanup();
-    }
+      // Then: the selection failure is the remedy; doctor never offers or runs Traefik re-provisioning.
+      expect(result.checks.find((check) => check.name === "router")).toEqual({
+        name: "router",
+        status: "warn",
+        severity: "warn",
+        recovery: "manual",
+        context: {
+          subsystem: "router",
+          subsystemId: "unavailable",
+          ready: "false",
+          routerId: "missing",
+          ...(fix ? { fixOutcome: "skipped-manual" } : {}),
+        },
+        solutions: [
+          {
+            kind: "manual",
+            description:
+              "Router service missing is not installed. Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+          },
+        ],
+      });
+    },
+  );
+
+  test("surfaces needs-helper remediation from the router's selection", async () => {
+    const proxy = await inspectRouter({ selection: needsHelper });
+    expect(proxy?.context.acquisitionMode).toBe("needs-helper");
+    expect(proxy?.status).toBe("warn");
+    expect(proxy?.solutions[0]?.command).toBe("lando doctor --fix");
+    expect(proxy?.solutions[0]?.description).toContain(":8080/:8443");
+    expect(proxy?.solutions[0]?.description).not.toContain(":38080");
   });
 
-  test("does not report proxy --fix recovered while acquisition stays needs-helper", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("needs-helper");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-
-    try {
-      // When
-      const result = await Effect.runPromise(subsystemDoctor({ fix: true }).pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-
-      // Then
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.fixOutcome).not.toBe("recovered");
-      expect(proxy?.context.acquisitionMode).toBe("needs-helper");
-    } finally {
-      acquisition.cleanup();
-    }
+  test.each([
+    { http: "occupied", https: undefined, running: true, fix: false },
+    { http: "occupied", https: undefined, running: false, fix: false },
+    { http: undefined, https: "unknown", running: true, fix: false },
+    { http: "retained", https: undefined, running: true, fix: false },
+    { http: "occupied", https: "unknown", running: true, fix: true },
+    { http: "permission-denied", https: "retained", running: true, fix: false },
+  ] as const)("warns for fallback ($http/$https, running=$running, fix=$fix)", async (fixture) => {
+    const { http, https, running, fix } = fixture;
+    const proxy = await inspectRouter({ selection: fallbackSelection(http, https), running, fix });
+    expect(proxy).toMatchObject({
+      status: "warn",
+      recovery: "manual",
+      context: {
+        acquisitionMode: "fallback",
+        ready: String(running),
+        httpPort: http === undefined ? "80" : "8080",
+        httpsPort: https === undefined ? "443" : "8443",
+      },
+      solutions: [{ kind: "manual", command: "lando setup" }],
+    });
+    expect(proxy?.context.httpFallbackReason).toBe(http);
+    expect(proxy?.context.httpsFallbackReason).toBe(https);
+    expect(proxy?.context.fixOutcome).toBe(fix ? "skipped-manual" : undefined);
+    expect(proxy?.solutions[0]?.description).toContain("lando info");
   });
 
-  test("does not report proxy --fix recovered while acquisition stays occupied-hop", async () => {
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-    try {
-      const result = await Effect.runPromise(subsystemDoctor({ fix: true }).pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.fixOutcome).not.toBe("recovered");
-    } finally {
-      acquisition.cleanup();
-    }
+  test("passes permission-only fallback without remediation even with --fix", async () => {
+    const proxy = await inspectRouter({
+      selection: fallbackSelection("permission-denied", undefined),
+      fix: true,
+    });
+    expect(proxy).toMatchObject({
+      status: "pass",
+      context: {
+        acquisitionMode: "fallback",
+        httpPort: "8080",
+        httpsPort: "443",
+        httpFallbackReason: "permission-denied",
+      },
+      solutions: [],
+    });
+    expect(proxy?.context).not.toHaveProperty("httpsFallbackReason");
+    expect(proxy?.context.urlHint).toContain("lando info");
   });
 
-  test("surfaces occupied-hop remediation from persisted acquisition state", async () => {
-    // Given
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    await Effect.runPromise(Effect.scoped(proxyService.setup({ defaultDomain: "lndo.site" })));
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
+  test.each([
+    ["install", true, true],
+    ["install", true, false],
+    ["remove", false, true],
+    ["remove", false, false],
+  ] as const)(
+    "macOS doctor --fix asks before %s (portHelper=%s, answer=%s)",
+    async (action, portHelper, answer) => {
+      const router = makeTestRouterService();
+      await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
+      const id = HostChangeId.make(`proxy-traefik:${action}-loopback-forwarder`);
+      const fallback = fallbackSelection("permission-denied", "permission-denied");
+      const helper = { ...fallbackSelection(undefined, undefined), mode: "helper" } as const;
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { portHelper } });
+      let selection = portHelper ? fallback : helper;
+      let asked = 0;
+      const skipped: string[] = [];
+      const service = RouterService.of({
+        ...router,
+        id: "traefik",
+        portSelection: Effect.sync(() => selection),
+        planHostChanges: () =>
+          Effect.succeed([
+            {
+              change: {
+                id,
+                owner: "@lando/proxy-traefik",
+                stage: "proxy",
+                summary: `${action} macOS port forwarder`,
+                reason: "Change how Traefik serves HTTP and HTTPS.",
+                consent: "standard",
+                requirement: "recommended",
+                persistent: true,
+                undo: { _tag: "none", detail: "Test change." },
+                steps: [
+                  {
+                    id: "install",
+                    summary: "Install",
+                    argv: ["/usr/bin/true"],
+                    when: "always",
+                    privileged: false,
+                  },
+                ],
+              },
+              apply: () =>
+                Effect.sync(() => {
+                  selection = portHelper ? helper : fallback;
+                  return { changed: true };
+                }),
+            },
+          ]),
+        setup: (_config, options) =>
+          options?.hostChanges?.apply(id).pipe(Effect.orDie, Effect.asVoid) ?? Effect.void,
+      });
+      const result = await Effect.runPromise(
+        subsystemDoctor({ fix: true }).pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ platform: "darwin" })),
+          Effect.provideService(ConfigService, {
+            load: Effect.succeed(config),
+            get: (key) => Effect.succeed(config[key]),
+          }),
+          Effect.provideService(RouterService, service),
+          Effect.provide(eventLayer),
+          Effect.provideService(EventPublicationObserver, (event) =>
+            event._tag === "message.warn" && event.code === "LANDO_HOST_CHANGE_SKIPPED"
+              ? Effect.sync(() => void skipped.push("LANDO_HOST_CHANGE_SKIPPED"))
+              : Effect.void,
+          ),
+          Effect.provideService(InteractionService, {
+            id: "test",
+            isInteractive: Effect.succeed(true),
+            confirm: () =>
+              Effect.sync(() => {
+                asked++;
+                return answer;
+              }),
+            prompt: () => Effect.die("unused"),
+            promptAll: () => Effect.die("unused"),
+            select: () => Effect.die("unused"),
+            secret: () => Effect.die("unused"),
+          }),
+        ),
+      );
+      expect(asked).toBe(0);
+      expect(result.checks.find(({ name }) => name === "router")).toMatchObject({
+        status: "warn",
+        context: portHelper ? {} : { portHelper: "disabled" },
+      });
+      const repair = result.fixes?.find(({ check }) => check === "router");
+      if (repair === undefined) throw new Error("Expected a deferred router repair.");
+      const [finding] = await Effect.runPromise(repair.run);
+      expect(asked).toBe(1);
+      expect(skipped).toEqual(answer ? [] : ["LANDO_HOST_CHANGE_SKIPPED"]);
+      expect(finding).toMatchObject({
+        status: answer ? "pass" : "warn",
+        context: {
+          acquisitionMode: answer === portHelper ? "helper" : "fallback",
+          fixOutcome: answer ? "recovered" : "failed",
+        },
+      });
+      if (!portHelper && !answer) {
+        expect(finding?.context.portHelperCleanup).toBe("pending");
+        expect(finding?.context).not.toHaveProperty("fixError");
+        expect(finding?.solutions).toEqual([]);
+      }
+    },
+  );
 
-    try {
-      // When
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-
-      // Then
-      expect(proxy?.context.acquisitionMode).toBe("occupied-hop");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.httpPort).toBe("8080");
-      expect(proxy?.context.httpsPort).toBe("8443");
-      expect(proxy?.solutions[0]?.description).toContain("8080");
-      expect(proxy?.solutions[0]?.description).toContain("8443");
-      expect(proxy?.solutions[0]?.description).toContain("lando info");
-      expect(proxy?.solutions[0]?.command).toBe("lando setup");
-      expect(proxy?.solutions[0]?.description).not.toContain("38080");
-    } finally {
-      acquisition.cleanup();
-    }
+  test("doctor passes a healthy permission-only fallback with the port helper disabled", async () => {
+    const finding = await inspectRouter({
+      portHelper: false,
+      selection: fallbackSelection("permission-denied", "permission-denied"),
+    });
+    expect(finding).toMatchObject({
+      status: "pass",
+      context: { portHelper: "disabled", httpPort: "8080", httpsPort: "8443" },
+      solutions: [],
+    });
   });
 
-  test("uses setup advice when occupied-hop router is stopped", async () => {
-    const acquisition = writeAcquisitionState("occupied-hop");
-    const proxyService = RouterService.of({ ...makeTestRouterService(), id: "traefik" });
-    const layer = Layer.mergeAll(
-      DefaultSubsystemDoctorLayer,
-      Layer.succeed(RouterService, proxyService),
-      acquisition.layer,
-      BunFileSystem.layer,
-    );
-    try {
-      const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(layer)));
-      const proxy = result.checks.find((check) => check.name === "router");
-      expect(proxy?.status).toBe("warn");
-      expect(proxy?.context.ready).toBe("false");
-      expect(proxy?.solutions[0]?.command).toBe("lando setup");
-      expect(proxy?.solutions[0]?.description).toContain("any occupied preferred ports");
-      expect(proxy?.solutions[0]?.description).toContain("Lando last selected HTTP");
-    } finally {
-      acquisition.cleanup();
+  test("does not report an acquisition mode when the router has no recorded selection", async () => {
+    const proxy = await inspectRouter({});
+    expect(proxy?.context).not.toHaveProperty("acquisitionMode");
+  });
+
+  test.each([
+    ["needs-helper", undefined, "warn", "failed"],
+    ["fallback", "occupied", "warn", "failed"],
+    ["fallback", "permission-denied", "warn", "failed"],
+    ["direct", undefined, "pass", "recovered"],
+    ["helper", undefined, "pass", "recovered"],
+  ] as const)("settles needs-helper repair after %s (%s)", async (mode, reason, status, outcome) => {
+    const afterSetup: RouterPortSelection =
+      reason !== undefined
+        ? {
+            ...fallbackSelection(reason, undefined),
+            http: { port: 8880, preferredPort: 80, fallbackReason: reason },
+          }
+        : mode === "needs-helper"
+          ? needsHelper
+          : { ...fallbackSelection(undefined, undefined), mode };
+    const proxy = await inspectRouter({ selection: needsHelper, fix: true, afterSetup });
+    expect(proxy).toMatchObject({ status, context: { acquisitionMode: mode, fixOutcome: outcome } });
+    expect(proxy?.context.httpFallbackReason).toBe(reason);
+    if (reason === "occupied") {
+      expect(proxy).toMatchObject({
+        recovery: "automatic",
+        context: {
+          httpPort: "8880",
+          httpsPort: "443",
+          ready: "true",
+          state: "running",
+          fixExitCode: "1",
+          fixCommand: "router.setup",
+          fixError: expect.any(String),
+        },
+        solutions: [
+          { kind: "manual", command: "lando setup", description: expect.stringContaining("lando info") },
+        ],
+      });
     }
+    if (status === "pass" || reason === "permission-denied") expect(proxy?.solutions).toEqual([]);
   });
 
   test.each([false, true])(
     "skips uninspected subsystems with runtime services provided=%s",
     async (provided) => {
       // Given a runtime with or without the inspectable subsystem services.
-      const runtime = provided ? DefaultSubsystemDoctorLayer : dnsLayer([]);
+      const runtime = provided ? DefaultSubsystemDoctorLayer : Layer.merge(dnsLayer([]), doctorPathsLayer);
       // When doctor inspects that runtime.
       const result = await Effect.runPromise(subsystemDoctor().pipe(Effect.provide(runtime)));
       // Then missing services and unexecuted probes never become passing checks.
@@ -465,21 +566,210 @@ describe("meta:doctor subsystem checks", () => {
       expect(healthcheck).toBeUndefined();
       expect(scanner).toBeUndefined();
       expect(result.checks.map((check) => check.name)).toEqual(
-        provided ? [...EXPECTED_SUBSYSTEMS] : ["certs", "host-proxy"],
+        provided ? [...EXPECTED_SUBSYSTEMS] : ["host-dns"],
       );
-      expect(result.skipped?.map((entry) => entry.section)).toEqual(
+      expect(result.skipped?.map((entry) => entry.check)).toEqual(
         provided ? ["healthcheck", "scanner"] : ["router", "ssh", "healthcheck", "scanner"],
       );
       for (const entry of result.skipped ?? []) {
-        expect(entry.status).toBe("skipped");
         expect(entry.reason.length).toBeGreaterThan(0);
       }
     },
   );
+});
+
+describe("certificate-authority check findings", () => {
+  const certsFinding = (status: CertsDoctorStatus, fix = false) =>
+    Effect.runPromise(certsSubsystemCheck(status, fix));
+
+  test("passes the certs check when the local root is in the host trust store", async () => {
+    const certs = await certsFinding({ _tag: "selected", id: "mkcert", trusted: true, trustStores: [] });
+
+    expect(certs?.status).toBe("pass");
+    expect(certs?.context.certsTrusted).toBe("true");
+    expect(certs?.details).toBeUndefined();
+  });
+
+  const SYSTEM = { id: "system", name: "System trust store", state: "trusted" } as const;
+  const BREW_PATH = "/opt/homebrew/etc/ca-certificates/cert.pem";
+  const STALE_BREW = {
+    id: "homebrew",
+    name: "Homebrew CA bundle",
+    location: BREW_PATH,
+    state: "untrusted",
+    reason: "missing",
+    detail: "The bundle does not include the local CA.",
+    remediation: "Run `lando setup` without `--skip-install-ca`.",
+  } as const;
+  const UNKNOWN_NSS = {
+    id: "nss",
+    name: "NSS database",
+    state: "unknown",
+    reason: "inspection-failed",
+    remediation: "Install certutil.",
+  } as const;
+
+  test("passes with the trust stores as typed details when every store trusts the root", async () => {
+    const trustStores = [SYSTEM, { ...STALE_BREW, state: "trusted" as const }];
+    const certs = await certsFinding({ _tag: "selected", id: "mkcert", trusted: true, trustStores });
+
+    expect(certs?.status).toBe("pass");
+    expect(certs?.details).toEqual({ trustStores });
+    expect(Schema.is(DoctorFinding)(certs)).toBe(true);
+  });
+
+  test.each([
+    { name: "an untrusted store", stores: [SYSTEM, STALE_BREW, UNKNOWN_NSS], reason: "store-untrusted" },
+    { name: "only an uninspectable store", stores: [SYSTEM, UNKNOWN_NSS], reason: "store-unknown" },
+  ])("warns about $name while the system trusts the root, and never fixes it", async ({ stores, reason }) => {
+    const certs = await certsFinding(
+      { _tag: "selected", id: "mkcert", trusted: true, trustStores: stores },
+      true,
+    );
+
+    expect(certs?.status).toBe("warn");
+    expect(certs?.recovery).toBe("manual");
+    expect(certs?.context).toEqual({
+      subsystem: "certs",
+      subsystemId: "mkcert",
+      ready: "true",
+      certsTrusted: "true",
+      certsReason: reason,
+      fixOutcome: "skipped-manual",
+    });
+    expect(certs?.details).toEqual({ trustStores: stores });
+    expect(Schema.is(DoctorFinding)(certs)).toBe(true);
+    expect(certs?.solutions).toEqual(
+      stores
+        .filter(({ state }) => state !== "trusted")
+        .map((store) =>
+          store.id === "homebrew"
+            ? {
+                kind: "manual",
+                description: `Homebrew CA bundle at ${BREW_PATH} does not trust the local CA: The bundle does not include the local CA. Run \`lando setup\` without \`--skip-install-ca\`.`,
+                command: "lando setup",
+              }
+            : { kind: "manual", description: "NSS database does not trust the local CA. Install certutil." },
+        ),
+    );
+  });
+
+  test("an untrusted root wins over untrusted stores and still lists their fixes", async () => {
+    const certs = await certsFinding({
+      _tag: "selected",
+      id: "mkcert",
+      trusted: false,
+      trustStores: [{ ...SYSTEM, state: "untrusted" }, STALE_BREW, UNKNOWN_NSS],
+    });
+
+    expect(certs?.context.certsReason).toBe("untrusted");
+    expect(certs?.context.certsTrusted).toBe("false");
+    expect(certs?.solutions.map(({ description }) => description.split(" does not trust")[0])).toEqual([
+      expect.stringContaining("Browsers will warn"),
+      `Homebrew CA bundle at ${BREW_PATH}`,
+      "NSS database",
+    ]);
+  });
+
+  test("offers `lando setup` as the command only for a remediation that is a plain rerun", async () => {
+    const certs = await certsFinding({
+      _tag: "selected",
+      id: "mkcert",
+      trusted: true,
+      trustStores: [
+        SYSTEM,
+        STALE_BREW,
+        { ...UNKNOWN_NSS, remediation: "Run `sudo apt install libnss3-tools`, then run `lando setup`." },
+      ],
+    });
+
+    expect(certs?.solutions.map(({ command }) => command)).toEqual(["lando setup", undefined]);
+  });
+
+  test("warns when the local root is not in the host trust store", async () => {
+    const certs = await certsFinding(
+      { _tag: "selected", id: "mkcert", trusted: false, trustStores: [] },
+      true,
+    );
+
+    expect(certs?.status).toBe("warn");
+    expect(certs?.context.certsTrusted).toBe("false");
+    expect(certs?.context.fixOutcome).toBe("skipped-manual");
+    expect(certs?.solutions[0]?.description).toContain("--skip-install-ca");
+    expect(certs?.solutions[0]?.command).toBe("lando setup");
+  });
+
+  test("warns with the authority remediation when the local root cannot be read", async () => {
+    const status = {
+      _tag: "root-unavailable",
+      id: "mkcert",
+      detail: "mkcert has no local CA in /caroot.",
+      remediation: "Run `lando setup` to download mkcert and install the local CA.",
+    } as const;
+
+    const certs = await certsFinding(status, true);
+
+    expect(certs?.status).toBe("warn");
+    expect(certs?.recovery).toBe("manual");
+    expect(certs?.context.subsystemId).toBe("mkcert");
+    expect(certs?.context.fixOutcome).toBe("skipped-manual");
+    expect(certs?.solutions[0]).toEqual({
+      kind: "manual",
+      description: status.remediation,
+      command: "lando setup",
+    });
+  });
+
+  test("preserves tagged certificate resolution context for degraded statuses", async () => {
+    const cases: ReadonlyArray<{
+      readonly status: CertsDoctorStatus;
+      readonly context: Readonly<Record<string, string | ReadonlyArray<string>>>;
+    }> = [
+      { status: { _tag: "unresolved" }, context: {} },
+      {
+        status: { _tag: "ambiguous", candidateIds: ["first", "second"], detail: "choose one" },
+        context: {
+          certsReason: "ambiguous",
+          certsCandidateIds: ["first", "second"],
+          certsDetail: "choose one",
+        },
+      },
+      {
+        status: { _tag: "load-failed", pluginName: "ca-plugin", detail: "load failed" },
+        context: {
+          certsReason: "load-failed",
+          certsPlugin: "ca-plugin",
+          certsDetail: "load failed",
+        },
+      },
+    ];
+
+    for (const fixture of cases) {
+      const certs = await certsFinding(fixture.status);
+      expect(certs?.status).toBe("warn");
+      expect(certs?.context).toMatchObject({
+        subsystem: "certs",
+        subsystemId: "unavailable",
+        ready: "false",
+        ...fixture.context,
+      });
+      expect(certs?.solutions[0]?.command).toBe("lando setup");
+    }
+  });
+});
+
+describe("subsystem report rendering", () => {
+  const subsystemReport = async () => {
+    const result = await runDefault();
+    return makeDoctorReport({
+      version: "4.0.0-test",
+      checks: result.checks.map((finding) => ({ section: "subsystems" as const, ...finding })),
+      skipped: [],
+    });
+  };
 
   test("plain-text renderer surfaces every subsystem name, status, and remediation", async () => {
-    const result = await runDefault();
-    const text = renderSubsystemDoctorResult(result);
+    const text = renderDoctorReport(await subsystemReport(), undefined, { all: true });
 
     for (const name of EXPECTED_SUBSYSTEMS) {
       expect(text).toContain(`${name}:`);
@@ -490,44 +780,30 @@ describe("meta:doctor subsystem checks", () => {
     expect(text).not.toContain("[object Object]");
   });
 
-  test("ndjson output matches the meta-doctor.subsystems.ndjson fixture", async () => {
-    const result = await runDefault();
-    const actual = renderSubsystemDoctorResultAsNdjson(result, {
-      now: new Date("1970-01-01T00:00:00.000Z"),
-    });
-    const expected = readFileSync(FIXTURE_PATH, "utf-8");
-
-    expect(actual).toBe(expected);
-  });
-
   test("ndjson stream emits one doctor.check event frame per subsystem and a terminal result frame", async () => {
-    const result = await runDefault();
-    const ndjson = renderSubsystemDoctorResultAsNdjson(result, {
-      now: new Date("1970-01-01T00:00:00.000Z"),
-    });
-    const frames = decodeFrames(ndjson);
+    const report = await subsystemReport();
+    const ndjson = renderDoctorReportAsNdjson(report);
+    const frames = ndjson
+      .trimEnd()
+      .split("\n")
+      .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
     expect(frames.at(-1)?._tag).toBe("result");
-    const checks = eventPayloads(ndjson);
+    const checks = frames.flatMap((frame) =>
+      frame._tag === "event" ? [frame.payload as Record<string, unknown>] : [],
+    );
     expect(checks.map((check) => check.name)).toEqual([...EXPECTED_SUBSYSTEMS]);
     for (const check of checks) {
-      expect(check._tag).toBe("doctor.check");
+      expect(check.section).toBe("subsystems");
       expect(check).toHaveProperty("status");
       expect(check).toHaveProperty("severity");
       expect(check).toHaveProperty("context");
       expect(check).toHaveProperty("solutions");
     }
-
-    const warned = result.checks.filter((check) => check.status === "warn").length;
-    const failed = result.checks.filter((check) => check.status === "fail").length;
-    expect(resultEnvelope(ndjson)).toMatchObject({
+    const envelope = frames.at(-1);
+    expect(envelope?._tag === "result" ? envelope.envelope : undefined).toMatchObject({
       command: "meta:doctor",
       ok: true,
-      result: {
-        timestamp: "1970-01-01T00:00:00.000Z",
-        checks: result.checks.length,
-        failed,
-        warned,
-      },
+      result: { version: report.version, summary: report.summary },
     });
   });
 });

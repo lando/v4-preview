@@ -1,3 +1,5 @@
+import { nodeWelcomeHelpers } from "../node-welcome.ts";
+
 export const NODE_POSTGRES_PACKAGE_JSON_TEMPLATE = `${JSON.stringify(
   { name: "{{ app.name }}", scripts: { start: "node server.js" } },
   null,
@@ -7,7 +9,15 @@ export const NODE_POSTGRES_PACKAGE_JSON_TEMPLATE = `${JSON.stringify(
 export const NODE_POSTGRES_SERVER_JS = `"use strict";
 const http = require("http");
 
-const server = http.createServer(function (_req, res) {
+const server = http.createServer(function (req, res) {
+  const home = req.url === "/" || req.url.startsWith("/?");
+  if (home && (req.method === "GET" || req.method === "HEAD")) {
+    res.setHeader("Vary", "Accept");
+    if (acceptsHtml(req.headers.accept)) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end(welcomePage());
+    }
+  }
   res.writeHead(200, { "Content-Type": "text/plain" });
   res.end("Hello from Lando\\n");
 });
@@ -26,4 +36,5 @@ const shutdown = function () {
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
-`;
+
+${nodeWelcomeHelpers("node-postgres")}`;

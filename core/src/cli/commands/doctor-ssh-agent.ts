@@ -1,4 +1,8 @@
 import { homedir } from "node:os";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import { providerCapabilities } from "@lando/engine/planner/capability-source";
+import { hostProviderId } from "@lando/engine/providers/host-provider";
+import { resolveSshAgentIntent } from "@lando/engine/subsystems/ssh/intent";
 import { probeSshAgent } from "@lando/engine/subsystems/ssh-agent/agent-probe";
 import {
   type HostAgentDiscoveryOptions,
@@ -10,21 +14,22 @@ import {
   runtimeSshAgentReady,
   sidecarSocketCheck,
 } from "@lando/engine/subsystems/ssh-agent/session";
-import { resolveSshAgentIntent } from "@lando/engine/subsystems/ssh/intent";
 import { SshAgentUnavailableError, causeMessage } from "@lando/sdk/errors";
 import { AppId, type GlobalConfig, type ProviderCapabilities } from "@lando/sdk/schema";
 import {
   ConfigService,
   GlobalAppService,
   LandofileService,
+  type PathsService,
   type ProcessRunner,
   RuntimeProviderRegistry,
   type SshService,
 } from "@lando/sdk/services";
 import { type Context, Effect, Option, Result } from "effect";
-import { loadUserLandofile } from "../app-resolution";
+import { CliInvocation } from "../../runtime/invocation-context";
+import type { DoctorFinding, SshAgentPostureDetails } from "./doctor-contract";
 import { gpgAgentPostureDetail } from "./doctor-gpg-agent";
-import { type DoctorSubsystemCheck, SSH_SPEC, type SshAgentPostureDetails } from "./doctor-subsystem-checks";
+import { SSH_SPEC } from "./doctor-subsystem-checks";
 import { resolveSecretsRedactor } from "./secrets-redactor";
 
 type Details = typeof SshAgentPostureDetails.Type;
@@ -43,8 +48,9 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   input: SshAgentDoctorOptions & {
     readonly sshService: Context.Service.Shape<typeof SshService>;
     readonly fix?: boolean;
+    readonly idleProvider?: string;
   },
-): Effect.fn.Return<DoctorSubsystemCheck> {
+): Effect.fn.Return<DoctorFinding, never, PathsService> {
   const config = yield* Effect.serviceOption(ConfigService);
   const sshAgent =
     input.globalConfig === undefined && Option.isSome(config)
@@ -62,20 +68,28 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   const capabilities =
     input.capabilities ??
     (Option.isSome(registry)
-      ? yield* registry.value.capabilities.pipe(Effect.catch(() => Effect.succeed(undefined)))
+      ? yield* Effect.flatMap(
+          Effect.map(hostProviderId, (host) => landofile?.document.provider ?? host),
+          (provider) => providerCapabilities("available", provider),
+        ).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry.value),
+          Effect.catch(() => Effect.succeed(undefined)),
+        )
       : undefined);
   let delivery: Details["delivery"] = capabilities?.agentSocket?.delivery ?? "none";
   let runtimeVolume: string | undefined;
   let waitAfterSetup = false;
   let readinessDetail: string | undefined;
+  let sidecarReadyAfterRepair = true;
   const probeAgent = (upstream: Parameters<typeof probeSshAgent>[0]) =>
     Effect.tryPromise({
       try: () => (input.probe ?? probeSshAgent)(upstream, { timeoutMs: 1_000 }),
       catch: (cause: unknown) => cause,
     });
-  const inspect: Effect.Effect<Details["upstream"]> = Effect.gen(function* () {
+  const inspect: Effect.Effect<Details["upstream"], never, PathsService> = Effect.gen(function* () {
     switch (intent.mode) {
       case "sidecar": {
+        if (input.idleProvider !== undefined) return { source: "sidecar" as const, reachable: false };
         const socket = yield* input.sshService.getAgentSocket(AppId.make("global"));
         const provider =
           socket.runtimeVolume !== undefined && Option.isSome(registry)
@@ -98,10 +112,12 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
           };
         }
         const upstream = { _tag: "unix" as const, path: socket.socketPath };
-        if (waitAfterSetup)
-          readinessDetail = (yield* awaitRuntimeSshAgent(sidecarSocketCheck(upstream, input.probe))).detail;
+        if (waitAfterSetup && input.sshService.id === "sidecar") {
+          const readiness = yield* awaitRuntimeSshAgent(sidecarSocketCheck(upstream, input.probe));
+          sidecarReadyAfterRepair = readiness.state === "ready";
+          readinessDetail = readiness.detail;
+        }
         const probed = yield* Effect.result(probeAgent(upstream));
-        // After repair, the final socket probe decides reachability, so its failure is the reason to report.
         if (waitAfterSetup && probed._tag === "Failure") readinessDetail = causeMessage(probed.failure);
         return {
           source: "sidecar" as const,
@@ -112,7 +128,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
       case "host": {
         const discovered = yield* discoverHostSshAgent({
           platform: input.platform ?? process.platform,
-          env: input.env ?? process.env,
+          env: input.env ?? (yield* CliInvocation).env,
           home: input.discovery?.home ?? homedir(),
           ...(intent.socket === undefined ? {} : { explicitSocket: intent.socket }),
           ...(input.discovery?.exists === undefined ? {} : { exists: input.discovery.exists }),
@@ -149,7 +165,8 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   );
   let upstream = yield* inspect;
   const fixContext: Record<string, string> = {};
-  if (input.fix && (!upstream.reachable || delivery === "none")) {
+  const sidecarSkipped = intent.mode === "sidecar" && input.idleProvider !== undefined;
+  if (input.fix && !sidecarSkipped && (!upstream.reachable || delivery === "none")) {
     switch (intent.mode) {
       case "host":
         fixContext.fixOutcome = "skipped-manual";
@@ -160,12 +177,15 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
           waitAfterSetup = true;
           upstream = yield* inspect;
         }
-        const recovered = Result.isSuccess(setup) && upstream.reachable && delivery !== "none";
+        const recovered =
+          Result.isSuccess(setup) && sidecarReadyAfterRepair && upstream.reachable && delivery !== "none";
         fixContext.fixOutcome = recovered ? "recovered" : "failed";
         fixContext.fixCommand = "ssh.setup";
         fixContext.fixExitCode = recovered ? "0" : "1";
         if (!recovered) {
-          const { redact } = yield* resolveSecretsRedactor({ sourceEnv: input.env ?? process.env });
+          const { redact } = yield* resolveSecretsRedactor({
+            sourceEnv: input.env ?? (yield* CliInvocation).env,
+          });
           fixContext.fixError = redact(
             Result.isFailure(setup)
               ? setup.failure.message
@@ -178,7 +198,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
         intent.mode satisfies never;
     }
   }
-  const ready = upstream.reachable && delivery !== "none";
+  const ready = sidecarReadyAfterRepair && upstream.reachable && delivery !== "none";
   const recovery = intent.mode === "sidecar" ? "automatic" : "manual";
   const danglingEnvNote =
     upstream.danglingEnvSocket === undefined || upstream.source === "sidecar" || upstream.source === "none"
@@ -226,6 +246,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
     recovery,
     context: {
       subsystem: "ssh",
+      ...(sidecarSkipped ? { sidecarSkipped: "true", runtimeStatus: "idle" } : {}),
       subsystemId: intent.mode === "sidecar" ? input.sshService.id : "host",
       ready: String(ready),
       state: ready ? "ready" : "degraded",

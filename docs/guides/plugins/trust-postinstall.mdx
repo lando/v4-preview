@@ -3,24 +3,25 @@ id: trust-postinstall
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, trust]
+tags: [docs, plugins, trust]
 ---
 
 # Trust plugin postinstall
 
-Lando runs a package's `postinstall` only when the package is trusted. Trust
-allows code to run on your host, so use the following commands only for a
-package you have decided to authorize.
+Lando activates a plugin and runs its `postinstall` script only when you trust
+the package as host code. Trust allows third-party code to run on your host, so
+authorize only packages you have reviewed.
 
 ```sh
 lando plugin:trust @lando/plugin-php
 lando plugin:add @lando/plugin-php --trust
 ```
 
-An untrusted package can be unpacked on disk without its `postinstall` script
-running. The presence of package files does not prove that the script ran.
+Without prior trust or `--trust`, `lando plugin:add` prompts in a terminal and
+fails with `PluginTrustRequiredError` if you decline or have no terminal,
+whether or not the package declares a `postinstall` script.
 
-## Trust a name
+## Trust an npm name
 
 ```sh
 lando plugin:trust @lando/plugin-php
@@ -30,7 +31,16 @@ lando plugin:trust list
 Trusted names persist in `<userConfRoot>/plugin-trust.yml`. Organization
 wildcards are not supported.
 
-`--trust` and `-y` on `plugin:add` also persist that name. Non-interactive add without `--trust` fails with InteractionRequiredError when the package has no `scripts.postinstall` (the same prompt path as explicit `--trust`). If the package has `scripts.postinstall` and you omit `--trust`, the tarball still lands and the script is skipped (`trustSource: untrusted`).
+`--trust` on an npm install also persists that name after installation succeeds; `plugin:add` has no `--yes`.
+In a terminal without prior trust or `--trust`, Lando shows the resolved version and any `postinstall` command, then lets you choose whether to cancel, install that version only, or install and trust the package for future updates. Declining the prompt or running without a terminal fails with `PluginTrustRequiredError` (`reason: declined` or `non-interactive`) before any script runs, and leaves your plugins directory unchanged.
+
+## Approve a Git install
+
+For [Git plugins](./install-from-npm.mdx#install-from-git), approve each install
+at the prompt or pass `--trust` for that install only. Without approval, Lando
+doesn't install the plugin or run scripts. This holds even if you trust the same
+name on npm or trust the checkout as an authoring root. Git approval never
+adds a name to `plugin:trust list`.
 
 ## Trust a checkout
 
@@ -43,9 +53,19 @@ lando meta:plugin:trust-authoring-root /absolute/path/to/plugin
 
 ## When postinstall runs
 
-`plugin:add` unpacks without running scripts. A trusted name with a non-empty `scripts.postinstall` then runs install in that package directory.
+`plugin:add` unpacks without running scripts. For an approved package with a non-empty `scripts.postinstall`, Lando then runs `bun install` in the staged package directory with the Bun that Lando ships.
 
-A name that is not trusted skips that step.
+A trusted script that exits nonzero
+fails the add with `PluginPackageOperationError`, operation `postinstall`, and
+the script's exit code; the CLI exits `1`. In your terminal the script's output
+streams as it runs, and the error points you back to it. Under `--format=json`
+the output is collected into the envelope instead. The plugin isn't activated
+and a new `--trust` flag isn't saved to `plugin-trust.yml`, while any
+previously saved npm grant stays trusted until you revoke it with
+`lando plugin:trust revoke <name>` or `lando plugin:remove <name> --revoke-trust`. Fix the package's script or
+dependencies and run `lando plugin:add` again. Git needs fresh approval. See
+[Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands)
+for the envelope and error fields.
 
 ## Verify
 
@@ -55,6 +75,34 @@ lando plugin:trust @lando/plugin-php
 ```
 
 Then add with `--trust` only for packages you want to run as host code.
+
+<Guide>
+  <Scenario id="invalidate-invocation-tooling-cache" render={false} reason="Cover tooling invalidation under an isolated invocation cache root">
+    <Step name="trust-plugin">
+      <Run runtime="library" displayCode="lando meta:plugin:trust cache-root-demo --format=json" code={`const { readdir, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const cacheRoot = join(context.testDir, "invocation-cache");
+const env = { LANDO_USER_CACHE_ROOT: cacheRoot };
+yield* Effect.promise(() => writeFile(join(context.testDir, ".lando.yml"), [
+  "name: cache-root-demo",
+  "tooling:",
+  "  witness:",
+  '    service: ":host"',
+  "    cmd: echo witness",
+  "",
+].join(String.fromCharCode(10))));
+const refreshed = yield* context.runCli(["app:cache:refresh", "--format=json"], { env });
+expect(refreshed.exitCode, refreshed.stdout + refreshed.stderr).toBe(0);
+const toolingDirs = () => Effect.promise(async () =>
+  (await readdir(join(cacheRoot, "apps"))).filter((entry) => entry.startsWith("tooling-")));
+expect((yield* toolingDirs())).toHaveLength(1);
+const trusted = yield* context.runCli(["meta:plugin:trust", "cache-root-demo", "--format=json"], { env });
+expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
+expect((yield* toolingDirs())).toEqual([]);
+`} />
+    </Step>
+  </Scenario>
+</Guide>
 
 ## Next
 

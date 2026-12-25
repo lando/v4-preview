@@ -1,0 +1,6 @@
+primary: web
+services:
+  web:
+    type: compose
+    image: alpine
+    endpoints: [http:8000]

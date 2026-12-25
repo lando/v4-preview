@@ -1,0 +1,10 @@
+name: Nightly
+on:
+  schedule:
+    - cron: '0 6 * * *'
+    - cron: '0 18 * * 1'
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./sweep.sh

@@ -1,21 +1,28 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceTypeError } from "@lando/sdk/errors";
-import { Schema } from "effect";
+import { dirname } from "node:path";
 
+import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
-
+import { Schema } from "effect";
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
+import { CADDY_CONFIG_PATH, caddyLauncherCommand } from "../src/services/caddy-config.ts";
+import { LANDO_ERROR_PAGE_DIR, landoErrorPageBytes } from "../src/services/http-errors.ts";
+import { NGINX_DEFAULT_CONF_CONTENT, NGINX_DEFAULT_CONF_PATH } from "../src/services/nginx-config.ts";
 import {
   STATIC_FEATURE_ID,
   staticCaddyServiceType,
   staticNginxServiceType,
   staticServiceFeature,
 } from "../src/services/static.ts";
-
-import { NGINX_DEFAULT_SITE_BUILD_STEP_ID } from "../src/services/nginx-config.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
-import { expectSharedErrorPagesBuildStep } from "./support/error-pages.ts";
+import {
+  buildStepsOf,
+  expectSharedErrorPagesInlineMounts,
+  inlineFileFrom,
+  inlineMountFrom,
+} from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-05-18T08:00:00Z",
@@ -55,12 +62,10 @@ const composeStaticPlan = (
 const redirectTargets = (script: string): ReadonlyArray<string> =>
   [...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1] ?? "");
 
-const buildStepIds = (plan: ServicePlan): ReadonlyArray<string> => {
-  const features = plan.extensions["@lando/core/service-features"] as
-    | { readonly buildSteps?: ReadonlyArray<{ readonly id?: string }> }
-    | undefined;
-  return (features?.buildSteps ?? []).map((step) => step.id ?? "");
-};
+const buildStepIds = (plan: ServicePlan): ReadonlyArray<string> =>
+  buildStepsOf(plan).map((step) => step.id ?? "");
+
+const caddyConfigFrom = (plan: ServicePlan): string => inlineFileFrom(plan, CADDY_CONFIG_PATH);
 
 const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
   let rejected = false;
@@ -85,7 +90,7 @@ describe("static ServiceType", () => {
     const plan = await composeStaticPlan({ type: "static" });
 
     expect(plan.type).toBe("static:nginx");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "nginx:1.26-alpine" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "nginx:1.30-alpine" });
     expect(plan.environment).toMatchObject({
       LANDO: "ON",
       LANDO_APP_NAME: "myapp",
@@ -102,10 +107,15 @@ describe("static ServiceType", () => {
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
     expect(serviceAppMount(plan)?.readOnly).toBe(true);
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([
+      NGINX_DEFAULT_CONF_PATH,
+      `${LANDO_ERROR_PAGE_DIR}/403.html`,
+      `${LANDO_ERROR_PAGE_DIR}/404.html`,
+    ]);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(plan.command).toEqual([
       "sh",
       "-c",
@@ -127,24 +137,23 @@ describe("static ServiceType", () => {
       ),
     ]);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.command).toEqual([
       "sh",
       "-c",
       expect.stringContaining("exec nginx -c /tmp/lando-nginx.conf -g 'daemon off;'"),
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
-    expect(plan.healthcheck?.command).toEqual(["sh", "-c", "nc -z 127.0.0.1 80"]);
+    expect(plan.healthcheck?.kind).toBe("tcp");
+    expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "nginx", webroot: "/app" });
   });
 
   test("uses the authored service name in endpoint and lando env", async () => {
     const plan = await composeStaticPlan({ type: "static" }, staticNginxServiceType, "assets");
 
-    expect(plan.primary).toBe(false);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "assets", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "assets", primary: true },
     ]);
     expect(plan.environment).toMatchObject({
       LANDO_SERVICE_NAME: "assets",
@@ -159,7 +168,16 @@ describe("static ServiceType", () => {
     const plan = await composeStaticPlan({ type: "static" });
 
     const command = Array.isArray(plan.command) ? plan.command.join(" ") : String(plan.command ?? "");
-    expectSharedErrorPagesBuildStep(plan);
+    expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
+    expectSharedErrorPagesInlineMounts(plan);
+    for (const status of [403, 404] as const) {
+      const html = inlineFileFrom(plan, `/usr/share/lando/errors/${status}.html`);
+      expect(html).toBe(landoErrorPageBytes(status));
+      expect(html).toContain(`<title>${status} `);
+      expect(html).toMatch(/<svg\b[^>]*>.*<path\b.*<\/svg>/su);
+      expect(html).not.toMatch(/<script\b|\b(?:src|href)\s*=|@import\b|url\s*\(/iu);
+    }
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("error_page 403 /_lando/errors/403.html;");
     expect(command).toContain("error_page 404 /_lando/errors/404.html;");
@@ -184,7 +202,8 @@ describe("static ServiceType", () => {
     expect(script).not.toContain("/etc/nginx/conf.d/default.conf");
     expect(script).not.toContain("user nginx;");
     expect(redirectTargets(script)).toEqual(["/tmp/lando-nginx.conf"]);
-    expectSharedErrorPagesBuildStep(plan);
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
   });
 
   test("a root static nginx service keeps the image worker identity and its drop-ins", async () => {
@@ -198,16 +217,18 @@ describe("static ServiceType", () => {
     expect(script).toContain("include /etc/nginx/conf.d/*.conf;");
     expect(script).toContain("sendfile on;");
     expect(script).toContain("keepalive_timeout 65;");
-    expect(buildStepIds(plan)).toContain(NGINX_DEFAULT_SITE_BUILD_STEP_ID);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
+    expect(buildStepIds(plan)).toEqual([]);
   });
 
   test("an authored static command keeps the image own default site", async () => {
     const plan = await composeStaticPlan({ type: "static", command: ["custom-static-server"] });
 
-    expect(buildStepIds(plan)).not.toContain(NGINX_DEFAULT_SITE_BUILD_STEP_ID);
+    expect(inlineMountFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+    expectSharedErrorPagesInlineMounts(plan);
   });
 
-  test("caddy-backed static server picks caddy image", async () => {
+  test("caddy-backed static server delivers the generated Caddyfile as a read-only inline mount", async () => {
     const plan = await composeStaticPlan({ type: "static:caddy" }, staticCaddyServiceType);
 
     expect(plan.type).toBe("static:caddy");
@@ -216,18 +237,35 @@ describe("static ServiceType", () => {
       LANDO_SERVICE_TYPE: "static:caddy",
       LANDO_WEBROOT: "/app",
     });
-    expect(plan.command).toEqual(["caddy", "file-server", "--listen", ":80", "--root", "/app"]);
+    expect(plan.command).toEqual(caddyLauncherCommand());
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toMatchObject({
+      type: "inline",
+      target: CADDY_CONFIG_PATH,
+      mode: 0o444,
+      readOnly: true,
+      origin: "service",
+    });
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(buildStepIds(plan)).toEqual([]);
+    const config = caddyConfigFrom(plan);
+    expect(config).toContain("admin off");
+    expect(config).toContain("auto_https off");
+    expect(config).toContain("http://:80 {");
+    expect(config).toContain('root * "/app"');
+    expect(config).toContain('root * "/usr/share/lando/errors"');
+    expect(config).toContain("error @hidden 403");
+    expect(config).not.toContain("file-server");
     expect(serviceAppMount(plan)?.readOnly).toBe(true);
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([CADDY_CONFIG_PATH, `${LANDO_ERROR_PAGE_DIR}/403.html`, `${LANDO_ERROR_PAGE_DIR}/404.html`]);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
-    expect(plan.healthcheck?.command).toEqual(["sh", "-c", "nc -z 127.0.0.1 80"]);
+    expect(plan.healthcheck?.kind).toBe("tcp");
+    expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "caddy", webroot: "/app" });
   });
 
@@ -260,10 +298,98 @@ describe("static ServiceType", () => {
       staticCaddyServiceType,
     );
 
-    expect(plan.command).toEqual(["caddy", "file-server", "--listen", ":80", "--root", "/app/_site"]);
+    expect(plan.command).toEqual(caddyLauncherCommand());
+    expect(caddyConfigFrom(plan)).toContain('root * "/app/_site"');
     expect(plan.environment.LANDO_WEBROOT).toBe("/app/_site");
     expect(plan.extensions["lando-service-static"]).toEqual({ server: "caddy", webroot: "/app/_site" });
   });
+
+  test("caddy follows an authored port in the generated site address and probe", async () => {
+    const plan = await composeStaticPlan({ type: "static:caddy", port: 8080 }, staticCaddyServiceType);
+
+    expect(caddyConfigFrom(plan)).toContain("http://:8080 {");
+    expect(plan.endpoints).toEqual([
+      { kind: "internal", port: 8080, protocol: "http", name: "web", primary: true },
+    ]);
+    expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
+  });
+
+  test("caddy keeps its generated configuration with additive build steps", async () => {
+    const plan = await composeStaticPlan(
+      { type: "static:caddy", build: { artifact: ["echo extra > /tmp/extra"] } },
+      staticCaddyServiceType,
+    );
+
+    expect(caddyConfigFrom(plan)).toContain("http://:80 {");
+    expect(plan.command).toEqual(caddyLauncherCommand());
+  });
+
+  test.each([
+    ["the Caddyfile", `./Caddyfile:${CADDY_CONFIG_PATH}`],
+    ["its directory", `./caddy:${dirname(CADDY_CONFIG_PATH)}`],
+  ])("caddy names the site address an authored mount over %s must set", async (_label, volume) => {
+    const plan = await composeStaticPlan(
+      { type: "static:caddy", port: 8080, volumes: [volume] },
+      staticCaddyServiceType,
+    );
+
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toBeUndefined();
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "image",
+      daemon: "caddy",
+      port: 8080,
+      setting: "Caddyfile site address http://:8080",
+      file: CADDY_CONFIG_PATH,
+    });
+  });
+
+  test("caddy starts non-root from the read-only configuration", async () => {
+    const plan = await composeStaticPlan(
+      { type: "static:caddy", user: "1000", home: false },
+      staticCaddyServiceType,
+    );
+
+    expect(plan.user).toBe("1000");
+    expect(plan.command).toEqual(caddyLauncherCommand());
+  });
+
+  test.each([
+    {
+      label: "an authored command",
+      config: { command: ["caddy", "file-server"] },
+      owner: "launcher",
+      command: ["caddy", "file-server"],
+    },
+    {
+      label: "an authored entrypoint",
+      config: { entrypoint: ["/bin/sh", "-c"] },
+      owner: "image",
+      command: undefined,
+    },
+    {
+      label: "a pinned image",
+      config: { image: "caddy:2.8-alpine" },
+      owner: "image",
+      command: undefined,
+    },
+    {
+      label: "a replacement build",
+      config: { build: { context: "." } },
+      owner: "image",
+      command: undefined,
+    },
+  ] as const)(
+    "caddy leaves its own server configuration alone for $label",
+    async ({ config, owner, command }) => {
+      const plan = await composeStaticPlan({ type: "static:caddy", ...config }, staticCaddyServiceType);
+
+      expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
+      expect(plan.command).toEqual(command);
+      expect(plan.listenerAuthority?.owner).toBe(owner);
+    },
+  );
 
   test("rejects unsafe webroots during service-type resolution", async () => {
     for (const webroot of ["", "/app/my site", '/app/bad"quote'] as const) {
@@ -288,13 +414,62 @@ describe("static ServiceType", () => {
       type: "static",
       command: ["custom-static-server"],
       entrypoint: ["/bin/sh", "-c"],
-      dependsOn: ["database"],
+      depends_on: ["database"],
     });
 
     expect(plan.command).toEqual(["custom-static-server"]);
     expect(String(plan.command)).not.toContain("/usr/share/lando/errors");
     expect(plan.entrypoint).toEqual(["/bin/sh", "-c"]);
     expect(plan.dependsOn).toEqual([]);
+  });
+
+  test("an authored mount at the Caddyfile target replaces Lando's file and keeps the launcher path", async () => {
+    const plan = await composeStaticPlan(
+      {
+        type: "static:caddy",
+        mounts: [{ source: "./Caddyfile", target: CADDY_CONFIG_PATH, readOnly: true }],
+      },
+      staticCaddyServiceType,
+    );
+
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toBeUndefined();
+    expect(plan.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: CADDY_CONFIG_PATH }),
+    );
+    expect(plan.command).toEqual(caddyLauncherCommand());
+    expectSharedErrorPagesInlineMounts(plan);
+  });
+
+  test("an authored mount above the error pages suppresses only those inline mounts", async () => {
+    const plan = await composeStaticPlan({
+      type: "static",
+      mounts: [{ source: "./errors", target: LANDO_ERROR_PAGE_DIR, readOnly: true }],
+    });
+
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, NGINX_DEFAULT_CONF_PATH)).toMatchObject({
+      type: "inline",
+      target: NGINX_DEFAULT_CONF_PATH,
+    });
+    expect(String(plan.command?.[2] ?? "")).toContain(`alias ${LANDO_ERROR_PAGE_DIR}/;`);
+  });
+
+  test("an authored mount at one error page keeps Lando's mount for the other page", async () => {
+    const plan = await composeStaticPlan(
+      {
+        type: "static:caddy",
+        mounts: [{ source: "./404.html", target: `${LANDO_ERROR_PAGE_DIR}/404.html`, readOnly: true }],
+      },
+      staticCaddyServiceType,
+    );
+
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toMatchObject({
+      type: "inline",
+      origin: "service",
+    });
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toMatchObject({ type: "inline" });
   });
 
   test("rejects unsupported static server with remediation", async () => {
@@ -304,4 +479,5 @@ describe("static ServiceType", () => {
     );
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

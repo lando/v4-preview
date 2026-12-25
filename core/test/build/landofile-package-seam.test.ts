@@ -1,8 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { Predicate } from "effect";
-
-import { describe, expect, test } from "bun:test";
 
 import { collectShardedTestFiles } from "../../../scripts/test-shards.ts";
 
@@ -66,8 +65,8 @@ describe("Landofile package seam", () => {
     expect(scripts).toEqual({
       build: "tsc -b",
       clean: "rm -rf dist .tsbuildinfo",
-      test: "bun test ./test",
-      typecheck: "tsc -b",
+      test: "bun --cwd=.. test ./landofile/test",
+      typecheck: "bun check --no-script -b -i",
     });
     expect(packageEntry).toEndWith("/landofile/src/index.ts");
     expect(Predicate.isObject(packageModule)).toBe(true);
@@ -76,10 +75,10 @@ describe("Landofile package seam", () => {
     expect(typeof packageModule.layer).toBe("function");
     expect(stringRecord(packageManifest.exports)).toMatchObject({
       ".": "./src/index.ts",
-      "./copy-provenance": "./src/copy-provenance.ts",
       "./includes": "./src/includes.ts",
       "./parser": "./src/parser.ts",
       "./ports": "./src/ports.ts",
+      "./provenance": "./src/provenance.ts",
       "./recipe-expressions": "./src/recipe-expressions.ts",
       "./serializer": "./src/serializer.ts",
       "./service": "./src/service.ts",
@@ -107,8 +106,11 @@ describe("Landofile package seam", () => {
     );
 
     expect(workspaceDependencies).toEqual([
+      ["@lando/git", "workspace:*"],
+      ["@lando/managed-file", "workspace:*"],
       ["@lando/paths", "workspace:*"],
       ["@lando/sdk", "workspace:*"],
+      ["@lando/source-acquisition", "workspace:*"],
       ["@lando/state-store", "workspace:*"],
     ]);
     expect(workspaceDevDependencies).toEqual([]);
@@ -123,8 +125,8 @@ describe("Landofile package seam", () => {
 
     // Then
     expect(dependencies.effect).toBe("catalog:");
-    expect(dependencies.semver).toBe("^7.8.5");
-    expect(devDependencies["@types/semver"]).toBe("^7.7.1");
+    expect(dependencies.semver).toMatch(/^\^7\./);
+    expect(devDependencies["@types/semver"]).toBe("^7.8.0");
   });
 
   test("routes @lando/core/landofile through the package serializer subpath", async () => {
@@ -160,6 +162,7 @@ describe("Landofile package seam", () => {
     expect(Object.keys(coreModule).sort()).toEqual(
       [
         "ComposeDispositionMatrixError",
+        "EnvironmentAssignment",
         "GENERIC_FLOW_MAPPING_REMEDIATION",
         "LANDOFILE_LAYER_ORDER",
         "LANDOFILE_LEADING_COMMENT_BLOCKS",
@@ -168,39 +171,51 @@ describe("Landofile package seam", () => {
         "LandofileEmitError",
         "LandofileOverride",
         "LandofileReset",
+        "SECRET_BINDING_SITES",
+        "SECRET_BINDING_SITES_SUGGESTION",
+        "SECRET_LOWERED_COMMAND_SITES",
+        "VARIANT_EXCLUDED_FIELDS",
         "assertLayerMergeCompleteness",
         "compareKeyPaths",
         "compiledLandofileSource",
+        "composeDispositionFor",
         "composeServiceDispositions",
         "composeTagDispositions",
         "composeTopLevelDispositions",
         "declaredConfigTranslateSourceIds",
         "decodeLandofileAuthoringLayer",
         "decodeLandofileLayer",
-        "detectLandofileTags",
         "directivePathProblem",
+        "eligibleBindingPath",
         "emitCompiledLandofileYaml",
         "emitLandofileYaml",
         "emitLandofileYamlEither",
         "encodeLandofileSourceValue",
         "expandRouteSchemes",
         "flowMappingRemediation",
+        "inertLandofilePath",
         "isLandofileOverride",
         "isLandofileReset",
         "isLegacyTagged",
         "isMergeDirective",
         "isPlainRecord",
+        "keyValueEntryPath",
         "landofileLayerRank",
+        "landofilePolicyPath",
+        "landofileValueHooks",
+        "legacyLandofileLayout",
         "listLayerMergeRules",
         "mergeLandofiles",
         "mergeValues",
         "mergeValuesWithOrigins",
+        "normalizeEnvironmentSites",
         "override",
         "parseLandofile",
         "parseLegacyLandofile",
         "parseRouteHostname",
         "parseRoutePathPrefix",
         "parseRouteShorthand",
+        "readLandofileLayout",
         "reset",
         "resolveLayerMergeRule",
         "routeFilterIdentity",
@@ -208,6 +223,7 @@ describe("Landofile package seam", () => {
         "routeInputKey",
         "routeInputObject",
         "routeMatchKey",
+        "secretReferenceSite",
         "splitComposeCommand",
         "validateConfigTranslateInput",
         "validateConfigTranslateResult",

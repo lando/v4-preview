@@ -1,27 +1,23 @@
-import { resolve } from "node:path";
-import { Effect, absurd } from "effect";
-
+import { databaseClientEnvironment } from "@lando/sdk/database-creds";
 import { SqlSeedSourceError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-
+import { Effect, absurd } from "effect";
 import { secretTokens } from "./command-input.ts";
-import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
-import { credsEnv, currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
+import type { BoundDbCommandInput } from "./command-paths.ts";
+import type { SqlCommandDeps } from "./command-types.ts";
+import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { dumpCommand } from "./families.ts";
 import { type SqlTarget, resolveSqlTarget, sqlCandidates } from "./target.ts";
 import { toSqlPlan } from "./views.ts";
 
 export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
   deps: SqlCommandDeps,
-  input: DbCommandInput,
+  input: BoundDbCommandInput,
   target: SqlTarget,
 ) {
   const remediation = "Run `lando start` in the source checkout, then retry with --from-path <dir>.";
-  const root =
-    input.fromPath === undefined
-      ? undefined
-      : yield* deps.canonicalizeSourcePath(resolve(input.hostCwd ?? process.cwd(), input.fromPath));
-  if (deps.appliedPlans === undefined) {
+  const root = input.sourceRoot;
+  if (deps.findAppliedSource === undefined) {
     return yield* Effect.fail(
       new SqlSeedSourceError({
         message: `Provider ${deps.providerId} cannot list applied apps for database seeding.`,
@@ -33,8 +29,12 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
       }),
     );
   }
-  const plans = yield* deps.appliedPlans;
-  const source = plans.find((plan) => (root === undefined ? plan.id === input.fromApp : plan.root === root));
+  const source =
+    root !== undefined
+      ? yield* deps.findAppliedSource({ root })
+      : input.fromApp === undefined
+        ? undefined
+        : yield* deps.findAppliedSource({ id: input.fromApp });
   if (source === undefined) {
     return yield* Effect.fail(
       new SqlSeedSourceError({
@@ -85,6 +85,16 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
       }),
     );
   }
+  if (service.kind === "file") {
+    return yield* Effect.fail(
+      new SqlSeedSourceError({
+        ...details,
+        message: "SQLite file targets cannot stream as a seed source.",
+        remediation:
+          "Use `lando db:export` in the source checkout, then `lando db:seed <file>` in the target checkout.",
+      }),
+    );
+  }
   if (service.family === "mssql") {
     return yield* Effect.fail(
       new SqlSeedSourceError({
@@ -116,15 +126,20 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
     providerId: deps.providerId,
   });
   const creds = resolveSqlCreds(connection);
+  const env = databaseClientEnvironment(service.family, creds);
+  const redactionTokens = secretTokens({ password: creds.password }, plan);
   return {
+    plan,
     endpoint: {
       _tag: "serviceCmd" as const,
       app: source.id,
       service: ServiceName.make(service.name),
       command: dumpCommand(service.family, creds),
-      env: credsEnv(service.family, creds),
+      env,
+      secrets: { substring: [], wholeToken: [] },
     },
     database: creds.database,
-    redactionTokens: secretTokens(creds),
+    credentials: [creds.password],
+    redactionTokens,
   };
 });

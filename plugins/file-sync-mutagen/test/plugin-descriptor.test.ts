@@ -1,14 +1,12 @@
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import type { HostPlatform } from "@lando/sdk/schema";
 import { FileSyncEngine, type FileSyncEngineShape } from "@lando/sdk/services";
 import { resolveHostKey } from "@lando/sdk/tool-provisioning";
+import { Effect } from "effect";
 
 import {
   ENGINE_ID,
@@ -69,7 +67,9 @@ describe("@lando/file-sync-mutagen plugin descriptor", () => {
   });
 
   test("contributes the contextual engine factory", () => {
-    expect(manifest.contributes?.fileSyncEngines).toEqual([...(plugin.fileSyncEngines?.keys() ?? [])]);
+    expect(manifest.contributes?.fileSyncEngines?.map(({ id }) => id)).toEqual([
+      ...(plugin.fileSyncEngines?.keys() ?? []),
+    ]);
     expect(plugin.fileSyncEngines?.get(ENGINE_ID)?.make).toBeFunction();
   });
 

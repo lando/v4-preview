@@ -1,18 +1,13 @@
-import { readFile } from "node:fs/promises";
-
 import { defineCollection } from "astro:content";
+import { readFile } from "node:fs/promises";
 import { docsSchema } from "@astrojs/starlight/schema";
+import { GuidePlatform } from "@lando/sdk/docs/components";
 import { type DataStore, type Loader, type LoaderContext, type ParseDataOptions, glob } from "astro/loaders";
 import { z } from "astro/zod";
-
+import { catalogReadmePageId, catalogReadmePatterns, docsPatterns } from "./lib/source-links.ts";
 import { normalizeContentMetadata } from "./lib/titles.ts";
 
-import { docsPatterns } from "./lib/source-links.ts";
-
 export { docsPatterns };
-
-const RECIPE_PATTERN = "*/README.mdx";
-const RECIPE_ID_PREFIX = "recipes/";
 
 type AssetDataStore = DataStore & {
   readonly addAssetImport: (assetImport: string, filePath?: string) => void;
@@ -72,26 +67,26 @@ const docsLoader = withDerivedMetadata(
   }),
 );
 
-const recipesLoader = withDerivedMetadata(
+const catalogLoader = withDerivedMetadata(
   glob({
-    base: "../recipes",
-    pattern: RECIPE_PATTERN,
-    generateId: ({ entry }) => `${RECIPE_ID_PREFIX}${entry.replace(/\/README\.mdx$/, "")}`,
+    base: "..",
+    pattern: [...catalogReadmePatterns],
+    generateId: ({ entry }) => catalogReadmePageId(entry),
   }),
 );
 
-const isRecipeId = (id: string): boolean => id.startsWith(RECIPE_ID_PREFIX);
-const isDocsId = (id: string): boolean => !isRecipeId(id);
+const isCatalogId = (id: string): boolean => id.startsWith("recipes/") || id.startsWith("templates/");
+const isDocsId = (id: string): boolean => !isCatalogId(id);
 
 const publicDocsLoader = {
   name: "lando-public-docs",
   load: async (context) => {
     await docsLoader.load({ ...context, store: scopedStore(context.store, isDocsId) });
-    await recipesLoader.load({ ...context, store: scopedStore(context.store, isRecipeId) });
+    await catalogLoader.load({ ...context, store: scopedStore(context.store, isCatalogId) });
   },
 } satisfies Loader;
 
-const guidePlatform = z.enum(["darwin", "linux", "win32", "wsl"]);
+const guidePlatform = z.enum(GuidePlatform.literals);
 const guideSkip = z.object({
   reason: z.string(),
   until: z.string().optional(),

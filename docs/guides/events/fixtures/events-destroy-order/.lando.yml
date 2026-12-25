@@ -1,0 +1,18 @@
+name: events-destroy-order
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-destroy:
+    - cmd: echo "pre-destroy" >> markers.txt
+      service: ":host"
+  pre-stop:
+    - cmd: echo "pre-stop" >> markers.txt
+      service: ":host"
+  post-stop:
+    - cmd: echo "post-stop" >> markers.txt
+      service: ":host"
+  post-destroy:
+    - cmd: echo "post-destroy" >> markers.txt
+      service: ":host"

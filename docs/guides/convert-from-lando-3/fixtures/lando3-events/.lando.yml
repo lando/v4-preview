@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid lando3 event conversion input
+name: events-demo
+services:
+  appserver:
+    type: php:8.3
+events:
+  pre-start:
+    - appserver: composer install
+  post-stop:
+    - echo stopped

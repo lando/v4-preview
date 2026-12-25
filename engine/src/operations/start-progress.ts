@@ -7,3 +7,5 @@ export const startSshSidecarTreeId = (planId: string): string => `start-ssh-side
 export const startFileSyncTreeId = (planId: string): string => `start-file-sync-${planId}`;
 export const startRoutesTreeId = (planId: string): string => `start-routes-${planId}`;
 export const startScanTreeId = (planId: string): string => `start-scan-${planId}`;
+/** `lando check` reruns the scan under its own tree, so it never reads as a start. */
+export const checkScanTreeId = (planId: string): string => `check-scan-${planId}`;

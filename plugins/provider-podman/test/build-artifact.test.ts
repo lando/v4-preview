@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { DateTime, Effect, Stream } from "effect";
-
 import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podman";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -11,29 +9,18 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("podman-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-12T00:00:00Z"),
-  source: "provider-podman/build-artifact.test.ts",
-  runtime: 4 as const,
-};
 
-const servicePlan: ServicePlan = {
+const servicePlan: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "debian:12.11-slim" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: {
     "@lando/core/service-features": {
       buildSteps: [
@@ -41,21 +28,16 @@ const servicePlan: ServicePlan = {
       ],
     },
   },
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Podman Build App",
   slug: "podman-build-app",
   root: AbsolutePath.make("/tmp/podman-build-app"),
   provider: providerId,
   services: { [serviceName]: servicePlan },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test("provider-podman buildArtifact uses the Podman build API seam", async () => {
   const requests: string[] = [];
@@ -78,12 +60,24 @@ test("provider-podman buildArtifact uses the Podman build API seam", async () =>
   );
 
   const artifact = await Effect.runPromise(
-    Effect.scoped(provider.buildArtifact({ app: appId, service: serviceName, plan, buildKey: "podman-key" })),
+    Effect.scoped(
+      provider.buildArtifact({
+        labels: { "dev.lando.test": crypto.randomUUID() },
+        app: appId,
+        service: serviceName,
+        plan,
+        buildKey: "podman-key",
+        ref: "lando-build-podman-web-podman-key",
+      }),
+    ),
   );
 
   expect(artifact).toEqual({ providerId, ref: "lando-build-podman-web-podman-key" });
   expect(requests[0]).toStartWith("POST ");
   expect(requests[0]).toContain("/build?t=lando-build-podman-web-podman-key");
+  expect(await Effect.runPromise(provider.removeArtifact(artifact))).toEqual({ kind: "removed" });
+  expect(requests.at(-1)).toStartWith("DELETE ");
+  expect(requests).toHaveLength(3);
 });
 
 test("provider-podman pullArtifact uses the Podman pull stream seam", async () => {

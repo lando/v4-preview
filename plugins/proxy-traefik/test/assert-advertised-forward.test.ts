@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { LandoEvent } from "@lando/sdk/services";
 import { Clock, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -48,7 +49,7 @@ describe("assertAdvertisedForward", () => {
   for (const context of ["setup", "revalidation"] as const) {
     test(`warns only at the deadline with ${context} remediation when a port never binds`, async () => {
       // Given
-      const warnings: string[] = [];
+      const warnings: LandoEvent[] = [];
       const check = assertAdvertisedForward(
         {
           probeForward: (_host, _port, role) =>
@@ -56,8 +57,7 @@ describe("assertAdvertisedForward", () => {
           events: {
             publish: (event) =>
               Effect.sync(() => {
-                if (event._tag === "message.warn" && typeof event.body === "string")
-                  warnings.push(event.body);
+                if (event._tag === "message.warn") warnings.push(event);
               }),
           },
         },
@@ -74,21 +74,33 @@ describe("assertAdvertisedForward", () => {
           yield* Fiber.join(fiber);
         }).pipe(Effect.provide(TestClock.layer())),
       );
-      // Then
+      // Then: one coded warning whose remediation, not body, names the fix
       expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        _tag: "message.warn",
+        code: "LANDO_ROUTER_PORTS_UNANSWERED",
+        context: { httpPort: "8080", httpsPort: "8443", check: context },
+      });
+      expect(warnings[0]?.body).toBe("At least one advertised proxy port did not answer HTTP (8080/8443).");
+      const warning = warnings[0];
+      const body = warning?.body;
+      const remediation = warning?.remediation;
+      if (typeof remediation !== "string" || typeof body !== "string")
+        throw new Error("Expected the warning to carry a body and remediation");
+      expect(body).not.toContain("`lando");
       if (context === "setup") {
-        expect(warnings[0]).toContain("`lando doctor`");
-        expect(warnings[0]).toContain("`lando global:restart`");
+        expect(remediation).toContain("`lando doctor`");
+        expect(remediation).toContain("`lando global:restart`");
       } else {
-        expect(warnings[0]).toContain("`lando global:logs --service=traefik --tail=100`");
-        expect(warnings[0]).toContain("`lando global:info`");
-        expect(warnings[0]).not.toContain("`lando global:restart`");
+        expect(remediation).toContain("`lando global:logs --service=traefik --tail=100`");
+        expect(remediation).toContain("`lando global:info`");
+        expect(remediation).not.toContain("`lando global:restart`");
       }
     });
   }
 
   test("probes the HTTPS authority with TLS even when the port is not 443", async () => {
-    // Given: occupied-hop advertised 8080/8443.
+    // Given: fallback advertised 8080/8443.
     const calls: Array<{ readonly port: number; readonly role: string }> = [];
 
     // When: setup checks advertised forward.

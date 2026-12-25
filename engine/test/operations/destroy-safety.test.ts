@@ -3,11 +3,19 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DataTransferError, LandofileValidationError } from "@lando/sdk/errors";
 import { SnapshotInfo, appIdentityKey } from "@lando/sdk/schema";
-import { DataMover, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  DataMover,
+  LandofileService,
+  RuntimeProviderRegistry,
+  StateStore,
+  physicalVolumeLockKey,
+} from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { Effect, Schema } from "effect";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Deferred, Effect, Schema } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppForTarget } from "../../src/operations/destroy.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
 import { byTag, destroyTreeId, makeHarness, plan } from "./destroy-progress-topology-support.ts";
@@ -29,11 +37,13 @@ test("destroy fails closed before its bracket when only an unfinished root journ
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         return yield* withResolvedCwd(target.root, destroyApp({ volumes: true })).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...registry,
-            resolveAppliedPlan: () => Effect.succeed(undefined),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          }),
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: registry,
+              appliedState: () => Effect.succeed({ kind: "absent" as const }),
+            }),
+          ),
           Effect.provideService(LandofileService, {
             discover: Effect.fail(invalid),
           }),
@@ -101,7 +111,7 @@ test.each([false, true])("retained destroy purges before disposal (purge fails=%
   );
   // Then: one file-sync task spans quiescence, snapshot purge, and disposal.
   const child = (id: string) => startChildTaskId(destroyTreeId(target.app.id), id);
-  expect(byTag(harness.events, "task.tree.start")[0]?.children).toEqual(
+  expect(byTag(harness.events, "task.tree.start")[0]?.children.map((entry) => entry.id)).toEqual(
     ["file-sync", "snapshots", "provider", "host-proxy", "routes"].map(child),
   );
   expect(
@@ -123,6 +133,7 @@ test.each([false, true])("retained destroy purges before disposal (purge fails=%
     expect(harness.calls).toEqual([
       "quiesce-retained",
       "snapshots",
+      "prepare",
       "drain",
       "dispose",
       "dispose-targets",
@@ -152,23 +163,105 @@ test("destroy reports unchanged when the provider returns no-op and nothing else
           app: { kind: "user", id: plan.id, root: plan.root },
         },
       ).pipe(
-        Effect.provideService(RuntimeProviderRegistry, {
-          ...registry,
-          select: () =>
-            Effect.succeed({
-              ...provider,
-              destroy: () =>
-                Effect.sync(() => {
-                  destroys += 1;
-                  return { kind: "no-op", reason: "no-applied-plan" } as const;
-                }),
-            }),
-        }),
+        Effect.provideService(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            base: registry,
+            select: () =>
+              Effect.succeed({
+                ...provider,
+                bringDown: () =>
+                  Effect.sync(() => {
+                    destroys += 1;
+                    return { kind: "no-op", reason: "no-applied-plan" } as const;
+                  }),
+              }),
+          }),
+        ),
       );
     }).pipe(Effect.provide(harness.layer)),
   );
   // Then: neither the result nor its closing event claims planned services were removed.
   expect(destroys).toBe(1);
-  expect(result).toMatchObject({ outcome: "unchanged", servicesDestroyed: [], volumesRemoved: false });
+  expect(result).toMatchObject({
+    outcome: "unchanged",
+    servicesDestroyed: [],
+    dataVolumesRemoved: false,
+    cacheVolumesRemoved: false,
+  });
   expect(byTag(harness.events, "post-destroy")).toMatchObject([{ outcome: "unchanged" }]);
 });
+
+test.each([false, true])(
+  "destroy with --volumes and purgeCaches=%s takes a cache lock only when purging",
+  async (purgeCaches) => {
+    const cache = { name: "composer", scope: "global", kind: "cache", key: "composer" } as const;
+    const locator = {
+      coordinationKey: "test-endpoint/composer",
+      nativeName: "lando-cache-composer",
+      presence: "present",
+    } as const;
+    const cachePlan = { ...plan, stores: [cache] };
+    const key = physicalVolumeLockKey(locator.coordinationKey);
+    const store = makeTestStateStore().service;
+    const entered = Deferred.makeUnsafe<void>();
+    let destroyed = false;
+    const cacheAttempts: string[] = [];
+    const harness = makeHarness({
+      destroyEffect: Effect.sync(() => {
+        destroyed = true;
+      }),
+    });
+    try {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const registry = yield* RuntimeProviderRegistry;
+          const provider = yield* registry.select(cachePlan);
+          yield* Effect.forkChild(
+            store.withLock(key, Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)), {
+              mode: "shared",
+            }),
+          );
+          yield* Deferred.await(entered);
+          return yield* destroyAppForTarget(
+            { volumes: true, purgeCaches },
+            {
+              plan: cachePlan,
+              root: cachePlan.root,
+              app: { kind: "user", id: cachePlan.id, root: cachePlan.root },
+            },
+          ).pipe(
+            Effect.provideService(
+              RuntimeProviderRegistry,
+              makeTestRuntimeProviderRegistry({
+                base: registry,
+                select: () => Effect.succeed({ ...provider, locateVolume: () => Effect.succeed(locator) }),
+              }),
+            ),
+            Effect.provideService(StateStore, {
+              ...store,
+              withLock: (lockKey, body, options) =>
+                Effect.suspend(() => {
+                  if (lockKey === key) cacheAttempts.push(lockKey);
+                  return store.withLock(lockKey, body, { ...options, timeoutMs: 0 });
+                }),
+            }),
+            Effect.result,
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.timeout("3 seconds")),
+      );
+      if (purgeCaches) {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "StateStoreError", lockFailure: "timeout" },
+        });
+      } else {
+        expect(result).toMatchObject({ _tag: "Success", success: { outcome: "destroyed" } });
+      }
+      expect(destroyed).toBe(!purgeCaches);
+      expect(cacheAttempts).toEqual(purgeCaches ? [key] : []);
+    } finally {
+      await rm(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);

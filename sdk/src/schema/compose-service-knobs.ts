@@ -11,6 +11,7 @@ import {
   ComposeDnsOptField,
   ComposeDnsSearchField,
   ComposeGroupAddField,
+  ComposeInitField,
   ComposePullPolicyField,
   ComposeRestartField,
   ComposeSecurityOptField,
@@ -32,6 +33,19 @@ export const ComposeTmpfsServiceField = Schema.optionalKey(
   ),
 ).annotate({
   description: "Temporary filesystem mounts normalized into tmpfs entries in the service mount list.",
+});
+
+export const ComposeInitServiceField = Schema.optionalKey(
+  describeEncodedField(
+    ComposeInitField,
+    "Native container init for direct-child signal forwarding and orphan reaping; boolean spellings normalize to booleans.",
+  ),
+).annotate({ description: "Whether to use native container init; false explicitly opts out." });
+
+/** Compose service `pull_policy:`; image acquisition intent normalized into the service plan, not a runtime knob. */
+export const ComposePullPolicyServiceField = Schema.optionalKey(ComposePullPolicyField).annotate({
+  description:
+    "Compose policy controlling when the service image is pulled: missing or if_not_present (default), always, never, or build; timed refresh policies are rejected at plan time.",
 });
 
 export const ComposeServiceKnobFields = {
@@ -68,7 +82,7 @@ export const ComposeServiceKnobFields = {
   ulimits: Schema.optionalKey(
     describeEncodedField(
       ComposeUlimitsField,
-      "Process limits as integer or string scalars, or explicit soft and hard objects; canonicalized to a map of soft and hard limit objects.",
+      "Process limits as integers or integer strings, or explicit soft and hard objects; canonicalized to a map of soft and hard limit objects.",
     ),
   ).annotate({
     description: "Process resource limits; scalar limits canonicalize to explicit soft and hard values.",
@@ -122,9 +136,6 @@ export const ComposeServiceKnobFields = {
   ).annotate({
     description: "Additional hostname mappings as a map or HOST:IP list, canonicalized to a map.",
   }),
-  init: Schema.optionalKey(ComposeBooleanOrStringField).annotate({
-    description: "Whether an init process forwards signals and reaps child processes in the container.",
-  }),
   stop_signal: Schema.optionalKey(Schema.String).annotate({
     description: "Signal used to request graceful container shutdown, such as SIGTERM.",
   }),
@@ -157,9 +168,6 @@ export const ComposeServiceKnobFields = {
   }),
   platform: Schema.optionalKey(Schema.String).annotate({
     description: "Target runtime platform in operating-system and architecture form.",
-  }),
-  pull_policy: Schema.optionalKey(ComposePullPolicyField).annotate({
-    description: "Upstream Compose policy controlling when the service image is pulled.",
   }),
   logging: Schema.optionalKey(ComposeLogging).annotate({
     description: "Container logging driver and driver-specific scalar options.",

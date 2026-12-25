@@ -7,11 +7,12 @@ import { type ValueOrigins, isLandofileOverride, isLandofileReset } from "@lando
 import { Effect, Predicate, Result } from "effect";
 import { composeIncludeDefaults } from "../src/include-compose-defaults.ts";
 import { LANDOFILE_LAYER_POSITIONS } from "../src/layers.ts";
-import { getOrigins } from "../src/pipeline/origins.ts";
-import type { AuthoredOrigin } from "../src/pipeline/prepare.ts";
-import { getSourceDocuments } from "../src/pipeline/source-table.ts";
-import { composeLandofileRootLayers } from "../src/service.ts";
+import type { AuthoredDocument, AuthoredOrigin, SourceDocument } from "../src/provenance.ts";
+import { composeLandofileRootLayers, loadLandofileLayers } from "../src/service.ts";
+import { expectedGoldenOutcome, readGoldenCorpus } from "./pipeline/golden-corpus-expectation.ts";
+import { provenanceIn } from "./provenance-support.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { approvedTypeScriptFixture } from "./typescript-approval-fixture.ts";
 
 type Path = readonly (string | number)[];
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -65,7 +66,7 @@ function* scalarLeaves(value: unknown, path: Path = []): Generator<{ path: Path;
 // Local Compose fragments named by a document's top-level `include:` are prepared through the
 // Compose include transform (service defaults and fragment-relative paths) before composition.
 function composeFragmentDocuments(
-  documents: ReturnType<typeof getSourceDocuments>,
+  documents: readonly SourceDocument[],
   appRoot: string,
 ): ReadonlyMap<string, unknown> {
   const fragments = new Map<string, unknown>();
@@ -85,12 +86,12 @@ function composeFragmentDocuments(
   return fragments;
 }
 
-function assertProvenance(document: object, appRoot: string): number {
-  const documents = getSourceDocuments(document);
-  const origins = getOrigins(document);
+function assertProvenance(document: AuthoredDocument, appRoot: string): number {
+  const documents = document.provenance.documents;
+  const origins = document.provenance.origins;
   const composeFragments = composeFragmentDocuments(documents, appRoot);
   let checked = 0;
-  for (const { path, value } of scalarLeaves(document)) {
+  for (const { path, value } of scalarLeaves(document.value)) {
     const { source } = exactOriginAt(origins, path);
     const retained = documents.find(({ file, layer }) => file === source.file && layer === source.layer);
     expect(
@@ -156,16 +157,8 @@ const fixtureFiles = ["docs/guides/**/fixtures/**", "recipes/*/.scaffold/**"]
   .sort();
 const fixtureRoots = [...new Set(fixtureFiles.map(dirname))];
 const outcomes: { fixture: string; leaves?: number; reason?: string }[] = [];
-const acquisitionExclusions = new Map([
-  ["docs/guides/compose-service-block/fixtures/compose-service-block-rejected", "ComposeKeyRejectedError"],
-  ["docs/guides/networks/fixtures/networks-pinned-address", "ComposeKeyRejectedError"],
-  ["docs/guides/includes-and-lockfile/fixtures/user-profile-demo", "LandofileIncludeError"],
-  ["docs/guides/migrating-recipes/fixtures/programmatic-app", "LandofileFormConflictError"],
-  ["docs/guides/timezone/fixtures/timezone-rejected-interpolation", "LandofileValidationError"],
-  ["docs/guides/expressions/fixtures/expressions-unescaped-shell", "LandofileValidationError"],
-  ["docs/guides/your-landofile/fixtures/flow-mapping-rejected", "LandofileParseError"],
-  ["docs/guides/your-landofile/fixtures/dual-form-conflict", "LandofileFormConflictError"],
-]);
+// A guide fixture that cannot compose offline must fail with the load error the golden corpus records.
+const golden = await readGoldenCorpus();
 
 describe("composed Landofile provenance invariant", () => {
   for (const fixture of fixtureRoots) {
@@ -173,10 +166,17 @@ describe("composed Landofile provenance invariant", () => {
       // Given: a real guide or recipe scaffold app and isolated offline test ports.
       const root = join(repoRoot, fixture);
       // When: compose through the fold, without runtime finalization/defaults.
-      const result = await Effect.runPromise(composeLandofileRootLayers(root, inputs).pipe(Effect.result));
+      const result = await Effect.runPromise(
+        composeLandofileRootLayers(root, inputs).pipe(
+          Effect.provide(approvedTypeScriptFixture(root)),
+          Effect.result,
+        ),
+      );
       // Then: every composed scalar has exact, retained, value-faithful provenance.
       if (Result.isFailure(result)) {
-        expect(acquisitionExclusions.get(fixture), fixture).toBe(result.failure._tag);
+        expect(expectedGoldenOutcome(golden, fixture), `${fixture}: ${result.failure.message}`).toEqual({
+          invalid: { status: "invalid", tag: result.failure._tag },
+        });
         outcomes.push({ fixture, reason: `${result.failure._tag}: ${result.failure.message}` });
         return;
       }
@@ -195,7 +195,6 @@ describe("composed Landofile provenance invariant", () => {
     expect(outcomes).toHaveLength(fixtureRoots.length);
     expect(checked.length).toBeGreaterThanOrEqual(210);
     expect(checked.every(({ leaves }) => leaves !== undefined && leaves > 0)).toBe(true);
-    expect(excluded.map(({ fixture }) => fixture).sort()).toEqual([...acquisitionExclusions.keys()].sort());
   });
 
   test("tooling includes across fragment, canonical and local layers retain every scalar origin (#1625)", async () => {
@@ -216,7 +215,7 @@ describe("composed Landofile provenance invariant", () => {
     // When: inspect the post-fold document, before tooling fragments or defaults materialize.
     const { merged } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     // Then: no composed entry may borrow the local includes ancestor's provenance.
-    expect(merged.includes).toHaveLength(3);
+    expect(merged.value.includes).toHaveLength(3);
     expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(11);
   });
 
@@ -231,12 +230,12 @@ describe("composed Landofile provenance invariant", () => {
     // When: compose, leaving recipe/environment expressions unmaterialized.
     const { merged, runtime } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     // Then: produced text stays inert data with no newly compiled expression sites.
-    expect(merged["x-loaded"]).toEqual({ nested: ["{{ app.name }} ${VALUE}", 17] });
-    expect(merged["x-imported"]).toEqual({ nested: ["{{ app.name }} ${VALUE}", 17] });
+    expect(merged.value["x-loaded"]).toEqual({ nested: ["{{ app.name }} ${VALUE}", 17] });
+    expect(merged.value["x-imported"]).toEqual({ nested: ["{{ app.name }} ${VALUE}", 17] });
     expect(runtime.pendingSites).toEqual([]);
     expect(assertProvenance(merged, root)).toBe(5);
     for (const key of ["x-loaded", "x-imported"]) {
-      expect(exactOriginAt(getOrigins(merged), [key, "nested", 0]).source.path).toEqual([key]);
+      expect(exactOriginAt(merged.provenance.origins, [key, "nested", 0]).source.path).toEqual([key]);
     }
   });
 
@@ -259,17 +258,42 @@ describe("composed Landofile provenance invariant", () => {
     const { merged } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     // Then: authored cursor equality holds without special cases for either transformation.
     expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(6);
-    expect(exactOriginAt(getOrigins(merged), ["services", "other", "workingDirectory"]).source.path).toEqual([
-      "services",
-      "other",
-      "working_dir",
-    ]);
-    expect(exactOriginAt(getOrigins(merged), ["services", "web", "routes", 0, "port"]).source.path).toEqual([
-      "services",
-      "web",
-      "routes",
-      1,
-      "port",
-    ]);
+    expect(
+      exactOriginAt(merged.provenance.origins, ["services", "other", "working_dir"]).source.path,
+    ).toEqual(["services", "other", "working_dir"]);
+    expect(
+      exactOriginAt(merged.provenance.origins, ["services", "web", "routes", 0, "port"]).source.path,
+    ).toEqual(["services", "web", "routes", 1, "port"]);
+  });
+
+  test("a composed value carries one provenance record and a spread keeps it", async () => {
+    // Given: an app composed from two authored layers.
+    const root = join(scratch, "carried-provenance");
+    await Bun.write(join(root, ".lando.yml"), "name: carried\nservices:\n  web:\n    type: node\n");
+    await Bun.write(join(root, ".lando.local.yml"), "primary: web\n");
+    // When: composition and finalization both hand back a value with its provenance.
+    const composed = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
+    const compiled = await Effect.runPromise(loadLandofileLayers(root, join(root, ".lando.yml"), inputs));
+    // Then: the record travels with the value, including across a spread.
+    expect(assertProvenance(composed.merged, root)).toBe(3);
+    for (const provenance of [composed.merged.provenance, provenanceIn(compiled)]) {
+      expect(provenance?.documents.map(({ file }) => file)).toEqual([
+        join(root, ".lando.yml"),
+        join(root, ".lando.local.yml"),
+      ]);
+      expect(
+        [["services", "web", "type"], ["primary"]].map(
+          (path) => exactOriginAt(provenance?.origins, path).source,
+        ),
+      ).toEqual([
+        { file: join(root, ".lando.yml"), layer: "canonical", path: ["services", "web", "type"] },
+        { file: join(root, ".lando.local.yml"), layer: "local", path: ["primary"] },
+      ]);
+    }
+    expect(provenanceIn({ ...composed.merged })).toBe(composed.merged.provenance);
+    expect(provenanceIn({ ...compiled })).toBe(provenanceIn(compiled));
+    expect(provenanceIn(compiled)?.appRoot).toBe(root);
+    // And: a hand-built record with no carried provenance is distinguishable, never repaired.
+    expect(provenanceIn({ name: "carried" })).toBeUndefined();
   });
 });

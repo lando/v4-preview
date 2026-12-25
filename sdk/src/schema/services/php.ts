@@ -7,7 +7,20 @@ import { catalogServiceConfig } from "./_catalog.ts";
 // ============================================================================
 
 export const PhpServiceConfig = catalogServiceConfig({
-  extraKeys: ["webroot", "allowOverride", "composer", "via", "xdebug", "db_client", "certs"],
+  extraKeys: [
+    "framework",
+    "webroot",
+    "uploadDirs",
+    "allowOverride",
+    "composer",
+    "via",
+    "xdebug",
+    "ini",
+    "extensions",
+    "xhprof",
+    "dbClient",
+    "certs",
+  ],
   type: Schema.optionalKey(
     Schema.String.pipe(
       Schema.check(

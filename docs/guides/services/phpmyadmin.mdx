@@ -2,7 +2,7 @@
 id: phpmyadmin
 provider: test
 timeout: 90000
-tags: [beta, docs, phpmyadmin, service]
+tags: [docs, phpmyadmin, service]
 ---
 
 # Add phpMyAdmin
@@ -51,7 +51,8 @@ services:
 ## Point at several databases
 
 phpMyAdmin auto-discovers every `mysql` and `mariadb` service in the app
-and lists them in the UI. It does not wire PostgreSQL or SQL Server.
+and lists them in the UI. It does not wire PostgreSQL, SQLite, or SQL Server. For
+Postgres or SQLite, [add the Adminer service](./adminer.mdx).
 
 Each database connects on its planned port: Lando sets `PMA_PORTS` alongside `PMA_HOSTS`, one entry per host, so a sibling configured with `port: 3307` is reached on that port.
 
@@ -72,7 +73,7 @@ services:
 The service listens on `80`, gets a default hostname route, and turns on
 `lando.certs`. Set `certs: false` if you do not want a leaf certificate.
 
-A `hosts:` entry that names a sibling `mysql` or `mariadb` service reuses that sibling's `creds:` and planned port. A host that is not a sibling connects on `3306` and needs explicit `creds:` on the phpMyAdmin service:
+A `hosts:` entry that names a sibling `mysql` or `mariadb` service reuses that sibling's `creds:` and planned port. A host that is not a sibling connects on `3306` and has no credentials to reuse, so set both `creds.user` and `creds.password` on the phpMyAdmin service:
 
 ```yaml
 services:
@@ -84,6 +85,34 @@ services:
       user: lando
       password: lando
 ```
+
+phpMyAdmin signs in to every host with one user and one password, and those are the only `creds` members it takes. A member you set is used for every host. Lando fills a member you leave out from the database services phpMyAdmin connects to. If those services disagree on it, or there's nothing to fill it from, planning fails and names the member to set.
+
+## Import a large dump
+
+The phpMyAdmin image accepts uploads of 2 MB by default. Lando sets
+`UPLOAD_LIMIT=512M` on the service, and the official image's entrypoint applies
+it to both `upload_max_filesize` and `post_max_size`, so the Import page takes
+a dump of up to 512 MB.
+
+To change the limit, set `UPLOAD_LIMIT` under the `pma` service and restart:
+
+```yaml
+services:
+  pma:
+    type: phpmyadmin
+    environment:
+      UPLOAD_LIMIT: 1G
+```
+
+```sh
+lando restart
+```
+
+Your `UPLOAD_LIMIT` replaces Lando's default. For
+a dump too big to upload, use `lando db:import`: it reads the file on the host
+and does not pass through phpMyAdmin's upload handling. See
+[Import and export app databases](../tooling/db-import-export.mdx).
 
 ## Change the port
 

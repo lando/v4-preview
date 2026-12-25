@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-
-import { Cause, Effect, Exit } from "effect";
-
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Cause, Effect, Exit } from "effect";
 
 import { isIntelMacHost } from "../src/host-support.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
@@ -111,9 +109,7 @@ describe("provider-lando setup Intel Mac host gate", () => {
         socketPath: "/tmp/lando-test.sock",
       }),
     );
-
-    const plan = await Effect.runPromise(provider.planSetup({ force: false }));
-    const exit = await Effect.runPromiseExit(provider.setup(plan, { force: false }).pipe(Effect.scoped));
+    const exit = await Effect.runPromiseExit(provider.setup({ force: false }).pipe(Effect.scoped));
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(calls).toEqual([]);

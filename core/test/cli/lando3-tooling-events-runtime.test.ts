@@ -3,7 +3,8 @@ import { runTooling } from "@lando/engine/operations/tooling";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import * as LandoEventService from "@lando/engine/services/event-service";
-import { configTranslators } from "@lando/lando3";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
+import { makeConfigTranslators } from "@lando/lando3";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
   AbsolutePath,
@@ -25,9 +26,11 @@ import {
   RuntimeProviderRegistry,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { serviceTypeFacts } from "@lando/service-lando";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
 
@@ -54,7 +57,9 @@ const LANDO3_APP = [
 ].join("\n");
 
 const convert = async (text: string): Promise<LandofileShape> => {
-  const load = configTranslators.get("lando3");
+  const load = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
+    "lando3",
+  );
   if (load === undefined) throw new Error("lando3 translator is not bundled");
   const translator = await load();
   const input = Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
@@ -88,8 +93,8 @@ const service = (name: string) => ({
   name: ServiceName.make(name),
   type: "compose",
   provider: ProviderId.make("test"),
-  primary: name === "appserver",
   environment: {},
+  processUser: { source: "image" as const },
   mounts: [],
   endpoints: [],
   routes: [],
@@ -106,22 +111,17 @@ const run = (landofile: LandofileShape, failOn?: string) => {
     executed.push(label);
     return label === failOn ? 7 : 0;
   };
-  const basePlan: AppPlan = {
+  const basePlan: AppPlan = makeAppPlanFixture({
     id: AppId.make("brackets"),
     name: "brackets",
     slug: "brackets",
     root: AbsolutePath.make(process.cwd()),
-    provider: ProviderId.make("test"),
+    primaryService: ServiceName.make("appserver"),
     services: {
       [ServiceName.make("appserver")]: service("appserver"),
       [ServiceName.make("node")]: service("node"),
     },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const plan = attachEffectiveTooling(
     withProjectEvents(basePlan, landofile.events ?? {}),
     landofile.tooling ?? {},
@@ -133,6 +133,7 @@ const run = (landofile: LandofileShape, failOn?: string) => {
   };
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(
+    BunProcessRunner.layer,
     LandoEventService.layer,
     Layer.succeed(RedactionService, makeRedactionService()),
     Layer.succeed(PrivateFileAccessService, PrivateFileAccessService.of(ownerOnlyFileAccess)),
@@ -165,12 +166,8 @@ const run = (landofile: LandofileShape, failOn?: string) => {
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("test")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),

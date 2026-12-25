@@ -1,37 +1,39 @@
 name: wordpress-vite
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
     framework: wordpress
     port: 80
-    dependsOn:
+    environment:
+      VITE_DEV_SERVER_URL: "{{ services.node.url }}"
+    depends_on:
       - database
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
   database:
     type: mariadb
   node:
     type: "node:22"
     port: 5173
-    primary: false
+    environment:
+      DEV_SERVER_ORIGIN: "{{ service.origin }}"
+      DEV_SERVER_HOST: "{{ service.hostname }}"
+      DEV_SERVER_PORT: "{{ service.publicPort }}"
+      DEV_SERVER_SCHEME: "{{ service.scheme }}"
+      WORDPRESS_ORIGIN: "{{ services.appserver.origin }}"
     routes:
       - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    service: appserver
   wp:
     cmds:
       - wp
     description: "Run WP-CLI inside the appserver service."
+    wrapper: true
     service: appserver
   npm:
     cmds:
       - npm
     description: "Run npm inside the node service."
+    wrapper: true
     service: node

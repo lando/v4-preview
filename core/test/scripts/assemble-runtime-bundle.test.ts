@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   RUNTIME_BUNDLE_SOURCES_PATH,
   assembleBundle,
   parseRuntimeBundleSources,
 } from "../../../scripts/assemble-runtime-bundle.ts";
-import { RUNTIME_BUNDLE_PUBLISH_TARGET_KEYS } from "../../../scripts/build-runtime-bundle-workflow.ts";
 import { RUNTIME_BUNDLE_FETCH_ATTEMPTS, fetchOverHttps } from "../../../scripts/runtime-bundle-fetch.ts";
 import { fixtureLicense, licenseBytes } from "./runtime-bundle-license-fixture.ts";
 
@@ -173,7 +171,7 @@ describe("assembleBundle", () => {
     try {
       const sources = parseRuntimeBundleSources(fixtureSources());
       const first = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirA,
@@ -182,7 +180,7 @@ describe("assembleBundle", () => {
         verifyCommand: acceptVerification,
       });
       const second = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirB,
@@ -212,7 +210,7 @@ describe("assembleBundle", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "linux-x64",
           sources,
           outDir: dir,
@@ -257,7 +255,7 @@ describe("assembleBundle", () => {
       });
       const fetchGz = async (): Promise<Uint8Array> => gz;
       const first = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirA,
@@ -266,7 +264,7 @@ describe("assembleBundle", () => {
         verifyCommand: acceptVerification,
       });
       const second = await assembleBundle({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         hostKey: "linux-x64",
         sources,
         outDir: dirB,
@@ -288,7 +286,7 @@ describe("assembleBundle", () => {
       let failure: unknown;
       try {
         await assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "darwin-arm64",
           sources,
           outDir: dir,
@@ -316,9 +314,18 @@ describe("committed runtime-bundle-sources.json", () => {
 
   test("pins every published host key plus win32-arm64 and never darwin-x64", async () => {
     const sources = await readCommitted();
+    const workflow = Bun.YAML.parse(
+      await readFile(resolve(import.meta.dirname, "../../../.github/workflows/runtime-bundle.yml"), "utf8"),
+    ) as {
+      jobs?: { assemble?: { strategy?: { matrix?: { include?: ReadonlyArray<{ hostKey: string }> } } } };
+    };
+    const publishTargetKeys = (workflow.jobs?.assemble?.strategy?.matrix?.include ?? []).map(
+      (entry) => entry.hostKey,
+    );
     const keys = Object.keys(sources.bundles).sort();
+    expect(publishTargetKeys.length).toBeGreaterThan(0);
     expect(keys).toEqual(["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
-    for (const key of RUNTIME_BUNDLE_PUBLISH_TARGET_KEYS) {
+    for (const key of publishTargetKeys) {
       expect(keys).toContain(key);
     }
     expect(sources.bundles).not.toHaveProperty("darwin-x64");
@@ -327,6 +334,53 @@ describe("committed runtime-bundle-sources.json", () => {
   test("declares a version suitable for an immutable runtime release tag", async () => {
     const sources = await readCommitted();
     expect(sources.runtimeVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+  });
+
+  test("recipe runtimeVersion is 0.1.9 while published pins stay independently versioned", async () => {
+    const sources = await readCommitted();
+    expect(sources.runtimeVersion).toBe("0.1.9");
+  });
+
+  test("pins typed Debian catatonit components for both Linux architectures", async () => {
+    const sources = await readCommitted();
+    for (const [hostKey, machine] of [
+      ["linux-x64", 62],
+      ["linux-arm64", 183],
+    ] as const) {
+      const catatonit = sources.bundles[hostKey]?.components.find(
+        (component) => component.name === "catatonit",
+      );
+      expect(catatonit).toBeDefined();
+      if (catatonit === undefined || !("archive" in catatonit) || catatonit.archive !== "deb") {
+        throw new Error(`expected Debian catatonit on ${hostKey}`);
+      }
+      expect(catatonit.version).toBe("0.2.1-2+b14");
+      expect(catatonit.member).toBe("usr/bin/catatonit");
+      expect(catatonit.installName).toBe("bin/catatonit");
+      expect(catatonit.elfMachine).toBe(machine);
+      expect(catatonit.binarySha256).toMatch(/^[0-9a-f]{64}$/u);
+      expect(catatonit.sha256).toMatch(/^[0-9a-f]{64}$/u);
+      expect(catatonit.sizeBytes).toBeGreaterThan(0);
+      expect(catatonit.binarySizeBytes).toBeGreaterThan(0);
+      expect(catatonit.source).toEqual({
+        url: "https://github.com/openSUSE/catatonit/archive/refs/tags/v0.2.1.tar.gz",
+        sha256: "771385049516fdd561fbb9164eddf376075c4c7de3900a8b18654660172748f1",
+        sizeBytes: 18479,
+      });
+      expect(catatonit.license.spdx).toBe("GPL-2.0-or-later AND LGPL-2.1-or-later");
+      expect(catatonit.license.source).toBe(catatonit.source.url);
+      expect(catatonit.license.source).not.toBe(catatonit.url);
+      expect(catatonit.license.texts.map((text) => text.file).sort()).toEqual([
+        "COPYING",
+        "COPYING.LIB",
+        "copyright",
+        "glibc-copyright",
+      ]);
+      expect(catatonit.license.texts.find((text) => text.file === "copyright")?.sha256).toBe(
+        "91b658413f8fa63a40060bb18aac958d407d454c0827c6fe78c003ea10d2018b",
+      );
+      expect(catatonit.url).toContain("catatonit_0.2.1-2+b14_");
+    }
   });
 
   test("every component pins a real HTTPS url and non-placeholder sha256", async () => {

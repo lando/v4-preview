@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.api.pull_policy
+name: compose-pull-policy-daily
+services:
+  api:
+    type: compose
+    image: ghcr.io/example/api:latest
+    appMount: false
+    pull_policy: daily

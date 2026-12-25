@@ -1,5 +1,3 @@
-import { Schema } from "effect";
-
 import {
   type LandoEvent,
   TaskCompleteEvent,
@@ -9,6 +7,7 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
+import { Schema } from "effect";
 
 const ts = "2026-06-18T12:00:00.000Z";
 
@@ -17,7 +16,7 @@ const treeStart = (label: string, children: ReadonlyArray<string>): LandoEvent =
     _tag: "task.tree.start",
     parentId: "frame",
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 const start = (taskId: string, label: string): LandoEvent =>
@@ -96,8 +95,6 @@ export const TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
   { id: "tree.fail", events: TREE_STAGES.fail },
 ];
 
-export const TREE_RESIZE_EVENTS = TREE_STAGES.detail;
-
 /** Narrow (40-column) tree fixtures exercising sub-60 framing for ASCII and CJK. */
 export const NARROW_TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
   {
@@ -120,7 +117,7 @@ export const NARROW_TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
 
 const promptRequest = (type: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   prompt: { name: "answer", type, message: "Choose a flavor", ...extra },
-  mode: type === "confirm" ? "confirm" : "normal",
+  mode: "normal",
   ...(type === "select"
     ? {
         choices: [
@@ -137,11 +134,11 @@ const multiselectChoices = [
   { value: "strawberry", label: "Strawberry" },
 ];
 
-const multiselectRequest = (defaultRaw?: string): Record<string, unknown> => ({
+const multiselectRequest = (selected?: ReadonlyArray<number>): Record<string, unknown> => ({
   prompt: { name: "flavors", type: "multiselect", message: "Choose flavors" },
   mode: "normal",
   choices: multiselectChoices,
-  ...(defaultRaw === undefined ? {} : { defaultRaw }),
+  ...(selected === undefined ? {} : { selected }),
 });
 
 interface PromptFixture {
@@ -149,21 +146,38 @@ interface PromptFixture {
   readonly request: Record<string, unknown>;
 }
 
-/** Prompt-chrome fixtures for every prompt type the renderer draws; only secret falls back to the line reader. */
+/** Prompt-chrome fixtures for rendered controls; secrets stay on the line reader. */
 export const PROMPT_FIXTURES: ReadonlyArray<PromptFixture> = [
   { id: "prompt.text", request: promptRequest("text", { default: "myapp" }) },
   { id: "prompt.number", request: promptRequest("number", { default: 8080 }) },
   { id: "prompt.path", request: promptRequest("path") },
   { id: "prompt.editor", request: promptRequest("editor") },
   { id: "prompt.select", request: promptRequest("select") },
+  { id: "prompt.confirm", request: promptRequest("confirm", { default: false }) },
   { id: "prompt.multiselect", request: multiselectRequest() },
-  { id: "prompt.multiselect-checked", request: multiselectRequest("1,3") },
+  { id: "prompt.multiselect-checked", request: multiselectRequest([0, 2]) },
   {
-    id: "prompt.confirm",
+    id: "prompt.wizard-confirm",
     request: {
-      prompt: { name: "trust", type: "confirm", message: "Trust this plugin?" },
-      mode: "confirm",
-      defaultRaw: "no",
+      prompt: {
+        name: "testing",
+        type: "confirm",
+        message: "Add PHPUnit and browser testing?",
+        default: false,
+      },
+      mode: "normal",
+      defaultRaw: "false",
+      step: {
+        index: 7,
+        total: 8,
+        canGoBack: true,
+        header: "Drupal CMS",
+        summary: [
+          { label: "App name", value: "my-site" },
+          { label: "PHP version", value: "8.4" },
+          { label: "Web server", value: "nginx" },
+        ],
+      },
     },
   },
 ];

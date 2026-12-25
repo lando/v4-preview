@@ -5,6 +5,7 @@ import type {
   ExecutableCommandInput,
 } from "@lando/sdk/plugins";
 import { Effect } from "effect";
+import { commandInputOptionError } from "./command-input";
 
 /**
  * Structural subset of `ExecutableCommandSpec` this parser actually reads.
@@ -89,6 +90,13 @@ const convertPrimitive = (
     : Effect.fail(typeFailure(target, kind, field, "a string"));
 };
 
+/** What the command's own parser says is wrong. A sensitive value may be repeated in it, so that stays out. */
+const parserReason = (cause: unknown, definition: InputDefinition): string | undefined => {
+  if (definition.sensitive === true || !(cause instanceof Error)) return undefined;
+  const reason = cause.message.trim();
+  return reason === "" ? undefined : reason.replace(/\.?$/u, ".");
+};
+
 const parseConfiguredValue = (
   target: string,
   kind: InputKind,
@@ -99,38 +107,20 @@ const parseConfiguredValue = (
   if (!("parse" in definition) || definition.parse === undefined) return Effect.succeed(value);
   return Effect.tryPromise({
     try: async () => definition.parse?.(String(value)),
-    catch: (cause) =>
-      failure(
+    catch: (cause) => {
+      const reason = parserReason(cause, definition);
+      return failure(
         target,
         kind,
         field,
         "parse",
-        `${kind} ${field} for ${target} could not be parsed.`,
+        `${kind} ${field} for ${target} could not be parsed${reason === undefined ? "." : `: ${reason}`}`,
         `Pass a value accepted by ${field}.`,
         cause,
-      ),
+      );
+    },
   });
 };
-
-const validateOptions = (
-  target: string,
-  kind: InputKind,
-  field: string,
-  value: unknown,
-  definition: InputDefinition,
-): Effect.Effect<unknown, CommandInputValidationError> =>
-  definition.options === undefined || (typeof value === "string" && definition.options.includes(value))
-    ? Effect.succeed(value)
-    : Effect.fail(
-        failure(
-          target,
-          kind,
-          field,
-          "option",
-          `${kind} ${field} for ${target} must be one of: ${definition.options.join(", ")}.`,
-          `Choose a declared value for ${field}.`,
-        ),
-      );
 
 const parseOccurrence = (
   target: string,
@@ -141,7 +131,10 @@ const parseOccurrence = (
 ): Effect.Effect<unknown, CommandInputValidationError> =>
   convertPrimitive(target, kind, field, value, definition).pipe(
     Effect.flatMap((converted) => parseConfiguredValue(target, kind, field, converted, definition)),
-    Effect.flatMap((parsed) => validateOptions(target, kind, field, parsed, definition)),
+    Effect.flatMap((parsed) => {
+      const error = commandInputOptionError({ target, kind, field }, parsed, definition.options);
+      return error === undefined ? Effect.succeed(parsed) : Effect.fail(error);
+    }),
   );
 
 const parseValue = (

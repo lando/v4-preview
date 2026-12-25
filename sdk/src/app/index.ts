@@ -12,14 +12,21 @@ import type { Schema } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type {
+  AppDataIdentityError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
+  AppliedStateVersionError,
   BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
+  CaError,
   CacheError,
   CommandAliasConflictError,
+  CommandConfirmationError,
+  ConfigError,
+  ConfigWriteConflictError,
+  DebuggerHostUnavailableError,
   EventError,
   FileSyncDriftError,
   FileSyncStartError,
@@ -27,6 +34,7 @@ import type {
   GlobalAutoStartError,
   GpgAgentTransportError,
   GpgAgentUnavailableError,
+  HostApprovalRequiredError,
   HostProxySocketStaleError,
   HostProxyTransportUnavailableError,
   Lando3LandofileDetected,
@@ -38,6 +46,7 @@ import type {
   LandofileEventsSkippedError,
   LandofileFormConflictError,
   LandofileIncludeError,
+  LandofileLoadError,
   LandofileLockMismatchError,
   LandofileNotFoundError as LandofileMissingError,
   LandofileParseError,
@@ -45,9 +54,12 @@ import type {
   LandofileTimeoutError,
   LandofileValidationError,
   LandofileVersionConstraintError,
+  LandofileWriteValidationError,
+  ManagedFileError,
   ManagedFileTransactionError,
   NoProviderInstalledError,
   NotImplementedError,
+  PendingStartScopeError,
   ProviderConfigError,
   ProviderUnavailableError,
   ProxyApplyError,
@@ -56,17 +68,21 @@ import type {
   RemoteError,
   RemoteProtectedEnvError,
   RemoteProviderUnavailableError,
-  RouteInputError,
+  RouteUrlBindingError,
   RouterPortPinMismatch,
   RouterPortsExhausted,
   RouterWatcherError,
   ScratchAppError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  ServiceDataVersionError,
+  ServiceNotFoundError,
   ServiceNotReadyError,
+  ServiceParkError,
+  ServiceRestorePointError,
+  ServiceStorageResetError,
   ShellExecError,
   ShellScriptOutsideRootError,
   SshAgentTransportError,
@@ -81,29 +97,74 @@ import type {
 } from "../errors/index.ts";
 
 type LandofileNotFoundError = LandofileMissingError | LandofileFormConflictError;
+
 import type {
   AbsolutePath,
   AppPlan,
   AppRef,
-  CheckResult,
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  AppliedAppPlan,
   ConfigLintResult,
   DatasetKind,
+  DestroyAppResult,
   Environment,
+  ExecAppResult,
+  InfoAppResult,
   LandofileShape,
   ProviderId,
+  RebuildAppResult,
   RemoteConfig,
   RemoteEnvironment,
   RemoteTestResult,
+  RestartAppResult,
   ServiceInfo,
   ServiceInfoLogSource,
   ServiceName,
-  StartedService,
+  ShareStopAppResult,
+  StartAppResult,
+  StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
+  StorageResetAppResult,
+  StorageResetRequest,
   SyncResult,
+  ToolingResult,
   TunnelSession,
   TunnelTarget,
 } from "../schema/index.ts";
 import type { LandoEvent } from "../services/events.ts";
-export type { EndpointRef, ServiceConnection, ServiceState, StartedService } from "../schema/index.ts";
+
+export type {
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  BuiltImageCleanup,
+  DestroyAppResult,
+  EndpointRef,
+  ExecAppResult,
+  InfoAppAgentEnv,
+  InfoAppHostProxy,
+  InfoAppResult,
+  InfoAppliedStateIssue,
+  LandofileEventsOutcome,
+  RebuildAppResult,
+  RestartAppResult,
+  ServiceConnection,
+  ServiceRoute,
+  ServiceState,
+  ShareStopAppResult,
+  StartAppResult,
+  StartedService,
+  StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
+  StorageResetAppResult,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetScope,
+  ToolingResult,
+} from "../schema/index.ts";
+
 import type {
   AppPlanner,
   CacheService,
@@ -115,12 +176,11 @@ import type {
   Downloader,
   EventService,
   FileSystem,
+  FileSystemError,
   GlobalAppService,
-  InteractionError,
   LandofileService,
   Logger,
   ManagedFileService,
-  ManagedFileTransactionGuard,
   PathsService,
   PluginRegistry,
   PluginTrustStore,
@@ -135,15 +195,14 @@ import type {
   ToolingEngine,
   TunnelError,
 } from "../services/index.ts";
-import type { UserLandofileError } from "../services/landofile.ts";
+import type { LandofileServiceError, UserLandofileError } from "../services/landofile.ts";
 import type { AppPlannerError, BuildAppError, BuildError } from "../services/planner.ts";
 import type { LogChunk, ProviderError, ProviderSelectionError } from "../services/provider.ts";
-import type { ScratchAcquireInput, ScratchHandle } from "../services/scratch.ts";
+import type { ScratchAcquireInput, ScratchAppService, ScratchHandle } from "../services/scratch.ts";
 
 /**
- * The union of every Effect service tag a fully-bootstrapped app-tier Lando
- * runtime provides. `LandoRuntime.run` excludes these from a host program's
- * requirement channel because the retained runtime already satisfies them.
+ * App-tier services used by the default type of `LandoRuntime`. The public
+ * runtime factory infers the services of its selected bootstrap tier.
  */
 export type LandoRuntimeServices =
   | import("../services/host-assets.ts").ContainerHelperAssets
@@ -154,7 +213,6 @@ export type LandoRuntimeServices =
   | FileSystem
   | CacheService
   | ManagedFileService
-  | ManagedFileTransactionGuard
   | PathsService
   | PluginTrustStore
   | PrivilegeService
@@ -191,8 +249,22 @@ export type AppSelector =
   | { readonly cwd: AbsolutePath };
 
 export interface StartAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly reconcile?: boolean;
   readonly signal?: AbortSignal;
+  /**
+   * Start only these planned services and their prerequisites. Unknown or empty
+   * names fail with `ServiceNotFoundError` before any mutation.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
+  /**
+   * Park the named `services`: their containers run Lando's holding process in place of the
+   * service's own, so a shell or tool can run before the service's command works. Their
+   * prerequisites start normally. Requires a non-empty `services`; the next start that does not
+   * park a service runs its own process again.
+   */
+  readonly park?: boolean;
   /**
    * App-handle start mode. Defaults to `false`. When omitted or `false`, the
    * handle keeps the started resources alive in a managed scope and tears them
@@ -204,22 +276,22 @@ export interface StartAppOptions {
   readonly detached?: boolean;
 }
 
-export interface StartAppResult {
-  readonly checks?: ReadonlyArray<CheckResult>;
-  readonly app: string;
-  readonly servicesStarted: readonly StartedService[];
-}
-
 export type AppPlanResolutionError = UserLandofileError | ProviderSelectionError | AppPlannerError;
 
 export type StartAppError =
   | AppPlacementError
   | AppResolveError
+  | CaError
+  | FileSystemError
   | ServiceNotReadyError
+  | ServiceParkError
+  | ServiceDataVersionError
+  | ServiceRestorePointError
   | UserLandofileError
   | AppPlannerError
   | ProviderSelectionError
   | BuildAppError
+  | ManagedFileError
   | LandofileEventLifecycleReentryError
   | LandofileEventInvocationDepthError
   | LandofileEventStepFailedError
@@ -228,6 +300,7 @@ export type StartAppError =
   | FileSyncStartError
   | FileSyncStopError
   | GlobalAutoStartError
+  | PendingStartScopeError
   | SecretNotFoundError
   | SecretStoreUnavailableError
   | SecretReferenceInvalidError
@@ -235,40 +308,34 @@ export type StartAppError =
   | SshAgentTransportError
   | GpgAgentUnavailableError
   | GpgAgentTransportError
+  | DebuggerHostUnavailableError
   | HostProxySocketStaleError
   | HostProxyTransportUnavailableError
   | LandoCommandError
   | ProxyApplyError
+  | RouteUrlBindingError
   | ProxyError
   | ProxySetupError
   | RouterPortPinMismatch
   | RouterPortsExhausted
   | RouterWatcherError
   | AppLockTimeoutError
+  | ServiceNotFoundError
   | StateStoreError
   | VolumeOperationError;
 
-// biome-ignore lint/complexity/noBannedTypes: stop has no extra options beyond start today.
-export type StopAppOptions = {};
-
-/**
- * Whether a lifecycle operation ran the Landofile's `events:` and `hostEvents` steps. `skipped`
- * names why it could not source them: no Landofile at the applied root, a Landofile that
- * failed to load, or one that describes another app or provider.
- */
-export type LandofileEventsOutcome =
-  | { readonly status: "ran" }
-  | { readonly status: "skipped"; readonly reason: string };
-
-export interface StopAppResult {
-  readonly app: string;
-  readonly outcome?: "stopped" | "unchanged";
-  readonly servicesStopped: ReadonlyArray<string>;
-  /** Present when the operation tore down an app whose Landofile steps could have run. */
-  readonly landofileEvents?: LandofileEventsOutcome;
+export interface StopAppOptions {
+  /**
+   * Stop only these planned services. Unknown or empty names fail with `ServiceNotFoundError`;
+   * an omitted or empty list stops the whole app.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
 }
 
 export type StopAppError =
+  | AppPlacementError
+  | ProxyApplyError
+  | ProxyError
   | Lando3LandofileDetected
   | LandofileDialectMixError
   | AppPlannerError
@@ -287,7 +354,9 @@ export type StopAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
   | LandoCommandError
@@ -300,33 +369,67 @@ export type StopAppError =
   | VolumeOperationError;
 
 export interface RestartAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly reconcile?: boolean;
   readonly signal?: AbortSignal;
   /** Restart only these planned services. Unknown names fail with `ServiceNotFoundError`. */
   readonly services?: ReadonlyArray<ServiceName>;
 }
 
-export interface RestartAppResult {
-  readonly checks?: ReadonlyArray<CheckResult>;
-  readonly app: string;
-  readonly servicesStarted: StartAppResult["servicesStarted"];
-}
-
 export type RestartAppError = StartAppError | AppResolveError | ProviderError;
 
 export interface RebuildAppOptions {
+  /** Skip physical database restore points before in-place upgrades. */
+  readonly noSnapshot?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
 }
 
-export interface RebuildAppResult {
-  readonly checks?: ReadonlyArray<CheckResult>;
-  readonly app: string;
-  readonly servicesRebuilt: ReadonlyArray<string>;
-  readonly servicesStarted: StartAppResult["servicesStarted"];
+export type RebuildAppError = StartAppError | AppResolveError;
+
+export interface ResetStorageOptions extends StorageResetRequest {
+  readonly services: readonly [ServiceName, ...ServiceName[]];
+  readonly signal?: AbortSignal;
 }
 
-export type RebuildAppError = StartAppError | AppResolveError;
+export type StorageResetAppError = StartAppError | AppResolveError | ServiceStorageResetError;
+export type StorageListError =
+  | AppPlanResolutionError
+  | AppliedStateVersionError
+  | AppPlacementError
+  | AppResolveError
+  | StateStoreError;
+
+export interface PruneStorageOptions {
+  /** Approval tokens from storage.list(). When omitted, freeze the current candidates without prompting. */
+  readonly approved?: readonly string[];
+  readonly signal?: AbortSignal;
+}
+
+export type StoragePruneError =
+  | AppPlanResolutionError
+  | EventError
+  | AppDataIdentityError
+  | AppLockTimeoutError
+  | AppPlacementError
+  | AppResolveError
+  | AppliedStateVersionError
+  | FileSyncStartError
+  | FileSyncStopError
+  | ProviderError
+  | StateStoreError;
+
+export interface AppStorageApi {
+  /** Read the desired stores and observe unused volumes without preparing the runtime. */
+  readonly list: () => Effect.Effect<StorageListResult, StorageListError>;
+  /** Remove unused volumes and their verified removed-service holders, without taking a snapshot. */
+  readonly prune: (options?: PruneStorageOptions) => Effect.Effect<StoragePruneResult, StoragePruneError>;
+  /** Reset the selected stores without a snapshot, then start the affected services. */
+  readonly reset: (
+    options: ResetStorageOptions,
+  ) => Effect.Effect<StorageResetAppResult, StorageResetAppError>;
+}
 
 export interface DestroyAppOptions {
   readonly providerId?: ProviderId;
@@ -334,16 +437,6 @@ export interface DestroyAppOptions {
   readonly purgeCaches?: boolean;
   readonly purgeSnapshots?: boolean;
   readonly yes?: boolean;
-}
-
-export interface DestroyAppResult {
-  readonly app: string;
-  readonly outcome?: "destroyed" | "unchanged";
-  readonly servicesDestroyed: ReadonlyArray<string>;
-  readonly volumesRemoved: boolean;
-  readonly snapshotsRemoved: number;
-  /** Present when the operation tore down an app whose Landofile steps could have run. */
-  readonly landofileEvents?: LandofileEventsOutcome;
 }
 
 export type DestroyAppError =
@@ -357,6 +450,8 @@ export type DestroyAppError =
 
 export interface InfoAppOptions {
   readonly deep?: boolean;
+  /** Describe the container create request the next `lando start` would send for each service. */
+  readonly createConfig?: boolean;
   readonly services?: ReadonlyArray<ServiceName>;
   readonly path?: string;
   readonly filters?: ReadonlyArray<string>;
@@ -367,18 +462,8 @@ export type InfoLogSourceAvailability = ServiceInfoLogSource["availability"];
 export type InfoLogSource = ServiceInfoLogSource;
 export type InfoAppService = ServiceInfo;
 
-export interface InfoAppAgentEnv {
-  readonly enabled: boolean;
-  readonly forwarded: ReadonlyArray<string>;
-}
-
-export interface InfoAppResult {
-  readonly app: string;
-  readonly services: ReadonlyArray<InfoAppService>;
-  readonly agentEnv?: InfoAppAgentEnv;
-}
-
 export type InfoAppError =
+  | AppPlacementError
   | StateStoreError
   | AppResolveError
   | UserLandofileError
@@ -398,16 +483,8 @@ export interface ExecAppOptions {
   readonly tty?: boolean;
 }
 
-export interface ExecAppResult {
-  readonly app: string;
-  readonly service: string;
-  readonly command: ReadonlyArray<string>;
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
 export type ExecAppError =
+  | AppPlacementError
   | UserLandofileError
   | AppPlannerError
   | ProviderSelectionError
@@ -419,43 +496,41 @@ export type ExecAppError =
  * argument to `app.tooling(id, options?)`, so it is not part of this object.
  */
 export interface ToolingOptions {
-  readonly args?: ReadonlyArray<string>;
+  readonly input?: import("../schema/tooling-input.ts").ToolingInvocationInput;
+  readonly expectedInputRevision?: import("../schema/tooling-input.ts").ToolingInputRevision;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
   readonly cacheRoot?: string;
   /** Explicitly request a provider PTY. Omission remains noninteractive. */
   readonly tty?: boolean;
-}
-
-export interface ToolingResult {
-  readonly tool: string;
-  readonly service: string;
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
+  /**
+   * Approves a task or script declared `destructive: true`, which otherwise fails with
+   * `CommandConfirmationError` before it runs. The library never asks. Other tasks ignore it.
+   */
+  readonly yes?: boolean;
 }
 
 export type ToolingError =
+  | StartAppError
   | CommandAliasConflictError
-  | UserLandofileError
-  | AppPlannerError
-  | ProviderSelectionError
+  | CommandConfirmationError
   | ProviderError
-  | LandofileEventLifecycleReentryError
-  | LandofileEventInvocationDepthError
-  | LandofileEventStepFailedError
   | BunShellScriptEmptyError
   | BunShellScriptFrontMatterError
+  | HostApprovalRequiredError
   | ShellExecError
   | ShellScriptOutsideRootError
-  | ToolingCompileError
   | ToolingDisabledError
   | ToolingInputError
   | ToolingExecError;
 
 export interface LogsAppOptions {
-  readonly service?: string;
+  /**
+   * Read only these planned services. Omitted or empty reads every service; an
+   * unknown or empty name fails before any logs are read.
+   */
+  readonly services?: ReadonlyArray<ServiceName>;
   readonly follow?: boolean;
   readonly tail?: number;
   readonly since?: string;
@@ -464,6 +539,7 @@ export interface LogsAppOptions {
 }
 
 export type LogsAppError =
+  | AppPlacementError
   | StateStoreError
   | AppResolveError
   | Lando3LandofileDetected
@@ -477,7 +553,9 @@ export type LogsAppError =
   | LandofileParseError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | LandofileVersionConstraintError
   | LandoCommandError
@@ -489,7 +567,9 @@ export interface RemoteSyncOptions {
   readonly only?: ReadonlyArray<DatasetKind>;
   readonly noSnapshot?: boolean;
   readonly force?: boolean;
+  /** Approve the overwrite. Without it the host's InteractionService is asked, or the call fails. */
   readonly yes?: boolean;
+  /** Never ask. It is not consent: without `yes` the call fails. */
   readonly noInteractive?: boolean;
 }
 
@@ -509,12 +589,6 @@ export interface ShareStopAppOptions {
   readonly force?: boolean;
 }
 
-export interface ShareStopAppResult {
-  readonly sessionId: string;
-  readonly provider?: string;
-  readonly status: "stopped";
-}
-
 export type ShareAppError =
   | TunnelError
   | TunnelProviderUnavailableError
@@ -522,29 +596,15 @@ export type ShareAppError =
   | StateStoreError
   | Schema.SchemaError;
 
-export type RemoteSyncError =
-  | AppIdReservedError
-  | LandofileNotFoundError
-  | LandofileParseError
-  | LandofileSandboxError
-  | LandofileTimeoutError
-  | LandofileValidationError
-  | RouteInputError
-  | LandofileIncludeError
-  | LandofileLockMismatchError
-  | LandofileVersionConstraintError
-  | RemoteSourceError
-  | DatasetServiceError
-  | DataMoverError
-  | InteractionError;
+export type RemoteSyncError = UserLandofileError | RemoteSourceError | DatasetServiceError | DataMoverError;
 
-export type PullAppError = RemoteSyncError;
-export type PushAppError = RemoteSyncError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
-
-export interface AppRemoteEntry {
-  readonly name: string;
-  readonly config: RemoteConfig;
-}
+export type PullAppError =
+  | RemoteSyncError
+  | CommandConfirmationError
+  | AppPlanResolutionError
+  | AppResolveError
+  | StateStoreError;
+export type PushAppError = PullAppError | RemoteProtectedEnvError | RemoteProviderUnavailableError;
 
 export interface AppRemoteMutationOptions {
   readonly name: string;
@@ -553,13 +613,6 @@ export interface AppRemoteMutationOptions {
 
 export interface AppRemoteRemoveOptions {
   readonly name: string;
-}
-
-export interface AppRemoteMutationResult {
-  readonly app: string;
-  readonly remote: string;
-  readonly file: string;
-  readonly config: RemoteConfig;
 }
 
 export interface AppRemoteTestOptions {
@@ -571,20 +624,23 @@ export interface AppRemoteSetupOptions extends AppRemoteTestOptions {
   readonly force?: boolean;
 }
 
+type RemoteMutationError =
+  | LandofileServiceError
+  | AppLockTimeoutError
+  | StateStoreError
+  | ConfigError
+  | ConfigWriteConflictError
+  | LandofileWriteValidationError
+  | RemoteError;
+
 export interface AppRemoteApi {
-  readonly list: () => Effect.Effect<
-    ReadonlyArray<AppRemoteEntry>,
-    LandofileNotFoundError | LandofileParseError
-  >;
+  readonly list: () => Effect.Effect<ReadonlyArray<AppRemoteEntry>, UserLandofileError>;
   readonly add: (
     options: AppRemoteMutationOptions,
-  ) => Effect.Effect<AppRemoteMutationResult, LandofileNotFoundError | LandofileParseError>;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly remove: (
     options: AppRemoteRemoveOptions,
-  ) => Effect.Effect<
-    AppRemoteMutationResult,
-    LandofileNotFoundError | LandofileParseError | RemoteError | RemoteProviderUnavailableError
-  >;
+  ) => Effect.Effect<AppRemoteMutationResult, RemoteMutationError>;
   readonly test: (options?: AppRemoteTestOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly setup: (options?: AppRemoteSetupOptions) => Effect.Effect<RemoteTestResult, RemoteSyncError>;
   readonly env: {
@@ -603,7 +659,10 @@ export interface AppConfigApi {
     options?: AppConfigLintOptions,
   ) => Effect.Effect<
     ConfigLintResult,
-    LandofileNotFoundError | LandofileValidationError | NotImplementedError
+    | LandofileNotFoundError
+    | LandofileValidationError
+    | NotImplementedError
+    | import("../errors/app.ts").AppDataIdentityError
   >;
 }
 
@@ -623,6 +682,10 @@ declare const AppBrand: unique symbol;
  * and is opaque/branded so hosts consume handles but do not implement this
  * interface structurally.
  *
+ * A Landofile-backed handle uses its captured hooks. Resolve the app again to
+ * pick up edits. A handle resolved from applied state has no captured hooks;
+ * teardown only uses hooks replanned from a Landofile matching that app.
+ *
  * One-shot methods have `R = never` after binding because the handle already
  * carries the runtime. Methods that expose live resources (`exec`, `tooling`,
  * foreground `share`, `logs`, `events.subscribe`) keep `Scope.Scope` in `R` so
@@ -633,7 +696,12 @@ export interface App {
   readonly id: string;
   readonly ref: AppRef;
   readonly root: AbsolutePath;
-  readonly plan: Effect.Effect<AppPlan, AppResolveError>;
+  /**
+   * The plan this handle was resolved with: a desired plan when the app's Landofile was
+   * read, or the provider's applied record when only that state was available. Applied
+   * records never carry event steps, so lifecycle work that runs hooks needs a desired plan.
+   */
+  readonly plan: Effect.Effect<AppPlan | AppliedAppPlan, AppResolveError>;
   readonly start: (options?: StartAppOptions) => Effect.Effect<StartAppResult, StartAppError>;
   readonly stop: (options?: StopAppOptions) => Effect.Effect<StopAppResult, StopAppError>;
   readonly restart: (options?: RestartAppOptions) => Effect.Effect<RestartAppResult, RestartAppError>;
@@ -652,28 +720,29 @@ export interface App {
   readonly shareList: () => Effect.Effect<ReadonlyArray<TunnelSession>, ShareAppError>;
   readonly shareStop: (options: ShareStopAppOptions) => Effect.Effect<ShareStopAppResult, ShareAppError>;
   readonly remote: AppRemoteApi;
+  readonly storage: AppStorageApi;
   readonly config: AppConfigApi;
   readonly events: AppEventsApi;
 }
 
 /** Resolution union for `runtime.scratch`. */
 export type ScratchAcquireError =
+  | RouteUrlBindingError
+  | DebuggerHostUnavailableError
   | ScratchAppError
   | AppPlacementError
   | ScratchSourceUnresolvedError
-  | ScratchIsolationConflictError
   | LandofileVersionConstraintError;
 
 /**
  * The object returned by `openLandoRuntime`. Its methods are bound to a single
- * retained runtime acquisition held in the caller's `Scope`.
+ * retained runtime acquisition held in the caller's `Scope`. `Services` are
+ * the requirements the runtime satisfies when it runs a program.
  */
-export interface LandoRuntime {
+export interface LandoRuntime<Services = LandoRuntimeServices | ScratchAppService> {
   readonly app: (selector?: AppSelector) => Effect.Effect<App, AppResolveError>;
   readonly scratch: (
     input: ScratchAcquireInput,
   ) => Effect.Effect<ScratchHandle, ScratchAcquireError, Scope.Scope>;
-  readonly run: <A, E, R>(
-    program: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E, Exclude<R, LandoRuntimeServices>>;
+  readonly run: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Services>>;
 }

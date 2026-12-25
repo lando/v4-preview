@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ELEVENTY_PACKAGE_JSON_TEMPLATE } from "../../src/recipes/builtin/eleventy/scaffold.ts";
 import { HUGO_SCAFFOLD } from "../../src/recipes/builtin/hugo/scaffold.ts";
 
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "../../src/recipes/builtin/mean/scaffold.ts";
@@ -8,10 +9,11 @@ import {
 } from "../../src/recipes/builtin/node-postgres/scaffold.ts";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const APP_NAME = "parity-app";
 const ASSETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  eleventy: { "package.json": ELEVENTY_PACKAGE_JSON_TEMPLATE },
   hugo: HUGO_SCAFFOLD,
   mean: { "package.json": MEAN_PACKAGE_JSON_TEMPLATE, "server.js": MEAN_SERVER_JS },
   "node-postgres": {
@@ -21,7 +23,7 @@ const ASSETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   rails: { Gemfile: RAILS_GEMFILE },
 };
 
-test.each(["hugo", "mean", "node-postgres", "rails"])(
+test.each(["eleventy", "hugo", "mean", "node-postgres", "rails"])(
   "bundled content source reproduces the %s neutral scaffold bytes",
   async (recipeId) => {
     // Given
@@ -33,20 +35,35 @@ test.each(["hugo", "mean", "node-postgres", "rails"])(
     // When / Then
     expect(auxiliary.length).toBeGreaterThan(0);
     for (const [dest, expected] of auxiliary) {
-      const raw = await source({ src: `templates/${dest}`, dest, template: true });
+      const raw = await source({ src: `templates/${dest}`, dest });
       if (raw === undefined) throw new Error(`Bundled source has no bytes for ${recipeId}/${dest}`);
       expect(raw).toBe(expected);
-      expect(renderAuxiliaryScaffold(raw, APP_NAME)).toBe(expected.replaceAll("{{ app.name }}", APP_NAME));
+      if (expected.includes("{{ app.name }}"))
+        expect(await renderRecipeTemplate(raw, APP_NAME)).toBe(
+          expected.replaceAll("{{ app.name }}", APP_NAME),
+        );
     }
   },
 );
+
+test("the Hugo template and recipe share the archetype and common layouts", async () => {
+  for (const path of [
+    "archetypes/default.md",
+    "layouts/baseof.html",
+    "layouts/list.html",
+    "layouts/single.html",
+  ] as const) {
+    const asset = new URL(`../../../templates/hugo/files/${path}`, import.meta.url);
+    expect(await Bun.file(asset).bytes(), path).toEqual(new TextEncoder().encode(HUGO_SCAFFOLD[path]));
+  }
+});
 
 test("bundled content source declines a recipe it does not carry", async () => {
   // Given
   const source = bundledRecipeContentSource("lamp");
 
   // When
-  const content = await source({ src: "templates/anything", dest: "anything", template: false });
+  const content = await source({ src: "templates/anything", dest: "anything" });
 
   // Then
   expect(content).toBeUndefined();

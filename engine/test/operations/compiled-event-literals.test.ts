@@ -15,12 +15,11 @@ import {
   SecretStore,
   type ServiceType,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema, Stream } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import * as Invocation from "../../src/operations/tooling-compile.ts";
-import { planApp } from "../../src/planner/assemble.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import * as Resolver from "../../src/services/environment-value-resolver.ts";
@@ -29,8 +28,11 @@ import {
   type EventCommandExecutorInput,
 } from "../../src/services/event-command-executor.ts";
 import * as Events from "../../src/services/event-service.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as Tooling from "../../src/services/tooling-engine.ts";
+import { planApp } from "../plan-app.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { admitAndCompileTooling } from "./compile-tooling-fixture.ts";
 
 const serviceType: ServiceType = {
   id: "event-literals",
@@ -46,7 +48,7 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
   await writeFile(join(root, "payload.txt"), "{{ env.CANARY }} ${secret:CANARY}");
   await writeFile(
     file,
-    `name: event-literals\nservices:\n  web:\n    type: ${serviceType.id}\n    home: false\n${source}`,
+    `name: event-literals\nservices:\n  web:\n    type: ${serviceType.id}\n    image: alpine:3.22\n    home: false\n${source}`,
   );
   const loaded = await Effect.runPromise(
     loadLandofileFile(file, {
@@ -62,14 +64,14 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
     Effect.gen(function* () {
       const registry = yield* PluginRegistry;
       return yield* planApp(
-        { ...registry, loadServiceType: () => Effect.succeed(serviceType) },
-        undefined,
-        ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
-        undefined,
-        undefined,
-        undefined,
-        loaded,
-        TestRuntimeProvider.capabilities,
+        { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+        Layer.mergeAll(
+          Layer.succeed(PluginRegistry, { ...registry, loadServiceType: () => Effect.succeed(serviceType) }),
+          Layer.succeed(
+            ConfigService,
+            ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
+          ),
+        ),
       );
     }).pipe(Effect.provide(Registry.layerWith({ bundled: false }, []))),
   );
@@ -95,17 +97,17 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
   );
   const resolver = Resolver.layer.pipe(Layer.provideMerge(security));
   const runtime = Layer.mergeAll(
+    BunProcessRunner.layer,
     Events.layer,
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     resolver,
-    Layer.succeed(RuntimeProviderRegistry, {
-      appliedPlansFor: () => Effect.succeed([]),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
-      list: Effect.succeed([plan.provider]),
-      capabilities: Effect.succeed(provider.capabilities),
-      select: () => Effect.succeed(provider),
-    }),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([plan.provider]),
+        select: () => Effect.succeed(provider),
+      }),
+    ),
     Tooling.layer.pipe(Layer.provide(resolver)),
     Layer.succeed(EventCommandExecutor, {
       validate: () => Effect.void,
@@ -129,7 +131,7 @@ const fixture = async (source: string, hostEvents: HostEvents = {}) => {
         Effect.gen(function* () {
           const task = effectiveToolingForPlan(plan)?.check;
           if (task === undefined) return yield* Effect.die("missing check task");
-          const compiled = yield* Invocation.compileToolingInvocations({
+          const compiled = yield* admitAndCompileTooling({
             name: "check",
             lookupKey: "check",
             task,
@@ -231,6 +233,32 @@ test("retains authored host expressions while project expressions use captured c
   }
 });
 
+test("reports a runtime condition that is not a boolean as a step that did not run", async () => {
+  // Given a condition that evaluates to the event's string payload.
+  const h = await fixture('events:\n  pre-start:\n    - cmd: echo forbidden\n      if: "{{ event.CANARY }}"');
+  try {
+    // When the event executes.
+    const error = await Effect.runPromise(
+      runAppEvent(h.plan, "pre-start", { CANARY: "runtime-canary" }).pipe(
+        Effect.provide(h.runtime),
+        Effect.flip,
+      ),
+    );
+    // Then the refusal is the message, not process output, and no exit code is invented.
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      index: 0,
+      message: expect.stringContaining("Event pre-start step 1 did not run:"),
+      outputTail: "",
+    });
+    expect(error).not.toHaveProperty("exitCode");
+    expect(error.remediation).not.toContain("Bun Shell");
+    expect(h.specs).toEqual([]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("rejects an inert compiled condition instead of evaluating it against runtime context", async () => {
   // Given a literal condition string that would become true if reparsed.
   const h = await fixture(
@@ -247,8 +275,10 @@ test("rejects an inert compiled condition instead of evaluating it against runti
     expect(error).toMatchObject({
       _tag: "LandofileEventStepFailedError",
       index: 0,
-      outputTail: "Compiled event step condition must be a boolean.",
+      message: "Event pre-start step 1 did not run: Compiled event step condition must be a boolean.",
+      outputTail: "",
     });
+    expect(error).not.toHaveProperty("exitCode");
     // Then no command or secret lookup occurs.
     expect(h.specs).toEqual([]);
     expect(h.reads).toEqual([]);

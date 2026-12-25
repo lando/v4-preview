@@ -1,22 +1,32 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
+import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { Effect, Exit } from "effect";
-
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import {
   decodeProviderCapabilities,
   introspectProviderCapabilities,
   linuxMvpCapabilities,
   macosMvpCapabilities,
   layer as makeProviderLayer,
+  makeRuntimeProvider,
   mvpProviderCapabilities,
 } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
-import { ProviderCapabilities } from "@lando/sdk/schema";
+import { AbsolutePath, ProviderCapabilities } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
+import { Effect, Exit } from "effect";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = [
+  "composePreservedPaths",
+  "fileSyncTargets",
+  "privateStorageReclaim",
+];
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
@@ -41,11 +51,65 @@ const podmanApiForArch = (arch: string) => ({
 });
 
 describe("provider-lando capabilities", () => {
+  test("declares native service init on each managed platform", () => {
+    for (const platform of ["linux", "darwin", "win32"] as const) {
+      expect(mvpProviderCapabilities(platform, platform === "darwin" ? "arm64" : "x64").serviceInit).toBe(
+        true,
+      );
+    }
+  });
+  test("reports that nothing schedules native health on Linux, and machines schedule it natively", () => {
+    expect(mvpProviderCapabilities("linux", "x64").serviceHealth).toBe("none");
+    for (const platform of ["darwin", "win32"] as const) {
+      expect(mvpProviderCapabilities(platform, "arm64").serviceHealth).toBe("native");
+    }
+  });
+  test("declares prepared-volume targets only under the complete managed Windows preparation gate", async () => {
+    const appliedPlanState = makePluginStateStore(
+      makeTestStateStore().service,
+      AbsolutePath.make("/tmp/lando-sync-capabilities"),
+      ownerOnlyFileAccess,
+    );
+    const podmanApi = {
+      ...podmanApiForArch("x64"),
+      request: () => Effect.die("Capability introspection must not prepare targets"),
+    };
+    const base = { platform: "win32" as const, providerSocketPath: "managed", appliedPlanState, podmanApi };
+    const eligible = await resolveRuntimeProvider(base);
+    expect(eligible.capabilities.fileSyncTargets).toBe("prepared-volume");
+    expect(eligible.prepareFileSyncTargets).toBeDefined();
+    const { appliedPlanState: _state, ...withoutState } = base;
+    for (const options of [
+      { ...base, platform: "linux" as const },
+      { ...base, socketPath: "external" },
+      withoutState,
+      { ...base, podmanApi: podmanApiForArch("x64") },
+    ]) {
+      const provider = await resolveRuntimeProvider(options);
+      expect(provider.capabilities.fileSyncTargets).toBeUndefined();
+      expect(provider.prepareFileSyncTargets).toBeUndefined();
+    }
+  });
   test.each(["linux", "darwin", "win32"] as const)(
-    "%s declares only its dialect realizations",
+    "%s lets the router join app networks except on the Windows machine",
+    async (platform) => {
+      // The Windows published-port recovery proves router ownership from exactly one network.
+      const supported = platform !== "win32";
+      expect(mvpProviderCapabilities(platform, "x64").appNetworkAttach).toBe(supported ? true : undefined);
+      const provider = await resolveRuntimeProvider({
+        platform,
+        providerSocketPath: "managed",
+        podmanApi: podmanApiForArch("x64"),
+      });
+      expect(provider.capabilities.appNetworkAttach === true).toBe(supported);
+      expect(provider.reconcileAppNetworks !== undefined).toBe(supported);
+    },
+  );
+  test.each(["linux", "darwin", "win32"] as const)(
+    "%s declares its dialect realizations except resource controls its runtime cannot enforce",
     (platform) => {
       expect(mvpProviderCapabilities(platform).composeKnobs?.supported).toEqual(
-        composeKnobsForDialect("libpod"),
+        composeKnobsForDialect("libpod").filter((key) => key !== "deploy.resources"),
       );
     },
   );
@@ -70,7 +134,9 @@ describe("provider-lando capabilities", () => {
 
     expect(Object.keys(linux).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY);
     expect(Object.keys(macos).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY);
-    expect(Object.keys(windows).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS);
+    expect(Object.keys(windows).sort()).toEqual(
+      EXPECTED_CAPABILITY_FIELDS.filter((field) => field !== "appNetworkAttach"),
+    );
     expect(linux.bindMountPerformance).toBe("native");
     expect(macos.bindMountPerformance).toBe("slow");
     expect(windows.bindMountPerformance).toBe("slow");
@@ -154,7 +220,6 @@ describe("provider-lando capabilities", () => {
       mvpProviderCapabilities("linux").bindMountPerformance,
     );
     expect(runtimeProvider.capabilities.sharedCrossAppNetwork).toBe(true);
-    expect(runtimeProvider.capabilities.copyMounts).toBe(false);
     expect(Object.keys(runtimeProvider.capabilities).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS);
   });
 
@@ -247,28 +312,109 @@ describe("provider-lando capabilities", () => {
     expect(runtimeProvider.capabilities.hostProxy).toBeUndefined();
   });
 
-  test("uses injected architecture without probing a cold managed runtime during registry construction", async () => {
+  test("managed capability resolution leaves identity unknown before and after status observes the socket", async () => {
+    const runtimeDir = await mkdtemp(join(tmpdir(), "lando-managed-identity-"));
+    try {
+      const calls: string[] = [];
+      let hostname = "first-engine";
+      const runtimeRunDir = join(runtimeDir, "run");
+      const providerSocketPath = join(runtimeRunDir, "podman.sock");
+      const providerPidPath = join(runtimeRunDir, "podman.pid");
+      const pid = 4321;
+      await mkdir(runtimeRunDir);
+      await writeFile(providerPidPath, String(pid));
+      const options = {
+        sanitizeAppliedPlan: stripHostProxyRunLando,
+        platform: "linux",
+        arch: "arm64",
+        providerSocketPath,
+        providerPidPath,
+        runtimeBinDir: join(runtimeDir, "bin"),
+        runtimeStorageDir: join(runtimeDir, "storage"),
+        runtimeRunDir,
+        runtimeConfigDir: join(runtimeDir, "config"),
+        podmanService: {
+          launch: () => Effect.die("Status must not launch Podman"),
+          isAlive: (observedPid: number) => Effect.succeed(observedPid === pid),
+          isServiceProcess: (observedPid: number) => Effect.succeed(observedPid === pid),
+          terminate: () => Effect.die("Status must not terminate Podman"),
+        },
+        podmanApiFactory: (socketPath: string) => {
+          expect(socketPath).toBe(providerSocketPath);
+          return {
+            info: Effect.sync(() => {
+              calls.push(hostname);
+              return { host: { arch: "x86_64", hostname }, store: { graphRoot: "/storage" } };
+            }),
+            ping: Effect.sync(() => {
+              calls.push("ping");
+            }),
+          };
+        },
+      } as const;
+      const runtimeProvider = await Effect.runPromise(makeRuntimeProvider(options));
+
+      expect(runtimeProvider.capabilities.hostProxy?.containerTargets).toEqual([
+        { os: "linux", arch: "arm64" },
+      ]);
+      expect(runtimeProvider.capabilities.dataRootResources).toBe(true);
+      expect(runtimeProvider.engineIdentity).toBeUndefined();
+      expect(calls).toEqual([]);
+
+      expect(await Effect.runPromise(runtimeProvider.getRuntimeServiceStatus)).toMatchObject({
+        socketReachable: true,
+        ownedServiceProcess: true,
+        socketPath: providerSocketPath,
+        pid,
+      });
+      expect(runtimeProvider.engineIdentity).toBeUndefined();
+      expect(calls).toEqual(["first-engine"]);
+
+      hostname = "replacement-engine";
+      const reselected = await Effect.runPromise(makeRuntimeProvider(options));
+      expect(calls).toEqual(["first-engine"]);
+      expect(reselected.engineIdentity).toBeUndefined();
+      expect(await Effect.runPromise(reselected.getRuntimeServiceStatus)).toMatchObject({
+        socketReachable: true,
+        ownedServiceProcess: true,
+        socketPath: providerSocketPath,
+        pid,
+      });
+      expect(reselected.engineIdentity).toBeUndefined();
+      expect(calls).toEqual(["first-engine", "replacement-engine"]);
+    } finally {
+      await rm(runtimeDir, { recursive: true, force: true });
+    }
+  });
+
+  test("uses the existing capability observation for an explicit external endpoint's identity", async () => {
+    const socketPath = "/tmp/lando-external-podman.sock";
+    let hostname = "first-engine";
     const calls: string[] = [];
-    const runtimeProvider = await resolveRuntimeProvider({
+    const options = {
       platform: "linux",
-      arch: "arm64",
-      providerSocketPath: "/tmp/lando-managed-podman.sock",
-      podmanApiFactory: (socketPath) => {
-        expect(socketPath).toBe("/tmp/lando-managed-podman.sock");
+      socketPath,
+      podmanApiFactory: (endpoint: string) => {
+        expect(endpoint).toBe(socketPath);
         return {
           info: Effect.sync(() => {
-            calls.push("info");
-            return { host: { arch: "x86_64" } };
+            calls.push(hostname);
+            return { host: { arch: "x86_64", hostname }, store: { graphRoot: "/storage" } };
           }),
-          ping: Effect.succeed(undefined),
+          ping: Effect.void,
         };
       },
-    });
+    } as const;
 
-    expect(runtimeProvider.capabilities.hostProxy?.containerTargets).toEqual([
-      { os: "linux", arch: "arm64" },
-    ]);
-    expect(calls).toEqual([]);
+    const first = await resolveRuntimeProvider(options);
+    expect(first.engineIdentity).toMatchObject({ endpoint: socketPath });
+    expect(calls).toEqual(["first-engine"]);
+
+    hostname = "replacement-engine";
+    const replacement = await resolveRuntimeProvider(options);
+    expect(replacement.engineIdentity).toMatchObject({ endpoint: socketPath });
+    expect(replacement.engineIdentity?.fingerprint).not.toBe(first.engineIdentity?.fingerprint);
+    expect(calls).toEqual(["first-engine", "replacement-engine"]);
   });
 
   test("does not launch a managed runtime while resolving provider capabilities", async () => {

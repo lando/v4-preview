@@ -2,7 +2,7 @@
 id: mysql
 provider: test
 timeout: 90000
-tags: [beta, docs, mysql, service, database]
+tags: [docs, mysql, service, database]
 ---
 
 # Add MySQL
@@ -16,16 +16,14 @@ services:
     type: mysql
 ```
 
-Set `creds:` when you want explicit values. By default, the username and password are both `lando`, the database is named after the app, and the root password is generated. `creds.user` is the database username. Container `user:` is not.
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. An app named after a MySQL system database, such as `sys`, gets `sys_db` instead. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
 
 ```yaml
 services:
   db:
     type: mysql
     creds:
-      user: lando
-      password: lando
-      database: mysql-demo
+      database: shop
       rootPassword: secret
 ```
 
@@ -44,6 +42,20 @@ Start it. Lando puts the database on the app network:
     </Step>
   </Scenario>
 
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MySQL system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mysql-demo" />
+      <Run command="lando app:config:set name sys" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"sys_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Connect from another service
 
 Other services use the service name as the hostname. Here that's `db`. Defaults:
@@ -51,18 +63,24 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | Setting | Value |
 | --- | --- |
 | Host | `db` |
-| Database | the app name (`mysql-demo`); override with `database:` under `services.db` |
+| Database | the folder's data name (here `mysql-demo`, the name this folder's data was first created under); override with `creds.database` under `services.db` |
 | User | `lando` |
 | Password | `lando` |
-| Root password | derived per app; `LANDO_DB_ROOT_PASSWORD` inside the service |
+| Root password | `lando`; `LANDO_DB_ROOT_PASSWORD` inside the service, and `lando info` prints it |
 
-From inside the app network the connection URL is:
+Hand the consuming service the connection URL:
 
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mysql
 ```
-mysql://lando:lando@db:3306/mysql-demo
-```
 
-That URL uses the default port. If you set `port:`, use that port in your application's connection URL too.
+That's `mysql://lando:lando@db:3306/mysql-demo` here. It follows `creds:` and `port:` when you set them.
 
 ## Open the client
 
@@ -72,17 +90,153 @@ The `mysql` type ships the client task. After start:
 lando mysql --version
 ```
 
+The readiness probe pings the server without requiring a working application login. See [Recover when credentials don't match](#recover-when-credentials-dont-match).
+
 The generated client supplies its password for each invocation. Lando scopes the client-only `MYSQL_PWD` variable to client and healthcheck processes, not the database server's initialization environment.
 
-Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). You can also pipe a plain SQL file directly into the client. This executes the dump's statements against the database, so back up any data you need first:
+Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). Don't pipe a mysqldump file into the client on MySQL 8.0: that client removes comments, and with them the code between two comments in a dumped trigger, without an error.
+
+A SQL file you wrote yourself can go straight into the client. This runs its statements against the database, so back up any data you need first:
 
 ```sh
-lando mysql < dump.sql
+lando mysql < changes.sql
 ```
 
-## Add server config
+## Change server settings
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set server options under `cnf:` on the service. Each key is the option name as `my.cnf` spells it, written directly under `cnf:`. Leave out the `[mysqld]` section:
+
+```yaml
+services:
+  db:
+    type: mysql
+    cnf:
+      max_allowed_packet: 256M
+      sql_mode: ""
+```
+
+Or set one option at a time from the app directory on your host:
+
+```sh
+lando app:config:set services.db.cnf.max_allowed_packet 256M
+lando app:config:set services.db.cnf.sql_mode ''
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
+```
+
+The first column is `268435456`, which is 256M in bytes, and the second is empty.
+
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. Text arrives as you wrote it, so `sql_mode: ""` clears the SQL mode.
+
+A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest from `.lando.yml`. See [how layers merge](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
+
+  <Scenario id="server-settings" layer="e2e" timeout={600000} render={false} reason="Set two cnf options, read them from the running server, change one, and apply it with restart; a misspelled option stops the first start without ruining the new database">
+    <Hidden reason="A misspelled option fails the first start with the server's message, and the corrected app starts on the same volume">
+      <Step name="misspelled-option">
+        <UseFixture name="mysql-demo" />
+        <Run command="lando app:config:set services.db.cnf.max_alowed_packet 256M" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=[\\s\\S]*\"_tag\":\"ServiceNotReadyError\")(?=[\\s\\S]*unknown variable 'max_alowed_packet=256M')" } }} />
+        <Run command="lando app:config:unset services.db.cnf.max_alowed_packet" />
+      </Step>
+    </Hidden>
+    <Step name="set-and-start">
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.sql_mode ''" />
+      <Run command="lando start" />
+      <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^268435456\\t\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando mysql -e "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 64M" />
+      <Run command="lando restart" />
+      <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^67108864\\t\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+      <Verify command="lando exec db -- cat /etc/mysql/lando/my.cnf" expect={{ stdout: { regex: "^\\[mysqld\\]\\n(?:#.*\\n)*max_allowed_packet = 64M\\nsql_mode = \"\"\\s*$" } }} />
+    </Step>
+    <Hidden reason="A changed password reaches the existing database through the launcher that cnf adds">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A flag in extraArgs wins over the same option in cnf">
+      <Step name="extra-args-win">
+        <Run command={`lando app:config:set services.db.extraArgs '["--max-allowed-packet=32M"]' --type json`} />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet'" expect={{ stdout: { regex: "^33554432\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Fix a setting Lando or the server refuses
+
+`lando app:config:lint` checks `cnf:` without starting anything, and `lando start` makes the same checks. Each finding names the option and the fix.
+
+| You wrote | What happens |
+| --- | --- |
+| A section such as `mysqld:` with options under it | Error. Options go directly under `cnf:`. |
+| `port`, `socket`, `datadir`, `bind_address`, `skip_networking`, or `skip_grant_tables` | Error. Lando manages these. Set `port:` on the service to move the listener and `creds:` to change users and passwords. |
+| One option under two spellings, such as `max_allowed_packet` and `max-allowed-packet` or `loose_max_allowed_packet` | Error. The server reads `-` and `_` as the same character and ignores a `loose_` prefix, so only one would apply. Keep one spelling in every Landofile layer. |
+| `log_bin: "ON"`, `log_bin: 1`, `skip_log_bin`, or `disable_log_bin` | Error. Use `log_bin: true` or `log_bin: false`. See [Turn on binary logging](#turn-on-binary-logging). |
+| `cnf:` together with `image:` set to something other than an official `mysql` image, or with a build context | Error. Lando can't tell which option files that server reads. Mount your own file with `mounts:`. |
+| `cnf:` together with `MYSQL_HOME` in `environment:` | Error. Lando sets `MYSQL_HOME` so the server finds the `cnf:` file. |
+| `lower_case_table_names`, `innodb_page_size`, `innodb_data_file_path`, `innodb_data_home_dir`, `innodb_log_group_home_dir`, or `innodb_undo_directory` | Warning. See below. |
+
+The options in the last row have to keep the value the database was created with. Set them before the first `lando start`. To change one on an existing database, export it with `lando db:export`, change the option, run `lando storage:reset -s db`, then import the dump with `lando db:import`. The reset deletes the service's data, so check the export first.
+
+Lando doesn't know which options your MySQL version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+
+```text
+[ERROR] [MY-000067] [Server] unknown variable 'max_alowed_packet=256M'.
+```
+
+Correct the option and run the command again. An existing database keeps its data. On a new database, Lando has the server check its options from `cnf:`, `config.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
+
+  <Scenario id="cnf-mistakes" render={false} reason="Lint refuses a [mysqld] section under cnf, an option Lando manages, and one option under two spellings, and warns about an option fixed when the database was created">
+    <Step name="section">
+      <UseFixture name="mysql-demo" />
+      <Run command={`lando app:config:set services.db.cnf '{"mysqld":{"max_allowed_packet":"256M"}}' --type json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "cnf options go directly under cnf, without a \\[mysqld\\] section" }} />
+      <Verify command="lando app:config get services.db --format=json --jq '.result.value'" expect={{ stdout: { not: { regex: "cnf" } } }} />
+    </Step>
+    <Step name="managed-option">
+      <Run command="lando app:config:set services.db.cnf.port 3307" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.managed-key") | [.severity, (.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "error|services.db.cnf.port|Remove it from cnf and set port: on the service.\n" }} />
+      <Run command="lando app:config:unset services.db.cnf.port" />
+    </Step>
+    <Step name="two-spellings">
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.max-allowed-packet 64M" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.not-repeatable") | .path | join(".")] | join(",")'`} expectExit={1} expect={{ stdout: "services.db.cnf.max_allowed_packet,services.db.cnf.max-allowed-packet\n" }} />
+      <Run command="lando app:config:unset services.db.cnf.max-allowed-packet" />
+    </Step>
+    <Step name="switch-spelled-as-text">
+      <Run command="lando app:config:set services.db.cnf.log_bin ON" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.value") | [(.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: { regex: "^services\\.db\\.cnf\\.log_bin\\|Set log_bin: true to turn binary logging on, log_bin: false to turn it off" } }} />
+      <Run command="lando app:config:unset services.db.cnf.log_bin" />
+    </Step>
+    <Step name="fixed-at-creation">
+      <Run command="lando app:config:set services.db.cnf.lower_case_table_names 1 --type number" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.rule == "service.settings") | [.severity, .reason, (.path | join(".")), .suggestion] | join("|")'`} expect={{ stdout: { regex: "^warning\\|settings\\.fixed-at-creation\\|services\\.db\\.cnf\\.lower_case_table_names\\|.*lando storage:reset -s db" } }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.severity == "error")] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Use a whole option file
+
+Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
@@ -94,9 +248,125 @@ services:
 
 Lando mounts that file read-only at `/etc/mysql/my.cnf`. MySQL reads it directly on startup, after the image's `/etc/my.cnf`, without relying on that file's include directives. It has to be a regular file, not a directory.
 
-Lando's planned port, `port:` or the default, beats a port line in your config file. An authored `command:` or `entrypoint:` owns the daemon's flags instead.
-
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+
+Without `config.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `config.server` file remains the socket source when you set one.
+
+Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
+
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends flags to the `mysqld` command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
+
+```yaml
+services:
+  db:
+    type: mysql
+    extraArgs:
+      - --max-connections=77
+```
+
+Lando keeps the planned port, the image socket when you have no
+`config.server`, and any `config.server` handling, then appends
+your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
+or use `command:` for a custom launcher. With `config.server`, Lando still
+reads the database version from `/var/lib/mysql`, the default data directory.
+Images other than the official `mysql` one and Compose builds reject `extraArgs:`.
+
+## Know which setting wins
+
+When more than one place sets an option, the later one in this list wins:
+
+1. The image's own defaults.
+2. Your `config.server` file.
+3. `cnf:`.
+4. The flags Lando's launcher passes: the port, the socket, and `--skip-log-bin` unless `config.server` or a `log_bin` option under `cnf:` decides about binary logging.
+5. `extraArgs:`.
+
+Lando mounts `cnf:` read-only at `/etc/mysql/lando/my.cnf` and points the server at it with `MYSQL_HOME`. Only the server reads that file. To see it:
+
+```sh
+lando exec db -- cat /etc/mysql/lando/my.cnf
+```
+
+## Create triggers and stored functions
+
+Lando starts the official MySQL images with binary logging off, so `lando db:import` and app migrations can create triggers and stored functions as the `lando` app user. Run this command from the app directory:
+
+```sh
+lando mysql -N -e 'SELECT @@log_bin'
+```
+
+The server reports `0`.
+
+## Turn on binary logging
+
+Set `log_bin: true` under `cnf:`, then run `lando restart`:
+
+```sh
+lando app:config:set services.db.cnf.log_bin true
+lando restart
+```
+
+The check above now prints `1`. `log_bin: false` turns it off again. Any other text is the base name of the log files, such as `log_bin: mysql-bin`. That's why Lando refuses `log_bin: "ON"`: the server would log to files named `ON`.
+
+With binary logging on, MySQL stops the `lando` app user from creating triggers and stored functions, because that user has no `SUPER` privilege. A statement, import, or migration that creates one fails:
+
+```text
+ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is enabled (you *might* want to use the less safe log_bin_trust_function_creators variable)
+```
+
+To allow them, turn on the variable the message names and restart:
+
+```sh
+lando app:config:set services.db.cnf.log_bin_trust_function_creators true
+lando restart
+```
+
+MySQL calls this less safe because it stops checking that a function is safe to replay from the binary log. That matters for replication, not for a local database nothing replicates from.
+
+`extraArgs: [--log-bin]` also turns binary logging on, because Lando appends it after its own `--skip-log-bin`. With `config.server`, your file decides instead: Lando leaves `--skip-log-bin` off the launcher and the MySQL image default is on, so add `skip-log-bin` to that file to turn it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+
+  <Scenario id="trigger-and-function" layer="e2e" timeout={600000} render={false} reason="Binary logging is off by default so the app user can create triggers and functions; log_bin: true turns it on, the app user then gets error 1419, and log_bin_trust_function_creators lifts it">
+    <Step name="start">
+      <UseFixture name="mysql-triggers" />
+      <Run command="lando start" />
+      <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+    </Step>
+    <Step name="import">
+      <Run command="lando db:import triggers.sql --service db --yes" />
+    </Step>
+    <Step name="verify">
+      <Verify command={`lando mysql -N -e "INSERT INTO accounts (id, name) VALUES (2, 'grace'); SELECT COUNT(*) FROM audit WHERE account_id = 2;"`} expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Verify command={`lando mysql -N -e "SELECT account_label('ada')"`} expect={{ stdout: { regex: "^account:ada\\s*$" } }} />
+    </Step>
+    <Step name="turn-on-binary-logging">
+      <Run command="lando app:config:set services.db.cnf.log_bin true" />
+      <Run command="lando restart" />
+      <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Step name="app-user-refused">
+      <Verify command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
+    </Step>
+    <Step name="trust-function-creators">
+      <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true" />
+      <Run command="lando restart" />
+      <Run command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} />
+      <Verify command={`lando mysql -N -e "DELETE FROM accounts WHERE id = 2; SELECT COUNT(*) FROM audit WHERE action = 'deleted'; SELECT @@log_bin;"`} expect={{ stdout: { regex: "^1\\s+1\\s*$" } }} />
+    </Step>
+    <Hidden reason="log_bin: false turns binary logging off again and a name becomes the log file base name">
+      <Step name="off-and-named">
+        <Run command="lando app:config:set services.db.cnf.log_bin false" />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin mysql-bin" />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@log_bin_basename'" expect={{ stdout: { regex: "^/var/lib/mysql/mysql-bin\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
 
 ## Change the port
 
@@ -111,7 +381,7 @@ services:
 
 Other services now connect to `db:3307`. Lando sets `MYSQL_TCP_PORT` for the server and in-container clients, and publishes the same value as `LANDO_DB_PORT`. `lando mysql` and `lando db:*` commands use that planned port.
 
-An authored `MYSQL_TCP_PORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.<name>.environment.MYSQL_TCP_PORT`. With `config.server`, Lando pins `port:` or the default on its command line. If you author `command:` or `entrypoint:`, you own the daemon's flags; pass `--port=3307` yourself if the option file sets another port.
+An authored `MYSQL_TCP_PORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.<name>.environment.MYSQL_TCP_PORT`. If you replace `command:` or `entrypoint:` and the option file sets another port, pass `--port={{ service.port }}` in your launcher. The [port expression](../landofile/expressions.mdx#your-services-own-port) supplies the value; you supply the flag.
 
 Port `33060` fails during planning. MySQL's X Protocol listener already binds it, so a server listening there can't start.
 
@@ -120,6 +390,14 @@ Apply the change with `lando rebuild`, then check the running server:
 ```sh
 lando mysql -N -e 'SELECT @@port'
 ```
+
+## Recover when credentials don't match
+
+After editing `creds`, run `lando start`. Lando applies the settings to the catalog server without dropping or renaming existing users or databases. For these updates, Lando connects over the container's Unix socket as `lando_admin`, an account restricted to `localhost`. Its password is derived from a private key and the volume identity. Lando never prints it.
+
+If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. If Lando needs a fallback password, supply the current root password, not the new one.
+
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root password instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
 
 ## Pin a version
 
@@ -131,12 +409,141 @@ services:
     type: "mysql:8.4"
 ```
 
-Use unversioned `type: mysql` with `image:` only for a custom image whose compatibility you manage yourself. A versioned type plus `image:` is conflicting intent and fails during planning.
+To run an exact release, add `image:`. The image decides which version runs, and Lando starts it the same way as its own:
 
-New stores use `<app>-<service>-mysql-data`, independent of the server version. If your app has exactly one MySQL service, its legacy `<app>-mysql-data` volume exists, and its scoped volume does not, Lando keeps using the legacy volume in place. If both volumes exist, the scoped volume wins. With multiple MySQL services, each uses its scoped identity and the legacy volume stays untouched. This selection never renames, copies, migrates, or deletes a volume.
+```yaml fixture="mysql-exact-release/.lando.yml"
+name: mysql-exact-release
+services:
+  db:
+    type: "mysql:8.0"
+    image: mysql:8.0.36
+```
 
-Keeping a volume's identity is not an upgrade compatibility check. Existing databases still depend on the SQL recovery guard for changed or unknown initialized series; do not treat a type change as a safe datadir upgrade.
+Any tag or digest of the official `mysql` image works this way, with every setting on this page. With another image, Lando leaves the image's own command alone and rejects `cnf:` and `extraArgs:`.
+
+Lando applies changes under `creds:` to the database only when `image:` is absent or names one of Lando's own tags (`mysql:8.0`, `mysql:8.4`, or `mysql:9.7`). On an exact release such as `mysql:8.0.36`, it can only [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher).
+
+  <Scenario id="exact-release" render={false} reason="A versioned type with an exact official tag runs that image with Lando's own launcher (issue 4130)">
+    <Step name="scaffold-exact-release">
+      <UseFixture name="mysql-exact-release" />
+    </Step>
+    <Step name="lint-exact-release">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-exact-release">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+Each MySQL service keeps its data in its own `lando-<data-name>--<service>--mysql-data` volume, independent of the server version. The data-name slug stays fixed when you rename the app.
 
 Oracle MySQL clients installed into PHP services use Oracle's signed Bookworm APT repository on amd64 and SHA256-pinned Oracle EL9 RPM payloads on Linux arm64 for all three series (8.0, 8.4, and 9.7). The arm64 support policy covers default `caching_sha2_password` authentication, not LDAP/SASL plugins. Live arm64 build, connection, and dump/restore verification is still pending. See [Customize PHP](./php-customization.mdx).
+
+## Change versions
+
+To move from MySQL 8.0 to 8.4 on the existing data volume, run these commands from the app directory:
+
+```sh
+lando app:config:set services.db.type mysql:8.4
+lando start
+lando mysql -N -e 'SELECT VERSION()'
+```
+
+Lando stops the database for the copy, saves a restore point, and prints its ID. With `lando start --format=json`, look for `dataVersionChanges[0].restorePoint` in the final result. The version query should report 8.4. Check that your app can still read its data.
+
+Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
+
+## Go back to the old version
+
+List the restore points for `db` and note the ID of the `upgrade` point for 8.0:
+
+```sh
+lando db:snapshots --service db
+```
+
+Pin the old series and restore the point. Replace `<id>` with the ID from the list. Restoring replaces your current database files, including changes made since the upgrade.
+
+```sh
+lando app:config:set services.db.type mysql:8.0
+lando db:restore <id> --service db
+lando start
+lando mysql -N -e 'SELECT VERSION()'
+```
+
+`db:restore` leaves the database stopped, and `lando start` brings it up on 8.0. Check that the server reports 8.0 and that your app can read the recovered data. The restore also saves the 8.4 data it replaced and prints the commands that [undo the restore](../tooling/db-import-export.mdx#restore-points-before-version-upgrades). To keep the upgraded data instead, restore `type: mysql:8.4` or your previous `image:` without running `db:restore`.
+
+If you run `lando start` on 8.0 before restoring, Lando refuses with `ServiceDataVersionError`, leaves the 8.4 data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. Listing and restoring the point work in that state too, so you don't need a running database first.
+
+If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. MySQL's own downgrade refusal can then appear under `ServiceNotReadyError`.
+
+If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while 8.0 still runs. Importing an export made on 8.4 into 8.0 isn't guaranteed to work.
+
+Verify the export before resetting: Lando deletes `db`'s data volume without a snapshot. Set the old version, reset `db`, then import the export:
+
+```sh
+lando app:config:set services.db.type mysql:8.0
+lando storage:reset -s db -y
+lando db:import before-upgrade.sql.gz --service db --yes
+```
+
+Then check the version with `lando mysql -N -e 'SELECT VERSION()'` and that your app can read its data. Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
+
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="Verify MySQL upgrade, refusal and rollback with the container running, stopped, and removed, undo of the restore, and the export, reset, and import fallback">
+    <Hidden reason="Start with an existing MySQL 8.0 database">
+      <Step name="seed">
+        <UseFixture name="mysql-demo" />
+        <Run command="lando start" />
+        <Run command={`lando mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+        <Run command="lando db:export before-upgrade.sql.gz --service db" />
+      </Step>
+    </Hidden>
+    <Step name="upgrade">
+      <Run command="lando app:config:set services.db.type mysql:8.4" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"8[.]0","to":"8[.]4","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+      <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]4[.]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+      <Run command={`lando mysql -e "INSERT INTO notes VALUES ('added on 8.4');"`} />
+      <Run command="lando db:snapshots --service db --format=json" capture={{ name: "restoreId", json: "snapshots.0.id" }} />
+    </Step>
+    <Step name="refusal">
+      <Run command="lando app:config:set services.db.type mysql:8.0" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+    </Step>
+    <Hidden reason="With the container removed and the volume kept, start still refuses 8.0 from the data on disk, and the restore point lists and restores without a container or --any-series (#2998, #2829)">
+      <Step name="retained-roll-back">
+        <Run command="lando destroy --keep-data -y" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+        <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
+        <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expect={{ stdout: { regex: '(?=[\\s\\S]*"databaseLeftStopped":\\s*true)(?=[\\s\\S]*"verified":\\s*true)(?=[\\s\\S]*"step":\\s*"select-data-series")(?=[\\s\\S]*"series":\\s*"8[.]4")(?=[\\s\\S]*lando app:config:set services[.]db[.]type mysql:8[.]4)' } }} />
+        <Run command="lando db:snapshots --service db --format=json" capture={{ name: "undoId", json: "snapshots.1.id" }} />
+        <Run command="lando start" />
+        <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]0[.]" } }} />
+        <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here", not: { regex: "added on 8[.]4" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Undo the restore with the printed steps: the undo point records the 8.4 data it saved, so it needs no --any-series">
+      <Step name="undo-restore">
+        <Run command="lando app:config:set services.db.type mysql:8.4" />
+        <Verify command="lando db:restore {{capture:undoId}} --service db --yes --format=json" expect={{ stdout: { regex: '"databaseLeftStopped":\\s*true' } }} />
+        <Run command="lando start" />
+        <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]4[.]" } }} />
+        <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "added on 8[.]4" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Check that a stopped server's record blocks downgrade before apply">
+      <Step name="stopped-refusal">
+        <Run command="lando stop" />
+        <Run command="lando app:config:set services.db.type mysql:8.0" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"8[.]4")(?=.*"imageVersion":"8[.]0")(?=.*"evidence":"record")' } }} />
+      </Step>
+    </Hidden>
+    <Step name="export-fallback">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--mysql-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
+      <Run command="lando db:import before-upgrade.sql.gz --service db --yes" />
+      <Verify command="lando mysql -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^8[.]0[.]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
 
 </Guide>

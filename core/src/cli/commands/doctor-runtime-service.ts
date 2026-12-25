@@ -1,17 +1,12 @@
+import type { ProviderStatus } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import type {
-  DoctorCheck,
-  DoctorSelectionRecord,
-  DoctorSeverity,
-  DoctorSolution,
-  DoctorStatus,
-} from "./doctor-contract";
-import { providerKindFor } from "./doctor-contract";
+import type { DoctorFinding, DoctorSeverity, DoctorSolution, DoctorStatus } from "./doctor-contract";
 import type { SetupReadinessRuntimeService } from "./setup-readiness";
 
 export interface RuntimeServiceStatusShape {
   readonly running: boolean;
+  readonly idle?: boolean;
   readonly socketReachable: boolean;
   readonly pid?: number;
   readonly ownedServiceProcess: boolean;
@@ -28,19 +23,21 @@ export interface ContainerDiedEventCapableProvider {
   readonly getContainerDiedEvents?: Effect.Effect<ReadonlyArray<unknown>, unknown>;
 }
 
-export const runtimeServiceStatusFromProviderStatus = (status: {
-  readonly running: boolean;
-}): RuntimeServiceStatusShape => ({
-  running: status.running,
-  socketReachable: status.running,
+export const runtimeServiceStatusFromProviderStatus = (
+  status: ProviderStatus,
+): RuntimeServiceStatusShape => ({
+  running: status.state === "running",
+  idle: status.state === "idle",
+  socketReachable: status.state === "running",
   ownedServiceProcess: false,
 });
 
 export const runtimeServiceStatusFor = (
   provider: RuntimeServiceCapableProvider,
-  status: { readonly running: boolean },
+  status: ProviderStatus,
 ): Effect.Effect<RuntimeServiceStatusShape, unknown> =>
-  provider.getRuntimeServiceStatus ?? Effect.succeed(runtimeServiceStatusFromProviderStatus(status));
+  (status.state === "idle" ? undefined : provider.getRuntimeServiceStatus) ??
+  Effect.succeed(runtimeServiceStatusFromProviderStatus(status));
 
 export const containerDiedEventPayloadsFor = (
   provider: ContainerDiedEventCapableProvider,
@@ -72,24 +69,19 @@ export const orphanRemediation = (orphanPids: ReadonlyArray<number>): DoctorSolu
 
 export const buildRuntimeServiceDoctorCheck = (
   status: RuntimeServiceStatusShape,
-  provider: { readonly id: string; readonly displayName: string; readonly version: string },
   runtimeVersion: string | undefined,
   readinessRuntimeService: SetupReadinessRuntimeService | undefined,
-  selection?: DoctorSelectionRecord,
-): DoctorCheck => {
+): DoctorFinding => {
   const hasOrphans = status.orphanPids !== undefined && status.orphanPids.length > 0;
-  const checkStatus: DoctorStatus = status.running && !hasOrphans ? "pass" : "warn";
+  const checkStatus: DoctorStatus = (status.running || status.idle === true) && !hasOrphans ? "pass" : "warn";
   const severity: DoctorSeverity = checkStatus === "pass" ? "info" : "warn";
-  const context: Record<string, string> = {
-    providerId: provider.id,
-    providerKind: providerKindFor(provider.id),
-    providerVersion: provider.version,
+  const context: Record<string, string | ReadonlyArray<string>> = {
     runtimeRunning: String(status.running),
     socketReachable: String(status.socketReachable),
     ownedServiceProcess: String(status.ownedServiceProcess),
   };
   if (status.pid !== undefined) context.runtimePid = String(status.pid);
-  if (hasOrphans) context.orphanPids = (status.orphanPids ?? []).join(",");
+  if (hasOrphans) context.orphanPids = (status.orphanPids ?? []).map(String);
   if (readinessRuntimeService !== undefined) {
     context.lastRecordedRunning = String(readinessRuntimeService.running);
     context.lastRecordedSocketPath = readinessRuntimeService.socketPath;
@@ -105,18 +97,12 @@ export const buildRuntimeServiceDoctorCheck = (
     name: "runtime-service",
     status: checkStatus,
     severity,
-    providerId: provider.id,
-    providerName: provider.displayName,
-    providerVersion: provider.version,
-    providerKind: providerKindFor(provider.id),
-    runtimeStatus: status.running ? "running" : "stopped",
+    runtimeStatus: status.idle === true ? "idle (starts on demand)" : status.running ? "running" : "stopped",
     runtime: {
       running: status.running,
       ...(runtimeVersion === undefined ? {} : { version: runtimeVersion }),
     },
-    capabilities: {},
     context,
     solutions: hasOrphans ? [orphanRemediation(status.orphanPids ?? [])] : [],
-    ...(selection === undefined ? {} : { selection }),
   };
 };

@@ -1,12 +1,45 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option } from "effect";
-
 import { CaError, ProxyApplyError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-
+import { Cause, Effect, Exit, Option } from "effect";
+import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { app, httpsRoutes, makeHarness } from "./proxy-tls-harness.ts";
+import { issueFixturePair, rootPem } from "./real-certificate-authority.ts";
+import { routeFileBasename } from "./route-owner-fixture.ts";
 
 describe("Traefik RouterService TLS", () => {
+  test("maps partial leftmost HTTPS route wildcards into certificate SANs", async () => {
+    const harness = makeHarness();
+    await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
+
+    await Effect.runPromise(
+      harness.service.applyRoutes(
+        [
+          {
+            hostname: "x.lndo.site",
+            priority: 2,
+            scheme: "https",
+            service: ServiceName.make("web"),
+            backend: { service: ServiceName.make("web"), protocol: "http", port: 8080 },
+          },
+          {
+            hostname: "*-x.lndo.site",
+            priority: 2,
+            scheme: "https",
+            service: ServiceName.make("web"),
+            backend: { service: ServiceName.make("web"), protocol: "http", port: 8080 },
+          },
+        ],
+        app,
+      ),
+    );
+
+    expect(harness.calls.at(-1)).toEqual({
+      cn: "x.lndo.site",
+      sans: ["x.lndo.site", "*.lndo.site"],
+    });
+  });
+
   test("issues exact default and sorted per-app SANs for HTTPS routes", async () => {
     // Given: a configured proxy with no certificate material.
     const harness = makeHarness();
@@ -29,8 +62,8 @@ describe("Traefik RouterService TLS", () => {
     expect(harness.operations).not.toContain("ca:setup");
   });
 
-  test("writes copied PEMs before valid file-provider TLS configuration", async () => {
-    // Given: an HTTPS route and issued PEM source files.
+  test("writes the issued PEMs before valid file-provider TLS configuration", async () => {
+    // Given: an HTTPS route and an authority that returns PEM values.
     const harness = makeHarness();
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
 
@@ -38,15 +71,15 @@ describe("Traefik RouterService TLS", () => {
     await Effect.runPromise(harness.service.applyRoutes(httpsRoutes, app));
 
     // Then: the durable default store and per-app certificate use separate official TLS files.
-    const routePath = "/lando/global/proxy-traefik/dynamic/routes-demo%2Fapp.yml";
+    const routePath = `/lando/global/proxy-traefik/dynamic/${routeFileBasename(app)}`;
     const defaultPath = "/lando/global/proxy-traefik/dynamic/tls-default.yml";
     expect(Bun.YAML.parse(harness.files.get(routePath) ?? "")).toEqual(
       expect.objectContaining({
         tls: {
           certificates: [
             {
-              certFile: "/etc/traefik/dynamic/certs/demo%2Fapp.crt",
-              keyFile: "/etc/traefik/dynamic/certs/demo%2Fapp.key",
+              certFile: `/etc/traefik/dynamic/certs/${app.ownerKey}.crt`,
+              keyFile: `/etc/traefik/dynamic/certs/${app.ownerKey}.key`,
             },
           ],
         },
@@ -64,18 +97,35 @@ describe("Traefik RouterService TLS", () => {
         },
       },
     });
-    expect(harness.files.get("/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.crt")).toBe("app cert");
-    expect(harness.files.get("/lando/global/proxy-traefik/dynamic/certs/default-lndo.site.ca.crt")).toBe(
-      "issuer cert",
-    );
+    const certs = "/lando/global/proxy-traefik/dynamic/certs";
+    expect(
+      [
+        `${app.ownerKey}.crt`,
+        `${app.ownerKey}.key`,
+        "default-lndo.site.crt",
+        "default-lndo.site.key",
+        "default-lndo.site.ca.crt",
+      ].map((file) => harness.files.get(`${certs}/${file}`)),
+    ).toEqual([
+      issueFixturePair({ cn: "a.demo.lndo.site", sans: ["a.demo.lndo.site", "z.demo.lndo.site"] })
+        .certificate,
+      issueFixturePair({ cn: "a.demo.lndo.site", sans: ["a.demo.lndo.site", "z.demo.lndo.site"] }).privateKey,
+      issueFixturePair({ cn: "*.lndo.site", sans: ["*.lndo.site", "lndo.site", "traefik.lndo.site"] })
+        .certificate,
+      issueFixturePair({ cn: "*.lndo.site", sans: ["*.lndo.site", "lndo.site", "traefik.lndo.site"] })
+        .privateKey,
+      rootPem,
+    ]);
     expect(harness.operations.indexOf(`write:${routePath}`)).toBeGreaterThan(
-      harness.operations.indexOf("write-secret:/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.key"),
+      harness.operations.indexOf(
+        `write-secret:/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.key`,
+      ),
     );
     expect(
       harness.operations.filter((operation) => operation.includes("/certs/") && operation.endsWith(".key")),
     ).toEqual([
       "write-secret:/lando/global/proxy-traefik/dynamic/certs/default-lndo.site.key",
-      "write-secret:/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.key",
+      `write-secret:/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.key`,
     ]);
     expect(harness.operations.indexOf(`write:${routePath}`)).toBeGreaterThan(
       harness.operations.indexOf(`write:${defaultPath}`),
@@ -161,12 +211,12 @@ describe("Traefik RouterService TLS", () => {
 
     // Then: both deterministic app PEMs are removed before the HTTP route trigger.
     const routeWrite = harness.operations.indexOf(
-      "write:/lando/global/proxy-traefik/dynamic/routes-demo%2Fapp.yml",
+      `write:/lando/global/proxy-traefik/dynamic/${routeFileBasename(app)}`,
     );
-    expect(harness.files.has("/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.crt")).toBe(false);
-    expect(harness.files.has("/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.key")).toBe(false);
+    expect(harness.files.has(`/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.crt`)).toBe(false);
+    expect(harness.files.has(`/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.key`)).toBe(false);
     expect(routeWrite).toBeGreaterThan(
-      harness.operations.indexOf("remove:/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.key"),
+      harness.operations.indexOf(`remove:/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.key`),
     );
   });
 
@@ -176,15 +226,15 @@ describe("Traefik RouterService TLS", () => {
     await Effect.runPromise(Effect.scoped(harness.service.setup({ defaultDomain: "lndo.site" })));
     await Effect.runPromise(harness.service.applyRoutes(httpsRoutes, app));
 
-    // When: app routes are removed, then the proxy is stopped.
+    // When: app routes are removed, then routing is stopped while Traefik is still running.
     await Effect.runPromise(harness.service.removeRoutes(app));
-    expect(harness.files.has("/lando/global/proxy-traefik/dynamic/certs/demo%2Fapp.crt")).toBe(false);
+    expect(harness.files.has(`/lando/global/proxy-traefik/dynamic/certs/${app.ownerKey}.crt`)).toBe(false);
     await Effect.runPromise(harness.service.stop);
 
     // Then: neither default configuration nor certificate material remains.
     expect(
       [...harness.files.keys()].filter((path) => path.startsWith("/lando/global/proxy-traefik/dynamic")),
-    ).toEqual([]);
+    ).toEqual([acquisitionStateFile(harness.dependencies.paths)]);
   });
 
   test("preserves a tagged CA failure inside ProxyApplyError", async () => {

@@ -1,12 +1,12 @@
-import { Effect } from "effect";
-
 import {
-  type AppPlan,
+  type AppPlanBase,
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
+  type InstallationRouterConfig,
   type RouterConfig,
 } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 const DEFAULT_BIND_ADDRESS = "127.0.0.1";
 const DEFAULT_ENABLED = true;
@@ -82,7 +82,7 @@ export const routerEnabledFrom = (
  * or hands out a shared-router hostname asks this instead of re-resolving
  * precedence; plans persisted before the field existed default to enabled.
  */
-export const routerEnabled = (plan: Pick<AppPlan, "router">): boolean => plan.router?.enabled ?? true;
+export const routerEnabled = (plan: Pick<AppPlanBase, "router">): boolean => plan.router?.enabled ?? true;
 
 export const extractRouterPins = (landofileRouter: RouterConfig | undefined): RouterPin => ({
   ...(landofileRouter?.httpPort === undefined ? {} : { httpPort: landofileRouter.httpPort }),
@@ -110,7 +110,7 @@ const toSetupRouter = (
     : { httpsFallbacks: merged.httpsPorts.slice(1) }),
 });
 
-const resolveGlobalRouter: Effect.Effect<RouterConfig | undefined> = Effect.gen(function* () {
+const resolveGlobalRouter: Effect.Effect<InstallationRouterConfig | undefined> = Effect.gen(function* () {
   const configOpt = yield* Effect.serviceOption(ConfigService);
   if (configOpt._tag === "None") return undefined;
   return yield* configOpt.value.load.pipe(Effect.map((config) => config.router));
@@ -121,6 +121,7 @@ export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{
   readonly router: RouterConfig;
   readonly routerPin: RouterPin;
+  readonly portHelper: boolean;
   readonly enabled: boolean;
 }> {
   const globalRouter = yield* resolveGlobalRouter;
@@ -128,6 +129,7 @@ export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
   return {
     router: toSetupRouter(merged, globalRouter, landofileRouter),
     routerPin: extractRouterPins(landofileRouter),
+    portHelper: globalRouter?.portHelper ?? true,
     enabled: merged.enabled,
   };
 });

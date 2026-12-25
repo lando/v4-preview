@@ -15,7 +15,7 @@ describe("config translation schemas", () => {
   test("retains the base string projection when publishing document bytes", () => {
     // Given the historical wire contract without format assertions.
     // When the owning bytes field is projected.
-    const projected = schema.getJsonSchema("ConfigTranslateDocumentBytes");
+    const projected = schema.getJsonSchemaWithDeprecations(schema.ConfigTranslateDocumentBytes);
     // Then publication preserves the wire contract and field description.
     expect(projected).toEqual({
       $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -68,7 +68,7 @@ describe("config translation schemas", () => {
         recipe: { id: "php", version: "1" },
         sourceId: "recipe",
         answers: { php: "8.5" },
-        secretAnswers: { pass: { disposition: "postInit.stdin" } },
+        secretAnswers: { pass: { disposition: "secret-store", reference: "${secret:API_KEY}" } },
       },
       true,
     ],

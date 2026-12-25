@@ -2,234 +2,42 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit, Schema } from "effect";
-
-import { makePluginStateStore } from "@lando/state-store/plugin";
-import { makeTestStateStore } from "@lando/state-store/testing";
-
+import { FailureRoleAnnotation, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import type { FileSyncDriftError, FileSyncStartError, FileSyncStopError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, type FileSyncSessionSpec, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Cause, Context, Effect, Exit, Schema } from "effect";
 
 import {
   WINDOWS_LANDO_DOCKER_HOST,
   hasDurableMutagenOwnership,
-  makeMutagenProcessClient,
   makePreparedWindowsMutagenProcessClient,
 } from "../src/mutagen-process-client.ts";
 
-const id = "sync_Abc123";
-const name = "cms-web-app-root";
-const source = "C:\\Users\\me\\CMS Project";
-const helper = "lando-sync-helper-123";
-const privateFileAccess = {
-  enforce: async (_path: string) => undefined,
-  verify: async (_path: string) => undefined,
-};
-
-const spec: FileSyncSessionSpec = {
-  app: { kind: "user", id: AppId.make("cms"), root: AbsolutePath.make(source) },
-  service: ServiceName.make("web"),
-  mountKey: "app-root",
-  source: AbsolutePath.make(source),
-  target: { _tag: "volume", name: "lando-sync-cms", path: PortablePath.make("/app") },
-  mode: "two-way-safe",
-  excludes: [".git", "vendor"],
-};
-
-const session = (overrides: Record<string, unknown> = {}) => ({
-  identifier: id,
+import {
+  fake,
+  helper,
+  id,
   name,
-  alpha: { protocol: "local", path: source, connected: true },
-  beta: {
-    protocol: "docker",
-    host: helper,
-    path: "/lando-data",
-    environment: { DOCKER_HOST: "npipe:////./pipe/podman-lando", DOCKER_CONTEXT: "" },
-    connected: true,
-  },
-  mode: "two-way-safe",
-  ignore: { paths: [".git", "vendor"] },
-  paused: false,
-  status: "watching",
-  successfulCycles: 1,
-  ...overrides,
-});
+  privateFileAccess,
+  session,
+  source,
+  spec,
+} from "./support/mutagen-process.ts";
 
-const fake = (
-  options: {
-    mismatch?: boolean;
-    unhealthy?: boolean;
-    conflicts?: ReadonlyArray<unknown>;
-    alphaTransitionProblems?: ReadonlyArray<unknown>;
-    betaTransitionProblems?: ReadonlyArray<unknown>;
-    excludedAlphaTransitionProblems?: number;
-    preexisting?: boolean;
-    failTerminate?: boolean;
-    ambiguousId?: boolean;
-    failCreateOnce?: boolean;
-    failPauseOnce?: boolean;
-    failTerminateOnce?: boolean;
-    failTerminateAfterDeleteOnce?: boolean;
-    transientScanningLists?: number;
-    flushGate?: {
-      readonly identifier: string;
-      readonly entered: () => void;
-      readonly release: Promise<void>;
-    };
-    betaEnvironment?: Readonly<Record<string, string>>;
-    stateStore?: PluginStateStore;
-  } = {},
-) => {
-  const calls: Array<{ args: ReadonlyArray<string>; env: Readonly<Record<string, string>> }> = [];
-  let sessions: Array<Record<string, unknown>> = options.preexisting ? [session()] : [];
-  let failCreateOnce = options.failCreateOnce === true;
-  let failPauseOnce = options.failPauseOnce === true;
-  let failTerminateOnce = options.failTerminateOnce === true;
-  let failTerminateAfterDeleteOnce = options.failTerminateAfterDeleteOnce === true;
-  let targetResolutions = 0;
-  let scanningRemaining = 0;
-  const stateStore =
-    options.stateStore ??
-    makePluginStateStore(
-      makeTestStateStore().service,
-      AbsolutePath.make("/tmp/mutagen-process-client-test"),
-      privateFileAccess,
-    );
-  const makeClient = (store: PluginStateStore = stateStore) =>
-    makeMutagenProcessClient({
-      stateStore: store,
-      binDir: "C:\\lando\\bin",
-      dataDir: "C:\\lando\\cache\\file-sync\\sessions",
-      dockerCliPath: "C:\\lando\\runtime\\docker.exe",
-      dockerHost: "npipe:////./pipe/podman-lando",
-      platform: "win32",
-      arch: "x64",
-      verifyInstalled: async () => true,
-      resolveTarget: (requested) =>
-        Effect.sync(() => {
-          targetResolutions += 1;
-          return {
-            containerId: requested.service === spec.service ? helper : `${helper}-api`,
-            path: "/lando-data",
-          };
-        }),
-      runner: {
-        run: ({ args, env }) =>
-          Effect.gen(function* () {
-            const gate = options.flushGate;
-            if (args[1] === "flush" && gate !== undefined && args[2] === gate.identifier) {
-              gate.entered();
-              yield* Effect.promise(() => gate.release);
-            }
-            return yield* Effect.sync(() => {
-              calls.push({ args, env: env ?? {} });
-              if (args[0] === "version") return { exitCode: 0, stdout: "Mutagen version 0.18.1", stderr: "" };
-              if (args[1] === "list") {
-                const listed =
-                  scanningRemaining > 0
-                    ? sessions.map((entry) => ({ ...entry, status: "scanning" }))
-                    : sessions;
-                if (scanningRemaining > 0) scanningRemaining -= 1;
-                return { exitCode: 0, stdout: JSON.stringify(listed), stderr: "" };
-              }
-              if (args[1] === "create") {
-                if (failCreateOnce) {
-                  failCreateOnce = false;
-                  return { exitCode: 1, stdout: "", stderr: "create failed before session creation" };
-                }
-                const createdName = args[args.indexOf("--name") + 1] ?? name;
-                const createdId = createdName === name ? id : "sync_New456";
-                const beta = options.mismatch
-                  ? { protocol: "docker", host: "other", path: "/lando-data", connected: true }
-                  : {
-                      protocol: "docker",
-                      host: createdName.startsWith("cms-api") ? `${helper}-api` : helper,
-                      path: "/lando-data",
-                      environment: options.betaEnvironment ?? {
-                        DOCKER_HOST: "npipe:////./pipe/podman-lando",
-                        DOCKER_CONTEXT: "",
-                      },
-                      connected: true,
-                    };
-                sessions = [
-                  ...sessions,
-                  session({
-                    name: createdName,
-                    identifier: createdId,
-                    alpha: { protocol: "local", path: args[args.length - 2], connected: true },
-                    beta,
-                  }),
-                ];
-                return {
-                  exitCode: 0,
-                  stdout: options.ambiguousId
-                    ? "Created session, ID unavailable\n"
-                    : `Created session ${createdId}\n`,
-                  stderr: "",
-                };
-              }
-              if (args[1] === "flush" && options.unhealthy)
-                sessions = sessions.map((entry) => ({
-                  ...entry,
-                  conflicts: options.conflicts ?? [{ root: "README.md" }],
-                }));
-              if (
-                args[1] === "flush" &&
-                (options.alphaTransitionProblems !== undefined ||
-                  options.betaTransitionProblems !== undefined)
-              )
-                sessions = sessions.map((entry) => ({
-                  ...entry,
-                  alpha: {
-                    ...(entry.alpha as Record<string, unknown>),
-                    transitionProblems: options.alphaTransitionProblems ?? [],
-                    excludedTransitionProblems: options.excludedAlphaTransitionProblems ?? 0,
-                  },
-                  beta: {
-                    ...(entry.beta as Record<string, unknown>),
-                    transitionProblems: options.betaTransitionProblems ?? [],
-                  },
-                }));
-              if (args[1] === "flush") scanningRemaining = options.transientScanningLists ?? 0;
-              if (args[1] === "pause") {
-                sessions = sessions.map((entry) => ({ ...entry, paused: true }));
-                if (failPauseOnce) {
-                  failPauseOnce = false;
-                  return { exitCode: 1, stdout: "", stderr: "pause interrupted" };
-                }
-              }
-              if (args[1] === "resume") sessions = sessions.map((entry) => ({ ...entry, paused: false }));
-              if (args[1] === "terminate") {
-                if (options.failTerminate || failTerminateOnce) {
-                  failTerminateOnce = false;
-                  return { exitCode: 1, stdout: "", stderr: "sensitive target details" };
-                }
-                sessions = sessions.filter((entry) => entry.identifier !== args[2]);
-                if (failTerminateAfterDeleteOnce) {
-                  failTerminateAfterDeleteOnce = false;
-                  return { exitCode: 1, stdout: "", stderr: "connection closed" };
-                }
-              }
-              return { exitCode: 0, stdout: "", stderr: "" };
-            });
-          }),
-      },
-    });
-  const client = makeClient();
-  return {
-    client,
-    reopen: makeClient,
-    stateStore,
-    calls,
-    targetResolutions: () => targetResolutions,
-    current: () => sessions,
-    setCurrent: (value: Array<Record<string, unknown>>) => {
-      sessions = value;
-    },
-  };
-};
+const PROMPTER_RACE = "unable to message prompter: prompter not found";
+
+const sessionLedger = (stateStore: PluginStateStore) =>
+  stateStore.open({
+    namespace: "sessions",
+    key: "mutagen.json",
+    schema: Schema.Unknown,
+    version: 1,
+    codec: "json",
+  });
 
 describe("Mutagen process client", () => {
   test("creates by argv, inspects the unique ID and full config, and blocks on a healthy flush", async () => {
@@ -251,7 +59,7 @@ describe("Mutagen process client", () => {
     expect(create.args).toContain(`docker://${helper}/lando-data`);
     expect(create.args).toContain("--no-global-configuration");
     expect(create.args).toContain("--no-ignore-vcs");
-    expect(create.env.MUTAGEN_DATA_DIRECTORY).toBe("C:\\lando\\cache\\file-sync\\sessions");
+    expect(create.env.MUTAGEN_DATA_DIRECTORY).toBe("C:\\lando\\data\\file-sync\\sessions");
     expect(create.env.DOCKER_HOST).toBe("npipe:////./pipe/podman-lando");
     expect(create.env.MUTAGEN_DOCKER_PATH).toBe("C:\\lando\\runtime");
     expect(create.env.PATH?.split(";")[0]).toBe("C:\\lando\\runtime");
@@ -318,14 +126,14 @@ describe("Mutagen process client", () => {
         expect(failure.value.message).toContain(name);
         expect(failure.value.message).toContain("README.md");
         expect(failure.value.message).not.toContain("sensitive target details");
-        expect(failure.value.remediation).toContain("C:\\lando\\cache\\file-sync\\sessions");
+        expect(failure.value.remediation).toContain("C:\\lando\\data\\file-sync\\sessions");
       }
     }
     const listed = await Effect.runPromise(client.list);
     expect(listed).toHaveLength(1);
     expect(listed[0]?.conflictedPaths).toEqual(["README.md"]);
     expect(listed[0]?.detail).toContain(id);
-    expect(listed[0]?.detail).toContain("C:\\lando\\cache\\file-sync\\sessions");
+    expect(listed[0]?.detail).toContain("C:\\lando\\data\\file-sync\\sessions");
     expect(calls.some((call) => call.args[1] === "terminate")).toBe(false);
     expect(current()).toHaveLength(1);
     expect(await Effect.runPromise(hasDurableMutagenOwnership(stateStore, spec.app))).toBe(true);
@@ -471,7 +279,7 @@ describe("Mutagen process client", () => {
     }
   });
 
-  test("unknown ledger versions block creation without touching daemon sessions or durable state", async () => {
+  test("newer ledger envelope versions block creation without touching daemon sessions or durable state", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-mutagen-unknown-ledger-"));
     try {
       const stateStore = makePluginStateStore(
@@ -497,7 +305,15 @@ describe("Mutagen process client", () => {
       if (Exit.isFailure(ownership)) {
         const failure = Cause.findErrorOption(ownership.cause);
         expect(failure._tag).toBe("Some");
-        if (failure._tag === "Some") expect(failure.value.message).toContain("unknown version");
+        if (failure._tag === "Some") {
+          expect(failure.value.remediation).toMatch(/newer Lando|upgrade/i);
+          expect(failure.value.remediation).not.toMatch(/corrupt|remove the|move it aside/i);
+          expect(failure.value.cause).toMatchObject({
+            reason: "newer-version",
+            storedVersion: 99,
+            supportedVersion: 1,
+          });
+        }
       }
       expect(Exit.isFailure(await Effect.runPromiseExit(client.create({ name, spec })))).toBe(true);
       expect(Exit.isFailure(await Effect.runPromiseExit(client.list))).toBe(true);
@@ -603,7 +419,7 @@ describe("Mutagen process client", () => {
             name,
             spec: legacySpec,
             target: { containerId: helper, path: "/lando-data" },
-            dataDir: "C:\\lando\\cache\\file-sync\\sessions",
+            dataDir: "C:\\lando\\data\\file-sync\\sessions",
             dockerHost: "npipe:////./pipe/podman-lando",
           },
         ],
@@ -650,7 +466,7 @@ describe("Mutagen process client", () => {
             name,
             spec: legacySpec,
             target: { containerId: helper, path: "/lando-data" },
-            dataDir: "C:\\lando\\cache\\file-sync\\sessions",
+            dataDir: "C:\\lando\\data\\file-sync\\sessions",
             dockerHost: "npipe:////./pipe/podman-lando",
           },
         ],
@@ -745,6 +561,183 @@ describe("Mutagen process client", () => {
     expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(2);
   });
 
+  test("retries sync create once after a daemon prompter race and commits the preparing receipt", async () => {
+    const stateStore = makePluginStateStore(
+      makeTestStateStore().service,
+      AbsolutePath.make("/tmp/mutagen-prompter-retry-success"),
+      privateFileAccess,
+    );
+    const attemptReceipts: unknown[] = [];
+    const { client, calls } = fake({
+      stateStore,
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE }],
+      onCreateAttempt: () =>
+        Effect.gen(function* () {
+          const ledger = yield* sessionLedger(stateStore);
+          attemptReceipts.push(yield* ledger.get);
+        }).pipe(Effect.orDie),
+    });
+    await Effect.runPromise(client.create({ name, spec }));
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(2);
+    const preparing = { sessions: [{ phase: "preparing", name }] };
+    expect(attemptReceipts).toMatchObject([preparing, preparing]);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "committed", identifier: id, name }],
+    });
+  });
+
+  test("fails closed when the retry also races, keeping the first race as a peer", async () => {
+    const { client, calls, stateStore } = fake({
+      createFailures: [
+        { exitCode: 1, stdout: "", stderr: PROMPTER_RACE },
+        { exitCode: 1, stdout: "", stderr: PROMPTER_RACE },
+      ],
+    });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(2);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({ _tag: "FileSyncStartError" });
+    expect(outcome.additionalErrors).toMatchObject([{ role: "peer", error: { _tag: "FileSyncStartError" } }]);
+    expect(
+      exit.cause.reasons.map((reason) =>
+        Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation),
+      ),
+    ).toEqual([undefined, "peer"]);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("adopts an exactly matching session that a raced create saved, without retrying", async () => {
+    const { client, calls, stateStore } = fake({
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE, persistSession: true }],
+    });
+    await Effect.runPromise(client.create({ name, spec }));
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "committed", identifier: id, name }],
+    });
+  });
+
+  test("fails closed when a raced create saved a session with a different configuration", async () => {
+    const { client, calls, stateStore } = fake({
+      mismatch: true,
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE, persistSession: true }],
+    });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({ _tag: "FileSyncStartError" });
+    expect(outcome.additionalErrors).toMatchObject([{ role: "peer", error: { _tag: "FileSyncStartError" } }]);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("does not retry when a raced create leaves an unowned session on the prepared source", async () => {
+    let setCurrent: ((value: Array<Record<string, unknown>>) => void) | undefined;
+    const fixture = fake({
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE }],
+      onCreateAttempt: () =>
+        Effect.sync(() => setCurrent?.([session({ identifier: "sync_Other789", name: "someone-else" })])),
+    });
+    setCurrent = fixture.setCurrent;
+    const exit = await Effect.runPromiseExit(fixture.client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    expect(fixture.calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({ _tag: "FileSyncStartError", sessionSpec: spec });
+    expect(outcome.additionalErrors).toMatchObject([{ role: "peer", error: { _tag: "FileSyncStartError" } }]);
+    const ledger = await Effect.runPromise(sessionLedger(fixture.stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("keeps an interrupted retry an interruption", async () => {
+    const { client, stateStore } = fake({
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE }],
+      onCreateAttempt: (attempt) => (attempt === 2 ? Effect.interrupt : Effect.void),
+    });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to be interrupted.");
+    expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("does not retry create for other stderr", async () => {
+    const { client, calls, stateStore } = fake({
+      createFailures: [{ exitCode: 1, stdout: "", stderr: "create failed before session creation" }],
+    });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({ _tag: "FileSyncStartError" });
+    expect(outcome.additionalErrors).toEqual([]);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("fails closed without retry when inspectAll fails after a prompter race", async () => {
+    const { client, calls, stateStore } = fake({
+      createFailures: [{ exitCode: 1, stdout: "", stderr: PROMPTER_RACE }],
+      failListAfterCreate: true,
+    });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    expect(calls.filter((call) => call.args[1] === "create")).toHaveLength(1);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({ _tag: "FileSyncStartError" });
+    expect(outcome.additionalErrors).toMatchObject([{ role: "peer", error: { _tag: "FileSyncStartError" } }]);
+    expect(
+      exit.cause.reasons.map((reason) =>
+        Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation),
+      ),
+    ).toEqual([undefined, "peer"]);
+    const ledger = await Effect.runPromise(sessionLedger(stateStore));
+    expect(await Effect.runPromise(ledger.get)).toMatchObject({
+      sessions: [{ phase: "preparing", name }],
+    });
+  });
+
+  test("does not retry or label a pause failure as a prompter race", async () => {
+    const { client, calls } = fake({ failPauseOnce: true, pauseFailureStderr: PROMPTER_RACE });
+    await Effect.runPromise(client.create({ name, spec }));
+
+    const exit = await Effect.runPromiseExit(client.pause(name));
+
+    if (!Exit.isFailure(exit)) throw new Error("Expected pause to fail.");
+    expect(calls.filter((call) => call.args[1] === "pause")).toHaveLength(1);
+    const error = Cause.findErrorOption(exit.cause);
+    if (error._tag !== "Some") throw new Error("Expected a typed pause failure.");
+    expect(error.value).toMatchObject({ _tag: "FileSyncStopError", outputTail: PROMPTER_RACE });
+    expect(error.value.message).not.toMatch(/prompter/i);
+  });
+
+  test("reports Mutagen's stderr only as a redacted output tail", async () => {
+    const secret = "super-secret-token";
+    const stderr = `Error: unable to connect to beta: token=${secret} was rejected`;
+    const { client } = fake({ createFailures: [{ exitCode: 1, stdout: "", stderr }] });
+    const exit = await Effect.runPromiseExit(client.create({ name, spec }));
+    if (!Exit.isFailure(exit)) throw new Error("Expected create to fail.");
+    const error = failureOutcomeFromCause(exit.cause).error as FileSyncStartError;
+    expect(error.outputTail).toContain("unable to connect to beta");
+    expect(Bun.inspect(error)).not.toContain(secret);
+    expect(`${error.message} ${error.remediation}`).not.toContain("unable to connect to beta");
+  });
+
   test("clears an interrupted sibling create that shares a committed session's source", async () => {
     // Given: one committed app-mount session and a sibling create, for the same app root,
     // that was interrupted before Mutagen created anything.
@@ -763,7 +756,7 @@ describe("Mutagen process client", () => {
       name,
       spec,
       target: { containerId: helper, path: "/lando-data" },
-      dataDir: "C:\\lando\\cache\\file-sync\\sessions",
+      dataDir: "C:\\lando\\data\\file-sync\\sessions",
       dockerHost: WINDOWS_LANDO_DOCKER_HOST,
     };
     await Effect.runPromise(
@@ -895,7 +888,7 @@ describe("Mutagen process client", () => {
         name,
         spec,
         target: { containerId: helper, path: "/lando-data" },
-        dataDir: "C:\\lando\\cache\\file-sync\\sessions",
+        dataDir: "C:\\lando\\data\\file-sync\\sessions",
         dockerHost: WINDOWS_LANDO_DOCKER_HOST,
       };
       await Effect.runPromise(
@@ -1036,6 +1029,82 @@ describe("Mutagen process client", () => {
         .map((call) => call.args[2]),
     ).toEqual([id]);
     expect(current()[0]?.paused).toBe(true);
+  });
+
+  // What Mutagen reports for a session whose helper container restarted with its machine.
+  const disconnect = ({ current, setCurrent }: ReturnType<typeof fake>, status: string) =>
+    setCurrent(
+      current().map((entry) => ({
+        ...entry,
+        status,
+        alpha: { ...(entry.alpha as object), connected: false },
+        beta: { ...(entry.beta as object), connected: false },
+      })),
+    );
+
+  test.each(["disconnected", "connecting-alpha", "connecting-beta"])(
+    "a drain and a flush reconnect a session that is %s",
+    async (status) => {
+      const mutagen = fake();
+      await Effect.runPromise(mutagen.client.create({ name, spec }));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.flush(name));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.drainApp(spec.app));
+      expect(mutagen.current()[0]?.paused).toBe(true);
+    },
+  );
+
+  test.each([
+    ["disconnected", "running"],
+    ["connecting-beta", "running"],
+    ["halted-on-root-emptied", "errored"],
+  ])("lists a session that is %s after a lost connection as %s", async (status, expected) => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, status);
+    mutagen.setCurrent(mutagen.current().map((entry) => ({ ...entry, lastError: "connection lost" })));
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe(expected as "running" | "errored");
+  });
+
+  test("a drain fails before pausing when the session cannot reconnect", async () => {
+    const mutagen = fake({ failReconnect: true });
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, "connecting-beta");
+    const drain = await Effect.runPromiseExit(mutagen.client.drainApp(spec.app));
+    expect(Exit.isFailure(drain)).toBe(true);
+    expect(mutagen.current()[0]?.paused).toBe(false);
+  });
+
+  test.each([
+    ["halted-on-root-emptied", "emptied"],
+    ["halted-on-root-deletion", "deleted"],
+    ["halted-on-root-type-change", "replaced"],
+  ])("a session Mutagen halted for safety (%s) says why and is left alone", async (status, reason) => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, status);
+    const before = mutagen.calls.length;
+    // Destroy and start read the disposal phase before they change anything; stop drains.
+    const refusals: ReadonlyArray<
+      Effect.Effect<{ readonly message: string; readonly remediation: string }, unknown>
+    > = [
+      Effect.flip(mutagen.client.disposalPhase(spec.app)),
+      Effect.flip(mutagen.client.flush(name)),
+      Effect.flip(mutagen.client.drainApp(spec.app)),
+    ];
+    for (const refusal of refusals) {
+      const failure = await Effect.runPromise(refusal);
+      expect(failure.message).toContain(reason);
+      expect(failure.message).toContain("only copy");
+      expect(failure.remediation).toContain("volumes");
+      expect(failure.remediation).not.toMatch(/mutagen|retry|try again/iu);
+    }
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe("errored");
+    expect(listed?.detail).toContain("only copy");
+    expect(new Set(mutagen.calls.slice(before).map((call) => call.args[1]))).toEqual(new Set(["list"]));
   });
 
   test("a pause interrupted after mutation leaves preparing state and a later drain retries", async () => {
@@ -1324,6 +1393,24 @@ describe("prepared Windows Mutagen transport", () => {
       expect(env.MUTAGEN_DATA_DIRECTORY).toBe("C:\\Lando\\mutagen-data");
     }
     expect(process.env.PATH).toBe(inheritedPath);
+  });
+
+  test("starts Mutagen outside the directory Lando runs in, because its daemon keeps that directory", async () => {
+    const directories: Array<string | undefined> = [];
+    const client = await Effect.runPromise(
+      makePreparedWindowsMutagenProcessClient({
+        ...makeOptions(() => Effect.succeed(alias), []),
+        runner: {
+          run: ({ cwd }: { cwd?: string }) =>
+            Effect.sync(() => {
+              directories.push(cwd);
+              return { exitCode: 0, stdout: "Mutagen version 0.18.1", stderr: "" };
+            }),
+        },
+      }),
+    );
+    await Effect.runPromise(client.version);
+    expect(directories).toEqual(["C:\\Lando\\bin"]);
   });
 
   test("fails before spawning when preparation is missing, redirected, or later changes", async () => {

@@ -1,0 +1,29 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class UserCountTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function beforeRefreshingDatabase(): void
+    {
+        $connection = $this->app['db']->connection();
+
+        $this->assertSame('sqlite', $connection->getDriverName(), 'Refusing to migrate: tests must use the sqlite connection.');
+        $this->assertSame(':memory:', $connection->getDatabaseName(), 'Refusing to migrate: tests must use an in-memory database.');
+    }
+
+    public function test_it_starts_from_an_empty_database(): void
+    {
+        $this->assertSame(0, User::count());
+
+        User::factory()->create();
+
+        $this->assertSame(1, User::count());
+    }
+}

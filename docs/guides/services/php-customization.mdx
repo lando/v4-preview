@@ -2,23 +2,128 @@
 id: php-customization
 provider: test
 timeout: 90000
-tags: [beta, docs, php, service, customization]
+tags: [docs, php, service, customization]
 ---
 
 # Customize PHP
 
-Start from `type: php:8.3` (or another supported minor). That image ships a fixed set of built-in PHP extensions. Add an extra extension, mount a `php.ini`, or replace the image. Build steps change the image, mounted settings change configuration, and a replacement image takes responsibility for its own tools and extensions.
+Add extensions, change PHP settings, or bring your own image for a `type: php` service. Run the commands below from your app directory on the host.
 
-## See built-in extensions
+## Add a PHP extension
 
-Stock PHP services using Apache, FPM, or CLI include these extensions alongside PHP's standard modules:
+List the extensions your app needs on the PHP service. This Landofile adds SOAP and the phpredis client, next to a Redis service to talk to:
 
-```text
-gd, intl, mbstring, mysqli, opcache, pcntl, pdo_mysql, pdo_pgsql, pdo_sqlite, zip
+```yaml fixture="extensions/.lando.yml"
+name: php-extensions
+services:
+  app:
+    type: "php:8.3"
+    extensions: [soap, redis]
+  cache:
+    type: redis
 ```
+
+Start the app and list what PHP loaded:
+
+```sh
+lando start
+lando exec app -- php -m
+```
+
+`redis` and `soap` are in the list. The first start after you add an extension compiles it, which takes from a few seconds to about a minute. Later starts reuse the image.
+
+Lando installs the same extensions for the web server and the command line, so your site and `lando composer` see one set. An `index.php` like this one now works in the browser:
+
+```php fixture="extensions/index.php"
+<?php
+$redis = new Redis();
+$redis->connect('cache', 6379);
+echo 'visits: ' . $redis->incr('visits') . "\n";
+```
+
+The [PHP extension reference](../../reference/php-extensions.mdx) lists every name `extensions:` takes, the version Lando installs, and the PHP versions that have it. A few points about the list:
+
+- Write names the way `php -m` prints them, in lower case: `redis`, not `ext-redis` or `php-redis`.
+- Lando installs what an extension needs to load. `event` brings `sockets`, for example. You don't install Debian packages yourself.
+- A name PHP already loads, such as `mbstring`, is accepted and changes nothing, so you can list everything your `composer.json` requires without checking which ones are built in.
+- Xdebug and XHProf have their own keys, because they need more than the extension. Use [`xdebug:`](#turn-on-xdebug) and [`xhprof:`](../tooling/xhprof-xhgui.mdx).
+- Some extensions have no release for the newest PHP version yet. Lando tells you which versions have the one you asked for.
+
+### Add an extension on your machine only
+
+Layered Landofiles merge `extensions:` by name, so a higher layer adds to the list instead of replacing it. To get PCOV for coverage runs without changing the shared Landofile, save this as `.lando.local.yml` next to it:
+
+```yaml fixture="extensions-local/.lando.local.yml"
+services:
+  app:
+    extensions: [pcov]
+```
+
+The service now gets `soap`, `redis`, and `pcov`. Run `lando start` to build them in, then check:
+
+```sh
+lando start
+lando exec app -- php --ri pcov
+```
+
+Keep `.lando.local.yml` out of git. Removing a name works the same way in reverse: take it out of the file that lists it and run `lando start`.
+
+### Add the extension Composer asks for
+
+When `lando composer install` or `lando composer require` stops because a package needs an extension your service doesn't have, Lando prints the commands that add it below Composer's own message. Say your `composer.json` requires phpredis:
+
+```json fixture="composer-extension/composer.json"
+{
+  "name": "acme/demo",
+  "require": {
+    "ext-redis": "*"
+  }
+}
+```
+
+On a PHP service named `app` without `redis`, `lando composer install` ends with:
+
+```
+Lando: the app service does not have this PHP extension: redis.
+Run this on your host, then run Composer again:
+
+  lando app:config:set 'services.app.extensions[+]' redis
+  lando start
+```
+
+The first command adds `redis` to the `extensions:` list in your Landofile, and creates the list if there is none. `lando start` replaces only that service. When it finishes, run the same Composer command again.
+
+`lando composer require` without a version can succeed with an older release that doesn't need the extension. Composer names the extension in its output, and Lando prints nothing. To get the newer release, ask for its version, such as `lando composer require 'wsdltophp/packagebase:^5'`. Composer then stops, and you get the commands.
+
+If several extensions are missing, you get one line for each. Xdebug and XHProf get the command for their own key. An extension Lando can't install gets a link to [the build step](#install-an-extension-lando-doesnt-list) instead. After a failed `lando composer create-project`, Composer doesn't pass on which extension it needed, so replace `<extension>` in Lando's command with the name from Composer's message.
+
+### Fix a refused extension
+
+Lando checks the list before it builds anything. `lando app:config:lint` and `lando start` report every bad entry at once:
+
+| Message | Fix |
+| --- | --- |
+| `"ext-redis" is not a PHP extension Lando knows.` with `Write "redis".` | Use the name without the `ext-` or `php-` prefix. |
+| `"rediss" is not a PHP extension Lando knows.` with `Did you mean "redis"?` | Fix the spelling. The message lists what Lando can install on your PHP version. If your extension isn't there, [install it with a build step](#install-an-extension-lando-doesnt-list). |
+| `The PHP extension "<name>" is not available on PHP <version>.` | Remove it, or set `type:` to one of the versions the message lists. |
+| `Lando installs Xdebug through xdebug:, not extensions:.` | Remove `xdebug` from the list and set `xdebug: true`. |
+| `This PHP service sets its own image, so Lando does not install PHP extensions in it.` | Install the extensions in your image or Dockerfile and remove `extensions:`, or remove `image:` (or the build context) to use Lando's PHP image. |
+
+If the build itself fails, the last line of the error names the extension that failed. See [Recover from a failed build step](./php-build-failures.mdx).
+
+## See what PHP already loads
+
+Replace `app` with your PHP service name:
+
+```sh
+lando exec app -- php -m
+```
+
+Every stock PHP service, whether it runs Apache, FPM, or the CLI, loads these on top of PHP's own defaults:
 
 | Extension | Purpose |
 | --- | --- |
+| `bcmath` | Arbitrary-precision math for Craft CMS, Magento, and money handling |
 | `gd` | Image processing (GD) |
 | `intl` | ICU internationalization functions |
 | `mbstring` | Multibyte string handling |
@@ -30,40 +135,106 @@ gd, intl, mbstring, mysqli, opcache, pcntl, pdo_mysql, pdo_pgsql, pdo_sqlite, zi
 | `pdo_sqlite` | PDO driver for SQLite |
 | `zip` | ZIP archive support |
 
-Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. Custom images supply their own WP-CLI and extensions.
+The [reference](../../reference/php-extensions.mdx#extensions-that-are-already-loaded) has the full list for each PHP version.
 
-Start an existing service to pick up the current extension set, then check it. Replace `app` with your PHP service name:
+Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. `framework: symfony` installs nothing; it [routes requests to `index.php`](./php.mdx#set-the-webroot-yourself).
+
+## Install an extension Lando doesn't list
+
+For an extension that isn't in the [reference](../../reference/php-extensions.mdx), compile it yourself with `build.artifact` steps. Lando runs each entry as a shell command while it builds the image, after its own extensions are in. The stock image keeps PHP's headers, `phpize`, and a compiler, so most extensions need no extra tools.
+
+On PHP 8.1 to 8.5, `pecl` does the work. This installs [php-ast](https://github.com/nikic/php-ast):
+
+```yaml fixture="extra-extension/.lando.yml"
+name: php-customization-extra-extension
+services:
+  app:
+    type: "php:8.3"
+    build:
+      artifact:
+        - "pecl install ast-1.1.4"
+        - "docker-php-ext-enable ast"
+```
+
+Pin the release, as `ast-1.1.4` does, so a rebuild next month gives you the same extension. If yours links against a system library, install its `-dev` package in an earlier step, with `apt-get update && apt-get install -y --no-install-recommends <package>`.
+
+The official PHP 8.6 image has no `pecl` command. Use [PIE](https://github.com/php/pie), PHP's newer extension installer, which also works on the older versions. PIE takes the Packagist name, here `nikic/php-ast`:
+
+```yaml fixture="extra-extension-pie/.lando.yml"
+name: php-customization-extra-extension-pie
+services:
+  app:
+    type: "php:8.6"
+    build:
+      artifact:
+        - "curl -fsSL --output /usr/local/bin/pie https://github.com/php/pie/releases/download/1.6.4/pie.phar"
+        - "echo '16e87b4e3870dc3045690afaf0b6833dab4af23b418cebd121aedb96ffe1946d  /usr/local/bin/pie' | sha256sum -c -"
+        - "chmod +x /usr/local/bin/pie"
+        - "pie install --no-interaction nikic/php-ast:1.1.4"
+```
+
+The second step checks the download against the checksum of the PIE 1.6.4 release. `pie self-verify` isn't an option here: it asks GitHub for the release attestation, and GitHub refuses that without a login. PIE enables the extension itself, so there is no `docker-php-ext-enable` step.
+
+With either Landofile, start the app and check that PHP loads the extension:
 
 ```sh
 lando start
-lando exec app -- php --ri pcntl
+lando exec app -- php --ri ast
 ```
 
-Reverb and Horizon don't need a separate `build.artifact` step to install `pcntl` on a stock PHP service.
+A `build.artifact` edit changes the image, so the next `lando start` rebuilds it. `lando restart -s app` does the same for that one service. For what else these steps can do, see [Run build steps as root or as your app user](./build-steps.mdx).
 
 ## Turn on Xdebug
 
-Xdebug is not a `build.artifact` PECL one-off. Set `xdebug: true` (or a mode string) on the PHP service. See the Xdebug in PhpStorm guide. `xdebug: false` is the default and installs nothing. `XDEBUG_MODE` in `environment:` does not add the extension.
+Xdebug isn't an `extensions:` entry. Set `xdebug: true` (or a mode string) on the PHP service. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx). `xdebug: false` is the default and installs nothing. `XDEBUG_MODE` in `environment:` does not add the extension.
+
+Stock services point `client_host` at `debugger.lando.internal`. That alias follows global `debugger.host`. When you own the image, install the extension yourself and set `xdebug.client_host=debugger.lando.internal` in PHP ini. PHP-FPM defaults to `clear_env = yes`, so workers may not see `XDEBUG_CONFIG` from the service environment; the ini value is the reliable path for custom FPM images.
 
 ## Install a database client
 
-`db_client: auto` is the default. At plan time Lando looks at the other services in your app (MySQL, MariaDB, Postgres, MongoDB) and installs the matching client CLI into the PHP container. Managed MySQL services select 8.0, 8.4, or 9.7 to match their declared series. You can force one with `db_client: "mysql:9.7"` or `db_client: "mariadb:11.4"`, or skip clients entirely with `db_client: false`.
+`dbClient: auto` is the default. At plan time Lando looks at the other services in your app (MySQL, MariaDB, Postgres, MongoDB) and installs the matching client CLI into the PHP container. Managed MySQL services select 8.0, 8.4, or 9.7 to match their declared series. You can force one with `dbClient: "mysql:9.7"` or `dbClient: "mariadb:11.4"`, or skip clients entirely with `dbClient: false`.
 Detection is deterministic from the resolved plan; it never probes the
-provider. Changing `db_client` changes the build key, so the next `lando start`
-rebuilds that image. A custom `image:` still validates the option but skips
-the install steps.
+provider. Changing `dbClient` changes the build key, so the next `lando start`
+rebuilds that image. A custom `image:` or `build.context` still validates the
+option but skips the install steps.
+
+PHP can install MariaDB clients for 10.11, 11.4, and 11.8. If automatic selection recognizes a MariaDB series with no matching client, it stops instead of picking a different series. Set `dbClient: false` on the PHP service or choose a supported client after checking compatibility with your database.
 
 Oracle MySQL clients use Oracle's signed Bookworm APT repository on amd64. On Linux arm64, Lando installs pinned Oracle EL9 client RPM payloads: 8.0.46, 8.4.11, or 9.7.2 to match the selected series. All four package SHA256 checks must pass before extraction. Lando installs the client libraries and plugin paths without running RPM install scripts. Other architectures stop with `Unsupported architecture`; no MariaDB or wrong-series MySQL client is substituted.
 
 The arm64 support policy covers the default `caching_sha2_password` authentication only. Live arm64 build, connection, and dump/restore verification is still pending; the pinned artifacts and generated commands are not proof of a working connection. LDAP/SASL authentication is not supported: Oracle's optional LDAP plugin requires `libsasl2.so.3`, which Bookworm does not provide.
 
-Automatic selection also stops when a custom MySQL image has unknown compatibility or when one app declares mixed MySQL series. Set an explicit `db_client` only after verifying that client against your server, or set `db_client: false`.
+A PHP container holds one MySQL client, so automatic selection stops when your app runs two MySQL series. In this Landofile, `database` runs 8.4 and `legacy` runs 8.0:
+
+```yaml
+name: php-db-client-mixed-mysql
+primary: app
+services:
+  app:
+    type: "php:8.3"
+  database:
+    type: "mysql:8.4"
+  legacy:
+    type: "mysql:8.0"
+```
+
+`lando start` stops with a `LandofileValidationError`, and `lando app:config:lint` reports `services.app.dbClient`. Both tell you what to set:
+
+```
+Set services.app.dbClient to mysql:8.4 or mysql:8.0, or false to install no client.
+```
+
+Pick the series of the database your PHP code or scripts reach through the command-line client, or `false` if they don't use one. This choice doesn't affect PHP's own database extensions. When several PHP services use `dbClient: auto`, each one gets its own finding.
+
+If you pin an official image such as `image: mysql:8.0.36`, Lando reads the series from the tag. An official MySQL tag that doesn't name a series, such as `mysql:9` or `mysql:lts`, can move to a new one, so `dbClient: auto` stops there too. A digest or a custom image doesn't say which version it runs, so Lando uses the version in `type:`, such as `type: mysql:8.4`. With `type: mysql` and no version, `dbClient: auto` stops. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
+
+MariaDB never stops for an unknown version, because its client works across server versions. When the image tag names no series, Lando installs the client for the version in `type:`, or its default MariaDB client.
 
 ```yaml
 services:
   app:
     type: "php:8.3"
-    db_client: auto
+    dbClient: auto
   database:
     type: mysql
     creds:
@@ -80,96 +251,57 @@ tooling:
 task at those same `services.<db>.creds.*` values when you want the client
 that lives next to your app code. `db-query` above is that pattern. It prompts for the database password because `-p` has no inline value; enter the password from `services.database.creds.password`.
 
-## Install an extra extension
+## Change a PHP setting
 
-Add a `build.artifact` step to compile or install an extension the built-in set doesn't cover. Lando runs each entry as a build-time shell command against the service's build layer. Imagick also needs ImageMagick development libraries and PHP build tools, which the first step installs. Run these package-install steps as root; add `user: root` to object-form steps if your service uses a non-root user:
+Use [`ini:`](./php-settings.mdx) to change individual PHP directives without rebuilding the image. To supply a whole ini file instead, see [Mount a custom php.ini](#mount-a-custom-phpini).
 
-```yaml
-services:
-  app:
-    type: "php:8.3"
-    build:
-      artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS libmagickwand-dev && rm -rf /var/lib/apt/lists/*"
-        - "pecl install imagick"
-        - "docker-php-ext-enable imagick"
-```
+## See the PHP baseline
 
-To use [PIE](https://github.com/php/pie/blob/1.5.2/docs/usage.md) instead,
-install ImageMagick's development libraries and the build tools first.
-This example uses the stock Debian Bookworm PHP image, not a custom image.
-Its artifact commands run as root unless you override the service's `user`.
-They need network access to Debian, GitHub, and Packagist.
+Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building stock Apache, FPM, and CLI PHP images. Custom images and replacement context builds skip it. An authored startup command alone keeps the stock image's baseline.
 
-PIE needs PHP 8.1 or newer to run, which all supported Lando PHP types satisfy.
-PECL takes the short name (`imagick`); PIE takes the Packagist name
-`imagick/imagick`. Fetch `pie.phar` into `/usr/local/bin/pie`, make it executable,
-then run `pie self-verify` and `pie install`:
+### Development defaults
 
-```yaml
-services:
-  app:
-    type: "php:8.3"
-    build:
-      artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS automake libtool git libmagickwand-dev && rm -rf /var/lib/apt/lists/*"
-        - "curl -fL --output /usr/local/bin/pie https://github.com/php/pie/releases/latest/download/pie.phar"
-        - "chmod +x /usr/local/bin/pie"
-        - "pie self-verify"
-        - "pie install --no-interaction imagick/imagick"
-```
+| Setting | Baseline | PHP's own default | Why |
+| --- | --- | --- | --- |
+| `memory_limit` | `512M` | `128M` | The Drupal CMS installer needs more than 128M, and so do Drush, WP-CLI, and resizing large uploaded images |
+| `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
+| `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
+| `opcache.revalidate_freq` | `0` | `2` seconds | PHP checks file modification times on every web request, so a save that changes the timestamp shows up on the next request |
 
-The stock image supplies `curl`, `phpize`, PHP headers, and `$PHPIZE_DEPS`;
-Lando adds `unzip` and PHP's `zip` extension. The explicit tool install also
-restores `$PHPIZE_DEPS` if an earlier Xdebug build step removed them. Don't
-install Debian's `php-dev`: these tools must match the image's PHP installation.
-PIE won't automatically install missing tools or libraries in a non-interactive
-build without its opt-in flags.
+These are local development values, not a recommendation for production. To change one, set it under [`ini:`](./php-settings.mdx), which loads after the baseline. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
 
-`pie self-verify` checks GitHub release attestations. Without the `gh` CLI,
-it uses PHP's OpenSSL extension, which the stock image includes. PIE enables
-Imagick through the image's `docker-php-ext-enable` helper, so you don't need
-a second enable command.
+Restart long-running workers and services that preload PHP code to pick up edits. If checking every loaded file on a slow shared folder makes requests sluggish, set `opcache.revalidate_freq: 2` under `ini:` on your PHP service and run `lando restart`; web requests may then briefly serve the old code after a save.
 
-Start, then check that PHP loads the extension:
+### Security setting
 
-```sh
-lando start
-lando exec app -- php --ri imagick
-```
+The baseline also sets `session.upload_progress.enabled = 0` on every PHP version Lando ships, following the [php.net 23 Oct 2026 informational advisory](https://www.php.net/archive/2026.php#2026-10-23-1) for CVE-2026-115560 (GHSA-658j-r8rw-q6mx). The risk requires upload progress to be enabled, `session.serialize_handler` configured as `php_binary` or `php_serialize`, and application code that switches it to `php` with `ini_set()` before `session_start()`.
 
-An artifact step runs after Lando's own PHP prerequisite build steps, in
-the same image, so a manually compiled extension can depend on the apt
-packages Lando already installed. A `build.artifact` edit changes the
-build key, so the next `lando start` rebuilds that image. Bare `restart` also stop/starts and applies it. Selected `lando restart -s` stays in place and refuses the drift.
-
-## See the security baseline
-
-Stock PHP services write `/usr/local/etc/php/conf.d/10-lando-baseline.ini` during the image build. Custom `image:` values skip that file.
-
-The current baseline sets `session.upload_progress.enabled = 0` on stock Apache, FPM, and CLI images, following the [php.net 23 Oct 2026 informational advisory](https://www.php.net/archive/2026.php#2026-10-23-1) for CVE-2026-115560. The risk requires upload progress to be enabled, `session.serialize_handler` configured as `php_binary` or `php_serialize`, and application code that switches it to `php` with `ini_set()` before `session_start()`. This mitigation does not replace installing PHP security updates.
+PHP 8.2.36, 8.3.37, 8.4.28, 8.5.13, and 8.6.0 fix the vulnerability and already default the setting to `0`, so on those releases the baseline matches PHP's own default. PHP 8.1 is end-of-life and gets no fix, so Lando keeps the baseline on every version while it ships 8.1. The stock tags follow each patch release. An image built before a patch release picks it up on `lando rebuild` or the next weekly registry check, once the registry has published the patch and the pull succeeds. [Pick up a PHP security release](./php-security-updates.mdx) covers what to check when it doesn't. The baseline does not replace installing PHP security updates.
 
 What you lose: PHP session upload progress. Some apps use that feature for session-based upload progress bars. Those bars stop updating until you override the setting.
 
-If your app does not use that handler-switching pattern and needs upload progress, add a `conf.d` drop-in whose name sorts after `10-lando-baseline.ini` to re-enable it. Use the `mounts:` or `configs:` form in the next section. A name such as `zz-custom.ini` loads after `10-` and wins. Do not bind-mount a replacement `/usr/local/etc/php/php.ini` for this override. PHP loads that file before it scans `conf.d`, so the baseline still wins.
+If your app needs upload progress, turn it back on under `ini:`. Replace `app` with your PHP service name:
 
-Create `php.ini` in your app root:
-
-```ini
-session.upload_progress.enabled = 1
+```sh
+lando app:config:set 'services.app.ini["session.upload_progress.enabled"]' true
+lando restart
 ```
 
-Start the app after you add the mount shown next, then confirm the value inside the service. Replace `app` with your PHP service name:
+On the patched releases listed above, PHP then throws an `Error` when code changes a session setting with `ini_set()` at runtime, so set those values under `ini:` too. On PHP 8.1, re-enable it only if your app never switches `session.serialize_handler` at runtime.
+
+Confirm the value inside the service:
 
 ```sh
 lando exec app -- php -r "echo ini_get('session.upload_progress.enabled'), PHP_EOL;"
 ```
 
-The command prints `1` when your drop-in loaded after the baseline.
+The command prints `1` when your setting loaded after the baseline.
 
 ## Mount a custom php.ini
 
-Create `php.ini` in your app root with the settings you want to override, then add this `mounts:` entry to `.lando.yml`. It mounts the file into `/usr/local/etc/php/conf.d/` without rebuilding the image:
+To change a few values, use [`ini:`](#change-a-php-setting). Mount a file when you want to keep a whole ini file of your own, such as one you share with production.
+
+Create `php.ini` in your app root, then add this `mounts:` entry to `.lando.yml`. It mounts the file into `/usr/local/etc/php/conf.d/` without rebuilding the image:
 
 ```yaml
 services:
@@ -181,7 +313,9 @@ services:
         readOnly: true
 ```
 
-php.ini drop-ins are read alphabetically after the base `php.ini`. Name your custom file so it sorts after any Lando-provided drop-in you want to override. For example, `zz-custom.ini` loads after the security baseline `10-lando-baseline.ini`, after the Drupal CMS recipe default `50-lando-drupal-cms.ini`, and after the `50-lando-wordpress.ini` that `framework: wordpress` builds into the image. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
+PHP reads the files in that directory in name order after the base `php.ini`, and the last file to set a directive wins. `zz-custom.ini` loads after Lando's baseline `10-lando-baseline.ini`, so a value you set there replaces the baseline's. It loads before `zzz-landofile.ini`, the file Lando writes from `ini:`, so `ini:` wins on any directive both set. Mark the mount read-only. The container never needs to write back to your source `php.ini`.
+
+Mount single files, not a directory over `/usr/local/etc/php/conf.d`. And don't bind-mount a replacement `/usr/local/etc/php/php.ini` to override the baseline: PHP loads that file before it scans `conf.d`, so the baseline still wins.
 
 ## Grant a php.ini with Compose configs
 
@@ -200,38 +334,247 @@ services:
         mode: "0444"
 ```
 
+The file sorts the same way as a mounted one: after the baseline, before `ini:`.
+
+To keep a short ini file in the Landofile instead, replace `file:` with `content:`:
+
+```yaml
+configs:
+  phpini:
+    content: |
+      memory_limit = 1G
+      max_execution_time = 120
+```
+
+See [Write a small file in the Landofile](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) for when to use each.
+
 Changing the source file busts the app-plan cache. Run `lando start` to
 refresh the plan and apply the updated `mode:` copy. A mode-less grant binds
 the live host file; changing its contents alone does not force an image build.
 
 ## Replace the image
 
-Setting `image:` on a `php` service, or switching to `build.context` with your own Dockerfile, replaces the default `-apache` base entirely.
-`service-lando.php` only adds its prerequisite build steps (the apt
-packages, `docker-php-ext-install` compilation, Composer install, and
-database clients) and generates the Apache virtual-host command when
-`image:` is left unset. Set `image:` and those install steps are skipped:
-you get none of the built-in extensions above, no generated Apache
-startup, and no `db_client:` packages. The image's own `CMD`/`ENTRYPOINT` runs instead. Invalid `db_client:` values still fail at plan time.
+Use `image:` for an image you maintain, or `build.context` to build one from
+your own Dockerfile. Either choice makes you responsible for the image's
+tools, extensions, and serving configuration, even when your Dockerfile starts
+from an official PHP image. Adding only `build.artifact`, `build.prepare`, or `build.app` steps
+does not replace the stock setup.
 
-What still applies regardless of `image:`: the app mount (`/app` unless
-`appMount: /site` moves it, or `appMount: false` removes it), HTTP endpoint,
-healthcheck, working directory, and `LANDO_*` environment.
+Compose's shorthand `build: .` also selects a context. A contextual build is
+custom even if the resolved configuration also carries Lando's stock image
+reference. An `image:` matching the selected PHP type's stock catalog
+reference, without a contextual build, keeps stock setup. Equivalent canonical
+spellings such as `php:8.3-apache-bookworm` and
+`docker.io/library/php:8.3-apache-bookworm` count as the same reference; a tag
+under another namespace does not. That catalog reference is Apache even when
+`via: fpm` or `via: cli` selects a different stock variant.
 
-## Prove the config
+For example, to build your own FPM image, create `Dockerfile.php` in your
+project root:
+
+```dockerfile
+FROM php:8.3-fpm-bookworm
+RUN docker-php-ext-install pdo_mysql
+```
+
+Save this as `.lando.yml` beside it. Put your app's `index.php` in the project
+root; nginx serves that directory and sends PHP requests to `app` on `9000`:
+
+```yaml
+name: php-custom-build
+primary: app
+services:
+  app:
+    type: php:8.3
+    via: fpm
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+  edge:
+    type: nginx
+    backend: app
+```
+
+To persist a home directory for this custom image, set `home.path` to that
+directory. Lando does not choose a home path for a custom image.
+
+From the project directory on your host, start and check the extension:
+
+```sh
+lando start
+lando exec app -- php --ri pdo_mysql
+lando info
+```
+
+The extension check should show `pdo_mysql` enabled. Open the `edge` URL from
+`lando info` to check the served page. This example uses the Dockerfile base's
+FPM startup, not a Lando-generated PHP launcher.
+
+For both custom images and contextual builds, Lando skips its PHP prerequisite
+packages, built-in extension compilation, Composer binary install, database
+clients, the PHP baseline, WordPress WP-CLI, and Xdebug extension install. It
+refuses `extensions:` and `xhprof:` on such a service, because the image
+owns its extensions: install them in your Dockerfile, as `pdo_mysql` is above. It also
+skips generated Apache, FPM, and CLI launchers. Your image's `CMD`/`ENTRYPOINT`
+runs unless you author `command:` or `entrypoint:`. For custom Apache, configure
+the document root, listener, modules, and logs yourself. `port:` still selects
+Lando's endpoint and healthcheck; it does not reconfigure your server.
+
+Custom images and replacement builds do not receive PHP's implicit console
+aliases or file-log redirects. Their container stdout and stderr still appear in `lando logs`.
+Declare any additional file sources explicitly; see [service logs](../cli/service-logs.mdx).
+
+An authored `command:` or `entrypoint:` also takes ownership of startup on a
+stock image. Lando keeps stock installers and baseline settings, but omits
+its generated launcher, Apache startup preparation, and implicit log aliases.
+Configure your own listener and logs; a `port:` value alone does not change
+an authored process.
+
+Explicit opt-ins still matter:
+
+- `composer.packages` still adds a global-package install step. Supply a working
+  `composer` binary in your image; `composer.version` does not install it there.
+- `xdebug:` still configures Xdebug environment and tooling, but your image must
+  already have the extension installed. Without it, `lando xdebug status` exits
+  with `Xdebug not installed`. Set `xdebug.client_host` to
+  `debugger.lando.internal` in your image's PHP ini; FPM's default `clear_env`
+  can drop `XDEBUG_CONFIG` before workers see it.
+- `ini:` still applies when `image:` names an official `php:` Debian image and the
+  service has no build context. Lando refuses it on any other image or build. See
+  [Use `ini:` with your own image](./php-settings.mdx#use-ini-with-your-own-image).
+- Mailpit's `mailFrom` selection still applies. The replacement Dockerfile
+  controls the resulting image, so an image reference cannot prove its Debian
+  family. Selecting it fails planning with `MailpitMsmtpBaseFamilyError`.
+  Exclude it with `mailFrom: false` or a list of other
+  PHP services. See [Choose PHP senders](./mailpit.mdx#choose-php-senders).
+
+Invalid PHP options such as unsupported `dbClient:` values still fail at plan
+time. Lando also keeps the app mount (`/app` unless you move or disable it),
+endpoint, healthcheck, working directory, and `LANDO_*` environment. Those
+defaults don't install tools or configure your custom server.
+
+## Check the config without starting containers
+
+Run `lando app:config --format=json` to inspect authored configuration and
+`lando app:cache:refresh --format=json` to validate and cache the plan. Neither
+builds your image or proves that its server starts. The checks below cover
+configuration and planning; use the extension and HTTP checks above after start.
+Separate checks build the extension examples on real containers.
 
 <Guide>
   <Scenario id="happy-path" render>
     <Step name="scaffold">
       <UseFixture name="php-customization-demo" />
     </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify event="post-start" />
+    <Step name="validate-config">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="replacement-context-plan" render>
+    <Step name="inspect-replacement-config">
+      <UseFixture name="replacement-context" />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"build\":\\s*\\{\"context\":\\s*\"\\.\",\"dockerfile\":\\s*\"Dockerfile\\.php\"\\},\"via\":\\s*\"fpm\"" } }} />
+    </Step>
+    <Step name="plan-replacement">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\"result\":\\s*\\{\"app\":\\s*\"php-custom-build\",\"commandsCompiled\":\\s*0" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="extensions-plan" render>
+    <Step name="scaffold">
+      <UseFixture name="extensions" />
+    </Step>
+    <Step name="confirm-extensions">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando app:config --jq .result.landofile.services.app.extensions" />
+      <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"soap\",\"redis\"]\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="extensions-local-layer" render>
+    <Step name="scaffold">
+      <UseFixture name="extensions-local" />
+    </Step>
+    <Step name="confirm-merged-list">
+      <Run command="lando app:config --jq .result.landofile.services.app.extensions" />
+      <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"soap\",\"redis\",\"pcov\"]\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="extensions-live" layer="e2e" timeout={900000} render={false} reason="Build the listed extensions, use phpredis from a web request, then add one through a local layer and remove it again">
+    <Step name="scaffold">
+      <UseFixture name="extensions" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
+      <Verify command="lando exec app -- php -m" expect={{ stderr: { not: { regex: "Warning" } } }} />
+    </Step>
+    <Step name="use-from-the-web">
+      <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "^visits: [1-9][0-9]*\\n$" } }} />
+      <Verify command={`lando exec app -- php -r '$redis = new Redis(); $redis->connect("cache", 6379); echo $redis->incr("cli-visits") + $redis->incr("cli-visits");'`} expect={{ stdout: "3" }} />
+      <Verify command="lando composer show --platform ext-soap" expect={{ stdout: { regex: "ext-soap" } }} />
+    </Step>
+    <Step name="add-through-local-layer">
+      <Run command={`lando exec app -- sh -c 'printf "services:\\n  app:\\n    extensions: [pcov]\\n" > /app/.lando.local.yml'`} />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- php --ri pcov" expect={{ stdout: { regex: "PCOV support => (Enabled|Disabled)" } }} />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\npcov\\r?\\n[\\s\\S]*\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
+      <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "^visits: [1-9][0-9]*\\n$" } }} />
+    </Step>
+    <Step name="remove-again">
+      <Run command="lando exec app -- rm /app/.lando.local.yml" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="composer-extension-live" layer="e2e" timeout={900000} render={false} reason="Run the printed commands after composer fails for a missing extension, on a fresh clone and on a running app, until the same command succeeds">
+    <Step name="fresh-clone">
+      <UseFixture name="composer-extension" />
+      <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "ext-redis[\\s\\S]*\\nLando: the app service does not have this PHP extension: redis\\.\\r?\\nRun this on your host, then run Composer again:\\r?\\n\\r?\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' redis\\r?\\n  lando start\\r?\\n" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' redis" />
+      <Run command="lando start" />
+      <Verify command="lando composer install" expect={{ stderr: { not: { regex: "Lando:" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="running-app">
+      <Verify command="lando composer require 'wsdltophp/packagebase:^5'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
+      <Verify command="lando composer require 'ext-xdebug:*'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.xdebug' true\\r?\\n  lando start\\r?\\n" } }} />
+      <Run command="lando composer require --no-update 'ext-soap:*'" />
+      <Run command="lando exec app -- rm composer.lock" />
+      <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' soap" />
+      <Run command="lando start" />
+      <Run command="lando composer install" />
+      <Run command="lando composer require 'wsdltophp/packagebase:^5'" />
+      <Run command="lando app:config:set 'services.app.xdebug' true" />
+      <Run command="lando start" />
+      <Run command="lando composer require 'ext-xdebug:*'" />
+      <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"redis\",\"soap\"]\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -240,19 +583,58 @@ healthcheck, working directory, and `LANDO_*` environment.
       <UseFixture name="extra-extension" />
     </Step>
     <Step name="confirm-build-step">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pecl install imagick.*docker-php-ext-enable imagick" } }} />
+      <Run command="lando app:config --jq .result.landofile.services.app.build.artifact" />
+      <Verify command="lando app:config --jq .result.landofile.services.app.build.artifact" expect={{ stdout: "[\"pecl install ast-1.1.4\",\"docker-php-ext-enable ast\"]\n" }} />
     </Step>
   </Scenario>
 
-  <Scenario id="extra-extension-pie-plan" render>
-    <Step name="scaffold">
+  <Scenario id="extra-extension-live" layer="e2e" timeout={900000} render={false} reason="Prove both build.artifact examples compile and load an extension outside the catalog: pecl on PHP 8.3 and PIE on PHP 8.6">
+    <Step name="pecl">
+      <UseFixture name="extra-extension" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- php --ri ast" expect={{ stdout: { regex: "ast support => enabled[\\s\\S]*extension version => 1\\.1\\.4" } }} />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+    <Step name="pie">
       <UseFixture name="extra-extension-pie" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- php -v" expect={{ stdout: { regex: "^PHP 8\\.6\\." } }} />
+      <Verify command="lando exec app -- php --ri ast" expect={{ stdout: { regex: "ast support => enabled[\\s\\S]*extension version => 1\\.1\\.4" } }} />
     </Step>
-    <Step name="confirm-build-step">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"artifact\":\\s*\\[\\s*\"apt-get update && apt-get install -y --no-install-recommends \\$PHPIZE_DEPS automake libtool git libmagickwand-dev && rm -rf /var/lib/apt/lists/\\*\",\\s*\"curl -fL --output /usr/local/bin/pie https://github\\.com/php/pie/releases/latest/download/pie\\.phar\",\\s*\"chmod \\+x /usr/local/bin/pie\",\\s*\"pie self-verify\",\\s*\"pie install --no-interaction imagick/imagick\"\\s*\\]" } }} />
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
+  </Scenario>
+
+  <Scenario id="extensions-refused" render={false} reason="Every bad extensions entry is reported at its own index with a fix: a prefixed name, a misspelling, and Xdebug">
+    <Step name="scaffold">
+      <UseFixture name="extensions" />
+    </Step>
+    <Step name="bad-names">
+      <Run command={`lando app:config:set services.app.extensions '["ext-redis","rediss","xdebug","mbstring","PHP-Soap"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | (.path | map(tostring) | join("/")) + "=" + .reason] | join(",")'`} expectExit={1} expect={{ stdout: "services/app/extensions/0=extensions.unknown,services/app/extensions/1=extensions.unknown,services/app/extensions/2=extensions.managed,services/app/extensions/4=extensions.unknown\n" }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"\\\\\"ext-redis\\\\\" is not a PHP extension Lando knows\\.\",\\s*\"suggestion\":\\s*\"Write \\\\\"redis\\\\\"\\.\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggestion\":\\s*\"Did you mean \\\\\"redis\\\\\"\\? Lando can install these on PHP 8\\.3: amqp, [^\"]*\\bimagick\\b[^\"]* Install any other extension with a build\\.artifact step\\.\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"Lando installs Xdebug through xdebug:, not extensions:\\.\"" } }} />
+      <Run command="lando start" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="extensions-on-own-image" render={false} reason="A service that sets its own image or builds its own Dockerfile owns its extensions, so extensions is refused there">
+    <Step name="own-image">
+      <UseFixture name="extensions" />
+      <Run command="lando app:config:set services.app.image php:8.3-fpm-bookworm" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"extensions\\.author-owned-runtime\"[^}]*\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"extensions\"\\],\\s*\"message\":\\s*\"This PHP service sets its own image, so Lando does not install PHP extensions in it\\.\"" } }} />
+    </Step>
+    <Step name="own-dockerfile">
+      <UseFixture name="replacement-context" />
+      <Run command={`lando app:config:set services.app.extensions '["redis"]' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"This PHP service builds its own image, so Lando does not install PHP extensions in it\\.\",\\s*\"suggestion\":\\s*\"Install the extensions in your Dockerfile and remove extensions:" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
 
   <Scenario id="custom-ini-mount" render>
@@ -279,7 +661,6 @@ healthcheck, working directory, and `LANDO_*` environment.
     </Step>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 
@@ -289,7 +670,7 @@ healthcheck, working directory, and `LANDO_*` environment.
     </Step>
     <Step name="verify-config">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db_client\":\\s*\"auto\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dbClient\":\\s*\"auto\"" } }} />
     </Step>
     <Step name="verify-tooling">
       <Run command="lando app:config --format=json" />
@@ -304,13 +685,13 @@ healthcheck, working directory, and `LANDO_*` environment.
     </Step>
   </Scenario>
 
-  <Scenario id="db-client-disabled" render={false} reason="db_client false must plan with no database client install.">
+  <Scenario id="db-client-disabled" render={false} reason="dbClient false must plan with no database client install.">
     <Step name="scaffold">
       <UseFixture name="db-client-disabled" />
     </Step>
     <Step name="verify-config">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db_client\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dbClient\":\\s*false" } }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
@@ -327,7 +708,7 @@ healthcheck, working directory, and `LANDO_*` environment.
     </Step>
     <Step name="verify-config">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db_client\":\\s*\"mariadb:11.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dbClient\":\\s*\"mariadb:11.4\"" } }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
@@ -338,7 +719,39 @@ healthcheck, working directory, and `LANDO_*` environment.
     </Step>
   </Scenario>
 
-  <Scenario id="db-client-invalid" render={false} reason="Unknown db_client values must fail closed at plan time with remediation.">
+  <Scenario id="db-client-mixed-mysql" render={false} reason="Two MySQL series must name the dbClient choices in lint and at plan time, and each choice must plan (#4033).">
+    <Step name="scaffold">
+      <UseFixture name="db-client-mixed-mysql" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"dbClient\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Set services\\.app\\.dbClient to mysql:8\\.4 or mysql:8\\.0, or false to install no client\\." } }} />
+    </Step>
+    <Step name="refuse-start">
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" }} />
+    </Step>
+    <Step name="series-from-the-image-tag">
+      <Run command="lando app:config:set services.legacy.type mysql" />
+      <Run command="lando app:config:set services.legacy.image mysql:8.0.36" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" } }} />
+    </Step>
+    <Step name="choose-each-client">
+      <Run command="lando app:config:set services.app.dbClient mysql:8.4" />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:config:set services.app.dbClient mysql:8.0" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="db-client-invalid" render={false} reason="Unknown dbClient values must fail closed at plan time with remediation.">
     <Step name="scaffold">
       <UseFixture name="db-client-invalid" />
     </Step>
@@ -354,4 +767,7 @@ healthcheck, working directory, and `LANDO_*` environment.
 
 ## Next
 
+- [Change PHP settings](./php-settings.mdx)
 - [Run Magento Open Source with Mage-OS](./magento.mdx) for a full app built on these customizations
+- [Change upload size limits](./php-upload-limits.mdx)
+- [Pick up a PHP security release](./php-security-updates.mdx)

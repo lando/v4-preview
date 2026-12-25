@@ -1,16 +1,15 @@
+import { describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { type PodmanMachineRunner, setupProviderLando } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
 import {
   type MachineSpawnResult,
   classifyManagedProviderMachine,
+  inspectManagedProviderMachine,
   teardownManagedProviderMachine,
 } from "../../src/runtime/managed-provider-machine.ts";
 
@@ -116,6 +115,50 @@ describe("classifyManagedProviderMachine", () => {
   test("absent when there is no setup-state file", () => {
     const result = classifyManagedProviderMachine("/data", enoent, "darwin");
     expect(result).toEqual({ ownership: "absent" });
+  });
+});
+
+describe("inspectManagedProviderMachine", () => {
+  test.each([
+    ["running", "running"],
+    ["stopped", "stopped"],
+    ["starting", "unknown"],
+    [undefined, "unknown"],
+  ] as const)("reports state %j as %s from one inspect output", async (state, expected) => {
+    const calls: ReadonlyArray<string>[] = [];
+    const machine = { Name: "lando", Created: CREATED, ...(state === undefined ? {} : { State: state }) };
+    const inspected = await inspectManagedProviderMachine(
+      { ownership: "owned", name: "lando", createdAt: CREATED },
+      async (args) => {
+        calls.push(args);
+        return { exitCode: 0, stdout: JSON.stringify([machine]), stderr: "" };
+      },
+    );
+    expect(inspected).toEqual({ name: "lando", state: expected });
+    expect(calls).toEqual([["machine", "inspect", "lando"]]);
+  });
+
+  test("returns undefined for a machine this installation did not create", async () => {
+    let spawned = false;
+    const inspected = await inspectManagedProviderMachine(
+      { ownership: "not-owned", name: "lando" },
+      async () => {
+        spawned = true;
+        return { exitCode: 0, stdout: inspectedMachine, stderr: "" };
+      },
+    );
+    expect(inspected).toBeUndefined();
+    expect(spawned).toBe(false);
+  });
+
+  test("rejects an inspect output whose Created does not match the record", async () => {
+    await expect(
+      inspectManagedProviderMachine({ ownership: "owned", name: "lando", createdAt: CREATED }, async () => ({
+        exitCode: 0,
+        stdout: JSON.stringify([{ Name: "lando", Created: "2026-09-22T13:00:00Z", State: "stopped" }]),
+        stderr: "",
+      })),
+    ).rejects.toThrow(/does not match/);
   });
 });
 

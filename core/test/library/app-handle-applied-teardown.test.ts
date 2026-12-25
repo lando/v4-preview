@@ -1,39 +1,40 @@
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Layer } from "effect";
-
 import { openLandoRuntime } from "@lando/core";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  type BringDownOutcome,
+  ProviderId,
+} from "@lando/core/schema";
 import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { TestRouterService } from "@lando/sdk/test";
+import type { BringDownOptions } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 const providerId = ProviderId.make(TestRuntimeProvider.id);
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const appliedPlanAt = (root: string): AppPlan => ({
-  id: AppId.make("library-applied-teardown"),
-  name: "library-applied-teardown",
-  slug: "library-applied-teardown",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-16T00:00:00.000Z"),
-    source: "app-handle-applied-teardown.test",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const appliedPlanAt = (root: string): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
+    id: AppId.make("library-applied-teardown"),
+    name: "library-applied-teardown",
+    slug: "library-applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
 const withEmptyAppRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-library-applied-teardown-")));
@@ -48,24 +49,25 @@ const withEmptyAppRoot = async <A>(use: (root: string) => Promise<A>): Promise<A
 };
 
 const makeHarness = (root: string) => {
-  let appliedPlan: AppPlan | undefined = appliedPlanAt(root);
-  const destroyCalls: Array<{ readonly removeState?: boolean; readonly volumes: boolean }> = [];
+  let appliedPlan: AppliedAppPlan | undefined = appliedPlanAt(root);
+  const destroyCalls: BringDownOptions[] = [];
   const provider = RuntimeProvider.of({
     ...TestRuntimeProvider,
     appliedPlans: Effect.sync(() => (appliedPlan === undefined ? [] : [appliedPlan])),
-    destroy: (_target: unknown, options: { readonly removeState?: boolean; readonly volumes: boolean }) =>
-      Effect.sync(() => {
+    bringDown: (_target, options) =>
+      Effect.sync((): BringDownOutcome => {
         destroyCalls.push(options);
+        if (options.containers === "stop") return { kind: "stopped", containers: [] };
         if (options.removeState !== false) appliedPlan = undefined;
-        return { kind: "destroyed" as const };
+        return { kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
   });
   const layers = [
     Layer.succeed(RuntimeProvider, provider),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () =>
+      makeTestRuntimeProviderRegistry({
+        appliedState: () =>
           Effect.sync(() =>
             appliedPlan === undefined
               ? { kind: "absent" as const }
@@ -76,9 +78,7 @@ const makeHarness = (root: string) => {
             appliedPlan !== undefined && appliedPlan.identity?.appRoot === root ? [appliedPlan] : [],
           ),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.sync(() => appliedPlan),
       }),
     ),
     Layer.succeed(RouterService, RouterService.of(TestRouterService)),
@@ -112,8 +112,8 @@ describe("@lando/core applied-state App handle teardown", () => {
       expect(result.stopped.app).toBe("library-applied-teardown");
       expect(result.destroyed.app).toBe("library-applied-teardown");
       expect(harness.destroyCalls).toEqual([
-        { removeState: false, volumes: false },
-        { removeState: true, volumes: false },
+        { containers: "stop" },
+        { containers: "remove", volumes: false, removeState: true },
       ]);
       expect(harness.appliedPlan()).toBeUndefined();
     });

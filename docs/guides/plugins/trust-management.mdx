@@ -3,7 +3,7 @@ id: trust-management
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, trust]
+tags: [docs, plugins, trust]
 ---
 
 # List trusted plugins
@@ -16,3 +16,5 @@ lando plugin:trust list
 ```
 
 That prints the non-expiring trusted plugin names and trusted authoring roots from `<userConfRoot>/plugin-trust.yml`. Output includes `trusted-plugins` and `trusted-authoring-roots` sections, using `[]` for empty sections.
+
+To revoke a saved npm plugin grant, run `lando plugin:trust revoke <name>`, or pass `--revoke-trust` when removing the plugin with `lando plugin:remove <name> --revoke-trust`.

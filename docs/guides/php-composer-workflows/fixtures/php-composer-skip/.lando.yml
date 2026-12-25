@@ -1,6 +1,6 @@
 name: php-composer-skip
+primary: appserver
 services:
   appserver:
     type: "php:8.5"
-    primary: true
     composer: false

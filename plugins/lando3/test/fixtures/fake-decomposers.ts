@@ -1,4 +1,8 @@
-import { ConfigTranslateDocumentSetInput, ConfigTranslateSourceId } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateDocument,
+  ConfigTranslateDocumentSetInput,
+  ConfigTranslateSourceId,
+} from "@lando/sdk/schema";
 import type {
   RecipeDecomposeInput,
   RecipeDecomposeResult,
@@ -6,6 +10,7 @@ import type {
   RecipeDecomposerPorts,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { recipeOptions } from "./recipe-options.ts";
 
 export const document = (path: string, text: string) => ({
   sourceId: ConfigTranslateSourceId.make(path),
@@ -15,7 +20,11 @@ export const document = (path: string, text: string) => ({
   contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`,
   bytes: Buffer.from(text).toString("base64"),
 });
-export const documentSet = (documents: ReadonlyArray<ReturnType<typeof document>>) =>
+export const documentSet = (
+  documents: ReadonlyArray<
+    Omit<ReturnType<typeof document>, "layerId"> & Pick<ConfigTranslateDocument, "layerId">
+  >,
+) =>
   Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
     _tag: "landofile-document-set",
     documents,
@@ -25,7 +34,7 @@ export const documentSet = (documents: ReadonlyArray<ReturnType<typeof document>
     writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
   });
 
-export const fakeDecomposers = (nested = false, withEndpoint = false) => {
+export const fakeDecomposers = (nested = false, withEndpoint: boolean | "scalar" = false) => {
   const calls: RecipeDecomposeInput[] = [];
   const receivedPorts: RecipeDecomposerPorts[] = [];
   const results: RecipeDecomposeResult[] = [];
@@ -55,19 +64,27 @@ export const fakeDecomposers = (nested = false, withEndpoint = false) => {
                       services: {
                         appserver: {
                           image: "php:8.3",
-                          environment: {
-                            KEEP: "yes",
-                            ...(input.options.redis === true ? { REMOVE: "yes" } : {}),
-                          },
+                          environment: { KEEP: "yes" },
                         },
                       },
+                      variants: [
+                        {
+                          when: "{{ recipe.redis }}",
+                          config: { services: { appserver: { environment: { REMOVE: "yes" } } } },
+                        },
+                      ],
                     }
                   : {
                       services: {
                         appserver: {
                           image: "php:8.3",
                           ...(withEndpoint
-                            ? { endpoints: [{ _tag: "internal", protocol: "http", port: 80 }] }
+                            ? {
+                                endpoints:
+                                  withEndpoint === "scalar"
+                                    ? ["http:80"]
+                                    : [{ kind: "internal", protocol: "http", port: 80 }],
+                              }
                             : {}),
                         },
                         ...(input.options.redis === true ? { redis: { image: "redis:7" } } : {}),
@@ -83,5 +100,5 @@ export const fakeDecomposers = (nested = false, withEndpoint = false) => {
       };
     });
   }
-  return { decomposers, calls, receivedPorts, results, methods };
+  return { decomposers, recipeOptions, calls, receivedPorts, results, methods };
 };

@@ -1,15 +1,16 @@
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
-import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   DERIVED_CODEGEN_SENTINELS,
   assertDerivedCodegen,
   derivedCodegenMessage,
   isModuleResolveError,
+  isStaleGeneratedModuleError,
   missingDerivedCodegen,
+  staleGeneratedCodegenMessage,
 } from "../../bin/derived-codegen.ts";
 
 const roots: string[] = [];
@@ -25,7 +26,7 @@ const writeSentinel = async (root: string, relative: string): Promise<void> => {
 };
 
 describe("require-derived-codegen", () => {
-  test("missing list names the absent sentinel when 7 of 8 exist", async () => {
+  test("missing list names the one absent sentinel", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-derived-codegen-"));
     roots.push(root);
     const absent = "container-runtime/src/generated/provider-images.ts";
@@ -38,10 +39,10 @@ describe("require-derived-codegen", () => {
     expect(missing).toEqual([absent]);
     expect(message).toContain("bun run codegen");
     expect(message).toContain(absent);
-    expect(message).toContain("1 of 8");
+    expect(message).toContain(`1 of ${DERIVED_CODEGEN_SENTINELS.length}`);
   });
 
-  test("assertDerivedCodegen does not throw when all 8 sentinels exist", async () => {
+  test("assertDerivedCodegen does not throw when every sentinel exists", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-derived-codegen-"));
     roots.push(root);
     for (const relative of DERIVED_CODEGEN_SENTINELS) {
@@ -52,11 +53,26 @@ describe("require-derived-codegen", () => {
   });
 
   test("isModuleResolveError matches Bun cannot-find-module messages without path shape", () => {
-    const recipesMsg = "Cannot find module './bundled' imported from …/core/src/recipes/catalog.ts";
+    const recipesMsg =
+      "Cannot find module '@lando/scaffold/catalog' imported from …/core/src/recipes/catalog.ts";
     const other = new Error("something else failed");
     expect(isModuleResolveError(new Error(recipesMsg))).toBe(true);
     expect(isModuleResolveError(other)).toBe(false);
     expect(isModuleResolveError("Cannot find module")).toBe(false);
+  });
+
+  test("stale generated module resolve errors get codegen guidance (#2240)", () => {
+    const stale = new Error(
+      "Cannot find module './moved.ts' imported from /repo/core/src/plugins/generated/bundled.ts",
+    );
+    const windows = new Error(
+      "Cannot find module './moved.ts' imported from C:\\repo\\core\\src\\cli\\generated\\setup.ts",
+    );
+    const ordinary = new Error("Cannot find module './moved.ts' imported from /repo/core/src/cli/run.ts");
+    expect(isStaleGeneratedModuleError(stale)).toBe(true);
+    expect(isStaleGeneratedModuleError(windows)).toBe(true);
+    expect(isStaleGeneratedModuleError(ordinary)).toBe(false);
+    expect(staleGeneratedCodegenMessage()).toContain("bun run codegen");
   });
 
   test(
@@ -103,7 +119,9 @@ describe("require-derived-codegen", () => {
       expect(exitCode).not.toBe(0);
       const combined = `${stderr}\n${stdout}`;
       expect(combined).toContain("Run `bun run codegen`");
-      expect(combined).toContain("(8 of 8)");
+      expect(combined).toContain(
+        `(${DERIVED_CODEGEN_SENTINELS.length} of ${DERIVED_CODEGEN_SENTINELS.length})`,
+      );
     },
     { timeout: 30_000 },
   );
@@ -118,13 +136,6 @@ describe("require-derived-codegen", () => {
       .map((entry) => entry.trim().replace(/^["']|["']$/g, ""))
       .filter((entry) => entry.length > 0);
     expect(entries[0]?.endsWith("require-derived-codegen-preload.ts")).toBe(true);
-  });
-
-  test("test-preload awaits bundled-plugins dynamically after the guard", async () => {
-    const repoRoot = resolve(import.meta.dirname, "../../..");
-    const source = await Bun.file(join(repoRoot, "scripts/test-preload.ts")).text();
-    expect(source).toMatch(/await import\(["']\.\.\/core\/src\/runtime\/bundled-plugins/);
-    expect(source).not.toContain('import "../core/src/runtime/bundled-plugins');
   });
 
   test("every derived-codegen sentinel path is gitignored", async () => {

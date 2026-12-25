@@ -1,26 +1,28 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { ServiceBuildDirectoryCommand } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import { php83ServiceType } from "../src/services/php.ts";
 import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const BuildSteps = Schema.Struct({
-  buildSteps: Schema.Array(
-    Schema.Struct({
-      phase: Schema.String,
-      user: Schema.optionalKey(Schema.String),
-      command: Schema.Union([Schema.String, Schema.Array(Schema.String), ServiceBuildDirectoryCommand]),
-    }),
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        phase: Schema.String,
+        user: Schema.optionalKey(Schema.String),
+        command: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+      }),
+    ),
   ),
 });
 
-const commandText = (command: (typeof BuildSteps.Type.buildSteps)[number]["command"]): string => {
+type BuildStep = NonNullable<typeof BuildSteps.Type.buildSteps>[number];
+
+const commandText = (command: BuildStep["command"]): string => {
   if (typeof command === "string") return command;
-  return "directories" in command ? "" : command.join(" ");
+  return command.join(" ");
 };
 
 const planPhp = async (config: Readonly<Record<string, unknown>>) => {
@@ -39,15 +41,16 @@ const planPhp = async (config: Readonly<Record<string, unknown>>) => {
   });
   return {
     plan,
-    steps: Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps,
+    steps:
+      Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [],
   };
 };
 
 describe("PHP Apache rewrite setup", () => {
   test.each([
     { name: "unlabelled service", config: {} },
-    { name: "Backdrop", config: { framework: "backdrop" } },
-    { name: "another framework", config: { framework: "drupal" } },
+    { name: "explicit none framework", config: { framework: "none" } },
+    { name: "WordPress framework", config: { framework: "wordpress" } },
     { name: "non-root custom port", config: { user: "www-data", home: false, port: 8080 } },
     { name: "planner-stamped stock image", config: { image: "php:8.3-apache-bookworm" } },
   ])("passes configured Backdrop settings by name for $name", async ({ config }) => {
@@ -105,13 +108,13 @@ describe("PHP Apache rewrite setup", () => {
     expect(JSON.stringify(plan.command) ?? "").not.toContain("PassEnv");
   });
 
-  test("enables mod_env at stock Apache image build time", async () => {
+  test("enables environment modules at stock Apache image build time", async () => {
     // Given / When: compose the stock Apache image.
     const { steps } = await planPhp({ environment: { BACKDROP_SETTINGS: "{}" } });
-    // Then: PassEnv's module is explicitly enabled as privileged build work.
-    expect(steps.filter((step) => /a2enmod\b[^\n]*\benv\b/u.test(commandText(step.command)))).toMatchObject([
-      { phase: "build", user: "root" },
-    ]);
+    // Then: PassEnv's and SetEnvIf's modules are explicitly enabled as privileged build work.
+    expect(
+      steps.filter((step) => /a2enmod\b[^\n]*\benv setenvif\b/u.test(commandText(step.command))),
+    ).toMatchObject([{ phase: "build", user: "root" }]);
   });
 
   test.each([
@@ -145,5 +148,65 @@ describe("PHP Apache rewrite setup", () => {
 
     // Then: no Apache module command can run on those images.
     expect(steps.some((step) => commandText(step.command).includes("a2enmod"))).toBe(false);
+  });
+});
+
+describe("framework: symfony front controller", () => {
+  const FALLBACK = "FallbackResource /index.php";
+  const webroot = "/app/public";
+
+  /** Each `<Directory>` block, so a directive counts only when it covers the webroot. */
+  const webrootBlocks = (directives: ReadonlyArray<string>) =>
+    directives.flatMap((directive, index) =>
+      directive === `<Directory "${webroot}">`
+        ? [directives.slice(index + 1, directives.indexOf("</Directory>", index))]
+        : [],
+    );
+
+  test("sends unmatched paths to index.php on the plain and TLS listeners", async () => {
+    const { plan } = await planPhp({ framework: "symfony", webroot, certs: true });
+    const directives = apacheLauncherDirectives(plan.command, "apache2-foreground");
+    expect(directives.filter((directive) => directive.startsWith("<VirtualHost "))).toHaveLength(2);
+    const blocks = webrootBlocks(directives);
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) expect(block).toContain(FALLBACK);
+  });
+
+  test.each([{}, { port: 8080 }])(
+    "sends unmatched paths to index.php on a plain-only listener: %j",
+    async (config) => {
+      const { plan } = await planPhp({ framework: "symfony", webroot, ...config });
+      const blocks = webrootBlocks(apacheLauncherDirectives(plan.command, "apache2-foreground"));
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toContain(FALLBACK);
+    },
+  );
+
+  test.each([
+    [true, "AllowOverride All"],
+    [false, "AllowOverride None"],
+  ])("keeps allowOverride %p as authored", async (allowOverride, directive) => {
+    const { plan } = await planPhp({ framework: "symfony", webroot, allowOverride });
+    for (const block of webrootBlocks(apacheLauncherDirectives(plan.command, "apache2-foreground")))
+      expect(block).toEqual(expect.arrayContaining([directive, FALLBACK]));
+  });
+
+  test("keeps the default webroot", async () => {
+    const { plan } = await planPhp({ framework: "symfony" });
+    expect(plan.environment?.LANDO_WEBROOT).toBe("/app");
+  });
+
+  test.each([
+    { name: "no framework", config: {} },
+    { name: "none", config: { framework: "none" } },
+    { name: "wordpress", config: { framework: "wordpress" } },
+    { name: "FPM", config: { framework: "symfony", via: "fpm" } },
+    { name: "CLI", config: { framework: "symfony", via: "cli" } },
+    { name: "custom image", config: { framework: "symfony", image: "example/php:custom" } },
+    { name: "authored command", config: { framework: "symfony", command: ["apache2-foreground"] } },
+    { name: "authored entrypoint", config: { framework: "symfony", entrypoint: ["/custom-start"] } },
+  ])("adds nothing for $name", async ({ config }) => {
+    const { plan } = await planPhp({ ...config });
+    expect(JSON.stringify(plan.command) ?? "").not.toContain("FallbackResource");
   });
 });

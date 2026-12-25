@@ -1,6 +1,6 @@
 name: translate-layered
 runtime: 4
+primary: web
 services:
   web:
     type: node:lts
-    primary: true

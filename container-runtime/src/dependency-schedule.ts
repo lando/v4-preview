@@ -1,4 +1,4 @@
-import { Effect, Graph } from "effect";
+import { Deferred, Effect, Graph, Semaphore } from "effect";
 
 export interface ScheduleEdge {
   /** Node id that must settle first. */
@@ -36,44 +36,58 @@ export interface ScheduleHandlers<A, E, R> {
     node: ScheduleNode<A>,
     blockedBy: ReadonlyArray<string>,
   ) => Effect.Effect<ScheduleOutcome, E, R>;
-  /** Max nodes run concurrently inside one wave. Defaults to 1 (fully sequential). */
+  /** Max handlers running at once. Defaults to 1 (fully sequential). */
   readonly concurrency?: number;
 }
+
+type Prerequisite = {
+  readonly id: string;
+  readonly required: boolean;
+  readonly settled: Deferred.Deferred<ScheduleOutcome>;
+};
+
+type ScheduledNode<A> = {
+  readonly node: ScheduleNode<A>;
+  readonly settled: Deferred.Deferred<ScheduleOutcome>;
+  readonly predecessors: Prerequisite[];
+};
 
 export const runDependencySchedule = Effect.fnUntraced(function* <A, E, R>(
   graph: ScheduleGraph<A>,
   handlers: ScheduleHandlers<A, E, R>,
 ): Effect.fn.Return<ScheduleResult, E, R> {
-  const nodes = new Map<string, ScheduleNode<A>>();
-  for (const node of graph.nodes) {
-    if (!nodes.has(node.id)) nodes.set(node.id, node);
-  }
-
-  const edges = graph.edges.filter(
-    ({ predecessor, dependent }) => nodes.has(predecessor) && nodes.has(dependent),
-  );
-  const outcomes = new Map<string, ScheduleOutcome>();
-  const nodeIndices = new Map<string, Graph.NodeIndex>();
+  const nodes = new Map<string, { readonly index: Graph.NodeIndex; readonly entry: ScheduledNode<A> }>();
   const pending = Graph.beginMutation(
-    Graph.directed<ScheduleNode<A>, ScheduleEdge>((mutable) => {
-      for (const node of nodes.values()) nodeIndices.set(node.id, Graph.addNode(mutable, node));
-      for (const edge of edges) {
-        const predecessor = nodeIndices.get(edge.predecessor);
-        const dependent = nodeIndices.get(edge.dependent);
-        if (predecessor !== undefined && dependent !== undefined) {
-          Graph.addEdge(mutable, predecessor, dependent, edge);
+    Graph.directed<ScheduledNode<A>, ScheduleEdge>((mutable) => {
+      for (const node of graph.nodes) {
+        if (nodes.has(node.id)) continue;
+        const entry = { node, settled: Deferred.makeUnsafe<ScheduleOutcome>(), predecessors: [] };
+        nodes.set(node.id, { index: Graph.addNode(mutable, entry), entry });
+      }
+      for (const edge of graph.edges) {
+        const source = nodes.get(edge.predecessor);
+        const target = nodes.get(edge.dependent);
+        if (source !== undefined && target !== undefined) {
+          target.entry.predecessors.push({
+            id: edge.predecessor,
+            required: edge.required,
+            settled: source.entry.settled,
+          });
+          Graph.addEdge(mutable, source.index, target.index, edge);
         }
       }
     }),
   );
 
+  // Walk the graph without running handlers. Retain the stable topological reporting order,
+  // and the cycle's residual edges (including its blocked tail) if preflight fails.
+  const ordered: ScheduledNode<A>[] = [];
   while (Graph.nodeCount(pending) > 0) {
     const ready = [...Graph.entries(Graph.nodes(pending))]
       .filter(([index]) => Graph.inDegree(pending, index) === 0)
-      .map(([, node]) => node)
-      .sort((left, right) => left.id.localeCompare(right.id));
+      .sort(([, left], [, right]) => left.node.id.localeCompare(right.node.id));
 
-    if (ready.length === 0 && !Graph.isAcyclic(pending)) {
+    if (ready.length === 0) {
       return {
         _tag: "Cycle",
         edges: [...Graph.values(Graph.edges(pending))]
@@ -82,25 +96,29 @@ export const runDependencySchedule = Effect.fnUntraced(function* <A, E, R>(
       };
     }
 
-    const settled = yield* Effect.forEach(
-      ready,
-      (node) => {
-        const blockedBy = edges.flatMap((edge) => {
-          if (edge.dependent !== node.id || !edge.required) return [];
-          const outcome = outcomes.get(edge.predecessor);
-          return outcome === "failed" || outcome === "blocked" ? [edge.predecessor] : [];
-        });
-        return handlers.run(node, blockedBy).pipe(Effect.map((outcome) => ({ id: node.id, outcome })));
-      },
-      { concurrency: handlers.concurrency ?? 1 },
-    );
-
-    for (const { id, outcome } of settled) {
-      outcomes.set(id, outcome);
-      const index = nodeIndices.get(id);
-      if (index !== undefined) Graph.removeNode(pending, index);
+    for (const [index, entry] of ready) {
+      ordered.push(entry);
+      Graph.removeNode(pending, index);
     }
   }
 
-  return { _tag: "Settled", outcomes };
+  const concurrency = Math.max(1, handlers.concurrency ?? 1);
+  const permits = yield* Semaphore.make(concurrency);
+  const results = yield* Effect.forEach(
+    ordered,
+    ({ node, settled, predecessors }) =>
+      Effect.gen(function* () {
+        const blockedBy: string[] = [];
+        for (const predecessor of predecessors) {
+          const outcome = yield* Deferred.await(predecessor.settled);
+          if (predecessor.required && outcome !== "succeeded") blockedBy.push(predecessor.id);
+        }
+        // Waiting for a predecessor must not consume a handler permit.
+        const outcome = yield* permits.withPermit(Effect.suspend(() => handlers.run(node, blockedBy)));
+        yield* Deferred.succeed(settled, outcome);
+        return [node.id, outcome] as const;
+      }),
+    { concurrency: concurrency === 1 ? 1 : "unbounded" },
+  );
+  return { _tag: "Settled", outcomes: new Map(results) };
 });

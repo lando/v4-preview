@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -9,62 +7,49 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
+import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import {
   APPLY_REMEDIATION,
   type BringUpOptions,
   GLOBAL_APPLY_REMEDIATION,
   bringUp,
-} from "../src/podman/bring-up.ts";
+} from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-nft.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "web",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("start-remediation"),
   name: "Start Remediation",
   slug: "start-remediation",
   root: AbsolutePath.make("/tmp/lando-start-remediation"),
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
   networking: { perAppBridge: { name: "start-remediation-network", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 /** Fake libpod API whose container start always fails with the given body. */
-const failingStartApi = (startBody: string): EngineHttpApi => ({
+const failingStartApi = (startBody: string, selectedPlan: AppPlan = plan): EngineHttpApi => ({
   request: (request) =>
     Effect.sync((): EngineHttpResponse => {
+      if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+        return { status: 200, body: "[]" };
+      }
       if (request.method === "GET" && request.path.startsWith("/networks/")) {
-        return { status: 200, body: "{}" };
+        const name = decodeURIComponent(request.path.slice("/networks/".length));
+        return { status: 200, body: JSON.stringify(ownedNetworkInspection(selectedPlan, name)) };
       }
       if (request.method === "GET" && request.path.endsWith("/json")) {
         return { status: 404, body: "{}" };
@@ -96,7 +81,7 @@ describe("bringUp start-failure remediation hook", () => {
       // When container start fails through bringUp.
       const error = await Effect.runPromise(
         bringUp(globalPlan, {
-          api: failingStartApi('{"message":"synthetic start failure"}'),
+          api: failingStartApi('{"message":"synthetic start failure"}', globalPlan),
           ctx,
           ...(declines ? { startFailureRemediation: () => undefined } : {}),
         }).pipe(Effect.flip),
@@ -188,9 +173,12 @@ describe("bringUp network-create remediation hook", () => {
   const networkCreateFailingApi: EngineHttpApi = {
     request: (request) =>
       Effect.succeed(
-        request.method === "GET" && (request.path.startsWith("/networks/") || request.path.endsWith("/json"))
-          ? { status: 404, body: "{}" }
-          : { status: 500, body: '{"message":"unable to execute \'nft\': netavark"}' },
+        request.method === "GET" && request.path.startsWith("/containers/json?")
+          ? { status: 200, body: "[]" }
+          : request.method === "GET" &&
+              (request.path.startsWith("/networks/") || request.path.endsWith("/json"))
+            ? { status: 404, body: "{}" }
+            : { status: 500, body: '{"message":"unable to execute \'nft\': netavark"}' },
       ),
   };
 
@@ -246,10 +234,12 @@ describe("bringUp provider identity", () => {
     const api: EngineHttpApi = {
       request: (request) =>
         Effect.succeed(
-          request.method === "GET" &&
-            (request.path.startsWith("/networks/") || request.path.endsWith("/json"))
-            ? { status: 404, body: "{}" }
-            : { status: 500, body: '{"message":"network create refused"}' },
+          request.method === "GET" && request.path.startsWith("/containers/json?")
+            ? { status: 200, body: "[]" }
+            : request.method === "GET" &&
+                (request.path.startsWith("/networks/") || request.path.endsWith("/json"))
+              ? { status: 404, body: "{}" }
+              : { status: 500, body: '{"message":"network create refused"}' },
         ),
     };
 

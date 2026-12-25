@@ -1,0 +1,56 @@
+---
+id: template-plugin
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 120000
+tags: [template, plugins, authoring]
+---
+
+# Create a Lando plugin
+
+Run `lando create plugin` on your host to get a standalone TypeScript project with a
+sample service and tests. Lando includes the SDK, compiler and type declarations.
+You can work offline without running `lando setup` or installing dependencies.
+
+<Guide>
+  <Scenario id="create-plugin">
+    From the parent directory, preview a new plugin in `lando-plugin-demo`.
+    With `--yes`, Lando uses the directory name as the package name and picks
+    the `bare` variant.
+
+    <Step name="preview">
+      <Run command="lando create plugin lando-plugin-demo --yes --dry-run" />
+    </Step>
+
+    The preview lists authored project files, including the SDK archive. It also
+    tells you that Lando will materialize the offline kit in `node_modules/` after
+    writing those files, without listing individual dependency files. After
+    creation, the result reports that the kit was materialized.
+    If the directory already contains files, choose a new or empty directory.
+    [An interrupted create](../../docs/guides/cli/create-project.mdx#if-a-create-is-interrupted)
+    doesn't get in the way: run the command again.
+    Leave off `--dry-run` to write the project.
+
+    <Step name="create">
+      <Run command="lando create plugin lando-plugin-demo --yes" />
+      <Verify file="lando-plugin-demo/package.json" expect={{ regex: "\"name\": \"lando-plugin-demo\"" }} />
+      <Verify file="lando-plugin-demo/node_modules/@types/bun/package.json" expect={{ regex: "@types/bun" }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+Open `lando-plugin-demo/src/service.ts` to find the sample greeting. From
+`lando-plugin-demo`, run `lando meta:plugin:test` to check the greeting and
+manifest before you change them. Keep the SDK archive under `vendor/` in version
+control so a fresh checkout can use the same SDK.
+
+## Choose a package name and variant
+
+Run `lando create plugin --describe` to see the questions. To create a scoped
+package, pass `--package=@acme/lando-plugin-demo`. Use `--variant=provider` and
+`--cspace=acme` to declare a provider named `acme-example` in the manifest.
+You still need to implement the provider.
+
+See [Scaffold a plugin](../../docs/guides/plugins/authoring-new-plugin.mdx)
+for all eight variants and [Test and build a plugin](../../docs/guides/plugins/test-and-build-plugin.mdx)
+to check your changes.

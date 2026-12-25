@@ -1,0 +1,17 @@
+name: scratch-fork-node
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    command:
+      - node
+      - -e
+      - 'const http = require("node:http");console.log("ALLOWED=" + (process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS || ""));http.createServer((_request, response) => response.end("ok")).listen(3000, "0.0.0.0")'
+    readiness:
+      kind: http
+      url: http://localhost:3000/
+      intervalSeconds: 1
+      retries: 30
+    routes:
+      - hostname: web.vite-share.lndo.site
+        scheme: http

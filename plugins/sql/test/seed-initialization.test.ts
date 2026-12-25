@@ -2,18 +2,24 @@ import { afterEach, expect, test } from "bun:test";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 
 import { executeDbCommand } from "../src/execute.ts";
-import { makeSqlTestDeps } from "./support/fakes.ts";
+import { makeSqlTestDeps, sqlResult } from "./support/fakes.ts";
 
 const harnesses: ReturnType<typeof makeSqlTestDeps>[] = [];
-const setup = () => {
-  const harness = makeSqlTestDeps({ password: "test-only", countStdout: "0" });
+const setup = (type = "mysql:8.0", version = "8.0") => {
+  const harness = makeSqlTestDeps({
+    type,
+    password: "test-only",
+    countStdout: "0",
+    observedVersion: version,
+    snapshotVersion: version,
+  });
   harnesses.push(harness);
   return harness;
 };
 afterEach(() => {
   for (const harness of harnesses.splice(0)) harness.dispose();
 });
-const input = { action: "seed", file: "dump.sql.gz", yes: false } as const;
+const input = { action: "seed", file: "dump.sql.gz" } as const;
 
 test("seed failure persists quarantine and refuses another claim", async () => {
   const harness = setup();
@@ -127,4 +133,38 @@ test("replacement after claim prevents all database mutation", async () => {
   expect(Exit.isFailure(exit)).toBe(true);
   expect(harness.transfers()).toHaveLength(0);
   expect(harness.lifecycle()).toEqual(["lock"]);
+});
+
+test.each([
+  ["mysql:8.0", "8.0"],
+  ["postgres:16", "16.6"],
+])("a snapshot seed waits for the empty %s database", async (type, version) => {
+  const harness = setup(type, version);
+  const steps: string[] = [];
+  let notReady = 2;
+  const deps = {
+    ...harness.deps,
+    resume: (...args: Parameters<typeof harness.deps.resume>) =>
+      harness.deps.resume(...args).pipe(Effect.tap(() => Effect.sync(() => steps.push("resume")))),
+    exec: (...args: Parameters<typeof harness.deps.exec>) => {
+      const [, command] = args;
+      if (!steps.includes("resume") || !/COUNT\(\*\)|information_schema/u.test(command.join(" ")))
+        return harness.deps.exec(...args);
+      if (notReady > 0) {
+        notReady -= 1;
+        steps.push("not-ready");
+        return sqlResult({ exitCode: 1, stdout: "", stderr: "Connection refused" });
+      }
+      steps.push("ready");
+      return harness.deps.exec(...args);
+    },
+  };
+
+  const result = await Effect.runPromise(
+    executeDbCommand(deps, { action: "seed", snapshotId: "before-reset" }),
+  );
+
+  expect(result.seedStatus).toBe("seeded");
+  expect(harness.restores()).toHaveLength(1);
+  expect(steps).toEqual(["resume", "not-ready", "not-ready", "ready"]);
 });

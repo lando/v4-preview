@@ -2,56 +2,53 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
-import { commonContainerLabels } from "../../src/plan.ts";
+import { ownedNetworkInspection } from "../network-inspection-fixture.ts";
+import { commonContainerLabels } from "../support/service-creation.ts";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-10-23T00:00:00Z"),
   source: "test",
   runtime: 4 as const,
 };
-export const service: ServicePlan = {
-  name: ServiceName.make("web"),
+
+export const service: ServicePlan = makeServicePlanFixture({
   type: "web",
   provider: ProviderId.make("docker"),
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
   metadata,
-  extensions: {},
-};
-export const plan: AppPlan = {
-  valueModel: 1,
+});
+const plan = makeExecutableAppPlanFixture({
   id: AppId.make("values"),
   name: "values",
   slug: "values",
   root: AbsolutePath.make("/tmp/lando-values"),
   provider: service.provider,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata,
-  extensions: {},
-};
-export const withService = (value: ServicePlan): AppPlan => ({ ...plan, services: { [value.name]: value } });
+  primaryService: undefined,
+});
+
+export { plan };
+export const withService = (value: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    ...plan,
+    services: { [value.name]: value },
+    primaryService: plan.primaryService,
+  });
 export const legacyPlan = (): AppPlan => {
   const { valueModel: _marker, ...legacy } = plan;
   return legacy;
 };
 export const ctx = { providerId: "docker", remediation: "Retry.", env: {} };
 
-export const fakeEngine = (existing?: AppPlan, initiallyRunning = true) => {
+export const fakeEngine = (existing?: AppPlanBase, initiallyRunning = true) => {
   const calls: EngineHttpRequest[] = [];
   let exists = existing !== undefined;
   let running = initiallyRunning;
@@ -60,6 +57,9 @@ export const fakeEngine = (existing?: AppPlan, initiallyRunning = true) => {
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         if (request.method === "GET" && request.path.endsWith("/json")) {
           return exists
             ? {
@@ -72,7 +72,10 @@ export const fakeEngine = (existing?: AppPlan, initiallyRunning = true) => {
               }
             : { status: 404, body: "{}" };
         }
-        if (request.path.startsWith("/networks/")) return { status: 200, body: "{}" };
+        if (request.path.startsWith("/networks/")) {
+          const name = decodeURIComponent(request.path.slice("/networks/".length));
+          return { status: 200, body: JSON.stringify(ownedNetworkInspection(plan, name)) };
+        }
         if (request.method === "DELETE") {
           exists = false;
           return { status: 204, body: "" };

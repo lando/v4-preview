@@ -1,5 +1,6 @@
-import type { PluginManifest } from "@lando/sdk/schema";
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { LandofileProvenance } from "@lando/landofile/provenance";
+import { selectAppFeatureServices } from "@lando/sdk/app-features";
+import type { LandofileShape, PluginManifest } from "@lando/sdk/schema";
 import type { PluginRegistry } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
 import {
@@ -7,19 +8,17 @@ import {
   declarePreparedAppFeature,
   prepareAppFeatures,
 } from "../services/app-feature-preparation.ts";
-import {
-  orderAppFeatures,
-  selectAppFeatureServices,
-  snapshotAppFeatureEnv,
-} from "../services/app-feature-selection.ts";
+import { orderAppFeatures, snapshotAppFeatureEnv } from "../services/app-feature-selection.ts";
 import type { ComposeAppFeature } from "../services/app-feature-types.ts";
+import { appFeatureError } from "./app-feature-error.ts";
 import { type ServiceEndpointProjection, blockContributions } from "./endpoint-availability.ts";
 import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
-import { appFeatureError, contributionId } from "./service-types.ts";
+import { contributionId } from "./service-types.ts";
 
 export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
   readonly rows: Map<string, ServiceEndpointProjection>;
   readonly landofile: LandofileShape;
+  readonly provenance?: LandofileProvenance | undefined;
   readonly manifests: readonly PluginManifest[];
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
   readonly appName: string;
@@ -31,7 +30,7 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
   const allNames = [...input.rows.keys()];
   const record = (error: unknown) => {
     const reasons = appFeatureError(input.appRoot, error).issues.map((issue) =>
-      attributePlannerIssue(input.landofile, { ...issue, rule: "landofile.service" }),
+      attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
     );
     issues.push(...reasons);
     return reasons;
@@ -47,7 +46,7 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
         blockContributions(input.rows, allNames, record(loaded.failure));
         continue;
       }
-      appFeatures.push({ id, definition: loaded.success, pluginId: manifest.name });
+      appFeatures.push({ id, ...loaded.success });
     }
   }
   const services = [...input.rows.values()].flatMap((row) =>
@@ -72,10 +71,17 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
       if (feature.definition.selectors?.fromConfig !== undefined) {
         blockContributions(input.rows, allNames, missingReasons);
       } else {
-        const selected = yield* selectAppFeatureServices(feature, {
-          ...selectionInput,
-          env: environment.env,
-        }).pipe(Effect.result);
+        const selected = yield* selectAppFeatureServices(
+          {
+            featureId: feature.id,
+            selectors: feature.definition.selectors,
+            config: feature.config,
+          },
+          {
+            ...selectionInput,
+            env: environment.env,
+          },
+        ).pipe(Effect.result);
         if (Result.isSuccess(selected)) blockContributions(input.rows, selected.success, missingReasons);
         else blockContributions(input.rows, allNames, record(selected.failure));
       }
@@ -85,7 +91,9 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
   const result = yield* prepareAppFeatures(selectionInput);
   for (const failure of result.errors) {
     const reasons = record(failure.error);
-    const names = failure.feature.definition.selectors?.fromConfig === undefined ? [] : allNames;
+    const dynamic =
+      failure.feature.definition.selectors?.fromConfig ?? failure.feature.definition.mutates?.fromConfig;
+    const names = dynamic === undefined ? [] : allNames;
     blockContributions(input.rows, names, reasons);
   }
   const activations: PreparedAppFeature[] = [];
@@ -99,10 +107,10 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
     for (const name of activation.selectedServices) {
       const row = input.rows.get(name);
       const added = declared.success.contributions[name];
-      if (row === undefined || row.contributions._tag === "Unavailable" || added === undefined) continue;
+      if (row === undefined || added === undefined) continue;
       input.rows.set(name, {
         ...row,
-        contributions: { _tag: "Available", value: [...row.contributions.value, ...added] },
+        contributions: { ...row.contributions, value: [...row.contributions.value, ...added] },
       });
     }
   }

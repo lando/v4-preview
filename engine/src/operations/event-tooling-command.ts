@@ -1,13 +1,29 @@
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
-import type { AppPlan, ToolingTaskShape } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  ToolingInputRevision,
+  ToolingInvocationInput,
+  ToolingTaskShape,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
 
+import { inlineScratchInvocation } from "../services/event-command-executor.ts";
+import { EventInvocationSignal } from "./event-invocation.ts";
 import { runBracketedInvocations } from "./tooling-bracket.ts";
-import { compileToolingInvocations } from "./tooling-compile.ts";
+import { prepareToolingInvocation } from "./tooling-prepare.ts";
+
+export interface EventToolingInvocation {
+  readonly plan: AppPlan;
+  readonly name: string;
+  readonly task: ToolingTaskShape;
+  readonly input: ToolingInvocationInput;
+  readonly expectedInputRevision?: ToolingInputRevision;
+  /** The step's own `flags.yes`; the outer command's answer is never passed here. */
+  readonly yes?: boolean;
+}
 
 /**
  * Runs a canonical `app:<task>` command reached from an event `command:` step.
@@ -17,37 +33,45 @@ import { compileToolingInvocations } from "./tooling-compile.ts";
  * active-frame guard rather than recursing. The authored `arguments` declaration is kept so
  * a task that refuses positionals still refuses them here.
  */
-export const runEventToolingCommand = Effect.fnUntraced(function* (
-  plan: AppPlan,
-  name: string,
-  task: ToolingTaskShape,
-  raw: ReadonlyArray<string>,
-) {
+export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventToolingInvocation) {
+  const { plan, name, task } = input;
+  const signal = yield* EventInvocationSignal;
+  const scratch = yield* inlineScratchInvocation(plan);
   const client = yield* resolveConnectionClientTask({
     plan,
     name,
     task,
     sites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], ["tooling", name]),
   });
-  const resolved = yield* resolveToolingTaskShape(client.task, {}, client.sites);
-  return yield* compileToolingInvocations({
+  const options = {
     name,
     lookupKey: name,
-    task: resolved,
-    args: raw,
+    task: client.task,
+    input: input.input,
+    yes: input.yes,
+    ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
+    ...(input.expectedInputRevision === undefined
+      ? {}
+      : { expectedInputRevision: input.expectedInputRevision }),
     cwd: String(plan.root),
+    ...(signal === undefined ? {} : { signal }),
     source: {
       path: toolingSourcePathForPlan(plan, name),
       task: name,
     },
-  }).pipe(
+  };
+  return yield* prepareToolingInvocation({ plan, options, sites: client.sites }).pipe(
     Effect.flatMap((compiled) =>
       runBracketedInvocations({
         plan,
         tool: name,
         lookupKey: name,
+        bracketService: compiled.bracketService,
         invocations: compiled.invocations,
+        authorizeHost: compiled.authorizeHost,
         requiresProvider: requiresProvider(compiled.normalized),
+        redactionTokens: compiled.redactionTokens,
+        ...(signal === undefined ? {} : { signal }),
       }),
     ),
   );

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { AppId, ServiceName } from "@lando/sdk/schema";
-import { Effect, Stream } from "effect";
+import { EventService, type LandoEvent } from "@lando/sdk/services";
+import { Effect, Layer, type Scope, Stream } from "effect";
 import { listAppliedPlans, persistAppliedPlan } from "../src/applied-state.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
 import { webFor, withInventory } from "./resource-ownership-support.ts";
@@ -17,6 +18,7 @@ for (const operation of ["stop", "destroy", "inspect", "logs"] as const) {
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           platform: "linux",
+          env: {},
           appliedPlanState: state,
           appliedPlanStateDir: `${root}/plugin-state`,
           dockerApi: {
@@ -25,8 +27,9 @@ for (const operation of ["stop", "destroy", "inspect", "logs"] as const) {
             request: (request) =>
               Effect.succeed({
                 status: request.method === "GET" ? 200 : 204,
-                body:
-                  request.method === "GET"
+                body: request.path.startsWith("/containers/json?")
+                  ? "[]"
+                  : request.method === "GET"
                     ? JSON.stringify({
                         Id: "b-native",
                         State: { Status: "running", Running: true },
@@ -56,16 +59,18 @@ for (const operation of ["stop", "destroy", "inspect", "logs"] as const) {
         }),
       );
       const target = { app: b.id, service: ServiceName.make("web") };
-      const action =
+      const action: Effect.Effect<unknown, unknown, Scope.Scope> =
         operation === "stop"
-          ? provider.stop(target)
+          ? provider.bringDown({ app: b.id }, { containers: "stop" })
           : operation === "destroy"
-            ? provider.destroy({ app: b.id }, { volumes: false })
+            ? provider.bringDown({ app: b.id }, { containers: "remove", volumes: false })
             : operation === "inspect"
               ? provider.inspect(target)
               : Stream.runCollect(provider.logs(target, { follow: false, tail: 10 }));
       await Effect.runPromise(action.pipe(Effect.scoped));
-      const refusal = await Effect.runPromise(provider.stop({ ...target, app: a.id }).pipe(Effect.flip));
+      const refusal = await Effect.runPromise(
+        provider.bringDown({ app: a.id }, { containers: "stop" }).pipe(Effect.flip),
+      );
       expect(refusal).toMatchObject({ _tag: "ProviderUnavailableError", operation: "applied-state.read" });
       expect(refusal.message).toContain(path);
     });
@@ -80,7 +85,7 @@ test("strict inventory preserves B and reports unreadable A by filename and path
     await writeFile(path, "invalid json");
     const inventory = await Effect.runPromise(listAppliedPlans(state, `${root}/plugin-state`));
     expect(inventory.plans.map((item) => item.id)).toEqual([b.id]);
-    expect(inventory.unreadable).toEqual([{ appId: plan.id, path }]);
+    expect(inventory.unreadable).toEqual([{ appId: plan.id, path, reason: "unreadable" }]);
   });
 });
 
@@ -97,6 +102,7 @@ test("ownership sweep skips and reports unreadable A while removing B's labeled 
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
+        env: {},
         appliedPlanState: state,
         appliedPlanStateDir: `${root}/plugin-state`,
         dockerApi: {
@@ -135,8 +141,24 @@ test("ownership sweep skips and reports unreadable A while removing B's labeled 
         },
       }),
     );
+    const warnings: LandoEvent[] = [];
     const result = await Effect.runPromise(
-      provider.cleanupOwnedResources?.(root, { volumes: false }) ?? Effect.die("missing cleanup"),
+      (provider.cleanupOwnedResources?.(root, { volumes: false }) ?? Effect.die("missing cleanup")).pipe(
+        Effect.provide(
+          Layer.mock(EventService, { publish: (event) => Effect.sync(() => void warnings.push(event)) }),
+        ),
+      ),
+    );
+    expect(warnings).toMatchObject(
+      [
+        ["container", "lando-owned--web"],
+        ["network", "lando-owned"],
+      ].map(([kind, resource]) => ({
+        _tag: "message.warn",
+        code: "LANDO_RESOURCES_SKIPPED",
+        context: { app: "owned", provider: "docker", kind, resource },
+        remediation: expect.stringContaining(path),
+      })),
     );
     expect(result.servicesRemoved).toEqual([ServiceName.make("web")]);
     expect(result.skipped?.map((entry) => entry.appId)).toEqual([a.id, a.id]);

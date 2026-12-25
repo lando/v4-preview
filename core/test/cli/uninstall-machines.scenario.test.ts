@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { classifyManagedProviderMachine } from "@lando/engine/runtime/managed-provider-machine";
-import { Effect } from "effect";
-
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { metaUninstallSpec as declarativeUninstallSpec } from "../../src/cli/command-specs/meta/uninstall.ts";
+import { Effect } from "effect";
+import { metaUninstallSpec as declarativeUninstallSpec } from "../../src/cli/command-specs/meta-basic.ts";
 
 const metaUninstallSpec = {
   ...declarativeUninstallSpec,
   run: (input: Parameters<typeof declarativeUninstallSpec.run>[0]) =>
     declarativeUninstallSpec.run(input).pipe(Effect.provide(PrivateFileAccessService.layer)),
 };
+
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
 const seedSetupState = (userDataRoot: string, machine: unknown): void => {
@@ -49,7 +49,6 @@ describe("lando uninstall provider-machine teardown (scenario)", () => {
             classifyManagedProviderMachine(root, undefined, "win32"),
           _userCacheRoot: userCacheRoot,
           _execPath: join(root, "lando"),
-          _cgroupsDelegatePath: join(root, "delegate.conf"),
           _shellProfilePath: join(root, ".profile"),
           _exists: () => false,
           _remove: async () => {},
@@ -86,7 +85,6 @@ describe("lando uninstall provider-machine teardown (scenario)", () => {
             classifyManagedProviderMachine(root, undefined, "win32"),
           _userCacheRoot: userCacheRoot,
           _execPath: join(root, "lando"),
-          _cgroupsDelegatePath: join(root, "delegate.conf"),
           _shellProfilePath: join(root, ".profile"),
           _exists: () => false,
           _remove: async () => {},
@@ -126,7 +124,6 @@ describe("lando uninstall provider-machine teardown (scenario)", () => {
             classifyManagedProviderMachine(root, undefined, "win32"),
           _userCacheRoot: userCacheRoot,
           _execPath: join(root, "lando"),
-          _cgroupsDelegatePath: join(root, "delegate.conf"),
           _shellProfilePath: join(root, ".profile"),
           _exists: () => false,
           _remove: async () => {},

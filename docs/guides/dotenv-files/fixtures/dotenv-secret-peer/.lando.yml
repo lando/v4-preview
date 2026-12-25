@@ -1,0 +1,13 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.web.dotenv.values.DB_PASSWORD
+name: dotenv-secret-peer
+primary: web
+services:
+  web:
+    type: "php:8.4"
+    dotenv:
+      values:
+        DB_PASSWORD: "{{ services.database.creds.password }}"
+  database:
+    type: "mariadb:11.4"
+    creds:
+      password: '${secret:DB_PASSWORD}'

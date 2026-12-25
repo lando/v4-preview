@@ -1,8 +1,8 @@
 name: task-events-body-fails
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 tooling:
   build:
     service: ":host"

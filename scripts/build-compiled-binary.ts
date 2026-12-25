@@ -1,23 +1,33 @@
 #!/usr/bin/env bun
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { CONTAINER_HELPER_ARCHES } from "@lando/container-runtime/container-helper";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import { containerHelperNotices } from "@lando/container-runtime/container-helper/notices";
+import {
+  CONTAINER_HELPER_SOURCE_DIGEST_PATH,
+  CONTAINER_HELPER_SOURCE_ROOT,
+  containerHelperSourceDigest,
+} from "@lando/container-runtime/container-helper/source";
 import { Effect } from "effect";
 
-import { resolveContainerHelper } from "../core/src/container-helper/assets.ts";
-import { containerHelperNotices } from "../core/src/container-helper/notices.ts";
-import { CONTAINER_HELPER_SOURCE_ROOT } from "../core/src/container-helper/source.ts";
-
+import { preservedSymlinksMessage } from "../core/bin/preserve-symlinks.ts";
+import { fingerprintCompiledDecoderAsts } from "../core/src/cli/compiled-decoder-fingerprint.ts";
+import { COMPILED_DECODER_ASTS } from "../core/src/cli/compiled-decoder-targets.ts";
+import * as generatedCompiledDecoders from "../core/src/cli/generated/compiled-decoders.mjs";
+import { packAuthoringKit } from "../core/src/plugins/authoring-kit/pack.ts";
+import { loadWorkspaceAuthoringKit } from "../core/src/plugins/authoring-kit/plan-source.ts";
 import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform } from "./ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
+import { buildWithCompiledBinarySourceReceipt } from "./compiled-binary-source-receipt.ts";
 import { CompiledBinaryVersionError, resolveCompiledBinaryVersion } from "./compiled-binary-version.ts";
 import { WINDOWS_BRANDING, windowsPeVersion } from "./windows-branding.ts";
 
-export { CompiledBinaryVersionError } from "./compiled-binary-version.ts";
 export { createOpenTuiPruningPlugin, resolveOpenTuiNativeImport } from "./compiled-binary-bundle.ts";
+export { CompiledBinaryVersionError } from "./compiled-binary-version.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_OUTFILE = resolve(REPO_ROOT, "core/dist/lando");
@@ -31,6 +41,48 @@ export interface CompiledBinaryOptions {
 
 export type CompiledBinaryBuildRunner = (config: Bun.BuildConfig) => Promise<Bun.BuildOutput>;
 export type ContainerHelperAssetBuilder = (stagingDir: string) => Promise<readonly string[]>;
+export type PluginAuthoringKitAssetBuilder = (
+  stagingDir: string,
+  target: string,
+) => Promise<readonly string[]>;
+
+/**
+ * Replaceable build inputs. Tests stub the asset preparation steps so a
+ * configuration assertion never packs the real helper or authoring kit.
+ */
+export interface CompiledBinaryDependencies {
+  readonly build?: CompiledBinaryBuildRunner;
+  readonly prepareHelperAssets?: ContainerHelperAssetBuilder;
+  readonly prepareAuthoringKit?: PluginAuthoringKitAssetBuilder;
+  /** Release target id of the machine running the build. */
+  readonly host?: string;
+  /** Fingerprint recorded in the generated decoder module; tests inject a stale value. */
+  readonly compiledDecoderFingerprint?: string;
+}
+
+class CompiledDecoderStaleError extends Error {
+  override readonly name = "CompiledDecoderStaleError";
+}
+
+const assertCompiledDecodersCurrent = (recorded: string | undefined): void => {
+  if (recorded === fingerprintCompiledDecoderAsts(COMPILED_DECODER_ASTS)) return;
+  throw new CompiledDecoderStaleError(
+    "Generated schema decoders in core/src/cli/generated/ were built from different schemas than this checkout. Run `bun run codegen`, then retry.",
+  );
+};
+
+/**
+ * A helper directory written by `build:container-helper` records the source digest it was built
+ * from; refuse to embed one built from other sources. Test stubs record no digest and pass.
+ */
+const assertHelperOverrideCurrent = async (dir: string): Promise<void> => {
+  const recorded = Bun.file(resolve(dir, basename(CONTAINER_HELPER_SOURCE_DIGEST_PATH)));
+  if (!(await recorded.exists())) return;
+  if ((await recorded.text()).trim() === (await containerHelperSourceDigest())) return;
+  throw new Error(
+    `The container helper in LANDO_CONTAINER_HELPER_DIR (${dir}) was built from different sources than core/container-helper. Run \`bun run --filter='@lando/core' build:container-helper\` and point LANDO_CONTAINER_HELPER_DIR at core/container-helper/dist, or unset it.`,
+  );
+};
 
 /**
  * Gzips the prebuilt static helper for every Linux arch into embeddable assets
@@ -38,9 +90,9 @@ export type ContainerHelperAssetBuilder = (stagingDir: string) => Promise<readon
  * `bun run build:container-helper`, which builds them with Lando.
  */
 export const buildContainerHelperAssets: ContainerHelperAssetBuilder = async (stagingDir) => {
-  await containerHelperNotices(
-    process.env.LANDO_CONTAINER_HELPER_DIR ?? resolve(CONTAINER_HELPER_SOURCE_ROOT, "dist"),
-  );
+  const override = process.env.LANDO_CONTAINER_HELPER_DIR;
+  if (override !== undefined) await assertHelperOverrideCurrent(override);
+  await containerHelperNotices(override ?? resolve(CONTAINER_HELPER_SOURCE_ROOT, "dist"));
   const assets: string[] = [];
   for (const arch of CONTAINER_HELPER_ARCHES) {
     const helper = await Effect.runPromise(
@@ -51,6 +103,21 @@ export const buildContainerHelperAssets: ContainerHelperAssetBuilder = async (st
     assets.push(asset);
   }
   return assets;
+};
+
+/**
+ * Packs the authoring dependency tree the compiled binary carries, so a scaffolded plugin
+ * project is editor-ready offline. `@typescript/native` installs as `typescript`, and the
+ * payload includes the target's native compiler package.
+ */
+export const buildPluginAuthoringKitAssets: PluginAuthoringKitAssetBuilder = async (stagingDir, target) => {
+  const plan = await loadWorkspaceAuthoringKit({ target });
+  const packed = await packAuthoringKit(plan);
+  const descriptorPath = resolve(stagingDir, packed.descriptorName);
+  const archivePath = resolve(stagingDir, packed.archiveName);
+  await writeFile(descriptorPath, packed.descriptor);
+  await writeFile(archivePath, packed.archive);
+  return [descriptorPath, archivePath];
 };
 
 export class CompiledBinaryBuildError extends Error {
@@ -118,10 +185,15 @@ const emitMetafileMarkdown = async (options: CompiledBinaryOptions): Promise<voi
 
 export const buildCompiledBinary = async (
   options: CompiledBinaryOptions,
-  build: CompiledBinaryBuildRunner = (config) => Bun.build(config),
-  prepareHelperAssets: ContainerHelperAssetBuilder = buildContainerHelperAssets,
-  host: string = hostTarget(),
+  dependencies: CompiledBinaryDependencies = {},
 ): Promise<Bun.BuildOutput> => {
+  const build = dependencies.build ?? ((config) => Bun.build(config));
+  const prepareHelperAssets = dependencies.prepareHelperAssets ?? buildContainerHelperAssets;
+  const prepareAuthoringKit = dependencies.prepareAuthoringKit ?? buildPluginAuthoringKitAssets;
+  const host = dependencies.host ?? hostTarget();
+  assertCompiledDecodersCurrent(
+    dependencies.compiledDecoderFingerprint ?? generatedCompiledDecoders.fingerprint,
+  );
   const platform = platformFor(options.target ?? hostTarget());
   const version = resolveCompiledBinaryVersion({
     ...(options.version === undefined ? {} : { explicit: options.version }),
@@ -135,20 +207,29 @@ export const buildCompiledBinary = async (
       );
     }
     const helperAssets = await prepareHelperAssets(stagingDir);
+    const authoringKitAssets = await prepareAuthoringKit(stagingDir, platform.id);
     const output = await build({
       ...compiledBinaryBundleConfig(platform.id, version, [
         resolve(REPO_ROOT, "core/bin/lando.ts"),
         ...helperAssets,
+        ...authoringKitAssets,
       ]),
-      // Bun 1.4 compiled binaries no longer auto-load tsconfig.json / package.json.
       compile: {
         target: bunTargetFor(platform),
         outfile: options.outfile,
-        // Baked into the executable: eval(), new Function(), node:vm, data: imports, eval Workers
-        // and source-returning plugins all throw. Lando has none; the jq engine is an AST
-        // interpreter and .lando.ts / recipe.ts load through file-path import(). BUN_BE_BUN=1
+        // External author imports need package manifests, read on demand at import time.
+        // With dotenv autoload on, Bun 1.4 also reads the cwd's package.json at startup and
+        // prints parse errors for a malformed one, so these flags must change together;
+        // compiled-project-isolation.integration.test.ts fails if that coupling returns.
+        autoloadPackageJson: true,
+        autoloadDotenv: false,
+        autoloadBunfig: false,
+        autoloadTsconfig: false,
+        // Baked into the executable: eval() and the Function constructors throw. Not `=strict`:
+        // from Bun 1.4.4 that level also refuses every JS/TS file a compiled executable imports
+        // from disk, which is how .lando.ts, recipe.ts, and installed plugins load. BUN_BE_BUN=1
         // re-entry runs Bun without this flag, so the host-shell --eval path keeps working.
-        execArgv: ["--disallow-code-generation-from-strings=strict"],
+        execArgv: ["--disallow-code-generation-from-strings"],
         // Bun applies PE branding only on Windows hosts; CI uses native Windows runners.
         ...(isWindowsCiPlatform(platform) && isWindowsCiPlatform({ id: host })
           ? { windows: { ...WINDOWS_BRANDING, version: windowsPeVersion(version) } }
@@ -222,10 +303,31 @@ export const parseCompiledBinaryArgs = (
 };
 
 if (import.meta.main) {
+  // Package scripts run this from core/, where the repo-root bunfig preload does not apply.
+  const preservedSymlinks = preservedSymlinksMessage(process.env, process.execArgv);
+  if (preservedSymlinks !== undefined) {
+    console.error(preservedSymlinks);
+    process.exit(1);
+  }
   try {
-    await buildCompiledBinary(parseCompiledBinaryArgs(Bun.argv.slice(2)));
+    const options = parseCompiledBinaryArgs(Bun.argv.slice(2));
+    const windows = isWindowsCiPlatform(platformFor(options.target ?? hostTarget()));
+    const extension = windows ? ".exe" : "";
+    const binary = resolve(
+      windows && !options.outfile.endsWith(extension) ? `${options.outfile}${extension}` : options.outfile,
+    );
+    // Distribution jobs may publish the entire output directory.
+    if (binary === `${DEFAULT_OUTFILE}${extension}`) {
+      await buildWithCompiledBinarySourceReceipt(REPO_ROOT, binary, () => buildCompiledBinary(options));
+    } else await buildCompiledBinary(options);
   } catch (error) {
-    if (!(error instanceof CompiledBinaryBuildError || error instanceof CompiledBinaryVersionError)) {
+    if (
+      !(
+        error instanceof CompiledBinaryBuildError ||
+        error instanceof CompiledBinaryVersionError ||
+        error instanceof CompiledDecoderStaleError
+      )
+    ) {
       throw error;
     }
     console.error(error.message);

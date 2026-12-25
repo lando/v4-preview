@@ -4,7 +4,20 @@ import {
   ConfigTranslateMatch,
   LandofileLayer,
 } from "@lando/sdk/schema";
+import {
+  type UiKvItem,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiDocument,
+  uiKv,
+  uiList,
+  uiRows,
+  uiSection,
+  uiTable,
+} from "@lando/sdk/ui";
 import { Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export type AppConfigTranslateFormat = "yaml" | "table" | "json";
 
@@ -74,8 +87,68 @@ const DIAGNOSTIC_GLYPH = {
   "needs-review": "?",
 } as const;
 
-const diagnosticComment = (diagnostic: ConfigTranslateDiagnostic): string =>
-  `# ${DIAGNOSTIC_GLYPH[diagnostic.kind]} ${diagnostic.message} (${diagnostic.sourceId}:${diagnostic.keyPath.join(".")})`;
+const DIAGNOSTIC_ORDER = [
+  "unsupported",
+  "non-portable",
+  "needs-review",
+  "dropped",
+  "rewritten",
+  "generated",
+] as const;
+
+// Comment every physical line, including multiline plugin messages and paths.
+const comment = (text: string): string =>
+  text
+    .split(/\r\n|[\n\r\u2028\u2029]/u)
+    .map((line) => `# ${line}`)
+    .join("\n");
+
+export const renderTranslateDiagnostics = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): string => {
+  if (diagnostics.length === 0) return "";
+  const groups = new Map<
+    string,
+    { readonly diagnostic: ConfigTranslateDiagnostic; readonly leaves: Array<string | number> }
+  >();
+  for (const diagnostic of diagnostics) {
+    const parent = diagnostic.keyPath.length === 0 ? null : diagnostic.keyPath.slice(0, -1);
+    const key = JSON.stringify([
+      diagnostic.kind,
+      diagnostic.sourceId,
+      parent,
+      diagnostic.message,
+      diagnostic.remediation,
+    ]);
+    const leaf = diagnostic.keyPath.at(-1);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { diagnostic, leaves: leaf === undefined ? [] : [leaf] });
+    else if (leaf !== undefined) group.leaves.push(leaf);
+  }
+  const summary = DIAGNOSTIC_ORDER.flatMap((kind) => {
+    const count = diagnostics.filter((diagnostic) => diagnostic.kind === kind).length;
+    if (count === 0) return [];
+    const blocking = kind === "unsupported" || kind === "non-portable";
+    return [`${count} ${kind}${blocking ? " (blocks --write)" : ""}`];
+  }).join(", ");
+  const grouped = [...groups.values()];
+  return [
+    comment(summary),
+    ...DIAGNOSTIC_ORDER.flatMap((kind) =>
+      grouped
+        .filter(({ diagnostic }) => diagnostic.kind === kind)
+        .map(({ diagnostic, leaves }) => {
+          const path =
+            leaves.length > 1
+              ? [...diagnostic.keyPath.slice(0, -1), `{${leaves.join(", ")}}`].join(".")
+              : diagnostic.keyPath.join(".");
+          const remediation =
+            kind === "generated" || kind === "rewritten" ? undefined : diagnostic.remediation;
+          return comment(
+            `${DIAGNOSTIC_GLYPH[kind]} [${kind}] ${diagnostic.message} (${diagnostic.sourceId}:${path})${remediation === undefined ? "" : `\n  Next: ${remediation}`}`,
+          );
+        }),
+    ),
+  ].join("\n");
+};
 
 const renderAnnotated = (
   header: string,
@@ -84,9 +157,13 @@ const renderAnnotated = (
 ): string =>
   [
     header,
-    ...diagnostics.map(diagnosticComment),
-    ...(deletions.length > 0 ? [`# deletions: ${deletions.map((item) => item.sourceId).join(", ")}`] : []),
-  ].join("\n");
+    renderTranslateDiagnostics(diagnostics),
+    ...(deletions.length > 0
+      ? [comment(`deletions: ${deletions.map((item) => item.sourceId).join(", ")}`)]
+      : []),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 /**
  * A single target reads as the bare Landofile; several targets are labeled with
@@ -100,36 +177,153 @@ export const renderTranslateTargets = (targets: ReadonlyArray<AppConfigTranslate
   return targets.map((target) => `# ${target.path}\n${target.content.replace(/\n$/u, "")}`).join("\n\n");
 };
 
+const DIAGNOSTIC_TONE: Readonly<Record<ConfigTranslateDiagnostic["kind"], UiTone>> = {
+  generated: "ok",
+  rewritten: "info",
+  dropped: "warn",
+  "needs-review": "warn",
+  "non-portable": "error",
+  unsupported: "error",
+};
+
+const diagnosticRows = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): ReadonlyArray<UiRow> =>
+  DIAGNOSTIC_ORDER.flatMap((kind) =>
+    diagnostics
+      .filter((diagnostic) => diagnostic.kind === kind)
+      .map((diagnostic): UiRow => {
+        const path = diagnostic.keyPath.join(".");
+        const remediation = kind === "generated" || kind === "rewritten" ? undefined : diagnostic.remediation;
+        return {
+          label: `${diagnostic.sourceId}:${path}`,
+          tone: DIAGNOSTIC_TONE[kind],
+          value: `[${kind}] ${diagnostic.message}`,
+          ...(remediation === undefined ? {} : { remedy: remediation }),
+        };
+      }),
+  );
+
 export const renderConfigTranslateResult = (
   result: AppConfigTranslateResult,
   _format: AppConfigTranslateFormat = "yaml",
+  ctx?: RenderContext,
 ): string => {
   switch (result.mode) {
     case "list":
-      return result.translators.length === 0
-        ? "No config translators are installed."
-        : result.translators
-            .map(
-              (translator) => `${translator.id}\t${translator.inputKinds.join(", ")}\t${translator.summary}`,
-            )
-            .join("\n");
+      return renderUiResult(
+        uiDocument({
+          title: "Config translators",
+          tone: "info",
+          ...(result.translators.length === 0 ? {} : { subtitle: `${result.translators.length} installed` }),
+          blocks: [
+            uiTable(
+              ["Translator", "Inputs", "Summary"],
+              result.translators.map((translator) => [
+                translator.id,
+                translator.inputKinds.join(", "),
+                translator.summary,
+              ]),
+              { empty: "No config translators are installed." },
+            ),
+          ],
+        }),
+        ctx,
+        () =>
+          result.translators.length === 0
+            ? "No config translators are installed."
+            : result.translators
+                .map(
+                  (translator) =>
+                    `${translator.id}\t${translator.inputKinds.join(", ")}\t${translator.summary}`,
+                )
+                .join("\n"),
+      );
     case "detect":
-      return result.matches.length === 0
-        ? "No config translator matches detected."
-        : result.matches
-            .map((match) => `${match.translator}\t${match.confidence}\t${match.sourceIds.join(", ")}`)
-            .join("\n");
+      return renderUiResult(
+        uiDocument({
+          title: "Detected config translators",
+          tone: result.matches.length > 0 ? "ok" : "info",
+          ...(result.matches.length === 0
+            ? {}
+            : { subtitle: `${result.matches.length} match${result.matches.length === 1 ? "" : "es"}` }),
+          blocks: [
+            uiTable(
+              ["Translator", "Confidence", "Sources"],
+              result.matches.map((match) => [
+                match.translator,
+                String(match.confidence),
+                match.sourceIds.join(", "),
+              ]),
+              { empty: "No config translator matches detected." },
+            ),
+          ],
+        }),
+        ctx,
+        () =>
+          result.matches.length === 0
+            ? "No config translator matches detected."
+            : result.matches
+                .map((match) => `${match.translator}\t${match.confidence}\t${match.sourceIds.join(", ")}`)
+                .join("\n"),
+      );
     case "preview":
       return result.diagnostics.length === 0 && result.deletions.length === 0
         ? result.content
         : renderAnnotated(result.content.replace(/\n$/u, ""), result.diagnostics, result.deletions);
     case "write": {
-      const header = [
-        ...result.written.map((path) => `${path}: wrote ${result.target} Landofile layer.`),
-        ...result.removed.map((path) => `${path}: removed translated source.`),
-        ...result.backups.map((path) => `# backup: ${path}`),
-      ].join("\n");
-      return renderAnnotated(header, result.diagnostics, result.deletions);
+      const needsReview = result.diagnostics.filter((item) => item.kind === "needs-review").length;
+      const dropped = result.diagnostics.filter((item) => item.kind === "dropped").length;
+      const kv: UiKvItem[] = [
+        { label: "Target", value: result.target },
+        {
+          label: "Receipt",
+          value: `${result.written.length} written, ${result.removed.length} removed, ${result.backups.length} backup${result.backups.length === 1 ? "" : "s"}`,
+        },
+        ...(needsReview > 0 || dropped > 0
+          ? [
+              {
+                label: "Review",
+                value: `${needsReview} needs-review, ${dropped} dropped`,
+                tone: "warn" as const,
+              },
+            ]
+          : []),
+      ];
+      const sections: UiSection[] = [];
+      if (result.written.length > 0) sections.push(uiSection("Written", [uiList(result.written)]));
+      if (result.removed.length > 0) sections.push(uiSection("Removed", [uiList(result.removed)]));
+      if (result.backups.length > 0) sections.push(uiSection("Backups", [uiList(result.backups)]));
+      const rows = diagnosticRows(result.diagnostics);
+      if (rows.length > 0) sections.push(uiSection("Diagnostics", [uiRows(rows)]));
+      if (result.deletions.length > 0) {
+        sections.push(uiSection("Deletions", [uiList(result.deletions.map((item) => item.sourceId))]));
+      }
+      return renderUiResult(
+        uiDocument({
+          title: "Config translated",
+          tone: needsReview > 0 || dropped > 0 ? "warn" : "ok",
+          blocks: [uiKv(kv)],
+          ...(sections.length === 0 ? {} : { sections }),
+          nextSteps: ["lando app:config:lint"],
+        }),
+        ctx,
+        () => {
+          const header = [
+            ...result.written.map((path) => comment(`${path}: wrote ${result.target} Landofile layer.`)),
+            ...result.removed.map((path) => comment(`${path}: removed translated source.`)),
+          ].join("\n");
+          return [
+            renderAnnotated(header, result.diagnostics, result.deletions),
+            comment(
+              `Receipt: ${result.written.length} written, ${result.removed.length} removed, ${result.backups.length} backup${result.backups.length === 1 ? "" : "s"}`,
+            ),
+            ...result.backups.map((path) => comment(`backup: ${path}`)),
+            comment(`Review: ${needsReview} needs-review, ${dropped} dropped`),
+            comment("Next: lando app:config:lint"),
+          ]
+            .filter(Boolean)
+            .join("\n");
+        },
+      );
     }
     default: {
       const exhaustive: never = result;

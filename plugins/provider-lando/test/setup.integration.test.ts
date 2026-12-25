@@ -6,8 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { Cause, Effect, Exit } from "effect";
-
 import {
   type ArtifactDownload,
   PodmanMachinePrerequisiteError,
@@ -30,11 +28,20 @@ import {
   upgradeMacOSPodmanMachine,
   upgradeWindowsPodmanMachine,
 } from "@lando/provider-lando";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
+import { Cause, Effect, Exit } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PodmanMachineRunner, PodmanMachineStatus } from "../src/setup.ts";
 
 const podmanCommand = (version: string) => ({ version: Effect.succeed(version) });
+const nftDeb = {
+  url: "https://deb.debian.org/debian/pool/main/n/nftables/nftables_1.1.3-1_amd64.deb",
+  expectedSha256: "a".repeat(64),
+  directory: "/tmp/nft-downloads",
+  filename: "nftables_1.1.3-1_amd64.deb",
+  allowFileSource: false,
+} as const;
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 const withoutRuntimeBundleManifestEnv = async <A>(run: () => Promise<A>): Promise<A> => {
@@ -86,7 +93,6 @@ describe("provider-lando setup", () => {
 
   test("fails with remediation when the Podman socket is not reachable", async () => {
     const previousSocket = process.env.LANDO_TEST_PODMAN_SOCKET;
-    // biome-ignore lint/performance/noDelete: process.env coerces undefined to the string "undefined"; delete is required to truly unset an env var
     delete process.env.LANDO_TEST_PODMAN_SOCKET;
 
     try {
@@ -108,7 +114,6 @@ describe("provider-lando setup", () => {
       }
     } finally {
       if (previousSocket === undefined) {
-        // biome-ignore lint/performance/noDelete: process.env coerces undefined to the string "undefined"; delete is required to truly unset an env var
         delete process.env.LANDO_TEST_PODMAN_SOCKET;
       } else {
         process.env.LANDO_TEST_PODMAN_SOCKET = previousSocket;
@@ -116,7 +121,7 @@ describe("provider-lando setup", () => {
     }
   });
 
-  test("succeeds with a reachable socket and reports the detected Podman version", async () => {
+  test("external setup reports the detected version without installing a managed bundle", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-state-"));
     const bundleBytes = new TextEncoder().encode("fake lando runtime bundle");
     const provider = await Effect.runPromise(
@@ -145,8 +150,7 @@ describe("provider-lando setup", () => {
     );
 
     try {
-      const plan = await Effect.runPromise(provider.planSetup({ force: false }));
-      await Effect.runPromise(Effect.scoped(provider.setup(plan, { force: false })));
+      await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
 
       const versions = await Effect.runPromise(provider.getVersions);
       expect(versions.runtime).toBe("6.0.2");
@@ -154,8 +158,6 @@ describe("provider-lando setup", () => {
       const state = JSON.parse(await readFile(providerStatePath(stateDir), "utf8"));
       expect(state).toEqual({
         podmanVersion: "6.0.2",
-        runtimeBundleVersion: "0.0.0-test",
-        runtimeBundleSha256: sha256(bundleBytes),
         socketPath: "/tmp/lando-test.sock",
       });
     } finally {
@@ -302,19 +304,13 @@ describe("provider-lando setup", () => {
           podmanMachine: machineRunner("running", calls),
           artifactDownload,
           stateDir,
+          providerSocketPath: join(stateDir, "podman.sock"),
         }),
       );
 
-      const plan = await Effect.runPromise(
-        provider.planSetup({
-          force: false,
-          runtimeBundleUrl: "https://example.invalid/custom-runtime.zip",
-          runtimeBundleSha256: "a".repeat(64),
-        }),
-      );
       const exit = await Effect.runPromiseExit(
         provider
-          .setup(plan, {
+          .setup({
             force: false,
             runtimeBundleUrl: "https://example.invalid/custom-runtime.zip",
             runtimeBundleSha256: "a".repeat(64),
@@ -365,11 +361,10 @@ describe("provider-lando setup", () => {
             podmanMachine: machineRunner("running", calls),
             artifactDownload,
             stateDir,
+            providerSocketPath: join(stateDir, "podman.sock"),
           }),
         );
-
-        const plan = await Effect.runPromise(provider.planSetup({ force: false }));
-        const exit = await Effect.runPromiseExit(provider.setup(plan, { force: false }).pipe(Effect.scoped));
+        const exit = await Effect.runPromiseExit(provider.setup({ force: false }).pipe(Effect.scoped));
 
         expect(fetchedUrl).toContain("lando-runtime-win32-x64.zip");
         expect(calls).toEqual([]);
@@ -435,11 +430,11 @@ describe("provider-lando setup", () => {
       expect(treeStart?.parentId).toBe("provider-setup");
       expect(treeStart?.label).toBe("Setting up Lando runtime");
       expect(treeStart?.mode).toBe("list");
-      expect((treeStart?.children ?? []) as ReadonlyArray<string>).toEqual([
-        "bundle",
-        "podman",
-        "socket",
-        "state",
+      expect(treeStart?.children).toEqual([
+        { id: "bundle", label: "Verify runtime bundle" },
+        { id: "podman", label: "Detect Podman" },
+        { id: "socket", label: "Probe Podman API" },
+        { id: "state", label: "Persist setup state" },
       ]);
 
       const started = captured.filter((event) => event._tag === "task.start");
@@ -493,7 +488,7 @@ describe("provider-lando setup", () => {
     );
 
     const treeStart = captured[0];
-    expect((treeStart?.children ?? []) as ReadonlyArray<string>).toEqual(["podman"]);
+    expect(treeStart?.children).toEqual([{ id: "podman", label: "Detect Podman" }]);
 
     const startedIds = captured
       .filter((event) => event._tag === "task.start")
@@ -509,8 +504,24 @@ describe("provider-lando setup", () => {
     expect(treeComplete?.failed).toBe(0);
   });
 
-  test("settles provisioning, launch, and readiness children when provisioning fails", async () => {
-    const captured: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
+  type CapturedEvent = { readonly _tag: string; readonly [key: string]: unknown };
+  const captureEvents = () => {
+    const captured: CapturedEvent[] = [];
+    return {
+      captured,
+      eventService: {
+        publish: (event: CapturedEvent) =>
+          Effect.sync(() => {
+            captured.push(event);
+          }),
+      },
+      ids: (tag: string) => captured.filter((event) => event._tag === tag).map((event) => event.taskId),
+      treeComplete: () => captured.find((event) => event._tag === "task.tree.complete"),
+    };
+  };
+
+  test("fails only the provisioning step when provisioning fails; later steps stay pending", async () => {
+    const events = captureEvents();
     const failure = new ProviderUnavailableError({
       providerId: "lando",
       operation: "setup",
@@ -524,55 +535,31 @@ describe("provider-lando setup", () => {
         podmanCommand: podmanCommand("podman version 6.0.2"),
         skipSocketProbe: true,
         managedRuntimeSetup: (progress) => progress.run("prerequisites", Effect.fail(failure)),
-        eventService: {
-          publish: (event) =>
-            Effect.sync(() => {
-              captured.push(event);
-            }),
-        },
+        eventService: events.eventService,
       }),
     );
 
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(captured.find((event) => event._tag === "task.tree.start")?.children).toEqual([
-      "podman",
-      "prerequisites",
-      "launch",
-      "readiness",
+    expect(events.captured.find((event) => event._tag === "task.tree.start")?.children).toEqual([
+      { id: "podman", label: "Detect Podman" },
+      { id: "prerequisites", label: "Provision and preflight runtime prerequisites" },
+      { id: "launch", label: "Launch managed runtime" },
+      { id: "readiness", label: "Verify managed runtime readiness" },
     ]);
-    expect(captured.filter((event) => event._tag === "task.fail").map((event) => event.taskId)).toEqual([
-      "prerequisites",
-      "launch",
-      "readiness",
-    ]);
-    const startedIds = captured.filter((event) => event._tag === "task.start").map((event) => event.taskId);
-    expect(startedIds).toEqual(["podman", "prerequisites"]);
-    expect(startedIds).not.toContain("launch");
-    expect(startedIds).not.toContain("readiness");
-    const prerequisiteFail = captured.find(
-      (event) => event._tag === "task.fail" && event.taskId === "prerequisites",
-    );
+    expect(events.ids("task.start")).toEqual(["podman", "prerequisites"]);
+    expect(events.ids("task.fail")).toEqual(["prerequisites"]);
+    const prerequisiteFail = events.captured.find((event) => event._tag === "task.fail");
     expect(prerequisiteFail?.summary).toBe("uidmap provisioning failed");
     expect(prerequisiteFail?.remediation).toBe("Install uidmap manually.");
-    const remainingFails = captured.filter(
-      (event) => event._tag === "task.fail" && (event.taskId === "launch" || event.taskId === "readiness"),
-    );
-    expect(remainingFails.map((event) => event.summary)).toEqual([
-      "uidmap provisioning failed",
-      "uidmap provisioning failed",
-    ]);
-    expect(remainingFails.map((event) => event.remediation)).toEqual([
-      "Install uidmap manually.",
-      "Install uidmap manually.",
-    ]);
-    const treeComplete = captured.find((event) => event._tag === "task.tree.complete");
-    expect(treeComplete?.parentId).toBe("provider-setup");
-    expect(treeComplete?.summary).toBe("Lando runtime setup failed");
-    expect(treeComplete?.failed).toBe(3);
+    expect(events.treeComplete()).toMatchObject({
+      parentId: "provider-setup",
+      summary: "Lando runtime setup failed",
+      failed: 1,
+    });
   });
 
-  test("settles the task tree when a managed runtime child is interrupted", async () => {
-    const captured: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
+  test("an interrupted managed runtime child fails only that child", async () => {
+    const events = captureEvents();
 
     const exit = await Effect.runPromiseExit(
       setupProviderLando({
@@ -580,39 +567,158 @@ describe("provider-lando setup", () => {
         podmanCommand: podmanCommand("podman version 6.0.2"),
         skipSocketProbe: true,
         managedRuntimeSetup: (progress) => progress.run("launch", Effect.interrupt),
-        eventService: {
-          publish: (event) =>
-            Effect.sync(() => {
-              captured.push(event);
-            }),
-        },
+        eventService: events.eventService,
       }),
     );
 
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(captured.filter((event) => event._tag === "task.fail").map((event) => event.taskId)).toEqual([
-      "launch",
-      "prerequisites",
-      "readiness",
-    ]);
-    const startedIds = captured.filter((event) => event._tag === "task.start").map((event) => event.taskId);
-    expect(startedIds).toEqual(["podman", "launch"]);
-    expect(startedIds).not.toContain("prerequisites");
-    expect(startedIds).not.toContain("readiness");
-    const launchFail = captured.find((event) => event._tag === "task.fail" && event.taskId === "launch");
-    expect(launchFail?.summary).toBe("Setup interrupted.");
-    const remainingFails = captured.filter(
-      (event) =>
-        event._tag === "task.fail" && (event.taskId === "prerequisites" || event.taskId === "readiness"),
+    expect(events.ids("task.start")).toEqual(["podman", "launch"]);
+    expect(events.ids("task.fail")).toEqual(["launch"]);
+    expect(events.captured.find((event) => event._tag === "task.fail")?.summary).toBe("Setup interrupted.");
+    expect(events.treeComplete()).toMatchObject({
+      summary: "Lando runtime setup interrupted",
+      failed: 1,
+      outcome: "interrupted",
+    });
+  });
+
+  const nftDownloadFailure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "setup",
+    message: "Failed to download nftables_1.1.3-1_amd64.deb from https://deb.debian.org: connection reset",
+    remediation: "Check connectivity to https://deb.debian.org, then retry.",
+  });
+  const failingNftDownload: ArtifactDownload = () => Effect.fail(nftDownloadFailure);
+
+  test("an nft download failure on the direct path fails only the helper step", async () => {
+    const runtimeBinDir = await mkdtemp(join(tmpdir(), "lando-setup-helpers-direct-"));
+    const events = captureEvents();
+    try {
+      const exit = await Effect.runPromiseExit(
+        setupProviderLando({
+          platform: "linux",
+          arch: "x64",
+          podmanCommand: podmanCommand("podman version 6.0.2"),
+          skipSocketProbe: true,
+          runtimeBinDir,
+          nftArtifactDownload: failingNftDownload,
+          nftCacheDir: join(runtimeBinDir, "nft-downloads"),
+          eventService: events.eventService,
+        }),
+      );
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(events.captured.find((event) => event._tag === "task.tree.start")?.children).toEqual([
+        { id: "podman", label: "Detect Podman" },
+        { id: "helpers", label: "Prepare runtime helpers" },
+      ]);
+      expect(events.ids("task.complete")).toEqual(["podman"]);
+      expect(events.ids("task.fail")).toEqual(["helpers"]);
+      expect(events.captured.find((event) => event._tag === "task.fail")).toMatchObject({
+        summary: nftDownloadFailure.message,
+        remediation: nftDownloadFailure.remediation,
+      });
+      expect(events.treeComplete()).toMatchObject({ failed: 1 });
+    } finally {
+      await rm(runtimeBinDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an nft download failure inside the managed ensure path fails only the helper step", async () => {
+    const runtimeBinDir = await mkdtemp(join(tmpdir(), "lando-setup-helpers-managed-"));
+    const events = captureEvents();
+    try {
+      const exit = await Effect.runPromiseExit(
+        setupProviderLando({
+          platform: "linux",
+          podmanCommand: podmanCommand("podman version 6.0.2"),
+          skipSocketProbe: true,
+          runtimeBinDir,
+          // The ensure path runs its helper repair under the setup-provided helpers phase.
+          managedRuntimeSetup: (progress) =>
+            progress
+              .run("prerequisites", Effect.void)
+              .pipe(Effect.andThen(progress.run("helpers", failingNftDownload(nftDeb)))),
+          eventService: events.eventService,
+        }),
+      );
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(events.captured.find((event) => event._tag === "task.tree.start")?.children).toEqual([
+        { id: "podman", label: "Detect Podman" },
+        { id: "prerequisites", label: "Provision and preflight runtime prerequisites" },
+        { id: "helpers", label: "Prepare runtime helpers" },
+        { id: "launch", label: "Launch managed runtime" },
+        { id: "readiness", label: "Verify managed runtime readiness" },
+      ]);
+      expect(events.ids("task.start")).toEqual(["podman", "prerequisites", "helpers"]);
+      expect(events.ids("task.fail")).toEqual(["helpers"]);
+      expect(events.treeComplete()).toMatchObject({ succeeded: 2, failed: 1 });
+    } finally {
+      await rm(runtimeBinDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failure outside every step fails no step and marks the tree failed", async () => {
+    const events = captureEvents();
+    const lockFailure = new StateStoreError({
+      reason: "lock",
+      operation: "lock",
+      remediation: "Wait for the lock holder to finish.",
+    });
+
+    const exit = await Effect.runPromiseExit(
+      setupProviderLando({
+        platform: "linux",
+        podmanCommand: podmanCommand("podman version 6.0.2"),
+        skipSocketProbe: true,
+        withRuntimeLock: () => Effect.fail(lockFailure),
+        managedRuntimeSetup: () => Effect.void,
+        eventService: events.eventService,
+      }),
     );
-    expect(remainingFails.map((event) => event.summary)).toEqual([
-      "Setup interrupted.",
-      "Setup interrupted.",
-    ]);
-    const treeComplete = captured.find((event) => event._tag === "task.tree.complete");
-    expect(treeComplete?.parentId).toBe("provider-setup");
-    expect(treeComplete?.summary).toBe("Lando runtime setup failed");
-    expect(treeComplete?.failed).toBe(3);
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    // Nothing ran, so every declared step stays pending; the tree outcome carries the failure.
+    expect(events.ids("task.start")).toEqual([]);
+    expect(events.ids("task.fail")).toEqual([]);
+    expect(events.treeComplete()).toMatchObject({
+      summary: "Lando runtime setup failed",
+      failed: 0,
+      outcome: "failure",
+    });
+  });
+
+  test("a state-store failure inside the installation lock is not reported as lock contention", async () => {
+    const events = captureEvents();
+    const bodyFailure = new StateStoreError({
+      reason: "io",
+      operation: "write",
+      remediation: "Check the state directory is writable, then retry `lando setup`.",
+    });
+
+    const exit = await Effect.runPromiseExit(
+      setupProviderLando({
+        platform: "linux",
+        podmanCommand: podmanCommand("podman version 6.0.2"),
+        skipSocketProbe: true,
+        withRuntimeLock: (body) => body,
+        managedRuntimeSetup: () => Effect.fail(bodyFailure),
+        eventService: events.eventService,
+      }),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const failure = Cause.findErrorOption(exit.cause);
+      expect(failure._tag).toBe("Some");
+      if (failure._tag === "Some") {
+        expect(failure.value).toBeInstanceOf(ProviderUnavailableError);
+        expect(failure.value.message).toBe(bodyFailure.message);
+        expect(failure.value.message).not.toContain("installation lock");
+        expect((failure.value as ProviderUnavailableError).remediation).toContain("writable");
+      }
+    }
   });
 
   test("runs readiness before persisting setup state or reporting the setup tree ready", async () => {
@@ -650,7 +756,9 @@ describe("provider-lando setup", () => {
 
       const treeComplete = captured.find((event) => event._tag === "task.tree.complete");
       expect(treeComplete?.summary).toBe("Lando runtime setup failed");
-      expect(treeComplete?.failed).toBe(1);
+      // The fallback readiness check runs outside every step; no step is blamed for it.
+      expect(treeComplete?.failed).toBe(0);
+      expect(treeComplete?.outcome).toBe("failure");
       expect(captured.some((event) => event.summary === "Lando runtime ready")).toBe(false);
     } finally {
       await rm(stateDir, { recursive: true, force: true });
@@ -659,7 +767,6 @@ describe("provider-lando setup", () => {
 
   test("publishes task.fail and task.tree.complete when the Podman socket is unreachable", async () => {
     const previousSocket = process.env.LANDO_TEST_PODMAN_SOCKET;
-    // biome-ignore lint/performance/noDelete: process.env coerces undefined to the string "undefined"; delete is required to truly unset an env var
     delete process.env.LANDO_TEST_PODMAN_SOCKET;
     const captured: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
     try {
@@ -686,7 +793,6 @@ describe("provider-lando setup", () => {
       expect(treeComplete?.failed).toBeGreaterThanOrEqual(1);
     } finally {
       if (previousSocket === undefined) {
-        // biome-ignore lint/performance/noDelete: process.env coerces undefined to the string "undefined"; delete is required to truly unset an env var
         delete process.env.LANDO_TEST_PODMAN_SOCKET;
       } else {
         process.env.LANDO_TEST_PODMAN_SOCKET = previousSocket;
@@ -835,7 +941,7 @@ describe("provider-lando setup", () => {
     );
 
     const treeStart = captured[0];
-    expect((treeStart?.children ?? []) as ReadonlyArray<string>).toContain("machine");
+    expect(treeStart?.children).toContainEqual({ id: "machine", label: "Ensure Podman machine" });
 
     const completedIds = captured
       .filter((event) => event._tag === "task.complete")
@@ -908,7 +1014,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
         setupProviderLando({
           platform: "linux",
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(archiveBytes, "2.0.0"),
+          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.0.2"),
           runtimeBinDir,
           skipSocketProbe: true,
           managedRuntimeSetup: (progress) =>
@@ -918,21 +1024,25 @@ describe("provider-lando setup runtime bundle extraction", () => {
         }),
       );
 
-      expect(observedVersion).toBe("2.0.0");
+      expect(observedVersion).toBe("0.0.2");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
   test("extracts the verified runtime bundle into runtimeBinDir with executable bits", async () => {
+    const { catatonitFixture } = await import("./fixtures/catatonit.ts");
+    const helper = catatonitFixture();
     const root = await mkdtemp(join(tmpdir(), "lando-extract-state-"));
     const stateDir = join(root, "providers");
     const runtimeBinDir = join(root, "runtime", "bin");
     const runtimeConfigDir = join(root, "runtime", "config");
     try {
       const archiveBytes = buildTarGz([
-        { path: "podman", bytes: new TextEncoder().encode("podman") },
-        { path: "gvproxy", bytes: new TextEncoder().encode("gvproxy") },
+        { path: "podman", bytes: new TextEncoder().encode("podman"), mode: 0o755 },
+        { path: "gvproxy", bytes: new TextEncoder().encode("gvproxy"), mode: 0o755 },
+        { path: "catatonit", bytes: helper.elf, mode: 0o755 },
+        { path: "licenses/catatonit/COPYING", bytes: helper.licenseBytes },
       ]);
       const result = await Effect.runPromise(
         setupProviderLando({
@@ -942,7 +1052,8 @@ describe("provider-lando setup runtime bundle extraction", () => {
             ping: Effect.succeed(undefined),
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(archiveBytes),
+          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.8"),
+          _catatonitPackage: helper.pkg,
           stateDir,
           runtimeBinDir,
           runtimeConfigDir,
@@ -977,7 +1088,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
 
       const state = JSON.parse(await readFile(providerStatePath(stateDir), "utf8"));
       expect(state.runtimeBinDir).toBe(runtimeBinDir);
-      expect(state.runtimeBundleVersion).toBe("0.0.0-test");
+      expect(state.runtimeBundleVersion).toBe("0.1.8");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1062,7 +1173,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("writes nothing into runtimeBinDir when the bundle checksum does not match", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-mismatch-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-mismatch-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "podman", bytes: new TextEncoder().encode("podman") }]);
       const exit = await Effect.runPromiseExit(
@@ -1095,7 +1206,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("rejects a runtime bundle entry that escapes runtimeBinDir with remediation", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-traversal-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-traversal-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "../escape", bytes: new TextEncoder().encode("evil") }]);
       const exit = await Effect.runPromiseExit(
@@ -1128,7 +1239,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("is version-idempotent and replaces the bin tree atomically on a version change", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-idem-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-idem-"), "runtime", "bin");
     try {
       const v1 = buildTarGz([
         { path: "podman", bytes: new TextEncoder().encode("podman") },
@@ -1142,13 +1253,14 @@ describe("provider-lando setup runtime bundle extraction", () => {
             ping: Effect.succeed(undefined),
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(v1, "1.0.0"),
+          runtimeBundleDownloader: downloaderFor(v1, "0.0.1"),
+          managedRuntimeSetup: () => Effect.void,
           runtimeBinDir,
         });
 
       await Effect.runPromise(setupV1());
       const markerPath = join(runtimeBinDir, ".runtime-installed-version");
-      expect((await readFile(markerPath, "utf8")).trim()).toBe("1.0.0");
+      expect((await readFile(markerPath, "utf8")).trim()).toBe("0.0.1");
       const firstMtime = statSync(markerPath).mtimeMs;
 
       await Effect.runPromise(setupV1());
@@ -1167,14 +1279,15 @@ describe("provider-lando setup runtime bundle extraction", () => {
             ping: Effect.succeed(undefined),
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(v2, "2.0.0"),
+          runtimeBundleDownloader: downloaderFor(v2, "0.0.2"),
+          managedRuntimeSetup: () => Effect.void,
           runtimeBinDir,
         }),
       );
 
       expect(existsSync(join(runtimeBinDir, "old-only"))).toBe(false);
       expect(existsSync(join(runtimeBinDir, "new-only"))).toBe(true);
-      expect((await readFile(markerPath, "utf8")).trim()).toBe("2.0.0");
+      expect((await readFile(markerPath, "utf8")).trim()).toBe("0.0.2");
     } finally {
       await rm(runtimeBinDir, { recursive: true, force: true });
     }

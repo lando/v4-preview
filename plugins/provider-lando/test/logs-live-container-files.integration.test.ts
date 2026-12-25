@@ -1,13 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import type { EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { type LiveDataRoot, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { ContainerHelperUnavailableError, causeMessage } from "@lando/sdk/errors";
-
-import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Schema, Stream } from "effect";
-
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makePodmanApiClient } from "@lando/provider-lando";
 import {
   AbsolutePath,
@@ -19,11 +17,12 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  landoServiceContainerName,
 } from "@lando/sdk/schema";
 import type { LogChunk, RuntimeProviderShape } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
-
-import type { EngineHttpResponse } from "@lando/container-runtime/engine-api";
 
 const liveSocket = resolveLiveProviderSocket();
 const helperPath = (arch: "x64" | "arm64") =>
@@ -41,13 +40,7 @@ const skipReason =
       ? `helper absent at ${helperPath(helperArch)}; build it or set LANDO_CONTAINER_HELPER_DIR`
       : undefined;
 const providerId = ProviderId.make("lando");
-const appId = AppId.make("livefilelogsapp");
 const serviceName = ServiceName.make("node");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "logs-live-container-files.integration.test",
-  runtime: 4 as const,
-};
 
 const source = (input: {
   readonly id: string;
@@ -76,55 +69,46 @@ const sources = {
   binary: source({ id: "binary", path: "/tmp/lando-live/binary.log", stream: "stderr" }),
 } as const;
 
-const service = (appRoot: string): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "node:22" },
-  command: [
-    "node",
-    "-e",
-    "require('node:fs').mkdirSync('/tmp/lando-live', { recursive: true }); console.log('live-console-ready'); setInterval(() => {}, 1000)",
-  ],
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: AbsolutePath.make(appRoot),
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  logSources: Object.values(sources),
-  metadata,
-  extensions: {},
-});
+const service = (appRoot: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22" },
+    command: [
+      "node",
+      "-e",
+      "require('node:fs').mkdirSync('/tmp/lando-live', { recursive: true }); console.log('live-console-ready'); setInterval(() => {}, 1000)",
+    ],
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: AbsolutePath.make(appRoot),
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
+    logSources: Object.values(sources),
+  });
 
-const makePlan = (appRoot: string): AppPlan => {
-  const node = service(appRoot);
-  return {
-    id: appId,
-    valueModel: 1,
+const makePlan = (root: LiveDataRoot): AppPlan => {
+  const slug = root.uniqueName("livefilelogsapp");
+  const node = service(root.appRoot);
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
     name: "File Logs App",
-    slug: "livefilelogsapp",
-    root: AbsolutePath.make(appRoot),
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [node.name]),
     provider: providerId,
     services: { [node.name]: node },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const collect = (stream: Stream.Stream<LogChunk, unknown>): Promise<ReadonlyArray<LogChunk>> =>
@@ -168,7 +152,7 @@ const execShellOk = async (
   const result = await Effect.runPromise(
     provider.exec(
       { app: plan.id, service: serviceName, plan },
-      { command: ["sh", "-lc", command], stdin: "ignore" },
+      { command: ["sh", "-c", command], stdin: "ignore" },
     ),
   );
   expect(result.exitCode, result.stderr).toBe(0);
@@ -186,46 +170,35 @@ const fileLogs = (
     { follow: options.follow ?? false, sources: [selected], source: selected.id, ...options },
   );
 
-const containerName = "lando-livefilelogsapp-node";
-
 const realContainerHelper = (target: { readonly os: "linux"; readonly arch: "x64" | "arm64" }) =>
-  Effect.tryPromise({
-    try: async () => {
-      const path = AbsolutePath.make(helperPath(target.arch));
-      const hash = new Bun.CryptoHasher("sha256");
-      hash.update(await Bun.file(path).bytes());
-      return { target, path, digest: hash.digest("hex") };
-    },
-    catch: (cause) =>
-      new ContainerHelperUnavailableError({
-        target,
-        message: causeMessage(cause),
-        remediation:
-          "Build the static container helper or set LANDO_CONTAINER_HELPER_DIR before running live log tests.",
-      }),
-  });
+  resolveContainerHelper(target, { standalone: false });
 
 const alpineServiceName = ServiceName.make("alpine");
 const alpineSource = source({ id: "applog", path: "/tmp/lando-live/app.log", stream: "stdout" });
 
 /** Alpine ships musl and no C++ runtime, so only a static helper can read its files. */
-const makeAlpinePlan = (appRoot: string): AppPlan => {
-  const base = service(appRoot);
-  const alpine: ServicePlan = {
+const makeAlpinePlan = (root: LiveDataRoot): AppPlan => {
+  const slug = root.uniqueName("livealpinelogsapp");
+  const base = service(root.appRoot);
+  const alpine: ServicePlan = makeServicePlanFixture({
     ...base,
     name: alpineServiceName,
     type: "compose",
     artifact: { kind: "ref", ref: "alpine:3.20" },
     command: ["sh", "-c", "mkdir -p /tmp/lando-live && echo alpine-ready && exec sleep infinity"],
     logSources: [alpineSource],
-  };
-  return {
-    ...makePlan(appRoot),
-    id: AppId.make("livealpinelogsapp"),
+  });
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
     name: "Alpine File Logs App",
-    slug: "livealpinelogsapp",
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [alpine.name]),
+    provider: providerId,
     services: { [alpine.name]: alpine },
-  };
+    primaryService: undefined,
+  });
 };
 
 const alpineShell = async (
@@ -252,24 +225,25 @@ describe("provider-lando live container-file logs", () => {
   test.skipIf(skipReason !== undefined)(
     `uses a real static helper against container files${skipReason === undefined ? "" : ` (skipped: ${skipReason})`}`,
     async () => {
-      const appRoot = await mkdtemp(join(tmpdir(), "lando-live-file-logs-app-"));
-      const plan = makePlan(appRoot);
       const socketPath = liveSocket?.socketPath;
       expect(socketPath).toBeTruthy();
-      const provider = await Effect.runPromise(
-        makeRuntimeProvider({
-          sanitizeAppliedPlan: stripHostProxyRunLando,
-          platform: "linux",
-          socketPath: socketPath ?? "",
-          resolveContainerHelper: realContainerHelper,
-        }),
-      );
       const api = makePodmanApiClient(socketPath ?? "");
+      let containerName = "";
+      await withLiveDataRoot({ api, prefix: "lando-live-file-logs-app-" }, async (root) => {
+        const plan = makePlan(root);
+        containerName = landoServiceContainerName(plan.slug, serviceName);
+        const provider = await Effect.runPromise(
+          makeRuntimeProvider({
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+            socketPath: socketPath ?? "",
+            resolveContainerHelper: realContainerHelper,
+          }),
+        );
 
-      expect(provider.capabilities.serviceLogSources).toBe(true);
+        expect(provider.capabilities.serviceLogSources).toBe(true);
 
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
-      try {
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
         await execOk(
           provider,
           plan,
@@ -407,12 +381,12 @@ describe("provider-lando live container-file logs", () => {
           "ps | grep lando-container-helper | grep -v grep || true",
         );
         expect(helperProcesses.trim()).toBe("");
-      } finally {
         await Effect.runPromise(
-          provider.destroy({ app: plan.id, plan }, { volumes: true, removeState: false }),
+          provider
+            .bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true, removeState: false })
+            .pipe(Effect.provide(makeTestStateStore().layer)),
         );
-        await rm(appRoot, { recursive: true, force: true });
-      }
+      });
 
       const inspectAfterDestroy: EngineHttpResponse = await Effect.runPromise(
         api.request?.({ method: "GET", path: `/containers/${containerName}/json` }) ??
@@ -429,23 +403,24 @@ describe("provider-lando live container-file logs", () => {
   test.skipIf(skipReason !== undefined)(
     `follows a file in an Alpine (musl) container${skipReason === undefined ? "" : ` (skipped: ${skipReason})`}`,
     async () => {
-      const appRoot = await mkdtemp(join(tmpdir(), "lando-live-alpine-logs-app-"));
-      const plan = makeAlpinePlan(appRoot);
-      const provider = await Effect.runPromise(
-        makeRuntimeProvider({
-          sanitizeAppliedPlan: stripHostProxyRunLando,
-          platform: "linux",
-          socketPath: liveSocket?.socketPath ?? "",
-          resolveContainerHelper: realContainerHelper,
-        }),
-      );
-      const logs = (options: { readonly follow: boolean; readonly tail?: number }) =>
-        provider.logs(
-          { app: plan.id, service: alpineServiceName, plan },
-          { sources: [alpineSource], source: alpineSource.id, ...options },
+      const socketPath = liveSocket?.socketPath ?? "";
+      const api = makePodmanApiClient(socketPath);
+      await withLiveDataRoot({ api, prefix: "lando-live-alpine-logs-app-" }, async (root) => {
+        const plan = makeAlpinePlan(root);
+        const provider = await Effect.runPromise(
+          makeRuntimeProvider({
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+            socketPath,
+            resolveContainerHelper: realContainerHelper,
+          }),
         );
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
-      try {
+        const logs = (options: { readonly follow: boolean; readonly tail?: number }) =>
+          provider.logs(
+            { app: plan.id, service: alpineServiceName, plan },
+            { sources: [alpineSource], source: alpineSource.id, ...options },
+          );
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
         await alpineShell(provider, plan, `printf 'line-1\\nline-2\\nline-3\\n' > ${alpineSource.path}`);
         const tail = await collectStage("alpine tail", logs({ follow: false, tail: 2 }));
         expect(tail.map((chunk) => [chunk.source, chunk.line])).toEqual([
@@ -466,12 +441,12 @@ describe("provider-lando live container-file logs", () => {
             await alpineShell(provider, plan, "ls -d /tmp/lando-log-file-helper-* 2>/dev/null || true")
           ).trim(),
         ).toBe("");
-      } finally {
         await Effect.runPromise(
-          provider.destroy({ app: plan.id, plan }, { volumes: true, removeState: false }),
+          provider
+            .bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true, removeState: false })
+            .pipe(Effect.provide(makeTestStateStore().layer)),
         );
-        await rm(appRoot, { recursive: true, force: true });
-      }
+      });
     },
     120_000,
   );

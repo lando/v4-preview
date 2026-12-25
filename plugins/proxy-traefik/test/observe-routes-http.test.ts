@@ -4,8 +4,8 @@ import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
+import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { acquisition, app, liveGraph, makeObserveFixture, route } from "./observe-routes-fixture.ts";
 
 test.each(["live", "malformed", "redirect"] as const)(
@@ -60,6 +60,7 @@ test.each(["live", "malformed", "redirect"] as const)(
               subscribe: () => Stream.empty,
               subscribeQueue: Effect.never,
               waitFor: () => Effect.never,
+              subscribeWithHistory: () => Effect.never,
               waitForAny: () => Effect.never,
               query: () => Effect.succeed([]),
             }),
@@ -80,7 +81,7 @@ test.each(["live", "malformed", "redirect"] as const)(
   },
 );
 
-test.each([200, 503])("releases the scoped API request after status %s", async (status) => {
+test.each([200, 503])("releases the scoped API request after status %d", async (status) => {
   const fixture = makeObserveFixture();
   const signals: AbortSignal[] = [];
   const service = makeTraefikRouterService({

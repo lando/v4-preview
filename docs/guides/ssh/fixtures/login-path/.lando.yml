@@ -1,0 +1,11 @@
+name: ssh-login-path
+primary: go
+services:
+  go:
+    type: "go:1.23"
+  tools:
+    type: compose
+    image: alpine:3.20
+    command: sleep infinity
+    environment:
+      PATH: /opt/tools/bin:/usr/local/bin:/usr/bin:/bin

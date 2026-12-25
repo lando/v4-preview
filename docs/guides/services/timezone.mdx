@@ -3,7 +3,7 @@ id: timezone
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, services, environment, timezone]
+tags: [docs, services, environment, timezone]
 ---
 
 # Set the timezone
@@ -12,10 +12,10 @@ Set `TZ` under the service's `environment` map in `.lando.yml`. Landofiles have 
 
 ```yaml
 name: timezone-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       TZ: "Europe/Berlin"
 ```
@@ -67,3 +67,4 @@ lando restart
 ## Next
 
 - Get dates, numbers, and `setlocale` in your language too: [Set a service's locale](./locale.mdx)
+- Timed jobs on the service follow the `TZ` under its `environment:`: [Run scheduled jobs](./schedule.mdx)

@@ -3,7 +3,7 @@ id: host-services
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, subsystems, networking, host, compose]
+tags: [docs, subsystems, networking, host, compose]
 ---
 
 # Reach host services and sibling stacks
@@ -18,17 +18,19 @@ Create an empty app directory and save this as `.lando.yml`:
 
 ```yaml
 name: host-reach-demo
+primary: web
 services:
   web:
     type: compose
     image: alpine:3
     command: ["sleep", "infinity"]
-    primary: true
     extra_hosts:
       - "api.test:host-gateway"
 ```
 
 `web` is an Alpine container with `wget`, standing in for your app service. The optional `extra_hosts` entry adds `api.test` for an application that expects that name.
+
+Each `extra_hosts` host name must be a DNS-shaped alias: labels of letters, digits, hyphens, and underscores, no leading or trailing hyphen on a label, at most 63 characters per label and 253 overall. No wildcard, scheme, port, path, whitespace, or trailing dot. Underscores are allowed because `/etc/hosts` and Compose names use them, as in `my_db`. Map and list forms (`HOST:IP`, `HOST=IP`) share that host grammar; the value may be an IP or `host-gateway`. `lando app:config:lint` and `lando start` report `landofile.hostname` at `["services", <name>, "extra_hosts", <host>]` when a host fails the grammar; text output prints a dotted host in brackets, such as `services.web.extra_hosts["db.local"]`.
 
 Start the app from this directory:
 
@@ -53,6 +55,8 @@ python3 -m http.server 8000 --bind 0.0.0.0
 
 Leave this terminal running. Keeping the server in the foreground also lets you stop it with Ctrl+C on every platform.
 
+This bind is separate from the Lando router, which listens on `127.0.0.1` by default. To change the router bind, see [Set the shared router bind](./proxy-traefik.mdx#set-the-shared-router-bind).
+
 ## Reach the host from the container
 
 Back in the app directory in your first terminal, request the server:
@@ -65,7 +69,7 @@ The HTML directory listing confirms the container reached your host server. Use 
 
 ## Use a host name from extra_hosts
 
-The example maps `api.test` to the same host gateway. Check both names and make a request:
+The example maps `api.test` to the same host gateway. A bad host such as `bad host` or `*.api.test` fails lint under `landofile.hostname` before any container starts. Check both valid names and make a request:
 
 ```sh
 lando exec web -- getent hosts api.test host.lando.internal
@@ -128,7 +132,7 @@ These checks validate the Landofile and its configured host alias. They don't pr
 Press Ctrl+C in the server terminal. Then remove the demo app's containers from the app directory:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next

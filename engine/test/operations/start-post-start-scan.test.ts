@@ -1,123 +1,131 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, ServiceName, StartedService } from "@lando/sdk/schema";
-import { DateTime, Effect, Layer, Schema } from "effect";
-
 import { UrlScanner } from "@lando/sdk/services";
-import { makeTestUrlScanner } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestUrlScanner } from "@lando/sdk/test";
+import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { startApp } from "../../src/operations/start.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-test("start probes published URLs through UrlScanner with the plan", async () => {
-  const scanner = makeTestUrlScanner();
-  const harness = makeHarness();
-  const result = await Effect.runPromise(
-    startApp(
-      {},
-      {
-        plan,
+test.each([{ selected: false }, { selected: true }])(
+  "start probes published URLs through UrlScanner with the plan (selected=$selected)",
+  async ({ selected }) => {
+    const scanner = makeTestUrlScanner();
+    const sibling = ServiceName.make("sibling");
+    const desired = selected
+      ? { ...plan, services: { ...plan.services, [sibling]: { ...web, name: sibling } } }
+      : plan;
+    const harness = makeHarness({ plannedApp: desired });
+    const result = await Effect.runPromise(
+      startApp(selected ? { services: [web.name] } : {}, {
+        plan: desired,
         root: plan.root,
         app: { kind: "user", id: plan.id, root: plan.root },
-      },
-    ).pipe(
-      Effect.provide(
-        Layer.succeed(UrlScanner, {
-          ...scanner,
-          scan: (appId, options) =>
-            scanner.scan(appId, options).pipe(
-              Effect.map((result) => ({
-                ...result,
-                endpoints: (options?.urls ?? []).map((target) => ({
-                  ...target,
-                  reachable: true,
-                  verdict: "ready" as const,
-                  outcome: "green" as const,
-                  statusCode: 200,
+      }).pipe(
+        Effect.provide(
+          Layer.succeed(UrlScanner, {
+            ...scanner,
+            scan: (appId, options) =>
+              scanner.scan(appId, options).pipe(
+                Effect.map((result) => ({
+                  ...result,
+                  endpoints: (options?.urls ?? []).map((target) => ({
+                    ...target,
+                    reachable: true,
+                    verdict: "ready" as const,
+                    outcome: "green" as const,
+                    statusCode: 200,
+                  })),
                 })),
-              })),
-            ),
-        }),
+              ),
+          }),
+        ),
+        Effect.provide(harness.layer),
       ),
-      Effect.provide(harness.layer),
-    ),
-  );
-  const scan = scanner.calls.find((call) => call.op === "scan");
-  const row = Schema.encodeSync(StartedService)(
-    Schema.decodeUnknownSync(StartedService)(result.servicesStarted[0]),
-  );
-  expect(row).toEqual({
-    name: "web",
-    state: "running",
-    connections: [
+    );
+    const scan = scanner.calls.find((call) => call.op === "scan");
+    const row = Schema.encodeSync(StartedService)(
+      Schema.decodeUnknownSync(StartedService)(result.servicesStarted[0]),
+    );
+    expect(row).toEqual({
+      name: "web",
+      state: "running",
+      connections: [
+        {
+          scope: "app",
+          source: "listener",
+          binding: "assigned",
+          protocol: "http",
+          host: "web",
+          port: 3000,
+          url: "http://web:3000",
+          alternateUrls: [],
+          state: "active",
+          endpoint: { port: 3000, transport: "tcp", names: ["http"], primary: false },
+        },
+        {
+          scope: "host",
+          source: "publication",
+          binding: "assigned",
+          protocol: "http",
+          host: "localhost",
+          port: 3000,
+          url: "http://localhost:3000",
+          alternateUrls: [],
+          state: "active",
+          endpoint: { port: 3000, transport: "tcp", names: ["http"], primary: false },
+        },
+      ],
+      routes: [],
+    });
+    expect(result.servicesStarted).toEqual([row]);
+    expect(scan?.op).toBe("scan");
+    expect(scan && "appId" in scan ? scan.appId : undefined).toBe(plan.id);
+    expect(scan && "options" in scan ? scan.options?.plan : undefined).toBeDefined();
+    expect(scan && "options" in scan ? scan.options?.urls : undefined).toEqual([
       {
-        scope: "app",
-        source: "listener",
-        binding: "assigned",
-        protocol: "http",
-        host: "web",
-        port: 3000,
-        url: "http://web:3000",
-        alternateUrls: [],
-        state: "active",
+        service: web.name,
+        url: "http://localhost:3000/",
         endpoint: { port: 3000, transport: "tcp", names: ["http"], primary: false },
       },
+    ]);
+    const scanTreeId = `start-scan-${plan.id}`;
+    const trees = byTag(harness.events, "task.tree.start");
+    expect(trees.findIndex((tree) => tree.parentId === scanTreeId)).toBeGreaterThan(
+      trees.findIndex((tree) => tree.parentId === `apply-${plan.id}`),
+    );
+    expect(trees.find((tree) => tree.parentId === scanTreeId)).toMatchObject({
+      label: `Checking ${plan.name}`,
+      children: [expect.objectContaining({ id: `${scanTreeId}:http:web:http://localhost:3000/` })],
+    });
+    expect(
+      byTag(harness.events, "task.tree.complete").find((tree) => tree.parentId === scanTreeId),
+    ).toMatchObject({ summary: `${plan.name} answered on 1 URL`, succeeded: 1, failed: 0 });
+    expect(result.checks).toMatchObject([
       {
-        scope: "host",
-        source: "publication",
-        binding: "assigned",
-        protocol: "http",
-        host: "localhost",
-        port: 3000,
-        url: "http://localhost:3000",
-        alternateUrls: [],
-        state: "active",
-        endpoint: { port: 3000, transport: "tcp", names: ["http"], primary: false },
+        id: "http:web:http://localhost:3000/",
+        kind: "http",
+        service: "web",
+        verdict: "ready",
+        statusCode: 200,
       },
-    ],
-  });
-  expect(result.servicesStarted).toEqual([row]);
-  expect(scan?.op).toBe("scan");
-  expect(scan && "appId" in scan ? scan.appId : undefined).toBe(plan.id);
-  expect(scan && "options" in scan ? scan.options?.plan : undefined).toBeDefined();
-  expect(scan && "options" in scan ? scan.options?.urls : undefined).toEqual([
-    { service: web.name, url: "http://localhost:3000/" },
-  ]);
-  const scanTreeId = `start-scan-${plan.id}`;
-  const trees = byTag(harness.events, "task.tree.start");
-  expect(trees.findIndex((tree) => tree.parentId === scanTreeId)).toBeGreaterThan(
-    trees.findIndex((tree) => tree.parentId === `apply-${plan.id}`),
-  );
-  expect(trees.find((tree) => tree.parentId === scanTreeId)).toMatchObject({
-    label: `Checking ${plan.name}`,
-    children: [`${scanTreeId}:web-1`],
-  });
-  expect(
-    byTag(harness.events, "task.tree.complete").find((tree) => tree.parentId === scanTreeId),
-  ).toMatchObject({ summary: `${plan.name} answered on 1 URL`, succeeded: 1, failed: 0 });
-  expect(result.checks).toMatchObject([
-    {
-      id: "http:web:http://localhost:3000/",
-      kind: "http",
-      service: "web",
-      verdict: "ready",
-      statusCode: 200,
-    },
-  ]);
-});
+    ]);
+  },
+);
 
 test("initial full start keeps completed routed jobs out of addresses and URL scans", async () => {
   // Given a routed job already exited successfully before its first inspection.
   const consumer = ServiceName.make("consumer");
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     router: { enabled: true },
     services: {
       [web.name]: web,
-      [consumer]: {
+      [consumer]: makeServicePlanFixture({
         ...web,
         name: consumer,
         dependsOn: [{ service: web.name, condition: "service_completed_successfully", required: true }],
-      },
+      }),
     },
     routes: [
       {
@@ -128,7 +136,8 @@ test("initial full start keeps completed routed jobs out of addresses and URL sc
         backend: { service: web.name, protocol: "http", port: 3000 },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
   const scanner = makeTestUrlScanner();
   const harness = makeHarness({
     plannedApp,
@@ -137,9 +146,9 @@ test("initial full start keeps completed routed jobs out of addresses and URL sc
         app: plan.id,
         providerId: plan.provider,
         service,
-        status: service === web.name ? "stopped" : "running",
-        state: service === web.name ? "stopped" : "running",
-        ...(service === web.name ? { exitCode: 0 } : {}),
+        ...(service === web.name
+          ? { status: "exited" as const, exitCode: 0 }
+          : { status: "running" as const }),
         lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
         publications: {
           status: "present",
@@ -161,23 +170,24 @@ test("initial full start keeps completed routed jobs out of addresses and URL sc
   // Then completed addresses remain configured and only the running consumer is scanned.
   const completed = result.servicesStarted.find((row) => row.name === "web");
   expect(completed?.state).toBe("completed");
-  expect(completed?.connections.map((connection) => connection.state)).toEqual([
-    "inactive",
-    "inactive",
-    "inactive",
-  ]);
+  expect(completed?.connections.map((connection) => connection.state)).toEqual(["inactive", "inactive"]);
+  expect(completed?.routes[0]).toMatchObject({
+    hostMatch: "exact",
+    host: "job.example.test",
+    state: "inactive",
+  });
   expect(scanner.calls.find((call) => call.op === "scan")).toMatchObject({
     options: { urls: [{ service: consumer, url: "http://localhost:3000/" }] },
   });
 });
 
 test("projects the latest binding only after readiness changes the final observation", async () => {
-  const plannedApp: AppPlan = {
+  const plannedApp: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
-        endpoints: [{ _tag: "published", protocol: "http", port: 3000, publication: {} }],
+        endpoints: [{ kind: "published", protocol: "http", port: 3000, publication: {} }],
         healthcheck: {
           kind: "command",
           command: ["check"],
@@ -185,9 +195,10 @@ test("projects the latest binding only after readiness changes the final observa
           timeoutSeconds: 1,
           intervalSeconds: 1,
         },
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   let hostPort = 8080;
   const harness = makeHarness({
     plannedApp,
@@ -196,7 +207,7 @@ test("projects the latest binding only after readiness changes the final observa
         app: plan.id,
         service,
         providerId: plan.provider,
-        status: "running",
+        status: "running" as const,
         publications: {
           status: "present",
           bindings: [{ port: 3000, transport: "tcp", bindAddress: "127.0.0.1", hostPort }],

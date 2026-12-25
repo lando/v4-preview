@@ -1,60 +1,40 @@
+import { YAML_ESCAPES } from "../../yaml/scalar-codec.ts";
 import type { LegacyScalarNode } from "./contract.ts";
 import type { LegacyScanner } from "./scanner.ts";
 
-const trimTrailing = (text: string, chars: string): string => {
-  let end = text.length;
-  while (end > 0 && chars.includes(text[end - 1] ?? "")) end -= 1;
-  return end === text.length ? text : text.slice(0, end);
-};
-
-const ESCAPES: Readonly<Record<string, string>> = {
-  "\\": "\\",
-  '"': '"',
-  "/": "/",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  b: "\b",
-  f: "\f",
-  "0": "\0",
-  a: "\x07",
-  v: "\v",
-  e: "\x1b",
-  N: "\u0085",
-  _: "\u00a0",
-  L: "\u2028",
-  P: "\u2029",
-  " ": " ",
-};
-
-const foldBreak = (scan: LegacyScanner, escaped: boolean): string => {
+const skipBreaks = (scan: LegacyScanner): number => {
   let breaks = 0;
   do {
-    scan.nextLine();
+    scan.consumeBreak();
     scan.spaces();
     breaks += 1;
   } while (scan.atBreak);
-  return escaped ? "\n".repeat(breaks - 1) : breaks === 1 ? " " : "\n".repeat(breaks - 1);
+  return breaks;
 };
 
 export const parseQuotedScalar = (scan: LegacyScanner): LegacyScalarNode => {
   const start = scan.offset;
   const quote = scan.char;
   scan.offset += 1;
-  let text = "";
+  const parts: string[] = [];
+  let segment = scan.offset;
   while (!scan.done) {
     const char = scan.char;
     if (char === quote) {
+      parts.push(scan.content.slice(segment, scan.offset));
       scan.offset += 1;
       if (quote === "'" && scan.char === "'") {
-        text += "'";
+        parts.push("'");
         scan.offset += 1;
-      } else return scan.scalar(text, quote === "'" ? "single" : "double", start);
+        segment = scan.offset;
+      } else return scan.scalar(parts.join(""), quote === "'" ? "single" : "double", start);
     } else if (char === "\\" && quote === '"') {
       const escapeStart = scan.offset;
+      parts.push(scan.content.slice(segment, escapeStart));
       scan.offset += 1;
       if (scan.atBreak) {
-        text += foldBreak(scan, true);
+        skipBreaks(scan);
+        segment = scan.offset;
         continue;
       }
       const escapedChar = scan.char;
@@ -68,20 +48,25 @@ export const parseQuotedScalar = (scan: LegacyScanner): LegacyScalarNode => {
         if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
           scan.fail("Invalid Unicode YAML escape.", escapeStart);
         scan.offset += width;
-        text += String.fromCodePoint(code);
+        parts.push(String.fromCodePoint(code));
       } else {
-        text +=
-          ESCAPES[escapedChar] ??
-          scan.fail(
-            `Unknown YAML escape \\${escapedChar}.`,
-            escapeStart,
-            "Use a supported YAML escape or a single-quoted scalar.",
-          );
+        parts.push(
+          YAML_ESCAPES[escapedChar] ??
+            scan.fail(
+              `Unknown YAML escape \\${escapedChar}.`,
+              escapeStart,
+              "Use a supported YAML escape or a single-quoted scalar.",
+            ),
+        );
       }
+      segment = scan.offset;
     } else if (scan.atBreak) {
-      text = trimTrailing(text, " \t") + foldBreak(scan, false);
+      let end = scan.offset;
+      while (end > segment && (scan.content[end - 1] === " " || scan.content[end - 1] === "\t")) end -= 1;
+      const breaks = skipBreaks(scan);
+      parts.push(scan.content.slice(segment, end), breaks === 1 ? " " : "\n".repeat(breaks - 1));
+      segment = scan.offset;
     } else {
-      text += char;
       scan.offset += 1;
     }
   }

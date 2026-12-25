@@ -1,21 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { wordpressDecomposer } from "../../src/recipes/builtin/wordpress/decomposer.ts";
-import { wordpressRecipeYaml } from "../../src/recipes/builtin/wordpress/manifest.ts";
-import {
-  WORDPRESS_CONTENT_DIGEST,
-  wordpressProducer,
-  wordpressSnapshot,
-} from "../../src/recipes/builtin/wordpress/snapshot.ts";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+
+const {
+  decomposer: wordpressDecomposer,
+  producer: wordpressProducer,
+  snapshot: wordpressSnapshot,
+  contentDigest: WORDPRESS_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("wordpress");
 
 const validInput: RecipeDecomposeInput = {
   producer: wordpressProducer,
@@ -29,8 +27,8 @@ const missingRecipeInput: RecipeDecomposeInput = {
 };
 const decomposer = wordpressDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const cases = [
-  { php: "8.4", redis: false },
-  { php: "8.1", redis: true },
+  { php: "8.4", redis: false, cron: false },
+  { php: "8.1", redis: true, cron: false },
 ] as const;
 
 describe("wordpress decomposition", () => {
@@ -55,33 +53,89 @@ describe("wordpress decomposition", () => {
     const result = Effect.runSync(decomposer.decompose({ ...validInput, options }));
     // Then
     const provenance = { id: "wordpress", version: "0.1.0", producer: wordpressProducer, options };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
         runtime: 4,
+        primary: "appserver",
         recipe: provenance,
         services: {
           appserver: {
             type: "php:{{ recipe.php }}",
-            primary: true,
             framework: "wordpress",
+            allowOverride: true,
+            uploadDirs: ["wp-content/uploads"],
             port: 80,
-            dependsOn: options.redis ? ["database", "cache"] : ["database"],
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+            depends_on: options.redis ? ["database", "cache"] : ["database"],
+            ...(options.redis ? { extensions: ["redis"] } : {}),
+            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+            environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },
           ...(options.redis ? { cache: { type: "redis" } } : {}),
         },
         tooling: {
-          wp: { service: "appserver", description: "Run WP-CLI inside the appserver service.", cmds: ["wp"] },
-          composer: {
+          wp: {
             service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
+            description: "Run WP-CLI inside the appserver service.",
+            cmds: ["wp"],
+            wrapper: true,
           },
+          "wp-config": {
+            service: "appserver",
+            description: "Create wp-config.php with Lando's database settings and site URL.",
+            env: {
+              DB_NAME: "{{ services.database.creds.database }}",
+              DB_USER: "{{ services.database.creds.user }}",
+              DB_PASSWORD: "{{ services.database.creds.password }}",
+              DB_HOST: "database:{{ services.database.port }}",
+            },
+            cmd: expect.stringContaining("wp config create"),
+            wrapper: true,
+          },
+          "wp-install": {
+            service: "appserver",
+            description: "Install WordPress at the URL Lando publishes.",
+            cmd: ["wp", "core", "install", "--url={{ services.appserver.url }}"],
+            wrapper: true,
+          },
+          "wp-replace-url": {
+            service: "appserver",
+            description: "Replace an imported site URL with the one Lando publishes.",
+            args: { from: { required: true, description: "URL the imported database uses." } },
+            cmd: [
+              "wp",
+              "search-replace",
+              "{{ args.from }}",
+              "{{ services.appserver.url }}",
+              "--all-tables",
+              "--skip-columns=guid",
+            ],
+          },
+          "create-project": createProjectTool,
         },
       },
     });
+  });
+
+  test("switches page-load cron through the appserver environment without replacing wp-config", () => {
+    const wpConfig = (cron: boolean) =>
+      Result.getOrThrow(
+        selectRecipeVariants(
+          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
+          { cron, redis: false },
+        ),
+      );
+    const off = wpConfig(false);
+    const on = wpConfig(true);
+    expect(on.tooling).toEqual(off.tooling);
+    expect(off.tooling).toMatchObject({
+      "wp-config": {
+        cmd: expect.stringContaining("define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );"),
+      },
+    });
+    expect(on.services).toMatchObject({ appserver: { environment: { DISABLE_WP_CRON: "true" } } });
+    expect(off.services).not.toHaveProperty("appserver.environment.DISABLE_WP_CRON");
   });
 
   test.each([
@@ -97,24 +151,16 @@ describe("wordpress decomposition", () => {
 
   test("publishes the exact inventory when the manifest is decoded", () => {
     // Given / When
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(wordpressRecipeYaml));
     // Then
-    expect<unknown>(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring WordPress up." },
-    ]);
+    expect<unknown>(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot when the manifest is decoded", () => {
+  test("publishes a self-consistent migratable snapshot when the manifest is decoded", async () => {
     // Given / When
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(wordpressRecipeYaml));
     // Then
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(
-      WORDPRESS_CONTENT_DIGEST,
-    );
+    expect(await recompiledBundledDigest(manifest)).toBe(WORDPRESS_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(wordpressSnapshot);
     expect(wordpressSnapshot.identity.contentDigest).toBe(WORDPRESS_CONTENT_DIGEST);
     expect(wordpressSnapshot.identity.recipeId).toBe(manifest.id);
@@ -123,11 +169,10 @@ describe("wordpress decomposition", () => {
     expect(wordpressSnapshot.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
       redis: { kind: "boolean" },
+      cron: { kind: "boolean" },
     });
-    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false });
-    expect(wordpressRecipeYaml).toContain("default: '8.4'");
-    expect(wordpressRecipeYaml).toContain("value: '8.1'");
-    expect(wordpressRecipeYaml).toContain("value: '8.6'");
+    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false, cron: false });
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
   });
 
   test.each([...cases])("renders the same snapshot when options are %j", (options) => {

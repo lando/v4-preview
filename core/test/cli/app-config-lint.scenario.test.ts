@@ -1,25 +1,16 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { renderConfigLintResult } from "@lando/core/cli/operations";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { ConfigLintResult, formatValidationIssuePath } from "@lando/sdk/schema";
+import { Schema } from "effect";
+import { type RunResult, lastEnvelope, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const deployReplicasRemediation = composeServiceDispositions["deploy.replicas"]?.remediation;
 if (deployReplicasRemediation === undefined) {
   throw new Error("deploy.replicas must declare Compose rejection remediation");
-}
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
 }
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
@@ -37,22 +28,97 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
+
+const missingDependency = "    depends_on:\n      - missing\n";
+const webService = "services:\n  web:\n    image: nginx\n";
+
+test("refresh reports both authored files when default routes collide across layers", async () => {
+  await withTempCwd(async (dir) => {
+    const canonical = join(dir, ".lando.yml");
+    const local = join(dir, ".lando.local.yml");
+    await writeFile(canonical, "name: route-plan\nservices:\n  pma_theme:\n    type: nginx\n");
+    await writeFile(local, "services:\n  pma-theme:\n    type: nginx\n");
+
+    const refresh = await runCli(["app:cache:refresh", "--format=json"], dir);
+    expect(refresh.exitCode).toBe(1);
+    expect(JSON.parse(refresh.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "RouteInputError",
+        path: ["services", "pma-theme"],
+        file: local,
+        otherPath: ["services", "pma_theme"],
+        otherFile: canonical,
+      },
+    });
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+});
+
+test.each([
+  {
+    sourceFile: "fragment.yml",
+    layers: {
+      ".lando.yml": "name: attributed\nincludes:\n  - ./fragment.yml\n",
+      "fragment.yml": webService + missingDependency,
+    },
+  },
+  {
+    sourceFile: ".lando.local.yml",
+    layers: {
+      ".lando.yml": `name: attributed\n${webService}`,
+      ".lando.local.yml": `services:\n  web:\n${missingDependency}`,
+    },
+  },
+  {
+    sourceFile: ".lando.ts",
+    layers: {
+      ".lando.ts":
+        'export default { name: "attributed", services: { web: { image: "nginx", depends_on: ["missing"] } } };\n',
+    },
+  },
+])("refresh and lint locate a planner failure in $sourceFile", async ({ layers, sourceFile }) => {
+  await withTempCwd(async (dir) => {
+    for (const [file, content] of Object.entries(layers)) await writeFile(join(dir, file), content);
+
+    const file = join(dir, sourceFile);
+    const path = ["services", "web", "depends_on"];
+    const issue = { path, source: { file, path } };
+    const trust = sourceFile.endsWith(".ts") ? ["--trust-project"] : [];
+    const refresh = await runCli([...trust, "app:cache:refresh", "--format=json"], dir);
+    expect(refresh.exitCode).toBe(1);
+    expect(JSON.parse(refresh.stdout)).toMatchObject({
+      ok: false,
+      error: { _tag: "LandofileValidationError", file, issues: [issue] },
+    });
+
+    const lint = await runCli([...trust, "app:config:lint", "--format=json"], dir);
+    expect(lint.exitCode).toBe(1);
+    expect(parseEnvelopeResult<ConfigLintResult>(lint.stdout)).toMatchObject({
+      file,
+      valid: false,
+      violations:
+        trust.length === 0
+          ? [{ ...issue, rule: "landofile.validation" }]
+          : expect.arrayContaining([
+              expect.objectContaining({
+                ...issue,
+                rule: "landofile.validation",
+                source: expect.objectContaining(issue.source),
+              }),
+              expect.objectContaining({
+                rule: "landofile.host-access",
+                severity: "info",
+                reason: "typescript",
+              }),
+            ]),
+    });
+  });
+});
 
 describe("renderConfigLintResult", () => {
+  const unredacted = (component: string) => component;
   const restoreExitCode = <T>(run: () => T): T => {
     const previous = process.exitCode;
     try {
@@ -63,10 +129,16 @@ describe("renderConfigLintResult", () => {
   };
 
   test("a valid result renders cleanly and does not flip the exit code", () => {
-    const result: ConfigLintResult = { app: "ok", file: "/x/.lando.yml", valid: true, violations: [] };
+    const result: ConfigLintResult = {
+      app: "ok",
+      file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
+      valid: true,
+      violations: [],
+    };
     restoreExitCode(() => {
       const before = process.exitCode;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("no config lint findings");
       expect(process.exitCode).toBe(before);
     });
@@ -76,12 +148,13 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "ok",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: true,
       violations: [
         {
           rule: "env-file.literal",
           severity: "warning",
-          path: ["env_file", 0],
+          path: ["serviceDefaults", "env_file", 0],
           message: "Double-quoted value for PATH decodes differently from its raw text.",
           suggestion: "Quote the value with single quotes to keep the raw text.",
           line: 1,
@@ -90,7 +163,7 @@ describe("renderConfigLintResult", () => {
     };
     restoreExitCode(() => {
       const before = process.exitCode;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("1 config lint finding");
       expect(text).toContain("warning [env-file.literal]");
       expect(text).toContain("decodes differently from its raw text");
@@ -102,6 +175,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "bad",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: false,
       violations: [
         {
@@ -115,7 +189,7 @@ describe("renderConfigLintResult", () => {
     };
     restoreExitCode(() => {
       process.exitCode = 37;
-      const text = renderConfigLintResult(result, "text");
+      const text = renderConfigLintResult(result, unredacted);
       expect(text).toContain("bogus");
       expect(text).toContain("fix:");
       expect(process.exitCode).toBe(37);
@@ -126,6 +200,7 @@ describe("renderConfigLintResult", () => {
     const result: ConfigLintResult = {
       app: "bad",
       file: "/x/.lando.yml",
+      landofile: "/x/.lando.yml",
       valid: false,
       violations: [
         { rule: "landofile.validation", severity: "error", path: ["bogus"], message: "is unexpected" },
@@ -142,7 +217,10 @@ describe("lando app:config:lint (source dispatch)", () => {
   test("an unchanged wrong type is one readable machine finding with both scopes", async () => {
     // Given
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: wrong-type\nservices:\n  api:\n    primary: maybe\n");
+      await writeFile(
+        join(dir, ".lando.yml"),
+        "name: wrong-type\nservices:\n  api:\n    allowOverride: maybe\n",
+      );
       // When
       const result = await runCli(["app:config:lint", "--format=json"], dir);
       // Then
@@ -153,10 +231,27 @@ describe("lando app:config:lint (source dispatch)", () => {
       expect(envelope.result.violations).toEqual([
         expect.objectContaining({
           rule: "landofile.validation",
-          path: ["services", "api", "primary"],
+          path: ["services", "api", "allowOverride"],
           message: "Expected boolean",
           scopes: ["fragment", "effective"],
         }),
+      ]);
+    });
+  });
+
+  test.each([
+    ["overlong label", "a".repeat(64), "\n    type: compose\n    image: alpine", ["fragment", "effective"]],
+    ["invalid reset target", "bad/name", " !reset", ["fragment"]],
+  ] as const)("reports one schema finding for a service key with %s", async (_case, key, body, scopes) => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), `name: key-check\nservices:\n  ${key}:${body}\n`);
+      const result = await runCli(["app:config:lint", "--format=json"], dir);
+      const envelope = Schema.decodeUnknownSync(
+        Schema.Struct({ ok: Schema.Literal(true), result: ConfigLintResult }),
+      )(JSON.parse(result.stdout));
+      expect(result.exitCode).toBe(1);
+      expect(envelope.result.violations).toEqual([
+        expect.objectContaining({ rule: "landofile.validation", path: ["services", key], scopes }),
       ]);
     });
   });
@@ -232,6 +327,58 @@ describe("lando app:config:lint (source dispatch)", () => {
       ).toBe(true);
     });
   });
+  test("node inference failures name the project file in text and JSON output", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), "name: node-inference\nservices:\n  web:\n    type: node\n");
+      await writeFile(join(dir, ".nvmrc"), "lts/*\n");
+      await writeFile(join(dir, "package.json"), JSON.stringify({ engines: { node: "^24" } }));
+
+      const json = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(json.exitCode).toBe(1);
+      const parsed = parseEnvelopeResult<ConfigLintResult>(json.stdout);
+      expect(parsed.valid).toBe(false);
+      expect(parsed.violations).toMatchObject([
+        {
+          rule: "landofile.service",
+          path: ["services", "web"],
+          source: { layer: "project-file", file: join(dir, ".nvmrc"), path: [] },
+        },
+      ]);
+
+      const text = await runCli(["app:config:lint"], dir);
+      expect(text.exitCode).toBe(1);
+      expect(text.stdout).toContain(join(dir, ".nvmrc"));
+      expect(text.stdout).toContain("services.web");
+      expect(text.stdout).toContain("project-file layer");
+    });
+  });
+  test("packageManager failures name the manifest field in JSON and text", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(
+        join(dir, ".lando.yml"),
+        'name: node-package-manager\nservices:\n  web:\n    type: "node:22"\n',
+      );
+      await writeFile(join(dir, "package.json"), JSON.stringify({ packageManager: "yarn@latest" }));
+
+      const json = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(json.exitCode).toBe(1);
+      const parsed = parseEnvelopeResult<ConfigLintResult>(json.stdout);
+      expect(parsed.valid).toBe(false);
+      expect(parsed.violations).toMatchObject([
+        {
+          rule: "landofile.service",
+          path: ["services", "web"],
+          source: { layer: "project-file", file: join(dir, "package.json"), path: ["packageManager"] },
+        },
+      ]);
+
+      const text = await runCli(["app:config:lint"], dir);
+      expect(text.exitCode).toBe(1);
+      expect(text.stdout).toContain("package.json");
+      expect(text.stdout).toContain("packageManager");
+      expect(text.stdout).toContain("project-file layer");
+    });
+  });
   test("warning-only lint renders its stable rule and exits successfully", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
@@ -247,7 +394,10 @@ describe("lando app:config:lint (source dispatch)", () => {
 
   test.each(["text", "json"])("env-file warnings exit successfully in %s output", async (format) => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: env-warning\nenv_file: runtime.env\n");
+      await writeFile(
+        join(dir, ".lando.yml"),
+        "name: env-warning\nserviceDefaults:\n  env_file: runtime.env\n",
+      );
       await writeFile(join(dir, "runtime.env"), 'PATH="C:\\new"\n');
       const result = await runCli(["app:config:lint", ...(format === "text" ? [] : ["--format=json"])], dir);
       expect(result.exitCode).toBe(0);
@@ -263,7 +413,10 @@ describe("lando app:config:lint (source dispatch)", () => {
 
   test.each(["NAME\n", undefined])("env-file errors fail the JSON lint verdict (%s)", async (content) => {
     await withTempCwd(async (dir) => {
-      await writeFile(join(dir, ".lando.yml"), "name: env-error\nenv_file: runtime.env\n");
+      await writeFile(
+        join(dir, ".lando.yml"),
+        "name: env-error\nserviceDefaults:\n  env_file: runtime.env\n",
+      );
       if (content !== undefined) await writeFile(join(dir, "runtime.env"), content);
       const result = await runCli(["app:config:lint", "--format=json"], dir);
       expect(result.exitCode).toBe(1);
@@ -274,12 +427,12 @@ describe("lando app:config:lint (source dispatch)", () => {
       ]);
     });
   });
-  test("help --all names the typeable lint command and its canonical id", async () => {
+  test("help --all lists lint under app:config:lint with no bare config:lint alias", async () => {
     await withTempCwd(async (dir) => {
       const help = await runCli(["help", "--all"], dir);
       expect(help.exitCode).toBe(0);
-      expect(help.stdout).toMatch(/^\s+config:lint\s+.*\(app:config:lint\)/mu);
-      expect(help.stdout).not.toMatch(/^\s+app:config:lint\s/mu);
+      expect(help.stdout).toMatch(/^\s+app:config:lint\s/mu);
+      expect(help.stdout).not.toMatch(/^\s+config:lint\s/mu);
     });
   });
 
@@ -311,13 +464,22 @@ describe("lando app:config:lint (source dispatch)", () => {
         'export default { name: "ts-json-app", services: { web: { image: "node:lts" } } };\n',
       );
 
-      const result = await runCli(["app:config:lint", "--format=json"], dir);
+      const denied = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(denied.exitCode).toBe(1);
+      expect(JSON.parse(denied.stdout)).toMatchObject({
+        command: "app:config:lint",
+        ok: false,
+        error: { _tag: "HostApprovalRequiredError" },
+      });
+      const result = await runCli(["app:config:lint", "--trust-project", "--format=json"], dir);
 
       expect(result.exitCode).toBe(0);
       const parsed = parseEnvelopeResult<ConfigLintResult>(result.stdout);
       expect(parsed.valid).toBe(true);
       expect(parsed.app).toBe("ts-json-app");
-      expect(parsed.violations).toHaveLength(0);
+      expect(parsed.violations).toMatchObject([
+        { rule: "landofile.host-access", severity: "info", reason: "typescript" },
+      ]);
     });
   });
 
@@ -410,3 +572,119 @@ describe("lando app:config:lint (source dispatch)", () => {
     });
   });
 });
+
+test(
+  "lint reports a winning root type after a missing include without relaxing strict load",
+  async () => {
+    await withTempCwd(async (dir) => {
+      const file = join(dir, ".lando.yml");
+      const typePath = ["services", "web", "type"];
+      await writeFile(
+        file,
+        "name: demo\nincludes: [./missing.yml]\nservices:\n  web:\n    type: no-such-type\n",
+      );
+      const json = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(json.exitCode).toBe(1);
+      const partial = parseEnvelopeResult<ConfigLintResult>(json.stdout);
+      expect(partial.valid).toBe(false);
+      expect(partial.violations).toMatchObject([
+        { rule: "landofile.load", path: ["includes", 0] },
+        {
+          rule: "landofile.service",
+          path: typePath,
+          scopes: ["effective"],
+          source: { file, layer: "canonical", path: typePath },
+          line: 5,
+          column: 5,
+        },
+      ]);
+      expect(partial.skipped).toMatchObject([
+        { stage: "effective", reason: "load-failure", source: { file, path: ["includes", 0] } },
+      ]);
+      const text = await runCli(["app:config:lint"], dir);
+      expect(text.exitCode).toBe(1);
+      expect(text.stdout).toContain("Unsupported service type no-such-type");
+      expect(text.stdout).toContain(
+        "Full effective validation, service resolution, and final planning did not run",
+      );
+      expect(text.stdout).toContain("Not checked");
+
+      for (const command of ["app:config", "app:plan", "start"]) {
+        const strict = await runCli([command, "--format=json"], dir);
+        expect(strict.exitCode).toBe(1);
+        expect(lastEnvelope(strict.stdout)).toMatchObject({
+          ok: false,
+          error: { _tag: "LandofileIncludeError" },
+        });
+      }
+
+      await writeFile(join(dir, "missing.yml"), "services:\n  web:\n    type: nginx\n");
+      const repaired = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(repaired.exitCode).toBe(1);
+      expect(parseEnvelopeResult<ConfigLintResult>(repaired.stdout).violations).toEqual(
+        partial.violations.filter(({ rule }) => rule === "landofile.service"),
+      );
+    });
+  },
+  sourceCliTestTimeout(6),
+);
+
+test(
+  "lint withholds dependent checks until a missing include supplies the inputs",
+  async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(
+        join(dir, ".lando.yml"),
+        `name: demo
+includes: [./missing.yml]
+services:
+  web:
+    type: nginx
+    routes:
+      - hostname: demo.lndo.site
+        filters:
+          - name: strip
+            kind: stripPrefix
+  node:
+    type: node
+networks:
+  shared:
+    name: shared
+`,
+      );
+      await writeFile(join(dir, ".nvmrc"), "not-a-version\n");
+      await mkdir(join(dir, "app"));
+      await writeFile(join(dir, "app", ".nvmrc"), "24\n");
+      const partial = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(partial.exitCode).toBe(1);
+      expect(parseEnvelopeResult<ConfigLintResult>(partial.stdout).violations).toMatchObject([
+        { rule: "landofile.load", path: ["includes", 0] },
+      ]);
+
+      await writeFile(
+        join(dir, "missing.yml"),
+        `services:
+  web:
+    routes:
+      - hostname: demo.lndo.site
+        filters:
+          - name: strip
+            kind: stripPrefix
+            prefix: /api
+  node:
+    packageRoot: ./app
+networks:
+  shared:
+    external: true
+`,
+      );
+      const repaired = await runCli(["app:config:lint", "--format=json"], dir);
+      expect(repaired.exitCode, repaired.stdout + repaired.stderr).toBe(0);
+      expect(parseEnvelopeResult<ConfigLintResult>(repaired.stdout)).toMatchObject({
+        valid: true,
+        violations: [],
+      });
+    });
+  },
+  sourceCliTestTimeout(2),
+);

@@ -1,5 +1,3 @@
-import { Effect, Exit } from "effect";
-
 import { validatePluginManifest } from "@lando/engine/operations/plugin-install";
 import {
   type PluginUpdateInventoryItem,
@@ -15,28 +13,34 @@ import {
   readInstalledPluginRegistry,
 } from "@lando/engine/plugins/installed-registry";
 import { makeLandoPaths } from "@lando/paths";
-import type { ConfigError, NotImplementedError } from "@lando/sdk/errors";
+import { type ConfigError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import type { PluginManifest } from "@lando/sdk/schema";
-import { ConfigService, PluginTrustStore } from "@lando/sdk/services";
 import {
-  DEFAULT_NPM_REGISTRY_URL,
-  type NpmPackument,
-  type NpmRegistryClient,
-} from "../../recipes/npm-source";
-import { retainedRecipeSources } from "../../recipes/runtime-sources";
-import type { TarballRecipeExtractor, TarballRecipeFetcher } from "../../recipes/tarball-source";
-import type { BunSelfSpawner } from "./bun-self-runner";
+  ConfigService,
+  PluginTrustStore,
+  ProcessRunner,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
+import { type NpmRegistryTransport, type SourceStore, makeSourceStore } from "@lando/source-acquisition";
+import { parseGitLocator } from "@lando/source-acquisition/locator";
+import type { NpmPackument } from "@lando/source-acquisition/npm";
+import { Cause, Effect, Exit } from "effect";
+import { retainedSourceTransports } from "../../recipes/runtime-sources";
 import { pluginAdd } from "./plugin-add";
+import { resolveGitUpdate } from "./plugin-git";
 
 export interface PluginUpdateAdapterOptions {
   readonly pluginsRoot?: string;
   readonly userDataRoot?: string;
   readonly cacheRoot?: string;
   readonly registryUrl?: string;
-  readonly registryClient?: NpmRegistryClient;
-  readonly fetcher?: TarballRecipeFetcher;
-  readonly extractor?: TarballRecipeExtractor;
-  readonly bunSelfSpawner?: BunSelfSpawner;
+  /** Packument reads for planning; also used as acquisition transport fallback. */
+  readonly registryClient?: NpmRegistryTransport;
+  readonly sources?: SourceStore;
+  readonly stateStore?: StateStoreShape;
+  /** Explicit, invocation-local approvals of plugin-name@full-commit. */
+  readonly trustGit?: readonly string[];
 }
 
 const advertisedMetadata = (packument: NpmPackument): PluginUpdateMetadata => {
@@ -60,7 +64,9 @@ const loadManifest = (path: string): Effect.Effect<PluginManifest | undefined> =
 const inventoryFor = Effect.fnUntraced(function* (
   pluginsRoot: string,
   trustStore: typeof PluginTrustStore.Service,
-  registryClient: NpmRegistryClient,
+  registryClient: NpmRegistryTransport,
+  sources: SourceStore,
+  trustGit: readonly string[],
   resolveMetadata = true,
 ): Effect.fn.Return<
   ReadonlyArray<PluginUpdateInventoryItem & { readonly activation: InstalledPluginRegistryEntry }>
@@ -71,28 +77,41 @@ const inventoryFor = Effect.fnUntraced(function* (
     (entry) =>
       Effect.gen(function* () {
         const manifest = yield* loadManifest(entry.path);
-        const trusted = yield* trustStore
-          .isPluginTrusted(entry.name)
-          .pipe(Effect.catch(() => Effect.succeed(false)));
-        const mayResolve =
-          resolveMetadata &&
-          entry.requestedSelector !== undefined &&
-          entry.source !== "linked" &&
-          manifest?.bundled !== true &&
-          trusted;
-        const packument = mayResolve
-          ? yield* Effect.tryPromise(() => registryClient.fetchPackument(entry.name)).pipe(
-              Effect.catch(() => Effect.succeed(undefined)),
-            )
-          : undefined;
-        return {
+        const base = {
           activation: entry,
           name: entry.name,
           currentVersion: entry.version,
           ...(manifest?.requires === undefined ? {} : { currentRequires: manifest.requires }),
-          ...(entry.requestedSelector === undefined ? {} : { requestedSelector: entry.requestedSelector }),
           ...(entry.source === undefined ? {} : { source: entry.source }),
           ...(manifest?.bundled === undefined ? {} : { bundled: manifest.bundled }),
+        };
+        const mayResolve = resolveMetadata && entry.source !== "linked" && manifest?.bundled !== true;
+        if (entry.git !== undefined) {
+          const locator = parseGitLocator(entry.git.spec);
+          const currentCommit = entry.git.commit;
+          const target =
+            mayResolve && locator !== undefined
+              ? yield* resolveGitUpdate(sources, locator, pluginsRoot, currentCommit, manifest)
+              : undefined;
+          return {
+            ...base,
+            requestedSelector: locator?.ref ?? "HEAD",
+            git: { currentCommit, ...(target === undefined ? {} : { target }) },
+            trusted: target !== undefined && trustGit.includes(`${entry.name}@${target.commit}`),
+          };
+        }
+        const trusted = yield* trustStore
+          .isPluginTrusted(entry.name)
+          .pipe(Effect.catch(() => Effect.succeed(false)));
+        const packument =
+          mayResolve && entry.requestedSelector !== undefined && trusted
+            ? yield* Effect.tryPromise(() => registryClient.packument(entry.name)).pipe(
+                Effect.catch(() => Effect.succeed(undefined)),
+              )
+            : undefined;
+        return {
+          ...base,
+          ...(entry.requestedSelector === undefined ? {} : { requestedSelector: entry.requestedSelector }),
           trusted,
           ...(packument === undefined ? {} : { metadata: advertisedMetadata(packument) }),
         };
@@ -103,16 +122,30 @@ const inventoryFor = Effect.fnUntraced(function* (
 
 export const makePluginUpdateRunner = Effect.fnUntraced(function* (
   options: PluginUpdateAdapterOptions = {},
-): Effect.fn.Return<PluginUpdateRunner, ConfigError | NotImplementedError, ConfigService | PluginTrustStore> {
+): Effect.fn.Return<
+  PluginUpdateRunner,
+  ConfigError,
+  ConfigService | PluginTrustStore | ProcessRunner | StateStore
+> {
   const config = yield* ConfigService;
   const trustStore = yield* PluginTrustStore;
+  const runner = yield* ProcessRunner;
+  const context = yield* Effect.context<ProcessRunner | StateStore>();
   let userDataRoot = options.userDataRoot;
   if (userDataRoot === undefined) userDataRoot = yield* config.get("userDataRoot");
-  const paths = makeLandoPaths(userDataRoot === undefined ? {} : { userDataRoot });
+  const paths = makeLandoPaths(
+    userDataRoot === undefined ? {} : { userDataRoot, sources: { user: false, env: false } },
+  );
   const pluginsRoot = options.pluginsRoot ?? paths.pluginsDir;
-  const registryUrl = options.registryUrl ?? DEFAULT_NPM_REGISTRY_URL;
-  const sources = yield* retainedRecipeSources(registryUrl);
-  const registryClient = options.registryClient ?? sources.npmRegistryClient;
+  const registryUrl = options.registryUrl;
+  const bundle = yield* retainedSourceTransports(registryUrl);
+  const registryClient = options.registryClient ?? bundle.npmRegistryClient;
+  const sources =
+    options.sources ??
+    makeSourceStore({
+      stateStore: options.stateStore ?? (yield* StateStore),
+      transports: { ...bundle.transports, npmRegistry: registryClient },
+    });
 
   return (input) =>
     Effect.gen(function* () {
@@ -120,6 +153,8 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
         pluginsRoot,
         trustStore,
         registryClient,
+        sources,
+        options.trustGit ?? [],
         input.upgradePlugins !== false,
       );
       const plan = planUpdates({
@@ -141,49 +176,63 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
 
       const updatedPlugins: string[] = [];
       const rows: PluginUpdatePlanRow[] = [];
+      const byName = new Map(inventory.map((item) => [item.name, item]));
       const expectedRegistry = Object.fromEntries(inventory.map((item) => [item.name, item.activation]));
       for (const row of plannedRows) {
         if (row.status !== "update" || row.targetVersion === undefined || row.selector === undefined) {
           rows.push(row);
           continue;
         }
-        const item = inventory.find((candidate) => candidate.name === row.name);
-        const advertised = item?.metadata?.versions[row.targetVersion];
-        if (item === undefined || advertised === undefined) {
+        const item = byName.get(row.name);
+        const git = item?.activation.git;
+        const advertised =
+          git === undefined ? item?.metadata?.versions[row.targetVersion] : item?.git?.target?.manifest;
+        if (
+          item === undefined ||
+          advertised === undefined ||
+          (git !== undefined && row.targetCommit === undefined)
+        ) {
           rows.push({ ...row, status: "failed", reason: "metadata-unavailable" });
           continue;
         }
-        const exit = yield* Effect.exit(
-          pluginAdd({
-            spec: `${row.name}@${row.targetVersion}`,
-            pluginsRoot,
-            ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
-            registryUrl,
-            registryClient,
-            fetcher: options.fetcher ?? sources.tarballRecipeFetcher,
-            ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
-            ...(options.bunSelfSpawner === undefined ? {} : { bunSelfSpawner: options.bunSelfSpawner }),
-            trustStore: new Set(),
-            requestedSelector: row.selector,
-            expectedManifest: advertised,
-            expectedActivation: item.activation,
-            expectedRegistry,
-            nonInteractive: true,
-          }).pipe(
-            Effect.provideService(ConfigService, config),
-            Effect.provideService(PluginTrustStore, trustStore),
-          ),
+        const addEffect = pluginAdd({
+          ...(git !== undefined && row.targetCommit !== undefined
+            ? { spec: git.spec, expectedGitCommit: row.targetCommit, trust: true }
+            : { spec: `${row.name}@${row.targetVersion}`, requestedSelector: row.selector }),
+          pluginsRoot,
+          ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
+          sources,
+          expectedManifest: advertised,
+          expectedActivation: item.activation,
+          expectedRegistry,
+          nonInteractive: true,
+        }).pipe(
+          Effect.provideService(ConfigService, config),
+          Effect.provideService(PluginTrustStore, trustStore),
+          Effect.provideService(ProcessRunner, runner),
+          Effect.provide(context),
         );
+        const exit = yield* Effect.exit(addEffect);
         if (Exit.isSuccess(exit)) {
           expectedRegistry[row.name] = {
             name: exit.value.pluginName,
             version: exit.value.pluginVersion,
             path: exit.value.entry,
-            requestedSelector: row.selector,
+            source: "installed",
+            ...(git !== undefined && row.targetCommit !== undefined
+              ? { git: { spec: git.spec, commit: row.targetCommit } }
+              : { requestedSelector: row.selector }),
           };
           updatedPlugins.push(row.name);
           rows.push(row);
         } else {
+          const failure = Cause.findErrorOption(exit.cause);
+          if (
+            failure._tag === "Some" &&
+            (failure.value instanceof ProcessExecError || failure.value instanceof ProcessTimeoutError)
+          ) {
+            return yield* Effect.fail(failure.value);
+          }
           rows.push({ ...row, status: "failed", reason: "apply-failed" });
         }
       }

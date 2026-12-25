@@ -27,6 +27,15 @@
       "path": "./managed-file"
     },
     {
+      "path": "./git"
+    },
+    {
+      "path": "./source-acquisition"
+    },
+    {
+      "path": "./scaffold"
+    },
+    {
       "path": "./data-mover"
     },
     {
@@ -72,13 +81,16 @@
       "path": "./plugins/file-sync-mutagen"
     },
     {
-      "path": "./plugins/template-handlebars"
-    },
-    {
       "path": "./plugins/template-mustache"
     },
     {
       "path": "./plugins/sql"
+    },
+    {
+      "path": "./plugins/schedule"
+    },
+    {
+      "path": "./plugins/github-actions"
     },
     {
       "path": "./plugins/lando4"
@@ -87,7 +99,19 @@
       "path": "./plugins/lando3"
     },
     {
+      "path": "./plugins/ssh-agent"
+    },
+    {
+      "path": "./plugins/secret-store-1password"
+    },
+    {
       "path": "./tsconfig.test.json"
+    },
+    {
+      "path": "./tsconfig.guide-cases.json"
+    },
+    {
+      "path": "./scripts"
     }
   ]
 }

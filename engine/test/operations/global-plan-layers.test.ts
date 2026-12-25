@@ -2,22 +2,49 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DateTime, Effect, Layer } from "effect";
-
-import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
-import { getLandofileAppRoot } from "@lando/landofile/app-root-provenance";
-import { type LoadGlobalPlanResult, loadGlobalPlan } from "../../src/operations/global-plan.ts";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { makeLandoPaths } from "@lando/paths";
+import { AbsolutePath, AppId, PluginManifest, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  GlobalAppService,
+  PathsService,
+  PluginRegistry,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
+import {
+  type LoadGlobalPlanResult,
+  loadGlobalPlan,
+  loadObservedGlobalPlan,
+  readGlobalLandofile,
+} from "../../src/global-app/catalog.ts";
+import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
+import { appRootOf, documentsOf } from "../provenance-support.ts";
 
 const withGlobalFiles = async <A>(
   use: (fixture: {
     readonly root: string;
     readonly load: () => Promise<LoadGlobalPlanResult>;
+    readonly loadObserved: () => Promise<Effect.Success<ReturnType<typeof loadObservedGlobalPlan>>>;
+    readonly plannedPurposes: ReadonlyArray<string>;
+    readonly read: () => Promise<Effect.Success<ReturnType<typeof readGlobalLandofile>>>;
+    readonly setPolicy: (policy: GlobalPolicy) => Promise<void>;
+    readonly setCatalog: (catalog: ReadonlyArray<PluginManifest>) => void;
+    readonly setEnablement: (enabled: Record<string, boolean>) => Promise<void>;
   }) => Promise<A>,
+  options: {
+    readonly capabilities?: "supported" | "unsupported" | "unavailable";
+    readonly catalog?: ReadonlyArray<PluginManifest>;
+  } = {},
 ): Promise<A> => {
   const root = await mkdtemp(join(tmpdir(), "lando-global-layers-"));
   const dist = AbsolutePath.make(join(root, ".lando.dist.yml"));
@@ -26,6 +53,17 @@ const withGlobalFiles = async <A>(
     distLandofile: dist,
     userLandofile: AbsolutePath.make(join(root, ".lando.yml")),
   };
+  const plannedPurposes: string[] = [];
+  let catalog = options.catalog ?? [
+    Schema.decodeUnknownSync(PluginManifest)({
+      name: "@lando/service-lando",
+      version: "1.0.0",
+      api: 4,
+      contributes: {
+        globalServices: [{ id: "mailpit", requires: { providerCapabilities: ["sharedCrossAppNetwork"] } }],
+      },
+    }),
+  ];
   const globalApp = GlobalAppService.of({
     id: "global",
     providerId: Effect.succeed(ProviderId.make("lando")),
@@ -38,16 +76,30 @@ const withGlobalFiles = async <A>(
   });
   const layer = Layer.mergeAll(
     makeTestStateStore().layer,
+    approvedTypeScriptFixture(root),
     BunFileSystem.layer,
+    Layer.succeed(PathsService, makeLandoPaths()),
+    Layer.succeed(
+      PluginRegistry,
+      PluginRegistry.of({
+        list: Effect.sync(() => catalog),
+        declaredProviderCapabilities: () =>
+          options.capabilities === "unavailable"
+            ? undefined
+            : options.capabilities === "unsupported"
+              ? { ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: false }
+              : TestRuntimeProvider.capabilities,
+        load: () => Effect.die("unused"),
+        loadServiceType: () => Effect.die("unused"),
+        loadServiceFeature: () => Effect.die("unused"),
+        loadAppFeature: () => Effect.die("unused"),
+      }),
+    ),
     Layer.succeed(GlobalAppService, globalApp),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
         select: (plan) => {
           expect(typeof plan === "string" ? plan : plan?.provider).toBe(ProviderId.make("lando"));
           return Effect.succeed(TestRuntimeProvider);
@@ -57,39 +109,72 @@ const withGlobalFiles = async <A>(
     Layer.succeed(
       AppPlanner,
       AppPlanner.of({
-        plan: (landofile) =>
-          Effect.sync(() => {
-            expect(process.cwd()).toBe(root);
+        plan: (landofile, options) =>
+          Effect.gen(function* () {
+            plannedPurposes.push(options.purpose);
+            const cwd = yield* discoveryCwd();
+            expect(cwd).toBe(root);
             expect(landofile.document).toMatchObject({ name: "global", provider: "lando" });
-            return {
-              valueModel: 1 as const,
+            return makeExecutableAppPlanFixture({
               id: AppId.make("global"),
               name: landofile.document.name ?? "global",
               slug: "global",
-              root: AbsolutePath.make(process.cwd()),
+              root: AbsolutePath.make(cwd),
               provider: landofile.document.provider ?? ProviderId.make("docker"),
               services: {},
-              routes: [],
-              stores: [],
-              fileSync: [],
-              extensions: {},
-              metadata: {
-                resolvedAt: DateTime.makeUnsafe("1970-01-01T00:00:00Z"),
-                source: "test",
-                runtime: 4,
-              },
-            };
+            });
           }),
       }),
     ),
   );
-  const load = () => Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+  const load = () => Effect.runPromise(loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)));
+  const loadObserved = () => Effect.runPromise(loadObservedGlobalPlan().pipe(Effect.provide(layer)));
+  const read = () => Effect.runPromise(readGlobalLandofile().pipe(Effect.provide(layer)));
+  const setPolicy = (policy: GlobalPolicy) =>
+    Effect.runPromise(
+      globalPolicyBucket().pipe(
+        Effect.flatMap((bucket) => bucket.set(policy)),
+        Effect.provide(layer),
+      ),
+    );
+  const setEnablement = (enabled: Record<string, boolean>) =>
+    Effect.runPromise(
+      globalPolicyBucket().pipe(
+        Effect.flatMap((bucket) =>
+          bucket.set({
+            revision: 1,
+            plugins: {
+              "@lando/service-lando": {
+                contributions: Object.fromEntries(
+                  Object.entries(enabled).map(([id, value]) => [
+                    id,
+                    { defaultEnabled: true, enabled: value },
+                  ]),
+                ),
+              },
+            },
+          }),
+        ),
+        Effect.provide(layer),
+      ),
+    );
   try {
     await writeFile(
       dist,
       "name: global\nruntime: 4\nservices:\n  mailpit:\n    type: lando\n    environment:\n      KEEP: generated\n      CHANGE: generated\n    command: [generated, command]\n",
     );
-    return await use({ root, load });
+    return await use({
+      root,
+      load,
+      loadObserved,
+      plannedPurposes,
+      read,
+      setPolicy,
+      setEnablement,
+      setCatalog: (next) => {
+        catalog = next;
+      },
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -139,7 +224,7 @@ test("global loading materializes typed sites before per-layer validation", asyn
   await withGlobalFiles(async ({ root, load }) => {
     await writeFile(
       join(root, ".lando.base.yml"),
-      'services:\n  mailpit:\n    primary: "{{ eq(recipe.flag, false) }}"\n',
+      'services:\n  mailpit:\n    init: "{{ eq(recipe.flag, false) }}"\n',
     );
     await writeFile(
       join(root, ".lando.yml"),
@@ -162,19 +247,19 @@ test("global loading materializes typed sites before per-layer validation", asyn
     const loaded = await load();
     // Then
     if (!loaded.materialized) throw new Error("Expected global Landofile");
-    expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.primary).toBe(true);
+    expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.init).toBe(true);
   });
 });
 
 test("global loading compiles typed expressions with the shared validator", async () => {
   await withGlobalFiles(async ({ root, load }) => {
     // Given
-    await writeFile(join(root, ".lando.yml"), 'services:\n  web:\n    primary: "{{ eq(1, 2) }}"\n');
+    await writeFile(join(root, ".lando.yml"), 'services:\n  web:\n    init: "{{ eq(1, 2) }}"\n');
     // When
     const result = await load();
     // Then
     if (!result.materialized) throw new Error("Expected global Landofile");
-    expect(result.landofile.document.services?.[ServiceName.make("web")]?.primary).toBe(false);
+    expect(result.landofile.document.services?.[ServiceName.make("web")]?.init).toBe(false);
   });
 });
 
@@ -291,7 +376,7 @@ for (const form of [".lando.local.ts", ".lando.ts"]) {
         "typescript",
       );
       expect(result.landofile.context.appRoot).toBe(AbsolutePath.make(root));
-      expect(getLandofileAppRoot(result.landofile)).toBe(root);
+      expect(appRootOf(result.landofile)).toBe(root);
       expect(result.plan.root).toBe(AbsolutePath.make(root));
     });
   });
@@ -347,6 +432,17 @@ for (const name of [
   });
 }
 
+test("locates an invalid service key in the global overlay", async () => {
+  await withGlobalFiles(async ({ root, load }) => {
+    const file = join(root, ".lando.yml");
+    await writeFile(file, "services:\n  bad/name:\n    image: nginx\n");
+    await expect(load()).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [{ path: ["services", "bad/name"], source: { file, path: ["services", "bad/name"] } }],
+    });
+  });
+});
+
 test("keeps dist existence as the materialization gate despite authored layers", async () => {
   // Given authored content without a generated global app.
   await withGlobalFiles(async ({ root, load }) => {
@@ -371,5 +467,295 @@ test("reads edited overlay content on repeated global loads", async () => {
     expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.environment?.CHANGE).toBe(
       "second",
     );
+  });
+});
+
+for (const name of [
+  ".lando.base.yml",
+  ".lando.dist.yml",
+  ".lando.upstream.yml",
+  ".lando.yml",
+  ".lando.local.yml",
+  ".lando.user.yml",
+]) {
+  test(`disabled service overrides in ${name} are omitted before expression evaluation and validation`, async () => {
+    await withGlobalFiles(async ({ root, load, setEnablement }) => {
+      await setEnablement({ mailpit: false });
+      await writeFile(
+        join(root, name),
+        [
+          "services:",
+          "  mailpit:",
+          '    init: "{{ eq(recipe.missing, true) }}"',
+          "    home: invalid",
+          "  custom:",
+          "    type: lando",
+          "    environment:",
+          "      RETAIN: custom",
+          "",
+        ].join("\n"),
+      );
+
+      const loaded = await load();
+
+      if (!loaded.materialized) throw new Error("Expected global Landofile");
+      expect(loaded.landofile.document.services).not.toHaveProperty("mailpit");
+      expect(loaded.landofile.document.services).toHaveProperty("custom.environment.RETAIN", "custom");
+      expect(
+        loaded.landofile.pendingSites.some(
+          (site) => site.path[0] === "services" && site.path[1] === "mailpit",
+        ),
+      ).toBe(false);
+    });
+  });
+}
+
+test("disabled TypeScript include overrides stay omitted without removing authored content", async () => {
+  await withGlobalFiles(async ({ root, load, setEnablement }) => {
+    await setEnablement({ mailpit: false });
+    await writeFile(
+      join(root, "included.yml"),
+      [
+        "services:",
+        "  mailpit:",
+        '    init: "{{ eq(recipe.missing, true) }}"',
+        "    home: false",
+        "  custom:",
+        "    type: lando",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(join(root, ".lando.local.ts"), 'export default { includes: ["included.yml"] };\n');
+
+    const disabled = await load();
+    if (!disabled.materialized) throw new Error("Expected global Landofile");
+    expect(disabled.landofile.document.services).not.toHaveProperty("mailpit");
+    expect(disabled.landofile.document.services).toHaveProperty("custom");
+
+    await setEnablement({ mailpit: true });
+    await expect(load()).rejects.toMatchObject({ _tag: "ConfigExpressionError" });
+  });
+});
+
+test("re-enabling restores the generated service and its preserved authored overrides", async () => {
+  await withGlobalFiles(async ({ root, load, setEnablement }) => {
+    await writeFile(
+      join(root, ".lando.yml"),
+      "services:\n  mailpit:\n    environment:\n      CHANGE: authored\n",
+    );
+    await setEnablement({ mailpit: false });
+    const disabled = await load();
+    if (!disabled.materialized) throw new Error("Expected global Landofile");
+    expect(disabled.landofile.document.services).not.toHaveProperty("mailpit");
+
+    await setEnablement({ mailpit: true });
+    const enabled = await load();
+    if (!enabled.materialized) throw new Error("Expected global Landofile");
+    expect(enabled.landofile.document.services?.[ServiceName.make("mailpit")]?.environment).toEqual({
+      KEEP: "generated",
+      CHANGE: "authored",
+    });
+  });
+});
+
+test("service-map expressions cannot restore disabled services", async () => {
+  await withGlobalFiles(async ({ root, load, setEnablement }) => {
+    await setEnablement({ mailpit: false });
+    await writeFile(
+      join(root, ".lando.yml"),
+      "services: \"{{ { mailpit: { type: 'lando' }, custom: { type: 'lando' } } }}\"\n",
+    );
+    const loaded = await load();
+    if (!loaded.materialized) throw new Error("Expected global Landofile");
+    expect(loaded.landofile.document.services).not.toHaveProperty("mailpit");
+    expect(loaded.landofile.document.services).toHaveProperty("custom");
+  });
+});
+
+for (const capabilities of ["unsupported", "unavailable"] as const) {
+  test(`${capabilities} host capabilities omit authored contribution overrides before evaluation`, async () => {
+    await withGlobalFiles(
+      async ({ root, read }) => {
+        await writeFile(
+          join(root, ".lando.yml"),
+          [
+            "services:",
+            "  mailpit:",
+            '    init: "{{ eq(recipe.missing, true) }}"',
+            "    home: invalid",
+            "  custom:",
+            "    type: lando",
+            "",
+          ].join("\n"),
+        );
+        const loaded = await read();
+        if (!loaded.materialized) throw new Error("Expected global Landofile");
+        expect(loaded.landofile.document.services).not.toHaveProperty("mailpit");
+        expect(loaded.landofile.document.services).toHaveProperty("custom");
+        expect(loaded.landofile.pendingSites.some((site) => site.path[1] === "mailpit")).toBe(false);
+      },
+      { capabilities },
+    );
+  });
+}
+
+test("an absent owner's retained disable intent does not suppress an authored service with the same id", async () => {
+  await withGlobalFiles(
+    async ({ root, read, setPolicy }) => {
+      await setPolicy({
+        revision: 1,
+        plugins: {
+          "@removed/plugin": {
+            enabled: false,
+            contributions: { mailpit: { defaultEnabled: true, enabled: false } },
+          },
+        },
+      });
+      await writeFile(
+        join(root, ".lando.yml"),
+        "services:\n  mailpit:\n    environment:\n      CUSTOM: authored\n",
+      );
+      const loaded = await read();
+      if (!loaded.materialized) throw new Error("Expected global Landofile");
+      expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.environment?.CUSTOM).toBe(
+        "authored",
+      );
+    },
+    { catalog: [] },
+  );
+});
+
+test("authored dependencies repair a contribution's blocked default graph before admission", async () => {
+  await withGlobalFiles(async ({ root, read, setCatalog }) => {
+    const module = join(root, "router.ts");
+    await writeFile(
+      module,
+      `export default (await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))})).Effect.succeed({type:"lando",depends_on:[{service:"diagnostics"}]});`,
+    );
+    setCatalog([
+      Schema.decodeUnknownSync(PluginManifest)({
+        name: "@example/globals",
+        version: "1.0.0",
+        api: 4,
+        contributes: {
+          globalServices: [
+            { id: "mailpit", module },
+            { id: "diagnostics", enabledByDefault: false },
+          ],
+        },
+      }),
+    ]);
+    await writeFile(
+      join(root, ".lando.dist.yml"),
+      "services:\n  mailpit:\n    type: lando\n    depends_on: [diagnostics]\n",
+    );
+    await writeFile(join(root, ".lando.yml"), "services:\n  mailpit:\n    depends_on: []\n");
+    const loaded = await read();
+    if (!loaded.materialized) throw new Error("Expected global Landofile");
+    expect(loaded.resolution.entries.find((row) => row.id === "mailpit")).toMatchObject({
+      state: "enabled",
+      reasons: [],
+      requiredServices: [],
+      dependencyEvidence: "resolved",
+    });
+    expect(loaded.landofile.document.services?.[ServiceName.make("mailpit")]?.depends_on).toEqual([]);
+  });
+});
+
+test("the composed reader prunes dependents of unsupported contributions while retaining valid intent", async () => {
+  await withGlobalFiles(
+    async ({ root, read, setCatalog }) => {
+      const module = join(root, "router.ts");
+      await writeFile(
+        module,
+        `export default (await import(${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))})).Effect.succeed({type:"lando",depends_on:[{service:"diagnostics"}]});`,
+      );
+      setCatalog([
+        Schema.decodeUnknownSync(PluginManifest)({
+          name: "@example/globals",
+          version: "1.0.0",
+          api: 4,
+          contributes: {
+            globalServices: [
+              { id: "mailpit", module },
+              { id: "diagnostics", requires: { providerCapabilities: ["sharedCrossAppNetwork"] } },
+            ],
+          },
+        }),
+      ]);
+      await writeFile(
+        join(root, ".lando.dist.yml"),
+        "services:\n  mailpit:\n    type: lando\n    depends_on: [diagnostics]\n",
+      );
+      await writeFile(
+        join(root, ".lando.yml"),
+        'services:\n  mailpit:\n    environment:\n      DEFERRED: "{{ services.missing.host }}"\n',
+      );
+      const loaded = await read();
+      if (!loaded.materialized) throw new Error("Expected global Landofile");
+      expect(loaded.landofile.document.services).not.toHaveProperty("mailpit");
+      expect(loaded.resolution.entries.find((row) => row.id === "mailpit")).toMatchObject({
+        enabled: true,
+        state: "blocked",
+        reasons: ["dependency-unavailable:diagnostics"],
+      });
+      expect(loaded.resolution.errors).toEqual([]);
+      expect(loaded.landofile.pendingSites.some((site) => site.path[1] === "mailpit")).toBe(false);
+    },
+    { capabilities: "unsupported" },
+  );
+});
+
+test("the composed reader preserves exact deferred dependency sites for the planner", async () => {
+  await withGlobalFiles(async ({ root, read }) => {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "services:",
+        "  mailpit:",
+        "    depends_on:",
+        '      - "{{ app.name }}"',
+        "  global:",
+        "    type: lando",
+        "",
+      ].join("\n"),
+    );
+    const loaded = await read();
+    if (!loaded.materialized) throw new Error("Expected global Landofile");
+    expect(loaded.landofile.document.services).toHaveProperty("mailpit");
+    expect(loaded.landofile.pendingSites.map((site) => site.path)).toContainEqual([
+      "services",
+      "mailpit",
+      "depends_on",
+      0,
+      "service",
+    ]);
+    expect(loaded.resolution.entries.find((row) => row.id === "mailpit")).toMatchObject({
+      state: "enabled",
+      dependencyEvidence: "unavailable",
+      reasons: ["dependency-pending"],
+    });
+    const sources = documentsOf(loaded.landofile);
+    expect(sources.map((source) => source.file)).toContain(join(root, ".lando.yml"));
+    expect(sources.find((source) => source.file === join(root, ".lando.yml"))?.content).toContain("app.name");
+  });
+});
+
+test("literal missing dependencies still fail before the planner", async () => {
+  await withGlobalFiles(async ({ root, read }) => {
+    await writeFile(
+      join(root, ".lando.yml"),
+      'services:\n  mailpit:\n    depends_on: ["{{ app.name }}", missing]\n',
+    );
+    await expect(read()).rejects.toMatchObject({ _tag: "GlobalAppError", operation: "resolution" });
+  });
+});
+
+test("global observation plans existing while lifecycle loading plans create", async () => {
+  await withGlobalFiles(async ({ load, loadObserved, plannedPurposes }) => {
+    await loadObserved();
+    expect(plannedPurposes).toEqual(["existing"]);
+    await load();
+    expect(plannedPurposes).toEqual(["existing", "create"]);
   });
 });

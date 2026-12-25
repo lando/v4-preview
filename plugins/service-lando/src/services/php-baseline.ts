@@ -1,23 +1,38 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
+import type { SupportedPhpVersion } from "./default-images.ts";
 
 export const PHP_BASELINE_STEP_ID = "service-lando.php:baseline" as const;
 export const PHP_BASELINE_INI_PATH = "/usr/local/etc/php/conf.d/10-lando-baseline.ini";
 
-export interface PhpSecurityBaselineEntry {
+interface PhpIniSetting {
   readonly setting: string;
   readonly value: string;
-  readonly reason: string;
+}
+
+/** post_max_size exceeds upload_max_filesize to fit form fields; memory_limit exceeds post_max_size. */
+export const PHP_DEVELOPMENT_DEFAULTS: ReadonlyArray<PhpIniSetting> = [
+  { setting: "memory_limit", value: "512M" },
+  { setting: "post_max_size", value: "128M" },
+  { setting: "upload_max_filesize", value: "100M" },
+  { setting: "opcache.revalidate_freq", value: "0" },
+];
+
+export interface PhpSecurityBaselineEntry extends PhpIniSetting {
   readonly advisoryUrl: string;
-  readonly removeWhen: string;
+  /**
+   * Catalog versions whose stock base lacks the fix. Apply to every catalog version:
+   * a stale local base may predate the fix. Delete the entry when no version remains.
+   */
+  readonly unpatchedVersions: readonly [SupportedPhpVersion, ...SupportedPhpVersion[]];
 }
 
 export const PHP_SECURITY_BASELINE: ReadonlyArray<PhpSecurityBaselineEntry> = [
+  // CVE-2026-115560 (GHSA-658j-r8rw-q6mx); patched releases default this to 0; PHP 8.1 is end-of-life with no fix.
   {
     setting: "session.upload_progress.enabled",
     value: "0",
-    reason: "php.net 2026-10-23 advisory for CVE-2026-115560; no patched release yet",
     advisoryUrl: "https://www.php.net/archive/2026.php#2026-10-23-1",
-    removeWhen: "next php.net bugfix release that fixes CVE-2026-115560 on every supported line",
+    unpatchedVersions: ["8.1"],
   },
 ];
 
@@ -42,14 +57,14 @@ const valueSafe = (value: string): string => {
   return value;
 };
 
-export const renderPhpBaselineIni = (
-  entries: ReadonlyArray<PhpSecurityBaselineEntry> = PHP_SECURITY_BASELINE,
-): string => {
-  const lines: Array<string> = ["; Lando-managed PHP security baseline"];
-  for (const entry of entries) {
-    lines.push(`; ${commentSafe(entry.reason)}`);
+const iniLine = ({ setting, value }: PhpIniSetting): string =>
+  `${settingSafe(setting)} = ${valueSafe(value)}`;
+
+export const renderPhpBaselineIni = (): string => {
+  const lines: Array<string> = ["; Lando-managed PHP baseline", ...PHP_DEVELOPMENT_DEFAULTS.map(iniLine)];
+  for (const entry of PHP_SECURITY_BASELINE) {
     lines.push(`; Advisory: ${commentSafe(entry.advisoryUrl)}`);
-    lines.push(`${settingSafe(entry.setting)} = ${valueSafe(entry.value)}`);
+    lines.push(iniLine(entry));
   }
   return `${lines.join("\n")}\n`;
 };
@@ -66,16 +81,13 @@ export const phpBaselineIniCommand = (content: string, path = PHP_BASELINE_INI_P
   return `printf '%s\\n' ${lines.map(shellSingleQuote).join(" ")} > ${path}`;
 };
 
-export const phpBaselineBuildStep = (
-  entries: ReadonlyArray<PhpSecurityBaselineEntry> = PHP_SECURITY_BASELINE,
-): ServiceBuildStepIntent | undefined => {
-  if (entries.length === 0) return undefined;
-  const content = renderPhpBaselineIni(entries);
+export const phpBaselineBuildStep = (): ServiceBuildStepIntent => {
+  const content = renderPhpBaselineIni();
   return {
     id: PHP_BASELINE_STEP_ID,
     phase: "build",
     command: ["set -eux", phpBaselineIniCommand(content)].join(" && "),
     user: "root",
-    buildKeyInputs: { phpBaseline: { path: PHP_BASELINE_INI_PATH, content, entries } },
+    buildKeyInputs: { phpBaseline: { path: PHP_BASELINE_INI_PATH, content } },
   };
 };

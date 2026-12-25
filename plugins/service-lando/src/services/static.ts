@@ -1,60 +1,91 @@
-import { Effect, Schema } from "effect";
-
-import type { ServiceConfig } from "@lando/sdk/schema";
+import { type ServiceConfig, sameImageReference } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { UNSUPPORTED_LAUNCHER_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import {
   ServiceConfigIssue,
-  commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
+  serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-
-import { servicePortEndpoints } from "./_port-helpers.ts";
+import { addInlineFileMounts } from "./_inline-mounts.ts";
+import {
+  type ListenerContract,
+  imageAuthority,
+  launcherAuthority,
+  plannedPort,
+  servicePortEndpoints,
+} from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { tcpProbe } from "./_tcp-probe.ts";
 import { resolveWebroot } from "./_webroot.ts";
-import { landoErrorPagesBuildStep, nginxErrorPageConfigLines } from "./http-errors.ts";
-import { nginxDefaultSiteRemovalBuildStep, nginxLauncherCommand } from "./nginx-config.ts";
+import { CADDY_CONFIG_PATH, caddyLauncherCommand, renderCaddyfile } from "./caddy-config.ts";
+import { NGINX_DEFAULT_IMAGE } from "./default-images.ts";
+import { landoErrorPageFiles, nginxErrorPageConfigLines } from "./http-errors.ts";
+import { nginxHiddenPathConfigLines } from "./http-hidden-paths.ts";
+import {
+  nginxDefaultSiteFile,
+  nginxLauncherCommand,
+  stockNginxIdentity,
+  stockNginxLauncherOptions,
+} from "./nginx-config.ts";
 
 export const SUPPORTED_STATIC_SERVERS = ["nginx", "caddy"] as const;
 export type SupportedStaticServer = (typeof SUPPORTED_STATIC_SERVERS)[number];
 
 export const STATIC_SERVER_IMAGES: Record<SupportedStaticServer, string> = {
-  nginx: "nginx:1.26-alpine",
+  nginx: NGINX_DEFAULT_IMAGE,
   caddy: "caddy:2-alpine",
 };
 
 export const STATIC_FEATURE_ID = "service-lando.static" as const;
 export const STATIC_FEATURE_PRIORITY = 600;
 
-const DEFAULT_PORT = 80;
+export const STATIC_LISTENERS = {
+  nginx: {
+    port: 80,
+    daemon: "nginx",
+    when: "type: static or static:nginx",
+    launcher: { setting: (port: number) => `listen ${port};` },
+  },
+  caddy: {
+    port: 80,
+    daemon: "caddy",
+    when: "type: static:caddy",
+    launcher: {
+      setting: () => `--config ${CADDY_CONFIG_PATH} --adapter caddyfile`,
+    },
+    image: {
+      setting: (port: number) => `Caddyfile site address http://:${port}`,
+      file: "/etc/caddy/Caddyfile",
+    },
+  },
+} as const satisfies Readonly<Record<SupportedStaticServer, ListenerContract>>;
+export const STATIC_LISTENER = STATIC_LISTENERS.nginx;
+export const APP_MOUNT_TARGET = "/app";
 
 export const nginxRootLiteral = (path: string): string => JSON.stringify(path);
 
-export const defaultStaticCommand = (
-  server: SupportedStaticServer,
+export const defaultNginxStaticCommand = (
   docRoot: string,
   port: number,
   user: string | undefined,
-): ReadonlyArray<string> => {
-  if (server === "caddy") {
-    return ["caddy", "file-server", "--listen", `:${port}`, "--root", docRoot];
-  }
-
-  return nginxLauncherCommand({
+): ReadonlyArray<string> =>
+  nginxLauncherCommand({
     user,
-    serverBlock: [
+    httpBlock: [
       "server {",
       `  listen ${port};`,
       "  server_name _;",
       `  root ${nginxRootLiteral(docRoot)};`,
       "  index index.html index.htm;",
       ...nginxErrorPageConfigLines(),
+      ...nginxHiddenPathConfigLines(),
       "  location / { try_files $uri $uri/ =404; }",
       "}",
     ],
   });
-};
 
 const StaticFeatureConfigSchema = Schema.Struct({
   server: Schema.Literals([...SUPPORTED_STATIC_SERVERS]),
@@ -83,24 +114,63 @@ export const validateServer = (
   );
 };
 
-const configFor = (ctx: ServiceFeatureContext): StaticFeatureConfig => ctx.config as StaticFeatureConfig;
+const configFor = (ctx: Pick<ServiceFeatureContext, "config">): StaticFeatureConfig =>
+  ctx.config as StaticFeatureConfig;
 
 const applyStaticFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
   const { docRoot, server } = configFor(ctx);
-  const port = service.port ?? DEFAULT_PORT;
+  const port = selectPort(service, server);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? STATIC_SERVER_IMAGES[server] });
-  const ownsCommand = service.command === undefined && service.entrypoint === undefined;
-  if (server !== "caddy") {
-    ctx.addBuildStep(landoErrorPagesBuildStep());
-    // The removal only makes sense while the generated launcher, which declares
-    // its own server block, is still the planned command.
-    if (ownsCommand) ctx.addBuildStep(nginxDefaultSiteRemovalBuildStep());
+  if (server === "caddy") {
+    // The generated Caddyfile needs the bundled Caddy image and the generated
+    // launcher. An authored image, replacement `build.context`, command, or
+    // entrypoint owns its own server configuration and keeps it; additive build
+    // steps do not.
+    const ownsImage =
+      service.image === undefined || sameImageReference(service.image, STATIC_SERVER_IMAGES.caddy);
+    const ownsServerConfig =
+      service.command === undefined &&
+      service.entrypoint === undefined &&
+      !(service.build !== undefined && "context" in service.build) &&
+      ownsImage;
+    if (ownsServerConfig) {
+      const mounted = addInlineFileMounts(ctx, [
+        { target: CADDY_CONFIG_PATH, content: renderCaddyfile({ port, docRoot }) },
+        ...landoErrorPageFiles(),
+      ]);
+      ctx.setCommand(caddyLauncherCommand());
+      // The launcher then reads the author's file at the same path, not the image's own.
+      if (!mounted.includes(CADDY_CONFIG_PATH))
+        ctx.setListenerAuthority({
+          ...imageAuthority(STATIC_LISTENERS.caddy, port),
+          file: CADDY_CONFIG_PATH,
+        });
+    } else if (service.command !== undefined) {
+      ctx.setCommand(service.command);
+      ctx.setListenerAuthority(launcherAuthority(STATIC_LISTENERS.caddy, port));
+    } else {
+      ctx.setListenerAuthority(imageAuthority(STATIC_LISTENERS.caddy, port));
+    }
+  } else {
+    addInlineFileMounts(ctx, landoErrorPageFiles());
+    // Replacing the default site only makes sense while the generated launcher,
+    // which declares its own server block, is still the planned command.
+    if (service.command === undefined && service.entrypoint === undefined) {
+      addInlineFileMounts(ctx, [nginxDefaultSiteFile]);
+    }
+    // Only an authored command replaces the generated launcher; entrypoint still
+    // receives Lando's listen-port argv.
+    if (service.command !== undefined) {
+      ctx.setCommand(service.command);
+      ctx.setListenerAuthority(launcherAuthority(STATIC_LISTENERS.nginx, port));
+    } else {
+      ctx.setCommand(defaultNginxStaticCommand(docRoot, port, service.user), stockNginxLauncherOptions);
+    }
   }
-  ctx.setCommand(service.command ?? defaultStaticCommand(server, docRoot, port, service.user));
   applyAuthoredProcessFields(ctx, ["user"]);
-  ctx.setHealthcheck(commandHealthcheck(["sh", "-c", `nc -z 127.0.0.1 ${port}`], 10));
+  ctx.setHealthcheck(tcpProbe(port, 10));
 
   applyAuthoredProcessFields(ctx, ["entrypoint"]);
 
@@ -114,9 +184,16 @@ export const staticServiceFeature: ServiceFeatureDefinition = {
   id: STATIC_FEATURE_ID,
   schema: StaticFeatureConfigSchema as Schema.Codec<unknown>,
   priority: STATIC_FEATURE_PRIORITY,
+  validateEffective: serviceFeatureValidateEffective(STATIC_FEATURE_ID, (ctx) => {
+    const { docRoot } = Schema.decodeUnknownSync(StaticFeatureConfigSchema)(ctx.config);
+    return { handledServiceFields: docRoot.length > 0 ? ["webroot"] : [] };
+  }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
-      servicePortEndpoints(ctx, { port: ctx.normalizedConfig.port ?? DEFAULT_PORT, protocol: "http" }),
+      servicePortEndpoints(ctx, {
+        port: selectPort(ctx.normalizedConfig, configFor(ctx).server),
+        protocol: "http",
+      }),
     ),
   apply: serviceFeatureApply(STATIC_FEATURE_ID, "service-lando.static failed to apply", applyStaticFeature),
 };
@@ -126,6 +203,9 @@ const normalizedService = (service: ServiceConfig, serviceType: string): Service
   type: serviceType,
 });
 
+const selectPort = (service: Pick<ServiceConfig, "port">, server: SupportedStaticServer) =>
+  plannedPort(service, STATIC_LISTENERS[server]);
+
 export const makeStaticServiceType = (server: SupportedStaticServer): ServiceType => {
   const id = server === "nginx" ? "static" : `static:${server}`;
 
@@ -133,12 +213,13 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
     id,
     name: id,
     base: "lando",
-    // Verified linux/amd64: nginx:1.26-alpine config
-    // sha256:42ce3d3585d47518cb0c1ef4bd3d8a65c1edfcbbfd423eda86990a83f378b111 has
-    // nginx:x:101:101:nginx:/var/cache/nginx:/sbin/nologin (cache, not a persisted home).
-    // caddy:2-alpine config sha256:3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e
-    // has only root. Both server choices therefore declare only the root home.
-    identity: rootIdentity(),
+    plannedPort: (service) => selectPort(service, server),
+    extraArgsRemediation: UNSUPPORTED_LAUNCHER_EXTRA_ARGS_REMEDIATION(
+      server === "caddy" ? "static:caddy" : "static",
+      "Put flags in command: or configure the generated server through type settings.",
+    ),
+    // caddy:2-alpine config sha256:3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e has only root.
+    identity: server === "nginx" ? stockNginxIdentity : rootIdentity(),
     schema: Schema.Unknown,
     resolve: (input) =>
       serviceTypeResolve(id, `Failed to resolve ${id}`, () => {
@@ -158,7 +239,10 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
               id: "lando.env",
               config: { webroot: docRoot },
             },
-            { id: "lando.app-mount", config: { target: "/app", readOnly: true } },
+            {
+              id: "lando.app-mount",
+              config: { target: APP_MOUNT_TARGET, readOnly: true, documentRoot: docRoot },
+            },
           ],
         };
       }),

@@ -40,6 +40,7 @@ import {
 } from "./data.ts";
 import { DeprecationUsedEvent } from "./deprecation.ts";
 import { DownloadProgressEvent, PostDownloadEvent, PreDownloadEvent } from "./download.ts";
+import { ExecutionEvent } from "./execution.ts";
 import {
   PostGlobalDestroyEvent,
   PostGlobalRebuildEvent,
@@ -67,6 +68,7 @@ import {
   PreStartEvent,
   PreStopEvent,
 } from "./lifecycle.ts";
+import { LockWaitEvent } from "./lock.ts";
 import {
   ManagedFileConflictDetectedEvent,
   ManagedFileSkippedEvent,
@@ -85,7 +87,7 @@ import {
 } from "./provider.ts";
 import { PaintBannerEvent } from "./renderer.ts";
 import { CodeSnippetEvent, DiffRenderEvent, MarkdownBlockEvent } from "./rich-render.ts";
-import { PostScratchDestroyEvent, PreScratchDestroyEvent } from "./scratch.ts";
+import { ScratchLifecycleEvent } from "./scratch.ts";
 import {
   PostDatasetApplyEvent,
   PostDatasetCaptureEvent,
@@ -110,6 +112,7 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "./task.ts";
+import { TemplateEvent } from "./template.ts";
 import {
   PostTunnelStartEvent,
   PostTunnelStopEvent,
@@ -119,7 +122,123 @@ import {
   TunnelStatusEvent,
 } from "./tunnel.ts";
 
-export const LandoEvent = Schema.Union([
+type LandoEventMembers = readonly [
+  typeof PreBootstrapMinimalEvent,
+  typeof PostBootstrapMinimalEvent,
+  typeof PreBootstrapPluginsEvent,
+  typeof PostBootstrapPluginsEvent,
+  typeof PreBootstrapCommandsEvent,
+  typeof PostBootstrapCommandsEvent,
+  typeof PreBootstrapProviderEvent,
+  typeof PostBootstrapProviderEvent,
+  typeof PreBootstrapAppEvent,
+  typeof PostBootstrapAppEvent,
+  typeof PreBootstrapToolingEvent,
+  typeof PostBootstrapToolingEvent,
+  typeof PostBootstrapEvent,
+  typeof ReadyEvent,
+  typeof BeforeExitEvent,
+  typeof PreInitEvent,
+  typeof PostInitEvent,
+  typeof PreStartEvent,
+  typeof PostStartEvent,
+  typeof PreStopEvent,
+  typeof PostStopEvent,
+  typeof PreRebuildEvent,
+  typeof PreRestartEvent,
+  typeof PostRestartEvent,
+  typeof PostRebuildEvent,
+  typeof PreDestroyEvent,
+  typeof PostDestroyEvent,
+  ...typeof ExecutionEvent.members,
+  typeof ScratchLifecycleEvent,
+  typeof PreGlobalStartEvent,
+  typeof PostGlobalStartEvent,
+  typeof PreGlobalStopEvent,
+  typeof PostGlobalStopEvent,
+  typeof PreGlobalDestroyEvent,
+  typeof PostGlobalDestroyEvent,
+  typeof PreGlobalRebuildEvent,
+  typeof PostGlobalRebuildEvent,
+  typeof PreAppStartEvent,
+  typeof PostAppStartEvent,
+  typeof PreAppStopEvent,
+  typeof PostAppStopEvent,
+  typeof PreServiceStartEvent,
+  typeof PostServiceStartEvent,
+  typeof PreServiceStopEvent,
+  typeof PostServiceStopEvent,
+  typeof PreBuildEvent,
+  typeof PostBuildEvent,
+  typeof BuildStepSkipEvent,
+  typeof PreManagedFileWriteEvent,
+  typeof PostManagedFileWriteEvent,
+  typeof ManagedFileConflictDetectedEvent,
+  typeof ManagedFileSkippedEvent,
+  typeof PreDownloadEvent,
+  typeof DownloadProgressEvent,
+  typeof PostDownloadEvent,
+  typeof ImagePullProgressEvent,
+  typeof PreHttpCallEvent,
+  typeof PostHttpCallEvent,
+  typeof PreMcpCallEvent,
+  typeof PostMcpCallEvent,
+  typeof PreDataTransferEvent,
+  typeof DataTransferProgressEvent,
+  typeof PostDataTransferEvent,
+  typeof PreVolumeSnapshotEvent,
+  typeof PostVolumeSnapshotEvent,
+  typeof PrePullEvent,
+  typeof PostPullEvent,
+  typeof PrePushEvent,
+  typeof PostPushEvent,
+  typeof PreDatasetFetchEvent,
+  typeof PostDatasetFetchEvent,
+  typeof PreDatasetApplyEvent,
+  typeof PostDatasetApplyEvent,
+  typeof PreDatasetCaptureEvent,
+  typeof PostDatasetCaptureEvent,
+  typeof PreDatasetSendEvent,
+  typeof PostDatasetSendEvent,
+  typeof PreTunnelStartEvent,
+  typeof PostTunnelStartEvent,
+  typeof TunnelReadyEvent,
+  typeof PreTunnelStopEvent,
+  typeof PostTunnelStopEvent,
+  typeof TunnelStatusEvent,
+  typeof PreProviderApplyEvent,
+  typeof PostProviderApplyEvent,
+  typeof PreProviderExecEvent,
+  typeof PostProviderExecEvent,
+  typeof PreOpenUrlEvent,
+  typeof PostOpenUrlEvent,
+  typeof TemplateEvent,
+  typeof PreHostProxyCallEvent,
+  typeof PostHostProxyCallEvent,
+  typeof CliCommandInitEvent,
+  typeof CliCommandRunEvent,
+  typeof CliCommandErrorEvent,
+  typeof DeprecationUsedEvent,
+  typeof TaskTreeStartEvent,
+  typeof TaskStartEvent,
+  typeof TaskDetailEvent,
+  typeof TaskDetailExpandEvent,
+  typeof TaskDetailCollapseEvent,
+  typeof TaskCompleteEvent,
+  typeof TaskFailEvent,
+  typeof TaskTreeCompleteEvent,
+  typeof MessageInfoEvent,
+  typeof MessageWarnEvent,
+  typeof MessageErrorEvent,
+  typeof LockWaitEvent,
+  typeof PaintBannerEvent,
+  typeof NotifyDesktopEvent,
+  typeof CodeSnippetEvent,
+  typeof DiffRenderEvent,
+  typeof MarkdownBlockEvent,
+];
+
+export const LandoEvent: Schema.Union<LandoEventMembers> = Schema.Union([
   PreBootstrapMinimalEvent,
   PostBootstrapMinimalEvent,
   PreBootstrapPluginsEvent,
@@ -147,8 +266,8 @@ export const LandoEvent = Schema.Union([
   PostRebuildEvent,
   PreDestroyEvent,
   PostDestroyEvent,
-  PreScratchDestroyEvent,
-  PostScratchDestroyEvent,
+  ...ExecutionEvent.members,
+  ScratchLifecycleEvent,
   PreGlobalStartEvent,
   PostGlobalStartEvent,
   PreGlobalStopEvent,
@@ -209,6 +328,7 @@ export const LandoEvent = Schema.Union([
   PostProviderExecEvent,
   PreOpenUrlEvent,
   PostOpenUrlEvent,
+  TemplateEvent,
   PreHostProxyCallEvent,
   PostHostProxyCallEvent,
   CliCommandInitEvent,
@@ -226,12 +346,15 @@ export const LandoEvent = Schema.Union([
   MessageInfoEvent,
   MessageWarnEvent,
   MessageErrorEvent,
+  LockWaitEvent,
   PaintBannerEvent,
   NotifyDesktopEvent,
   CodeSnippetEvent,
   DiffRenderEvent,
   MarkdownBlockEvent,
-]);
+]).annotate({
+  description: "Discriminated union of all structured lifecycle, progress, and renderer events.",
+});
 export type LandoEvent = typeof LandoEvent.Type;
 
 export const SubscriberPriority = {

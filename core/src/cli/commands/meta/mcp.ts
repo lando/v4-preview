@@ -1,5 +1,3 @@
-import { serializeToolingInput } from "@lando/landofile/tooling-input";
-import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 /**
  * `meta:mcp` (`lando mcp`) command logic.
  *
@@ -14,36 +12,55 @@ import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
  * Built-in entries are injected so this module stays out of the command-graph
  * import cycle.
  */
-import { Effect, Layer, Predicate, type Result, Schema } from "effect";
 
-import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
-import { McpToolInputError, type McpTransportError, type ToolingInputError } from "@lando/sdk/errors";
-import type { McpConfig } from "@lando/sdk/schema";
-import { CommandRegistry, ConfigService, type RegisteredCommand } from "@lando/sdk/services";
-
-import {
-  type RunToolingResult,
-  runTooling,
-  runToolingRedactionTokens,
-} from "@lando/engine/operations/tooling";
-import { assertMcpAllowlistSafe, isAppConfigMcpUnsafeId } from "@lando/mcp/allowlist";
+import { AppPlanCacheDrainBudget } from "@lando/engine/cache/service";
+import { withoutProviderSelectionScope } from "@lando/engine/providers/selection-cache";
+import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
-import type { McpCommandEntry, McpCommandSpec } from "@lando/mcp/registry";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { mcpServeStartupError } from "@lando/mcp/stdio-limits";
 import type { RedactionService } from "@lando/redaction/service";
 import * as RendererStdio from "@lando/renderer/stdio";
+import type {
+  ConfigError,
+  LandoRuntimeBootstrapError,
+  McpToolInputError,
+  McpTransportError,
+} from "@lando/sdk/errors";
+import type { McpConfig } from "@lando/sdk/schema";
+import { ConfigService } from "@lando/sdk/services";
+import { Effect, Exit, type Layer, type Result } from "effect";
 import { serviceLayer } from "../../../mcp-command-executor";
 import { resources } from "../../../mcp-resources";
-import type { RendererMode } from "../../bug-report";
+import { CliInvocation, type CliInvocationContext } from "../../../runtime/invocation-context";
+import type { LandoGenerationRuntime } from "../../../runtime/layer";
 import { BuiltInCommandCatalog } from "../../built-in-command-catalog-service";
 import type { CliInvocationSnapshot } from "../../command-lifecycle";
-import { appConfigMcpSpecs } from "../../command-specs/app/config";
-import type { ResultFormat } from "../../format-flags";
+import type { CliOutputSelection } from "../../invocation-selections";
+import { withDispatcherSelectionFlags } from "../../invocation-summary";
 import { runWithRendererHandling } from "../../renderer-boundary";
-import type { LandoCommandSpec } from "../../spec/command-base";
-import { renderRunToolingResult } from "../tooling";
-import { type McpListResult, McpListResultSchema, buildMcpListResult, renderMcpListResult } from "./mcp-list";
+import type { McpAppGenerations } from "./mcp-app-generations";
+import { type McpListResult, McpListResultSchema, renderMcpListResult } from "./mcp-list";
+import { listMcpCatalog } from "./mcp-list-catalog";
+import {
+  MCP_BUILT_IN_COMMAND_FACTS,
+  type McpCommandRegistry,
+  type ResolvedMcpOptions,
+  knownIdsOf,
+  mcpAllowPolicyOf,
+  mcpRegistryFromBuiltIns,
+  validateMcpAllowlistIds,
+} from "./mcp-registry";
+import { openMcpSession, sessionAppRegistry } from "./mcp-session";
+import { readMcpToolingCatalog } from "./mcp-tooling-catalog";
+
+export {
+  type McpCommandRegistry,
+  type ResolvedMcpOptions,
+  mcpRegistryFromBuiltIns,
+  mcpRegistryWithToolingEntries,
+  validateMcpAllowlistIds,
+} from "./mcp-registry";
 
 export interface McpCommandFlags {
   readonly allow?: ReadonlyArray<string> | undefined;
@@ -52,120 +69,7 @@ export interface McpCommandFlags {
   readonly list?: boolean | undefined;
 }
 
-/** Effective exposure options after composing flags with global `mcp.*` config. */
-export interface ResolvedMcpOptions {
-  readonly allow: ReadonlyArray<string>;
-  readonly deny: ReadonlyArray<string>;
-  readonly tooling: boolean;
-  readonly maxConcurrent?: number | undefined;
-}
-
 export { classifyMcpServeStartup } from "@lando/mcp/stdio-limits";
-
-export interface McpCommandRegistry {
-  readonly commandEntries: ReadonlyArray<McpCommandEntry>;
-  readonly toolingEntries?: ReadonlyArray<McpCommandEntry> | undefined;
-}
-
-type RegisteredToolingCommand = RegisteredCommand;
-type ToolingInput = NonNullable<RegisteredToolingCommand["input"]>;
-
-const toolingMemberMetadata = (member: ToolingInput["flags"][number] | ToolingInput["args"][number]) => {
-  const description = [
-    member.description,
-    ...(member.choices === undefined ? [] : [`(one of: ${member.choices.join(", ")})`]),
-    ...(member.default === undefined ? [] : [`[default: ${member.default}]`]),
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return {
-    required: member.required && member.default === undefined,
-    ...(description === "" ? {} : { description }),
-  };
-};
-
-/** Tooling tools are registered as `app:<task>`; the shared parser names the bare task. */
-const toolingTaskName = (id: string): string => (id.startsWith("app:") ? id.slice(4) : id);
-
-export const toolingArgvFromInput = (
-  id: string,
-  declaration: ToolingInput,
-  input: unknown,
-): Result.Result<ReadonlyArray<string>, ToolingInputError> => {
-  const record = Predicate.isObject(input) ? input : {};
-  const flags = Predicate.isObject(record.flags) ? record.flags : {};
-  const args = Predicate.isObject(record.args) ? record.args : {};
-  return serializeToolingInput({ ...declaration, name: toolingTaskName(id) }, { flags, args });
-};
-
-const ToolingMcpResultSchema = Schema.Struct({
-  tool: Schema.String,
-  service: Schema.String,
-  exitCode: Schema.Number,
-  stdout: Schema.String,
-  stderr: Schema.String,
-});
-
-const toolingArgsFromInput = (input: unknown): ReadonlyArray<string> => {
-  if (input === null || typeof input !== "object") return [];
-  const args = (input as { readonly args?: Record<string, unknown> }).args;
-  const values = args?.args;
-  return Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
-};
-
-const toolingSpecFromRegistered = (command: RegisteredToolingCommand): LandoCommandSpec<RunToolingResult> => {
-  let namespace: LandoCommandSpec["namespace"] = "app";
-  if (command.id.startsWith("meta:")) namespace = "meta";
-  else if (command.id.startsWith("apps:")) namespace = "apps";
-
-  return {
-    id: command.id,
-    summary: command.summary,
-    namespace,
-    bootstrap: "app",
-    hidden: command.hidden,
-    ...(command.input === undefined
-      ? {
-          args: {
-            args: {
-              type: "string" as const,
-              multiple: true,
-              description: "Arguments passed to the tooling task.",
-            },
-          },
-        }
-      : {
-          flags: Object.fromEntries(
-            command.input.flags.map((flag) => [
-              flag.name,
-              {
-                type: flag.boolean ? ("boolean" as const) : ("string" as const),
-                ...toolingMemberMetadata(flag),
-              },
-            ]),
-          ),
-          args: Object.fromEntries(
-            command.input.args.map((arg) => [
-              arg.name,
-              {
-                type: "string" as const,
-                ...toolingMemberMetadata(arg),
-              },
-            ]),
-          ),
-        }),
-    resultSchema: ToolingMcpResultSchema,
-    completion: (result) => commandCompletionFromExitCode(result.exitCode),
-    run: (input) =>
-      command.input === undefined
-        ? runTooling({ name: command.id, args: toolingArgsFromInput(input) })
-        : Effect.flatMap(Effect.fromResult(toolingArgvFromInput(command.id, command.input, input)), (args) =>
-            runTooling({ name: command.id, args }),
-          ),
-    redactionTokens: (result) => runToolingRedactionTokens(result as RunToolingResult),
-    render: (result) => renderRunToolingResult(result as RunToolingResult),
-  };
-};
 
 const parsedStringArray = (value: unknown): ReadonlyArray<string> | undefined => {
   if (!Array.isArray(value)) return undefined;
@@ -184,60 +88,6 @@ export const mcpFlagsFromParsed = (flags: Record<string, unknown>): McpCommandFl
   };
 };
 
-export const mcpRegistryFromBuiltIns = (
-  entries: ReadonlyArray<{ readonly spec: McpCommandSpec }>,
-): McpCommandRegistry => ({
-  commandEntries: entries.flatMap<{ readonly spec: McpCommandSpec }>(({ spec }) => {
-    assertMcpAllowlistSafe(spec);
-    if (isAppConfigMcpUnsafeId(spec.id) && spec.id !== "app:config") return [];
-    if (spec.id === "app:config") return appConfigMcpSpecs.map((projection) => ({ spec: projection }));
-    return [{ spec }];
-  }),
-});
-
-export const mcpRegistryWithToolingEntries = (
-  registry: McpCommandRegistry,
-  commands: ReadonlyArray<RegisteredToolingCommand>,
-): McpCommandRegistry => ({
-  commandEntries: registry.commandEntries,
-  toolingEntries: commands
-    .filter((command) => !command.hidden)
-    .map((command) => ({ spec: toolingSpecFromRegistered(command), tooling: true })),
-});
-
-const resolveToolingRegistry = (
-  registry: McpCommandRegistry,
-  runtimeLayer: Layer.Layer<unknown>,
-): Effect.Effect<McpCommandRegistry, never, never> =>
-  Effect.scoped(
-    Layer.build(runtimeLayer).pipe(
-      Effect.orDie,
-      Effect.flatMap((context) =>
-        Effect.flatMap(CommandRegistry, (commandRegistry) => commandRegistry.list).pipe(
-          Effect.provide(context),
-        ),
-      ),
-      Effect.map((commands) => mcpRegistryWithToolingEntries(registry, commands)),
-    ),
-  );
-
-const resolveRegistryForEffectiveOptions = (
-  registry: McpCommandRegistry,
-  options: ResolvedMcpOptions,
-  runtimeLayer: Layer.Layer<unknown>,
-): Effect.Effect<McpCommandRegistry, never, never> =>
-  options.tooling === true ? resolveToolingRegistry(registry, runtimeLayer) : Effect.succeed(registry);
-
-const resolveRegistryForCommand = Effect.fnUntraced(function* (
-  registry: McpCommandRegistry,
-  flags: McpCommandFlags,
-  runtimeLayer: Layer.Layer<unknown>,
-): Effect.fn.Return<McpCommandRegistry, McpToolInputError, ConfigService> {
-  const config = yield* Effect.flatMap(ConfigService, (service) => service.get("mcp"));
-  const options = resolveMcpOptions(flags, config);
-  return yield* resolveRegistryForEffectiveOptions(registry, options, runtimeLayer);
-});
-
 /**
  * Compose CLI flags with global `mcp.*` config. Deny is unioned here and wins
  * over allow downstream in `computeEffectiveAllowlist`; tooling is `true` when
@@ -253,72 +103,48 @@ export const resolveMcpOptions = (
   ...(config?.maxConcurrent === undefined ? {} : { maxConcurrent: config.maxConcurrent }),
 });
 
-const knownIdsOf = (registry: McpCommandRegistry): ReadonlySet<string> =>
-  new Set([
-    ...registry.commandEntries.map((entry) => entry.spec.id),
-    ...(registry.toolingEntries ?? []).map((entry) => entry.spec.id),
-  ]);
-
-/**
- * Reject an unknown canonical id in `--allow` (or global `mcp.allow`) BEFORE
- * opening the transport, so serve startup fails deterministically with one
- * schema-valid failure envelope and no protocol frame. `--list` fails the same
- * way. `deny` is subtractive: an id outside the active registry is harmless and
- * may name tooling that is intentionally disabled for this invocation.
- */
-export const validateMcpAllowlistIds = (
-  options: ResolvedMcpOptions,
-  knownIds: ReadonlySet<string>,
-): Effect.Effect<void, McpToolInputError> => {
-  for (const id of options.allow) {
-    if (!knownIds.has(id)) {
-      return Effect.fail(
-        new McpToolInputError({
-          message: `Unknown command id "${id}" in mcp.allow.`,
-          toolId: id,
-          path: "flags.allow",
-          remediation: "Use a canonical Lando command id; run `lando mcp --list` to see available ids.",
-        }),
-      );
-    }
-  }
-  return Effect.void;
-};
+const configuredOptions = Effect.fnUntraced(function* (flags: McpCommandFlags) {
+  return resolveMcpOptions(flags, yield* Effect.flatMap(ConfigService, (service) => service.get("mcp")));
+});
 
 const resolveOptions = Effect.fnUntraced(function* (
   registry: McpCommandRegistry,
   flags: McpCommandFlags,
-): Effect.fn.Return<ResolvedMcpOptions, McpToolInputError, ConfigService> {
-  const config = yield* Effect.flatMap(ConfigService, (service) => service.get("mcp"));
-  const options = resolveMcpOptions(flags, config);
-  yield* validateMcpAllowlistIds(options, knownIdsOf(registry));
-  return options;
+): Effect.fn.Return<
+  { readonly options: ResolvedMcpOptions; readonly pending: ReadonlyArray<string> },
+  McpToolInputError,
+  ConfigService
+> {
+  const options = yield* configuredOptions(flags);
+  const pending = yield* validateMcpAllowlistIds(options, knownIdsOf(registry));
+  return { options, pending };
 });
 
 export const buildMcpRuntimeConfig = (
   registry: McpCommandRegistry,
-  runtimeLayer: Layer.Layer<unknown>,
+  apps: McpAppGenerations,
+  invocation: Pick<CliInvocationContext, "env" | "cwd">,
 ): McpRuntimeConfigShape => ({
+  env: { ...invocation.env },
+  cwd: invocation.cwd,
+  builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
   commandEntries: registry.commandEntries,
   ...(registry.toolingEntries === undefined ? {} : { toolingEntries: registry.toolingEntries }),
+  ...(registry.toolingUnavailable === undefined ? {} : { toolingUnavailable: registry.toolingUnavailable }),
+  ...(registry.toolingClaims === undefined ? {} : { toolingClaims: registry.toolingClaims }),
+  toolingCatalog: readMcpToolingCatalog,
+  // Per-app owners are authorized against the reviewed defaults by their own provenance.
   defaultAllowlist: MCP_DEFAULT_ALLOWLIST,
-  runtimeLayer,
   resources,
+  apps: Effect.succeed(apps),
 });
 
 export const mcpListResult = Effect.fn("Mcp.list")(function* (
   registry: McpCommandRegistry,
   flags: McpCommandFlags,
 ): Effect.fn.Return<McpListResult, McpToolInputError, ConfigService> {
-  const options = yield* resolveOptions(registry, flags);
-  return buildMcpListResult({
-    defaultAllowlist: MCP_DEFAULT_ALLOWLIST,
-    commandEntries: registry.commandEntries,
-    ...(registry.toolingEntries === undefined ? {} : { toolingEntries: registry.toolingEntries }),
-    allow: options.allow,
-    deny: options.deny,
-    tooling: options.tooling,
-  });
+  const { options, pending } = yield* resolveOptions(registry, flags);
+  return yield* listMcpCatalog(registry, options, pending);
 });
 
 /**
@@ -330,10 +156,18 @@ export const mcpListResult = Effect.fn("Mcp.list")(function* (
 export const serveMcp = Effect.fn("Mcp.serve")(function* (
   registry: McpCommandRegistry,
   flags: McpCommandFlags,
-  runtimeLayer: Layer.Layer<unknown>,
+  apps: McpAppGenerations,
 ): Effect.fn.Return<void, McpToolInputError | McpTransportError, ConfigService | RedactionService> {
-  const options = yield* resolveOptions(registry, flags);
-  const runtimeConfig = buildMcpRuntimeConfig(registry, runtimeLayer);
+  const { options } = yield* resolveOptions(registry, flags);
+  const runtimeConfig = buildMcpRuntimeConfig(
+    {
+      ...registry,
+      // Session-wide owners only: plugin owners come from each call's app generation.
+      commandEntries: registry.commandEntries.filter((entry) => entry.plugin === undefined),
+    },
+    apps,
+    yield* CliInvocation,
+  );
   const catalogOptions = {
     allow: options.allow,
     deny: options.deny,
@@ -344,7 +178,7 @@ export const serveMcp = Effect.fn("Mcp.serve")(function* (
     yield* service
       .serve({
         transport: "stdio",
-        cwd: process.cwd(),
+        cwd: (yield* CliInvocation).cwd,
         ...catalogOptions,
         ...(options.maxConcurrent === undefined ? {} : { maxConcurrent: options.maxConcurrent }),
       })
@@ -357,67 +191,74 @@ export const serveMcp = Effect.fn("Mcp.serve")(function* (
 });
 
 export const dispatchMcpCommand = async (params: {
+  readonly context: CliInvocationContext;
   readonly flags: McpCommandFlags;
   readonly signal?: AbortSignal;
   readonly commandRuntime: Layer.Layer<
     ConfigService | RedactionService | BuiltInCommandCatalog,
     ConfigError | LandoRuntimeBootstrapError
   >;
-  readonly retainedRuntime: Layer.Layer<unknown>;
-  readonly rendererMode: RendererMode;
-  readonly resultFormat: ResultFormat;
+  /** The retained host runtime and the per-app generation factory every tool call builds from. */
+  readonly sessionRuntime: Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError>;
+  readonly selections: CliOutputSelection;
   readonly invocation: CliInvocationSnapshot;
   readonly formatError: (
     failure: import("@lando/sdk/command-result").ProjectedFailure,
     redactor: import("@lando/sdk/secrets").Redactor,
   ) => string;
 }): Promise<void> => {
+  let exitCode: number | undefined;
+  const setExitCode = (code: number): void => {
+    exitCode = code;
+    params.context.setExitCode(code);
+  };
+  const { rendererMode, resultFormat, projectResultKeys, jqExpression } = params.selections;
   if (params.flags.list === true) {
     const listEffect = Effect.gen(function* () {
       const catalog = yield* BuiltInCommandCatalog;
-      const registry = yield* resolveRegistryForCommand(
-        mcpRegistryFromBuiltIns(catalog.entries),
-        params.flags,
-        params.retainedRuntime,
-      );
+      const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
+      const options = yield* configuredOptions(params.flags);
+      const session = yield* openMcpSession(params.sessionRuntime, mcpAllowPolicyOf(options));
+      const registry = yield* sessionAppRegistry(builtIns, session, options.tooling);
       return yield* mcpListResult(registry, params.flags);
-    });
-    // Lazy on purpose: a static import would pull compiled-session (and its
-    // renderer plugin graph) into every consumer of this command module.
-    const { activeJq, activeProjectResultKeys } = await import("../../compiled-session");
-    const projectResultKeys = activeProjectResultKeys();
-    const jqExpression = activeJq;
+    }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
     return runWithRendererHandling(listEffect, {
+      setExitCode,
+      context: params.context,
       runtime: params.commandRuntime,
-      rendererMode: params.rendererMode,
-      resultFormat: params.resultFormat,
+      rendererMode,
+      resultFormat,
       ...(projectResultKeys === undefined ? {} : { projectResultKeys }),
       ...(jqExpression === undefined ? {} : { jqExpression }),
       command: "meta:mcp",
-      invocation: params.invocation,
+      invocation: withDispatcherSelectionFlags(params.invocation, params.selections),
       resultSchema: McpListResultSchema,
       render: renderMcpListResult,
       formatError: params.formatError,
+      formatErrorAlreadyRedacted: true,
     });
   }
 
-  const startupError = mcpServeStartupError(params.resultFormat);
+  const startupError = mcpServeStartupError(resultFormat);
   const serveEffect =
     startupError === undefined
       ? Effect.gen(function* () {
-          const retainedScope = yield* Effect.scope;
-          const retainedContext = yield* Effect.cached(
-            Layer.buildWithScope(params.retainedRuntime, retainedScope),
-          );
-          const retainedRuntime = Layer.unwrap(Effect.map(retainedContext, Layer.succeedContext));
           const catalog = yield* BuiltInCommandCatalog;
-          const registry = yield* resolveRegistryForCommand(
-            mcpRegistryFromBuiltIns(catalog.entries),
-            params.flags,
-            retainedRuntime,
-          );
-          yield* serveMcp(registry, params.flags, retainedRuntime);
-        }).pipe(Effect.scoped)
+          const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
+          const options = yield* configuredOptions(params.flags);
+          const session = yield* openMcpSession(params.sessionRuntime, mcpAllowPolicyOf(options));
+          // A session app that cannot build still serves built-ins; its calls report the failure.
+          const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, options.tooling));
+          const registry = Exit.isSuccess(sessionApp) ? sessionApp.value : builtIns;
+          yield* serveMcp(registry, params.flags, session.apps);
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(RuntimeShutdownSignal, params.signal),
+          // Leave clients time to reap the server after stdin EOF, even if a cache write stalls.
+          Effect.provideService(AppPlanCacheDrainBudget, "2 seconds"),
+          // Resource reads and catalog refreshes share this fiber's context for the whole session.
+          withoutProviderSelectionScope,
+        )
       : Effect.fail(startupError);
   const signal = params.signal;
   const interrupted =
@@ -433,17 +274,20 @@ export const dispatchMcpCommand = async (params: {
           return Effect.sync(() => signal.removeEventListener("abort", abort));
         });
   await runWithRendererHandling(Effect.raceFirst(interrupted, serveEffect), {
+    setExitCode,
+    context: params.context,
     runtime: params.commandRuntime,
-    rendererMode: params.rendererMode,
+    rendererMode,
     resultFormat: "text",
     command: "meta:mcp",
-    invocation: params.invocation,
+    invocation: withDispatcherSelectionFlags(params.invocation, params.selections),
     resultSchema: McpListResultSchema,
     suppressInterruptionDiagnostics: true,
     render: () => undefined,
     formatError: params.formatError,
+    formatErrorAlreadyRedacted: true,
   });
-  if (signal?.aborted && (process.exitCode === undefined || process.exitCode === 0)) {
-    process.exitCode = signal.reason === "SIGTERM" ? 143 : 130;
+  if (signal?.aborted && (exitCode === undefined || exitCode === 0)) {
+    setExitCode(signal.reason === "SIGTERM" ? 143 : 130);
   }
 };

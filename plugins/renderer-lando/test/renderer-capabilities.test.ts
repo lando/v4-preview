@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, ManagedRuntime } from "effect";
-
 import * as LandoEventService from "@lando/engine/services/event-service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { NotifyDesktopEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
   RENDERER_CAPABILITIES_TTY,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
 } from "@lando/sdk/renderer";
 import { EventService, Renderer } from "@lando/sdk/services";
+import { Effect, Layer, ManagedRuntime } from "effect";
 
 import { sanitizeNotificationText } from "../src/notify-sanitize.ts";
 import { encodeDesktopNotification } from "../src/notify-trigger.ts";
@@ -28,6 +28,32 @@ const runService = async <A>(layer: Layer.Layer<Renderer>, effect: Effect.Effect
 };
 
 describe("RendererCapabilities matrix", () => {
+  test("resolves the color mode independently of the other TTY capabilities", async () => {
+    for (const [colorMode, color, forced] of [
+      [undefined, true, false],
+      ["auto", true, false],
+      ["never", false, false],
+      ["always", true, true],
+    ] as const) {
+      for (const isTTY of [true, false]) {
+        // Given
+        const io = createBufferedRendererIO({ isTTY, ...(colorMode === undefined ? {} : { colorMode }) });
+        // When
+        const caps = await runService(
+          makeLandoService(io),
+          Effect.map(Renderer, (r) => r.capabilities),
+        );
+        // Then
+        const expected = isTTY
+          ? { ...RENDERER_CAPABILITIES_TTY, color }
+          : forced
+            ? RENDERER_CAPABILITIES_COLOR
+            : RENDERER_CAPABILITIES_NONE;
+        expect(caps).toEqual(expected);
+        expect(Object.isFrozen(caps)).toBe(true);
+      }
+    }
+  });
   for (const isTTY of [true, false, undefined]) {
     test(`publishes synchronous capabilities when isTTY is ${String(isTTY)}`, async () => {
       const io = {
@@ -43,7 +69,7 @@ describe("RendererCapabilities matrix", () => {
         Effect.map(Renderer, (r) => r.capabilities),
       );
 
-      expect(caps).toBe(isTTY === true ? RENDERER_CAPABILITIES_TTY : RENDERER_CAPABILITIES_NONE);
+      expect(caps).toEqual(isTTY === true ? RENDERER_CAPABILITIES_TTY : RENDERER_CAPABILITIES_NONE);
       expect(Object.isFrozen(caps)).toBe(true);
     });
   }
@@ -172,8 +198,8 @@ describe("notify.desktop sanitizer", () => {
 });
 
 describe("snapshot constants", () => {
-  test("verbose TTY is color-only", () => {
-    expect(RENDERER_CAPABILITIES_VERBOSE_TTY).toEqual({
+  test("shared color snapshot is color-only", () => {
+    expect(RENDERER_CAPABILITIES_COLOR).toEqual({
       color: true,
       interactive: false,
       animation: false,

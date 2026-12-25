@@ -3,7 +3,7 @@ id: sdk-compatibility
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, compatibility]
+tags: [docs, plugins, compatibility]
 ---
 
 # Declare SDK compatibility
@@ -16,7 +16,7 @@ other spellings of a compatible-looking range.
 
 ```yaml nolint
 name: "@acme/lando-plugin-demo"
-version: 0.0.0
+version: 0.1.0
 api: 4
 entry: ./src/index.ts
 requires:
@@ -28,7 +28,7 @@ authoring commands read first. The scaffold also writes it to `plugin.yaml`.
 
 ## Where it lives
 
-`lando meta:plugin:new` writes the same map on `plugin.yaml` and on `package.json` `landoPlugin`. Install and authoring commands decode `package.json` `landoPlugin` first, then fall back to a root-level `package.json` object. `plugin.yaml` is written by scaffold and is not read on install.
+`lando create plugin` writes the same map on `plugin.yaml` and on `package.json` `landoPlugin`. Install and authoring commands decode `package.json` `landoPlugin` first, then fall back to a root-level `package.json` object. `plugin.yaml` is written by scaffold and is not read on install.
 
 The SDK plugin contract accepts only that exact `@lando/core` string. Missing, `^3.0.0`, `^5.0.0`, and `4.x` all fail the contract as missing, overly-broad, or incompatible.
 

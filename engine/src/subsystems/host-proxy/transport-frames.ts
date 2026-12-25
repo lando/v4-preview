@@ -1,5 +1,3 @@
-import { Schema } from "effect";
-
 import {
   HostProxyAuthenticationError,
   HostProxyBackpressureError,
@@ -7,15 +5,15 @@ import {
   HostProxyRecursionError,
   HostProxyTransportUnavailableError,
 } from "@lando/sdk/errors";
-import { CommandResultEnvelope } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import type { HostProxyRunLandoResult } from "./dispatch.ts";
-import type { WireResponse } from "./transport-wire.ts";
+import { HOST_PROXY_MAX_FRAME_BYTES, type WireResponse } from "./transport-wire.ts";
 
 const NdjsonFrame = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("stdout"), chunk: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("stderr"), chunk: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("exit"), code: Schema.Number }),
+  Schema.Struct({ kind: Schema.Literal("exit"), code: Schema.Number.check(Schema.isInt()) }),
   Schema.Struct({
     kind: Schema.Literal("error"),
     code: Schema.String,
@@ -28,7 +26,7 @@ type NdjsonErrorFrame = Extract<typeof NdjsonFrame.Type, { kind: "error" }>;
 
 export const encodeNdjsonFrame = (response: WireResponse): string => {
   if (response._tag === "ok") {
-    return `${JSON.stringify({ kind: "stdout", chunk: JSON.stringify(response.envelope) })}\n${JSON.stringify({ kind: "exit", code: response.exitCode })}\n`;
+    return `${JSON.stringify({ kind: "stdout", chunk: response.stdout })}\n${JSON.stringify({ kind: "stderr", chunk: response.stderr })}\n${JSON.stringify({ kind: "exit", code: response.exitCode })}\n`;
   }
   return `${JSON.stringify({
     kind: "error",
@@ -78,29 +76,30 @@ const decodeErrorResponse = (frame: NdjsonErrorFrame): never => {
 
 export const decodeNdjsonResponse = (raw: string): HostProxyRunLandoResult | undefined => {
   const lines = raw.trim().length === 0 ? [] : raw.trim().split("\n");
-  let envelope: CommandResultEnvelope | undefined;
+  let stdout = "";
+  let stderr = "";
+  let exitCode: number | undefined;
   for (const line of lines) {
+    if (Buffer.byteLength(line) > HOST_PROXY_MAX_FRAME_BYTES)
+      throw new TypeError("Host-proxy response frame is too large.");
     const decoded = Schema.decodeUnknownResult(NdjsonFrame)(JSON.parse(line));
-    if (decoded._tag === "Failure") continue;
+    if (decoded._tag === "Failure" || exitCode !== undefined)
+      throw new TypeError("Invalid host-proxy frame sequence.");
     const frame = decoded.success;
     switch (frame.kind) {
       case "stdout": {
-        const parsed = Schema.decodeUnknownResult(CommandResultEnvelope)(JSON.parse(frame.chunk));
-        if (parsed._tag === "Success") envelope = parsed.success;
+        stdout += frame.chunk;
         break;
       }
       case "stderr":
+        stderr += frame.chunk;
         break;
       case "exit":
-        if (envelope !== undefined) return { envelope, exitCode: frame.code };
-        throw new HostProxyTransportUnavailableError({
-          message: "Host-proxy exit frame arrived without a result envelope.",
-          socketPath: "unknown",
-          remediation: "Inspect the host-proxy transport failure.",
-        });
+        exitCode = frame.code;
+        break;
       case "error":
         decodeErrorResponse(frame);
     }
   }
-  return undefined;
+  return exitCode === undefined ? undefined : { stdout, stderr, exitCode };
 };

@@ -4,13 +4,17 @@ import type {
   LiveRegionControllerDeps,
   LiveRegionControllerOptions,
   LiveRegionRendererLike,
+  LiveRegionStdin,
   OpenTuiLiveRegionModuleLike,
 } from "./live-region-types.ts";
+import { installMonochromePromptAdapters, monochromePromptTerminal } from "./prompt-monochrome.ts";
 import { recordOpenTuiSubstrateFailure } from "./substrate-availability.ts";
 
 export interface LiveRegionSubstrate<TRenderer extends LiveRegionRendererLike> {
   readonly module: OpenTuiLiveRegionModuleLike<TRenderer>;
   readonly renderer: TRenderer;
+  /** Destroys the renderer and hands stdin back; resolves once OpenTUI has restored the terminal. */
+  readonly close: () => Promise<void>;
 }
 
 type LiveRegionModuleLoader = () => Promise<OpenTuiLiveRegionModuleLike>;
@@ -50,6 +54,42 @@ export const prefetchLiveRegionModule = (loadModule: LiveRegionModuleLoader = lo
   void cachedModule.catch(recordOpenTuiSubstrateFailure);
 };
 
+/** Destroys the renderer and waits until OpenTUI restores the terminal and flushes its output. */
+const closeRenderer = async (renderer: Pick<LiveRegionRendererLike, "destroy" | "closed">): Promise<void> => {
+  renderer.destroy();
+  await renderer.closed;
+};
+
+interface StdinMode {
+  readonly raw: boolean;
+  readonly flowing: boolean;
+}
+
+const stdinMode = (stdin: LiveRegionStdin): StdinMode => ({
+  raw: stdin.isRaw === true,
+  flowing: stdin.readableFlowing === true,
+});
+
+/**
+ * OpenTUI's teardown leaves raw mode and pauses stdin, which silences a key listener that stays attached
+ * across full-tail. Closing gives stdin back the mode it had when OpenTUI took it, unless another owner
+ * changed that mode while OpenTUI held it, as releasing the key listener does at shutdown.
+ */
+const closeHandingBackStdin = async (
+  renderer: Pick<LiveRegionRendererLike, "destroy" | "closed">,
+  stdin: LiveRegionStdin,
+  held: StdinMode,
+): Promise<void> => {
+  const current = stdinMode(stdin);
+  const untouched = current.raw === held.raw && current.flowing === held.flowing;
+  try {
+    await closeRenderer(renderer);
+  } finally {
+    if (untouched && stdin.isTTY === true && stdin.isRaw !== held.raw) stdin.setRawMode?.(held.raw);
+    if (untouched && held.flowing && stdin.readableFlowing !== true) stdin.resume();
+  }
+};
+
 export const resetLiveRegionModuleCacheForTests = (): void => {
   cachedModule = undefined;
 };
@@ -73,24 +113,38 @@ export async function acquireLiveRegionSubstrate(
     throw new OpenTuiLiveRegionUnavailableError("load", cause);
   }
 
+  const stdin = deps.stdin ?? process.stdin;
+  const held = stdinMode(stdin);
   let renderer: LiveRegionRendererLike | undefined;
   try {
     renderer = await (deps.createRenderer?.(module) ??
       module.createCliRenderer({
+        stdin,
         screenMode: "alternate-screen",
         clearOnShutdown: false,
         exitOnCtrlC: false,
+        // Lando owns signals and tears the renderer down through the controller; OpenTUI's own
+        // SIGINT handler would destroy it underneath a live paint.
+        exitSignals: [],
         externalOutputMode: "passthrough",
-        stdout: options.stdout,
+        useMouse: false,
+        stdout: options.noColor === true ? monochromePromptTerminal(options.stdout) : options.stdout,
+        ...(options.noColor === true ? { backgroundColor: module.RGBA.defaultBackground() } : {}),
         remote: false,
         width: options.width,
         height: options.height,
       }));
-    return { module, renderer };
+    if (options.noColor === true) installMonochromePromptAdapters(module, renderer);
+    const created = renderer;
+    return {
+      module,
+      renderer: created,
+      close: () => closeHandingBackStdin(created, stdin, held),
+    };
   } catch (cause) {
     recordOpenTuiSubstrateFailure(cause);
     try {
-      renderer?.destroy();
+      if (renderer !== undefined) await closeHandingBackStdin(renderer, stdin, held);
     } catch (cleanupCause) {
       recordOpenTuiSubstrateFailure(
         cleanupCause instanceof Error

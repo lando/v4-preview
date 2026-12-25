@@ -10,7 +10,9 @@ import {
   appConfigExplain,
   renderAppConfigExplainResult,
 } from "../../src/cli/commands/app-config-explain.ts";
-import { lampProducer } from "../../src/recipes/builtin/lamp/snapshot.ts";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
+
+const { producer: lampProducer } = bundledRecipe("lamp");
 
 const PRODUCER_YAML = (overrides: Partial<typeof lampProducer> = {}): string => {
   const producer = { ...lampProducer, ...overrides };
@@ -61,15 +63,21 @@ const landofile = (parts: LandofileParts = {}): string => {
     "services:",
     `  ${service}:`,
     '    composer: "{{ recipe.composer }}"',
-    "    dependsOn:",
+    "    depends_on:",
     "      - database",
-    "    framework: none",
     "    port: 80",
     `    type: "${parts.appserverType ?? "php:{{ recipe.php }}"}"`,
     '    webroot: "{{ recipe.webroot }}"',
     "  database:",
     '    type: "{{ recipe.database }}"',
     parts.extra ?? "",
+    "variants:",
+    '  - when: "{{ ne(recipe.composer, false) }}"',
+    "    config:",
+    "      tooling:",
+    "        composer:",
+    `          service: ${service}`,
+    "          cmds: [composer]",
   ]
     .filter((line) => line.length > 0)
     .join("\n")
@@ -126,6 +134,10 @@ describe("appConfigExplain", () => {
       ]);
       expect(optionNamed(result, "database").references.map((site) => site.path)).toEqual([
         "services.database.type",
+      ]);
+      expect(optionNamed(result, "composer").references.map((site) => site.path)).toEqual([
+        "services.appserver.composer",
+        "variants[0].when",
       ]);
       expect(result.options.every((option) => option.takenOver.length === 0)).toBe(true);
     });

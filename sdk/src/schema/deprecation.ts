@@ -1,7 +1,6 @@
-import { type SchemaAST as AST, Effect, Result, Schema } from "effect";
+import { type SchemaAST as AST, Result, Schema } from "effect";
+import { withDefaultKey } from "./default-key.ts";
 import { SEMVER_CORE_PATTERN, patternString } from "./string-forms.ts";
-
-const MIN_UNSCHEDULED_DEPRECATION_SINCE = { major: 4, minor: 1, patch: 0 } as const satisfies Semver;
 
 type Semver = {
   readonly major: number;
@@ -76,88 +75,49 @@ export const DeprecationSurfaceKind = Schema.Literals([
 ]);
 export type DeprecationSurfaceKind = typeof DeprecationSurfaceKind.Type;
 
-const DEPRECATION_NOTICE_JSON_SCHEMA_METADATA = {
-  title: "Deprecation Notice",
-  description: "A structured deprecation declaration attached to a public surface.",
-};
-
-const DEPRECATION_NOTICE_JSON_SCHEMA = {
-  ...DEPRECATION_NOTICE_JSON_SCHEMA_METADATA,
-  type: "object",
-  required: ["since", "note"],
-  additionalProperties: false,
-  properties: {
-    since: {
-      type: "string",
-      pattern: SEMVER_CORE_PATTERN.source,
-    },
-    removeIn: {
-      type: "string",
-      pattern: SEMVER_CORE_PATTERN.source,
-    },
-    severity: {
-      type: "string",
-      enum: ["info", "warn", "error"],
-    },
-    replacement: {
-      type: "string",
-    },
-    note: {
-      type: "string",
-    },
-    docsUrl: {
-      type: "string",
-      format: "uri",
-      pattern: "^[Hh][Tt][Tt][Pp][Ss]?://",
-    },
-    ticket: {
-      type: "string",
-    },
-  },
+const DESCRIPTION = {
+  since: "First release where this surface is deprecated (major.minor.patch).",
+  removeIn: "Release that removes the surface; must be later than since when set.",
+  severity: "How strongly callers are told to stop using the surface (default warn).",
+  replacement: "Preferred replacement surface or migration target, when one exists.",
+  note: "Human-readable explanation of the deprecation and what to do next.",
+  docsUrl: "Absolute http(s) URL with migration or replacement documentation.",
+  ticket: "Tracker id or URL for the deprecation or removal work.",
 } as const;
 
 export const DeprecationNoticeJsonShape = Schema.Struct({
-  since: SemverString,
-  removeIn: Schema.optionalKey(SemverString),
-  severity: DeprecationSeverity.pipe(Schema.withDecodingDefaultKey(Effect.succeed("warn" as const))),
-  replacement: Schema.optionalKey(Schema.String),
-  note: Schema.String,
-  docsUrl: Schema.optionalKey(OptionalHttpUrl),
-  ticket: Schema.optionalKey(Schema.String),
+  since: SemverString.annotate({ description: DESCRIPTION.since }),
+  removeIn: Schema.optionalKey(SemverString.annotate({ description: DESCRIPTION.removeIn })),
+  severity: DeprecationSeverity.pipe(withDefaultKey("warn", { description: DESCRIPTION.severity })),
+  replacement: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.replacement })),
+  note: Schema.String.annotate({ description: DESCRIPTION.note }),
+  docsUrl: Schema.optionalKey(OptionalHttpUrl.annotate({ description: DESCRIPTION.docsUrl })),
+  ticket: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.ticket })),
 }).annotate({
   identifier: "DeprecationNotice",
   title: "Deprecation Notice",
   description: "A structured deprecation declaration attached to a public surface.",
 });
 
-const isFutureMajorOrMinorRemoval = (notice: typeof DeprecationNoticeJsonShape.Type): boolean => {
+const isRemovalLaterThanSince = (notice: typeof DeprecationNoticeJsonShape.Type): boolean => {
   if (notice.removeIn === undefined) return true;
   const since = parseSemver(notice.since);
   const removeIn = parseSemver(notice.removeIn);
   if (since === undefined || removeIn === undefined) return false;
-  if (removeIn.patch !== 0) return false;
   return compareSemver(removeIn, since) > 0;
-};
-
-const hasRequiredScheduleForOldNotice = (notice: typeof DeprecationNoticeJsonShape.Type): boolean => {
-  if (notice.removeIn !== undefined) return true;
-  const since = parseSemver(notice.since);
-  if (since === undefined) return false;
-  return compareSemver(since, MIN_UNSCHEDULED_DEPRECATION_SINCE) >= 0;
 };
 
 export const DeprecationNotice = DeprecationNoticeJsonShape.pipe(
   Schema.check(
-    Schema.makeFilter(isFutureMajorOrMinorRemoval, {
-      message:
-        "removeIn must be a future major or minor release; patch, same-release, and past removals are not allowed.",
-      toJsonSchema: () => [DEPRECATION_NOTICE_JSON_SCHEMA, true],
-    }),
-  ),
-  Schema.check(
-    Schema.makeFilter(hasRequiredScheduleForOldNotice, {
-      message: "Notices from releases older than the active 4.1.0 deprecation window must declare removeIn.",
-      toJsonSchema: () => [DEPRECATION_NOTICE_JSON_SCHEMA, true],
+    Schema.makeFilter(isRemovalLaterThanSince, {
+      message: "removeIn must be a later release than since.",
+      toJsonSchema: () => [
+        Schema.toJsonSchemaDocument(DeprecationNoticeJsonShape, {
+          onExcessProperty: "error",
+          referencePolicy: () => undefined,
+        }).schema,
+        true,
+      ],
     }),
   ),
 ).annotate({
@@ -181,19 +141,25 @@ export type SchemaDeprecationAnnotation = DeprecationNotice;
 
 type DeprecatedSchemaAnnotations = {
   readonly [SchemaDeprecationAnnotationId]: DeprecationNotice;
+  readonly deprecated: true;
+  readonly "x-deprecation": DeprecationNotice;
   readonly documentation?: string;
 };
 
+/** The one human rendering of a notice: schedule, replacement, note, then the docs link. */
 export const formatDeprecationNotice = (notice: DeprecationNotice): string => {
   const parts = [`Deprecated since ${notice.since}`];
-  if (notice.removeIn !== undefined) parts.push(`remove in ${notice.removeIn}`);
+  if (notice.removeIn !== undefined) parts.push(`scheduled for removal in ${notice.removeIn}`);
   const schedule = `${parts.join("; ")}.`;
   const replacement = notice.replacement === undefined ? "" : ` Use ${notice.replacement} instead.`;
-  return `${schedule}${replacement} ${notice.note}`;
+  const docs = notice.docsUrl === undefined ? "" : ` Docs: ${notice.docsUrl}`;
+  return `${schedule}${replacement} ${notice.note}${docs}`;
 };
 
 const deprecatedAnnotations = (notice: DeprecationNotice): DeprecatedSchemaAnnotations => ({
   [SchemaDeprecationAnnotationId]: notice,
+  deprecated: true,
+  "x-deprecation": notice,
   documentation: formatDeprecationNotice(notice),
 });
 

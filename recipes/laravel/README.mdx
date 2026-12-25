@@ -1,15 +1,15 @@
 ---
 id: laravel
 provider: test
-timeout: 60000
-tags: [recipe, laravel, php]
+tags: [recipe, laravel, php, mysql]
 ---
 
 # Start a Laravel app
 
-Create a Laravel development stack with PHP, Composer, Node 22, MariaDB or
-PostgreSQL, Redis, and an optional queue worker. The recipe adds Artisan and
-npm tooling, but writes a Landofile rather than a Laravel application.
+Create a Laravel development stack with PHP, Composer, Node 22, MariaDB,
+PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.
+The recipe adds Artisan and npm tooling, but writes a Landofile rather than a Laravel
+application.
 
 Before you begin, install Lando and complete provider setup. For a new app,
 run the initialization command from the directory that will contain it. If this
@@ -23,19 +23,22 @@ lando start
 lando info
 ```
 
-The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app URL. `lando info` repeats it.
+The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
-The recipe writes a Landofile, not a Laravel application. For a new app, create
-Laravel in `tmp-app` because `.lando.yml` makes the root nonempty. Use the
-following copy step only for a new app: it copies files into the app root and
-removes `tmp-app` afterward. Existing files with matching names can be replaced:
+The recipe writes a Landofile, not a Laravel application. Create the Laravel
+project in the app root with the bundled `create-project` tool. It stages
+`laravel/laravel` outside the app root, moves it into place without overwriting
+`.lando.yml`, installs `vendor` in place, and runs Laravel's own Composer
+hooks in Composer's order:
 
 ```sh
-lando composer create-project laravel/laravel tmp-app --prefer-dist --no-interaction
-lando exec appserver -- sh -c 'cp -a tmp-app/. . && rm -r tmp-app'
-lando composer install --no-interaction
+lando create-project laravel/laravel
 lando artisan --version
 ```
+
+Pass `--no-scripts` to skip Laravel's Composer hooks and install scripts. The
+same command accepts a version or constraint, for example
+`lando create-project laravel/laravel "^12"`.
 
 Then install and build the frontend. `lando npm` runs in the `node` service, a
 `node:22` container that idles until you call it:
@@ -49,18 +52,59 @@ lando npm run build
 `public/build` lands in the shared `/app`, so Apache serves the built assets.
 `node_modules` lives in a volume private to the `node` service.
 
-The default app keeps `vendor` in an appserver volume.
-With `--answer=worker=true`, the recipe automatically shares the host `vendor`
-directory between appserver and worker. No manual mount overrides are needed.
-The worker uses `restart: unless-stopped`. Before Laravel and its dependencies are installed, its process exits: `lando start` warns and reports it as `restarting`. The worker retries automatically and starts on its own once installation finishes. An exhausted healthcheck still fails start, even with this restart policy:
+`vendor` is part of your project directory, so your editor reads the same
+packages PHP does. With `--answer=worker=true`, the worker mounts that
+directory too and shares `vendor` with appserver.
+The worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Laravel before the first `lando start` when the worker is enabled. `lando create-project` starts `appserver` and the services it depends on, and leaves the worker down until that start. An exhausted healthcheck still fails start, even with this restart policy:
 
 ```sh
 lando logs --service=worker
 ```
 
+## Run the Laravel scheduler
+
+Laravel's task scheduler needs `php artisan schedule:run` once a minute. That's a timed job, not a worker. In an existing app, set `recipe.options.scheduler` to `true` in `.lando.yml` and run `lando restart`. For a new app, pass the answer at init:
+
+```sh
+lando init --recipe laravel --name=my-laravel-app --yes --answer=scheduler=true
+```
+
+That adds a `laravel-scheduler` job to `appserver` that runs every minute as `www-data`, the user your site's PHP runs as, so files the job writes stay writable by the site. `lando schedule:list` shows the job and its next run. `lando schedule:run laravel-scheduler` runs it once right away.
+
+To add the job to an existing app, keep the generated keys and add it to `appserver` in `.lando.yml`, then run `lando restart`:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: laravel-scheduler
+        every: "* * * * *"
+        run: [php, /app/artisan, "schedule:run"]
+        user: www-data
+```
+
+See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and logs.
+
 ## Choose stack options
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, and no worker. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no Redis, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite`, `mysql:8.0`, `mysql:8.4`, `mysql:9.7` | `mariadb:11.4` |
+
+Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
+appends the block if `.env` has none, updates it in place if its values changed, and
+leaves the file untouched otherwise. MariaDB, PostgreSQL, and MySQL also get host, port, database, and user
+from the database service. The values live in `.env`, not in the container's environment,
+so `phpunit.xml` can still send tests to another database. Add your own line below the
+block to override one. The database password is the exception: Lando sets `DB_PASSWORD` in the
+environment of `appserver` and the worker and never writes it to `.env`. See [Write service settings to a dotenv file](https://lando.github.io/v4-preview/guides/services/dotenv-files/).
+Composer creates and migrates `database/database.sqlite` for SQLite.
+Lando declares that file on `appserver` and omits the
+database service. See [Use SQLite](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/#use-sqlite).
+
+`--answer=redis=true` adds a `cache` service, the phpredis extension for `appserver` and the worker, and `REDIS_HOST=cache` in the `.env` block. See [Use Redis](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/#use-redis).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -71,10 +115,12 @@ lando init --recipe laravel --name=my-laravel-app --yes \
   --answer=database=postgres:16 \
   --answer=composer=2.7.7 \
   --answer=webroot=public \
-  --answer=worker=true
+  --answer=redis=true \
+  --answer=worker=true \
+  --answer=scheduler=true
 ```
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/recipes/laravel-workflow/).
 
@@ -97,23 +143,75 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
     </Step>
   </Scenario>
 
+  <Scenario id="database-version" render={false} reason="Resolve the edited server database without starting the app">
+    <Step name="init">
+      <Run command="lando init --recipe laravel --name=laravel-database --yes --answer=database=mysql:8.4 --answer=worker=true" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"mysql:8\\.4"' } }} />
+      <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+      <Verify command="lando app:config get services.worker.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+    </Step>
+    <Step name="change-to-postgres">
+      <Run command="lando app:config:set recipe.options.database postgres:19 --type=string" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:19\"" } }} />
+      <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"pgsql"' } }} />
+    </Step>
+    <Step name="change-family">
+      <Run command="lando app:config:set recipe.options.database mariadb:11.8 --type=string" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"mariadb:11\\.8"' } }} />
+      <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+      <Verify command="lando app:config get services.worker.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="laravel-worker" display="my-laravel-worker" />
-      <Run command="lando init --recipe laravel --name={{appName}} --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=worker=true" />
+      <Run command="lando init --recipe laravel --name={{appName}} --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.1\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\\.7\\.7\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [.cache.type, .appserver.extensions[0], .worker.extensions[0], .worker.dotenv.values.REDIS_HOST] | join(",")'`} expect={{ stdout: "redis,redis,redis,cache\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"storage\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"cli\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"restart\":\\s*\"unless-stopped\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{(?:(?!\"worker\":)[\\s\\S])*?\"appMount\":\\s*\\{[^}]*\"target\":\\s*\"/app\"[^}]*\"includes\":\\s*\\[\\s*\"vendor\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"appMount\":\\s*\\{[^}]*\"target\":\\s*\"/app\"[^}]*\"includes\":\\s*\\[\\s*\"vendor\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"(includes|excludes)\":\\s*\\[\\s*\"vendor\"" } } }} />
+      <Run command="lando schedule:list --format=json" />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"laravel-scheduler\"" } }} />
+      <Verify command="lando schedule:list --format=json" expect={{ stdout: { regex: "\"user\":\\s*\"www-data\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="sqlite-options" render>
+    <Step name="init">
+      <Run command="lando init --recipe laravel --name=laravel-sqlite --answer=database=sqlite --answer=worker=true --yes" />
+    </Step>
+    <Step name="inspect">
+      <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sqlite\":\\s*\\{\\s*\"path\":\\s*\"database/database.sqlite\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{)[\\s\\S]*$" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="install-path" layer="e2e" timeout={900000} render={false} reason="Live Laravel installation and HTTP verification">
+    <Step name="init">
+      <Run command="lando init --recipe laravel --name=laravel-install --yes" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Step name="install-laravel">
+      <Run command="lando create-project laravel/laravel" />
+      <Verify command="lando artisan --version" />
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w &quot;%{http_code}&quot; http://127.0.0.1/" expect={{ stdout: { regex: "^200$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
     </Step>
   </Scenario>
 </Guide>

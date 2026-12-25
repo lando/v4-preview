@@ -2,36 +2,20 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Layer, Result } from "effect";
-
 import { CommandRegistry, type RegisteredCommand } from "@lando/core/services";
-import { CacheError } from "@lando/sdk/errors";
-import type { PluginManifest } from "@lando/sdk/schema";
-
+import { decodeAppCommandIndex, encodeAppCommandIndex } from "@lando/engine/cache/command-index";
 import {
-  COMMAND_INDEX_SCHEMA_VERSION,
-  decodeAppCommandIndex,
-  decodePluginCommandIndex,
-  encodeAppCommandIndex,
-  encodePluginCommandIndex,
-} from "@lando/engine/cache/command-index";
-import {
-  invalidatePluginCommandCache,
   readAppCommandCache,
   readFreshAppCommandCacheForCwd,
-  readPluginCommandCache,
   writeAppCommandCache,
   writeAppCommandCacheStrict,
-  writePluginCommandCacheStrict,
 } from "@lando/engine/cache/command-index-writer";
-import {
-  appCommandCachePath,
-  appToolingCompilationCachePath,
-  pluginCommandCachePath,
-} from "@lando/engine/cache/paths";
+import { appCommandCachePath, appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import * as CommandRegistryLayer from "@lando/engine/services/command-registry";
+import { Effect, Layer } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 
 const writeScript = async (appRoot: string, relativePath: string, contents: string): Promise<void> => {
   const target = join(appRoot, ".lando", "scripts", relativePath);
@@ -57,7 +41,6 @@ const withTempCacheRoot = async <T>(run: (cacheRoot: string) => Promise<T>): Pro
   try {
     return await run(cacheRoot);
   } finally {
-    // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
     if (previous === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
     else process.env.LANDO_USER_CACHE_ROOT = previous;
     await rm(cacheRoot, { recursive: true, force: true });
@@ -66,9 +49,12 @@ const withTempCacheRoot = async <T>(run: (cacheRoot: string) => Promise<T>): Pro
 
 const registryLayer = Layer.provide(CommandRegistryLayer.layer, TestLandofileServiceLayer.layer);
 
-const listFromLive = () =>
+const listFromLive = (approvedRoot?: string) =>
   Effect.runPromise(
-    Effect.flatMap(CommandRegistry, (registry) => registry.list).pipe(Effect.provide(registryLayer)),
+    Effect.flatMap(CommandRegistry, (registry) => registry.list).pipe(
+      Effect.provide(registryLayer),
+      Effect.provide(approvedRoot === undefined ? Layer.empty : approvedTypeScriptFixtureLayer(approvedRoot)),
+    ),
   );
 
 const listFromBootstrap = () =>
@@ -77,29 +63,6 @@ const listFromBootstrap = () =>
       Effect.provide(makeLandoRuntime({ bootstrap: "tooling", plugins: { policy: "discovery" } })),
     ) as Effect.Effect<ReadonlyArray<RegisteredCommand>, never, never>,
   );
-
-const manifest = (name: string, commands: ReadonlyArray<string>, version = "0.0.0"): PluginManifest => ({
-  name: name as PluginManifest["name"],
-  version,
-  api: 4,
-  bootstrap: "app",
-  contributes: { commands },
-});
-
-const writeInstalledPlugin = async (pluginsRoot: string, plugin: PluginManifest): Promise<void> => {
-  const packageRoot = join(pluginsRoot, plugin.name, plugin.version);
-  await mkdir(packageRoot, { recursive: true });
-  await writeFile(
-    join(packageRoot, "package.json"),
-    `${JSON.stringify({ name: plugin.name, version: plugin.version, landoPlugin: plugin })}\n`,
-  );
-  await writeFile(
-    join(pluginsRoot, "registry.json"),
-    `${JSON.stringify({
-      [plugin.name]: { name: plugin.name, version: plugin.version, path: packageRoot },
-    })}\n`,
-  );
-};
 
 describe("CommandRegistryLayer.layer", () => {
   test("lists parsed tooling tasks as RegisteredCommand entries under the app: namespace", async () => {
@@ -243,13 +206,14 @@ describe("CommandRegistryLayer.layer", () => {
     });
   });
 
-  test("returns Landofile-only entries when a .bun.sh script is malformed (router-bootstrap stays best-effort)", async () => {
+  test("retains ready, disabled, and unavailable entries independently of internal visibility", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
         [
           "name: myapp",
           "tooling:",
+          "  retired: false",
           "  test:",
           "    description: Run tests",
           "    service: appserver",
@@ -261,7 +225,15 @@ describe("CommandRegistryLayer.layer", () => {
       process.chdir(dir);
 
       const commands = await listFromLive();
-      expect(commands.map((c) => c.id)).toEqual(["app:test"]);
+      expect(commands.map(({ id, _tag, hidden }) => ({ id, _tag, hidden }))).toEqual([
+        { id: "app:broken", _tag: "Unavailable", hidden: false },
+        { id: "app:retired", _tag: "Disabled", hidden: false },
+        { id: "app:test", _tag: "Ready", hidden: false },
+      ]);
+      const disabled = commands.find((command) => command._tag === "Disabled");
+      expect(disabled?.source).toEqual({ path: join(dir, ".lando.yml"), task: "retired" });
+      const unavailable = commands.find((command) => command._tag === "Unavailable");
+      expect(unavailable?.diagnostic._tag).toBe("BunShellScriptFrontMatterError");
     });
   });
 
@@ -302,47 +274,6 @@ describe("CommandRegistryLayer.layer", () => {
       expect(commands[0]?.summary).toBe("Build assets");
     });
   });
-
-  test("makeLandoRuntime({ bootstrap: 'tooling' }) writes plugin commands from discovered user plugins", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      await withTempCwd(async (dir) => {
-        const dataRoot = await mkdtemp(join(tmpdir(), "lando-command-registry-data-"));
-        const confRoot = await mkdtemp(join(tmpdir(), "lando-command-registry-conf-"));
-        const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
-        const previousConfRoot = process.env.LANDO_USER_CONF_ROOT;
-        try {
-          process.env.LANDO_USER_DATA_ROOT = dataRoot;
-          process.env.LANDO_USER_CONF_ROOT = confRoot;
-          await writeFile(
-            join(dir, ".lando.yml"),
-            ["name: plugin-cache-app", "tooling:", "  build:", "    cmd: make", ""].join("\n"),
-          );
-          await writeInstalledPlugin(
-            join(dataRoot, "plugins"),
-            manifest("@lando/plugin-extra", ["extra:doctor"], "1.2.3"),
-          );
-          process.chdir(dir);
-
-          await listFromBootstrap();
-
-          const decoded = decodePluginCommandIndex(
-            new Uint8Array(await readFile(pluginCommandCachePath(cacheRoot))),
-          );
-          expect(decoded?.pluginNames).toContain("@lando/plugin-extra");
-          expect(decoded?.commandsByPlugin?.["@lando/plugin-extra"]).toEqual(["extra:doctor"]);
-        } finally {
-          // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
-          if (previousDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
-          else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-          // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
-          if (previousConfRoot === undefined) delete process.env.LANDO_USER_CONF_ROOT;
-          else process.env.LANDO_USER_CONF_ROOT = previousConfRoot;
-          await rm(dataRoot, { recursive: true, force: true });
-          await rm(confRoot, { recursive: true, force: true });
-        }
-      });
-    });
-  });
 });
 
 describe("CommandRegistryLayer.layer cold-path cache writes", () => {
@@ -367,7 +298,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:cached-only", summary: "from cache", hidden: false }],
+            entries: [
+              {
+                id: "app:cached-only",
+                summary: "from cache",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -383,11 +323,13 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("keeps the last full TypeScript decode when only the environment changes", async () => {
-    await withTempCacheRoot(async () => {
+  test("rebuilds TypeScript tooling when a read environment variable changes", async () => {
+    await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
         const envKey = "LANDO_TEST_TOOLING_COMMAND";
         const previousCommand = process.env[envKey];
+        const previousOldPwd = process.env.OLDPWD;
+        const previousRenderer = process.env.LANDO_RENDERER;
         try {
           await writeFile(
             join(dir, ".lando.ts"),
@@ -402,16 +344,32 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           process.chdir(dir);
           process.env[envKey] = "first";
 
-          const cold = await listFromLive();
+          const cold = await listFromLive(dir);
           expect(cold.map((command) => command.id)).toEqual(["app:first"]);
 
           process.env[envKey] = "second";
-          const warm = await listFromLive();
+          const rebuilt = await listFromLive(dir);
+          expect(rebuilt.map((command) => command.id)).toEqual(["app:second"]);
 
-          expect(warm.map((command) => command.id)).toEqual(["app:first"]);
+          const freshAfterRead = await Effect.runPromise(
+            readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }),
+          );
+          expect(freshAfterRead).not.toBeNull();
+          const generatedAtMs = freshAfterRead?.generatedAtMs;
+
+          process.env.OLDPWD = "/tmp/unrelated-typescript-cache";
+          process.env.LANDO_RENDERER = "json";
+          const stillFresh = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
+          expect(stillFresh).not.toBeNull();
+          expect(stillFresh?.generatedAtMs).toBe(generatedAtMs);
+          expect(stillFresh?.entries.map((entry) => entry.id)).toEqual(["app:second"]);
         } finally {
           if (previousCommand === undefined) Reflect.deleteProperty(process.env, envKey);
           else process.env[envKey] = previousCommand;
+          if (previousOldPwd === undefined) Reflect.deleteProperty(process.env, "OLDPWD");
+          else process.env.OLDPWD = previousOldPwd;
+          if (previousRenderer === undefined) Reflect.deleteProperty(process.env, "LANDO_RENDERER");
+          else process.env.LANDO_RENDERER = previousRenderer;
         }
       });
     });
@@ -428,7 +386,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:cached-only", summary: "from stale cache", hidden: false }],
+            entries: [
+              {
+                id: "app:cached-only",
+                summary: "from stale cache",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -461,13 +428,22 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:cached-only", summary: "from stale cache", hidden: false }],
+            entries: [
+              {
+                id: "app:cached-only",
+                summary: "from stale cache",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
           }),
         );
-        await writeFile(join(dir, ".lando.base.yml"), "lando: >=99\n");
+        await writeFile(join(dir, ".lando.base.yml"), "lando: '>=99'\n");
 
         const fresh = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
 
@@ -484,9 +460,14 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           process.env.LANDO_SKIP_VERSION_CONSTRAINT = "1";
           await writeFile(
             join(dir, ".lando.yml"),
-            ["name: skipped-version-cache", "lando: >=99", "tooling:", "  build:", "    cmd: make", ""].join(
-              "\n",
-            ),
+            [
+              "name: skipped-version-cache",
+              "lando: '>=99'",
+              "tooling:",
+              "  build:",
+              "    cmd: make",
+              "",
+            ].join("\n"),
           );
           process.chdir(dir);
 
@@ -517,7 +498,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:cached-only", summary: "from cache", hidden: false }],
+            entries: [
+              {
+                id: "app:cached-only",
+                summary: "from cache",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -538,18 +528,20 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("keeps the last full decode when only a template input changes", async () => {
+  test("marks the template-include cache stale when the read include changes", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
         const previousInclude = process.env.LANDO_TEMPLATE_INCLUDE;
+        const previousOldPwd = process.env.OLDPWD;
+        const previousRenderer = process.env.LANDO_RENDERER;
         try {
           process.env.LANDO_TEMPLATE_INCLUDE = "fragment-ok.yml";
-          await writeFile(join(dir, "fragment-ok.yml"), "lando: >=0\n");
-          await writeFile(join(dir, "fragment-bad.yml"), "lando: >=99\n");
+          await writeFile(join(dir, "fragment-ok.yml"), "lando: '>=0'\n");
+          await writeFile(join(dir, "fragment-bad.yml"), "lando: '>=99'\n");
           await writeFile(
             join(dir, ".lando.yml"),
             [
-              "template: handlebars",
+              "template: lando",
               "name: include-warm-cache",
               "includes:",
               "  - {{env.LANDO_TEMPLATE_INCLUDE}}",
@@ -566,18 +558,27 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
 
           const fresh = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
           expect(fresh).not.toBeNull();
+          const generatedAtMs = fresh?.generatedAtMs;
+
+          process.env.OLDPWD = "/tmp/unrelated-template-cache";
+          process.env.LANDO_RENDERER = "json";
+          const unrelated = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
+          expect(unrelated).not.toBeNull();
+          expect(unrelated?.generatedAtMs).toBe(generatedAtMs);
 
           process.env.LANDO_TEMPLATE_INCLUDE = "fragment-bad.yml";
           const stale = await Effect.runPromise(readFreshAppCommandCacheForCwd({ cwd: dir, cacheRoot }));
-
-          expect(stale).not.toBeNull();
+          expect(stale).toBeNull();
 
           const commands = await listFromLive();
-
-          expect(commands.map((command) => command.id)).toEqual(["app:build"]);
+          expect(commands.map((command) => command.id)).toEqual([]);
         } finally {
           if (previousInclude === undefined) Reflect.deleteProperty(process.env, "LANDO_TEMPLATE_INCLUDE");
           else process.env.LANDO_TEMPLATE_INCLUDE = previousInclude;
+          if (previousOldPwd === undefined) Reflect.deleteProperty(process.env, "OLDPWD");
+          else process.env.OLDPWD = previousOldPwd;
+          if (previousRenderer === undefined) Reflect.deleteProperty(process.env, "LANDO_RENDERER");
+          else process.env.LANDO_RENDERER = previousRenderer;
         }
       });
     });
@@ -590,7 +591,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile: { name: "cached", lando: ">=0", tooling: { build: { cmd: "make" } } },
-            entries: [{ id: "app:build", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:build",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
           }),
@@ -621,7 +631,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:cached-only", summary: "from stale cache", hidden: false }],
+            entries: [
+              {
+                id: "app:cached-only",
+                summary: "from stale cache",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -660,14 +679,23 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           await Effect.runPromise(
             writeAppCommandCacheStrict({
               landofile,
-              entries: [{ id: "app:cached-only", summary: "from cache", hidden: false }],
+              entries: [
+                {
+                  id: "app:cached-only",
+                  summary: "from cache",
+                  _tag: "Ready",
+                  sourceKind: "tooling",
+                  visibility: "public",
+                  input: emptyToolingInput(),
+                },
+              ],
               cwd: dir,
               cacheRoot,
               now: () => 100,
             }),
           );
           const outsideFragment = join(outsideRoot, "fragment.yml");
-          await writeFile(outsideFragment, "lando: >=0\n");
+          await writeFile(outsideFragment, "lando: '>=0'\n");
           await symlink(outsideFragment, join(dir, "fragment.yml"));
           process.chdir(dir);
 
@@ -692,7 +720,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:build", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:build",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -739,7 +776,17 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile: cachedLandofile,
-            entries: [{ id: "app:stale", summary: "stale", hidden: false, service: "web" }],
+            entries: [
+              {
+                id: "app:stale",
+                summary: "stale",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+                service: "web",
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -792,11 +839,20 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           ].join("\n"),
         );
         await writeFile(join(dir, ".lando.lock.yml"), includeLock("a"));
-        await writeFile(join(dir, "fragment.yml"), "lando: >=0\n");
+        await writeFile(join(dir, "fragment.yml"), "lando: '>=0'\n");
         await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:stale", summary: "stale", hidden: false }],
+            entries: [
+              {
+                id: "app:stale",
+                summary: "stale",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -855,126 +911,6 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("writes the plugin-command cache regardless of Landofile presence", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      await withTempCwd(async (dir) => {
-        process.chdir(dir);
-
-        const commands = await listFromLive();
-        expect(commands).toEqual([]);
-
-        const cachePath = pluginCommandCachePath(cacheRoot);
-        const bytes = new Uint8Array(await readFile(cachePath));
-        const decoded = decodePluginCommandIndex(bytes);
-        expect(decoded).not.toBeNull();
-        if (decoded === null) return;
-        expect(decoded.schemaVersion).toBe(Number(COMMAND_INDEX_SCHEMA_VERSION));
-        expect(decoded.pluginNames.length).toBeGreaterThan(0);
-        expect(Array.isArray(decoded.entries)).toBe(true);
-      });
-    });
-  });
-
-  test("reuses a fresh plugin-command cache and invalidates it when plugin manifests change", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      const firstManifests = [manifest("@lando/a", ["a:one"])] as const;
-      const secondManifests = [manifest("@lando/a", ["a:two"])] as const;
-
-      const firstPath = await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests: firstManifests, cacheRoot, now: () => 100 }),
-      );
-      const first = await Effect.runPromise(readPluginCommandCache({ manifests: firstManifests, cacheRoot }));
-      expect(first?.entries.map((entry) => entry.id)).toEqual(["a:one"]);
-
-      await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests: firstManifests, cacheRoot, now: () => 200 }),
-      );
-      const reused = decodePluginCommandIndex(new Uint8Array(await readFile(firstPath)));
-      expect(reused?.generatedAtMs).toBe(100);
-
-      const stale = await Effect.runPromise(
-        readPluginCommandCache({ manifests: secondManifests, cacheRoot }),
-      );
-      expect(stale).toBeNull();
-
-      await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests: secondManifests, cacheRoot, now: () => 300 }),
-      );
-      const refreshed = decodePluginCommandIndex(new Uint8Array(await readFile(firstPath)));
-      expect(refreshed?.generatedAtMs).toBe(300);
-      expect(refreshed?.entries.map((entry) => entry.id)).toEqual(["a:two"]);
-    });
-  });
-
-  test("writes plugin-list SHA and per-plugin command ids into the plugin-command cache", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      const manifests = [
-        manifest("@lando/a", ["a:one", "a:two"], "1.0.0"),
-        manifest("@lando/b", []),
-      ] as const;
-
-      const cachePath = await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests, cacheRoot, now: () => 100 }),
-      );
-      const decoded = decodePluginCommandIndex(new Uint8Array(await readFile(cachePath)));
-
-      expect(decoded?.pluginNames).toEqual(["@lando/a", "@lando/b"]);
-      expect(decoded?.pluginListSha).toMatch(/^[a-f0-9]{64}$/u);
-      expect(decoded?.commandsByPlugin).toEqual({
-        "@lando/a": ["a:one", "a:two"],
-        "@lando/b": [],
-      });
-    });
-  });
-
-  test("rewrites an old plugin-command cache that lacks plugin-list metadata", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      const manifests = [manifest("@lando/a", ["a:one"])] as const;
-      const cachePath = await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests, cacheRoot, now: () => 100 }),
-      );
-      const oldPayload = decodePluginCommandIndex(new Uint8Array(await readFile(cachePath)));
-      expect(oldPayload?.manifestFingerprint).toBeString();
-      if (oldPayload?.manifestFingerprint === undefined) throw new Error("expected manifest fingerprint");
-      await writeFile(
-        cachePath,
-        encodePluginCommandIndex({
-          schemaVersion: 1,
-          landoVersion: oldPayload.landoVersion,
-          pluginNames: ["@lando/a"],
-          manifestFingerprint: oldPayload.manifestFingerprint,
-          generatedAtMs: 100,
-          entries: [{ id: "a:one", summary: "", hidden: false }],
-        }),
-      );
-
-      await Effect.runPromise(writePluginCommandCacheStrict({ manifests, cacheRoot, now: () => 200 }));
-      const rewritten = decodePluginCommandIndex(new Uint8Array(await readFile(cachePath)));
-
-      expect(rewritten?.generatedAtMs).toBe(200);
-      expect(rewritten?.pluginListSha).toMatch(/^[a-f0-9]{64}$/u);
-      expect(rewritten?.commandsByPlugin).toEqual({ "@lando/a": ["a:one"] });
-    });
-  });
-
-  test("invalidates the plugin-command cache by removing the cache file", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      const cachePath = await Effect.runPromise(
-        writePluginCommandCacheStrict({ manifests: [manifest("@lando/a", ["a:one"])], cacheRoot }),
-      );
-
-      await Effect.runPromise(invalidatePluginCommandCache({ cacheRoot }));
-
-      let readFailure: unknown;
-      try {
-        await readFile(cachePath);
-      } catch (cause) {
-        readFailure = cause;
-      }
-      expect(readFailure).toMatchObject({ code: "ENOENT" });
-    });
-  });
-
   test("invalidates app-command cache when Landofile tooling changes", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
@@ -987,7 +923,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         await Effect.runPromise(
           writeAppCommandCache({
             landofile,
-            entries: [{ id: "app:build", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:build",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -997,7 +942,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const fresh = await Effect.runPromise(
           readAppCommandCache({
             landofile,
-            entries: [{ id: "app:build", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:build",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
           }),
@@ -1007,7 +961,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const stale = await Effect.runPromise(
           readAppCommandCache({
             landofile: { name: "tooling-cache", tooling: { test: { cmd: "bun test" } } },
-            entries: [{ id: "app:test", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:test",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
           }),
@@ -1029,7 +992,16 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const firstPath = await Effect.runPromise(
           writeAppCommandCacheStrict({
             landofile,
-            entries: [{ id: "app:composer", summary: "", hidden: false }],
+            entries: [
+              {
+                id: "app:composer",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: dir,
             cacheRoot,
             now: () => 100,
@@ -1040,8 +1012,23 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
           writeAppCommandCacheStrict({
             landofile,
             entries: [
-              { id: "app:composer", summary: "", hidden: false },
-              { id: "app:db:wait", summary: "Wait for the DB", hidden: false, service: ":host" },
+              {
+                id: "app:composer",
+                summary: "",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+              {
+                id: "app:db:wait",
+                summary: "Wait for the DB",
+                _tag: "Ready",
+                sourceKind: "tooling",
+                visibility: "public",
+                input: emptyToolingInput(),
+                service: ":host",
+              },
             ],
             cwd: dir,
             cacheRoot,
@@ -1054,24 +1041,6 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         expect(refreshed?.generatedAtMs).toBe(200);
         expect(refreshed?.entries.map((entry) => entry.id).sort()).toEqual(["app:composer", "app:db:wait"]);
       });
-    });
-  });
-
-  test("reports a tagged error when required bundled plugin manifests are missing", async () => {
-    await withTempCacheRoot(async (cacheRoot) => {
-      const exit = await Effect.runPromiseExit(
-        writePluginCommandCacheStrict({
-          manifests: [manifest("@lando/present", ["present:cmd"])],
-          pluginNames: ["@lando/present", "@lando/missing"],
-          cacheRoot,
-        }),
-      );
-
-      expect(exit._tag).toBe("Failure");
-      if (exit._tag !== "Failure") return;
-      const failure = Result.getOrThrow(Cause.findError(exit.cause));
-      expect(failure).toBeInstanceOf(CacheError);
-      expect(failure?.message).toContain("@lando/missing");
     });
   });
 
@@ -1114,7 +1083,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("uses appName 'unnamed' in the cache path when the Landofile omits `name`", async () => {
+  test("caches under the name planning uses when the Landofile omits `name`", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
         await writeFile(
@@ -1126,10 +1095,10 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const commands = await listFromLive();
         expect(commands.map((c) => c.id)).toEqual(["app:build"]);
 
-        const cachePath = appCommandCachePath(cacheRoot, "unnamed", dir);
+        const cachePath = appCommandCachePath(cacheRoot, "app", dir);
         const bytes = new Uint8Array(await readFile(cachePath));
         const decoded = decodeAppCommandIndex(bytes);
-        expect(decoded?.appName).toBe("unnamed");
+        expect(decoded?.appName).toBe("app");
       });
     });
   });
@@ -1150,10 +1119,11 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const commands = await listFromLive();
         expect(commands.map((c) => c.id)).toEqual(["app:build"]);
       } finally {
-        // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
         if (previous === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
         else process.env.LANDO_USER_CACHE_ROOT = previous;
       }
     });
   });
 });
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

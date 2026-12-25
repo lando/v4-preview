@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestDownloader, makeTestInteractionService } from "@lando/core/testing";
 import { GlobalConfigSources } from "@lando/engine/services/config";
+import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as LandoHttpClient from "@lando/http-client";
+import { makeLandoPaths } from "@lando/paths";
+import { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, GlobalConfig, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -12,17 +15,19 @@ import {
   EventService,
   GlobalAppService,
   InteractionService,
+  PathsService,
   RuntimeProviderRegistry,
   SshService,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestSshService } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, makeTestSshService } from "@lando/sdk/test";
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { runShellServiceSetupStep } from "../../src/cli/command-specs/meta/setup-service-steps.ts";
-import { makeSetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
+import { runShellServiceSetupStep } from "../../src/cli/commands/setup/setup-service-steps.ts";
+import { makeSetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 import { type SetupReadinessStep, readSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
 import { globalAppForProvider } from "../_support/global-provider.ts";
+import { globalPlanAt } from "../_support/global-teardown-harness.ts";
 
 test.each([
   { state: "running", exitCode: 0, status: "satisfied", probes: 1 },
@@ -33,7 +38,15 @@ test.each([
   async (scenario) => {
     // Given: the real setup command with an isolated record and a provider boundary double.
     const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-ssh-readiness-"));
-    const warnings: string[] = [];
+    const root = AbsolutePath.make(join(userDataRoot, "global"));
+    const plan = globalPlanAt(root, {
+      kind: "command",
+      command: ["check-agent"],
+      timeoutSeconds: 5,
+      intervalSeconds: 1,
+      retries: 1,
+    });
+    const warnings: MessageWarnEvent[] = [];
     const selections: string[] = [];
     const inspecting = Effect.runSync(Deferred.make<void>());
     let probes = 0;
@@ -62,11 +75,12 @@ test.each([
     const events = EventService.of({
       publish: (event) =>
         Effect.sync(() => {
-          if (event._tag === "message.warn" && typeof event.body === "string") warnings.push(event.body);
+          if (Schema.is(MessageWarnEvent)(event)) warnings.push(event);
         }),
       subscribe: () => Stream.empty,
       subscribeQueue: Effect.die("unused subscription"),
       waitFor: () => Effect.die("unused event wait"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("unused event wait"),
       query: () => Effect.succeed([]),
     });
@@ -96,28 +110,30 @@ test.each([
                 load: Effect.succeed(config),
                 get: (key) => Effect.succeed(config[key]),
               }),
-              Layer.succeed(RuntimeProviderRegistry, {
-                resolveAppliedPlan: () => Effect.succeed(undefined),
-                resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                appliedPlansFor: () => Effect.succeed([]),
-                list: Effect.succeed([ProviderId.make("lando")]),
-                capabilities: Effect.succeed(provider.capabilities),
-                select: (plan) =>
-                  Effect.sync(() => {
-                    selections.push(typeof plan === "string" ? plan : (plan?.provider ?? "default"));
-                    return provider;
-                  }),
-              }),
+              Layer.succeed(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  resolveAppliedPlan: () => Effect.succeed(plan),
+                  list: Effect.succeed([ProviderId.make("lando")]),
+                  select: (plan) =>
+                    Effect.sync(() => {
+                      selections.push(typeof plan === "string" ? plan : (plan?.provider ?? "default"));
+                      return provider;
+                    }),
+                }),
+              ),
               Layer.succeed(SshService, { ...ssh, id: "sidecar" }),
               Layer.succeed(GlobalAppService, {
                 ...globalAppForProvider(ProviderId.make("lando")),
-                root: Effect.succeed(AbsolutePath.make(join(userDataRoot, "global"))),
+                root: Effect.succeed(root),
                 paths: Effect.succeed({
-                  root: AbsolutePath.make(join(userDataRoot, "global")),
+                  root,
                   distLandofile: AbsolutePath.make(join(userDataRoot, "global", ".lando.dist.yml")),
                   userLandofile: AbsolutePath.make(join(userDataRoot, "global", ".lando.yml")),
                 }),
               }),
+              Layer.succeed(PathsService, makeLandoPaths()),
+              BunFileSystem.layer,
               Layer.succeed(EventService, events),
               Layer.succeed(Downloader, downloader.service),
               Layer.succeed(InteractionService, interaction.service),
@@ -138,14 +154,22 @@ test.each([
       if (scenario.status === "unavailable") {
         expect(readiness?.status).toBe("failed");
         expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain(shell?.evidence ?? "missing evidence");
-        expect(warnings[0]).toContain(shell?.remediation ?? "missing remediation");
+        expect(warnings[0]).toMatchObject({
+          code: "LANDO_SSH_AGENT_UNAVAILABLE",
+          remediation: shell?.remediation ?? "missing remediation",
+          context: {
+            phase: "setup",
+            error: "SshAgentUnavailableError",
+            reason: "sidecar-not-running",
+          },
+        });
+        expect(warnings[0]?.body).toContain(shell?.evidence ?? "missing evidence");
         expect(shell?.evidence).toContain(scenario.state === "exited" ? "stopped" : "30 seconds");
         expect(shell?.evidence).toContain("Last probe failure:");
         expect(shell?.evidence).toContain(
           scenario.state === "exited"
             ? "container status: exited"
-            : "SSH readiness shell probe exited with code 2",
+            : "SSH readiness command exited with code 2",
         );
         expect(shell?.remediation).toContain("lando setup");
       } else {
@@ -176,6 +200,7 @@ test.each([
   await Effect.runPromise(
     runShellServiceSetupStep({ flags: { "skip-shell-integration": skip } }, recorder).pipe(
       Effect.provideService(SshService, { ...ssh, id }),
+      Effect.provideService(PathsService, makeLandoPaths()),
     ),
   );
   // Then: no runtime registry is needed for other implementations or a skipped sidecar.

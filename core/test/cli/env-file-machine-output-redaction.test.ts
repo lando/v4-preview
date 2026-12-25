@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import type { CommandResultOutcome } from "@lando/sdk/command-result";
+import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
+import { Effect, Layer, Schema } from "effect";
 
-import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app/config/index.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
+import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { appConfigRedactionTokens } from "../../src/cli/commands/app-config.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 
 const JSON_CANARY = "env-file-json-canary";
 const CONFIG_CANARY = "config-canary";
@@ -47,6 +48,48 @@ const dispatchDeps = (entry: McpCommandEntry): McpDispatchDeps => ({
 });
 
 describe("env_file machine-output redaction", () => {
+  for (const format of ["json", "yaml"] as const) {
+    test(`preserves primitive values in ${format} when invocation secrets match JSON literals`, async () => {
+      const io = createBufferedRendererIO();
+      await runWithRendererHandling(
+        Effect.succeed({
+          enabled: true,
+          disabled: false,
+          empty: null,
+          count: 12345,
+          strings: ["true", "false", "null", "12345"],
+        }),
+        {
+          sourceEnv: {
+            SYNTHETIC_SECRET: "true",
+            SYNTHETIC_PASSWORD: "false",
+            SYNTHETIC_TOKEN: "null",
+            SYNTHETIC_API_KEY: "12345",
+          },
+          runtime: Layer.empty,
+          rendererMode: "plain",
+          resultFormat: format,
+          command: "qa:primitive-redaction",
+          resultSchema: Schema.Unknown,
+          io,
+          formatError: ({ error }) => String(error),
+          setExitCode: () => undefined,
+        },
+      );
+      const parsed = format === "json" ? JSON.parse(io.stdout()) : Bun.YAML.parse(io.stdout());
+      expect(Schema.decodeUnknownSync(CommandResultEnvelope)(parsed)).toMatchObject({
+        ok: true,
+        result: {
+          enabled: true,
+          disabled: false,
+          empty: null,
+          count: 12345,
+          strings: [REDACTED, REDACTED, REDACTED, REDACTED],
+        },
+      });
+    });
+  }
+
   test("retains the invocation environment snapshot when the caller mutates its environment", async () => {
     // Given: a caller-owned environment that will change during execution.
     const secret = "invocation-snapshot-canary";
@@ -146,18 +189,21 @@ describe("env_file machine-output redaction", () => {
 
   test("omits an authored landofile environment canary from the config view MCP envelope", async () => {
     // Given
-    const viewSpec = appConfigMcpSpecs.find((spec) => spec.id === "app:config:view");
+    const viewSpec: LandoCommandSpec | undefined = appConfigMcpSpecs.find(
+      (spec) => spec.id === "app:config:view",
+    );
     expect(viewSpec).toBeDefined();
     if (viewSpec === undefined) return;
     expect(viewSpec.redactionTokens).toBeFunction();
 
     // When
     const result = await Effect.runPromise(
-      dispatchTool({ toolId: "app:config:view" }, dispatchDeps({ spec: viewSpec })),
+      dispatchTool({ toolId: "app:config:view" }, dispatchDeps({ kind: "command" as const, spec: viewSpec })),
     );
 
     // Then
     expect(JSON.stringify(result.envelope)).toContain(REDACTED);
+    expect(JSON.stringify(result.envelope)).not.toContain("layerFiles");
     expect(JSON.stringify(result.envelope)).not.toContain(CONFIG_CANARY);
   });
 });

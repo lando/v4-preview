@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-
-import { Clock, DateTime, Effect, Fiber } from "effect";
-import { TestClock } from "effect/testing";
-
+import { mergeFailure } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -13,19 +11,22 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import {
+  type ServicePlanFixtureOverrides,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 
 import {
+  type StartAdmission,
   buildServiceStartGraph,
   runServiceStartSchedule,
   serviceStartNodeId,
 } from "../src/service-start-schedule.ts";
 
 const provider = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "service-start-schedule.test",
-  runtime: 4 as const,
-};
 
 const commandHealthcheck: HealthcheckPlan = {
   kind: "command",
@@ -37,26 +38,17 @@ const commandHealthcheck: HealthcheckPlan = {
 
 const service = (
   name: string,
-  overrides: Partial<Omit<ServicePlan, "nonSqlCreds">> = {},
+  overrides: ServicePlanFixtureOverrides = {},
 ): readonly [string, ServicePlan] => {
   const serviceName = ServiceName.make(name);
   return [
     name,
-    {
+    makeServicePlanFixture({
       name: serviceName,
       type: "test",
       provider,
-      primary: name === "web",
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
       ...overrides,
-    },
+    }),
   ];
 };
 
@@ -66,26 +58,27 @@ const dependency = (
   required = true,
 ): DependencyPlan => ({ service: ServiceName.make(name), condition, required });
 
-const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan => ({
-  id: AppId.make("start-schedule"),
-  name: "Start schedule",
-  slug: "start-schedule",
-  root: AbsolutePath.make("/tmp/start-schedule"),
-  provider,
-  services: Object.fromEntries(services),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const planOf = (services: ReadonlyArray<readonly [string, ServicePlan]>): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("start-schedule"),
+    name: "Start schedule",
+    slug: "start-schedule",
+    root: AbsolutePath.make("/tmp/start-schedule"),
+    provider,
+    services: Object.fromEntries(services),
+  });
 
+/** A start double that always starts, so it admits through its gates first. */
 const recordingHandlers = (record: Array<string>, overrides: Record<string, unknown> = {}) => ({
-  startService: (target: ServicePlan) =>
-    Effect.sync(() => {
-      record.push(`start:${String(target.name)}`);
-      return { changed: true };
-    }),
+  startService: <E>(target: ServicePlan, admit: Effect.Effect<StartAdmission, E>) =>
+    Effect.flatMap(admit, (admission) =>
+      admission._tag === "Blocked"
+        ? Effect.succeed({ changed: false, gateBlocked: true as const })
+        : Effect.sync(() => {
+            record.push(`start:${String(target.name)}`);
+            return { changed: true };
+          }),
+    ),
   execHealthcheck: (target: ServicePlan) =>
     Effect.sync(() => {
       record.push(`health:${String(target.name)}`);
@@ -94,9 +87,125 @@ const recordingHandlers = (record: Array<string>, overrides: Record<string, unkn
   waitForExit: (target: ServicePlan) =>
     Effect.sync(() => {
       record.push(`wait:${String(target.name)}`);
-      return { exitCode: 0 };
+      return { dependencyExit: { containerId: String(target.name), status: "exited" as const, exitCode: 0 } };
     }),
   ...overrides,
+});
+
+for (const startPeriodSeconds of [0, 15]) {
+  test(`verified exit settles the ${startPeriodSeconds > 0 ? "grace" : "regular"} phase and only blocks required consumers`, async () => {
+    const calls: string[] = [];
+    const plan = planOf([
+      service("db", {
+        readiness: { ...commandHealthcheck, intervalSeconds: 5, retries: 40, startPeriodSeconds },
+      }),
+      service("cache", { dependsOn: [dependency("db", "service_healthy", false)] }),
+      service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+    ]);
+    const dependencyExit = { containerId: "db-container", status: "exited", exitCode: 7 } as const;
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        execHealthcheck: () =>
+          Effect.sync(() => {
+            calls.push("health:db");
+            return { exitCode: 125 };
+          }),
+        watchDependencyExit: () => Effect.succeed({ _tag: "Terminal", exit: dependencyExit }),
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("1 second")),
+    );
+    expect(calls).toEqual(["start:db", "health:db", "start:cache"]);
+    expect(result).toEqual({
+      _tag: "Settled",
+      changed: true,
+      blocked: [{ service: "web", unmetGate: "db:healthy", dependency: "db", dependencyExit }],
+    });
+  });
+}
+
+test("a disarmed watcher leaves the original retry budget unchanged", async () => {
+  let attempts = 0;
+  const calls: string[] = [];
+  const plan = planOf([
+    service("db", { readiness: { ...commandHealthcheck, retries: 3 } }),
+    service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+  ]);
+  const result = await Effect.runPromise(
+    runServiceStartSchedule(plan, {
+      ...recordingHandlers(calls),
+      execHealthcheck: () => Effect.sync(() => ({ exitCode: ++attempts === 3 ? 0 : 1 })),
+      watchDependencyExit: () =>
+        Effect.sync(() => {
+          calls.push("watch:db");
+          return { _tag: "Disarmed" };
+        }),
+    }),
+  );
+  expect(result).toMatchObject({ blocked: [] });
+  expect(attempts).toBe(3);
+  expect(calls).toEqual(["start:db", "watch:db", "start:web"]);
+});
+
+test("an exceptional readiness cause cannot admit an optional consumer or leak its payload", async () => {
+  const calls: string[] = [];
+  const plan = planOf([
+    service("db", { healthcheck: commandHealthcheck }),
+    service("cache", { dependsOn: [dependency("db", "service_healthy", false)] }),
+  ]);
+  const mixed = mergeFailure(Cause.fail("sensitive fail"), Cause.die("sensitive defect"), "cleanup");
+  const providerFailure = new ProviderUnavailableError({
+    providerId: provider,
+    operation: "exec",
+    message: "Transport closed (password=sensitive)",
+    remediation: "Check the provider socket.",
+    details: { phase: "cleanup" },
+  });
+  for (const [execHealthcheck, reasons, tag] of [
+    [() => Effect.failCause(mixed), ["Fail", "Die"], "ServiceExecError"],
+    [
+      () =>
+        Effect.failCause(mergeFailure(Cause.fail(providerFailure), Cause.die("sensitive defect"), "cleanup")),
+      ["Fail", "Die"],
+      "ProviderUnavailableError",
+    ],
+    [() => Effect.interrupt, ["Interrupt"], undefined],
+  ] as const) {
+    calls.length = 0;
+    const exit = await Effect.runPromiseExit(
+      runServiceStartSchedule(plan, { ...recordingHandlers(calls), execHealthcheck }),
+    );
+    expect(calls).toEqual(["start:db"]);
+    if (!Exit.isFailure(exit)) throw new Error("Expected the gate to fail");
+    expect(exit.cause.reasons.map((reason) => reason._tag)).toEqual([...reasons]);
+    expect(Cause.pretty(exit.cause)).not.toContain("sensitive");
+    if (tag !== undefined) {
+      expect(exit.cause.reasons[0]).toMatchObject({ error: { _tag: tag } });
+    }
+    if (tag === "ProviderUnavailableError") {
+      expect(exit.cause.reasons[0]).toMatchObject({
+        error: { remediation: providerFailure.remediation, details: providerFailure.details },
+      });
+    }
+  }
+});
+
+test("retains bounded redacted stderr when a readiness executable exits nonzero", async () => {
+  const plan = planOf([
+    service("db", { healthcheck: commandHealthcheck }),
+    service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+  ]);
+  const result = await Effect.runPromise(
+    runServiceStartSchedule(plan, {
+      ...recordingHandlers([]),
+      redactProbeError: (error) => String(error).replaceAll("secret", "[REDACTED]"),
+      execHealthcheck: () =>
+        Effect.succeed({ exitCode: 127, stderr: `probe: not found secret ${"x".repeat(3000)}` }),
+    }),
+  );
+  expect(result).toMatchObject({ _tag: "Settled", blocked: [{ dependency: "db", lastExitCode: 127 }] });
+  if (result._tag !== "Settled") throw new TypeError("Expected settled schedule");
+  expect(result.blocked[0]?.lastError).toStartWith("probe: not found [REDACTED]");
+  expect(result.blocked[0]?.lastError).toHaveLength(2048);
 });
 
 describe("buildServiceStartGraph", () => {
@@ -321,7 +430,7 @@ describe("runServiceStartSchedule", () => {
     expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
   });
 
-  test("fails closed for a non-command service_healthy gate", async () => {
+  test("starts a dependent service after its HTTP readiness gate passes", async () => {
     // Given
     const plan = planOf([
       service("db", { healthcheck: { ...commandHealthcheck, kind: "http", url: "http://localhost" } }),
@@ -333,25 +442,35 @@ describe("runServiceStartSchedule", () => {
     const result = await Effect.runPromise(runServiceStartSchedule(plan, recordingHandlers(calls)));
 
     // Then
-    expect(calls).toEqual(["start:db"]);
+    expect(calls).toEqual(["start:db", "health:db", "start:web"]);
     expect(result).toEqual({
       _tag: "Settled",
       changed: true,
-      blocked: [{ service: "web", unmetGate: "db:healthy", dependency: "db" }],
+      blocked: [],
     });
   });
 
   test("records a healthcheck timeout on the blocked dependency instead of parsing unmetGate", async () => {
     // Given
     const plan = planOf([
-      service("db", { healthcheck: { ...commandHealthcheck, timeoutSeconds: 0, retries: 1 } }),
+      service("db", { healthcheck: { ...commandHealthcheck, retries: 1 } }),
       service("web", { dependsOn: [dependency("db", "service_healthy")] }),
     ]);
+    const db = plan.services[ServiceName.make("db")];
+    if (db === undefined) throw new Error("Missing db service");
+    // Bypass fixture validation to exercise the scheduler's immediate timeout.
+    const immediateTimeoutPlan = {
+      ...plan,
+      services: {
+        ...plan.services,
+        [db.name]: { ...db, healthcheck: { ...commandHealthcheck, timeoutSeconds: 0, retries: 1 } },
+      },
+    };
 
     // When
     const result = await Effect.runPromise(
       runServiceStartSchedule(
-        plan,
+        immediateTimeoutPlan,
         recordingHandlers([], {
           execHealthcheck: () => Effect.never,
         }),
@@ -372,13 +491,14 @@ describe("runServiceStartSchedule", () => {
       service("seed"),
       service("web", { dependsOn: [dependency("seed", "service_completed_successfully")] }),
     ]);
+    const dependencyExit = { containerId: "seed-1", status: "exited" as const, exitCode: 3 };
 
     // When
     const result = await Effect.runPromise(
       runServiceStartSchedule(
         plan,
         recordingHandlers([], {
-          waitForExit: () => Effect.succeed({ exitCode: 3 }),
+          waitForExit: () => Effect.succeed({ dependencyExit }),
         }),
       ),
     );
@@ -387,8 +507,156 @@ describe("runServiceStartSchedule", () => {
     expect(result).toEqual({
       _tag: "Settled",
       changed: true,
-      blocked: [{ service: "web", unmetGate: "seed:completed", dependency: "seed", lastExitCode: 3 }],
+      blocked: [
+        {
+          service: "web",
+          unmetGate: "seed:completed",
+          dependency: "seed",
+          dependencyExit,
+        },
+      ],
     });
+  });
+
+  test("a provider wait failure stops even an optional completion consumer", async () => {
+    const calls: string[] = [];
+    const brokenWait = new Error("wait authorization failed");
+    const plan = planOf([
+      service("seed"),
+      service("web", { dependsOn: [dependency("seed", "service_completed_successfully", false)] }),
+    ]);
+    const error = await Effect.runPromise(
+      Effect.flip(
+        runServiceStartSchedule(plan, {
+          ...recordingHandlers(calls),
+          waitForExit: () => Effect.fail(brokenWait),
+        }),
+      ),
+    );
+    expect(error).toBe(brokenWait);
+    expect(calls).toEqual(["start:seed"]);
+  });
+
+  test("a fast exit blocks completion and started consumers without calling wait", async () => {
+    const calls: string[] = [];
+    const plan = planOf([
+      service("seed"),
+      service("ready", { dependsOn: [dependency("seed", "service_started")] }),
+      service("web", { dependsOn: [dependency("seed", "service_completed_successfully")] }),
+    ]);
+    const terminalExit = { containerId: "seed-1", status: "exited", exitCode: 7 } as const;
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        startService: (target) =>
+          Effect.sync(() => {
+            calls.push(`start:${target.name}`);
+            return { changed: true, terminalExit };
+          }),
+      }),
+    );
+    expect(calls).toEqual(["start:seed"]);
+    expect(result).toMatchObject({
+      _tag: "Settled",
+      blocked: expect.arrayContaining([
+        { service: "web", unmetGate: "seed:completed", dependency: "seed", dependencyExit: terminalExit },
+        { service: "ready", unmetGate: "seed:running", dependency: "seed", dependencyExit: terminalExit },
+      ]),
+    });
+  });
+
+  test("records dependencyUnavailable reasons from a completion wait", async () => {
+    for (const reason of ["missing", "replaced", "unverified"] as const) {
+      const plan = planOf([
+        service("init"),
+        service("web", { dependsOn: [dependency("init", "service_completed_successfully")] }),
+      ]);
+      const result = await Effect.runPromise(
+        runServiceStartSchedule(
+          plan,
+          recordingHandlers([], {
+            waitForExit: () => Effect.succeed({ dependencyUnavailable: { reason } }),
+          }),
+        ),
+      );
+      expect(result).toEqual({
+        _tag: "Settled",
+        changed: true,
+        blocked: [
+          {
+            service: "web",
+            unmetGate: "init:completed",
+            dependency: "init",
+            dependencyUnavailable: { reason },
+          },
+        ],
+      });
+    }
+  });
+
+  test("a terminal exit watcher joins cancellation of the in-flight command", async () => {
+    const calls: string[] = [];
+    const plan = planOf([
+      service("db", {
+        readiness: { ...commandHealthcheck, intervalSeconds: 5, retries: 40, timeoutSeconds: 30 },
+      }),
+      service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+    ]);
+    const dependencyExit = { containerId: "db-1", status: "exited" as const, exitCode: 7 };
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        return yield* runServiceStartSchedule(plan, {
+          ...recordingHandlers(calls),
+          execHealthcheck: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  calls.push("command finalized");
+                }),
+              ),
+            ),
+          watchDependencyExit: () =>
+            Deferred.await(entered).pipe(Effect.as({ _tag: "Terminal" as const, exit: dependencyExit })),
+        });
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("2 seconds")),
+    );
+    expect(calls).toEqual(["start:db", "command finalized"]);
+    expect(result).toEqual({
+      _tag: "Settled",
+      changed: true,
+      blocked: [{ service: "web", unmetGate: "db:healthy", dependency: "db", dependencyExit }],
+    });
+  });
+
+  test("green readiness cancels a pending exit watcher without re-arming", async () => {
+    const calls: string[] = [];
+    let watchCancelled = false;
+    const plan = planOf([
+      service("db", { readiness: { ...commandHealthcheck, retries: 1 } }),
+      service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+    ]);
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        execHealthcheck: () =>
+          Effect.sync(() => {
+            calls.push("health:db");
+            return { exitCode: 0 };
+          }),
+        watchDependencyExit: () =>
+          Effect.callback<never, never>((_resume) => {
+            calls.push("watch:db");
+            return Effect.sync(() => {
+              watchCancelled = true;
+            });
+          }),
+      }),
+    );
+    expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
+    expect(calls).toEqual(["start:db", "health:db", "watch:db", "start:web"]);
+    expect(watchCancelled).toBe(true);
   });
 
   test("tolerates a start failure only when every consumer edge is optional", async () => {
@@ -475,7 +743,7 @@ describe("runServiceStartSchedule", () => {
     const handlers = {
       startService: () => Effect.fail(new Error("fatal start")),
       execHealthcheck: () => Effect.succeed({ exitCode: 0 }),
-      waitForExit: () => Effect.succeed({ exitCode: 0 }),
+      waitForExit: () => Effect.die("no completion dependency"),
     };
 
     // When
@@ -483,6 +751,171 @@ describe("runServiceStartSchedule", () => {
 
     // Then
     expect(error.message).toBe("fatal start");
+  });
+
+  test("never probes a healthy gate whose only dependent is kept", async () => {
+    // Given: db (re)starts while web is kept running and unchanged.
+    const plan = planOf([
+      service("db", { healthcheck: commandHealthcheck }),
+      service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+    ]);
+    const calls: Array<string> = [];
+
+    // When
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        startService: <E>(target: ServicePlan, admit: Effect.Effect<StartAdmission, E>) =>
+          String(target.name) === "web"
+            ? Effect.sync(() => {
+                calls.push("keep:web");
+                return { changed: false };
+              })
+            : recordingHandlers(calls).startService(target, admit),
+      }),
+    );
+
+    // Then
+    expect(calls).toEqual(["start:db", "keep:web"]);
+    expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
+  });
+
+  test.each([
+    { a: "healthy", aExit: 0 },
+    { a: "unhealthy", aExit: 1 },
+  ])(
+    "a starting service probes only its own healthy gate when its dependency is kept (a $a)",
+    async ({ aExit }) => {
+      // Given: c requires b healthy, b requires a healthy; b is kept running, c starts.
+      const plan = planOf([
+        service("a", { healthcheck: commandHealthcheck }),
+        service("b", {
+          healthcheck: { ...commandHealthcheck, retries: 3 },
+          dependsOn: [dependency("a", "service_healthy")],
+        }),
+        service("c", { dependsOn: [dependency("b", "service_healthy")] }),
+      ]);
+      const calls: Array<string> = [];
+      const bExits = [1, 0];
+
+      // When
+      const result = await Effect.runPromise(
+        runServiceStartSchedule(plan, {
+          ...recordingHandlers(calls),
+          execHealthcheck: (target: ServicePlan) =>
+            Effect.sync(() => {
+              calls.push(`health:${String(target.name)}`);
+              return { exitCode: String(target.name) === "a" ? aExit : (bExits.shift() ?? 1) };
+            }),
+          startService: <E>(target: ServicePlan, admit: Effect.Effect<StartAdmission, E>) =>
+            String(target.name) === "b"
+              ? Effect.sync(() => {
+                  calls.push("keep:b");
+                  return { changed: false };
+                })
+              : recordingHandlers(calls).startService(target, admit),
+        }),
+      );
+
+      // Then: a's gate guards only b's start, so post-apply readiness, not this schedule, reports a.
+      expect(calls).toEqual(["start:a", "keep:b", "health:b", "health:b", "start:c"]);
+      expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
+    },
+  );
+
+  test("probes a shared healthy gate once, when the first dependent actually starts", async () => {
+    // Given: api is kept; web and worker start; all three require db healthy.
+    const healthy = [dependency("db", "service_healthy")];
+    const plan = planOf([
+      service("db", { healthcheck: { ...commandHealthcheck, retries: 3 } }),
+      service("api", { dependsOn: healthy }),
+      service("web", { dependsOn: healthy }),
+      service("worker", { dependsOn: healthy }),
+    ]);
+    const calls: Array<string> = [];
+    const exits = [1, 0];
+
+    // When
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers(calls),
+        execHealthcheck: (target: ServicePlan) =>
+          Effect.sync(() => {
+            calls.push(`health:${String(target.name)}`);
+            return { exitCode: exits.shift() ?? 1 };
+          }),
+        startService: <E>(target: ServicePlan, admit: Effect.Effect<StartAdmission, E>) =>
+          String(target.name) === "api"
+            ? Effect.sync(() => {
+                calls.push("keep:api");
+                return { changed: false };
+              })
+            : recordingHandlers(calls).startService(target, admit),
+      }),
+    );
+
+    // Then: the gate blocks web until db is healthy, and worker reuses that verdict.
+    expect(calls).toEqual(["start:db", "keep:api", "health:db", "health:db", "start:web", "start:worker"]);
+    expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
+  });
+
+  test("shares a failed healthy gate verdict across every starting dependent", async () => {
+    // Given
+    const plan = planOf([
+      service("db", { healthcheck: commandHealthcheck }),
+      service("cache", { dependsOn: [dependency("db", "service_healthy", false)] }),
+      service("web", { dependsOn: [dependency("db", "service_healthy")] }),
+    ]);
+    const calls: Array<string> = [];
+
+    // When
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(
+        plan,
+        recordingHandlers(calls, {
+          execHealthcheck: (target: ServicePlan) =>
+            Effect.sync(() => {
+              calls.push(`health:${String(target.name)}`);
+              return { exitCode: 1 };
+            }),
+        }),
+      ),
+    );
+
+    // Then
+    expect(calls).toEqual(["start:db", "health:db", "start:cache"]);
+    expect(result).toEqual({
+      _tag: "Settled",
+      changed: true,
+      blocked: [{ service: "web", unmetGate: "db:healthy", dependency: "db", lastExitCode: 1 }],
+    });
+  });
+
+  test("a gate failure in an optional-only service's admission stays fatal", async () => {
+    // Given: mid is optional-only (top consumes it optionally) and requires db healthy.
+    const plan = planOf([
+      service("db", { readiness: { ...commandHealthcheck, executionTarget: "host" } }),
+      service("mid", { dependsOn: [dependency("db", "service_healthy")] }),
+      service("top", { dependsOn: [dependency("mid", "service_started", false)] }),
+    ]);
+    const providerFailure = new ProviderUnavailableError({
+      providerId: provider,
+      operation: "exec",
+      message: "Transport closed",
+      remediation: "Check the provider socket.",
+    });
+
+    // When
+    const exit = await Effect.runPromiseExit(
+      runServiceStartSchedule(plan, {
+        ...recordingHandlers([]),
+        checkHostProbeGreen: () => Effect.fail(providerFailure),
+      }),
+    );
+
+    // Then
+    if (!Exit.isFailure(exit)) throw new Error("Expected the gate failure to stay fatal");
+    expect(exit.cause.reasons[0]).toMatchObject({ error: { _tag: "ProviderUnavailableError" } });
   });
 
   test("resolves a started gate without probing or waiting", async () => {
@@ -514,6 +947,66 @@ describe("runServiceStartSchedule", () => {
     // Then
     expect(calls).toEqual([]);
     expect(result._tag).toBe("Cycle");
+  });
+
+  test("consumers of one unscheduled dependency share a single observation and probe", async () => {
+    // Given: db is outside the scheduled plan, running, and never healthy.
+    const [, db] = service("db", { healthcheck: commandHealthcheck });
+    const plan = planOf([
+      service("api", { dependsOn: [dependency("db", "service_healthy")] }),
+      service("web", { dependsOn: [dependency("db", "service_healthy", false)] }),
+    ]);
+    const calls: Array<string> = [];
+
+    // When
+    const result = await Effect.runPromise(
+      runServiceStartSchedule(
+        plan,
+        recordingHandlers(calls, {
+          execHealthcheck: (target: ServicePlan) =>
+            Effect.sync(() => {
+              calls.push(`health:${String(target.name)}`);
+              return { exitCode: 1 };
+            }),
+          observeUnscheduledDependency: (name: ServiceName) =>
+            Effect.sync(() => {
+              calls.push(`observe:${String(name)}`);
+              return { _tag: "Running" as const, service: db };
+            }),
+        }),
+      ),
+    );
+
+    // Then: the required consumer is blocked, the optional one starts on the same verdict.
+    expect(calls).toEqual(["observe:db", "health:db", "start:web"]);
+    expect(result).toMatchObject({
+      _tag: "Settled",
+      blocked: [{ service: "api", dependency: "db", unmetGate: "db:healthy", lastExitCode: 1 }],
+    });
+  });
+
+  test("a running unscheduled dependency meets a service_started edge without a health probe", async () => {
+    // Given: db is outside the scheduled plan and running.
+    const [, db] = service("db", { healthcheck: commandHealthcheck });
+    const plan = planOf([service("web", { dependsOn: [dependency("db", "service_started")] })]);
+    const calls: Array<string> = [];
+
+    // When
+    await Effect.runPromise(
+      runServiceStartSchedule(
+        plan,
+        recordingHandlers(calls, {
+          observeUnscheduledDependency: (name: ServiceName) =>
+            Effect.sync(() => {
+              calls.push(`observe:${String(name)}`);
+              return { _tag: "Running" as const, service: db };
+            }),
+        }),
+      ),
+    );
+
+    // Then: the edge is met on the running state alone.
+    expect(calls).toEqual(["observe:db", "start:web"]);
   });
 
   test("exposes the service node id vocabulary", () => {

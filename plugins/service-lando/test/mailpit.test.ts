@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { MailpitServiceConfig } from "@lando/sdk/schema/services/mailpit";
 import type { ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 import { MAILPIT_IMAGE } from "../src/mailpit-constants.ts";
 import { MAILPIT_FEATURE_ID, mailpitServiceFeature, mailpitServiceType } from "../src/services/mailpit.ts";
@@ -47,8 +46,8 @@ describe("mailpit ServiceType", () => {
     expect(plan.type).toBe("mailpit");
     expect(plan.artifact).toEqual({ kind: "ref", ref: MAILPIT_IMAGE });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 1025, protocol: "tcp", name: "smtp", primary: true },
-      { _tag: "internal", port: 8025, protocol: "http", name: "ui" },
+      { kind: "internal", port: 1025, protocol: "tcp", name: "smtp", primary: true },
+      { kind: "internal", port: 8025, protocol: "http", name: "ui", scan: { path: "/" } },
     ]);
     expect(plan.environment).toMatchObject({ MP_SMTP_BIND_ADDR: "0.0.0.0:1025" });
     expect(plan.healthcheck).toEqual({
@@ -65,8 +64,8 @@ describe("mailpit ServiceType", () => {
     const plan = await planMailpitService(mailpitServiceType, { type: "mailpit", port: 2525 });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 2525, protocol: "tcp", name: "smtp", primary: true },
-      { _tag: "internal", port: 8025, protocol: "http", name: "ui" },
+      { kind: "internal", port: 2525, protocol: "tcp", name: "smtp", primary: true },
+      { kind: "internal", port: 8025, protocol: "http", name: "ui", scan: { path: "/" } },
     ]);
     expect(plan.environment).toMatchObject({ MP_SMTP_BIND_ADDR: "0.0.0.0:2525" });
     expect(plan.healthcheck?.command).toEqual(["/mailpit", "readyz"]);

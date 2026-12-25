@@ -3,19 +3,20 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
-import { Effect, Layer } from "effect";
-
+import { makePrepareUninstallCleanup } from "@lando/engine/install/uninstall-discovery";
 import {
   type DiscoveredApp,
   buildUninstallPlan,
+  contributedStepId,
   uninstall as uninstallEffect,
 } from "@lando/engine/operations/uninstall";
+import { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Layer } from "effect";
 import {
   metaUninstallSpec as declarativeUninstallSpec,
   uninstallOptionsFromInput,
-} from "../../src/cli/command-specs/meta/uninstall.ts";
+} from "../../src/cli/command-specs/meta-basic.ts";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
 const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
@@ -75,48 +76,37 @@ const makeRoots = () => {
     root,
     userDataRoot,
     userCacheRoot,
-    cgroupsDelegatePath: join(root, "delegate.conf"),
     shellProfilePath: join(root, ".profile"),
   };
 };
 
 const sandboxCliExtras = (root: string) => ({
   _userConfRoot: join(root, "conf"),
-  _cgroupsDelegatePath: join(root, "delegate.conf"),
   _shellProfilePath: join(root, ".profile"),
-  _socketProxyUnitPaths: [
-    join(root, "lando-proxy-http.socket"),
-    join(root, "lando-proxy-http.service"),
-    join(root, "lando-proxy-https.socket"),
-    join(root, "lando-proxy-https.service"),
-  ],
-  _socketProxyPolkitPath: join(root, "10-lando-proxy.rules"),
 });
 
 const sandboxUninstallIo = (root: string) => ({
   userConfRoot: join(root, "conf"),
-  cgroupsDelegatePath: join(root, "delegate.conf"),
   shellProfilePath: join(root, ".profile"),
-  socketProxyUnitPaths: [
-    join(root, "lando-proxy-http.socket"),
-    join(root, "lando-proxy-http.service"),
-    join(root, "lando-proxy-https.socket"),
-    join(root, "lando-proxy-https.service"),
-  ],
-  socketProxyPolkitPath: join(root, "10-lando-proxy.rules"),
   listDiscoveredApps: async () => [],
 });
 
-const withoutHostRuntimes = async <T>(fn: () => Promise<T>): Promise<T> => {
-  const previousPath = process.env.PATH;
-  process.env.PATH = "/no-such-lando-runtime-path";
-  try {
-    return await fn();
-  } finally {
-    if (previousPath === undefined) Reflect.deleteProperty(process.env, "PATH");
-    else process.env.PATH = previousPath;
-  }
+const noManagedRuntime = async () => {
+  throw Object.assign(new Error("not installed"), { code: "ENOENT" });
 };
+const offlinePreparation = makePrepareUninstallCleanup(
+  [
+    {
+      providerId: "podman",
+      purge: () =>
+        Effect.succeed({ kind: "skipped", endpoint: "/unreachable.sock", reason: "Connection refused" }),
+    },
+  ],
+  noManagedRuntime,
+  "linux",
+);
+
+const uninstallOffline = (input: unknown) => uninstall(uninstallOptionsFromInput(input, offlinePreparation));
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
@@ -224,20 +214,23 @@ describe("meta:uninstall", () => {
       keepData: false,
       purge: true,
     });
+    expect(uninstallOptionsFromInput({ flags: { purge: true } })).not.toHaveProperty("undo");
+    expect(
+      uninstallOptionsFromInput({ flags: { purge: true, undo: ["provider-lando:enable-linger", "all"] } })
+        .undo,
+    ).toEqual(["provider-lando:enable-linger", "all"]);
     const readText = (path: string) => `text:${path}`;
     const writeText = async () => {};
     const terminateRuntimeBinProcesses = async () => {};
     expect(
       uninstallOptionsFromInput({
         flags: { yes: true },
-        _cgroupsDelegatePath: "/tmp/sandbox/delegate.conf",
         _shellProfilePath: "/tmp/sandbox/.profile",
         _readText: readText,
         _writeText: writeText,
         _terminateRuntimeBinProcesses: terminateRuntimeBinProcesses,
       }),
     ).toMatchObject({
-      cgroupsDelegatePath: "/tmp/sandbox/delegate.conf",
       shellProfilePath: "/tmp/sandbox/.profile",
       readText,
       writeText,
@@ -269,18 +262,17 @@ describe("meta:uninstall", () => {
       expect(output).toContain("managed provider machines");
       expect(output).toContain("Mutagen binary");
       expect(output).toContain("Mutagen agents");
-      expect(output).toContain("CA trust-store changes");
       expect(output).toContain("global app state");
       expect(output).toContain("caches");
       expect(output).toContain("installed binary");
-      expect(output).toContain("cgroups delegation drop-in");
+      // Host-global changes such as the cgroups drop-in are their plugins' steps, not built-ins.
+      expect(result.steps.some((step) => step.id === "cgroups-delegate")).toBe(false);
       expect(output).toContain("shell entries");
       expect(output).toContain("user data root");
       expect(output).toContain("user cache root");
       expect(result.steps.find((step) => step.id === "installed-binary")?.status).toBe("skipped");
       expect(output).toContain("Preserved by --keep-data");
 
-      expect(output).toContain("manual remediation");
       expect(result.steps.find((step) => step.id === "managed-provider-runtime")).toMatchObject({
         status: "skipped",
       });
@@ -456,7 +448,7 @@ describe("meta:uninstall", () => {
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
             order.push("teardown");
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);
@@ -495,7 +487,7 @@ describe("meta:uninstall", () => {
           exists: (path: string) => path === runtimeDir && runtimeDirExists,
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             if (path === runtimeDir) runtimeDirExists = false;
@@ -532,7 +524,7 @@ describe("meta:uninstall", () => {
           exists: () => false,
           teardownRuntimeService: async () => {
             order.push("teardown");
-            return { terminated: false };
+            return { stopped: [], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);
@@ -594,7 +586,8 @@ describe("meta:uninstall", () => {
       const output = formatUninstallResult(result);
       expect(result.refused).toBe(true);
       expect(output).toContain("uninstall refused");
-      expect(output).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      // The next step names the plan's own mode, so it executes what was reviewed.
+      expect(output).toContain("Rerun `lando uninstall --keep-data --yes` after reviewing this plan.");
       expect(output).toContain("uninstall plan");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -634,7 +627,6 @@ describe("meta:uninstall", () => {
         flags: { "dry-run": true },
         _userDataRoot: String.raw`C:\Users\me\AppData\Local\lando`,
         _userCacheRoot: String.raw`C:\Users\me\AppData\Local\lando-cache`,
-        _cgroupsDelegatePath: String.raw`C:\Users\me\AppData\Local\lando\delegate.conf`,
         _shellProfilePath: String.raw`C:\Users\me\AppData\Local\lando\.profile`,
         _exists: () => true,
       }),
@@ -949,7 +941,9 @@ describe("meta:uninstall", () => {
       const refused = await runCli(["meta:uninstall"], env);
       expect(refused.exitCode).toBe(1);
       expect(refused.stdout).toContain("uninstall refused");
-      expect(refused.stdout).toContain("Rerun `lando uninstall --yes` after reviewing this plan.");
+      expect(refused.stdout).toContain(
+        "Rerun `lando uninstall --keep-data --yes` after reviewing this plan.",
+      );
 
       // Execute through the same sandboxed extras as the other confirm tests.
       // Live CLI uses the real /etc/systemd/.../delegate.conf default and must
@@ -1215,15 +1209,13 @@ describe("meta:uninstall", () => {
       const userConfRoot = join(root, "conf");
       mkdirSync(userConfRoot, { recursive: true });
 
-      const result = await withoutHostRuntimes(() =>
-        Effect.runPromise(
-          metaUninstallSpec.run({
-            flags: { yes: true, purge: true },
-            _userDataRoot: userDataRoot,
-            _userCacheRoot: userCacheRoot,
-            ...sandboxCliExtras(root),
-          }),
-        ),
+      const result = await Effect.runPromise(
+        uninstallOffline({
+          flags: { yes: true, purge: true },
+          _userDataRoot: userDataRoot,
+          _userCacheRoot: userCacheRoot,
+          ...sandboxCliExtras(root),
+        }),
       );
 
       expect(result.failed).toBe(false);
@@ -1261,15 +1253,13 @@ describe("meta:uninstall", () => {
         }),
       );
 
-      const result = await withoutHostRuntimes(() =>
-        Effect.runPromise(
-          metaUninstallSpec.run({
-            flags: { yes: true, purge: true },
-            _userDataRoot: userDataRoot,
-            _userCacheRoot: userCacheRoot,
-            ...sandboxCliExtras(root),
-          }),
-        ),
+      const result = await Effect.runPromise(
+        uninstallOffline({
+          flags: { yes: true, purge: true },
+          _userDataRoot: userDataRoot,
+          _userCacheRoot: userCacheRoot,
+          ...sandboxCliExtras(root),
+        }),
       );
 
       expect(result.failed).toBe(false);
@@ -1284,14 +1274,14 @@ describe("meta:uninstall", () => {
     }
   });
 
-  test("purge fails closed when apps are recorded but no runtime is available", async () => {
+  test("purge reports an unreachable host even when apps are recorded", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
       mkdirSync(userDataRoot, { recursive: true });
       mkdirSync(userCacheRoot, { recursive: true });
       const userConfRoot = join(root, "conf");
       mkdirSync(userConfRoot, { recursive: true });
-      const appsDir = join(userDataRoot, "providers", "provider-lando", "apps");
+      const appsDir = join(userDataRoot, "providers", "provider-podman", "apps");
       mkdirSync(appsDir, { recursive: true });
       writeFileSync(
         join(appsDir, "recorded-app.json"),
@@ -1305,26 +1295,31 @@ describe("meta:uninstall", () => {
         }),
       );
 
-      const result = await withoutHostRuntimes(() =>
-        Effect.runPromise(
-          metaUninstallSpec.run({
-            flags: { yes: true, purge: true },
-            _userDataRoot: userDataRoot,
-            _userCacheRoot: userCacheRoot,
-            ...sandboxCliExtras(root),
-          }),
-        ),
+      const result = await Effect.runPromise(
+        uninstallOffline({
+          flags: { yes: true, purge: true },
+          _userDataRoot: userDataRoot,
+          _userCacheRoot: userCacheRoot,
+          ...sandboxCliExtras(root),
+        }),
       );
 
-      expect(result.failed).toBe(true);
+      expect(result.failed).toBe(false);
       const runningAppsStep = result.steps.find((step) => step.id === "running-apps");
-      expect(runningAppsStep?.status).toBe("user-owned");
-      expect(runningAppsStep?.outcome).toBe("failed");
-      expect(runningAppsStep?.error).toContain("Cannot verify");
-      expect(runningAppsStep?.error).toContain("neither docker nor podman");
-      expect(existsSync(userDataRoot)).toBe(true);
-      expect(existsSync(userCacheRoot)).toBe(true);
-      expect(existsSync(userConfRoot)).toBe(true);
+      expect(runningAppsStep?.status).toBe("owned");
+      expect(runningAppsStep?.outcome).toBe("completed");
+      expect(runningAppsStep?.detail).not.toContain("no engine answered at /unreachable.sock");
+      expect(result.engines).toEqual([
+        {
+          provider: "podman",
+          endpoint: "/unreachable.sock",
+          scope: "data-root",
+          inspection: { status: "skipped", reason: "Connection refused" },
+        },
+      ]);
+      expect(existsSync(userDataRoot)).toBe(false);
+      expect(existsSync(userCacheRoot)).toBe(false);
+      expect(existsSync(userConfRoot)).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1384,47 +1379,6 @@ describe("meta:uninstall", () => {
     }
   });
 
-  test.skipIf(process.platform === "win32")(
-    "purge discovery probes the managed podman binary with runtime flags",
-    async () => {
-      const { root, userDataRoot, userCacheRoot } = makeRoots();
-      try {
-        const runtimeBinDir = join(userDataRoot, "runtime", "bin");
-        mkdirSync(runtimeBinDir, { recursive: true });
-        const probeLog = join(root, "managed-podman-argv.log");
-        writeFileSync(
-          join(runtimeBinDir, "podman"),
-          ["#!/bin/sh", `echo "$@" >> "${probeLog}"`, "exit 0", ""].join("\n"),
-          { mode: 0o755 },
-        );
-
-        const result = await withoutHostRuntimes(() =>
-          Effect.runPromise(
-            metaUninstallSpec.run({
-              flags: { "dry-run": true, purge: true },
-              _userDataRoot: userDataRoot,
-              _userCacheRoot: userCacheRoot,
-              ...sandboxCliExtras(root),
-            }),
-          ),
-        );
-        expect(result.failed).toBe(false);
-
-        const recorded = existsSync(probeLog) ? readFileSync(probeLog, "utf8") : "";
-        expect(recorded).toContain("--root");
-        expect(recorded).toContain(join(userDataRoot, "runtime", "storage"));
-        expect(recorded).toContain("--runroot");
-        expect(recorded).toContain(join(userDataRoot, "runtime", "run"));
-        expect(recorded).toContain("--config");
-        expect(recorded).toContain(join(userDataRoot, "runtime", "config"));
-        expect(recorded).toContain("--storage-opt");
-        expect(recorded).toContain(`overlay.mount_program=${join(runtimeBinDir, "fuse-overlayfs")}`);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-
   test("purge honors LANDO_SHELL_PROFILE when stripping the shellenv block", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     const customProfilePath = join(root, "custom-shell-profile");
@@ -1438,7 +1392,7 @@ describe("meta:uninstall", () => {
           "export LANDO3_LINE=leave-me",
           "# <<< LANDO shellenv <<<",
           "# >>> LANDO4 shellenv >>>",
-          "export LANDO_USER_DATA_ROOT='/tmp/lando'",
+          `export LANDO_USER_DATA_ROOT='${userDataRoot}'`,
           "export PATH='/tmp/lando/bin'\":${PATH}\"",
           "# <<< LANDO4 shellenv <<<",
           "export AFTER=still-here",
@@ -1475,7 +1429,6 @@ describe("meta:uninstall", () => {
           _userDataRoot: userDataRoot,
           _userCacheRoot: userCacheRoot,
           _userConfRoot: join(root, "conf"),
-          _cgroupsDelegatePath: join(root, "delegate.conf"),
           _listDiscoveredApps: async () => [],
           _exists: (path: string) => (path === root || path.startsWith(`${root}/`)) && existsSync(path),
         }),
@@ -1508,65 +1461,248 @@ describe("meta:uninstall", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-  test("dry-run lists owned socket-proxy helper files and skips marker-mismatch files", async () => {
-    // Given: one owned unit, one unmarked unit, and an owned polkit rule.
+
+  test("dry-run lists contributed host-maintenance uninstall steps from the registry", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
-    const ownedSocket = join(root, "lando-proxy-http.socket");
-    const foreignService = join(root, "lando-proxy-http.service");
-    const ownedHttpsSocket = join(root, "lando-proxy-https.socket");
-    const ownedHttpsService = join(root, "lando-proxy-https.service");
-    const polkit = join(root, "10-lando-proxy.rules");
-    writeFileSync(ownedSocket, "# lando-proxy-socket-helper\n[Socket]\n", "utf-8");
-    writeFileSync(foreignService, "[Service]\nExecStart=/usr/bin/unrelated\n", "utf-8");
-    writeFileSync(ownedHttpsSocket, "# lando-proxy-socket-helper\n[Socket]\n", "utf-8");
-    writeFileSync(ownedHttpsService, "# lando-proxy-socket-helper\n[Service]\n", "utf-8");
-    writeFileSync(polkit, "# lando-proxy-socket-helper\npolkit.addRule(function () {});\n", "utf-8");
     try {
-      // When: uninstall plans a dry-run.
+      const maintainer = {
+        id: "fake-helper",
+        uninstall: {
+          plan: () =>
+            Effect.succeed([
+              {
+                id: "unit-files",
+                label: "unit files",
+                target: join(root, "helper.unit"),
+                destructive: true,
+                status: "owned" as const,
+                detail: "owned helper",
+                preserveOnKeepData: true,
+              },
+            ]),
+          execute: () => Effect.succeed({ outcome: "completed" as const }),
+        },
+      };
       const result = await Effect.runPromise(
         uninstall({
           dryRun: true,
+          purge: true,
           userDataRoot,
           userCacheRoot,
           ...sandboxUninstallIo(root),
-        }),
+        }).pipe(
+          Effect.provide(
+            Layer.succeed(
+              HostMaintenanceRegistry,
+              HostMaintenanceRegistry.of({ maintainers: [{ ...maintainer, pluginId: "@lando/test" }] }),
+            ),
+          ),
+        ),
       );
-      const step = result.steps.find((entry) => entry.id === "socket-proxy-helper");
-
-      // Then: owned files are listed and the unmarked file is not treated as owned.
+      const step = result.steps.find((entry) => entry.id === contributedStepId("fake-helper", "unit-files"));
       expect(step?.status).toBe("owned");
-      expect(step?.target).toContain(ownedSocket);
-      expect(step?.target).toContain(ownedHttpsSocket);
-      expect(step?.target).toContain(ownedHttpsService);
-      expect(step?.target).toContain(polkit);
-      expect(step?.target).not.toContain(foreignService);
-      expect(formatUninstallResult(result)).toContain(ownedSocket);
+      expect(formatUninstallResult(result)).toContain(join(root, "helper.unit"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("does not delete a marker-mismatch socket-proxy helper file", async () => {
-    // Given: a unit file without the Lando ownership marker.
+  test("foreign contributed step stays manual and is not deleted", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
-    const foreignService = join(root, "lando-proxy-http.service");
-    writeFileSync(foreignService, "[Service]\nExecStart=/usr/bin/unrelated\n", "utf-8");
+    const target = join(root, "foreign.unit");
+    writeFileSync(target, "foreign\n", "utf-8");
     try {
-      // When: uninstall runs destructively.
+      let executeCalls = 0;
+      const maintainer = {
+        id: "fake-helper",
+        uninstall: {
+          plan: () =>
+            Effect.succeed([
+              {
+                id: "unit-files",
+                label: "unit files",
+                target,
+                destructive: true,
+                status: "user-owned" as const,
+                detail: "belongs to another install",
+              },
+            ]),
+          execute: () => {
+            executeCalls += 1;
+            return Effect.succeed({ outcome: "completed" as const });
+          },
+        },
+      };
+      const result = await Effect.runPromise(
+        uninstall({
+          yes: true,
+          purge: true,
+          userDataRoot,
+          userCacheRoot,
+          ...sandboxUninstallIo(root),
+          elevate: async () => {
+            throw new Error("must not elevate for foreign helper");
+          },
+        }).pipe(
+          Effect.provide(
+            Layer.succeed(
+              HostMaintenanceRegistry,
+              HostMaintenanceRegistry.of({ maintainers: [{ ...maintainer, pluginId: "@lando/test" }] }),
+            ),
+          ),
+        ),
+      );
+      const step = result.steps.find((entry) => entry.id === contributedStepId("fake-helper", "unit-files"));
+      expect(step?.status).toBe("user-owned");
+      expect(step?.outcome).toBe("manual");
+      expect(executeCalls).toBe(0);
+      expect(existsSync(target)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("does not delete a contribution that reports user-owned", async () => {
+    const { root, userDataRoot, userCacheRoot } = makeRoots();
+    const target = join(root, "mismatch.unit");
+    writeFileSync(target, "unmarked\n", "utf-8");
+    try {
+      const maintainer = {
+        id: "fake-helper",
+        uninstall: {
+          plan: () =>
+            Effect.succeed([
+              {
+                id: "unit-files",
+                label: "unit files",
+                target,
+                destructive: true,
+                status: "user-owned" as const,
+                detail: "unmarked helper",
+              },
+            ]),
+          execute: () => Effect.succeed({ outcome: "completed" as const }),
+        },
+      };
       const result = await Effect.runPromise(
         uninstall({
           yes: true,
           userDataRoot,
           userCacheRoot,
           ...sandboxUninstallIo(root),
-          listDiscoveredApps: async () => [],
-        }),
+        }).pipe(
+          Effect.provide(
+            Layer.succeed(
+              HostMaintenanceRegistry,
+              HostMaintenanceRegistry.of({ maintainers: [{ ...maintainer, pluginId: "@lando/test" }] }),
+            ),
+          ),
+        ),
       );
-      const step = result.steps.find((entry) => entry.id === "socket-proxy-helper");
-
-      // Then: the unmarked file is left in place.
+      const step = result.steps.find((entry) => entry.id === contributedStepId("fake-helper", "unit-files"));
       expect(step?.status).toBe("user-owned");
-      expect(existsSync(foreignService)).toBe(true);
+      expect(existsSync(target)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Linux purge removes a helper-only partial runtime directory without spawning Podman", async () => {
+    const { root, userDataRoot, userCacheRoot } = makeRoots();
+    const runtimeDir = join(userDataRoot, "runtime");
+    mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+    mkdirSync(join(runtimeDir, "config"), { recursive: true });
+    mkdirSync(join(runtimeDir, "run"), { recursive: true });
+    writeFileSync(join(runtimeDir, "bin", "nft"), "#!/bin/sh\n");
+    writeFileSync(join(runtimeDir, "config", "containers.conf"), "[containers]\n");
+    writeFileSync(join(runtimeDir, "run", "service.log"), "partial setup log\n");
+
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const preparation = makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        execCalls.push([...args]);
+        throw new Error("must not spawn podman");
+      },
+      "linux",
+      {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.fail(new Error("must not prepare private runtime dir"));
+        },
+      },
+    );
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          uninstallOptionsFromInput(
+            {
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: userCacheRoot,
+              ...sandboxCliExtras(root),
+              _reportFallbackDir: join(root, "fallback"),
+              _terminateRuntimeBinProcesses: async () => {},
+            },
+            preparation,
+          ),
+        ),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(existsSync(runtimeDir)).toBe(false);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("Linux purge fails closed when runtime/storage is non-empty and Podman is missing", async () => {
+    const { root, userDataRoot, userCacheRoot } = makeRoots();
+    const storageLock = join(userDataRoot, "runtime", "storage", "storage.lock");
+    mkdirSync(dirname(storageLock), { recursive: true });
+    writeFileSync(storageLock, "lock\n");
+
+    const execCalls: string[][] = [];
+    const prepareCalls: string[] = [];
+    const preparation = makePrepareUninstallCleanup(
+      [],
+      async (_file, args) => {
+        execCalls.push([...args]);
+        throw new Error("must not spawn podman");
+      },
+      "linux",
+      {
+        prepareRuntimeDir: (dir) => {
+          prepareCalls.push(dir);
+          return Effect.fail(new Error("must not prepare private runtime dir"));
+        },
+      },
+    );
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          uninstallOptionsFromInput(
+            {
+              flags: { yes: true, purge: true },
+              _userDataRoot: userDataRoot,
+              _userCacheRoot: userCacheRoot,
+              ...sandboxCliExtras(root),
+              _reportFallbackDir: join(root, "fallback"),
+              _terminateRuntimeBinProcesses: async () => {},
+            },
+            preparation,
+          ),
+        ),
+      );
+
+      expect(result.failed).toBe(true);
+      expect(formatUninstallResult(result)).toContain("Podman binary is missing");
+      expect(existsSync(storageLock)).toBe(true);
+      expect(execCalls).toEqual([]);
+      expect(prepareCalls).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

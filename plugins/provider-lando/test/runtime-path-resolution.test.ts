@@ -1,14 +1,13 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit } from "effect";
-
 import { type PodmanApiClient, type PodmanServiceRunner, makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId } from "@lando/sdk/schema";
+import { Cause, Effect, Exit } from "effect";
+import { catatonitFixture, installCatatonitFixture } from "./fixtures/catatonit.ts";
+import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const fakeServiceRunner: PodmanServiceRunner = {
   launch: () => Effect.succeed(4242),
@@ -23,7 +22,10 @@ describe("provider-lando runtime path resolution", () => {
     Reflect.deleteProperty(process.env, "LANDO_TEST_PODMAN_SOCKET");
     const tempDir = await mkdtemp(join(tmpdir(), "lando-runtime-paths-"));
     const observedSockets: string[] = [];
+    const init = catatonitFixture();
     try {
+      await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
+      await installCatatonitFixture(join(tempDir, "runtime", "bin"), init);
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {
@@ -34,6 +36,9 @@ describe("provider-lando runtime path resolution", () => {
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
           platform: "linux",
+          artifactDownload: () =>
+            Effect.die("native init helper ships in the bundle and is never downloaded"),
+          _catatonitPackage: init.pkg,
           podmanApiFactory,
           podmanService: fakeServiceRunner,
           providerSocketPath,
@@ -49,13 +54,17 @@ describe("provider-lando runtime path resolution", () => {
               subidRangesDisjoint: true,
               hasUidmapTools: true,
               cgroupsV2Delegated: true,
-              hasXdgRuntimeDir: true,
+              xdgRuntimeDir: {
+                privateRuntimeDir: "/run/user/1000/lando-test",
+                base: "/run/user/1000",
+                rejected: [],
+              },
             }),
           },
         }),
       );
 
-      await Effect.runPromiseExit(provider.listVolumes({ app: AppId.make("path-resolution") }));
+      await Effect.runPromiseExit(provider.ensureReady ?? Effect.die("managed readiness is missing"));
 
       expect(observedSockets).toEqual([providerSocketPath]);
       expect(await readFile(providerPidPath, "utf8")).toBe("4242");
@@ -71,7 +80,10 @@ describe("provider-lando runtime path resolution", () => {
     process.env.LANDO_TEST_PODMAN_SOCKET = "/tmp/should-never-be-used.sock";
     const tempDir = await mkdtemp(join(tmpdir(), "lando-runtime-paths-env-"));
     const observedSockets: string[] = [];
+    const init = catatonitFixture();
     try {
+      await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
+      await installCatatonitFixture(join(tempDir, "runtime", "bin"), init);
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {
@@ -82,6 +94,9 @@ describe("provider-lando runtime path resolution", () => {
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
           platform: "linux",
+          artifactDownload: () =>
+            Effect.die("native init helper ships in the bundle and is never downloaded"),
+          _catatonitPackage: init.pkg,
           podmanApiFactory,
           podmanService: fakeServiceRunner,
           providerSocketPath,
@@ -97,13 +112,17 @@ describe("provider-lando runtime path resolution", () => {
               subidRangesDisjoint: true,
               hasUidmapTools: true,
               cgroupsV2Delegated: true,
-              hasXdgRuntimeDir: true,
+              xdgRuntimeDir: {
+                privateRuntimeDir: "/run/user/1000/lando-test",
+                base: "/run/user/1000",
+                rejected: [],
+              },
             }),
           },
         }),
       );
 
-      await Effect.runPromiseExit(provider.listVolumes({ app: AppId.make("path-resolution-env") }));
+      await Effect.runPromiseExit(provider.ensureReady ?? Effect.die("managed readiness is missing"));
 
       expect(observedSockets).toEqual([providerSocketPath]);
       expect(observedSockets).not.toContain("/tmp/should-never-be-used.sock");
@@ -183,14 +202,13 @@ describe("provider-lando runtime path resolution", () => {
                 subidRangesDisjoint: false,
                 hasUidmapTools: false,
                 cgroupsV2Delegated: false,
-                hasXdgRuntimeDir: false,
+                xdgRuntimeDir: { privateRuntimeDir: undefined, base: undefined, rejected: [] },
               };
             },
           },
         }),
       );
-      const plan = await Effect.runPromise(provider.planSetup({ force: false }));
-      await Effect.runPromise(Effect.scoped(provider.setup(plan, { force: false })));
+      await Effect.runPromise(Effect.scoped(provider.setup({ force: false })));
       expect(machineCalls).toEqual(["inspect", "create", "start", "inspect"]);
       expect(rootlessProbeCount).toBe(0);
     } finally {
@@ -216,7 +234,7 @@ describe("provider-lando runtime path resolution", () => {
       );
 
       const exit = await Effect.runPromiseExit(
-        provider.listVolumes({ app: AppId.make("path-resolution-darwin-missing") }),
+        provider.ensureReady ?? Effect.die("managed readiness is missing"),
       );
 
       expect(Exit.isFailure(exit)).toBe(true);
@@ -254,7 +272,7 @@ describe("provider-lando runtime path resolution", () => {
       );
 
       const exit = await Effect.runPromiseExit(
-        provider.listVolumes({ app: AppId.make("path-resolution-darwin-bundle") }),
+        provider.ensureReady ?? Effect.die("managed readiness is missing"),
       );
 
       expect(Exit.isFailure(exit)).toBe(true);

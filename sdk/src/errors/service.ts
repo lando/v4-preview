@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { ValidationIssue } from "../schema/validation-issue.ts";
+import { ValidationIssue, ValidationIssuePath } from "../schema/validation-issue.ts";
 
 const Remediation = Schema.NonEmptyString.check(Schema.isPattern(/\S/u));
 
@@ -25,7 +25,28 @@ export class ServiceTypeError extends Schema.TaggedError<ServiceTypeError>()("Se
 export class ServiceFeatureError extends Schema.TaggedError<ServiceFeatureError>()("ServiceFeatureError", {
   message: Schema.String,
   feature: Schema.String,
+  service: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Service name that owns relative issue paths when raised by an app feature; absent means app-feature issue paths are already rooted at the Landofile.",
+  }),
+  endpointDeclaration: Schema.optionalKey(
+    Schema.Struct({
+      pluginId: Schema.String.annotate({ description: "Plugin that contributed the feature." }),
+      service: Schema.optionalKey(Schema.String).annotate({
+        description: "Service that received the declaration, when known.",
+      }),
+      index: Schema.optionalKey(Schema.Number).annotate({
+        description: "Zero-based declaration index, when known.",
+      }),
+    }),
+  ).annotate({
+    description: "Identifies invalid plugin endpoint output rather than authored configuration.",
+  }),
   cause: Schema.optional(Schema.Unknown),
+  issues: Schema.optional(Schema.Array(ValidationIssue)).annotate({
+    description:
+      "Offending fields with paths relative to the owning service's own config (or rooted at the Landofile for an app feature that omits `service`); absent or empty means the whole service or app feature.",
+  }),
   remediation: Remediation,
 }) {}
 
@@ -78,6 +99,21 @@ export class AppFeatureMutationConflictError extends Schema.TaggedError<AppFeatu
 ) {}
 
 /**
+ * An app-feature's `apply` wrote to a selected service its `mutates`
+ * declaration does not cover. Reading the service is allowed; the write is
+ * refused so cycle detection can trust the declared write set.
+ */
+export class AppFeatureUndeclaredMutationError extends Schema.TaggedError<AppFeatureUndeclaredMutationError>()(
+  "UndeclaredMutation",
+  {
+    message: Schema.String,
+    feature: Schema.String,
+    service: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
+/**
  * The activated app-features form a directed mutation cycle (feature A mutates
  * a service that triggers feature B, which mutates a service that triggers
  * feature A).
@@ -104,15 +140,42 @@ export class PhpMyAdminHostsCredsError extends Schema.TaggedError<PhpMyAdminHost
  */
 export class MailpitMsmtpBaseFamilyError extends Schema.TaggedError<MailpitMsmtpBaseFamilyError>()(
   "MailpitMsmtpBaseFamilyError",
-  { message: Schema.String, feature: Schema.String, remediation: Remediation },
+  {
+    message: Schema.String,
+    feature: Schema.String,
+    service: Schema.String,
+    reason: Schema.Literals(["replacement-build", "unproven-image-family"]),
+    image: Schema.optionalKey(Schema.String),
+    remediation: Remediation,
+  },
 ) {}
 
+export class AppFeatureCloneError extends Schema.TaggedError<AppFeatureCloneError>()("CloneError", {
+  message: Schema.String,
+  feature: Schema.String,
+  service: Schema.String,
+  from: Schema.optionalKey(Schema.String),
+  reason: Schema.Literals([
+    "name-collision",
+    "missing-parent",
+    "unselected-parent",
+    "duplicate-clone",
+    "unsupported-image",
+    "invalid-name",
+  ]),
+  image: Schema.optionalKey(Schema.String),
+  remediation: Remediation,
+}) {}
+
 export type AppFeatureError =
+  | ServiceFeatureError
   | AppFeatureSelectorMatchedNothingError
   | AppFeatureMutationConflictError
+  | AppFeatureUndeclaredMutationError
   | AppFeatureCycleError
   | MailpitMsmtpBaseFamilyError
-  | PhpMyAdminHostsCredsError;
+  | PhpMyAdminHostsCredsError
+  | AppFeatureCloneError;
 
 /**
  * Raised before any provider action when a service mounts a data tree its
@@ -127,8 +190,8 @@ export class DataTreeOwnershipCapabilityError extends Schema.TaggedError<DataTre
     serviceType: Schema.String,
     /** Container path of the data tree that cannot be owned. */
     target: Schema.String,
-    /** Fully qualified Landofile key the author has to change. */
-    option: Schema.String,
+    /** Authored Landofile path the author has to change. */
+    path: ValidationIssuePath,
     user: Schema.optional(Schema.String),
     remediation: Remediation,
   },

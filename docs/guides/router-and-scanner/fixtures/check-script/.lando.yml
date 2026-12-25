@@ -1,0 +1,5 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@.
+name: check-script
+services:
+  web:
+    type: node:22

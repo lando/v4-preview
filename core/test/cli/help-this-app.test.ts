@@ -1,35 +1,20 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
+import { Effect } from "effect";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 
 type RunOptions = {
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
 };
 
-const runCli = async (argv: ReadonlyArray<string>, options: RunOptions = {}) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    cwd: options.cwd ?? repoRoot,
-    ...(options.env === undefined ? {} : { env: options.env }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
+  runSource({ root: options.cwd ?? repoRoot, env: options.env }, argv);
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;
@@ -66,13 +51,23 @@ const writeFreshCache = async (
 ): Promise<void> => {
   await Effect.runPromise(
     writeAppCommandCacheStrict({
+      env: fixture.env,
       landofile: {
         name: "native-help",
         ...(commandAliases === undefined
           ? { commandAliases: { custom: { hi: "app:greet" } } }
           : { commandAliases }),
       },
-      entries: [{ id: "app:greet", summary: "Echo hello", hidden: false }],
+      entries: [
+        {
+          id: "app:greet",
+          summary: "Echo hello",
+          _tag: "Ready",
+          sourceKind: "tooling",
+          visibility: "public",
+          input: emptyToolingInput(),
+        },
+      ],
       cwd: fixture.root,
       cacheRoot: fixture.cacheRoot,
     }),
@@ -113,20 +108,38 @@ describe("cwd-aware THIS APP overlay", () => {
     }
   });
 
-  test("Given an app cwd without a cache, when help runs, then THIS APP is omitted", async () => {
-    // Given
-    const fixture = await makeAppFixture();
-    try {
-      // When
-      const result = await runCli(["help"], { cwd: fixture.root, env: fixture.env });
+  test.each([{ argv: [] }, { argv: ["help"] }, { argv: ["help", "--format=json"] }])(
+    "Given an app cwd without a cache, when help runs with $argv, then tooling is rebuilt and listed",
+    async ({ argv }: { readonly argv: readonly string[] }) => {
+      // Given
+      const fixture = await makeAppFixture();
+      try {
+        await writeFile(
+          join(fixture.root, ".lando.yml"),
+          "name: native-help\nservices:\n  web:\n    type: nginx\ntooling:\n  greet:\n    service: web\n    cmd: echo hello\n    description: Echo hello\n",
+        );
+        // When
+        const result = await runCli(argv, { cwd: fixture.root, env: fixture.env });
 
-      // Then
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).not.toContain("THIS APP");
-    } finally {
-      await fixture.cleanup();
-    }
-  });
+        // Then
+        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        expect(result.stderr).toBe("");
+        if (argv.includes("--format=json")) {
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            ok: true,
+            result: {
+              toolingMetadata: { status: "fresh" },
+              sections: { thisApp: [expect.objectContaining({ canonicalId: "app:greet" })] },
+            },
+          });
+        } else {
+          expect(sectionBody(result.stdout, "THIS APP")).toContain("greet");
+        }
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+  );
 
   test("Given a non-app cwd, when bin/lando.ts --help runs, then THIS APP is omitted", async () => {
     // Given
@@ -232,3 +245,5 @@ describe("cwd-aware THIS APP overlay", () => {
     }
   });
 });
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

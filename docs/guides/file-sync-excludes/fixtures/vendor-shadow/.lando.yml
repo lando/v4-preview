@@ -1,0 +1,9 @@
+name: vendor-shadow-demo
+primary: app
+services:
+  app:
+    type: "php:8.4"
+    appMount:
+      target: /app
+      excludes:
+        - vendor

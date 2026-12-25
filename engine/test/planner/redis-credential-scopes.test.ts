@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { AppPlan, PortNumber, ServiceName } from "@lando/sdk/schema";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import { invocationToolingForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
 import {
@@ -13,14 +12,24 @@ import * as Registry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { resolveToolingTaskShape } from "../../src/tooling/step-runner.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const root = process.cwd();
 const cases = [
-  { name: "literal", authored: "redis-password", password: "redis-password" },
+  {
+    name: "literal",
+    authored: "redis-password",
+    password: "redis-password",
+    connectionUrl: "redis://:redis-password@cache:6379",
+  },
   {
     name: "SecretRef",
     authored: "${secret:REDIS_PASSWORD}",
     password: { _tag: "SecretRef", reference: "REDIS_PASSWORD" },
+    connectionUrl: {
+      _tag: "BoundText",
+      parts: ["redis://:", { reference: "REDIS_PASSWORD", encoding: "uri-component" }, "@cache:6379"],
+    },
   },
 ] as const;
 
@@ -40,18 +49,20 @@ const planRedis = (password: string | undefined, withConsumer = false) =>
                 },
               }
             : {}),
-          cache: { type: "redis", ...(password === undefined ? {} : { password }) },
+          cache: { type: "redis", ...(password === undefined ? {} : { creds: { password } }) },
         },
       },
       root,
     );
-    const planner = yield* AppPlanner;
-    return yield* planner.plan(compiled, TestRuntimeProvider.capabilities);
-  }).pipe(Effect.provide(Planner.layer), Effect.provide(Registry.layer));
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
+  }).pipe(
+    Effect.provide(Planner.layer.pipe(Layer.provide(pathsServiceLayer()))),
+    Effect.provide(Registry.layer),
+  );
 
 test.each([...cases])(
   "publishes $name Redis credentials before a dependent service resolves",
-  async ({ authored, password }) => {
+  async ({ authored, password, connectionUrl }) => {
     // Given / When
     const plan = await Effect.runPromise(planRedis(authored, true));
     // Then
@@ -59,7 +70,14 @@ test.each([...cases])(
     expect(plan.services[ServiceName.make("cache")]?.environment.REDISCLI_AUTH).toEqual(password);
     expect(effectiveToolingForPlan(plan)?.["redis-cli"]?.env?.REDISCLI_AUTH).toEqual(password);
     expect(serviceCredsScopeForPlan(plan).cache).toEqual({
+      url: { _tag: "RouteText", parts: [{ service: "cache", encoding: "raw" }] },
+      hostname: { _tag: "RouteText", parts: [{ service: "cache", member: "hostname", encoding: "raw" }] },
+      origin: { _tag: "RouteText", parts: [{ service: "cache", member: "origin", encoding: "raw" }] },
+      publicPort: { _tag: "RouteText", parts: [{ service: "cache", member: "publicPort", encoding: "raw" }] },
+      scheme: { _tag: "RouteText", parts: [{ service: "cache", member: "scheme", encoding: "raw" }] },
+      port: PortNumber.make(6379),
       creds: { user: "default", database: "0", password },
+      connectionUrl,
     });
   },
 );
@@ -102,11 +120,12 @@ test.each([...cases])(
         const effective = yield* invocationToolingForPlan(compiled, persisted, "lndo.site");
         const task = effective.tooling.check;
         if (task === undefined) return yield* Effect.die("Missing check task");
-        return yield* resolveToolingTaskShape(
+        const resolved = yield* resolveToolingTaskShape(
           task,
           { event: { use: true } },
           sitesUnder(effective.sites, ["tooling", "check"]),
         );
+        return resolved.task;
       }),
     );
     // Then
@@ -119,7 +138,7 @@ test("publishes no credentials when Redis has no password", async () => {
   // Given / When
   const plan = await Effect.runPromise(planRedis(undefined));
   // Then
-  expect(serviceCredsScopeForPlan(plan)).not.toHaveProperty("cache");
+  expect(serviceCredsScopeForPlan(plan).cache).not.toHaveProperty("creds");
 });
 
 test("rejects a credential expression when Redis has no password", async () => {

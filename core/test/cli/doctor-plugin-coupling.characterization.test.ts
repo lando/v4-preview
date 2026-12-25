@@ -14,26 +14,28 @@
  * file re-derives that same contract here alongside the file-sync contribution
  * so the plugin wiring has one focused characterization surface.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { type Context, Effect, Layer } from "effect";
-
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/core/paths";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import {
   MUTAGEN_TOOL_MANIFEST,
   MUTAGEN_TOOL_VERSION,
   mutagenInstalledVersionPath,
 } from "@lando/file-sync-mutagen";
 import { AbsolutePath, type GlobalConfig, ProviderId } from "@lando/sdk/schema";
+import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { resolveHostKey } from "@lando/sdk/tool-provisioning";
+import { type Context, Effect, Layer } from "effect";
 
-import { type DoctorCheck, doctor } from "../../src/cli/commands/doctor.ts";
+import { doctor } from "../../src/cli/commands/doctor.ts";
+import type { DoctorFinding } from "../../src/cli/commands/doctor-contract.ts";
 
 const buildConfigService = (
   overrides: Partial<GlobalConfig> = {},
@@ -52,16 +54,16 @@ const buildConfigService = (
 
 const slowBindMountProvider = { ...TestRuntimeProvider, id: "lando" as const };
 Object.assign(slowBindMountProvider, {
-  capabilities: { ...TestRuntimeProvider.capabilities, bindMountPerformance: "slow" },
+  capabilities: {
+    ...TestRuntimeProvider.capabilities,
+    bindMountPerformance: "slow",
+    fileSyncTargets: "prepared-volume",
+  },
 });
 
 const buildRegistry = (provider: typeof TestRuntimeProvider) =>
-  RuntimeProviderRegistry.of({
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-    appliedPlansFor: () => Effect.succeed([]),
+  makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 
@@ -71,6 +73,10 @@ const runDoctorWithUserDataRoot = (userDataRoot: string) =>
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(RuntimeProviderRegistry, buildRegistry(slowBindMountProvider)),
+          FileSyncResolver.layerWithEngine(
+            { ...TestFileSyncEngine, id: "mutagen" },
+            { platform: ["linux", "darwin", "win32"] },
+          ),
           Layer.succeed(
             ConfigService,
             ConfigService.of(buildConfigService({ userDataRoot: AbsolutePath.make(userDataRoot) })),
@@ -81,7 +87,7 @@ const runDoctorWithUserDataRoot = (userDataRoot: string) =>
     ),
   );
 
-const fileSyncCheckFrom = (checks: ReadonlyArray<DoctorCheck>): DoctorCheck => {
+const fileSyncCheckFrom = (checks: ReadonlyArray<DoctorFinding>): DoctorFinding => {
   const check = checks.find((candidate) => candidate.name === "file-sync");
   if (check === undefined) throw new Error("expected a file-sync doctor check");
   return check;
@@ -107,8 +113,7 @@ describe("doctor() file-sync plugin contribution", () => {
       expect(check.status).toBe("warn");
       expect(check.severity).toBe("warn");
       expect(check.runtimeStatus).toBe("not-installed");
-      expect(check.runtime.running).toBe(false);
-      expect(check.runtime).not.toHaveProperty("version");
+      expect(check.runtime).toBeUndefined();
       expect(check.context).toEqual({
         engineId: "mutagen",
         mutagenVersion: "not-installed",
@@ -139,7 +144,7 @@ describe("doctor() file-sync plugin contribution", () => {
 
       expect(check.status).toBe("warn");
       expect(check.runtimeStatus).toBe("installed");
-      expect(check.runtime.running).toBe(false);
+      expect(check.runtime).toBeUndefined();
       expect(check.context.mutagenVersion).toBe("v0.0.0-stale");
       expect(check.context.mutagenVersion).toBe("v0.0.0-stale");
       expect(check.context.expectedVersion).toBe(MUTAGEN_TOOL_VERSION);
@@ -171,7 +176,7 @@ describe("doctor() file-sync plugin contribution", () => {
       expect(check.status).toBe("warn");
       expect(check.severity).toBe("warn");
       expect(check.runtimeStatus).toBe("installed-client-unavailable");
-      expect(check.runtime.running).toBe(false);
+      expect(check.runtime).toBeUndefined();
       expect(check.context.mutagenVersion).toBe(MUTAGEN_TOOL_VERSION);
       expect(check.context.mutagenVersion).toBe(MUTAGEN_TOOL_VERSION);
       expect(check.context.clientStatus).toBe("unavailable");
@@ -208,7 +213,7 @@ describe("doctor() file-sync plugin contribution", () => {
 
       expect(check.status).toBe("warn");
       expect(check.runtimeStatus).toBe("installed");
-      expect(check.runtime.running).toBe(false);
+      expect(check.runtime).toBeUndefined();
     } finally {
       await rm(dataRoot, { recursive: true, force: true });
     }
@@ -228,12 +233,8 @@ describe("doctor() provider-conflict short-circuit (contract: a detected conflic
       const socket = "/run/user/1000/podman/podman.sock";
       await writeProviderLandoState(dataRoot, socket);
 
-      const registryThatMustNotConstruct = RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      const registryThatMustNotConstruct = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("podman")]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
         select: () =>
           Effect.die(
             "registry.select() must not be called: a provider conflict was already detected for this id",

@@ -2,14 +2,16 @@
 id: db-import-export
 provider: test
 timeout: 60000
-tags: [beta, docs, tooling, database]
+tags: [docs, tooling, database]
 ---
 
 # Import and export app databases
 
-Use `lando db:import` and `lando db:export` for dump files. Use `lando db:snapshot` and `lando db:restore` for volume snapshots. Use `lando db:reset` when you want an empty database. Use `lando db:seed` to fill a database Lando freshly created from a dump, a snapshot, or another running app.
+Use `lando db:import` and `lando db:export` for dump files. Use `lando db:snapshot` and `lando db:restore` for volume snapshots. Use `lando db:reset` when you want an empty database. Use `lando db:seed` to fill a database Lando freshly created from a dump, a snapshot, or another running app. If you edited `creds`, run `lando start` before exporting. Export reads the configured database; it doesn't create one. If start can't update the credentials, see [Keep database credentials in sync](./db-creds-apply.mdx).
 
-Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target.
+The desired-state reads of `db:restore` and `db:seed` plan for the containers the app already has, so a setting that only a new container would be refused for, such as a supervised service's reserved `stop_signal`, doesn't hide the desired database series or the reset path in seed advice.
+
+`lando help db` lists every database command with a one-line summary, and `lando db:export --help` shows one command's flags. Run dump commands from your app directory with the database service running. A single database service needs no `--service` flag; with two or more, pass `--service <name>` to select the target. Over [MCP](../agent-native/mcp.mdx), agents can list snapshots with `db:snapshots` by default and need an explicit `--allow` for every other `db:*` command except `db:creds:apply`, which stays CLI-only even with `--allow`. The examples below cover server databases. For file-backed SQLite databases declared with `sqlite.path`, see [Use SQLite with db commands](./sqlite-database.mdx).
 
 Export a backup before importing into a database that contains data. Import can change or delete existing data, and `--yes` skips confirmation. The examples show gzip and zstd alternatives; choose one rather than importing the same dump twice.
 
@@ -20,11 +22,11 @@ lando db:import dump.sql.gz --yes
 lando db:import dump.sql.zst --yes
 ```
 
-`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. Host compression stages the uncompressed dump in a temp file, so a huge dump pays disk twice. Credentials stay in the service environment, not on argv.
+`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. An export compresses the dump as it arrives, so the destination directory needs write access and room only for the finished file. Lando creates missing destination directories. It writes to a temporary file there and gives it the name you chose once the dump is complete; if the export fails, Lando removes the temporary file. When `db:import` or `db:seed` loads a dump into a server database, compressed or not, Lando first writes one private, uncompressed copy to its cache directory. That disk needs room for the uncompressed dump, and Lando removes the copy when the command finishes or fails. [Find where Lando keeps files](../config/global-config.mdx#find-where-lando-keeps-files) lists the cache directory for your platform. Credentials stay in the service environment, not on argv.
 
 ## Export or import a dump
 
-`db:export` writes `<service>.sql.gz` in the current directory when you are inside the app, otherwise the app root. Relative paths resolve the same way.
+`db:export` writes `<service>.sql.gz` in the directory you call it from. Relative dump paths for export, import, and seed use that same directory, including when you reach it through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server’s working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you’d rather not keep in the checkout can stay outside it. Lando never switches a relative dump path to the app root. `db:export` refuses a destination that is itself a symlink to a file, and the error names the file the link leads to. A symlinked directory in the path is fine, as long as the directory it leads to exists.
 
 ```sh
 lando db:export backups/app.sql.gz --service database
@@ -32,6 +34,10 @@ lando db:export backups/app.sql.zst --service database
 lando db:import backups/app.sql.gz --service database --yes
 lando db:import backups/app.sql.zst --service database --yes
 ```
+
+Before an import or seed changes anything, Lando reads the dump to its end, or up to the first thing [the database can't take](#load-a-dump-the-database-cant-take). Whichever problem comes first is the one it reports. An empty dump fails with `SqlDumpIncompleteError`, and so does a dump that a dump tool stopped writing partway: a mysqldump or mariadb-dump dump without its final `-- Dump completed` line, a pg_dump dump without its `-- PostgreSQL database dump complete` comment, or a mongodump archive in which a collection never finished. Lando checks for the marker of the target database's own dump tool, so a MySQL dump is checked when you import into MySQL or MariaDB, not when you import it into Postgres. The database and its seed eligibility stay as they were, and no recovery snapshot is taken. SQL you wrote yourself and SQL Server `.bak` files have no such marker, so they aren't checked for truncation.
+
+This check catches a dump tool that stopped early. It can't prove the dump is valid: a dump edited by hand, or one whose ending was faked, gets past it, and the database client still reports errors in the statements themselves.
 
 MySQL, MariaDB, and Postgres execute the dump through the client without automatically resetting the database first; what changes depends on the dump statements. MongoDB restores its archive without automatically dropping collections. SQL Server uses `sqlcmd` backup and restore files, and its restore replaces the target database.
 
@@ -56,20 +62,259 @@ then copies the backup to your host. Import uploads the backup before running
 file. Export never creates a missing database; the
 [catalog service startup](../services/mssql.mdx) owns default database creation.
 
-## Inspect a failed database command
+### Import a dump from another MySQL or MariaDB server
 
-Request JSON when you need structured diagnostics:
+Import it with `lando db:import`, or seed with `lando db:seed`, like any other dump. The client in the service connects as the app's database user (`lando` unless you changed `creds.user`), not as root, and a dump taken from a production server often holds statements only an administrator may run. It can also name a sorting rule, called a collation, or a setting, called a SQL mode, that your database doesn't have. Lando changes six things on the way to the client:
+
+- **`DEFINER=` clauses.** mysqldump and mariadb-dump record the account that owns each view, trigger, stored procedure, function, and event, such as ``DEFINER=`produser`@`%` ``. Creating an object for another account needs `SUPER` or `SET_ANY_DEFINER`, and that account rarely exists on your machine anyway. Lando removes the clause, so the app's database user owns the object.
+- **Replication statements.** A dump from a server that uses GTIDs starts with `SET @@SESSION.SQL_LOG_BIN= 0;` and `SET @@GLOBAL.GTID_PURGED=...;`. Both need administrator rights, MariaDB has no `GTID_PURGED`, and a local database doesn't replicate, so Lando removes them.
+- **The MariaDB sandbox line.** Since MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, and 11.4.2, `mariadb-dump` starts every dump with `/*!999999\- enable the sandbox mode */`, and later releases write `/*M!999999\- enable the sandbox mode */`. A MySQL client stops at the first form with `ERROR at line 1: Unknown command '\-'`, and a MariaDB client older than those releases, such as the one in a `mariadb:10.4` image, stops at either. Lando removes the line and restricts the client itself, as described below.
+- **Collations the database doesn't have.** Tables from MySQL 8.0 and later use collations that many MariaDB versions lack, and MySQL lacks the ones newer MariaDB versions use. Such a dump would stop with `ERROR 1273 (HY000): Unknown collation`. Lando writes the closest name the database has instead. See [Load collations from another server](#load-collations-from-another-server).
+- **SQL modes the database doesn't have.** A SQL mode is a setting that changes how the database reads SQL. A dump restores the ones each trigger, procedure, and function was written under, and MySQL 8.0 and later reject some that MariaDB and MySQL 5.7 set by default. Such a dump would stop with `ERROR 1231 (42000): Variable 'sql_mode' can't be set`. Lando leaves out the modes the dump doesn't need. See [Load SQL modes from another server](#load-sql-modes-from-another-server).
+- **The source database's name.** If a database's default collation changed after a trigger or procedure was created, mysqldump and mariadb-dump write ``ALTER DATABASE `prod` CHARACTER SET ... COLLATE ...`` around it, with the name of the database they read. Loading that into a database with another name stops with `ERROR 1044 (42000): Access denied`. Lando removes the name, so the statement changes the database you load into. It keeps the name if the dump picks a database itself with `USE`. Afterward that database has the default collation of the one the dump came from.
+
+Lando changes only the statements themselves, so the same text inside your data or a view's query stays as it is. Your dump file never changes. The result says what changed: `lando db:import` prints a note for each kind, and `--format=json` lists them under `dumpAdjustments` with a count for each.
+
+Some statements can change how the rest of the dump reads, and Lando can't always tell what they do. `CALL`, `EXECUTE IMMEDIATE`, a SQL mode computed by an expression, and a stored procedure that sets the SQL mode or character set in its own body are examples. Lando passes such a statement and everything after it on unchanged, and warns before the load starts with code `LANDO_DUMP_ADJUSTMENTS_STOPPED`. The warning's `context` gives the `reason` and the statement's position as `byte`, counted from 1 in the uncompressed dump. If only blank lines and comments follow the statement, there's nothing to warn about. To see the statement at byte 5120, for example:
 
 ```sh
-lando db:export backups/app.sql.gz --service database --format=json
+tail -c +5120 dump.sql | head -n 5
 ```
 
-Failed service-command transfers report `DataTransferError`; failed SQL actions
+If the load succeeds, there's nothing to do. If it fails on a `DEFINER=` clause, a replication statement, a collation, or a SQL mode after that position, fix it in the dump. If it fails with `ERROR 1064` at a `DELIMITER` line that follows a block comment (`/* ... */`), remove that comment. Then restore the snapshot the failure names, if there is one, and load the dump with `lando db:import`.
+
+The import client also refuses client commands, the instructions such as `\!` (run a shell command) and `source` (read a file) that the client carries out itself instead of sending them to the server. A dump that contains one stops with an error before Lando runs anything it asks for. MariaDB clients run with `--sandbox`, and MySQL clients with `--commands=OFF` and `--system-command=OFF`. A client too old for one of these options prints an unknown-option warning and runs the dump without that restriction. Both also run with `--comments`, because without it many clients damage a dumped trigger that has two comments in its body. With it, most clients misread a `DELIMITER` or `USE` line after a block comment or a line of spaces, so Lando ends the open statement with an extra delimiter there. Piping a dump straight into the client, as in `lando mysql < dump.sql`, hands it over byte for byte and skips all of this.
+
+### Load collations from another server
+
+A collation decides how text sorts and which values count as equal. A dump records one for each table, and sometimes for a column or for the text a stored function takes or returns. Before it loads a dump, Lando asks the database which collations it has. A name the database has stays as it is. For one it lacks, Lando uses the first replacement in this table that the database has:
+
+| In the dump | Replacement | Match |
+| --- | --- | --- |
+| `utf8mb4_0900_ai_ci` | `utf8mb4_uca1400_nopad_ai_ci`, then `utf8mb4_unicode_520_nopad_ci` | `alias`, then `approximation` |
+| `utf8mb4_0900_as_ci` | `utf8mb4_uca1400_nopad_as_ci` | `alias` |
+| `utf8mb4_0900_as_cs` | `utf8mb4_uca1400_nopad_as_cs` | `alias` |
+| `utf8mb4_0900_bin` | `utf8mb4_nopad_bin` | `alias` |
+| `utf8mb4_uca1400_nopad_ai_ci` | `utf8mb4_0900_ai_ci` | `alias` |
+| `utf8mb4_uca1400_nopad_as_ci` | `utf8mb4_0900_as_ci` | `alias` |
+| `utf8mb4_uca1400_nopad_as_cs` | `utf8mb4_0900_as_cs` | `alias` |
+| `utf8mb4_nopad_bin` | `utf8mb4_0900_bin` | `alias` |
+| `utf8mb4_uca1400_ai_ci` | `utf8mb4_0900_ai_ci`, then `utf8mb4_unicode_520_ci` | `approximation` |
+| `utf8mb4_uca1400_as_ci` | `utf8mb4_0900_as_ci` | `approximation` |
+| `utf8mb4_uca1400_as_cs` | `utf8mb4_0900_as_cs` | `approximation` |
+| A language's own order, such as `utf8mb4_tr_0900_ai_ci` (Turkish) | MariaDB's name for it, such as `utf8mb4_uca1400_turkish_nopad_ai_ci`, and back | `alias` |
+| A MariaDB language order without `nopad`, such as `utf8mb4_uca1400_turkish_ai_ci` | MySQL's name for the language, such as `utf8mb4_tr_0900_ai_ci` | `approximation` |
+
+The last two rows cover the `_ai_ci` and `_as_cs` collations of 20 languages: classical Latin, Croatian, Czech, Danish, Esperanto, Estonian, German phone book order, Hungarian, Icelandic, Latvian, Lithuanian, Polish, Romanian, Slovak, Slovenian, Spanish, traditional Spanish, Swedish, Turkish, and Vietnamese.
+
+Any replacement can sort or compare some text differently. An `alias` is a pair that MariaDB 11.4.5 and later map to each other. The two servers build on different Unicode versions, so newer characters, such as recent emoji, and a few letter pairs can sort or match differently. An `approximation` follows the same rules for accents and case, but differs more, either in its Unicode data or in how it treats trailing spaces.
+
+MariaDB's `uca1400` collations without `nopad` in the name ignore spaces at the end of a value, and MySQL's `0900` collations count them. After such a replacement, a search for `'lando'` no longer finds `'lando '`. If your app depends on that, trim the values. All other replacements treat trailing spaces as the original did.
+
+A unique key can still reject a row if the replacement treats two of its values as equal and the original didn't. The import then stops with the database's duplicate-key error.
+
+Lando warns about each replacement before the load starts, with code `LANDO_DUMP_COLLATION_REPLACED`. The result lists it under `dumpAdjustments`:
+
+```json
+{ "kind": "collation", "from": "utf8mb4_0900_ai_ci", "to": "utf8mb4_uca1400_nopad_ai_ci", "basis": "alias", "count": 1 }
+```
+
+A dump doesn't say which collation the source database used by default. Where a stored procedure or function names no collation, such as for a parameter, it uses the default of the database it loads into. If one fails with `Illegal mix of collations` when you call it, give the database the collation of the table it reads, and import again. For a MariaDB table that `lando db:import` loaded with `utf8mb4_uca1400_nopad_ai_ci`:
+
+```sh
+lando mariadb -e "ALTER DATABASE COLLATE utf8mb4_uca1400_nopad_ai_ci"
+lando db:import dump.sql --yes
+```
+
+To keep the exact sorting and comparison of the original server, run the same database and version locally. Set `type:` to match, as in [Add MySQL](../services/mysql.mdx) or [Add MariaDB](../services/mariadb.mdx).
+
+### Load SQL modes from another server
+
+When a dump sets `sql_mode` to a list of names, Lando takes out the ones the database doesn't have if the dump means the same without them:
+
+| Left out | Databases without it | Why it's safe |
+| --- | --- | --- |
+| `NO_AUTO_CREATE_USER` | MySQL 8.0 and later | Only `GRANT` reads it. |
+| `NO_FIELD_OPTIONS`, `NO_KEY_OPTIONS`, `NO_TABLE_OPTIONS` | MySQL 8.0 and later | They change only what `SHOW CREATE` prints. |
+| `IGNORE_BAD_TABLE_OPTIONS` | MySQL | Without it, an unknown table option stops the load instead of passing with a warning. |
+| `TIME_ROUND_FRACTIONAL` | MySQL | MySQL rounds extra fractional seconds already. |
+| `TIME_TRUNCATE_FRACTIONAL` | MariaDB | MariaDB cuts extra fractional seconds already. |
+
+The result lists each one under `dumpAdjustments`, with the number of places it was in:
+
+```json
+{ "kind": "sql-mode", "mode": "NO_AUTO_CREATE_USER", "count": 4 }
+```
+
+Other modes change how SQL reads or what it computes, so Lando refuses the dump if the database lacks one: `ORACLE`, `MSSQL`, `MAXDB`, `DB2`, `POSTGRESQL`, `MYSQL323`, `MYSQL40`, `EMPTY_STRING_IS_NULL`, and `SIMULTANEOUS_ASSIGNMENT`. MariaDB 10.3 and later has all of them, and MySQL 8.0 and later has none. Lando also refuses `TIME_ROUND_FRACTIONAL` on MariaDB before 10.4, which always cuts the digits off, and `TIME_TRUNCATE_FRACTIONAL` on MySQL before 8.0, which always rounds.
+
+Lando reads only a list of names written in the statement itself. A mode set from a variable, an expression, or a number goes to the database as written, so such a dump can fail partway.
+
+### Load a file that isn't UTF-8
+
+Lando's MySQL and MariaDB clients read SQL as UTF-8 unless it names another character set with `SET NAMES`. mysqldump and mariadb-dump write that line, so their dumps need nothing. If a file holds latin1 text and has no such line, make `SET NAMES latin1;` its first line. Otherwise accented letters stop the load with `ERROR 1366: Incorrect string value`.
+
+### Load a dump with very large rows
+
+`lando db:export` writes rows of any size the server holds. An import can still stop on one, because a MySQL or MariaDB server refuses a statement larger than its `max_allowed_packet`: 64M by default on MySQL and 16M on MariaDB. The server drops the connection, and the import fails with `DataTransferError`. The error names the setting to change. The line number in the client's own message is where the row is in your dump:
+
+```text
+ERROR 2006 (HY000) at line 38: Server has gone away
+```
+
+Raise the limit under `cnf:` on the database service, restart, and import again. `1G` is the largest value the server takes, and it uses the memory only for rows that need it. For a service called `database`:
+
+```sh
+lando app:config:set services.database.cnf.max_allowed_packet 1G
+lando restart
+lando db:import dump.sql --yes
+```
+
+See [Change server settings](../services/mysql.mdx#change-server-settings) for more about `cnf:`.
+
+### Load a dump the database can't take
+
+Some collations have no close match, such as MySQL's Japanese order `utf8mb4_ja_0900_as_cs` on MariaDB, and some SQL modes can't be left out. Lando then stops with `SqlDumpIncompatibleError` and `reason: "unsupported"`. The error's `feature` is `collation` or `sql-mode`, and `missing` says which one. Nothing was imported and the database is unchanged: Lando takes no recovery snapshot, and a fresh database can still be seeded. If the dump is also cut short, the error names whichever problem Lando reaches first.
+
+Load the dump into a service type that has it. The error names one if Lando knows it. You can change the service or add a second one.
+
+To change the service, set the type from the error and start the app. For a service called `database`:
+
+```sh
+lando app:config:set services.database.type mysql:8.4
+lando start
+lando db:import dump.sql --yes
+```
+
+Switching between MariaDB and MySQL starts with an empty database. The current data stays in its own volume, and comes back when you undo the change and start again. `lando storage:prune` deletes that volume while no service uses it, so don't prune if you still need the data. If the service sets its own `image:`, that image decides which database runs, so remove it before you start the app.
+
+To keep both databases running, add a second service and load the dump there:
+
+```sh
+lando app:config:set services.japanese.type mysql:8.4
+lando start
+lando db:import dump.sql --service japanese --yes
+```
+
+Lando can only check the names it reads. If a collation or mode sits somewhere else, such as inside a stored procedure, the database itself rejects it partway through the load. If the load ends with that error and no other, you get `SqlDumpIncompatibleError` with `reason: "server-rejected"` (for a mode, only when Lando knows it), and it says which name to write instead if the database has a close match. Statements before that point may already have run. After a failed import, restore the snapshot the error names before you change the service. A failed seed has no snapshot, because the database was empty when it began, and it can't be seeded again. Use `lando db:import` for the next try, and run `lando db:reset` first if the failed seed left tables you don't want.
+
+## Stream a dump through stdout or stdin
+
+Pass `-` instead of a file name to send a dump through your shell. Run these on the host from the app directory, in a POSIX shell such as bash or zsh:
+
+```sh
+lando db:export - > dump.sql
+lando db:export - --compression=zstd | ssh backup-host 'cat > app.sql.zst'
+```
+
+`db:export -` writes the dump to stdout byte for byte, and progress stays on stderr. SQL Server writes its `.bak` backup the same way. The stream is uncompressed unless you pass `--compression=gzip` or `--compression=zstd`, which compresses on the host, so you don't need `gzip` or `zstd` installed; `--compression-level` tunes it. A file export takes its compression from the `.gz` or `.zst` suffix instead, so `--compression` with a file name is refused.
+
+Lando refuses to write a dump to a terminal, so redirect or pipe stdout. To feed a named pipe, redirect into it, as in `lando db:export - > /tmp/dump.fifo`. A file export into an existing pipe or directory is refused before the dump starts, because the export would replace it.
+
+A dump that fails partway has already sent part of its bytes downstream, and Lando exits non-zero. In a pipeline, check the export's exit status before trusting the output, for example with `set -o pipefail` in bash. If the reader closes early, as `| head` does, Lando stops the dump and exits with status 141.
+
+Scripts and agents that need the structured result can still ask for it. With `db:export -`, `--format=ndjson`, `--format=json`, `--format=yaml`, `--json=<keys>`, and `--jq` write the result to stderr, because stdout carries the dump. That holds for failures and wherever the flag sits: `lando --format=json --log-level=bogus db:export - > dump.sql` reports the bad log level on stderr and writes nothing to `dump.sql`. `--format=ndjson` writes one JSON frame per line:
+
+```sh
+set -o pipefail
+lando db:export - --format=ndjson 2> result.ndjson | gzip > dump.sql.gz
+```
+
+The last line of `result.ndjson` is the `result` frame. Its `envelope` has `"ok": true` on success, or `"ok": false` and the tagged error on failure, including failures before the dump starts. The lines before it are the dump client's own output and Lando's lifecycle events, as described in [Watch the database client's output](#watch-the-database-clients-output). `--format=json` writes the same frames, except that a flag Lando rejects before the command runs, such as a bad `--compression` value, gets a single envelope instead of a `result` frame. `--format=yaml` writes one result document. A diagnostic or `--debug` output can also land on stderr, so read the last line for NDJSON or JSON and the last document for YAML.
+
+To import from stdin, pass `-` and `--yes`. Lando can't ask for confirmation because stdin carries the dump:
+
+```sh
+lando db:import - --yes < dump.sql
+```
+
+Lando saves stdin to a private file in its cache directory, decompressing gzip or zstd input as it goes, then imports it exactly like a dump file: the same checks run, a recovery snapshot is taken first, and failures report the same errors. If the program feeding stdin dies partway, the dump it sent ends early, and the import fails before it changes anything; see [Export or import a dump](#export-or-import-a-dump). `lando db:seed - < dump.sql` reads stdin the same way and needs no `--yes`, because seed only fills a fresh, empty database.
+
+`-` works only when you run the `lando` CLI yourself. An MCP tool call that passes `-` is rejected before the command runs, and event commands fail with `CommandStdioError`, because neither has a stdin or stdout to give the dump. Pass a file path there. Scripts and agents can find the dash form in `lando help db:export --format=json`, where the `file` argument carries `"stdio": "stdout"` (`"stdin"` for `db:import` and `db:seed`).
+
+### Stream a dump on Windows
+
+Command Prompt passes dump bytes through unchanged, so the same commands work there:
+
+```bat
+lando db:export - > dump.sql
+lando db:import - --yes < dump.sql
+```
+
+Windows PowerShell 5.1 re-encodes a native command's output and input as text, which corrupts a dump. From PowerShell, hand the redirection to Command Prompt:
+
+```powershell
+cmd /d /c "lando db:export - > dump.sql"
+cmd /d /c "lando db:import - --yes < dump.sql"
+```
+
+On Windows, Lando can't stop an export while the program reading it has stopped reading but is still running. Ctrl+C usually stops that program too; if it doesn't, close it and Lando exits.
+
+## Watch the database client's output
+
+`db:import`, `db:export`, `db:reset`, and `db:seed` run a database client inside the service, such as `mysql`, `pg_dump`, `sqlcmd`, or `mongorestore`. Whatever that client writes to stderr, such as a warning, a Postgres `NOTICE`, or `mongorestore` progress, appears in your terminal while the command runs, not after it ends. The dump itself and the answers to Lando's own checks, such as the table count it reads before an import, never show up there.
+
+Scripts and agents get the same output as stream frames. With `--format=ndjson`, every line on stdout is one JSON frame:
+
+```sh
+lando db:import backups/app.sql.gz --service database --yes --format=ndjson
+```
+
+Each `stderr` frame carries a piece of the client's output with the `service` that wrote it, `event` frames report Lando's lifecycle events, and the last line is a single `result` frame that holds the command envelope. `--format=json` writes the same frames. `--format=yaml` doesn't stream: it prints one document after the command ends, without the client's output. Over [MCP](../agent-native/mcp.mdx), an allowed `db:*` call delivers the client's output as progress notifications before its result.
+
+A SQLite file target runs `sqlite3` in a short-lived helper container instead, and its output reaches you only in the error when the helper fails.
+
+## Inspect a failed database command
+
+Request machine output when you need structured diagnostics:
+
+```sh
+lando db:export backups/app.sql.gz --service database --format=ndjson
+```
+
+The failure is in the last line, the `result` frame, under `envelope.error`. Failed service-command transfers report `DataTransferError`; failed SQL actions
 report `SqlCommandFailedError`. When the command supplied them, `exitCode` and
 `stderrTail` preserve its exit status and redacted stderr. The tail is limited to
 8 KiB, including its truncation marker. Oversized unfinished lines may be
 suppressed. A provider failure without an exit status does not invent one.
+When the container runtime itself failed, for example because it stopped
+responding, `error.cause` holds that failure with its own `_tag`, message, and
+`remediation`, and `error.remediation` starts with what the runtime says to do.
 Database payloads and stdout are never included in these command failures.
+
+Host filesystem failures during a transfer report `DataTransferError` for both
+compressed and plain dumps. Their `error.cause` is a `FileIoError` with the failed `path`, an
+`operation` of `read`, `stage`, or `persist`, and a `reason` you can use in a script.
+The remediation matches that operation: an unreadable source needs read access,
+while staging and output files need a writable location.
+
+The reason distinguishes permissions (`permission-denied`), a read-only
+filesystem (`read-only`), exhausted storage (`no-space`), account quota
+(`quota-exceeded`), a missing path (`not-found`), an invalid path
+(`invalid-path`), and a staging path that Lando couldn't limit to your account
+(`not-private`). Storage includes filesystem space and available inodes. Other
+I/O failures use `io` or `unknown`. Use the reported path and remediation to
+identify what needs to change. For a SQLite file, failing to create Lando's
+private working directory reports this same `stage` failure, while failing to
+save or read a recovery snapshot reports `SqlRecoveryUnavailableError`.
+
+`SqlDumpCompressionError` means the compression or decompression itself failed,
+such as corrupt gzip or zstd input. If Lando can't create the output file, a
+server-database export stops before the database dump starts. Compression and
+output writes can also fail while the dump is running; an existing destination
+still stays unchanged. Initial checks for a missing or unreadable import file
+happen before the database probe and use `SqlDumpNotFoundError`.
+
+`lando db:*` commands mask only the target database's credential password or
+root password in their output and errors, following the same rules as other
+commands: a secret-store or generated password is masked wherever it appears,
+and a password you wrote as a literal in a committed YAML layer is masked only
+where it stands alone as a whole token. The database user, database name, host,
+port, and file paths stay readable, including paths that contain `lando`. See
+[What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where).
+
+On Linux and macOS, only your account can read a new dump. An export that
+replaces a dump keeps the replaced file's permissions.
 
 A failed export leaves an existing host destination unchanged. After a snapshot
 is captured, failures during database resume, readiness, import, reset, or restore
@@ -77,17 +322,38 @@ report `recoverySnapshotId` with recovery guidance. Command failures keep their
 tag and diagnostics. A manual snapshot also remains available when restarting
 the database fails; that failure reports the captured snapshot instead of losing
 its handle. Failures outside command execution may use a different error tag.
-Fix the reported problem before retrying. Restore the snapshot only if recovery
-is needed. A failed capture never invents a snapshot ID.
+Snapshot capture and restore failures caused by the runtime carry it under
+`error.cause` the same way. Fix the reported problem before retrying. Restore
+the snapshot only if recovery is needed. A failed capture never invents a
+snapshot ID.
 
 Import and seed stop with the same diagnostics if their emptiness query fails.
 `--yes` skips confirmation, not a failed database check.
 
 ## Take and restore a snapshot
 
-Snapshots land in Lando's snapshot store, not next to your dump files. Lando briefly stops a running database before copying or restoring its volume, then starts it and waits until it accepts a SQL command. A database that was already stopped stays stopped.
+Snapshots land in Lando's snapshot store, not next to your dump files. Lando briefly stops a running database before copying or restoring its volume, then starts it and waits until it accepts a SQL command. A database that was already stopped stays stopped. After a restore, a running one also stays stopped when its version doesn't match the snapshot's or Lando couldn't confirm that it does. The output says so and tells you what to do next.
 
-Each snapshot has an owner recorded from the source volume's physical identity, not just the app name. Lando keeps its catalog entry at `<userDataRoot>/snapshots/<owner-key>/<store>/<id>.json`, with a copy-mode archive beside it or a reference to a native image on the recording provider. There is no separate index. If Lando cannot prove the volume's identity, capture fails before copying data. `db:snapshot` can adopt a legacy database volume after verifying its mounted target.
+Restoring a snapshot builds the replacement inside the volume before anything live changes. Lando reads the whole snapshot, checks it, and extracts it into a private staging directory. Only then does it move your old data aside and the new data in, while the database is stopped. Until that swap, your database keeps its current data: a failed restore or Ctrl+C leaves your data alone, removes the staging copy, and starts the database again if Lando had stopped it. Lando then says `database is running again. Its data is unchanged.` If the swap has begun, Lando finishes it before it reports a failure or stops for Ctrl+C. The database then stays stopped, and Lando says `database is stopped and holds the snapshot's data.` with the commands to run next. If Lando can't finish the swap, it says that the data may be incomplete; `lando start` then finishes or discards the restore. If something removed or replaced the volume during the restore, Lando says that instead and leaves the database stopped. If you press Ctrl+C while the restored database starts, Lando says `database is running on the snapshot's data.` An error says all this in its message and remediation, so `--format=json` includes it. Ctrl+C has no error, so Lando prints a line instead. `db:import` is as careful: Lando reads and checks the whole dump before it changes the database.
+
+If Lando is killed during a restore, for example because your computer shut down, you don't need to repair anything. Run `lando start`. It leaves you with either your old data or the snapshot's data, never a mix, and prints a line when it had work to do:
+
+- If the replacement was ready but the swap hadn't started, Lando discards it. Your database keeps the data it had: `Discarded an interrupted restore of database; its previous data is unchanged.`
+- If the swap had started, Lando finishes it. Your database has the snapshot's data: `Finished an interrupted restore of database.`
+
+If Lando was killed while it was still extracting the snapshot, your data is unchanged and no line appears. The partial copy stays in the volume until the next snapshot, restore, or import of that database removes it. A restore killed after the swap was complete may also print nothing.
+
+Lando won't finish a restore while a running container from outside your app uses the volume. The command stops and names that container. Stop it, then run the command again. If `lando restart` or `lando rebuild` had already stopped your services, the error says so and tells you to run `lando start` instead.
+
+If your app's own services are already running on that volume, `lando start` stops them, finishes the restore, and starts them again. `db:restore` also finishes an earlier restore first, whether or not the database is running. `db:snapshot` does so only while the database is stopped. `db:import`, `db:reset`, and `db:seed` need a running database, so they refuse and tell you to run `lando start`.
+
+The swap needs room in the volume for a second copy of the database while the old and new data exist side by side. A restore that runs out of space while extracting fails before the swap and says so, with your data unchanged; free space and retry. If the swap itself fails partway, the error says so. Fix the problem it names, then run `lando start` to finish the swap. Snapshots also record the physical volume they came from, so a restore into a different volume, or into a volume whose identity Lando cannot prove, is refused. Use `db:seed <file>` or a logical `db:export`/`db:import` to move that data.
+
+A snapshot is a tarball of the database volume in the snapshot store. Lando compresses it with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` if you want a different format for that snapshot. Each snapshot records its own format, so older gzip snapshots still restore. Restore checks the tarball before it replaces the volume's contents. Lando creates each tarball so that only your user account can read it.
+
+Lando's own runtime on macOS and Windows is the exception: it keeps snapshots as images inside its virtual machine. There, `--compression` stores that one snapshot as a tarball instead. Earlier versions also used images on Linux, and those snapshots still list, restore, and prune.
+
+Each snapshot has an owner recorded from the source volume's physical identity, not just the app name. Lando keeps its catalog entry at `<userDataRoot>/snapshots/<owner-key>/<store>/<id>.json`, with the tarball beside it or a reference to an image on the provider that recorded it. There is no separate index. If Lando cannot prove the volume's identity, capture fails before copying data. `db:snapshot` can adopt a legacy database volume after verifying its mounted target.
 
 Take and list the snapshot first. Run `db:restore` only when you intend to replace the current database with the saved state; it is not part of taking a backup.
 
@@ -97,28 +363,30 @@ lando db:snapshots
 lando db:restore before-change --yes
 ```
 
-`db:restore` takes a label or the id `db:snapshots` prints. Both ids and labels resolve only within the current app, owner, and database store. Labels don't have to be unique. A label on more than one snapshot in that scope fails with `SnapshotAmbiguousError` and lists the matching ids, newest first, so pass one of those. A name that matches nothing in that scope fails with `SnapshotNotFoundError`.
+`db:restore` takes a label or the id `db:snapshots` prints. Both ids and labels resolve only within the current app, owner, and database store. An exact id wins. Otherwise Lando uses the newest snapshot with that label, so you can reuse a label like `before-change` and always get the latest one. Labels don't have to be unique, and `db:snapshots` lists every snapshot that shares one; pass an id to restore an older one. Restore takes a recovery snapshot first, so if you restored the wrong one, restore the recovery snapshot ID it reports. A name that matches nothing in that scope fails with `SnapshotNotFoundError`.
 
-A snapshot restores only into the database volume that took it, with matching owner, service, database family, version, and image. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. Native snapshots also cannot restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
+To list or preview pruning snapshots from another app folder, pass `--from-path <dir>`. A relative directory starts at the calling directory (or MCP `appPath`) rather than the selected app root.
+
+A snapshot restores only into the database volume it came from, for the same app folder, service, and database type. If that volume was deleted, the snapshot can't be restored. Snapshots from another app or checkout don't restore, even when they show up in `db:snapshots --from-app`. A snapshot stored as an image also can't restore through another provider. Move data across providers with `db:export` on the source, then `db:import` or `db:seed <file>` on the destination.
+
+The database version has to fit too. For MySQL, MariaDB, and PostgreSQL, set the service to the snapshot's version series, such as MySQL 8.0 or PostgreSQL 16. `db:snapshots` shows it under `RESTORES INTO`, or `same image` when Lando can't tell which version your service runs, as with a custom image or your own `build:`, `command:`, or `entrypoint:`. The image can have been updated since, and you don't need a container, so this works after `lando destroy --keep-data`. Lando refuses a MySQL or MariaDB release it knows is older than the snapshot's. MongoDB, SQL Server, and images whose tag names no version need a container with the same server version and image.
+
+Restore replaces the whole volume, so it refuses when another service in your app uses the same one. A database's own `schedule:` jobs don't count. It also refuses while any other running container uses the volume, and names that container. Stop it and retry.
 
 ## Seed a fresh database
 
-`db:seed` loads a dump file or one of this app's snapshots into a database Lando freshly created that nothing has written to yet. It never prompts, because there is nothing to replace. That makes a snapshot a fast reset point that survives `--volumes`. This throws away the current database:
+`db:seed` loads a dump file or one of this app's snapshots into a fresh database before anything else writes to it. It doesn't prompt. If you need to replace an existing database volume first, see [Seed a fresh database from a snapshot](../cli/storage.mdx#seed-a-fresh-database-from-a-snapshot). Make sure the snapshot you want to seed exists before deleting the current data.
 
-```sh
-lando destroy -y --volumes
-lando start
-lando db:seed --snapshot before-change
-```
+Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the server version or image no longer matches, load a `db:export` dump with `lando db:seed <file> --service <service>` instead.
 
-`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder, and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
+`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
 
 ```sh
 lando db:seed --from-app shop
 lando db:seed --from-path ../shop --from-service database
 ```
 
-A dump file works from anywhere on the host, including outside the app root. Seed once: a second `db:seed`, or a seed into a database that already has tables, fails with `SqlSeedStateError`. Use `db:import` to load data into a database that's already in use.
+A dump file works from anywhere on the host, including outside the app root. Seed once: a second `db:seed`, or a seed into a database that already has tables, fails with `SqlSeedStateError`, and its remediation says which case you hit. Lando checks this before it reads the dump file or stdin, so a refused seed of a large dump returns right away. Use `db:import` to load data into a database that's already in use.
 
 If another service fails after Lando creates the database volume, fix that error and run `lando start` again. You can still use `db:seed` while the database stays fresh and empty. A volume Lando didn't create, or whose creation it couldn't record, isn't eligible.
 
@@ -128,17 +396,48 @@ lando db:seed ../shared/baseline.sql.gz
 
 Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destroy --purge` deletes this folder's data volumes and catalogued snapshots**, including native data through each snapshot's recording provider. Purge may start a stopped runtime to remove those snapshots. It works even when only ownership inventory remains after an earlier destroy. Snapshots from another folder or Git worktree stay put, even when the apps share a name.
 
-Lando labels native snapshot data so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
+If Lando is killed while it copies a database, the partial copy stays in the snapshot store but never appears in `db:snapshots`. The next snapshot of that database removes it, except that a SQLite copy stays until you purge. **`lando destroy --purge` also deletes every copy in this folder's snapshot store that has no catalog entry**, including a SQLite recovery file that an earlier error told you to keep.
+
+When Lando stores a snapshot as an image, it labels the image so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
 
 Doctor's filesystem-only `legacy-snapshot-catalogs` check lists the count and paths of catalogs written by older development builds. Those snapshots are no longer listed or restorable, but the catalogs still protect their referenced provider images from `lando snapshots:gc`. An unreadable legacy catalog blocks GC rather than risking those images. **Deleting a legacy catalog directory releases that protection so GC can reclaim its images.** Keep the directory if you still need those images. After deleting it, run `lando snapshots:gc` to review eligible images and `lando doctor` to check the remaining catalogs.
 
 Before `db:import`, `db:reset`, or `db:restore` changes your data, Lando takes an automatic recovery snapshot. After a successful operation, Lando keeps the newest 3 recovery snapshots per database automatically, including the one just taken. Failed operations leave every recovery snapshot in place and report the snapshot ID you can restore. Retention stays within this app folder and database; another Git worktree's snapshots stay put.
 
-`lando db:snapshots:prune` handles manual snapshots created by `db:snapshot`, not automatic recovery snapshots. It keeps the newest 3 manual snapshots by default. Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup.
+`lando db:snapshots:prune` handles manual snapshots created by `db:snapshot`. It keeps the newest 3 by default; `--keep-latest` changes that number. Add `--recovery` to prune recovery snapshots, including upgrade restore points, instead. A recovery snapshot holds a full copy of the database as it was before the change, so delete it when that copy shouldn't stay on disk, such as after importing production data. Preview first, then delete every recovery snapshot for the database:
+
+```sh
+lando db:snapshots:prune --recovery --keep-latest 0 --preview
+lando db:snapshots:prune --recovery --keep-latest 0 --yes
+```
+
+Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
+
+## Restore points before version upgrades
+
+Before an in-place [MariaDB](../services/mariadb.mdx#change-versions) or [MySQL](../services/mysql.mdx#change-versions) upgrade, Lando saves the original data and prints the restore point ID. `lando db:snapshots --service db` lists it with the reason `upgrade`. Automatic retention keeps three non-upgrade recovery snapshots and leaves upgrade points alone. Explicit `lando db:snapshots:prune --recovery` includes upgrade points. Preview before deleting.
+
+Lando won't copy the data while a running container from outside your app uses the volume. The error names the container; stop it, then run the command again. Other services in your app, scheduled jobs, and stopped containers don't get in the way.
+
+`--no-snapshot` skips the copy but not the version check. Lando still stops the database to read its data, and still refuses data that the new version can't open.
+
+Restoring replaces changes made since capture. Set the service to the point's series in your Landofile, run `lando db:restore <id> --service db` with the listed ID, then run `lando start`. Restore leaves the database stopped so the newer server can't reopen the older files. Check that your app can read the recovered data.
+
+You can list, restore, and prune restore points while the database is stopped or its container is gone, for example after `lando destroy --keep-data`.
+
+Before it replaces anything, restore saves the current data as an undo point and records the version of that data. The output prints the undo commands in order: set that version, then `lando db:restore <undo-id>`. The first command changes `image` if your Landofile sets one for the service, and `type` otherwise. It keeps your image's registry and variant: with `image: postgres:17-alpine`, it sets `postgres:16-alpine`. With `--format=json`, `undoPrerequisite.command` holds the first command and `recoverySnapshotId` the undo point.
+
+If Lando couldn't read the version of the data it saved, `lando db:snapshots` marks the point `(unverified)` and restore refuses it. Add `--any-series` only after checking the series yourself. Ownership and volume checks still apply.
 
 ## Confirm destructive work
 
-`db:import` into a non-empty database and every `db:reset` ask first. `--yes` skips the prompt. Non-interactive runs without `--yes` fail with `SqlConfirmRequiredError` and list the steps.
+`db:reset` and `db:restore` ask before they change a database. `db:import` asks when the database has tables, and when Lando can't count them. Importing a file into a database with no tables doesn't ask, because there is no data to replace. `db:export` asks when the file already exists, and `db:snapshots:prune` asks when it found snapshots to delete. Each question names what is lost:
+
+```
+Reset database? This deletes all of its data.
+```
+
+`--yes` answers ahead of time. A run that can't ask fails without `--yes` with `CommandConfirmationError` (`reason: "non-interactive"`; a declined prompt reports `reason: "declined"`) and changes nothing. `error.steps` says what the run would have done, for example `Delete all data in database.` or `Replace the data in database with dump.sql.`, and text output prints the same lines under `This would:`. `db:import -` always needs `--yes`, and fails before it reads stdin without it. [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command) covers the error's other fields.
 
 ```sh
 lando db:reset --yes
@@ -152,9 +451,81 @@ lando db:reset --yes
     </Step>
   </Scenario>
   <Scenario id="export-help" render>
+    <Step name="topic">
+      <Run command="lando help db --format=json" />
+      <Verify command="lando help db --format=json" expect={{ stdout: { regex: "\"canonicalId\":\"db:export\",[^}]*\"source\":\"plugin\",\"plugin\":\"@lando/sql\"" } }} />
+    </Step>
     <Step name="help">
       <Run command="lando db:export --help" />
       <Verify command="lando db:export --help" expect={{ stdout: { regex: "--service" } }} />
+      <Verify command="lando db:export --help" expect={{ stdout: { regex: "Use - to write to stdout[.]" } }} />
+    </Step>
+    <Step name="machine-help">
+      <Run command="lando help db:export --format=json" />
+      <Verify command="lando help db:export --format=json" expect={{ stdout: { regex: "\"name\":\"file\"[^}]*\"stdio\":\"stdout\"" } }} />
+    </Step>
+    <Hidden reason="A streaming command advertises ndjson; a listing that never streams does not.">
+      <Step name="advertised-formats">
+        <Verify command="lando help db:export --format=json" expect={{ stdout: { regex: "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\",\"ndjson\"\\]" } }} />
+        <Verify command="lando help db:snapshots --format=json" expect={{ stdout: { regex: "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\"\\]" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="reset-streams-frames" render={false} reason="A live db command answers ndjson with one frame sequence ending in a result frame, and a listing refuses ndjson.">
+    <Step name="reset-ndjson">
+      <UseFixture name="one-db" />
+      <Run command="lando start" />
+      <Run command="lando db:reset --format=ndjson" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Delete all data in database\\.\"\\]" }} />
+      <Verify command="lando db:reset --format=ndjson" expectExit={1} expect={{ stdout: { regex: "^([{]\"_tag\":\"(event|stderr)\",[^\\n]*\\n)*[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:reset\",\"ok\":false,[^\\n]*\\n?$" } }} />
+      <Run command="lando db:snapshots --format=ndjson" expectExit={2} />
+      <Verify errorTag="RendererSelectionError" expect={{ regex: "Allowed: text, json, yaml[.]" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="export-stdout-json-on-stderr" render={false} reason="Regression for the result envelope leaving stdout to a dash dump">
+    <Step name="export-json">
+      <UseFixture name="one-db" />
+      <Run command="lando db:export - --compression=brotli --format=json" expectExit={2} />
+      <Verify command="lando db:export - --compression=brotli --format=json" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"MalformedCliFlagValueError\"" } }} />
+    </Step>
+    <Step name="selection-failures">
+      <Run command="lando db:export - --format=ndjson --jq=." expectExit={2} />
+      <Verify command="lando db:export - --format=ndjson --jq=." expectExit={2} expect={{ stdout: "", stderr: { regex: "^\\{\"_tag\":\"result\",\"envelope\":\\{[^\\n]*\"_tag\":\"JsonProjectionError\"" } }} />
+      <Run command="lando db:export - --format=json --log-level=bogus" expectExit={2} />
+      <Verify command="lando db:export - --format=json --log-level=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Run command="lando db:export - --format=json --renderer=bogus" expectExit={2} />
+      <Verify command="lando db:export - --format=json --renderer=bogus" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"RendererSelectionError\"" } }} />
+    </Step>
+    <Step name="leading-selection-failures">
+      <Verify command="lando --format=json --log-level=bogus db:export -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export -- -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:export --service database -" expectExit={2} expect={{ stdout: "", stderr: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" } }} />
+      <Verify command="lando --format=json --log-level=bogus db:import -" expectExit={2} expect={{ stdout: { regex: "\"ok\":false,\"error\":\\{\"_tag\":\"LogLevelSelectionError\"" }, stderr: "" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="export-compression-needs-stdout" render={false} reason="Regression for --compression on a file export">
+    <Step name="export-file">
+      <UseFixture name="one-db" />
+      <Run command="lando db:export dump.sql --compression=gzip --format=json" expectExit={2} />
+      <Verify errorTag="CommandInputValidationError" expect={{ regex: "--compression" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="import-stdin-requires-yes" render={false} reason="Regression for stdin import confirmation">
+    <Step name="import-stdin">
+      <UseFixture name="one-db" />
+      <Run command="lando start" />
+      <Run command="lando db:import - --format=json" expectExit={1} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Replace the data in database with the dump on stdin\\.\"\\][\\s\\S]*\"commandId\":\\s*\"db:import\",\\s*\"flag\":\\s*\"yes\"" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 
@@ -164,6 +535,39 @@ lando db:reset --yes
       <Run command="lando start" />
       <Run command="lando db:import dump.sql --format=json" expectExit={1} />
       <Verify errorTag="SqlServiceAmbiguousError" expect={{ regex: "Pass --service" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="nested-dump-path" render={false} reason="Dump paths use the invocation directory inside an app even when the process cwd differs">
+    <Step name="invoke-from-subdirectory">
+      <Run runtime="library" displayCode="" code={`const { rename, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const nested = yield* context.fixtures.use("one-db");
+yield* Effect.promise(() => rename(join(nested, ".lando.yml"), join(context.testDir, ".lando.yml")));
+const started = yield* context.runCli("lando start --format=json");
+expect(started.exitCode, started.stdout).toBe(0);
+const imported = yield* context.runCli("lando db:import missing.sql --yes --format=json");
+const cwd = yield* Effect.promise(() => realpath(nested));
+const envelope = JSON.parse(imported.stdout.trim().split("\n").at(-1)!).envelope;
+expect(imported.exitCode).toBe(1);
+expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError", path: join(cwd, "missing.sql") } });`} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="relative-snapshot-source" render={false} reason="Resolve snapshot source paths from the invocation directory, not the host process">
+    <Step name="select-source">
+      <UseFixture name="two-db" />
+      <UseFixture name="one-db" />
+      <Run command="lando start" />
+      <Verify command="lando db:snapshots --from-path ../two-db --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:snapshots:prune --from-path ../two-db --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
+      <Run command="lando db:seed --from-path ../two-db --format=json" expectExit={1} />
+      <Verify errorTag="SqlSeedSourceError" expect={{ regex: "No applied source app matches" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -182,12 +586,206 @@ lando db:reset --yes
     </Step>
   </Scenario>
 
+  <Scenario id="prune-recovery-bucket" render={false} reason="A recovery prune previews without applying, and one with nothing to delete finishes without a question">
+    <Step name="preview-and-confirm">
+      <UseFixture name="one-db" />
+      <Run command="lando start" />
+      <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" />
+      <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --preview --format=json" expect={{ stdout: { regex: "\"retentionApplied\":false" } }} />
+      <Verify command="lando db:snapshots:prune --recovery --keep-latest 0 --format=json" expect={{ stdout: { regex: "\"prunedSnapshotIds\":\\[\\],\"retentionApplied\":true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="restore-label-and-prune-recovery" layer="e2e" timeout={300000} render={false} reason="A reused label restores the newest snapshot, beside a schedule job and after destroy --keep-data removed the container (#4037), manual and recovery snapshots are zstd archives unless --compression says otherwise, and --recovery deletes only recovery snapshots">
+    <Step name="restore-reused-label">
+      <UseFixture name="one-db" />
+      <Run command={`lando app:config:set services.database.schedule '[{"name":"hourly","every":"@hourly","run":"true"}]' --type json`} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Run command={`lando mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+      <Run command="lando db:snapshot --label baseline" />
+      <Run command="lando db:snapshot --label baseline" />
+      <Verify command="lando db:restore baseline --yes --format=json" expect={{ stdout: { regex: "\"ok\":true.*\"recoverySnapshotId\":" } }} />
+    </Step>
+    <Step name="archive-formats">
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "(?:\"format\":\"tar\\.zst\"[\\s\\S]*){3}", not: { regex: "\"native\":" } } }} />
+      <Run command="lando db:snapshot --compression gzip --label gzipped" />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"format\":\"tar\\.gz\"" } }} />
+    </Step>
+    <Step name="restore-without-a-container">
+      <Run command={`lando mysql -e "DROP TABLE notes;"`} />
+      <Run command="lando destroy --keep-data -y" />
+      <Verify command="lando db:restore baseline --yes --format=json" expect={{ stdout: { regex: "\"databaseLeftStopped\":\\s*true" } }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
+    <Step name="prune-recovery">
+      <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --preview" />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"recoveryReason\":\"restore\"" } }} />
+      <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --yes" />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { not: { regex: "\"recoveryReason\":\"(import|reset|restore|seed)\"" } } }} />
+      <Verify command="lando db:snapshots --format=json" expect={{ stdout: { regex: "\"label\":\"baseline\"[\\s\\S]*\"label\":\"baseline\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, an import deletes the dump a killed import left staged, exports reach a folder outside the project, and a dash export keeps the dump on stdout.">
+    <Step name="start">
+      <UseFixture name="one-db" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="export-frames">
+      <Verify command="lando db:export backups/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true[^\\n]*\\n?$" } }} />
+    </Step>
+    <Step name="import-frames-and-cleans-up">
+      <Run command="lando config get userCacheRoot --format=json" capture={{ name: "cacheRoot", json: "value" }} />
+      <Verify
+        command={`lando bun -e 'const fs = require("fs"); const dir = process.argv.at(-1) + "/transfer-staging"; const file = dir + "/.lando-stage-sql-dump-11111111-1111-4111-8111-111111111111"; fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(file + ".lck", "", { mode: 0o600 }); fs.writeFileSync(file, "partial dump", { mode: 0o600 }); fs.writeFileSync("abandoned.txt", file); console.log("planted", fs.existsSync(file), fs.existsSync(file + ".lck"))' {{capture:cacheRoot}}`}
+        expect={{ stdout: { regex: "planted true true" } }}
+      />
+      <Verify command="lando db:import backups/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:import\",\"ok\":true[^\\n]*\\n?$" } }} />
+      <Verify command={`lando bun -e 'const fs = require("fs"); const file = fs.readFileSync("abandoned.txt", "utf8"); console.log("left", fs.existsSync(file), fs.existsSync(file + ".lck"))'`} expect={{ stdout: { regex: "left false false" } }} />
+    </Step>
+    <Step name="export-outside-the-project">
+      <Verify command="lando db:export ../outside/app.sql --service database --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:export\",\"ok\":true" } }} />
+      <Verify command="lando db:export ../outside/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:export\",\"ok\":true" } }} />
+      <Verify
+        command={`lando bun -e 'const fs = require("fs"); const read = (name) => fs.readFileSync("../outside/" + name); const head = (bytes) => new TextDecoder().decode(bytes).slice(0, 13); const mode = process.platform === "win32" ? "600" : (fs.statSync("../outside/app.sql").mode & 0o777).toString(8); console.log(fs.readdirSync("../outside").sort().join(" "), "|", head(read("app.sql")), "|", head(Bun.gunzipSync(read("app.sql.gz"))), "|", mode)'`}
+        expect={{ stdout: { regex: "app\\.sql app\\.sql\\.gz \\| -- MySQL dump \\| -- MySQL dump \\| 600" } }}
+      />
+      <Verify command="lando db:import ../outside/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:import\",\"ok\":true" } }} />
+    </Step>
+    <Step name="export-stdout">
+      <Verify command="lando db:export - --format=ndjson" expect={{ stdout: { regex: "^-- MySQL dump" }, stderr: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="dump-from-another-server" layer="e2e" timeout={600000} render={false} reason="Dumps from another server import as the app user into MySQL and into a MariaDB client older than sandbox mode">
+    <Step name="start">
+      <UseFixture name="sandbox-dumps" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="mysql-client">
+      <Verify command="lando db:import classic.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"dumpAdjustments\":\\[\\{\"kind\":\"sandbox-line\",\"count\":1\\}\\]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service database --yes --format=json" expect={{ stdout: { regex: "\"dumpAdjustments\":\\[\\{\"kind\":\"definer\",\"count\":2\\},\\{\"kind\":\"replication\",\"count\":3\\}\\]" } }} />
+      <Verify command="lando mysql -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^42\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'CALL order_count()'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import shell-command.sql --service database --yes --format=json" expectExit={1} expect={{ stdout: { regex: "Unknown command" } }} />
+      <Verify command="lando exec database -- sh -c 'test ! -e /tmp/lando-dump-shell-command'" />
+    </Step>
+    <Step name="older-mariadb-client">
+      <Verify command="lando db:import current.sql --service legacy --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT COUNT(*) FROM sandboxed'" expect={{ stdout: { regex: "^2\\s*$" } }} />
+      <Verify command="lando db:import production.sql --service legacy --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT total FROM order_totals'" expect={{ stdout: { regex: "^42\\s*$" } }} />
+    </Step>
+    <Step name="dump-files-unchanged">
+      <Verify file="sandbox-dumps/classic.sql" expect={{ regex: "^/\\*!999999" }} />
+      <Verify file="sandbox-dumps/current.sql" expect={{ regex: "^/\\*M!999999" }} />
+      <Verify file="sandbox-dumps/production.sql" expect={{ regex: "DEFINER=`produser`" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="large-rows" layer="e2e" timeout={600000} render={false} reason="Export writes a row larger than the dump client's default packet limit, an import of it stops at the server's default max_allowed_packet, and raising the limit under cnf loads it">
+    <Step name="make-large-row">
+      <UseFixture name="one-db" />
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 256M" />
+      <Run command="lando start" />
+      <Run command={`lando mysql -e "CREATE TABLE big (id INT PRIMARY KEY, body LONGTEXT); INSERT INTO big VALUES (1, REPEAT('x', 80000000));"`} />
+    </Step>
+    <Step name="export">
+      <Run command="lando db:export dump.sql" />
+      <Run command={`lando mysql -e "DROP TABLE big"`} />
+    </Step>
+    <Step name="default-limit-refuses">
+      <Run command="lando app:config:unset services.database.cnf.max_allowed_packet" />
+      <Run command="lando restart" />
+      <Verify command="lando db:import dump.sql --yes --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"DataTransferError\"[\\s\\S]*lando app:config:set services[.]database[.]cnf[.]max_allowed_packet 1G" } }} />
+    </Step>
+    <Step name="raise-limit-and-import">
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 1G" />
+      <Run command="lando restart" />
+      <Run command="lando db:import dump.sql --yes" />
+      <Verify command="lando mysql -N -e 'SELECT LENGTH(body) FROM big'" expect={{ stdout: { regex: "^80000000\\s*$" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="supported-collation-unchanged" layer="e2e" timeout={300000} render={false} reason="A collation the database has loads as written, even though a replacement for it exists">
+    <Step name="start">
+      <UseFixture name="collation-dumps" />
+      <Run command="lando start --service mariadb" />
+    </Step>
+    <Step name="import">
+      <Verify command="lando db:import from-mariadb.sql --service mariadb --yes --format=json" expect={{ stdout: { regex: "\"dumpAdjustments\":\\[\\{\"kind\":\"sandbox-line\",\"count\":1\\}\\]" } }} />
+      <Verify command="lando exec mariadb -- mariadb -ulando -plando shop -N -e 'SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'" expect={{ stdout: { regex: "^utf8mb4_uca1400_ai_ci\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refused-dump-way-forward" layer="e2e" timeout={600000} render={false} reason="Both ways to load a dump the database can't take, and the way to fix a procedure that mixes collations, work as the page and the error describe them">
+    <Step name="refused">
+      <UseFixture name="refused-dump" />
+      <Run command="lando start" />
+      <Run command="lando mariadb -e 'CREATE TABLE before_dump AS SELECT 7 AS a'" />
+      <Verify command="lando db:import dump.sql --yes --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"SqlDumpIncompatibleError\".*app:config:set services\\.database\\.type mysql:8\\.4" } }} />
+      <Verify command="lando mariadb -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "^before_dump\\s*$" } }} />
+    </Step>
+    <Step name="procedure-mixes-collations">
+      <Run command="lando db:import with-procedure.sql --yes" />
+      <Verify command={"lando mariadb -N -e \"CALL find_person('ada')\""} expectExit={1} expect={{ stderr: { regex: "Illegal mix of collations" } }} />
+      <Run command={'lando mariadb -e "ALTER DATABASE COLLATE utf8mb4_uca1400_nopad_ai_ci"'} />
+      <Run command="lando db:import with-procedure.sql --yes" />
+      <Verify command={"lando mariadb -N -e \"CALL find_person('ada')\""} expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Run command="lando mariadb -e 'DROP TABLE people'" />
+    </Step>
+    <Step name="another-type">
+      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando start" />
+      <Run command="lando db:import dump.sql --yes" />
+      <Verify command="lando mysql -N -e 'SELECT CHAR_LENGTH(body), HEX(body) FROM notes'" expect={{ stdout: { regex: "^3\\s+E38195E3818FE38289\\s*$" } }} />
+    </Step>
+    <Step name="old-type-keeps-old-data">
+      <Run command="lando app:config:set services.database.type mariadb:10.11" />
+      <Run command="lando start" />
+      <Verify command="lando mariadb -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "^before_dump\\s*$" } }} />
+    </Step>
+    <Step name="second-service">
+      <Run command="lando app:config:set services.japanese.type mysql:8.4" />
+      <Run command="lando start" />
+      <Run command="lando db:import dump.sql --service japanese --yes" />
+      <Verify command="lando mysql -N -e 'SELECT CHAR_LENGTH(body), HEX(body) FROM notes'" expect={{ stdout: { regex: "^3\\s+E38195E3818FE38289\\s*$" } }} />
+      <Verify command="lando mariadb -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "^before_dump\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="reset-requires-yes" render={false} reason="Regression for reset confirmation">
     <Step name="reset">
       <UseFixture name="one-db" />
       <Run command="lando start" />
       <Run command="lando db:reset --format=json" expectExit={1} />
-      <Verify errorTag="SqlConfirmRequiredError" expect={{ regex: "Reset will destroy" }} />
+      <Verify errorTag="CommandConfirmationError" expect={{ regex: "\"steps\":\\s*\\[\"Delete all data in database\\.\"\\]" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -197,4 +795,5 @@ lando db:reset --yes
 
 ## Next
 
+- [Keep database credentials in sync](./db-creds-apply.mdx)
 - [Run a git worktree as its own Lando app](./git-worktrees.mdx)

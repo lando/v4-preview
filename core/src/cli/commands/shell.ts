@@ -1,22 +1,28 @@
+import { withAgentContextEnv } from "@lando/engine/config/agent-env";
+import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
+import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
+import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
+import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import {
+  appliedAppPlan,
+  appliedServicePlanFrom,
+  selectCommandIdentity,
+} from "@lando/engine/services/execution-identity";
 import { RedactionService, createPayloadValues } from "@lando/redaction/service";
-import { createPayloadRedactor } from "@lando/sdk/secrets";
-/**
- * `lando shell` — host shell at the app root by default, or a service shell with `--service`.
- *
- * Service mode runs a login shell in the requested service via provider execStream
- * (bash when present, otherwise sh). Host mode uses `ShellRunner` for an
- * interactive Bun Shell line REPL.
- */
-import { DateTime, Effect, Option, Queue, Stream } from "effect";
-
+import { isStdioRendererIO } from "@lando/renderer/io";
+import { emitOptionalStderr, emitOptionalStdout } from "@lando/renderer/output";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
 import {
+  type AppPlacementError,
   type DeprecatedSurfaceError,
   type ShellExecError,
   ShellRequiresTtyError,
-  ToolingExecError,
+  type ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
+import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   type CommandSpec,
@@ -24,19 +30,24 @@ import {
   DeprecationService,
   type ExecTarget,
   LandofileService,
+  PathsService,
   type ProviderError,
   RuntimeProviderRegistry,
   SecretStore,
   ShellRunner,
+  drainExecStream,
+  execContainerEndedWarning,
 } from "@lando/sdk/services";
-
-import { withAgentContextEnv } from "@lando/engine/config/agent-env";
-import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-policy";
-import { availableServiceList, unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
-import { makeLandoPaths } from "@lando/paths";
-import { emitOptionalStderr, emitOptionalStdout } from "@lando/renderer/output";
-import { loadUserLandofile } from "../app-resolution";
-import { serviceLoginShellCommand } from "../service-login-shell";
+/**
+ * `lando shell` — host shell at the app root by default, or a service shell with `--service`.
+ *
+ * Service mode runs a login shell in the requested service via provider execStream
+ * (bash when present, otherwise sh). Host mode uses `ShellRunner` for an
+ * interactive Bun Shell line REPL.
+ */
+import { DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { serviceLoginShellCommand, withSessionNoHistoryEnv } from "../service-login-shell";
 import { cancellableTerminalStdin } from "./terminal-stdin";
 
 export interface ShellAppOptions {
@@ -90,24 +101,30 @@ const processShellIO: ShellIO = {
   terminalSize: () => {
     const columns = process.stdout.columns;
     const rows = process.stdout.rows;
-    return typeof columns === "number" && typeof rows === "number" ? { columns, rows } : undefined;
+    return typeof columns === "number" && columns > 0 && typeof rows === "number" && rows > 0
+      ? { columns, rows }
+      : undefined;
   },
   onResize: (listener) => {
-    (process as NodeJS.EventEmitter).on("SIGWINCH", listener);
-    return () => (process as NodeJS.EventEmitter).off("SIGWINCH", listener);
+    // Bun reports the previous size inside a SIGWINCH handler; the stdout `resize` event carries the
+    // new one, as `lando exec` and `lando ssh` already rely on.
+    process.stdout.on("resize", listener);
+    return () => process.stdout.off("resize", listener);
   },
 };
 
-export interface ShellAppResult {
-  readonly mode: "host" | "service";
-  readonly app: string;
-  readonly shell: string;
-  readonly cwd: string;
-  readonly service?: string;
-  readonly exitCode: number;
-}
+export const ShellAppResult = Schema.Struct({
+  mode: Schema.Literals(["host", "service"]).annotate({ description: "Shell execution location." }),
+  app: Schema.String.annotate({ description: "Application name." }),
+  shell: Schema.String.annotate({ description: "Shell used for the session." }),
+  cwd: Schema.String.annotate({ description: "Working directory of the shell." }),
+  service: Schema.optionalKey(Schema.String).annotate({ description: "Service name in service mode." }),
+  exitCode: Schema.Number.annotate({ description: "Shell process exit code." }),
+});
+export type ShellAppResult = typeof ShellAppResult.Type;
 
 export type ShellAppError =
+  | AppPlacementError
   | AppPlanResolutionError
   | ProviderError
   | DeprecatedSurfaceError
@@ -119,6 +136,7 @@ export type ShellAppServices =
   | AppPlanner
   | ConfigService
   | LandofileService
+  | PathsService
   | RuntimeProviderRegistry
   | SecretStore
   | ShellRunner;
@@ -152,39 +170,10 @@ const recordHostFlagDeprecation = (enabled: boolean): Effect.Effect<void, Deprec
   );
 };
 
-const filterStringEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === "string") out[key] = value;
-  }
-  return out;
-};
-
-const noPrimaryServiceError = (services: AppPlan["services"]): ToolingExecError => {
-  const list = availableServiceList(services);
-  return new ToolingExecError({
-    message:
-      list.length === 0
-        ? "shell requires a service: the app has no services."
-        : `shell requires a service: the app has no primary service (available: ${list}).`,
-    tool: "app:shell",
-    remediation:
-      list.length === 0
-        ? "Add a service to the Landofile before running lando shell."
-        : `Pass --service with one of: ${list}, or mark a service primary: true.`,
-  });
-};
-
 const resolveService = (
-  serviceName: string | undefined,
-  plan: AppPlan,
+  serviceName: string,
+  plan: AppPlanBase,
 ): Effect.Effect<ServicePlan, ToolingExecError> => {
-  if (serviceName === undefined || serviceName.length === 0) {
-    const primary = Object.values(plan.services).find((service) => service.primary === true);
-    return primary === undefined
-      ? Effect.fail(noPrimaryServiceError(plan.services))
-      : Effect.succeed(primary);
-  }
   const match = Object.values(plan.services).find((service) => String(service.name) === serviceName);
   return match === undefined
     ? Effect.fail(
@@ -249,23 +238,39 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   options: ShellAppOptions = {},
 ): Effect.fn.Return<ShellAppResult, ShellAppError, ShellAppServices> {
   yield* recordHostFlagDeprecation(options.host === true);
+  const invocation = yield* CliInvocation;
+  const sourceEnv = invocation.env;
 
   if (options.noInteractive === true) {
     return yield* Effect.fail(shellRequiresTtyError());
   }
 
   const landofileService = yield* LandofileService;
-  const planner = yield* AppPlanner;
   const registry = yield* RuntimeProviderRegistry;
 
   const landofile = yield* loadUserLandofile(landofileService);
-  const capabilities = yield* registry.capabilities;
-  const plan = yield* planner.plan(landofile, capabilities);
+  const plan = yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
 
   if (options.service !== undefined && options.service.length > 0) {
-    const io = options.io ?? processShellIO;
+    const io =
+      options.io ??
+      (isStdioRendererIO(invocation.io)
+        ? processShellIO
+        : {
+            writeStdout: invocation.io.writeStdout,
+            writeStderr: invocation.io.writeStderr,
+            ...(invocation.io.stdin === undefined ? {} : { stdin: invocation.io.stdin }),
+            stdinIsTTY: () => invocation.io.stdinIsTTY === true,
+          });
     const service = yield* resolveService(options.service, plan);
+    const applied = yield* appliedAppPlan(registry, plan);
     const provider = yield* registry.select(plan);
+    yield* requireOwningEngine(provider, planAppKind(plan), [applied]);
+    const appliedService = appliedServicePlanFrom(applied, String(service.name));
+    const identity = selectCommandIdentity({
+      cliUser: options.user,
+      service: appliedService,
+    });
     const redaction = yield* Effect.serviceOption(RedactionService);
     const values = Option.isSome(redaction)
       ? yield* redaction.value.payloadValues()
@@ -275,14 +280,19 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
       app: plan.id,
       service: service.name,
       plan,
-      ...(options.user === undefined ? {} : { user: options.user }),
+      ...(identity.user === undefined ? {} : { user: identity.user }),
     };
     const terminalSize = currentTerminalSize(io);
-    const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.document.agentEnv, process.env);
-    const serviceEnv = withAgentContextEnv(options.env, process.env, {
+    const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.document.agentEnv, sourceEnv);
+    const forwardedEnv = withAgentContextEnv(options.env, sourceEnv, {
       allowlist,
       lowerThanEnv: service.environment,
     });
+    const baseEnv = options.noHistory === true ? withSessionNoHistoryEnv(forwardedEnv ?? {}) : forwardedEnv;
+    const serviceEnv =
+      Object.keys(identity.environment).length === 0
+        ? baseEnv
+        : { ...identity.environment, ...(baseEnv ?? {}) };
     const spec: CommandSpec = {
       command: serviceLoginShellCommand(options.args),
       stdin: "inherit",
@@ -294,54 +304,53 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
       ...(terminalSize === undefined ? {} : { terminalSize }),
       terminalResize: resizeStream(io),
     };
-    let exitCode = 0;
-    yield* withInteractiveStdinRawMode(
+    const exit = yield* withInteractiveStdinRawMode(
       io,
-      Effect.scoped(
-        provider.execStream(target, spec).pipe(
-          Stream.runForEach((chunk) => {
-            if ("exitCode" in chunk) {
-              exitCode = chunk.exitCode;
-              return Effect.void;
-            }
-            const bytes = payloads[chunk.kind].write(chunk.chunk);
-            return chunk.kind === "stdout" ? writeStdout(options.io, bytes) : writeStderr(options.io, bytes);
-          }),
-          Effect.ensuring(
-            Effect.suspend(() =>
-              Effect.all([
-                writeStdout(options.io, payloads.stdout.flush()),
-                writeStderr(options.io, payloads.stderr.flush()),
-              ]),
-            ),
+      drainExecStream(
+        provider.execStream(target, spec),
+        (chunk) => {
+          const bytes = payloads[chunk.kind].write(chunk.chunk);
+          return chunk.kind === "stdout" ? writeStdout(options.io, bytes) : writeStderr(options.io, bytes);
+        },
+        { signal: options.signal, failure: () => execExitUnobserved(provider.id, service.name) },
+      ).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.all([
+              writeStdout(options.io, payloads.stdout.flush()),
+              writeStderr(options.io, payloads.stderr.flush()),
+            ]),
           ),
         ),
+        Effect.scoped,
       ),
     );
+    if (exit.containerEnded !== undefined)
+      yield* publishCommandWarnings([execContainerEndedWarning(String(service.name), exit.containerEnded)]);
     return {
       mode: "service" as const,
       app: plan.name,
       service: String(service.name),
       shell: "sh",
       cwd: options.cwd ?? service.workingDirectory ?? "/app",
-      exitCode,
+      exitCode: exit.exitCode,
     };
   }
 
   const shellRunner = yield* ShellRunner;
+  const paths = yield* PathsService;
   const secretStore = yield* SecretStore;
   const interactive =
-    options.isInteractive?.() ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
+    options.isInteractive?.() ?? (invocation.io.stdinIsTTY === true && invocation.io.stdoutIsTTY === true);
   if (!interactive) return yield* Effect.fail(shellRequiresTtyError());
 
   const cwd = options.cwd ?? String(plan.root);
-  const hostUser = process.env.USER ?? process.env.USERNAME;
-  const hostHome = process.env.HOME ?? process.env.USERPROFILE;
+  const hostUser = sourceEnv.USER ?? sourceEnv.USERNAME;
+  const hostHome = sourceEnv.HOME ?? sourceEnv.USERPROFILE;
   const env: Record<string, string> = {
-    ...filterStringEnv(process.env),
     ...(options.env ?? {}),
     LANDO: "ON",
-    LANDO_DEBUG: process.env.LANDO_DEBUG === "1" ? "1" : "",
+    LANDO_DEBUG: sourceEnv.LANDO_DEBUG === "1" ? "1" : "",
     LANDO_HOST_IP: "127.0.0.1",
     LANDO_HOST_OS: process.platform,
     LANDO_APP_NAME: plan.name,
@@ -358,7 +367,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   const historyFile =
     options.noHistory === true
       ? undefined
-      : (options.historyFile ?? makeLandoPaths().shellHistoryFile(plan.name, String(plan.root)));
+      : (options.historyFile ?? paths.shellHistoryFile(plan.name, String(plan.root)));
 
   const launched = yield* shellRunner.interactive({
     cwd,

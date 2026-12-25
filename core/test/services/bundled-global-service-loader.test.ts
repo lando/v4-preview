@@ -2,17 +2,7 @@ import { describe, expect, test } from "bun:test";
 import "../../src/runtime/engine-composition.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Cause, Effect, Exit, Schema } from "effect";
-
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
-import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { GlobalAppError } from "@lando/sdk/errors";
-import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { LandofileShape, type PluginManifest, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalLandofile } from "../_support/value-contracts.ts";
-
 import {
   bundledFirstGlobalServiceLoader,
   makeBundledFirstGlobalServiceLoader,
@@ -21,6 +11,16 @@ import type {
   GlobalServiceModuleLoader,
   PendingGlobalServiceContribution,
 } from "@lando/engine/services/global-services";
+import * as AppPlannerLayer from "@lando/engine/services/planner";
+import { makeLandoPaths } from "@lando/paths";
+import { TRAEFIK_IMAGE } from "@lando/proxy-traefik";
+import { GlobalAppError } from "@lando/sdk/errors";
+import type { LandoPluginModule } from "@lando/sdk/plugins";
+import { LandofileShape, type PluginManifest, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { literalLandofile } from "../_support/value-contracts.ts";
 
 const entry = (plugin: string, id: string, module?: string): PendingGlobalServiceContribution => ({
   plugin,
@@ -70,9 +70,12 @@ describe("bundled-first global service loader", () => {
     });
     // When
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(literalLandofile(landofile, process.cwd()), TestRuntimeProvider.capabilities),
-      ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(PluginRegistryLayer.layer)),
+      planWithCapabilities(literalLandofile(landofile, process.cwd()), TestRuntimeProvider.capabilities).pipe(
+        Effect.provide(
+          AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
+        ),
+        Effect.provide(PluginRegistryLayer.layer),
+      ),
     );
     const sidecar = plan.services[ServiceName.make("ssh-agent")];
     // Then
@@ -82,7 +85,7 @@ describe("bundled-first global service loader", () => {
         {
           id: "authored-artifact:1",
           phase: "build",
-          command: ["sh", "-lc", "apk add --no-cache openssh-client socat"],
+          command: ["sh", "-c", "apk add --no-cache openssh-client socat"],
           user: "root",
         },
       ],
@@ -97,7 +100,7 @@ describe("bundled-first global service loader", () => {
       ),
     );
     expect(config.type).toBe("compose");
-    expect(config.image).toBe("traefik:v3.3");
+    expect(config.image).toBe(TRAEFIK_IMAGE);
   });
 
   test("fails with GlobalAppError when a bundled plugin lacks the requested static entry", async () => {

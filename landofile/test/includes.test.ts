@@ -3,28 +3,30 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-
-import { Effect } from "effect";
-
 import { type LandofileShape, ServiceName } from "@lando/sdk/schema";
-
-import { getLandofileIncludeSources, getLocalIncludePaths } from "../src/include-provenance.ts";
-import type {
-  GitIncludeCloner,
-  NpmIncludeExtractor,
-  NpmIncludeFetcher,
-  NpmIncludeRecipeSource,
-  ResolveIncludesError,
-} from "../src/includes.ts";
+import type { GitTransport } from "@lando/source-acquisition";
+import { Effect } from "effect";
+import { makeProcessTestDir } from "../../scripts/test-preload-teardown.ts";
+import type { ResolveIncludesError } from "../src/includes.ts";
 import {
   authoredRecipe,
   resolveAuthoredIncludes as resolveLandofileIncludesPackage,
 } from "./include-pipeline.ts";
-import { loadTestLandofileLayers as loadLandofileLayers } from "./support.ts";
-import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
+import { includeSourcesOf, localIncludePathsOf } from "./provenance-support.ts";
+import {
+  loadTestLandofileLayers as loadLandofileLayers,
+  loadTestLandofileLayersCarrier,
+  makeNpmPackageTarball,
+  makeTestLandofilePorts,
+  makeTestLandofileStateStore,
+  makeTestNpmRegistry,
+} from "./support.ts";
 
 const resolveLandofileIncludes = (options: Parameters<typeof resolveLandofileIncludesPackage>[0]) =>
-  resolveLandofileIncludesPackage({ ...options, stateStore: makeTestLandofileStateStore() });
+  resolveLandofileIncludesPackage({
+    ...options,
+    stateStore: options.stateStore ?? makeTestLandofileStateStore(options.cacheRoot),
+  });
 
 const resolveEffect = (
   landofile: LandofileShape,
@@ -46,8 +48,8 @@ const runResolve = (
   userIncludesDir = cacheRoot,
 ) => Effect.runPromise(resolveEffect(landofile, appRoot, cacheRoot, userIncludesDir));
 
-const serviceType = (landofile: LandofileShape, name: string) =>
-  landofile.services?.[ServiceName.make(name)]?.type;
+const serviceType = (compiled: { readonly document: LandofileShape }, name: string) =>
+  compiled.document.services?.[ServiceName.make(name)]?.type;
 
 const includeErrorKind = (error: ResolveIncludesError): string => {
   if (error._tag !== "LandofileIncludeError") throw new Error(`expected include error, got ${error._tag}`);
@@ -98,22 +100,23 @@ describe("resolveLandofileIncludes", () => {
       {
         name: "demo",
         includes: ["./fragment.yml"],
-        services: { [ServiceName.make("api")]: { primary: true } },
+        primary: ServiceName.make("api"),
       },
       appRoot,
       cacheRoot,
     );
 
-    expect(result).toEqual({
+    expect(result.document).toEqual({
       name: "demo",
-      services: { [ServiceName.make("api")]: { type: "node", primary: true } },
+      primary: ServiceName.make("api"),
+      services: { [ServiceName.make("api")]: { type: "node" } },
     });
     expect(await exists(join(appRoot, ".lando.lock.yml"))).toBe(false);
   });
 
   test("materializes typed fragment values from the including load scope", async () => {
     // Given
-    await writeFile(join(appRoot, "fragment.yml"), 'services:\n  api:\n    primary: "{{ recipe.flag }}"\n');
+    await writeFile(join(appRoot, "fragment.yml"), 'services:\n  api:\n    init: "{{ recipe.flag }}"\n');
     // When
     const result = await Effect.runPromise(
       resolveLandofileIncludes({
@@ -123,7 +126,7 @@ describe("resolveLandofileIncludes", () => {
       }),
     );
     // Then
-    expect(result.services?.[ServiceName.make("api")]?.primary).toBe(false);
+    expect(result.document.services?.[ServiceName.make("api")]?.init).toBe(false);
   });
 
   test("rejects recipe declarations in fragments rather than exporting bindings", async () => {
@@ -161,6 +164,9 @@ describe("resolveLandofileIncludes", () => {
       issues: expect.arrayContaining([
         {
           path: ["services", "api", "imgae"],
+          line: 3,
+          column: 5,
+          kind: "unexpected",
           message: "Expected no excess property",
           suggestion: 'Did you mean "image"?',
           source: {
@@ -169,7 +175,7 @@ describe("resolveLandofileIncludes", () => {
             path: ["services", "api", "imgae"],
           },
         },
-        expect.objectContaining({ path: ["services", "api", "home"] }),
+        expect.objectContaining({ path: ["services", "api", "home"], line: 4, column: 5 }),
       ]),
     });
   });
@@ -215,13 +221,13 @@ describe("resolveLandofileIncludes", () => {
     );
 
     // Then: nesting and precedence match ordinary includes, while authored paths stay app-relative.
-    expect(result.services?.[ServiceName.make("api")]).toMatchObject({
+    expect(result.document.services?.[ServiceName.make("api")]).toMatchObject({
       type: "php",
-      envFile: ["./app.env"],
+      env_file: ["./app.env"],
       build: { context: "./docker" },
     });
     expect(serviceType(result, "cache")).toBe("redis");
-    expect(getLandofileIncludeSources(result)).toEqual([
+    expect(includeSourcesOf(result)).toEqual([
       {
         id: "user:corp/base.yml",
         sha256: createHash("sha256")
@@ -251,7 +257,7 @@ describe("resolveLandofileIncludes", () => {
     const result = await runResolve({ name: "demo" }, appRoot, cacheRoot, userIncludesDir);
 
     // Then: the profile has no effect.
-    expect(result.services).toBeUndefined();
+    expect(result.document.services).toBeUndefined();
   });
 
   test("preserves user include provenance through layered Landofile loading", async () => {
@@ -261,7 +267,7 @@ describe("resolveLandofileIncludes", () => {
 
     // When: the complete layered loader resolves the app.
     const landofile = await Effect.runPromise(
-      loadLandofileLayers(appRoot, join(appRoot, ".lando.yml"), {
+      loadTestLandofileLayersCarrier(appRoot, join(appRoot, ".lando.yml"), {
         ports: makeTestLandofilePorts(cacheRoot, userIncludesDir),
         stateStore: makeTestLandofileStateStore(),
         templates: { modules: [] },
@@ -269,7 +275,7 @@ describe("resolveLandofileIncludes", () => {
     );
 
     // Then: public provenance remains logical after the layer merge.
-    expect(getLandofileIncludeSources(landofile)).toEqual([
+    expect(includeSourcesOf(landofile)).toEqual([
       {
         id: "user:corp.yml",
         sha256: createHash("sha256").update("services:\n  api:\n    type: node\n").digest("hex"),
@@ -411,15 +417,15 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("creates a git include lock entry with commit SHA and fragment checksum", async () => {
-    const cloner: GitIncludeCloner = {
-      clone: async ({ stagingDir }) => {
+    const cloner: GitTransport = {
+      fetch: async ({ dest: stagingDir }) => {
         await mkdir(stagingDir, { recursive: true });
         await writeFile(
           join(stagingDir, "postgres.yml"),
           "services:\n  database:\n    type: postgres\n",
           "utf8",
         );
-        return { commitSha: "a".repeat(40) };
+        return { commit: "a".repeat(40) };
       },
     };
 
@@ -432,7 +438,7 @@ describe("resolveLandofileIncludes", () => {
         appRoot,
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
-        deps: { gitCloner: cloner },
+        deps: { git: cloner },
       }),
     );
 
@@ -450,11 +456,11 @@ describe("resolveLandofileIncludes", () => {
     const path = join(appRoot, ".lando.lock.yml");
     const locked = lockfile("github:acme/fragments/postgres.yml", "a".repeat(40), checksum);
     await writeFile(path, locked, "utf8");
-    const cloner: GitIncludeCloner = {
-      clone: async ({ stagingDir }) => {
+    const cloner: GitTransport = {
+      fetch: async ({ dest: stagingDir }) => {
         await mkdir(stagingDir, { recursive: true });
         await writeFile(join(stagingDir, "postgres.yml"), fragment, "utf8");
-        return { commitSha: "a".repeat(40) };
+        return { commit: "a".repeat(40) };
       },
     };
 
@@ -464,7 +470,7 @@ describe("resolveLandofileIncludes", () => {
         appRoot,
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
-        deps: { gitCloner: cloner },
+        deps: { git: cloner },
       }),
     );
 
@@ -478,15 +484,15 @@ describe("resolveLandofileIncludes", () => {
       lockfile("github:acme/fragments/postgres.yml", "a".repeat(40), "0".repeat(64)),
       "utf8",
     );
-    const cloner: GitIncludeCloner = {
-      clone: async ({ stagingDir }) => {
+    const cloner: GitTransport = {
+      fetch: async ({ dest: stagingDir }) => {
         await mkdir(stagingDir, { recursive: true });
         await writeFile(
           join(stagingDir, "postgres.yml"),
           "services:\n  database:\n    type: postgres\n",
           "utf8",
         );
-        return { commitSha: "a".repeat(40) };
+        return { commit: "a".repeat(40) };
       },
     };
 
@@ -497,7 +503,7 @@ describe("resolveLandofileIncludes", () => {
           appRoot,
           cacheRoot,
           ports: makeTestLandofilePorts(cacheRoot),
-          deps: { gitCloner: cloner },
+          deps: { git: cloner },
         }),
       ),
     );
@@ -507,12 +513,12 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("records distinct lock entries for two fragments from one git repo", async () => {
-    const cloner: GitIncludeCloner = {
-      clone: async ({ stagingDir }) => {
+    const cloner: GitTransport = {
+      fetch: async ({ dest: stagingDir }) => {
         await mkdir(stagingDir, { recursive: true });
         await writeFile(join(stagingDir, "db.yml"), "services:\n  db:\n    type: postgres\n", "utf8");
         await writeFile(join(stagingDir, "cache.yml"), "services:\n  cache:\n    type: redis\n", "utf8");
-        return { commitSha: "a".repeat(40) };
+        return { commit: "a".repeat(40) };
       },
     };
     const landofile: LandofileShape = {
@@ -528,7 +534,7 @@ describe("resolveLandofileIncludes", () => {
         appRoot,
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
-        deps: { gitCloner: cloner },
+        deps: { git: cloner },
       }),
     );
     expect(serviceType(result, "db")).toBe("postgres");
@@ -544,7 +550,7 @@ describe("resolveLandofileIncludes", () => {
         appRoot,
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
-        deps: { gitCloner: cloner },
+        deps: { git: cloner },
       }),
     );
     expect(serviceType(second, "db")).toBe("postgres");
@@ -552,36 +558,23 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("creates an npm include lock entry with resolved version and checksum", async () => {
-    const bytes = new Uint8Array([1, 2, 3]);
-    const npmRecipeSource: NpmIncludeRecipeSource = {
-      resolve: async () => ({
-        packageName: "@acme/fragments",
-        version: "1.2.3",
-        dist: {
-          tarball: "https://registry.example/pkg.tgz",
-          shasum: createHash("sha1").update(bytes).digest("hex"),
-        },
-      }),
-    };
-    const fetcher: NpmIncludeFetcher = { fetch: async () => bytes };
-    const extractor: NpmIncludeExtractor = {
-      extract: async (_bytes, destDir) => {
-        await mkdir(join(destDir, "package", "fragments"), { recursive: true });
-        await writeFile(
-          join(destDir, "package", "fragments", "web.yml"),
-          "services:\n  web:\n    type: node\n",
-          "utf8",
-        );
-      },
-    };
+    const tarball = makeNpmPackageTarball({
+      "fragments/web.yml": "services:\n  web:\n    type: node\n",
+    });
+    const npmRegistry = makeTestNpmRegistry({
+      name: "@acme/fragments",
+      version: "1.2.3",
+      tarball,
+      tags: { latest: "1.2.3" },
+    });
 
     const result = await Effect.runPromise(
       resolveLandofileIncludes({
         landofile: { includes: [{ source: "npm:@acme/fragments/fragments/web.yml@latest" }] },
         appRoot,
         cacheRoot,
-        ports: makeTestLandofilePorts(cacheRoot),
-        deps: { npmRecipeSource, npmFetcher: fetcher, npmExtractor: extractor },
+        ports: makeTestLandofilePorts(cacheRoot, cacheRoot, { npmRegistry }),
+        deps: { npmRegistry },
       }),
     );
 
@@ -593,16 +586,13 @@ describe("resolveLandofileIncludes", () => {
 
   test("resolves nested fragment includes before merging the parent fragment", async () => {
     await writeFile(join(appRoot, "base.yml"), "services:\n  api:\n    type: node\n", "utf8");
-    await writeFile(
-      join(appRoot, "parent.yml"),
-      "includes:\n  - ./base.yml\nservices:\n  api:\n    primary: true\n",
-      "utf8",
-    );
+    await writeFile(join(appRoot, "parent.yml"), "includes:\n  - ./base.yml\nprimary: api\n", "utf8");
 
     const result = await runResolve({ includes: ["./parent.yml"] }, appRoot, cacheRoot);
 
-    expect(result).toEqual({
-      services: { [ServiceName.make("api")]: { type: "node", primary: true } },
+    expect(result.document).toEqual({
+      primary: ServiceName.make("api"),
+      services: { [ServiceName.make("api")]: { type: "node" } },
     });
   });
 
@@ -644,7 +634,7 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("rejects local includes outside the app root", async () => {
-    const outside = join(await mkdtemp(join(tmpdir(), "lando-outside-")), "fragment.yml");
+    const outside = join(makeProcessTestDir("lando-outside-"), "fragment.yml");
     await writeFile(outside, "services:\n  web:\n    type: node\n", "utf8");
 
     const error = await Effect.runPromise(
@@ -658,11 +648,11 @@ describe("resolveLandofileIncludes", () => {
   test("rejects a git fragment path that escapes the cloned repo via a symlink", async () => {
     const secretDir = await mkdtemp(join(tmpdir(), "lando-includes-secret-"));
     await writeFile(join(secretDir, "secret.yml"), "services:\n  leak:\n    type: node\n", "utf8");
-    const cloner: GitIncludeCloner = {
-      clone: async ({ stagingDir }) => {
+    const cloner: GitTransport = {
+      fetch: async ({ dest: stagingDir }) => {
         await mkdir(stagingDir, { recursive: true });
         await symlink(join(secretDir, "secret.yml"), join(stagingDir, "postgres.yml"));
-        return { commitSha: "a".repeat(40) };
+        return { commit: "a".repeat(40) };
       },
     };
 
@@ -674,7 +664,7 @@ describe("resolveLandofileIncludes", () => {
             appRoot,
             cacheRoot,
             ports: makeTestLandofilePorts(cacheRoot),
-            deps: { gitCloner: cloner },
+            deps: { git: cloner },
           }),
         ),
       );
@@ -711,7 +701,7 @@ describe("resolveLandofileIncludes", () => {
 
     // When
     const resolved = await runResolve({ includes: ["./outer.yml"] }, appRoot, cacheRoot);
-    const localIncludePaths = getLocalIncludePaths(resolved);
+    const localIncludePaths = localIncludePathsOf(resolved);
 
     // Then every remembered path stays an absolute filesystem path, because the app-plan cache
     // invalidator realpaths and root-checks them; an authored relative spec would resolve wrong.

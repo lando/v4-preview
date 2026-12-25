@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid secret reference outside a binding site
+name: secret-stores-build-args
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      context: .
+      args:
+        TOKEN: '${secret:TOKEN}'

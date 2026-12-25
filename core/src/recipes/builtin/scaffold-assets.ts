@@ -1,5 +1,5 @@
-import type { RecipeAuxiliaryContentSource } from "../init-pipeline/files.ts";
-import { DRUPAL_CMS_PHP_INI, DRUPAL_CMS_PHP_INI_PATH } from "./drupal-cms/php-config.ts";
+import type { RecipeFile } from "@lando/sdk/schema";
+import { ELEVENTY_PACKAGE_JSON_TEMPLATE } from "./eleventy/scaffold.ts";
 import { HUGO_SCAFFOLD } from "./hugo/scaffold.ts";
 import { MEAN_PACKAGE_JSON_TEMPLATE, MEAN_SERVER_JS } from "./mean/scaffold.ts";
 import { NODE_POSTGRES_PACKAGE_JSON_TEMPLATE, NODE_POSTGRES_SERVER_JS } from "./node-postgres/scaffold.ts";
@@ -14,7 +14,7 @@ import { RAILS_GEMFILE } from "./rails/scaffold.ts";
  * published in each recipe snapshot hash exactly these values.
  */
 const BUNDLED_SCAFFOLD_ASSETS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
-  ["drupal-cms", new Map([[DRUPAL_CMS_PHP_INI_PATH, DRUPAL_CMS_PHP_INI]])],
+  ["eleventy", new Map([["package.json", ELEVENTY_PACKAGE_JSON_TEMPLATE]])],
   ["hugo", new Map(Object.entries(HUGO_SCAFFOLD))],
   [
     "mean",
@@ -35,6 +35,6 @@ const BUNDLED_SCAFFOLD_ASSETS: ReadonlyMap<string, ReadonlyMap<string, string>> 
 
 /** A content source over the bundled assets of one recipe. */
 export const bundledRecipeContentSource =
-  (recipeId: string): RecipeAuxiliaryContentSource =>
-  (file) =>
+  (recipeId: string) =>
+  (file: RecipeFile): Promise<string | undefined> =>
     Promise.resolve(BUNDLED_SCAFFOLD_ASSETS.get(recipeId)?.get(file.dest));

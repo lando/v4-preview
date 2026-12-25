@@ -4,11 +4,17 @@
  * spans parent to the host's current span; operation boundaries report defects
  * (never tagged failures) to the host reporter exactly once.
  */
+
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
+import { makeLandoRuntime, openLandoRuntime } from "@lando/core";
+import { ProviderId } from "@lando/core/schema";
+import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
+import { TestRuntimeProvider } from "@lando/core/testing";
+import { Logger as LandoLogger } from "@lando/sdk/services";
+import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import {
   Cause,
   Effect,
@@ -22,24 +28,12 @@ import {
   Tracer,
 } from "effect";
 
-import { makeLandoRuntime, openLandoRuntime } from "@lando/core";
-import { ProviderId } from "@lando/core/schema";
-import { RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
-import { TestRuntimeProvider } from "@lando/core/testing";
-import { Logger as LandoLogger } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
-
 const testProviderLayers = [
   Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
   Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-      select: () => Effect.succeed(TestRuntimeProvider),
     }),
   ),
   Layer.succeed(RouterService, RouterService.of(TestRouterService)),
@@ -53,7 +47,7 @@ const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-host-observability-")));
   await Bun.write(
     join(dir, ".lando.yml"),
-    `name: host-observed\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  cache:\n    type: redis\n    primary: true\n`,
+    `name: host-observed\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`,
   );
   try {
     return await run(dir);
@@ -99,33 +93,44 @@ const flatMessages = (logs: ReadonlyArray<HostLog>): ReadonlyArray<string> =>
   logs.flatMap(({ message }) => (Array.isArray(message) ? message.map(String) : [String(message)]));
 
 describe("embedding-host observability", () => {
-  test("Lando spans from runtime.run and app handles parent to the host span", async () => {
-    const { spans, tracer } = makeHostTracer();
-    await withTempApp((cwd) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const runtime = yield* openLandoRuntime({ cwd, plugins });
-          yield* Effect.gen(function* () {
-            yield* runtime.run(Effect.void);
-            const app = yield* runtime.app();
-            yield* app.info();
-          }).pipe(Effect.withSpan("host.request"));
-        }).pipe(
-          Effect.scoped,
-          Effect.provideService(Tracer.Tracer, tracer),
-          Effect.provideService(References.TracerEnabled, true),
+  test.each(["minimal", "scratch"] as const)(
+    "%s runtime spans use the call-time tracer",
+    async (bootstrap) => {
+      const opening = makeHostTracer();
+      const { spans, tracer } = makeHostTracer();
+      const failure = new HostVisibleFailure();
+      await withTempApp((cwd) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const runtime = yield* openLandoRuntime({
+              cwd,
+              bootstrap,
+              ...(bootstrap === "scratch" ? { plugins } : {}),
+            }).pipe(Effect.provideService(Tracer.Tracer, opening.tracer));
+            yield* Effect.gen(function* () {
+              expect(yield* Effect.flip(runtime.run(Effect.fail(failure)))).toBe(failure);
+              if (bootstrap === "scratch") {
+                const app = yield* runtime.app();
+                yield* app.info();
+              }
+            }).pipe(Effect.withSpan("host.request"), Effect.provideService(Tracer.Tracer, tracer));
+          }).pipe(Effect.scoped, Effect.provideService(References.TracerEnabled, true)),
         ),
-      ),
-    );
+      );
 
-    const host = spans.find((span) => span.name === "host.request");
-    expect(host).toBeDefined();
-    for (const name of ["LandoRuntime.run", "LandoRuntime.app", "App.info"]) {
-      const span = spans.find((candidate) => candidate.name === name);
-      expect(span?.traceId).toBe(host?.traceId ?? "missing-host-span");
-      expect(span === undefined ? [] : ancestorNames(span)).toContain("host.request");
-    }
-  });
+      expect(opening.spans.map((span) => span.name)).toContain("LandoRuntime.open");
+      expect(opening.spans.map((span) => span.name)).not.toContain("LandoRuntime.run");
+      const host = spans.find((span) => span.name === "host.request");
+      expect(host).toBeDefined();
+      const names =
+        bootstrap === "scratch" ? ["LandoRuntime.run", "LandoRuntime.app", "App.info"] : ["LandoRuntime.run"];
+      for (const name of names) {
+        const span = spans.find((candidate) => candidate.name === name);
+        expect(span?.traceId).toBe(host?.traceId ?? "missing-host-span");
+        expect(span === undefined ? [] : ancestorNames(span)).toContain("host.request");
+      }
+    },
+  );
 
   test("openLandoRuntime keeps host loggers and minimum level over an explicit Lando logLevel", async () => {
     const { logs, logger } = makeHostLogger();
@@ -245,12 +250,8 @@ describe("embedding-host observability", () => {
         Layer.succeed(RuntimeProvider, RuntimeProvider.of(dyingProvider)),
         Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            resolveAppliedPlan: () => Effect.succeed(undefined),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-            appliedPlansFor: () => Effect.succeed([]),
+          makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-            capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
             select: () => Effect.succeed(dyingProvider),
           }),
         ),

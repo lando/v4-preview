@@ -1,6 +1,8 @@
-export { apacheServiceType } from "./apache.ts";
 export { assertConnectionProjections } from "./_connection-helpers.ts";
+export { adminer6ServiceType, adminerServiceType } from "./adminer.ts";
+export { apacheServiceType } from "./apache.ts";
 export { composeServiceType } from "./compose.ts";
+export { desktopServiceType } from "./desktop.ts";
 export { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./dotnet.ts";
 export { elasticsearch8ServiceType, elasticsearchServiceType } from "./elasticsearch.ts";
 export { go122ServiceType, go123ServiceType } from "./go.ts";
@@ -19,12 +21,7 @@ export { memcachedServiceType } from "./memcached.ts";
 export { minioServiceType } from "./minio.ts";
 export { mongodbServiceType } from "./mongodb.ts";
 export { mssql2019ServiceType, mssql2022ServiceType, mssqlServiceType } from "./mssql.ts";
-export {
-  mysql80ServiceType,
-  mysql84ServiceType,
-  mysql97ServiceType,
-  mysqlServiceType,
-} from "./mysql.ts";
+export { mysqlServiceType } from "./mysql.ts";
 export { nginxServiceType } from "./nginx.ts";
 export {
   node22ServiceType,
@@ -66,3 +63,4 @@ export {
 } from "./tomcat.ts";
 export { valkeyServiceType } from "./valkey.ts";
 export { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "./varnish.ts";
+export { xhguiServiceType } from "./xhgui.ts";

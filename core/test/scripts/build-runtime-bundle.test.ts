@@ -3,23 +3,20 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
-
-import { makeDefaultRuntimeBundleDownloader } from "@lando/provider-lando";
-import { Downloader } from "@lando/sdk/services";
-
 import * as LandoHttpClient from "@lando/http-client";
 import * as VerifiedDownloader from "@lando/http-client/downloader";
+import { makeDefaultRuntimeBundleDownloader, makePluginArtifactDownload } from "@lando/provider-lando";
+import { Downloader } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 import {
-  LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT,
   RUNTIME_BUNDLE_TARGETS,
   buildRuntimeBundleManifest,
   computeBundleEntry,
+  readRuntimeVersion,
   releaseBundleBaseUrl,
   releaseBundleUrl,
   resolveRuntimeBundleRepository,
 } from "../../../scripts/build-runtime-bundle.ts";
-import { makeArtifactDownload } from "../testing/artifact-download.ts";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -27,7 +24,7 @@ const fileUrl = (path: string): string => new URL(`file://${path}`).href;
 
 const coreArtifactDownload = Effect.gen(function* () {
   const downloader = yield* Downloader;
-  return makeArtifactDownload(downloader);
+  return makePluginArtifactDownload(downloader);
 }).pipe(Effect.provide(VerifiedDownloader.layer.pipe(Layer.provide(LandoHttpClient.layer))));
 
 describe("RUNTIME_BUNDLE_TARGETS", () => {
@@ -123,26 +120,46 @@ describe("buildRuntimeBundleManifest (--local)", () => {
   });
 });
 
+describe("readRuntimeVersion", () => {
+  test("fails clearly when the version file is unreadable or empty", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rb-read-version-"));
+    try {
+      const missing = join(dir, "missing-version");
+      await expect(readRuntimeVersion(undefined, missing)).rejects.toThrow(
+        `build-runtime-bundle: cannot read runtime version file ${missing}`,
+      );
+      const empty = join(dir, "runtime-bundle-version");
+      await writeFile(empty, "\n");
+      await expect(readRuntimeVersion(undefined, empty)).rejects.toThrow(
+        `build-runtime-bundle: runtime version file ${empty} is empty`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("prefers an explicit runtime version override", async () => {
+    await expect(readRuntimeVersion("1.2.3", "/does/not/exist")).resolves.toBe("1.2.3");
+  });
+});
+
 describe("release-mode URL derivation", () => {
   test("resolveRuntimeBundleRepository honors GITHUB_REPOSITORY, else the in-repo default", () => {
     expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "octo/app" })).toBe("octo/app");
-    expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "" })).toBe(
-      LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT,
-    );
-    expect(resolveRuntimeBundleRepository({})).toBe(LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT);
-    expect(LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT).toBe("AaronFeledy/core4");
+    expect(resolveRuntimeBundleRepository({ GITHUB_REPOSITORY: "" })).toBe("lando/v4-preview");
+    expect(resolveRuntimeBundleRepository({})).toBe("lando/v4-preview");
   });
 
   test("releaseBundleBaseUrl points at this repository's runtime-v<version> release path", () => {
-    expect(releaseBundleBaseUrl("0.1.0", "AaronFeledy/core4")).toBe(
-      "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.0",
+    expect(releaseBundleBaseUrl("0.1.0", "lando/v4-preview")).toBe(
+      "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.0",
     );
   });
 
   test("releaseBundleUrl derives the in-repo asset URL when no base URL override is given", () => {
     const target = { key: "linux-x64", filename: "lando-runtime-linux-x64.tar.gz" };
-    expect(releaseBundleUrl(target, { runtimeVersion: "0.1.0", repository: "AaronFeledy/core4" })).toBe(
-      "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz",
+    expect(releaseBundleUrl(target, { runtimeVersion: "0.1.0", repository: "lando/v4-preview" })).toBe(
+      "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.0/lando-runtime-linux-x64.tar.gz",
     );
   });
 
@@ -151,7 +168,7 @@ describe("release-mode URL derivation", () => {
     expect(
       releaseBundleUrl(target, {
         runtimeVersion: "0.1.0",
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         baseUrl: "https://example.test/bundles///",
       }),
     ).toBe("https://example.test/bundles/lando-runtime-win32-x64.zip");
@@ -161,9 +178,9 @@ describe("release-mode URL derivation", () => {
     for (const target of RUNTIME_BUNDLE_TARGETS) {
       const url = releaseBundleUrl(target, {
         runtimeVersion: "1.2.3",
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
       });
-      expect(url.startsWith("https://github.com/AaronFeledy/core4/releases/download/runtime-v1.2.3/")).toBe(
+      expect(url.startsWith("https://github.com/lando/v4-preview/releases/download/runtime-v1.2.3/")).toBe(
         true,
       );
       expect(url.endsWith(target.filename)).toBe(true);

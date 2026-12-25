@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { makeTestRuntime } from "@lando/core/testing";
 import { execApp } from "@lando/engine/operations/exec";
-import { StartAppResultSchema, startApp } from "@lando/engine/operations/start";
+import { startApp } from "@lando/engine/operations/start";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import * as RoutedSecretStore from "@lando/engine/services/secret-store-registry";
-import * as BunShellRunner from "@lando/engine/services/shell-runner";
+import { containerHolding } from "@lando/engine/testing/output-provider";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
@@ -12,13 +12,16 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
+  AbsolutePath,
+  AppId,
   CommandResultEnvelope,
-  CurrentExecutableAppPlan,
   PluginManifest,
   ProviderId,
   ServiceName,
+  StartAppResult,
+  StreamFrame,
 } from "@lando/sdk/schema";
-import { StreamFrame } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -27,16 +30,20 @@ import {
   SecretStore,
   StateStore,
 } from "@lando/sdk/services";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer, Redacted, Schema, Stream } from "effect";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { EmptyResultSchema } from "../../src/cli/spec/command-base.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
+import { EmptyResultSchema } from "../../src/cli/spec/command-spec.ts";
+import * as BunShellRunner from "../_support/shell-runner.ts";
 
 test.each([
   { failApply: false, providerState: "running", expectedState: "running" },
-  { failApply: false, providerState: "opaque", expectedState: "unknown" },
+  { failApply: false, providerState: "unknown", expectedState: "unknown" },
   { failApply: true, providerState: "running", expectedState: "running" },
 ])(
   "start --format=json redacts scheme-store values (failure $failApply, state $providerState)",
@@ -76,7 +83,8 @@ test.each([
     };
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
-      readAppEnvironment: () => Effect.succeed(applied.map((value) => Redacted.make(value))),
+      logs: () => Stream.make({ service: ServiceName.make("web"), stream: "stdout", line: value }),
+      readContainerSecrets: () => Effect.succeed(containerHolding(applied)),
       execStream: () =>
         Stream.make(
           { kind: "stdout" as const, chunk: new TextEncoder().encode(value.slice(0, 9)) },
@@ -106,8 +114,7 @@ test.each([
           app: target.app,
           service: target.service,
           providerId: ProviderId.make(TestRuntimeProvider.id),
-          status: "running",
-          state: providerState === "opaque" ? `Provider observed ${applied[0]}` : providerState,
+          status: providerState,
           publications: { status: "present", bindings: [] },
         }),
     };
@@ -117,36 +124,21 @@ test.each([
       Layer.provide(Layer.mergeAll(base.layer, paths, RoutedSecretStore.SecretStoreRegistry.layer([plugin]))),
     );
     const redaction = RedactionService.layer.pipe(Layer.provide(store));
-    const metadata = { resolvedAt: "2026-06-01T00:00:00Z", source: "cli-test", runtime: 4 };
-    const plan = Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
-      valueModel: 1,
-      id: "cli-secrets",
+    const plan = makeExecutableAppPlanFixture({
+      id: AppId.make("cli-secrets"),
       name: "cli-secrets",
       slug: "cli-secrets",
-      root: process.cwd(),
-      provider: provider.id,
+      root: AbsolutePath.make(process.cwd()),
+      provider: ProviderId.make(provider.id),
       services: {
-        web: {
-          name: "web",
+        [ServiceName.make("web")]: makeServicePlanFixture({
           type: "test",
-          provider: provider.id,
-          primary: true,
+          provider: ProviderId.make(provider.id),
           environment: { DISPLAY_VALUE: { _tag: "SecretRef", reference } },
-          mounts: [],
-          // Keep a secret in the projected result even when the opaque provider state is discarded.
-          endpoints: [{ _tag: "internal", protocol: "tcp", port: 8080, name: value }],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+          // Keep a secret in the projected result even though a provider cannot carry free-form state text.
+          endpoints: [{ kind: "internal", protocol: "tcp", port: 8080, name: value }],
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
     });
     const runtime = Layer.mergeAll(
       base.layer,
@@ -154,14 +146,13 @@ test.each([
       store,
       redaction,
       EnvironmentValueResolverLayer.layer.pipe(Layer.fresh, Layer.provide(Layer.mergeAll(store, redaction))),
-      TestLandofileLayers.layerTransactionGuard,
       Layer.succeed(StateStore, makeTestStateStore().service),
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
       Layer.succeed(RouterService, RouterService.of(TestRouterService)),
       Layer.succeed(
         BuildOrchestrator,
         BuildOrchestrator.of({
-          build: (appPlan) => Effect.succeed(appPlan),
+          build: (appPlan) => Effect.succeed({ plan: appPlan, artifacts: new Map() }),
           buildApp: () => Effect.void,
         }),
       ),
@@ -179,7 +170,7 @@ test.each([
       rendererMode: "json",
       resultFormat: "json",
       command: "app:start",
-      resultSchema: StartAppResultSchema,
+      resultSchema: StartAppResult,
       formatError: ({ error }) => String(error),
       setExitCode: (code) => {
         exits.push(code);
@@ -200,29 +191,40 @@ test.each([
             ok: false,
             error: { _tag: "ProviderUnavailableError", message: "Provider observed [redacted]" },
           }
-        : {
-            command: "app:start",
-            ok: true,
-            result: {
-              servicesStarted: [
-                {
-                  name: "web",
-                  state: expectedState,
-                  connections: [
-                    {
-                      scope: "app",
-                      source: "listener",
-                      endpoint: { names: ["[redacted]"] },
-                      state: expectedState === "running" ? "active" : "unknown",
-                    },
-                  ],
-                },
-              ],
+        : providerState === "unknown"
+          ? {
+              command: "app:start",
+              ok: false,
+              error: {
+                _tag: "ServiceNotReadyError",
+                reason: "not-running",
+                state: "unknown",
+                logTail: { lines: ["[redacted]"] },
+              },
+            }
+          : {
+              command: "app:start",
+              ok: true,
+              result: {
+                servicesStarted: [
+                  {
+                    name: "web",
+                    state: expectedState,
+                    connections: [
+                      {
+                        scope: "app",
+                        source: "listener",
+                        endpoint: { names: ["[redacted]"] },
+                        state: expectedState === "running" ? "active" : "unknown",
+                      },
+                    ],
+                  },
+                ],
+              },
             },
-          },
     );
-    expect(exits).toEqual(failApply ? [1] : [0]);
-    if (!failApply) {
+    expect(exits).toEqual(failApply || providerState === "unknown" ? [1] : [0]);
+    if (!failApply && providerState === "running") {
       const execIo = createBufferedRendererIO({ isTTY: false });
       await runWithRendererHandling(execApp({ service: "web", command: ["printenv", "DISPLAY_VALUE"] }), {
         runtime,

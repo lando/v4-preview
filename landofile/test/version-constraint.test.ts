@@ -1,14 +1,12 @@
 import { describe, expect, test } from "bun:test";
-
+import { authoredDocumentFrom, versionConstraintsFor } from "../src/provenance.ts";
 import {
   VERSION_CONSTRAINT_SKIP_ENV_VAR,
   type VersionConstraintEntry,
   evaluateVersionConstraints,
-  getVersionConstraintEntries,
   isValidSemverRange,
   isVersionConstraintEntryArray,
   isVersionConstraintSkipped,
-  rememberVersionConstraintEntries,
   satisfiesRange,
 } from "../src/version-constraint.ts";
 
@@ -40,6 +38,12 @@ describe("satisfiesRange", () => {
     expect(satisfiesRange("5.0.0", "^4.1")).toBe(false);
     expect(satisfiesRange("4.1.9", "~4.1")).toBe(true);
     expect(satisfiesRange("4.2.0", "~4.1")).toBe(false);
+  });
+
+  test("caret and tilde ranges accept a prerelease within the numeric range", () => {
+    expect(satisfiesRange("4.0.0-dev", "^4.0.0")).toBe(true);
+    expect(satisfiesRange("4.0.0-dev", "~4.0.0")).toBe(true);
+    expect(satisfiesRange("4.0.0-dev", "^4.0.0 <5")).toBe(true);
   });
 
   test("exact and v-prefixed versions", () => {
@@ -126,19 +130,25 @@ describe("isVersionConstraintEntryArray", () => {
 });
 
 describe("version constraint provenance", () => {
-  test("remembers entries for a frozen Landofile", () => {
+  test("reads entries the carried provenance recorded", () => {
     // Given
-    const landofile = Object.freeze({ lando: ">=4" });
     const entries: ReadonlyArray<VersionConstraintEntry> = [
       { range: ">=4.1", source: ".lando.local.yml", layer: "local", order: 4 },
     ];
-
-    // When
-    const remembered = rememberVersionConstraintEntries(landofile, entries);
+    const document = authoredDocumentFrom(
+      { lando: ">=4" },
+      { file: ".lando.yml", layer: "canonical", path: [] },
+    );
+    const provenance = { ...document.provenance, versionConstraints: entries };
 
     // Then
-    expect(remembered).toBe(landofile);
-    expect(getVersionConstraintEntries(landofile, ".lando.yml")).toBe(entries);
+    expect(versionConstraintsFor(provenance, document.value, ".lando.yml")).toBe(entries);
+  });
+
+  test("falls back to the canonical authored range only without recorded entries", () => {
+    expect(versionConstraintsFor(undefined, { lando: ">=4" }, ".lando.yml")).toEqual([
+      { range: ">=4", source: ".lando.yml", layer: "canonical", order: 3 },
+    ]);
   });
 });
 

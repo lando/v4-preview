@@ -1,6 +1,7 @@
 import { Schema } from "effect";
-import { AppPlan } from "../schema/app-plan.ts";
+import { AnyAppPlan } from "../schema/app-plan.ts";
 import { AppRef } from "../schema/networking.ts";
+import { ScratchSourceSummary } from "../schema/scratch-source.ts";
 import { Timestamp } from "./_shared.ts";
 
 // ============================================================================
@@ -16,22 +17,17 @@ const fields = {
     description:
       "Scratch identity. Without a plan or registry entry, root is the isolated instance directory, never an inferred source owner.",
   }),
-  plan: Schema.optionalKey(AppPlan).annotate({
-    description: "Scratch app plan used for teardown; omitted when no plan is available.",
+  plan: Schema.optionalKey(AnyAppPlan).annotate({
+    description:
+      "Scratch app plan used for teardown, desired when the Landofile was read and the applied record otherwise; omitted when no plan is available.",
   }),
   reason: Schema.Literals(["explicit", "scope-close", "poweroff", "gc", "acquire-failure"]).annotate({
     description:
       "Destroy initiator: explicit command, attached scope finalizer, poweroff, GC reap, or failed acquisition rollback.",
   }),
-  source: Schema.optionalKey(
-    Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("fork").annotate({ description: "Forked source app." }) }),
-      Schema.Struct({
-        kind: Schema.Literal("recipe").annotate({ description: "Recipe source." }),
-        ref: Schema.String.annotate({ description: "Recipe reference." }),
-      }),
-    ]),
-  ).annotate({ description: "Recorded acquisition source; omitted when the registry entry is unavailable." }),
+  source: Schema.optionalKey(ScratchSourceSummary).annotate({
+    description: "Recorded acquisition source; omitted when the registry entry is unavailable.",
+  }),
   isolate: Schema.optionalKey(Schema.Literals(["full", "baked", "cwd"])).annotate({
     description: "Recorded isolation mode; omitted for unregistered orphans.",
   }),
@@ -72,3 +68,99 @@ export const PostScratchDestroyEvent = Schema.Struct({
   ...fields,
 });
 export type PostScratchDestroyEvent = typeof PostScratchDestroyEvent.Type;
+
+// Start and materialization share the acquisition trigger. Stop and GC carry the
+// existing teardown reason so consumers can distinguish explicit and automatic work.
+const acquisitionFields = {
+  ...fields,
+  reason: Schema.Literal("acquire").annotate({ description: "Triggered by scratch acquisition." }),
+};
+
+export const PreScratchAcquireEvent = Schema.Struct({
+  _tag: Schema.tag("pre-scratch-acquire"),
+  ...acquisitionFields,
+});
+export type PreScratchAcquireEvent = typeof PreScratchAcquireEvent.Type;
+
+export const PostScratchAcquireEvent = Schema.Struct({
+  _tag: Schema.tag("post-scratch-acquire"),
+  ...acquisitionFields,
+});
+export type PostScratchAcquireEvent = typeof PostScratchAcquireEvent.Type;
+
+export const PreScratchMaterializeEvent = Schema.Struct({
+  _tag: Schema.tag("pre-scratch-materialize"),
+  ...acquisitionFields,
+});
+export type PreScratchMaterializeEvent = typeof PreScratchMaterializeEvent.Type;
+
+export const PostScratchMaterializeEvent = Schema.Struct({
+  _tag: Schema.tag("post-scratch-materialize"),
+  ...acquisitionFields,
+});
+export type PostScratchMaterializeEvent = typeof PostScratchMaterializeEvent.Type;
+
+export const PreScratchStartEvent = Schema.Struct({
+  _tag: Schema.tag("pre-scratch-start"),
+  ...acquisitionFields,
+});
+export type PreScratchStartEvent = typeof PreScratchStartEvent.Type;
+
+export const PostScratchStartEvent = Schema.Struct({
+  _tag: Schema.tag("post-scratch-start"),
+  ...acquisitionFields,
+});
+export type PostScratchStartEvent = typeof PostScratchStartEvent.Type;
+
+export const PreScratchStopEvent = Schema.Struct({
+  _tag: Schema.tag("pre-scratch-stop"),
+  ...fields,
+});
+export type PreScratchStopEvent = typeof PreScratchStopEvent.Type;
+
+export const PostScratchStopEvent = Schema.Struct({
+  _tag: Schema.tag("post-scratch-stop"),
+  ...fields,
+});
+export type PostScratchStopEvent = typeof PostScratchStopEvent.Type;
+
+export const PreScratchGcEvent = Schema.Struct({
+  _tag: Schema.tag("pre-scratch-gc"),
+  ...fields,
+});
+export type PreScratchGcEvent = typeof PreScratchGcEvent.Type;
+
+export const PostScratchGcEvent = Schema.Struct({
+  _tag: Schema.tag("post-scratch-gc"),
+  ...fields,
+});
+export type PostScratchGcEvent = typeof PostScratchGcEvent.Type;
+export const ScratchLifecycleEvent: Schema.Union<
+  [
+    typeof PreScratchDestroyEvent,
+    typeof PostScratchDestroyEvent,
+    typeof PreScratchAcquireEvent,
+    typeof PostScratchAcquireEvent,
+    typeof PreScratchMaterializeEvent,
+    typeof PostScratchMaterializeEvent,
+    typeof PreScratchStartEvent,
+    typeof PostScratchStartEvent,
+    typeof PreScratchStopEvent,
+    typeof PostScratchStopEvent,
+    typeof PreScratchGcEvent,
+    typeof PostScratchGcEvent,
+  ]
+> = Schema.Union([
+  PreScratchDestroyEvent,
+  PostScratchDestroyEvent,
+  PreScratchAcquireEvent,
+  PostScratchAcquireEvent,
+  PreScratchMaterializeEvent,
+  PostScratchMaterializeEvent,
+  PreScratchStartEvent,
+  PostScratchStartEvent,
+  PreScratchStopEvent,
+  PostScratchStopEvent,
+  PreScratchGcEvent,
+  PostScratchGcEvent,
+]);

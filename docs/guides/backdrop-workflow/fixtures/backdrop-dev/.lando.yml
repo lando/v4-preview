@@ -3,18 +3,16 @@ runtime: 4
 services:
   appserver:
     type: php:8.3
-    framework: backdrop
     webroot: .
     composer: "2"
     allowOverride: true
     port: 80
     environment:
-      BACKDROP_SETTINGS: '{"databases":{"default":{"default":{"driver":"mysql","database":"{{ app.name }}","username":"lando","password":"lando","host":"database","port":3306}}}}'
-    dependsOn:
+      BACKDROP_SETTINGS: '{"databases":{"default":{"default":{"driver":"mysql","database":"{{ services.database.creds.database }}","username":"lando","password":"lando","host":"database","port":3306}}},"base_url":"{{ services.appserver.url }}"}'
+    depends_on:
       - database
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     xdebug: true
     build:
       artifact:
@@ -30,15 +28,12 @@ tooling:
   bee:
     service: appserver
     description: Run Bee inside the appserver service.
+    wrapper: true
     cmds:
       - bee
-  composer:
-    service: appserver
-    description: Run Composer inside the appserver service.
-    cmds:
-      - composer
   php:
     service: appserver
     description: Run the PHP CLI inside the appserver service.
+    wrapper: true
     cmds:
       - php

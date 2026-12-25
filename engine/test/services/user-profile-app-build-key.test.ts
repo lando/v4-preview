@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 import { landofileRuntimeInputs } from "../../src/composition.ts";
@@ -13,6 +12,7 @@ import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { appSteps } from "../../src/services/build-app-plan.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 test.each([
   ["VALUE: first", "VALUE: second", false],
@@ -27,7 +27,9 @@ test.each([
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   });
   const layer = AppPlannerLayer.layer.pipe(
-    Layer.provide(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer)),
+    Layer.provide(
+      Layer.mergeAll(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer), pathsServiceLayer()),
+    ),
   );
   const keyFor = async (env: string) => {
     await writeFile(
@@ -48,7 +50,7 @@ test.each([
           ports: { ...landofileRuntimeInputs().ports, resolveUserIncludesDir: () => includesRoot },
           stateStore,
         });
-        return yield* (yield* AppPlanner).plan(landofile, TestRuntimeProvider.capabilities);
+        return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
       }).pipe(Effect.provide(layer)),
     );
     const steps = appSteps(plan);

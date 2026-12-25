@@ -1,19 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { Deferred, Effect, Fiber, Semaphore } from "effect";
-
 import { FileNotFoundError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, ServiceName, type StartedService } from "@lando/sdk/schema";
+import { AbsolutePath, ServiceName, type StartedService } from "@lando/sdk/schema";
 import type { StateBucket } from "@lando/sdk/services";
-import { makeTestCertificateAuthority } from "@lando/sdk/test";
-
+import { makeTestCertificateAuthority, makeTestPrivilegeService } from "@lando/sdk/test";
+import { Deferred, Effect, Fiber, Semaphore } from "effect";
 import type { SchemeProbe } from "../src/port-acquisition.ts";
-import { defaultDomainFile, routeFile } from "../src/proxy-paths.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
+import { defaultDomainFile, routeFile } from "../src/proxy-paths.ts";
 import { routeReloadLockKey } from "../src/route-reload-state.ts";
 import { makeApplyRuntime } from "./apply-runtime-fixture.ts";
+import { routeOwner } from "./route-owner-fixture.ts";
 
-const app = AppId.make("race");
+const app = routeOwner("race");
 const paths = { platform: "win32", globalAppRoot: "/lando/global" } as const;
 const config = { defaultDomain: "lndo.site" };
 const route = [
@@ -48,6 +47,8 @@ const makeSharedStateStore = (onAttempt: (count: number) => Effect.Effect<void>)
             values.set(key, next);
             return next;
           }),
+        mutate: () => Effect.die("this fixture does not support mutate"),
+        transition: () => Effect.die("this fixture does not support transition"),
         modify: (f) =>
           Effect.sync(() => {
             const [result, next] = f(current());
@@ -67,7 +68,7 @@ const makeSharedStateStore = (onAttempt: (count: number) => Effect.Effect<void>)
           locks.set(key, lock);
         }
         if (key === routeReloadLockKey()) {
-          expect(options?.timeoutMs).toBe(120_000);
+          expect(options?.wait).toBe("operation");
           attempts++;
           yield* onAttempt(attempts);
         }
@@ -130,6 +131,7 @@ const makeHarness = () => {
             name: "traefik",
             state: "running",
             connections: [],
+            routes: [],
             endpoints: ["http://127.0.0.1:38080", "https://127.0.0.1:38443"],
           },
         ];
@@ -145,6 +147,7 @@ const makeHarness = () => {
       }),
   };
   const socketProxy = {
+    userDataRoot: "/lando",
     user: "test",
     hasHostSystemd: () => false,
     exists: () => Effect.succeed(false),
@@ -158,7 +161,9 @@ const makeHarness = () => {
         throw new Error("unused");
       },
     },
-    privilege: { elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
+    privilege: makeTestPrivilegeService({
+      elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+    }),
     classifyOverride: highPortOverride,
   };
   const makeRouter = () =>

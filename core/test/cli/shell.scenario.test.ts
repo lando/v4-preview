@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { type Context, DateTime, Effect, Layer, Redacted, Stream } from "effect";
-
+import { join } from "node:path";
 import { shellApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError, ShellRequiresTtyError } from "@lando/core/errors";
 import {
@@ -23,6 +19,7 @@ import {
   AppPlanner,
   DeprecationService,
   LandofileService,
+  PathsService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   SecretStore,
@@ -30,18 +27,27 @@ import {
   ShellRunner,
 } from "@lando/core/services";
 import { AGENT_CONTEXT_ENV_ALLOWLIST as AGENT_ENV_NAMES } from "@lando/engine/config/agent-env";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
 import { registerBuiltInContractDeprecations } from "@lando/engine/deprecation/built-in-contracts";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
+import { makeLandoPaths } from "@lando/paths";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, type Context, Effect, Exit, Layer, Stream } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
-import { appShellSpec } from "../../src/cli/command-specs/app/shell.ts";
-import { DEFAULT_SERVICE_LOGIN_SHELL } from "../../src/cli/service-login-shell.ts";
+import { appShellSpec } from "../../src/cli/command-specs/app-exec.ts";
+import { DEFAULT_SERVICE_LOGIN_SHELL, SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
 import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 
+import { withEnvVar } from "../_support/temp-cwd.ts";
 import { emptyConfigServiceLayer } from "./agent-env-test-config.ts";
+import { runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
 const providerId = ProviderId.make("lando");
 
 const capabilities: ProviderCapabilities = {
@@ -51,6 +57,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -59,7 +66,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -70,50 +76,34 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-  source: "shell.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+  });
 
 const web = servicePlan("web");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("shell-scenario"),
   name: "shell-scenario",
   slug: "shell-scenario",
   root: AbsolutePath.make("/tmp/shell-scenario"),
   provider: providerId,
+  primaryService: web.name,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimeProviderShape => {
   const base: RuntimeProviderShape = {
@@ -125,14 +115,13 @@ const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimePro
     capabilities,
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () => Effect.die("not used"),
     pullArtifact: () => Effect.die("not used"),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: () => Effect.die("not used"),
@@ -146,7 +135,7 @@ const fakeProvider = (overrides: Partial<RuntimeProviderShape> = {}): RuntimePro
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Effect.die("not used") as never,
     exportArtifact: () => Effect.die("not used") as never,
@@ -176,6 +165,7 @@ const layer = (
   shellRunner = shellRunnerLayer(),
 ) =>
   Layer.mergeAll(
+    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/shell-configured-data" })),
     Layer.succeed(
       LandofileService,
       LandofileService.of({ discover: Effect.succeed(literalLandofile(landofile, plan.root)) }),
@@ -183,12 +173,8 @@ const layer = (
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
       }),
     ),
@@ -207,6 +193,7 @@ const layer = (
 
 const layerWithPlan = (appPlan: AppPlan, provider: RuntimeProviderShape) =>
   Layer.mergeAll(
+    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/shell-configured-data" })),
     Layer.succeed(
       LandofileService,
       LandofileService.of({
@@ -216,12 +203,8 @@ const layerWithPlan = (appPlan: AppPlan, provider: RuntimeProviderShape) =>
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(appPlan)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, appPlan)),
       }),
     ),
@@ -298,6 +281,63 @@ describe("shellApp — shell modes", () => {
     ]);
   });
 
+  test("service mode refuses an app recorded on another engine before exec", async () => {
+    const observed: string[] = [];
+    const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
+    const provider = fakeProvider({
+      engineIdentity: engine("second"),
+      execStream: () => {
+        observed.push("execStream");
+        return Effect.die("A foreign engine must not run a shell.") as never;
+      },
+    });
+    const recorded = { ...currentTestPlan(plan), engineIdentity: engine("first") };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([providerId]),
+      readAppliedPlanStrict: () => Effect.succeed(recorded),
+      select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
+    });
+
+    const error = await Effect.runPromise(
+      Effect.flip(
+        shellApp({
+          service: "web",
+          io: { writeStdout: () => {}, writeStderr: () => {} },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/shell-configured-data" })),
+              Layer.succeed(
+                LandofileService,
+                LandofileService.of({
+                  discover: Effect.succeed(literalLandofile({ name: "shell-scenario" }, plan.root)),
+                }),
+              ),
+              Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
+              Layer.succeed(RuntimeProviderRegistry, registry),
+              shellRunnerLayer(),
+              Layer.succeed(
+                SecretStore,
+                SecretStore.of({
+                  id: "test",
+                  get: () => Effect.die("secret not expected"),
+                  has: () => Effect.succeed(false),
+                  list: Effect.succeed([]),
+                }),
+              ),
+              emptyConfigServiceLayer,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(error._tag).toBe("AppPlacementError");
+    expect(error.message).toContain("unix:///first/podman.sock");
+    expect(error.remediation).toContain("lando destroy --provider=lando --keep-data --yes");
+    expect(observed).toEqual([]);
+  });
+
   test("service mode respects an explicit shell override", async () => {
     const calls: Array<{ command: ReadonlyArray<string> }> = [];
     const provider = fakeProvider({
@@ -322,10 +362,13 @@ describe("shellApp — shell modes", () => {
     "service mode reports the planned cwd unless overridden by %s",
     async (cwd) => {
       // Given: a service whose planned working directory follows a moved app mount.
-      const movedPlan: AppPlan = {
+      const movedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
-        services: { [web.name]: { ...web, workingDirectory: PortablePath.make("/site/public") } },
-      };
+        services: {
+          [web.name]: makeServicePlanFixture({ ...web, workingDirectory: PortablePath.make("/site/public") }),
+        },
+        primaryService: plan.primaryService,
+      });
       let forwardedCwd: string | undefined;
       const provider = fakeProvider({
         execStream: (_target, command) => {
@@ -429,6 +472,58 @@ describe("shellApp — shell modes", () => {
     expect(captured).toEqual({ CLAUDECODE: "1" });
   });
 
+  test.each([
+    { noHistory: undefined, serviceEnv: {}, env: {}, expected: undefined },
+    { noHistory: false, serviceEnv: {}, env: {}, expected: undefined },
+    { noHistory: true, serviceEnv: {}, env: {}, expected: "" },
+    {
+      noHistory: true,
+      serviceEnv: Object.fromEntries(
+        Object.keys(SESSION_NO_HISTORY_ENV).map((key) => [key, "/service/history"]),
+      ),
+      env: {},
+      expected: "",
+    },
+    {
+      noHistory: true,
+      serviceEnv: { HISTFILE: "/home/node/service-history" },
+      env: {
+        ...Object.fromEntries(Object.keys(SESSION_NO_HISTORY_ENV).map((key) => [key, "/exec/history"])),
+        KEEP: "value",
+      },
+      expected: "",
+    },
+  ])(
+    "service mode applies the session history policy %j",
+    async ({ noHistory, serviceEnv, env, expected }) => {
+      const appPlan = { ...plan, services: { [web.name]: { ...web, environment: serviceEnv } } };
+      const calls: Array<Readonly<Record<string, string>> | undefined> = [];
+      const provider = fakeProvider({
+        execStream: (_target, command) => {
+          calls.push(command.env);
+          return Stream.make({ exitCode: 0 });
+        },
+      });
+
+      await Effect.runPromise(
+        shellApp({
+          service: "web",
+          ...(noHistory === undefined ? {} : { noHistory }),
+          env,
+          io: { writeStdout: () => {}, writeStderr: () => {} },
+        }).pipe(Effect.provide(layerWithPlan(appPlan, provider))),
+      );
+
+      expect(calls).toHaveLength(1);
+      if (expected === undefined) {
+        for (const key of Object.keys(SESSION_NO_HISTORY_ENV)) expect(calls[0] ?? {}).not.toHaveProperty(key);
+      } else {
+        expect(calls[0]).toMatchObject(SESSION_NO_HISTORY_ENV);
+        if ("KEEP" in env) expect(calls[0]?.KEEP).toBe("value");
+      }
+    },
+  );
+
   test("service mode preserves UTF-8 characters split across exec chunks", async () => {
     let stdout = "";
     const decoder = new TextDecoder();
@@ -461,7 +556,7 @@ describe("shellApp — shell modes", () => {
     let stdout = "";
     let stderr = "";
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([Redacted.make(secret)]),
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new TextEncoder().encode(secret.slice(0, 7)) },
@@ -495,7 +590,7 @@ describe("shellApp — shell modes", () => {
     const output = { stdout: [] as number[], stderr: [] as number[] };
     const encoder = new TextEncoder();
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([Redacted.make(secret)]),
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new Uint8Array([0xff, 0xc3, 0x28]) },
@@ -604,6 +699,62 @@ describe("shellApp — shell modes", () => {
 
     expect(raw).toBe(false);
   });
+
+  test.each([false, true])(
+    "service shell flushes held output before provider release on output-only EOF, aborted=%s",
+    async (aborted) => {
+      const controller = new AbortController();
+      const rawModes: boolean[] = [];
+      const stdout: number[] = [];
+      const payload = new TextEncoder().encode("held-prefix");
+      let outputAtRelease: readonly number[] | undefined;
+      const provider = fakeProvider({
+        readContainerSecrets: () => Effect.succeed(containerHolding(["held-prefix-of-secret"])),
+        execStream: () =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  outputAtRelease = [...stdout];
+                }),
+              );
+              if (aborted) controller.abort();
+              return { kind: "stdout" as const, chunk: payload };
+            }),
+          ),
+      });
+
+      const exit = await Effect.runPromiseExit(
+        shellApp({
+          service: "web",
+          signal: controller.signal,
+          io: {
+            writeStdout: (chunk) =>
+              stdout.push(...(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk)),
+            writeStderr: () => {},
+            stdin: (async function* () {})(),
+            stdinIsTTY: () => true,
+            setStdinRawMode: (raw) => {
+              rawModes.push(raw);
+            },
+          },
+        }).pipe(
+          Effect.provide(layer(undefined, provider)),
+          Effect.provideService(RedactionService, makeRedactionService()),
+        ),
+      );
+
+      if (Exit.isSuccess(exit)) throw new TypeError("service shell completed without an exit");
+      if (aborted) expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      else
+        expect(exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error)).toMatchObject([
+          { _tag: "ServiceExecError", service: "web" },
+        ]);
+      expect(rawModes).toEqual([true, false]);
+      expect(stdout).toEqual([...payload]);
+      expect(outputAtRelease).toEqual([...payload]);
+    },
+  );
 
   test("defaults to host mode (no --service) and routes through ShellRunner.interactive", async () => {
     const specs: ShellInteractiveSpec[] = [];
@@ -799,6 +950,27 @@ describe("shellApp — shell modes", () => {
     expect(spec.cwd).toBe("/tmp/other");
   });
 
+  test.each([undefined, "caller-pwd", ""])(
+    "host mode leaves inheritance to ShellRunner while preserving explicit PWD %j",
+    async (pwd) => {
+      // Given
+      const env = { CALLER_VALUE: "kept", ...(pwd === undefined ? {} : { PWD: pwd }) };
+      // When
+      const spec = await withEnvVar("PWD", "/inherited-launch-directory", () =>
+        hostSpec({ cwd: "/tmp/other", env }),
+      );
+      // Then
+      expect(spec.cwd).toBe("/tmp/other");
+      expect(spec.env?.PWD).toBe(pwd);
+      expect(spec.env?.CALLER_VALUE).toBe("kept");
+      expect(
+        Object.keys(spec.env ?? {})
+          .filter((key) => !key.startsWith("LANDO_") && key !== "LANDO")
+          .sort(),
+      ).toEqual(Object.keys(env).sort());
+    },
+  );
+
   test("reserved LANDO_* env wins over caller options.env", async () => {
     const spec = await hostSpec({
       env: {
@@ -827,6 +999,7 @@ describe("shellApp — shell modes", () => {
   test("default host mode persists history under a per-app HISTFILE path", async () => {
     const spec = await hostSpec();
     expect(spec.historyFile).toMatch(/[/\\]shell[/\\].+[/\\]history$/);
+    expect(spec.historyFile).toStartWith("/tmp/shell-configured-data/");
     expect(spec.env?.HISTFILE).toBeUndefined();
   });
 
@@ -868,7 +1041,7 @@ describe("shellApp — shell modes", () => {
 
 describe("lando shell — CLI surface", () => {
   test("registers `shell` and `app:shell` as a top-level alias and native id", () => {
-    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:shell")?.spec ?? appShellSpec)).toContain(
+    expect(resolveTopLevelAliases(resolveBuiltInCommand("app:shell")?.meta ?? appShellSpec)).toContain(
       "shell",
     );
     expect(resolveTopLevelAliases(appShellSpec)).toContain("shell");
@@ -888,8 +1061,6 @@ describe("lando shell — CLI surface", () => {
 });
 
 describe("lando shell — CLI argv parsing", () => {
-  const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
   const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-shell-argv-")));
     try {
@@ -900,19 +1071,7 @@ describe("lando shell — CLI argv parsing", () => {
     }
   };
 
-  const runCli = async (
-    args: ReadonlyArray<string>,
-    cwd: string,
-  ): Promise<{ readonly exitCode: number; readonly stderr: string }> => {
-    const proc = Bun.spawn({
-      cmd: [process.execPath, cliEntry, ...args],
-      cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    return { exitCode, stderr };
-  };
+  const runCli = (args: ReadonlyArray<string>, cwd: string) => runSource({ root: cwd }, args);
 
   test("rejects a bare positional service name instead of silently opening a host shell", async () => {
     await withTempApp(async (dir) => {
@@ -950,4 +1109,5 @@ describe("lando shell — CLI argv parsing", () => {
     });
   }, 30_000);
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";

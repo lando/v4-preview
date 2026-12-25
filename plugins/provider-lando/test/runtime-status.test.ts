@@ -1,15 +1,13 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AppId } from "@lando/sdk/schema";
+import { Effect } from "effect";
 import type { PodmanServiceRunner, PodmanServiceSpec } from "../src/podman-service-runner.ts";
 import { probeRuntimeServiceStatus } from "../src/runtime-status.ts";
 
@@ -41,6 +39,7 @@ const serviceRunner = (options: {
   launch: () => Effect.succeed(9999),
   isAlive: (pid) => Effect.succeed(options.alivePids?.has(pid) ?? false),
   isServiceProcess: (pid) => Effect.succeed(options.servicePids?.has(pid) ?? false),
+  isDescendant: () => Effect.succeed(false),
   ...(options.matchingPids === undefined
     ? {}
     : {
@@ -50,6 +49,35 @@ const serviceRunner = (options: {
 });
 
 describe("probeRuntimeServiceStatus", () => {
+  test.each([true, undefined])(
+    "does not report descendants or unreadable ancestry as orphans (%s)",
+    async (descendant) => {
+      const dir = await mkdtemp(join(tmpdir(), "lando-runtime-ancestry-"));
+      try {
+        const pidPath = join(dir, "podman.pid");
+        await writeFile(pidPath, "1500");
+        const status = await Effect.runPromise(
+          probeRuntimeServiceStatus({
+            podmanApi: reachableApi(),
+            spec: spec(dir),
+            pidPath,
+            serviceRunner: {
+              ...serviceRunner({
+                alivePids: new Set([1500, 1512]),
+                servicePids: new Set([1500]),
+                matchingPids: [1500, 1512],
+              }),
+              isDescendant: () => Effect.succeed(descendant),
+            },
+          }),
+        );
+        expect(status.ownedServiceProcess).toBe(true);
+        expect(status.orphanPids).toBeUndefined();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
   test("running/socketReachable=false when podmanApi.info fails", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-runtime-status-"));
     try {
@@ -196,15 +224,15 @@ describe("provider-lando runtime status", () => {
       }),
     );
     const result = await Effect.runPromise(
-      Effect.result(provider.readAppEnvironment({ app: AppId.make("stopped-app") }, {})),
+      Effect.result(provider.readContainerSecrets({ app: AppId.make("stopped-app") }, { services: ["web"] })),
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
+      failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
     });
     expect(starts).toBe(0);
   });
-  test("getStatus returns narrow {running, message} shape matching reachability", async () => {
+  test("getStatus returns narrow {state, message} shape matching reachability", async () => {
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         sanitizeAppliedPlan: stripHostProxyRunLando,
@@ -215,9 +243,36 @@ describe("provider-lando runtime status", () => {
 
     const status = await Effect.runPromise(provider.getStatus);
 
-    expect(Object.keys(status).sort()).toEqual(["message", "running"]);
-    expect(status.running).toBe(true);
+    expect(Object.keys(status).sort()).toEqual(["message", "state"]);
+    expect(status.state).toBe("running");
     expect(status.message).toContain("runtime socket reachable");
+  });
+
+  test("getStatus reports only the current amd64 registration without declaring emulation", async () => {
+    const host = { arch: "arm64", os: "linux", emulatedArchitectures: ["linux/amd64"] };
+    let calls = 0;
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        sanitizeAppliedPlan: stripHostProxyRunLando,
+        platform: "darwin",
+        arch: "arm64",
+        podmanApi: {
+          ...reachableApi(),
+          info: Effect.sync(() => {
+            calls++;
+            return { host };
+          }),
+        },
+      }),
+    );
+    const initialCalls = calls;
+    const ready = { state: "running", message: "runtime socket reachable" } as const;
+    const registered = { ...ready, amd64Registration: "status-check" };
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(registered);
+    host.emulatedArchitectures = [];
+    expect(await Effect.runPromise(provider.getStatus)).toEqual(ready);
+    expect(calls - initialCalls).toBe(2);
+    expect(provider.capabilities.architectureEmulation).toBe(false);
   });
 
   test("teardownRuntimeService is a no-op when provider is not managing a runtime", async () => {
@@ -231,6 +286,6 @@ describe("provider-lando runtime status", () => {
 
     const result = await Effect.runPromise(provider.teardownRuntimeService);
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
   });
 });

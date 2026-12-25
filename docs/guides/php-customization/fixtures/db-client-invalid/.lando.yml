@@ -1,6 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.app.dbClient
 name: php-db-client-invalid
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
-    db_client: "nope"
+    dbClient: "nope"

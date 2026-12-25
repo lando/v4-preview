@@ -1,7 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.healthcheck@services.web.healthcheck.url
 name: unsupported-http
 services:
   web:
     type: node:lts
     healthcheck:
       kind: http
-      url: http://localhost/health

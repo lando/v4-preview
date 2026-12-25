@@ -1,5 +1,5 @@
 name: in-container-context-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true

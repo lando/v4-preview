@@ -2,9 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { DateTime, Effect, Fiber, Layer, Queue, Stream } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { ProviderInternalError } from "@lando/sdk/errors";
@@ -16,65 +13,57 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
 import {
-  type ArtifactBuildSpec,
+  type ArtifactBuildRequest,
   BuildOrchestrator,
   EventService,
   PathsService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
+import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { BuildOwner } from "../../src/services/build-owner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
+
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 
 const providerId = ProviderId.make("test");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "build-orchestrator-app.test",
-  runtime: 4 as const,
-};
 
-const service = (name: string, milliseconds: number): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  primary: name === "appserver",
-  artifact: { kind: "ref" as const, ref: `test/${name}:latest` },
-  environment: name === "node" ? { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" } : {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {
-    "@lando/core/service-features": {
-      buildSteps: [
-        { id: "dependencies", phase: "app", command: { command: ["sleep", String(milliseconds)] } },
-      ],
+const service = (name: string, milliseconds: number): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact: { kind: "ref" as const, ref: `test/${name}:latest` },
+    environment: name === "node" ? { DB_PASSWORD: "bare-db-password", APP_REGION: "us-east-1" } : {},
+    extensions: {
+      "@lando/core/service-features": {
+        buildSteps: [
+          { id: "dependencies", phase: "app", command: { command: ["sleep", String(milliseconds)] } },
+        ],
+      },
     },
-  },
-});
+  });
 
 const services = [service("appserver", 500), service("node", 500), service("python", 350)];
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("three-service-build"),
   name: "Three service build",
   slug: "three-service-build",
   root: AbsolutePath.make("/tmp/three-service-build"),
   provider: providerId,
   services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const withTempRoots = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-app-build-")));
@@ -99,27 +88,15 @@ const makeLayer = (provider: RuntimeProviderShape) => {
   const paths = Layer.succeed(PathsService, makeLandoPaths());
   const registry = Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      appliedPlansFor: () => Effect.succeed([]),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
-  const redaction = Layer.succeed(
+  // Live registry: values registered by the build's own redaction scope must apply.
+  const redaction = Layer.effect(
     RedactionService,
-    RedactionService.of({
-      ...makeRedactionService(),
-      payloadValues: (options) => Effect.succeed(() => ["topsecret", ...(options?.redactionTokens ?? [])]),
-      forProfile: (profile, options) =>
-        Effect.succeed(
-          createRedactor(profile, {
-            values: ["topsecret", ...(options?.redactionTokens ?? [])],
-          }),
-        ),
-    }),
+    Effect.sync(() => makeRedactionService()),
   );
   const dependencies = Layer.mergeAll(LandoEventService.layer, paths, registry, stateStoreLayer, redaction);
   return Layer.mergeAll(dependencies, BuildOrchestratorLayer.layer.pipe(Layer.provide(dependencies)));
@@ -128,11 +105,88 @@ const makeLayer = (provider: RuntimeProviderShape) => {
 const outputStream = (name: string, delay: number, exitCode: number) =>
   Stream.make({
     kind: "stdout" as const,
-    chunk: new TextEncoder().encode(`${name} topsecret bare-db-password us-east-1\n`),
+    chunk: new TextEncoder().encode(`${name} bare-db-password us-east-1\n`),
   }).pipe(Stream.concat(Stream.fromEffect(Effect.sleep(`${delay} millis`).pipe(Effect.as({ exitCode })))));
 
 describe("BuildOrchestrator app phase", () => {
-  test("runs three services concurrently, streams redacted detail, writes raw transcripts, and caches", async () => {
+  test("#2111 fails the service whose pull fails and aborts its running sibling", async () => {
+    const siblingStarted = Deferred.makeUnsafe<void>();
+    let siblingInterrupted = false;
+    const pullFailure = new ProviderInternalError({
+      providerId: "test",
+      operation: "pullArtifact",
+      message: "Image tag does not exist",
+      remediation: "Choose an existing image tag.",
+    });
+    const failing = service("appserver", 0);
+    const sibling: ServicePlan = makeServicePlanFixture({
+      ...service("node", 0),
+      extensions: {
+        "@lando/core/service-features": {
+          buildSteps: [{ id: "dependencies", phase: "build", command: { command: ["true"] } }],
+        },
+      },
+    });
+    const provider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+      pullArtifact: (input) =>
+        input.ref === "test/appserver:latest"
+          ? Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.fail(pullFailure)))
+          : Effect.succeed({ providerId, ref: input.ref }),
+      buildArtifact: () =>
+        Deferred.succeed(siblingStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              siblingInterrupted = true;
+            }),
+          ),
+        ),
+    } satisfies RuntimeProviderShape;
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          const queue = yield* events.subscribeQueue;
+          const orchestrator = yield* BuildOrchestrator;
+          const error = yield* Effect.flip(
+            orchestrator.build({
+              ...plan,
+              services: { [failing.name]: failing, [sibling.name]: sibling },
+            }),
+          );
+          return { error, events: [...(yield* Queue.clear(queue))] };
+        }),
+      ).pipe(Effect.provide(makeLayer(provider))),
+    );
+
+    expect(result.error).toBe(pullFailure);
+    expect(siblingInterrupted).toBe(true);
+    expect(
+      result.events
+        .filter((event) => event._tag === "task.fail")
+        .map((event) => [event.taskId, event.summary])
+        .sort(),
+    ).toEqual([
+      ["appserver", "Build appserver failed"],
+      ["node", "Build node aborted"],
+    ]);
+    expect(
+      result.events
+        .filter((event) => event._tag === "build-step-skip")
+        .map((event) => [event.serviceName, event.reason]),
+    ).toEqual([["node", "phase-aborted"]]);
+    expect(
+      result.events
+        .filter((event) => event._tag === "task.start")
+        .map((event) => event.taskId)
+        .sort(),
+    ).toEqual(["appserver", "node"]);
+  });
+
+  test("runs three services concurrently, streams redacted detail, writes redacted transcripts, and caches", async () => {
     await withTempRoots(async () => {
       // Given
       let active = 0;
@@ -141,6 +195,15 @@ describe("BuildOrchestrator app phase", () => {
       let detailDuringWork = false;
       const provider = {
         ...TestRuntimeProvider,
+        inspect: (target) =>
+          Effect.succeed({
+            app: target.app,
+            service: target.service,
+            providerId,
+            publications: { status: "unknown" },
+            status: "running",
+            containerId: `${target.service}-1`,
+          }),
         execStream: (
           target: { readonly service: ServiceName },
           command: { readonly command: ReadonlyArray<string> },
@@ -194,16 +257,16 @@ describe("BuildOrchestrator app phase", () => {
       expect(calls).toBe(3);
       const details = result.events.filter((event) => event._tag === "task.detail");
       expect(details).toHaveLength(3);
-      expect(JSON.stringify(details)).not.toContain("topsecret");
       expect(JSON.stringify(details)).not.toContain("bare-db-password");
       expect(JSON.stringify(details)).toContain("us-east-1");
       const starts = result.events.filter((event) => event._tag === "task.start");
       expect(starts).toHaveLength(6);
       for (const start of starts) {
-        expect(start.transcriptPath).toContain(`/builds/${String(plan.id)}/app/`);
-        expect(await readFile(String(start.transcriptPath), "utf8")).toContain("topsecret");
-        expect(await readFile(String(start.transcriptPath), "utf8")).toContain("bare-db-password");
-        expect(await readFile(String(start.transcriptPath), "utf8")).toContain("us-east-1");
+        expect(start.transcriptPath).toContain(`/builds/owners/${BuildOwner.fromPlan(plan).key}/app/`);
+        const transcript = await readFile(String(start.transcriptPath), "utf8");
+        expect(transcript).toContain("[redacted]");
+        expect(transcript).not.toContain("bare-db-password");
+        expect(transcript).toContain("us-east-1");
       }
       expect(result.events.filter((event) => event._tag === "task.complete")).toHaveLength(6);
       const skips = result.events.filter((event) => event._tag === "build-step-skip");
@@ -272,7 +335,7 @@ describe("BuildOrchestrator app phase", () => {
 describe("BuildOrchestrator artifact phase", () => {
   test("interrupts in-flight siblings on the first artifact failure", async () => {
     // Given
-    const artifactPlan: AppPlan = {
+    const artifactPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: Object.fromEntries(
         services.map((entry) => [
@@ -287,7 +350,8 @@ describe("BuildOrchestrator artifact phase", () => {
           },
         ]),
       ),
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let siblingInterrupted = false;
     const failure = new ProviderInternalError({
@@ -299,7 +363,7 @@ describe("BuildOrchestrator artifact phase", () => {
     });
     const provider = {
       ...TestRuntimeProvider,
-      buildArtifact: (spec: ArtifactBuildSpec) => {
+      buildArtifact: (spec: ArtifactBuildRequest) => {
         calls.push(String(spec.service));
         if (spec.service === ServiceName.make("appserver")) {
           return Effect.sleep("20 millis").pipe(Effect.andThen(Effect.fail(failure)));
@@ -330,8 +394,13 @@ describe("BuildOrchestrator artifact phase", () => {
     );
 
     // Then
-    expect(result.error).toBe(failure);
-    expect(calls).toEqual(["appserver", "node"]);
+    // Every dispatched provider failure is reconstructed through the build redactor.
+    expect(result.error).toMatchObject({
+      _tag: "ProviderInternalError",
+      operation: "buildArtifact",
+      message: "synthetic artifact failure",
+    });
+    expect(calls.sort()).toEqual(["appserver", "node"]);
     expect(siblingInterrupted).toBe(true);
     expect(
       result.events

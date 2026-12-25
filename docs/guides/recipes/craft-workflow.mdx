@@ -1,0 +1,236 @@
+---
+id: craft-workflow
+provider: test
+tags: [beta, docs, recipes, craft, lamp, php, mariadb]
+---
+
+# Run a Craft CMS site
+
+The `craft` recipe sets up Apache PHP and MariaDB for Craft CMS 5 and adds two commands: `lando craft` for the Craft CLI and `lando craft-install` to install Craft without prompts. Run these commands from your host terminal.
+
+## Create the app
+
+```sh
+lando init --recipe craft --name=craft-demo --yes
+cd craft-demo
+lando start
+```
+
+The named init creates `craft-demo/` and writes only `.lando.yml` there. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Craft's installer and web requests a 512M memory limit; [`ini:`](../services/php-settings.mdx) changes it. `--yes` keeps PHP 8.4, MariaDB 11.4, Composer 2, and the `web` webroot. Craft 5 needs PHP 8.2 or newer, so `--answer=php=8.1` is rejected.
+
+The recipe publishes only HTTPS. HTTP requests redirect to HTTPS. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `PRIMARY_SITE_URL`, the variable Craft reads for its site URL, carries that port too, and when the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Check it with:
+
+```sh
+lando exec appserver -- printenv PRIMARY_SITE_URL
+```
+
+## Install Craft
+
+Craft's installer asks questions, so run this in an interactive terminal:
+
+{/* lando-lint: not-e2e Craft's installer prompts need a terminal; e2e runs this command only without one (no-terminal) and the prompt-free install below (install-path) */}
+
+```sh
+lando create-project craftcms/craft "^5"
+```
+
+If Composer blocks a dependency because of a security advisory, leave the checks enabled. If you can fix the dependencies in the staged project, do that and rerun `lando create-project` with the same arguments. If the fix requires a newer starter, preserve the incomplete project and start in a new empty directory.
+
+`lando create-project` puts the Craft starter in the app root without overwriting `.lando.yml`, installs `vendor/` in place, and runs the starter's Composer hooks. They swap in the project's `composer.json`, generate Craft's application ID and security key, and start Craft's installer, which asks for:
+
+| Prompt | Answer |
+| --- | --- |
+| `Username` | Press Enter to keep `admin`, or type another name |
+| `Email` | The admin account's email |
+| `Password`, `Confirm` | The admin password, typed twice and not echoed |
+| `Site name` | Your site's name, for example `Craft Demo` |
+| `Site URL` | Press Enter to keep the URL Lando publishes for `appserver` |
+| `Site language` | Press Enter to keep `en` |
+
+`vendor/` lands in your project directory, so your editor reads the same packages PHP does.
+
+The installer doesn't ask for database settings. The recipe supplies them, so there is no `craft setup/db-creds` step and no `.env` to write by hand:
+
+| Setting | Value |
+| --- | --- |
+| Host | `database` |
+| Database | app name (here `craft-demo`) |
+| User | `lando` |
+| Password | `lando` |
+| Port | `3306` |
+
+Lando writes the host, port, database, user, and Craft's development defaults into a fenced block of `.env` on every start. The password is set in the `appserver` environment instead of the file. Craft adds `CRAFT_APP_ID`, `CRAFT_SECURITY_KEY`, and `PRIMARY_SITE_URL` below that block. [Write service settings to a dotenv file](../services/dotenv-files.mdx) covers the block.
+
+On Linux, the default `lando` provider, rootless `podman`, and rootful `podman` or `docker` run `lando craft`, `lando composer`, and `lando exec` as `www-data`, the account Apache uses to serve Craft, and make that account's writes belong to your host user. `.env`, `storage/`, and the project config Craft writes stay yours and writable by the site. Other providers and platforms keep their own command and ownership defaults, which [Who owns your app files](../services/file-ownership.mdx) covers.
+
+### Install without prompts
+
+Craft's installer needs a terminal. In a script or CI job it stops with `Invalid options`, so skip the starter's hooks and give `lando craft-install` every answer instead. Run this from a POSIX shell (WSL on Windows) with `openssl` on your path. The password stays out of shell history, but it's on the command line, so process lists can see it while the install runs.
+
+```sh
+lando create-project craftcms/craft "^5" --no-scripts
+CRAFT_ADMIN_PASSWORD="$(openssl rand -base64 18)"
+printf 'Save this Craft admin password: %s\n' "$CRAFT_ADMIN_PASSWORD"
+lando craft-install \
+  --email=admin@example.com \
+  --username=admin \
+  --password="$CRAFT_ADMIN_PASSWORD" \
+  --site-name="Craft Demo"
+unset CRAFT_ADMIN_PASSWORD
+```
+
+`lando craft-install` runs `php craft install --interactive=0` with `--site-url` set to the URL Lando publishes for `appserver`, followed by your options, so it never prompts, even in a terminal. It generates Craft's keys too. `--no-scripts` leaves the starter's `composer.json.default` beside `composer.json`. The two differ only in scripts Composer runs when it creates a project, and Composer reads only `composer.json`.
+
+## Check the tools and the site
+
+```sh
+lando craft help
+lando mariadb -e 'SELECT username, email FROM users;'
+```
+
+`lando craft help` prints `Welcome to Craft CMS version` with the installed 5.x version, then lists the CLI commands. Craft has no `--help` or `--version` flag, so use `lando craft help <command>` for one command's options. The query's output includes `admin`. If you init with `--answer=database=mysql:8.0`, use `lando mysql` instead of `lando mariadb`.
+
+Open the HTTPS URL `lando info` prints. A fresh install serves "Welcome to Craft CMS". Add `/admin` to the URL for the control panel and sign in with the admin username and password you chose.
+
+## Add a plugin
+
+```sh
+lando composer require craftcms/ckeditor
+lando craft plugin/install ckeditor
+lando craft plugin/list
+```
+
+`plugin/list` shows `ckeditor` as installed and enabled.
+
+## Export and import the database
+
+Import runs the dump's SQL, which can change or replace existing data. Export first if you need to keep it.
+
+```sh
+lando db:export craft.sql.gz
+lando db:import craft.sql.gz --yes
+lando craft clear-caches/all
+```
+
+The app has one database service, so neither command needs `--service`. `.gz` dumps compress and decompress on the way through. Importing into a non-empty database asks first, and `--yes` skips the prompt. Clear the caches after an import so Craft stops serving pages built from the old data.
+
+Take a snapshot before you add a plugin or update Craft. Run the second command only to roll back:
+
+```sh
+lando db:snapshot --label before-update
+lando db:restore before-update --yes
+```
+
+`db:restore` takes the label or the id `lando db:snapshots` lists. It asks before it replaces data, and `--yes` skips the prompt. Clear the caches after a restore too.
+
+[Import and export app databases](../tooling/db-import-export.mdx) covers the other dump formats and the recovery snapshot `db:import` takes.
+
+## Check the config
+
+The recipe's init declares the Craft tooling, the dotenv block, and the site URL variable in `.lando.yml`. This run repeats the init and checks the planned config, which is not a running site:
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <Variable name="appName" value="craft-demo" display="craft-demo" />
+      <Run command="lando init --recipe craft --name={{appName}} --yes" />
+    </Step>
+    <Step name="confirm-config">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"web\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"allowOverride\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"craft-install\":\\s*\\{[^}]*\"--site-url=\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PRIMARY_SITE_URL\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"CRAFT_DB_DATABASE\":\\s*\"\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"create-project\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="install-path" layer="e2e" timeout={900000} render={false} reason="Live regression for the install, ownership, web, plugin, and database steps">
+    <Step name="scaffold">
+      <Run command="lando init --recipe craft --name=craft-demo --yes" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando exec appserver -- printenv PRIMARY_SITE_URL" expect={{ stdout: { regex: "^https://craft-demo\\.lndo\\.site(?::[0-9]+)?/?\\s*$" } }} />
+    </Step>
+    <Step name="install">
+      <Run command={`lando create-project craftcms/craft "^5" --no-scripts`} />
+      <Run command="lando craft-install --email=admin@example.com --username=admin --password=Aa1-craft-e2e-only --site-name=Craft" />
+    </Step>
+    <Hidden reason="The recipe keeps its dotenv block and the database password stays in the container environment, so no setup/db-creds step is needed, and Craft adds its own keys and URL below the block">
+      <Step name="settings">
+        <Verify file="craft-demo/.env" expect={{ regex: "^# >>> lando:dotenv >>>\n[\\s\\S]*CRAFT_DB_DATABASE=craft-demo\n[\\s\\S]*CRAFT_DB_SERVER=database\n[\\s\\S]*# <<< lando:dotenv <<<\n[\\s\\S]*CRAFT_SECURITY_KEY=[^\n]+\n" }} />
+        <Verify command="lando exec appserver -- printenv CRAFT_DB_PASSWORD" expect={{ stdout: { regex: "^lando\\s*$" } }} />
+        <Verify command={`lando exec appserver -- sh -c 'test -n "$PRIMARY_SITE_URL" && grep -Fxq -e "PRIMARY_SITE_URL=$PRIMARY_SITE_URL" -e "PRIMARY_SITE_URL=\${PRIMARY_SITE_URL%/}/" .env'`} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Ownership claim: files Craft writes belong to the host user">
+      <Step name="ownership">
+        <Verify command={`lando exec appserver -- sh -c 'test "$(stat -c %u .env)" = "$(stat -c %u .lando.yml)" && test "$(stat -c %u storage/runtime)" = "$(stat -c %u .lando.yml)"'`} />
+      </Step>
+    </Hidden>
+    <Step name="tools">
+      <Verify command="lando craft help" expect={{ stdout: { regex: "Welcome to Craft CMS version" } }} />
+      <Verify command={`lando mariadb -e "SELECT username, email FROM users;"`} expect={{ stdout: { regex: "admin" } }} />
+      <Verify command="lando craft clear-caches/all" />
+    </Step>
+    <Step name="site">
+      <Verify command={`lando exec appserver -- curl -s http://127.0.0.1/`} expect={{ stdout: { regex: "Welcome to Craft CMS" } }} />
+      <Verify command={`lando exec appserver -- curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/admin/login`} expect={{ stdout: { regex: "200" } }} />
+    </Step>
+    <Step name="plugin">
+      <Run command="lando composer require craftcms/ckeditor" />
+      <Run command="lando craft plugin/install ckeditor" />
+      <Verify command="lando craft plugin/list" expect={{ stdout: { regex: "ckeditor" } }} />
+    </Step>
+    <Step name="database">
+      <Run command="lando db:export craft.sql.gz" />
+      <Run command="lando db:import craft.sql.gz --yes" />
+      <Run command="lando craft clear-caches/all" />
+      <Run command="lando db:snapshot --label before-update" />
+      <Run command="lando db:restore before-update --yes" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge --format=json" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="no-terminal" layer="e2e" timeout={600000} render={false} reason="Tripwire for the Install without prompts claim: with no terminal, the starter's hooks stop at Craft's installer with Invalid options">
+    <Step name="scaffold">
+      <Run command="lando init --recipe craft --name=craft-noterm --yes" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="hooks-stop-at-the-installer">
+      <Verify command={`lando create-project craftcms/craft "^5"`} expectExit={1} expect={{ anyOf: [{ stdout: { regex: "Invalid options:[\\s\\S]*--username" } }, { stderr: { regex: "Invalid options:[\\s\\S]*--username" } }] }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge --format=json" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Destroy the app
+
+```sh
+lando destroy --keep-data
+```
+
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
+
+## Next
+
+- [Craft CMS recipe](../../../recipes/craft/README.mdx)
+- [Run the LAMP recipe](./lamp-workflow.mdx)
+- [Who owns your app files](../services/file-ownership.mdx)
+- [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension) that a Craft plugin needs
+- [Exclude paths from the app mount](../setup/file-sync-excludes.mdx) to give a service its own copy of a directory

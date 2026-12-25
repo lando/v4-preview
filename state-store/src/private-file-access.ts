@@ -7,7 +7,12 @@ import {
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
 
-export type OwnerOnlyFileAccess = (path: string) => Promise<void>;
+/**
+ * Restricts a file or directory to the current user. On Windows a directory's rule is inherited, so
+ * whatever is created in it is private to the same user and stays usable. `"directory"` also refuses a
+ * path that is not a directory and, when verifying, one whose rule is not inherited.
+ */
+export type OwnerOnlyFileAccess = (path: string, kind?: "directory") => Promise<void>;
 
 export interface PrivateFileAccess {
   readonly enforce: OwnerOnlyFileAccess;
@@ -23,11 +28,13 @@ export interface PrivateFileAccessOptions {
 
 export class PrivateFileAccessError extends Error {
   readonly path: string;
+  readonly reason: "failed" | "timeout";
 
-  constructor(path: string) {
+  constructor(path: string, cause?: unknown) {
     super(`Failed to verify private file access: ${path}`);
     this.name = "PrivateFileAccessError";
     this.path = path;
+    this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
   }
 }
 
@@ -92,18 +99,18 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
         powershellPath,
       });
       return {
-        enforce: async (path: string) => {
+        enforce: async (path, kind) => {
           try {
-            await worker.enforce(path);
-          } catch {
-            throw new PrivateFileAccessError(path);
+            await worker.enforce(path, kind);
+          } catch (cause) {
+            throw new PrivateFileAccessError(path, cause);
           }
         },
-        verify: async (path: string) => {
+        verify: async (path, kind) => {
           try {
-            await worker.verify(path);
-          } catch {
-            throw new PrivateFileAccessError(path);
+            await worker.verify(path, kind);
+          } catch (cause) {
+            throw new PrivateFileAccessError(path, cause);
           }
         },
         close: worker.close,

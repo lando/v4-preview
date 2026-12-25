@@ -5,11 +5,11 @@ import {
   SecretStoreUnavailableError,
 } from "@lando/sdk/errors";
 import { AppPlan, CurrentExecutableAppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
-import { containerCreateBodyFragment, mergeAppliedPlan } from "../src/plan.ts";
-import { bringUp } from "../src/podman/bring-up.ts";
-import { renderCompose } from "../src/podman/compose.ts";
+import { Effect, Result, Schema } from "effect";
+import { mergeAppliedPlan } from "../src/plan.ts";
+import { containerCreateBodyFragment } from "../src/service-create-request.ts";
 import { ctx, fakeEngine, legacyPlan, plan, service, withService } from "./fixtures/environment-values.ts";
+import { bringUp } from "./support/service-creation.ts";
 
 const bindingService = {
   ...service,
@@ -146,6 +146,48 @@ test.each(["TOKEN", "URL"])(
   },
 );
 
+test("a service variable name containing = fails before any resolution or resource mutation", async () => {
+  // Given
+  const desired = {
+    ...plan,
+    services: { [service.name]: { ...service, environment: { "EXAMPLE=": "value-canary" } } },
+  };
+  const fake = fakeEngine();
+  let resolutions = 0;
+  // When
+  const error = await Effect.runPromise(
+    Effect.flip(
+      bringUp(desired, {
+        api: fake.api,
+        ctx,
+        resolveServiceEnvironment: () => {
+          resolutions += 1;
+          return Effect.succeed({ "EXAMPLE=": "value-canary" });
+        },
+      }),
+    ),
+  );
+  // Then
+  expect(error).toBeInstanceOf(PlanReplanRequiredError);
+  expect(error.message).toContain("web");
+  expect(JSON.stringify(error)).not.toContain("value-canary");
+  expect(resolutions).toBe(0);
+  expect(fake.mutations()).toEqual([]);
+});
+
+test("direct create payload keeps dotted names and = in values but refuses = in a name", () => {
+  // Given
+  const assignable = { ...service, environment: { "app.mode-name": "a=b" } };
+  const ambiguous = { ...service, environment: { "EXAMPLE=": "value" } };
+  // When / Then
+  expect(Result.getOrThrow(containerCreateBodyFragment(withService(assignable), assignable)).Env).toEqual([
+    "app.mode-name=a=b",
+  ]);
+  expect(() =>
+    containerCreateBodyFragment({ ...plan, services: { [ambiguous.name]: ambiguous } }, ambiguous),
+  ).toThrow(PlanReplanRequiredError);
+});
+
 test("direct create payload cannot bypass legacy eligibility even with a concrete environment", () => {
   // Given / When / Then
   expect(() => containerCreateBodyFragment(legacyPlan(), service, { environment: {} })).toThrow(
@@ -176,6 +218,8 @@ test("resource-only legacy apply cannot create a missing volume", async () => {
         api: {
           request: (request) => {
             calls.push(request.method);
+            if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+              return Effect.succeed({ status: 200, body: "[]" });
             return Effect.succeed({ status: 404, body: "{}" });
           },
         },
@@ -198,6 +242,8 @@ test("service-less legacy apply creates no network because no service joins one"
       api: {
         request: (request) => {
           calls.push(`${request.method} ${request.path}`);
+          if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+            return Effect.succeed({ status: 200, body: "[]" });
           return Effect.succeed({ status: 404, body: "{}" });
         },
       },
@@ -223,6 +269,8 @@ test("resource-only legacy reuse observes existing volumes without recreating th
       api: {
         request: (request) => {
           calls.push(request.method);
+          if (request.method === "GET" && request.path.startsWith("/containers/json?"))
+            return Effect.succeed({ status: 200, body: "[]" });
           return Effect.succeed({ status: 200, body: "{}" });
         },
       },
@@ -258,31 +306,11 @@ test("partial apply cannot certify retained legacy services", () => {
   const retained = { ...service, name: ServiceName.make("old") };
   const previous = { ...legacyPlan(), services: { [retained.name]: retained } };
   // When
-  const merged = mergeAppliedPlan(previous, plan, false);
+  const merged = mergeAppliedPlan(previous, plan);
   // Then
   expect(merged.services[retained.name]).toBe(retained);
   expect(merged).not.toHaveProperty("valueModel");
   expect(() => containerCreateBodyFragment(merged, retained)).toThrow(PlanReplanRequiredError);
-  expect(mergeAppliedPlan(previous, plan, true).valueModel).toBe(1);
-  expect(mergeAppliedPlan(legacyPlan(), plan, false).valueModel).toBe(1);
-});
-
-test("compose preview explicitly lowers typed descriptors as quoted data without lookup", () => {
-  // Given
-  const desired = withService(bindingService);
-  // When
-  const yaml = renderCompose(desired, ctx);
-  const document = Bun.YAML.parse(yaml);
-  // Then
-  expect(document).toMatchObject({
-    services: {
-      web: {
-        environment: {
-          TOKEN: JSON.stringify(bindingService.environment.TOKEN),
-          URL: JSON.stringify(bindingService.environment.URL),
-        },
-      },
-    },
-  });
-  expect(yaml).not.toContain("[object Object]");
+  expect(mergeAppliedPlan(previous, plan, { complete: true }).valueModel).toBe(1);
+  expect(mergeAppliedPlan(legacyPlan(), plan).valueModel).toBe(1);
 });

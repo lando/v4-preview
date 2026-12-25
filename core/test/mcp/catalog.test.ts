@@ -1,16 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
-import { McpToolInputError } from "@lando/sdk/errors";
-
+import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
-import { type McpCommandEntry, deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
-import { rebuildSpec } from "../../src/cli/command-specs/app/rebuild.ts";
-import { listSpec } from "../../src/cli/command-specs/apps/list.ts";
+import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
+import {
+  type McpCommandEntry,
+  type McpCommandSpec,
+  appPathInputSchema,
+  deriveToolInputSchema,
+  validateToolInput,
+} from "@lando/mcp/registry";
+import { McpToolInputError } from "@lando/sdk/errors";
+import { AbsolutePath, ToolingInputRevision } from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
+import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
+import { Effect, Result, Schema } from "effect";
+import { appConfigDescribeSpec } from "../../src/cli/command-specs/app-config.ts";
+import { infoSpec, rebuildSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { listSpec as typedListSpec } from "../../src/cli/command-specs/apps.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { mcpRegistryFromBuiltIns, mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
-import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
+import { defaultIdsOf } from "../../src/cli/commands/meta/mcp-registry.ts";
+import { scratchStart, scratchStartOptionsFromInput } from "../../src/cli/commands/scratch.ts";
+import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { Flags } from "../../src/cli/spec/metadata.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
+
+const listSpec: LandoCommandSpec = typedListSpec;
 
 const spec = (id: string, extra: Partial<LandoCommandSpec> = {}): LandoCommandSpec => ({
   id,
@@ -22,14 +38,52 @@ const spec = (id: string, extra: Partial<LandoCommandSpec> = {}): LandoCommandSp
   ...extra,
 });
 
-const entry = (id: string, extra: Partial<LandoCommandSpec> = {}): McpCommandEntry => ({
+const entry = (
+  id: string,
+  extra: Partial<LandoCommandSpec> = {},
+): Extract<McpCommandEntry, { readonly kind: "command" }> => ({
+  kind: "command" as const,
   spec: spec(id, extra),
 });
 
 describe("deriveToolInputSchema", () => {
+  test("projects built-in positional choices into an enum", () => {
+    const spec: LandoCommandSpec = metaConfigSpec;
+    expect(deriveToolInputSchema(spec)).toMatchObject({
+      properties: {
+        args: {
+          properties: {
+            subcommand: {
+              type: "string",
+              enum: ["view", "get", "set", "unset", "edit", "validate", "describe", "telemetry", "translate"],
+            },
+          },
+        },
+      },
+    });
+  });
+  test("config describe accepts an optional key and runs without app context", async () => {
+    const spec: LandoCommandSpec = appConfigDescribeSpec;
+    const input = validateToolInput(spec, {});
+    const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      commandEntries: [{ kind: "command" as const, spec }],
+      effective: computeEffectiveAllowlist({ defaults: ["app:config:describe"] }),
+    });
+    expect(catalog.tools[0]).toMatchObject({
+      commandId: "app:config:describe",
+      destructive: false,
+      inputSchema: { properties: { args: { properties: { key: { type: "string" } } } } },
+    });
+    expect(await Effect.runPromise(appConfigDescribeSpec.run(input))).toMatchObject({
+      subcommand: "describe",
+      key: "",
+      keys: expect.arrayContaining([expect.objectContaining({ key: "services" })]),
+    });
+  });
   test("projects repeatable service arrays for app info and rebuild", () => {
     // Given
-    const specs = [infoSpec, rebuildSpec];
+    const specs: ReadonlyArray<LandoCommandSpec> = [infoSpec, rebuildSpec];
 
     // When
     const schemas = specs.map(deriveToolInputSchema);
@@ -69,6 +123,7 @@ describe("deriveToolInputSchema", () => {
           type: "object",
           properties: { name: { type: "string" } },
         },
+        appPath: { type: "string", description: expect.stringContaining("App directory") },
       },
     });
   });
@@ -86,6 +141,77 @@ describe("deriveToolInputSchema", () => {
         },
       },
     });
+  });
+
+  test("apps:list over MCP leaves out the flag that drops cached entries", () => {
+    const [listed] = mcpRegistryFromBuiltIns([{ spec: listSpec }]).commandEntries;
+    if (listed === undefined) throw new Error("apps:list is not projected");
+    expect(listSpec.flags).toHaveProperty("prune");
+    expect(() => validateToolInput(listed.spec, { flags: { prune: true } })).toThrow(McpToolInputError);
+    expect(validateToolInput(listed.spec, { flags: { status: ["active"] } })).toBeDefined();
+  });
+
+  test("projects a record flag with prompt-answer values", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record", description: "Typed answers by address." } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    const schema = deriveToolInputSchema(recordSpec);
+    expect(schema).toMatchObject({
+      properties: {
+        flags: {
+          properties: {
+            answers: {
+              type: "object",
+              description: "Typed answers by address.",
+              additionalProperties: {
+                anyOf: [
+                  { type: "string" },
+                  { type: "number" },
+                  { type: "boolean" },
+                  {
+                    type: "array",
+                    items: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }] },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(
+      validateToolInput(recordSpec, {
+        flags: { answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } },
+      }).flags,
+    ).toEqual({ answers: { title: "Welcome", count: 2, confirmed: true, tags: ["a", 2] } });
+  });
+
+  test("rejects a record with nested objects or non-finite values at the value path", () => {
+    const recordSpec: McpCommandSpec = {
+      id: "apps:create",
+      summary: "Create",
+      flags: { answers: { type: "record" } },
+      resultSchema: EmptyResultSchema,
+      run: () => Effect.succeed({}),
+    };
+    for (const [answers, path] of [
+      [{ nested: {} }, "flags.answers.nested"],
+      [{ list: [null] }, "flags.answers.list"],
+      [{ count: Number.POSITIVE_INFINITY }, "flags.answers.count"],
+      [[], "flags.answers"],
+    ] as const) {
+      try {
+        validateToolInput(recordSpec, { flags: { answers } });
+        throw new Error(`Expected rejection at ${path}`);
+      } catch (error) {
+        expect(error).toBeInstanceOf(McpToolInputError);
+        expect((error as McpToolInputError).path).toBe(path);
+      }
+    }
   });
 
   test("a command with no flags/args gets empty closed groups", () => {
@@ -205,15 +331,20 @@ describe("buildCatalog", () => {
       {
         id: "app:greet",
         summary: "Greet",
-        hidden: false,
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
         input: {
-          flags: [{ name: "loud", boolean: true, required: false }],
-          args: [{ name: "target", order: 0, required: true }],
+          flags: [{ name: "loud", boolean: true, required: false, sensitive: false }],
+          args: [{ name: "target", order: 0, required: true, sensitive: false }],
+          acceptsArguments: true,
+          revision: ToolingInputRevision.make("fixture-revision"),
         },
       },
     ]);
     // When
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       ...projected,
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:greet"] }),
       options: { tooling: true },
@@ -221,6 +352,9 @@ describe("buildCatalog", () => {
     // Then
     expect(catalog.tools[0]?.inputSchema).toEqual({
       type: "object",
+      required: ["args"],
+      "x-lando-input-revision": "fixture-revision",
+      "x-lando-accepts-arguments": true,
       additionalProperties: false,
       properties: {
         flags: { type: "object", additionalProperties: false, properties: { loud: { type: "boolean" } } },
@@ -230,6 +364,7 @@ describe("buildCatalog", () => {
           properties: { target: { type: "string" } },
           required: ["target"],
         },
+        appPath: appPathInputSchema(),
       },
     });
   });
@@ -238,6 +373,7 @@ describe("buildCatalog", () => {
 
   test("emits one sorted tool per effective-allowlist command", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
       effective: computeEffectiveAllowlist({ defaults: ["meta:version", "app:info"] }),
     });
@@ -252,16 +388,70 @@ describe("buildCatalog", () => {
 
   test("marks an explicitly-allowed destructive id as destructive", () => {
     const catalog = buildCatalog({
-      commandEntries: [entry("app:destroy")],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      commandEntries: [entry("app:destroy", { destructive: "always" })],
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:destroy"] }),
     });
     expect(catalog.tools[0]).toMatchObject({ toolId: "app:destroy", destructive: true });
   });
 
+  test("tells agents what a tooling tool runs in its description", () => {
+    const projected = mcpRegistryWithToolingEntries({ commandEntries: [] }, [
+      {
+        id: "app:composer",
+        summary: "Run composer",
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
+        input: Result.getOrThrow(normalizeToolingInput("composer", {})),
+        runs: {
+          kind: "commands",
+          steps: 1,
+          targets: [{ kind: "service", name: "appserver" }],
+          program: "composer",
+        },
+      },
+      {
+        id: "app:deploy",
+        summary: "",
+        _tag: "Ready",
+        sourceKind: "bun-script",
+        visibility: "public",
+        input: Result.getOrThrow(normalizeToolingInput("deploy", {})),
+        runs: { kind: "script", path: ".lando/scripts/deploy.bun.sh" },
+      },
+      {
+        id: "app:plain",
+        summary: "Plain",
+        _tag: "Ready",
+        sourceKind: "tooling",
+        visibility: "public",
+        input: Result.getOrThrow(normalizeToolingInput("plain", {})),
+      },
+    ]);
+    const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...projected,
+      effective: computeEffectiveAllowlist({
+        defaults: [],
+        allow: ["app:composer", "app:deploy", "app:plain"],
+      }),
+      options: { tooling: true },
+    });
+    expect(
+      Object.fromEntries(catalog.tools.map((tool) => [tool.toolId, [tool.title, tool.description]])),
+    ).toEqual({
+      "app:composer": ["Run composer", "Run composer Runs `composer` in appserver."],
+      "app:deploy": ["", "Runs .lando/scripts/deploy.bun.sh on the host."],
+      "app:plain": ["Plain", "Plain"],
+    });
+  });
+
   test("projects tooling entries only when tooling is requested", () => {
     const base = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
-      toolingEntries: [entry("app:php")],
+      toolingEntries: [{ ...entry("app:php"), kind: "tooling" as const }],
       effective: computeEffectiveAllowlist({ defaults: ["app:info"], allow: ["app:php"] }),
     };
     expect(buildCatalog(base).tools.map((t) => t.toolId)).toEqual(["app:info"]);
@@ -273,8 +463,9 @@ describe("buildCatalog", () => {
 
   test("filters tooling entries through the effective allowlist", () => {
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries,
-      toolingEntries: [entry("app:php")],
+      toolingEntries: [{ ...entry("app:php"), kind: "tooling" as const }],
       effective: computeEffectiveAllowlist({ defaults: ["app:info"], allow: ["app:php"], deny: ["app:php"] }),
       options: { tooling: true },
     });
@@ -285,6 +476,7 @@ describe("buildCatalog", () => {
     const projected = mcpRegistryFromBuiltIns([{ spec: spec("app:config", { summary: "App config" }) }]);
 
     const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       commandEntries: projected.commandEntries,
       effective: computeEffectiveAllowlist({ defaults: ["app:config:get", "app:config:view"] }),
     });
@@ -302,5 +494,118 @@ describe("buildCatalog", () => {
         flags: { properties: { source: { enum: ["raw", "merged", "resolved"] }, path: { type: "string" } } },
       },
     });
+    expect(catalog.tools.find((tool) => tool.toolId === "app:config:get")?.inputSchema).not.toHaveProperty(
+      "properties.args.required",
+    );
+    for (const tool of catalog.tools) {
+      expect(tool.inputSchema).not.toHaveProperty("properties.flags.required");
+      expect(tool.inputSchema).toHaveProperty("properties.flags.properties.source.type", "string");
+    }
+  });
+});
+
+describe("scratch MCP tools", () => {
+  const registry = mcpRegistryFromBuiltIns(
+    loadedBuiltIns.filter(({ spec }) => spec.id.startsWith("apps:scratch:")),
+  );
+  const startId = "apps:scratch:start";
+  const runId = "apps:scratch:run";
+  const defaults = defaultIdsOf(registry);
+  const optedIn = computeEffectiveAllowlist({ defaults, allow: [startId] });
+
+  test("list remains public by default; start and run require opt-in", () => {
+    const catalog = (allow: readonly string[] = []) =>
+      buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        ...registry,
+        effective: computeEffectiveAllowlist({ defaults, allow }),
+      }).tools.map((tool) => tool.toolId);
+    expect(catalog()).toEqual(["apps:scratch:list"]);
+    expect(catalog([startId])).toEqual(["apps:scratch:list", startId]);
+    expect(catalog([runId])).toEqual(["apps:scratch:list", runId]);
+  });
+
+  test("opted-in start publishes canonical modes and a nonempty target", () => {
+    const catalog = buildCatalog({
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      ...registry,
+      effective: optedIn,
+    });
+    expect(catalog.tools.find((tool) => tool.toolId === startId)?.inputSchema).toMatchObject({
+      properties: {
+        flags: {
+          properties: {
+            isolate: { enum: ["full", "baked", "cwd"] },
+            "mount-cwd": { type: "string", minLength: 1 },
+          },
+        },
+      },
+    });
+  });
+
+  const redactor = createRedactor("secrets");
+  const deps = {
+    registry: new Map(registry.commandEntries.map((entry) => [entry.spec.id, entry])),
+    effective: optedIn.ids,
+    allowlistSource: optedIn.source,
+    redactor,
+    resultRedactor: () => Effect.succeed(redactor),
+  } satisfies McpDispatchDeps;
+
+  test.each([
+    { flags: { fork: true, detach: true, "mount-cwd": "" }, path: "flags.mount-cwd" },
+    { flags: { fork: true, detach: true, isolate: "none" }, path: "flags.isolate" },
+  ])("rejects invalid start input at $path before using the runtime", async ({ flags, path }) => {
+    const result = await Effect.runPromise(
+      dispatchTool(
+        { toolId: startId, input: { flags } },
+        { ...deps, execute: () => Effect.die(new Error("Invalid input reached the runtime")) },
+      ).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpToolInputError", path } });
+  });
+
+  test("named mount target reaches detached acquire without CLI argv", async () => {
+    const root = AbsolutePath.make("/tmp/scratch-named");
+    const handle = { id: "scratch-named", app: { kind: "scratch", id: "scratch-named", root } } as const;
+    const acquired: ScratchAcquireInput[] = [];
+    const unexpected = Effect.die(new Error("Expected only detached acquisition"));
+    const scratch = ScratchAppService.of({
+      kind: "scratch",
+      root: unexpected,
+      ensureRoot: unexpected,
+      synthesizeId: () => unexpected,
+      paths: () => unexpected,
+      acquire: (input) =>
+        Effect.sync(() => {
+          acquired.push(input);
+          return handle;
+        }),
+      resolveById: () => unexpected,
+      info: () => unexpected,
+      list: () => unexpected,
+      start: () => unexpected,
+      stop: () => unexpected,
+      destroy: () => unexpected,
+      gc: () => unexpected,
+    });
+    const result = await Effect.runPromise(
+      dispatchTool(
+        { toolId: startId, input: { flags: { fork: true, detach: true, "mount-cwd": "/srv/work" } } },
+        {
+          ...deps,
+          execute: (_, input) => {
+            expect(input.argv).toEqual([]);
+            return scratchStart(scratchStartOptionsFromInput(input)).pipe(
+              Effect.provideService(ScratchAppService, scratch),
+              Effect.map((value) => ({ _tag: "success", value }) as const),
+              Effect.orDie,
+            );
+          },
+        },
+      ),
+    );
+    expect(result.envelope).toMatchObject({ ok: true, result: { handle, detached: true } });
+    expect(acquired).toEqual([expect.objectContaining({ detached: true, cwdMountTarget: "/srv/work" })]);
   });
 });

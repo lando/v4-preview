@@ -2,7 +2,7 @@
 id: postgres-pgvector
 provider: test
 timeout: 90000
-tags: [beta, docs, postgres, pgvector, python, service, database]
+tags: [docs, postgres, pgvector, python, service, database]
 ---
 
 # Run vector search on Postgres with pgvector
@@ -15,15 +15,15 @@ Save this as `.lando.yml`. Keep the Postgres tooling, generated creds, and healt
 
 ```yaml
 name: pgvector-demo
+primary: app
 services:
   db:
     type: postgres:18
     image: pgvector/pgvector:pg18
   app:
     type: "python:3.12"
-    primary: true
     environment:
-      DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ services.db.creds.password }}@db:5432/{{ services.db.creds.database }}"
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
 tooling:
   uv:
     service: app
@@ -40,7 +40,7 @@ Each `db` line has a job:
 | `type: postgres:18` | Select Lando's Postgres 18 service type while keeping the custom image below |
 | `image: pgvector/pgvector:pg18` | Postgres 18 with the `vector` extension already compiled in |
 
-Lando sets `PGDATA` to `/var/lib/postgresql/data` and mounts the `<app>-postgresql-data` volume there for every supported Postgres major, including 18. You don't need an environment override for this image.
+Lando sets `PGDATA` to `/var/lib/postgresql/data` and mounts the service's `lando-<data-name>--<service>--postgresql-data` volume there for every supported Postgres major, including 18 and 19. You don't need an environment override for this image.
 
 Use a fresh app for this example. Changing an existing database's image from another Postgres major does not upgrade its files. Export the data before changing the major, then restore into a fresh volume.
 
@@ -53,7 +53,7 @@ lando start
 lando psql -c 'SELECT version();'
 ```
 
-The `pg18` tag tracks Postgres 18; patch and extension versions can change. `db` has an internal TCP listener and no published host port, so `lando info` lists no Host connection for it. Its App Network connection is a Postgres URI with the user and database but no password, `postgresql://lando@db:5432/pgvector-demo`. `app` reaches it at `db:5432`, which is what `DATABASE_URL` points at. `lando info` never prints the password, so build the full URL from the resolved credential expressions above instead of copying it.
+The `pg18` tag tracks Postgres 18; patch and extension versions can change. `db` has an internal TCP listener and no published host port, so `lando info` lists no Host connection for it. With the defaults, its App Network connection is `postgresql://lando@db:5432/pgvector-demo`, a URI without a password. `DATABASE_URL` uses `db`'s credentials and follows its `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password.
 
 ## Enable the extension
 
@@ -106,11 +106,10 @@ pgvector
 numpy
 ```
 
-Install into a venv under `/app` so the packages survive a rebuild:
+Apply the requirements to the [active project venv](./python.mdx) by restarting the running app. The packages stay in the service instead of on the host:
 
 ```sh
-lando uv venv /app/.venv
-lando uv pip install --python /app/.venv/bin/python -r requirements.txt
+lando restart
 ```
 
 Drop `search.py` next to the Landofile. It reads the `DATABASE_URL` Lando hands the `app` service:
@@ -136,7 +135,7 @@ for (body,) in rows:
 ```
 
 ```sh
-lando exec app -- /app/.venv/bin/python search.py
+lando exec app -- python search.py
 ```
 
 The script prints the two matching bodies, one per line.
@@ -167,18 +166,20 @@ Don't import this dump back into the populated sample database unless you've cle
 
 ## Rebuild without losing rows
 
-With the same app and Postgres major, `lando rebuild -y` and `lando destroy -y` followed by `lando start` preserve the named database volume. The venv stays too, because it lives on the app mount. Check the table after rebuilding:
+With the same app and Postgres major, `lando rebuild -y` and `lando destroy --keep-data` followed by `lando start` preserve the named database volume. Check the table after rebuilding:
 
 ```sh
 lando rebuild -y
 lando psql -c 'SELECT count(*) FROM items;'
 ```
 
-Delete the app's service-scoped volumes when you want a clean database. This deletes the database volume and any persisted service homes, but not the source files or `/app/.venv`:
+When you want a clean database, reset `db`'s storage. This deletes the database volume without a snapshot, so export first if you need the rows. The `/app/.venv` overlay, the persisted service homes, and your source files stay:
 
 ```sh
-lando destroy -y --volumes
+lando storage:reset -s db -y
 ```
+
+The new database has no `vector` extension or tables until you create them or import a dump. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
 
 ## Check the Landofile config
 

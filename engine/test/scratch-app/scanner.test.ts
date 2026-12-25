@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { AppId } from "@lando/sdk/schema";
+import { AppId, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type RuntimeProviderShape, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
 import { ScratchResourceScanner } from "../../src/scratch-app/scanner.ts";
 import {
@@ -61,7 +64,7 @@ test.each(["stopped", "unavailable", "availability failure", "status failure"])(
       getStatus:
         state === "status failure"
           ? Effect.fail(unavailable)
-          : Effect.succeed({ running: false, message: "stopped" }),
+          : Effect.succeed({ state: "idle", message: "idle (starts on demand)" }),
       list: () => Effect.die("offline runtime must not be listed"),
       listVolumes: () => Effect.die("offline runtime must not be listed"),
     });
@@ -105,6 +108,54 @@ test("ignores invalid prune IDs without observing providers", async () => {
   await runScanner([provider], (scanner) => scanner.pruneScratch("registry.bin"));
 });
 
+test.each([false, true])(
+  "leaves peer scratch resources alone (peer after selection: %s)",
+  async (changes) => {
+    const peerLabels = { ...labels, [LANDO_DATA_ROOT_LABEL]: "/tmp/peer-scratch-data" };
+    const peer = fixture();
+    let atRemoval = !changes;
+    const replacement = {
+      ...peer.observedVolume,
+      identity: {
+        ...peer.observedVolume.identity,
+        generation: `${peer.observedVolume.identity.generation}-replacement`,
+      },
+    };
+    const provider = {
+      ...peer.provider,
+      list: () =>
+        Effect.sync(() =>
+          peer.services.map((entry) => ({ ...entry, labels: atRemoval ? peerLabels : labels })),
+        ),
+      listVolumes: () =>
+        Effect.succeed([
+          changes && atRemoval
+            ? replacement
+            : { ...peer.observedVolume, labels: atRemoval ? peerLabels : labels },
+        ]),
+      removeVolume: (ref: Parameters<RuntimeProviderShape["removeVolume"]>[0], generation: string) =>
+        generation === replacement.identity.generation
+          ? peer.provider.removeVolume(ref, generation)
+          : Effect.succeed({ outcome: "changed" as const }),
+    };
+
+    const ids = await runScanner([provider], (scanner) =>
+      Effect.gen(function* () {
+        const ids = yield* scanner.listScratchIds;
+        const prepared = yield* scanner.prepareScratch(scratchId, false);
+        atRemoval = true;
+        yield* prepared.stop;
+        yield* prepared.destroy;
+        return ids;
+      }),
+    );
+
+    expect(ids).toEqual(changes ? [scratchId] : []);
+    expect(peer.removedServices).toEqual([]);
+    expect(peer.removedVolumes).toEqual([]);
+  },
+);
+
 test("prevalidates volume identities on every provider before deleting any resource", async () => {
   // Given
   const first = fixture({ id: "first" });
@@ -140,7 +191,7 @@ test.each(["list", "listVolumes"] as const)(
   },
 );
 
-test.each(["list", "listVolumes", "removeObservedService", "removeVolume"] as const)(
+test.each(["list", "listVolumes", "bringDownObserved", "removeVolume"] as const)(
   "surfaces %s failures when pruning",
   async (operation) => {
     // Given
@@ -160,6 +211,95 @@ test.each(["list", "listVolumes", "removeObservedService", "removeVolume"] as co
     }
   },
 );
+
+test("prune retires the receipt of a volume another process already removed", async () => {
+  const { provider, observedVolume } = fixture({
+    removeVolume: () => Effect.succeed({ outcome: "absent" as const }),
+  });
+  const stateStore = makeTestStateStore();
+  await Effect.runPromise(
+    volumeInitialization(stateStore.service, observedVolume.identity).pipe(
+      Effect.flatMap((initialization) => initialization.recordCreation),
+    ),
+  );
+
+  await runScanner([provider], (scanner) => scanner.pruneScratch(scratchId), {
+    stateStore: stateStore.service,
+  });
+
+  expect(
+    await Effect.runPromise(
+      readVolumeInitialization(stateStore.service, observedVolume.identity.coordinationKey),
+    ),
+  ).toBeNull();
+});
+
+test("prune leaves a replaced volume in place and keeps its scratch reported", async () => {
+  const observed: string[] = [];
+  const { provider, observedVolume } = fixture({
+    removeVolume: (ref, generation) =>
+      Effect.sync(() => {
+        observed.push(`${ref.store}@${generation}`);
+        return { outcome: "changed" as const };
+      }),
+  });
+
+  const ids = await runScanner([provider], (scanner) =>
+    scanner.pruneScratch(scratchId).pipe(Effect.andThen(scanner.listScratchIds)),
+  );
+
+  expect(observed).toEqual([`${observedVolume.ref.store}@${observedVolume.identity.generation}`]);
+  expect(ids).toEqual([scratchId]);
+});
+
+test("prune fails with a scanner error when a volume is held", async () => {
+  const { provider } = fixture({
+    removeVolume: () =>
+      Effect.succeed({
+        outcome: "in-use" as const,
+        holders: [{ id: "holder-1", name: "blocking-container" }],
+      }),
+  });
+
+  const result = await runScanner([provider], (scanner) =>
+    scanner.pruneScratch(scratchId).pipe(Effect.result),
+  );
+
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ScratchAppError",
+      operation: "gc",
+      cause: {
+        _tag: "VolumeOperationError",
+        operation: "removeVolume",
+        inUseBy: ["blocking-container"],
+      },
+    },
+  });
+});
+
+test("volume reaping takes the exclusive physical-volume lock", async () => {
+  const { provider, observedVolume } = fixture();
+  const stateStore = makeTestStateStore();
+  const locks: Array<{ readonly key: string; readonly mode?: string }> = [];
+  const stateStoreShape: StateStoreShape = {
+    ...stateStore.service,
+    withLock: (key, body, options) =>
+      Effect.sync(() => {
+        locks.push({ key, ...(options?.mode === undefined ? {} : { mode: options.mode }) });
+      }).pipe(Effect.andThen(stateStore.service.withLock(key, body, options))),
+  };
+
+  await runScanner([provider], (scanner) => scanner.pruneScratch(scratchId), {
+    stateStore: stateStoreShape,
+  });
+
+  expect(locks).toContainEqual({
+    key: physicalVolumeLockKey(observedVolume.identity.coordinationKey),
+    mode: "exclusive",
+  });
+});
 
 test("keeps no-registry scanning and pruning inert", async () => {
   // Given / When

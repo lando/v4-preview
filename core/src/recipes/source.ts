@@ -1,66 +1,42 @@
-/**
- * Recipe source resolver.
- *
- * Supported recipe source forms:
- *   - bare `<id>` — bundled built-in recipe (no disk read at runtime)
- *   - `./path` or `/abs/path` — local directory containing `recipe.yml`
- *
- * Unsupported here and rejected with a tagged `NotImplementedError`:
- *   - `github:owner/repo[/path][@ref]`
- *   - `git+https://…`, `git+ssh://…`, `git@…`
- *   - `npm:@scope/pkg[/path][@version]`
- *   - `registry:<id>[@version]`
- *
- * Resolution is deterministic and never touches the network: bundled refs
- * are read from the in-binary `BUNDLED_RECIPES` table; local refs are read
- * from the host filesystem under the supplied `cwd`.
- */
+import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
-
-import { Effect } from "effect";
-
+import { resolveHostHome } from "@lando/paths";
+import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
+import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
   NotImplementedError,
   type RecipeExtendsError,
   RecipeManifestNotFoundError,
-  type RecipeManifestParseError,
   RecipeManifestValidationError,
   type RecipeSourceError,
   causeMessage,
 } from "@lando/sdk/errors";
-import type { RecipeManifest } from "@lando/sdk/schema";
-
+import type { RecipeSource } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
-import { BUNDLED_RECIPES } from "./bundled";
-import { flattenRecipe } from "./manifest/flatten";
-import { validateRecipeManifestObject } from "./manifest/service";
-import { loadRecipeTs } from "./ts-loader";
-
-/**
- * The directory-resolution boundary enforces that a local recipe id matches
- * the directory basename before schema parsing. The `^` anchor restricts the
- * match to top-level YAML scalars (column 0); nested `id:` keys (e.g. a
- * prompt whose `name:` is `"id"`) are indented and skipped.
- */
-const TOP_LEVEL_ID_RE = /^id:[ \t]+(?:"([^"]+)"|'([^']+)'|([^\s#]+))[ \t]*(?:#.*)?$/m;
-
-const extractTopLevelId = (manifestYaml: string): string | undefined => {
-  const match = TOP_LEVEL_ID_RE.exec(manifestYaml);
-  if (match === null) return undefined;
-  return match[1] ?? match[2] ?? match[3];
-};
+import { Effect } from "effect";
+import { parseRecipeYaml } from "./manifest/parser";
+import type { RecipeTransportEvidence } from "./resolved-source-types";
+import { validateRecipeSourceObject } from "./source-parse";
+import type { RecipeTsConsent } from "./ts-consent";
+import { type RecipeTsError, loadRecipeTs } from "./ts-loader";
 
 export interface ResolvedRecipe {
   readonly id: string;
   readonly source: string;
   readonly manifestYaml: string;
   readonly root: string | undefined;
-  // Set for `recipe.ts` recipes; when present the caller skips YAML parsing.
-  readonly manifest?: typeof RecipeManifest.Type;
+  readonly authoredSource?: RecipeSource;
+  readonly sourceContent?: string;
+  readonly evaluation?: "declarative" | "typescript";
+  readonly transport?: RecipeTransportEvidence;
+  readonly commitSha?: string;
+  readonly sha256?: string;
+  readonly acquisitionRoot?: string;
 }
 
 export interface ResolveRecipeOptions {
   readonly cwd: string;
+  readonly recipeTsConsent: RecipeTsConsent;
 }
 
 export type RecipeRefScheme = "builtin" | "local" | "git" | "github" | "npm" | "registry" | "unknown";
@@ -70,19 +46,16 @@ const detectScheme = (ref: string): RecipeRefScheme => {
   if (ref.startsWith("git+") || ref.startsWith("git@") || ref.startsWith("git://")) return "git";
   if (ref.startsWith("npm:")) return "npm";
   if (ref.startsWith("registry:")) return "registry";
-  if (ref.startsWith("./") || ref.startsWith("../") || ref.startsWith("/") || ref.startsWith("~/")) {
-    return "local";
-  }
-  if (isAbsolute(ref)) return "local";
-  if (/^[a-z0-9][a-z0-9-]*$/u.test(ref)) return "builtin";
-  return "unknown";
+  const locator = parseLocalSourceLocator(ref);
+  return locator?.kind === "bare" ? "builtin" : (locator?.kind ?? "unknown");
 };
 
 const notImplemented = (scheme: string, ref: string): NotImplementedError =>
   new NotImplementedError({
-    message: `Recipe source scheme "${scheme}" (ref "${ref}") is not supported yet.`,
+    message: `Recipe source scheme "${scheme}" (ref "${ref}") is not supported.`,
     commandId: "recipe.source.resolve",
-    remediation: "Remove the source scheme; remote recipe sources are not supported yet.",
+    remediation:
+      "Use a bundled recipe id or a local path. For a remote recipe, run `lando init --source=git --url=<url>`, `--source=npm --package=<name>`, or `--source=registry --id=<recipe-id>`.",
   });
 
 const resolveBuiltin = (ref: string): Effect.Effect<ResolvedRecipe, RecipeManifestNotFoundError> => {
@@ -101,12 +74,13 @@ const resolveBuiltin = (ref: string): Effect.Effect<ResolvedRecipe, RecipeManife
     id: entry.id,
     source: entry.source,
     manifestYaml: entry.manifestYaml,
+    authoredSource: entry.authoredSource,
     root: undefined,
   });
 };
 
 const expandLocalPath = (ref: string, options: ResolveRecipeOptions): string => {
-  if (ref.startsWith("~/")) return resolve(process.env.HOME ?? options.cwd, ref.slice(2));
+  if (isHomeRelativeSource(ref)) return resolve(options.cwd, resolveHostHome(), ref.slice(2));
   if (isAbsolute(ref)) return ref;
   return resolve(options.cwd, ref);
 };
@@ -121,19 +95,20 @@ const idMismatchError = (
       `Recipe id "${declaredId}" must match the directory basename "${dirBasename}" ` +
       `(recipe at ${manifestPath}).`,
     source: manifestPath,
-    issues: [validationIssue([], `id: "${declaredId}" must equal directory basename "${dirBasename}"`)],
+    issues: [validationIssue(["id"], `"${declaredId}" must equal directory basename "${dirBasename}"`)],
   });
 
 const resolveLocalTs = Effect.fnUntraced(function* (
   ref: string,
   expanded: string,
   tsPath: string,
+  consent: RecipeTsConsent,
 ): Effect.fn.Return<
   ResolvedRecipe,
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > {
@@ -145,14 +120,26 @@ const resolveLocalTs = Effect.fnUntraced(function* (
         source: tsPath,
       }),
   });
-  const parsed = yield* loadRecipeTs({ filePath: tsPath, recipeRoot: expanded, content });
-  const flat = yield* flattenRecipe(tsPath, parsed);
-  const manifest = yield* validateRecipeManifestObject(tsPath, flat);
+  const parsed = yield* loadRecipeTs({
+    filePath: tsPath,
+    recipeRoot: expanded,
+    content,
+    consent,
+  });
+  const authoredSource = yield* validateRecipeSourceObject(tsPath, parsed);
   const dirBasename = basename(expanded);
-  if (manifest.id !== dirBasename) {
-    return yield* Effect.fail(idMismatchError(manifest.id, dirBasename, tsPath));
+  if (authoredSource.id !== dirBasename) {
+    return yield* Effect.fail(idMismatchError(authoredSource.id, dirBasename, tsPath));
   }
-  return { id: ref, source: tsPath, manifestYaml: "", root: expanded, manifest };
+  return {
+    id: ref,
+    source: tsPath,
+    manifestYaml: "",
+    root: expanded,
+    authoredSource,
+    sourceContent: content,
+    evaluation: "typescript",
+  };
 });
 
 const resolveLocal = Effect.fnUntraced(function* (
@@ -163,11 +150,18 @@ const resolveLocal = Effect.fnUntraced(function* (
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > {
-  const expanded = expandLocalPath(ref, options);
+  const expanded = yield* Effect.tryPromise({
+    try: () => realpath(expandLocalPath(ref, options)),
+    catch: (cause) =>
+      new RecipeManifestNotFoundError({
+        source: ref,
+        message: `Could not resolve recipe directory: ${causeMessage(cause)}`,
+      }),
+  });
   const manifestPath = resolve(expanded, "recipe.yml");
   const tsPath = resolve(expanded, "recipe.ts");
   const [yamlExists, tsExists] = yield* Effect.tryPromise({
@@ -191,7 +185,7 @@ const resolveLocal = Effect.fnUntraced(function* (
     );
   }
 
-  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath);
+  if (tsExists) return yield* resolveLocalTs(ref, expanded, tsPath, options.recipeTsConsent);
 
   if (!yamlExists) {
     return yield* Effect.fail(
@@ -211,7 +205,11 @@ const resolveLocal = Effect.fnUntraced(function* (
       }),
   });
   const dirBasename = basename(expanded);
-  const declaredId = extractTopLevelId(manifestYaml);
+  const parsed = yield* parseRecipeYaml({ source: manifestPath, content: manifestYaml });
+  const declaredId =
+    typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+      ? parsed.id
+      : undefined;
   if (declaredId !== undefined && declaredId !== dirBasename) {
     return yield* Effect.fail(idMismatchError(declaredId, dirBasename, manifestPath));
   }
@@ -231,7 +229,7 @@ export const resolveRecipeRef = (
   | RecipeExtendsError
   | RecipeManifestNotFoundError
   | RecipeManifestValidationError
-  | RecipeManifestParseError
+  | RecipeTsError
   | RecipeSourceError
   | NotImplementedError
 > => {

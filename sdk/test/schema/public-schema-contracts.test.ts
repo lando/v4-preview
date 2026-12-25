@@ -1,17 +1,34 @@
 import { describe, expect, test } from "bun:test";
-
-import { Result, Schema } from "effect";
-
 import { AbsolutePath } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 import { TaskStartEvent } from "../../src/events/task.ts";
-import { JSON_SCHEMA_NAMES, publicSchemaRegistry } from "../../src/schema/index.ts";
 import {
-  PUBLIC_SCHEMA_CONTRACT_FIXTURES,
+  JSON_SCHEMA_NAMES,
+  publicSchemaMetadataIndex,
+  publicSchemaRegistry,
+} from "../../src/schema/index.ts";
+import {
   assertPublicSchemaContractCoverage,
+  publicSchemaContractTestFile,
   publicSchemaHappyPathFixture,
 } from "./public-schema-contracts.ts";
 
 describe("public schema contracts", () => {
+  test.each([
+    ["InfoAppResult", "sdk/test/schema/app-results.test.ts"],
+    ["LandofileShape", "sdk/test/schema/public-schema-contracts.test.ts"],
+  ] as const)("%s resolves its contract test file", (schemaName, expectedFile) => {
+    expect(publicSchemaContractTestFile(schemaName)).toBe(expectedFile);
+  });
+
+  test("every public schema carries an authored description rather than the generated fallback", () => {
+    const generated = publicSchemaMetadataIndex.filter(({ id, description }) => {
+      const title = id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+      return description === `Public Lando schema contract for ${title}.`;
+    });
+    expect(generated.map(({ id }) => id)).toEqual([]);
+  });
+
   test("TaskStartEvent additively decodes old payloads and branded transcript paths", () => {
     const oldPayload = Schema.decodeUnknownSync(TaskStartEvent)({
       _tag: "task.start",
@@ -32,7 +49,6 @@ describe("public schema contracts", () => {
   });
 
   test("every public schema has a schema contract fixture", () => {
-    expect([...Object.keys(PUBLIC_SCHEMA_CONTRACT_FIXTURES)]).toEqual([...JSON_SCHEMA_NAMES]);
     expect(() => assertPublicSchemaContractCoverage()).not.toThrow();
   });
 
@@ -56,7 +72,7 @@ describe("public schema contracts", () => {
       const decodedAgain = Schema.decodeUnknownResult(schema)(encoded.success, {
         onExcessProperty: "error",
       });
-      expect(Result.isSuccess(decodedAgain), schemaName).toBe(true);
+      expect(decodedAgain, schemaName).toStrictEqual(decoded);
     });
   }
 });

@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema, Stream } from "effect";
-
 import { runTooling } from "@lando/engine/operations/tooling";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import * as ProviderExecToolingEngine from "@lando/engine/services/tooling-engine";
+import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -14,19 +13,24 @@ import {
   type ProviderCapabilities,
   ProviderId,
   ServiceName,
+  serviceAppMount,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
   LandofileService,
+  PathsService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { services } from "../src/index.ts";
 import { emptyConfigServiceLayer } from "./support/agent-env-test-config.ts";
-import { compileTestLandofile, toolingValueResolverLayer } from "./support/compiled-landofile.ts";
+import {
+  compileTestLandofile,
+  toolingExecutionLayer,
+  toolingValueResolverLayer,
+} from "./support/compiled-landofile.ts";
 import { execStreamFromResponse } from "./support/exec-stream-from-response.ts";
 
 const providerId = ProviderId.make("lando");
@@ -38,6 +42,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -46,7 +51,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -57,6 +61,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
@@ -83,7 +89,7 @@ const makeProvider = (
     capabilities,
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () =>
       Effect.fail(
@@ -105,10 +111,9 @@ const makeProvider = (
             "Install or start the selected runtime provider and confirm it can perform `pullArtifact`.",
         }),
       ),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: (target, spec) => {
@@ -153,8 +158,13 @@ const makeProvider = (
 
 const planLandofile = (landofile: LandofileShape): Promise<CurrentExecutableAppPlan> =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) => planner.plan(compileTestLandofile(landofile), capabilities)).pipe(
-      Effect.provide(Layer.merge(services, AppPlannerLayer.layer)),
+    planWithCapabilities(compileTestLandofile(landofile), capabilities).pipe(
+      Effect.provide(
+        Layer.merge(
+          services,
+          AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
+        ),
+      ),
       Effect.provide(PluginRegistryLayer.layer),
     ),
   );
@@ -182,18 +192,13 @@ const makeToolingLayer = (options: {
   );
   const registryLayer = Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       select: () => Effect.succeed(options.provider),
     }),
   );
   return Layer.mergeAll(
-    PrivateFileAccessService.layer,
-    toolingValueResolverLayer,
+    toolingExecutionLayer,
     landofileLayer,
     plannerLayer,
     registryLayer,
@@ -216,16 +221,30 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
 
     expect(web.type).toBe("go:1.22");
     expect(web.endpoints).toEqual([
-      { _tag: "internal", port: 8080, protocol: "http", name: "web", primary: true },
+      {
+        kind: "internal",
+        port: 8080,
+        protocol: "http",
+        name: "web",
+        primary: true,
+        scan: { path: "/", okCodes: [] },
+      },
     ]);
     expect(web.healthcheck).toBeUndefined();
     expect(String(web.workingDirectory)).toBe("/app");
     expect(String(serviceAppMount(web)?.target)).toBe("/app");
+    // The default HTTPS route makes the service trust the local root, which is its only other bind.
     expect(
       web.mounts.filter(
         (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
       ),
-    ).toEqual([]);
+    ).toEqual([
+      expect.objectContaining({
+        type: "bind",
+        origin: "derived",
+        target: "/etc/lando/certs/lando-local-ca.pem",
+      }),
+    ]);
     expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.22");
     expect(web.environment.LANDO_APP_ROOT).toBe("/app");
     expect(web.environment.GOPATH).toBe("/go");
@@ -240,7 +259,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     const appPlan = await planLandofile(landofile);
     const web = appPlan.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("web service missing");
-    expect(web.primary).toBe(true);
+    expect(appPlan.primaryService).toBe(web.name);
   });
 
   test("`lando go version` tooling alias routes through provider.exec to the go service", async () => {
@@ -255,7 +274,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     const layer = makeToolingLayer({ landofile, plan: appPlan, provider });
 
     const result = await Effect.runPromise(
-      runTooling({ name: "go", args: ["version"] }).pipe(Effect.provide(layer)),
+      runTooling({ name: "go", input: { _tag: "RawArgv", argv: ["version"] } }).pipe(Effect.provide(layer)),
     );
 
     expect(result.tool).toBe("go");
@@ -279,7 +298,9 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     const layer = makeToolingLayer({ landofile, plan: appPlan, provider });
 
     const result = await Effect.runPromise(
-      runTooling({ name: "go", args: ["build", "./..."] }).pipe(Effect.provide(layer)),
+      runTooling({ name: "go", input: { _tag: "RawArgv", argv: ["build", "./..."] } }).pipe(
+        Effect.provide(layer),
+      ),
     );
 
     expect(result.exitCode).toBe(0);
@@ -318,7 +339,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     try {
       const result = await Effect.runPromise(
         runTooling(
-          { name: "go", args: ["version"] },
+          { name: "go", input: { _tag: "RawArgv", argv: ["version"] } },
           {
             plan: appPlan,
             root: AbsolutePath.make(process.cwd()),
@@ -338,4 +359,3 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     expect(discoveries).toBe(0);
   });
 });
-import { serviceAppMount } from "@lando/sdk/schema";

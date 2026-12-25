@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { Effect, Result } from "effect";
 import { consumeSites } from "../src/compiled-sites.ts";
-import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
 import { resolveLandofileLoadExpressions } from "../src/load-expression.ts";
+import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
 import {
   PLAN_IDENTITY_EXPRESSION_SCOPES,
   PLAN_SERVICE_EXPRESSION_SCOPES,
@@ -68,6 +68,20 @@ test("materializes beside an escaped braced form once", async () => {
     }),
   );
   expect(result.document).toEqual({ cmd: "dcms-demo ${VAR}" });
+});
+
+test("renders a whole numeric expression at a planner text site as decimal text", async () => {
+  const compiled = await compile({ configs: [{ content: "{{ app.ratio }}" }] });
+  const resolved = success(
+    consumeSites({
+      document: compiled.value,
+      pendingSites: compiled.pendingSites,
+      context: { app: { ratio: 1e-7 } },
+      scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
+      renderText: true,
+    }),
+  );
+  expect(resolved.document).toEqual({ configs: [{ content: "0.0000001" }] });
 });
 
 test("preserves recipe provenance even when other sites change", async () => {
@@ -149,7 +163,7 @@ test("reports evaluation failures with their exact value path", async () => {
   if (Result.isFailure(result))
     expect(result.failure).toMatchObject({
       _tag: "ConfigExpressionError",
-      path: "services.database.database",
+      path: ["services", "database", "database"],
       filePath: "/app/.lando.yml",
     });
 });
@@ -179,5 +193,39 @@ test("keeps loader rejection of recipe defaults without recorded options", async
   );
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result))
-    expect(result.failure).toMatchObject({ _tag: "ConfigExpressionError", path: "x-value" });
+    expect(result.failure).toMatchObject({ _tag: "ConfigExpressionError", path: ["x-value"] });
+});
+
+const urlContext = {
+  ...context,
+  services: { web: { url: { _tag: "RouteText", parts: [{ service: "web", encoding: "raw" }] } } },
+};
+
+test("refuses a computed public URL read outside a service environment", async () => {
+  const compiled = await compile({ "x-url": '{{ services.web[lower("URL")] }}' });
+  const result = consumeSites({
+    document: compiled.value,
+    pendingSites: compiled.pendingSites,
+    context: urlContext,
+    scopes: PLAN_SERVICE_EXPRESSION_SCOPES,
+  });
+  expect(Result.isFailure(result) && result.failure._tag).toBe("ConfigExpressionError");
+  if (Result.isFailure(result)) expect(result.failure.path).toEqual(["x-url"]);
+});
+
+test("keeps a computed public URL read in a service environment", async () => {
+  const compiled = await compile({
+    services: { web: { environment: { APP_URL: '{{ services.web[lower("URL")] }}' } } },
+  });
+  const result = success(
+    consumeSites({
+      document: compiled.value,
+      pendingSites: compiled.pendingSites,
+      context: urlContext,
+      scopes: PLAN_SERVICE_EXPRESSION_SCOPES,
+    }),
+  );
+  expect(result.document).toEqual({
+    services: { web: { environment: { APP_URL: urlContext.services.web.url } } },
+  });
 });

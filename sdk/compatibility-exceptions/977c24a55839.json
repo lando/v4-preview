@@ -1,0 +1,239 @@
+{
+  "justification": "FileSyncPolicyReason gains generated-job: the recorded reason for a job Lando generates (a dependency-environment job such as python-env) that binds the project directly while the service it serves is accelerated. Before this, such a job had no recorded fact, so lando info reported every reason as unknown; recording service-opt-out instead would have claimed the author turned acceleration off. service-opt-out keeps meaning exactly that. The value is persisted in AppPlan.fileSyncPolicy and echoed by app:info, meta:global:info, InfoAppResult, FileSyncInfo and every event or request that embeds a plan, which is why the checker reports output widenings and unknown anyOf changes. It rides the same unshipped applied-state version 20 as the bind syncOwner (5873000f2bf9.json): an older reader refuses a v20 record instead of decoding a reason it does not know, and v19 records read unchanged. Consumers that map reasons to text fall back to their unknown handling for a value they do not know; Lando's own renderer labels it.",
+  "changes": [
+    {
+      "fingerprint": "sha256:281d7be291f2c8c05e1cd2ca821a1d16799ff6e321357c9cd30c238c8bfd6838",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandoEvent",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:RendererPanelContext",
+          "path": "$.event.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f07e9adab7ae0d360b7453c3ef6af52a73f246759f3cf6a43f2558684749a7ed",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "command:app:info",
+          "path": "$.fileSync.applied.reason"
+        },
+        {
+          "surface": "command:app:info",
+          "path": "$.fileSync.applied.services.items.reason"
+        },
+        {
+          "surface": "command:app:info",
+          "path": "$.fileSync.planned.reason"
+        },
+        {
+          "surface": "command:app:info",
+          "path": "$.fileSync.planned.services.items.reason"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.fileSync.applied.reason"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.fileSync.applied.services.items.reason"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.fileSync.planned.reason"
+        },
+        {
+          "surface": "command:meta:global:info",
+          "path": "$.fileSync.planned.services.items.reason"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:AppPlan",
+          "path": "$.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:AppliedAppPlan",
+          "path": "$.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:CurrentExecutableAppPlan",
+          "path": "$.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:DatasetContext",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:FileSyncInfo",
+          "path": "$.applied.reason"
+        },
+        {
+          "surface": "schema:FileSyncInfo",
+          "path": "$.applied.services.items.reason"
+        },
+        {
+          "surface": "schema:FileSyncInfo",
+          "path": "$.planned.reason"
+        },
+        {
+          "surface": "schema:FileSyncInfo",
+          "path": "$.planned.services.items.reason"
+        },
+        {
+          "surface": "schema:FileSyncPolicy",
+          "path": "$.reason"
+        },
+        {
+          "surface": "schema:FileSyncPolicy",
+          "path": "$.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:FileSyncPolicyInfo",
+          "path": "$.reason"
+        },
+        {
+          "surface": "schema:FileSyncPolicyInfo",
+          "path": "$.services.items.reason"
+        },
+        {
+          "surface": "schema:FileSyncPolicyReason",
+          "path": "$"
+        },
+        {
+          "surface": "schema:FileSyncServicePolicy",
+          "path": "$.reason"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.fileSync.applied.reason"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.fileSync.applied.services.items.reason"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.fileSync.planned.reason"
+        },
+        {
+          "surface": "schema:InfoAppResult",
+          "path": "$.fileSync.planned.services.items.reason"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PostGlobalRebuildEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PostGlobalStartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PostRestartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PostScratchDestroyEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PostStartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PreGlobalRebuildEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PreGlobalStartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PreRestartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PreScratchDestroyEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:PreStartEvent",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.fileSyncPolicy.reason"
+        },
+        {
+          "surface": "schema:TunnelStartRequest",
+          "path": "$.plan.fileSyncPolicy.services.additionalProperties.reason"
+        }
+      ],
+      "persistedState": [
+        {
+          "store": "applied-state",
+          "version": 20
+        }
+      ]
+    }
+  ]
+}

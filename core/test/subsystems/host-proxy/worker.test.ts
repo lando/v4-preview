@@ -1,25 +1,10 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { encodeCommandResult } from "@lando/sdk/command-result";
-import { DateTime, Effect, Exit, Fiber, Schema } from "effect";
-
-import {
-  AbsolutePath,
-  AppId,
-  AppPlan,
-  PortNumber,
-  PortablePath,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-
 import { hostProxyWorkerEntry } from "@lando/engine/composition";
 import { HOST_PROXY_RUN_LANDO_ENV_NAMES } from "@lando/engine/subsystems/host-proxy/session-env";
 import { sendHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport";
@@ -32,7 +17,10 @@ import {
   terminateOwnedHostProxyWorkersInRoot as terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess,
   workerStatePath,
 } from "@lando/engine/subsystems/host-proxy/worker";
-import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
+import {
+  defaultSpawnWorker,
+  hostProxyExecutableIdentity,
+} from "@lando/engine/subsystems/host-proxy/worker-process";
 import {
   type HostProxyControlRecord,
   HostProxyWorkerIdentity,
@@ -45,66 +33,73 @@ import {
   writeWorkerRecord as writeWorkerRecordWithPrivateFileAccess,
 } from "@lando/engine/subsystems/host-proxy/worker-state";
 import { readWorkerRecordStateAt } from "@lando/engine/subsystems/host-proxy/worker-state-file";
-import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
+import { makeLandoPaths, normalizeHostPlatform, sanitizeAppName } from "@lando/paths";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { encodeCommandResult } from "@lando/sdk/command-result";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  PortNumber,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { Cause, DateTime, Effect, Exit, Fiber, Schema } from "effect";
 import "../../../src/runtime/engine-composition.ts";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
-const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
+const appRoot = mkdtempSync(join(tmpdir(), "lando-worker-app-"));
+afterAll(() => rm(appRoot, { recursive: true, force: true }));
+const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(appRoot) };
 const spacedApp = {
   kind: "user" as const,
   id: "demo app",
   root: AbsolutePath.make("/srv/apps/demo-app"),
 };
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
-  root: AbsolutePath.make("/srv/apps/demo"),
+  root: app.root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
     source: "worker.test",
     runtime: 4,
   },
-  extensions: {},
-};
-
-const servicePlan = (name: string, target: string, eligible = true): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: ProviderId.make("lando"),
-  primary: name === "appserver",
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      source: AbsolutePath.make("/srv/apps/demo"),
-      target: PortablePath.make(target),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-      role: "app",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-    source: "worker.test",
-    runtime: 4,
-  },
-  extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
 });
 
+const servicePlan = (name: string, target: string, eligible = true): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: ProviderId.make("lando"),
+    mounts: [
+      {
+        type: "bind",
+        source: app.root,
+        target: PortablePath.make(target),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+        role: "app",
+      },
+    ],
+    metadata: {
+      resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      source: "worker.test",
+      runtime: 4,
+    },
+    extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
+  });
+
 const tempRoot = async (): Promise<string> => mkdtemp(join(tmpdir(), "lando-host-proxy-worker-"));
-const spawnedPids = new Set<number>();
+const spawnedWorkers = new Set<Awaited<ReturnType<typeof defaultSpawnWorker>>>();
 const startDetachedHostProxyWorker = (
   options: Omit<
     Parameters<typeof startDetachedHostProxyWorkerWithPrivateFileAccess>[0],
@@ -120,7 +115,7 @@ const startDetachedHostProxyWorker = (
     privateFileAccess: options.privateFileAccess ?? ownerOnlyFileAccess,
     spawnWorker: async (spec) => {
       const worker = await (options.spawnWorker ?? defaultSpawnWorker)(spec);
-      if (options.spawnWorker === undefined) spawnedPids.add(worker.pid);
+      if (options.spawnWorker === undefined) spawnedWorkers.add(worker);
       return worker;
     },
   });
@@ -168,17 +163,6 @@ const fakeShim = async (root: string): Promise<string> => {
   return path;
 };
 
-const killLeakedWorkers = async (): Promise<void> => {
-  for (const pid of spawnedPids) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch (cause) {
-      if (!(cause instanceof Error && hasNodeCode(cause, "ESRCH"))) throw cause;
-    }
-  }
-  spawnedPids.clear();
-};
-
 const hasNodeCode = (cause: unknown, code: string): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === code;
 
@@ -200,7 +184,11 @@ const waitForPidExit = async (pid: number): Promise<void> => {
   throw new Error(`Process ${pid} stayed alive after host-proxy shutdown.`);
 };
 
-afterEach(killLeakedWorkers);
+afterEach(async () => {
+  const workers = [...spawnedWorkers];
+  spawnedWorkers.clear();
+  await Promise.all(workers.map((worker) => worker.terminate()));
+});
 
 test.each(["interruption", "failure"] as const)(
   "ownership record write %s preserves worker ownership semantics",
@@ -265,6 +253,40 @@ test.each(["interruption", "failure"] as const)(
     }
   },
 );
+
+// A control server has no OS process. Even with terminateProcess injected, shutdown
+// probes process.kill(pid, 0). Keep both probes and any accidental signals in memory.
+const expectSyntheticWorkerExitProbe = async <A, E>(
+  operation: Effect.Effect<A, E>,
+  expectedExitProbe: number | undefined,
+): Promise<A> => {
+  using kill = spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("Worker exited"), { code: "ESRCH" });
+  });
+  const result = await Effect.runPromise(operation);
+  expect(kill.mock.calls).toEqual(expectedExitProbe === undefined ? [] : [[expectedExitProbe, 0]]);
+  return result;
+};
+
+const syntheticReplacement = (root: string, onTerminate: (pid: number) => void = () => undefined) => ({
+  pid: 56789,
+  logPath: join(root, "worker.log"),
+  argv: hostProxyWorkerArgv({ ...workerEntry, appId: "demo" }),
+  writeStdin: async () => undefined,
+  readReady: async () => ({
+    _tag: "ready" as const,
+    appId: "demo",
+    sessionId: "session-2",
+    token: "secret-token-2",
+    controlToken: "control-token-2",
+    socketPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "host-proxy.sock"),
+    shimPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "lando"),
+    transport: "unix-socket" as const,
+  }),
+  terminate: async () => {
+    onTerminate(56789);
+  },
+});
 
 const workerRecord = (
   root: string,
@@ -335,6 +357,7 @@ const listenControlServerForRecord = async <Record extends TestControlRecord>(
           transport: record.transport,
           protocolVersion: record.protocolVersion,
           pid: record.pid,
+          bridge: "none",
         }),
       );
       return;
@@ -359,7 +382,7 @@ const listenControlServerForRecord = async <Record extends TestControlRecord>(
 const listenControlServer = async (root: string) => listenControlServerForRecord(workerRecord(root));
 
 describe("detached host-proxy worker manager", () => {
-  test.each([0, -1, 1.5])("rejects malformed worker pid %s", async (pid) => {
+  test.each([0, -1, 1.5])("rejects malformed worker pid %d", async (pid) => {
     // Given untrusted persisted control state.
     const root = await tempRoot();
     const path = join(root, "worker.json");
@@ -372,8 +395,9 @@ describe("detached host-proxy worker manager", () => {
           appId: "demo",
           sessionId: "session",
           transport: "unix-socket",
-          protocolVersion: 2,
+          protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
           pid,
+          bridge: "none",
         }),
       ).toBe(false);
     } finally {
@@ -439,14 +463,11 @@ describe("detached host-proxy worker manager", () => {
     const database = servicePlan("database", "/app", false);
     const appserver = servicePlan("appserver", "/app");
     const worker = servicePlan("worker", "/app");
-    const eligiblePlan: AppPlan = {
+    const eligiblePlan: AppPlan = makeAppPlanFixture({
       ...plan,
-      services: {
-        [database.name]: database,
-        [appserver.name]: appserver,
-        [worker.name]: worker,
-      },
-    };
+      services: { [database.name]: database, [appserver.name]: appserver, [worker.name]: worker },
+      primaryService: plan.primaryService,
+    });
     try {
       const session = await Effect.runPromise(
         startDetachedHostProxyWorker({
@@ -485,7 +506,7 @@ describe("detached host-proxy worker manager", () => {
       expect(writes[0]).toContain('"id":"demo"');
       expect(writes.join("\n")).not.toContain("secret-token");
       expect(record).toContain('"controlToken": "control-token"');
-      expect(record).toContain('"protocolVersion": 2');
+      expect(JSON.parse(record).protocolVersion).toBe(HOST_PROXY_WORKER_PROTOCOL_VERSION);
       expect(record).toContain('"providerId": "lando"');
       expect(record).toContain('"containerUrl": "http://host.containers.internal:32123"');
       expect(record).toContain('"probeServices": [\n    "appserver",\n    "worker"\n  ]');
@@ -586,6 +607,26 @@ describe("detached host-proxy worker manager", () => {
       "--app-id",
       "demo",
     ]);
+  });
+
+  test("identifies a compiled Windows executable by its own file, whatever its folder is called", async () => {
+    const root = await tempRoot();
+    try {
+      const folder = join(root, "bunny");
+      await mkdir(folder);
+      const execPath = join(folder, "lando.exe");
+      await writeFile(execPath, "lando");
+
+      const identity = await hostProxyExecutableIdentity({
+        entryPath: "B:\\~BUN\\root\\lando.exe",
+        execPath,
+        bunSourceEntryPath: "B:\\~BUN\\bin\\lando.ts",
+      });
+
+      expect(identity.startsWith(`${execPath}:`)).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("isolates worker state for the same app id in different app roots", async () => {
@@ -709,57 +750,66 @@ console.log(JSON.stringify({
     }
   });
 
-  test("shuts down a bridged Windows worker through its TCP control listener", async () => {
-    const root = await tempRoot();
-    const base = workerRecord(root);
-    let shutdowns = 0;
-    const server = createServer((request, response) => {
-      if (request.headers["x-lando-host-proxy-control"] !== base.controlToken) {
-        response.writeHead(401).end();
-        return;
-      }
-      const pathname = new URL(request.url ?? "", "http://control.invalid").pathname;
-      if (pathname === "/_lando/host-proxy/identify") {
-        response.writeHead(200, { "content-type": "application/json" }).end(
-          JSON.stringify({
-            appId: base.appId,
-            sessionId: "session-1",
-            configDigest: base.configDigest,
-            transport: "tcp-host-gateway",
-            protocolVersion: base.protocolVersion,
-            pid: base.pid,
-          }),
-        );
-        return;
-      }
-      if (pathname === "/_lando/host-proxy/shutdown") {
-        shutdowns += 1;
-        response.writeHead(202).end();
-        setImmediate(() => server.close());
-        return;
-      }
-      response.writeHead(404).end();
-    });
-    try {
-      await new Promise<void>((resolveListen, rejectListen) => {
-        server.once("error", rejectListen);
-        server.listen(0, "127.0.0.1", resolveListen);
+  test.each(["alive", "dead", undefined] as const)(
+    "shuts down a bridged Windows worker with bridge=%s through its TCP control listener",
+    async (bridge) => {
+      const root = await tempRoot();
+      const base = workerRecord(root);
+      let shutdowns = 0;
+      const server = createServer((request, response) => {
+        if (request.headers["x-lando-host-proxy-control"] !== base.controlToken) {
+          response.writeHead(401).end();
+          return;
+        }
+        const pathname = new URL(request.url ?? "", "http://control.invalid").pathname;
+        if (pathname === "/_lando/host-proxy/identify") {
+          response.writeHead(200, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              appId: base.appId,
+              sessionId: "session-1",
+              configDigest: base.configDigest,
+              transport: "tcp-host-gateway",
+              protocolVersion: base.protocolVersion,
+              pid: base.pid,
+              ...(bridge === undefined ? {} : { bridge }),
+            }),
+          );
+          return;
+        }
+        if (pathname === "/_lando/host-proxy/shutdown") {
+          shutdowns += 1;
+          response.writeHead(202).end();
+          setImmediate(() => server.close());
+          return;
+        }
+        response.writeHead(404).end();
       });
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("Expected TCP control port.");
-      const bridgedRecord = { ...base, url: `http://127.0.0.1:${address.port}` };
-      await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, bridgedRecord));
-      expect(await Effect.runPromise(probeWorker(bridgedRecord))).toBe("live");
-      expect(
-        await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } })),
-      ).toBe("terminated");
-      expect(shutdowns).toBe(1);
-      expect(await Bun.file(workerStatePath(app, { userDataRoot: root })).exists()).toBe(false);
-    } finally {
-      server.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+      try {
+        await new Promise<void>((resolveListen, rejectListen) => {
+          server.once("error", rejectListen);
+          server.listen(0, "127.0.0.1", resolveListen);
+        });
+        const address = server.address();
+        if (address === null || typeof address === "string") throw new Error("Expected TCP control port.");
+        const bridgedRecord = { ...base, url: `http://127.0.0.1:${address.port}` };
+        await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, bridgedRecord));
+        expect(await Effect.runPromise(probeWorker(bridgedRecord))).toBe(
+          bridge === "alive" ? "live" : "dead",
+        );
+        expect(
+          await expectSyntheticWorkerExitProbe(
+            terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+            base.pid,
+          ),
+        ).toBe("terminated");
+        expect(shutdowns).toBe(1);
+        expect(await Bun.file(workerStatePath(app, { userDataRoot: root })).exists()).toBe(false);
+      } finally {
+        server.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("rejects control identity when the worker pid does not match persisted state", async () => {
     const root = await tempRoot();
@@ -777,8 +827,9 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, workerRecord(root)));
 
-      const result = await Effect.runPromise(
+      const result = await expectSyntheticWorkerExitProbe(
         terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+        undefined,
       );
 
       expect(result).toBe("terminated");
@@ -814,8 +865,9 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      const result = await Effect.runPromise(
+      const result = await expectSyntheticWorkerExitProbe(
         terminateOwnedHostProxyWorker(app, { paths: { userDataRoot: root } }),
+        control.record.pid,
       );
 
       expect(result).toBe("terminated");
@@ -834,32 +886,15 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      await Effect.runPromise(
+      await expectSyntheticWorkerExitProbe(
         startDetachedHostProxyWorker({
           app,
           plan,
           paths: { userDataRoot: root },
           shimArtifactPath: await fakeShim(root),
-          spawnWorker: () => ({
-            pid: 56789,
-            logPath: join(root, "worker.log"),
-            argv: hostProxyWorkerArgv({ ...workerEntry, appId: "demo" }),
-            writeStdin: async () => undefined,
-            readReady: async () => ({
-              _tag: "ready" as const,
-              appId: "demo",
-              sessionId: "session-2",
-              token: "secret-token-2",
-              controlToken: "control-token-2",
-              socketPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "host-proxy.sock"),
-              shimPath: join(dirname(workerStatePath(app, { userDataRoot: root })), "lando"),
-              transport: "unix-socket" as const,
-            }),
-            terminate: async () => {
-              terminatedNewWorkers.push(56789);
-            },
-          }),
+          spawnWorker: () => syntheticReplacement(root, (pid) => terminatedNewWorkers.push(pid)),
         }),
+        control.record.pid,
       );
 
       const record = await readFile(workerStatePath(app, { userDataRoot: root }), "utf8");
@@ -994,7 +1029,6 @@ console.log(JSON.stringify({
       await first.close().catch(() => undefined);
     } finally {
       await rm(root, { recursive: true, force: true });
-      await killLeakedWorkers();
     }
   });
 
@@ -1034,6 +1068,9 @@ console.log(JSON.stringify({
         first.token,
         first.controlToken,
       ]);
+      // The reused session reports the same container-facing directory generation the worker created.
+      expect(first.containerGeneration).toMatch(/^[0-9a-f]{32}$/u);
+      expect(second.containerGeneration).toBe(first.containerGeneration);
       expect(registered).toEqual(expect.arrayContaining([first.sessionId, first.token, first.controlToken]));
       const output = await Effect.runPromise(
         encodeCommandResult({
@@ -1055,7 +1092,10 @@ console.log(JSON.stringify({
       expect(output).not.toContain(first.sessionId);
       expect(output).not.toContain(first.controlToken);
       await second.close();
-      expect(existsSync(dirname(workerStatePath(app, options.paths)))).toBe(false);
+      // Closing the session retires the worker but keeps what containers bind: the shim, and the directory with its generation.
+      const runDir = dirname(workerStatePath(app, options.paths));
+      expect((await readdir(runDir)).sort()).toEqual(["container", "lando"]);
+      expect(await readdir(join(runDir, "container"))).toEqual([".generation"]);
     } finally {
       await first.close();
       await rm(root, { recursive: true, force: true });
@@ -1090,10 +1130,17 @@ console.log(JSON.stringify({
     "%s refreshes routes and cwd mounts in the same real worker",
     async (reusePolicy) => {
       const root = await tempRoot();
+      const localApp = { ...app, root: AbsolutePath.make(join(root, "app")) };
+      const localPlan = { ...plan, root: localApp.root };
+      await mkdir(join(localApp.root, "web"), { recursive: true });
+      await writeFile(
+        join(localApp.root, ".lando.yml"),
+        "name: demo\nservices:\n  appserver:\n    type: nginx\nproxy:\n  appserver:\n    - changed.lndo.site\n",
+      );
       const eventPath = join(root, "requests.jsonl");
       const options = {
-        app,
-        plan,
+        app: localApp,
+        plan: localPlan,
         paths: { userDataRoot: root },
         shimArtifactPath: await fakeShim(root),
         spawnWorker: async (spec: Parameters<typeof defaultSpawnWorker>[0]) => {
@@ -1101,28 +1148,31 @@ console.log(JSON.stringify({
             ...spec,
             argv: [
               process.execPath,
-              "--preload",
-              fileURLToPath(new URL("./observed-worker-preload.ts", import.meta.url)),
-              ...spec.argv.slice(1),
+              fileURLToPath(new URL("./call-test-entry.ts", import.meta.url)),
+              ...spec.argv.slice(2),
               "--test-events",
               eventPath,
             ],
           });
-          spawnedPids.add(worker.pid);
+          spawnedWorkers.add(worker);
           return worker;
         },
       };
       const first = await Effect.runPromise(startDetachedHostProxyWorker(options));
       try {
-        const before = await Effect.runPromise(readWorkerRecord(app, options.paths));
-        const service: ServicePlan = {
+        const before = await Effect.runPromise(readWorkerRecord(localApp, options.paths));
+        const service: ServicePlan = makeServicePlanFixture({
           ...servicePlan("appserver", "/changed"),
+          mounts: servicePlan("appserver", "/changed").mounts.map((mount) => ({
+            ...mount,
+            source: localApp.root,
+          })),
           endpoints: [
-            { _tag: "internal", protocol: "http", port: PortNumber.make(80), name: "http", primary: true },
+            { kind: "internal", protocol: "http", port: PortNumber.make(80), name: "http", primary: true },
           ],
-        };
-        const updated: AppPlan = {
-          ...plan,
+        });
+        const updated: AppPlan = makeAppPlanFixture({
+          ...localPlan,
           metadata: { ...plan.metadata, resolvedAt: DateTime.makeUnsafe("2026-02-01T00:00:00Z") },
           services: { [service.name]: service },
           routes: [
@@ -1136,11 +1186,12 @@ console.log(JSON.stringify({
               backend: { service: service.name, protocol: "http", port: PortNumber.make(80) },
             },
           ],
-        };
+          primaryService: localPlan.primaryService,
+        });
         const second = await Effect.runPromise(
           startDetachedHostProxyWorker({ ...options, plan: updated, reusePolicy }),
         );
-        const after = await Effect.runPromise(readWorkerRecord(app, options.paths));
+        const after = await Effect.runPromise(readWorkerRecord(localApp, options.paths));
         const wire = Schema.encodeUnknownSync(AppPlan)(updated);
         for (const invalid of [{}, { ...wire, root: "/foreign" }, { ...wire, provider: "docker" }]) {
           const status = await new Promise<number | undefined>((resolve, reject) => {
@@ -1164,10 +1215,14 @@ console.log(JSON.stringify({
             request.on("error", reject);
             request.end(JSON.stringify(invalid));
           });
-          expect(status).toBe(400);
+          expect(status).toBe(503);
         }
         const result = await Effect.runPromise(
-          sendHostProxyRunLando(second, { argv: ["open", "--print"], cwd: "/changed/web", tty: false }),
+          sendHostProxyRunLando(second, {
+            argv: ["app:open", "--print", "--format=json"],
+            cwd: "/changed/web",
+            tty: false,
+          }),
         );
         expect(after?.pid).toBe(before?.pid);
         expect([second.sessionId, second.token, second.controlToken]).toEqual([
@@ -1175,8 +1230,9 @@ console.log(JSON.stringify({
           first.token,
           first.controlToken,
         ]);
-        expect(result.envelope).toMatchObject({ ok: true });
-        expect(result.envelope.result).toMatchObject({
+        const envelope = JSON.parse(result.stdout);
+        expect(envelope).toMatchObject({ ok: true });
+        expect(envelope.result).toMatchObject({
           targets: [expect.objectContaining({ url: expect.stringContaining("changed.lndo.site") })],
         });
         expect(
@@ -1184,13 +1240,163 @@ console.log(JSON.stringify({
             .trim()
             .split("\n")
             .map((line) => JSON.parse(line)),
-        ).toContainEqual(expect.objectContaining({ cwd: "/srv/apps/demo/web" }));
+        ).toContainEqual(
+          expect.objectContaining({
+            _tag: "pre-host-proxy-call",
+            request: expect.objectContaining({ cwd: join(localApp.root, "web") }),
+          }),
+        );
       } finally {
         await first.close();
         await rm(root, { recursive: true, force: true });
       }
     },
   );
+
+  test("disk config changes reach fresh children without worker restart", async () => {
+    const root = await tempRoot();
+    const localApp = { ...app, root: AbsolutePath.make(join(root, "app")) };
+    await mkdir(localApp.root);
+    await writeFile(
+      join(localApp.root, ".lando.yml"),
+      "name: demo\nservices:\n  appserver:\n    type: nginx\nproxy:\n  appserver:\n    - demo.lndo.site\n",
+    );
+    const eventPath = join(root, "generations.jsonl");
+    const baseService = servicePlan("appserver", "/app");
+    const service: ServicePlan = makeServicePlanFixture({
+      ...baseService,
+      mounts: baseService.mounts.map((mount) => ({
+        ...mount,
+        source: localApp.root,
+      })),
+      endpoints: [
+        {
+          kind: "internal" as const,
+          protocol: "http" as const,
+          port: PortNumber.make(80),
+          name: "http",
+          primary: true,
+        },
+      ],
+    });
+    const routed: AppPlan = makeAppPlanFixture({
+      ...plan,
+      root: localApp.root,
+      services: { [service.name]: service },
+      routes: [
+        {
+          service: service.name,
+          endpoint: "http",
+          hostname: "demo.lndo.site",
+          scheme: "http",
+          pathPrefix: "/",
+          priority: 2,
+          backend: { service: service.name, protocol: "http", port: PortNumber.make(80) },
+        },
+      ],
+      primaryService: plan.primaryService,
+    });
+    const hostPlatform = normalizeHostPlatform();
+    const paths = {
+      ...makeLandoPaths({ userDataRoot: root }).roots,
+      userConfRoot: join(root, "conf"),
+      userCacheRoot: join(root, "cache"),
+      systemPluginRoot: join(root, "plugins"),
+      platform: hostPlatform,
+    };
+    const options = {
+      app: localApp,
+      plan: routed,
+      paths,
+      shimArtifactPath: await fakeShim(root),
+      spawnWorker: async (spec: Parameters<typeof defaultSpawnWorker>[0]) => {
+        const worker = await defaultSpawnWorker({
+          ...spec,
+          argv: [
+            process.execPath,
+            fileURLToPath(new URL("./call-test-entry.ts", import.meta.url)),
+            ...spec.argv.slice(2),
+            "--test-events",
+            eventPath,
+          ],
+        });
+        spawnedWorkers.add(worker);
+        return worker;
+      },
+    };
+    const ensure = async (port: number) => {
+      await mkdir(paths.userConfRoot, { recursive: true });
+      await writeFile(join(paths.userConfRoot, "config.yml"), `router:\n  httpPort: ${port}\n`);
+      return Effect.runPromise(startDetachedHostProxyWorker({ ...options, reusePolicy: "exact" }));
+    };
+    const first = await ensure(19001);
+    const request = () =>
+      Effect.runPromise(
+        sendHostProxyRunLando(first, {
+          argv: ["app:open", "--print", "--format=json"],
+          cwd: "/app",
+          tty: false,
+        }),
+      );
+    const observed = async () =>
+      (await readFile(eventPath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    try {
+      const before = await Effect.runPromise(readWorkerRecord(localApp, paths));
+      expect(JSON.parse((await request()).stdout).result).toMatchObject({
+        targets: [expect.objectContaining({ url: "https://demo.lndo.site:19001" })],
+      });
+      const same = await ensure(19001);
+      const refreshed = await ensure(19002);
+      expect(JSON.parse((await request()).stdout).result).toMatchObject({
+        targets: [expect.objectContaining({ url: "https://demo.lndo.site:19002" })],
+      });
+      for (const session of [same, refreshed])
+        expect([session.sessionId, session.token, session.controlToken, session.socketPath]).toEqual([
+          first.sessionId,
+          first.token,
+          first.controlToken,
+          first.socketPath,
+        ]);
+      expect((await Effect.runPromise(readWorkerRecord(localApp, paths)))?.pid).toBe(before?.pid);
+      expect((await observed()).filter((entry) => entry.configPort !== undefined)).toEqual(
+        [19001, 19002].map((configPort) => ({
+          configPort,
+          roots: {
+            userConfRoot: paths.userConfRoot,
+            userCacheRoot: paths.userCacheRoot,
+            userDataRoot: paths.userDataRoot,
+            systemPluginRoot: paths.systemPluginRoot,
+          },
+          platform: hostPlatform,
+        })),
+      );
+      await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: invalid\n");
+      expect((await request()).exitCode).not.toBe(0);
+      await ensure(19002);
+      expect(JSON.parse((await request()).stdout).result).toMatchObject({
+        targets: [expect.objectContaining({ url: "https://demo.lndo.site:19002" })],
+      });
+      await writeFile(join(paths.userConfRoot, "config.yml"), "router:\n  httpPort: 19004\n");
+      const adopted = await Effect.runPromise(
+        startDetachedHostProxyWorker({
+          ...options,
+          paths: { ...paths, userCacheRoot: join(root, "foreign-cache") },
+          reusePolicy: "adopt",
+        }),
+      );
+      await adopted.close();
+      expect(JSON.parse((await request()).stdout).result).toMatchObject({
+        targets: [expect.objectContaining({ url: "https://demo.lndo.site:19004" })],
+      });
+      expect(pidIsAlive(before?.pid ?? 0)).toBe(true);
+    } finally {
+      await first.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("worker payload config digest is deterministic and independent of routes", async () => {
     const root = await tempRoot();
@@ -1267,7 +1473,8 @@ console.log(JSON.stringify({
     "identity-digest",
     "shim",
     "socket-file",
-    "socket-public",
+    "container-directory-public",
+    "run-directory-public",
   ] as const)(
     "replaces a rejected %s real worker record without signalling foreign workers",
     async (rejection) => {
@@ -1328,9 +1535,12 @@ console.log(JSON.stringify({
             await rm(before.socketPath);
             await writeFile(before.socketPath, "not a socket", { mode: 0o600 });
             break;
-          case "socket-public":
+          case "container-directory-public":
             if (before.socketPath === undefined) throw new Error("Expected socket");
-            await chmod(before.socketPath, 0o666);
+            await chmod(dirname(before.socketPath), 0o755);
+            break;
+          case "run-directory-public":
+            await chmod(dirname(path), 0o755);
             break;
         }
         if (rejection !== "dead")
@@ -1357,6 +1567,13 @@ console.log(JSON.stringify({
         // Then replacement gets a new session; foreign processes are untouched.
         expect(after?.pid).not.toBe(before.pid);
         expect(second.sessionId).not.toBe(first.sessionId);
+        if (rejection === "run-directory-public" || rejection === "container-directory-public") {
+          if (after?.socketPath === undefined) throw new Error("Missing replacement socket");
+          expect((await lstat(dirname(path))).mode & 0o777).toBe(0o700);
+          expect((await lstat(dirname(after.socketPath))).mode & 0o777).toBe(0o711);
+          expect((await lstat(after.socketPath)).mode & 0o777).toBe(0o666);
+          expect(await Effect.runPromise(probeWorker(after))).toBe("live");
+        }
         if (rejection === "foreign-app" || rejection === "foreign-root" || rejection === "corrupt")
           expect(pidIsAlive(before.pid)).toBe(true);
         if (
@@ -1391,17 +1608,22 @@ console.log(JSON.stringify({
         }),
         { mode: 0o600 },
       );
-      const session = await Effect.runPromise(
+      const session = await expectSyntheticWorkerExitProbe(
         startDetachedHostProxyWorker({
           app,
           plan,
           paths: { userDataRoot: root },
           shimArtifactPath: await fakeShim(root),
+          spawnWorker: () => {
+            expect(control.shutdowns()).toBe(1);
+            return syntheticReplacement(root);
+          },
         }),
+        control.record.pid,
       );
       expect(control.shutdowns()).toBe(1);
       expect((await Effect.runPromise(readWorkerRecord(app, { userDataRoot: root })))?.protocolVersion).toBe(
-        2,
+        HOST_PROXY_WORKER_PROTOCOL_VERSION,
       );
       await session.close();
     } finally {
@@ -1416,7 +1638,7 @@ console.log(JSON.stringify({
     try {
       await Effect.runPromise(writeWorkerRecord(app, { userDataRoot: root }, control.record));
 
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root));
+      await expectSyntheticWorkerExitProbe(terminateOwnedHostProxyWorkersInRoot(root), control.record.pid);
 
       expect(control.shutdowns()).toBe(1);
       expect(await Bun.file(workerStatePath(app, { userDataRoot: root })).exists()).toBe(false);
@@ -1447,7 +1669,7 @@ console.log(JSON.stringify({
         { mode: 0o600 },
       );
 
-      await Effect.runPromise(terminateOwnedHostProxyWorkersInRoot(root));
+      await expectSyntheticWorkerExitProbe(terminateOwnedHostProxyWorkersInRoot(root), control.record.pid);
 
       expect(control.shutdowns()).toBe(1);
       expect(existsSync(runDir)).toBe(false);
@@ -1505,7 +1727,7 @@ console.log(JSON.stringify({
       hostProxyMountInfoFromPlan({ ...plan, services: { [first.name]: first, [second.name]: second } }),
     ).toEqual({
       containerRoot: "/workspace",
-      hostRoot: "/srv/apps/demo",
+      hostRoot: app.root,
     });
   });
 
@@ -1514,7 +1736,46 @@ console.log(JSON.stringify({
 
     expect(hostProxyMountInfoFromPlan({ ...plan, services: { [service.name]: service } })).toEqual({
       containerRoot: "/app",
-      hostRoot: "/srv/apps/demo",
+      hostRoot: app.root,
     });
   });
 });
+
+// Linux has no limit: Bun binds a longer socket path through /proc/self/fd.
+test.skipIf(process.platform === "linux" || process.platform === "win32")(
+  "a socket path over the Unix limit fails with its remediation before the worker is replaced",
+  async () => {
+    // Given a recorded worker in a data root too deep for its socket path to fit in sockaddr_un.
+    const root = await tempRoot();
+    const userDataRoot = join(root, "a".repeat(120));
+    let spawned = 0;
+    try {
+      await Effect.runPromise(writeWorkerRecord(app, { userDataRoot }, workerRecord(userDataRoot)));
+      const before = await readFile(workerStatePath(app, { userDataRoot }), "utf8");
+      // When a start needs a worker for that app.
+      const exit = await Effect.runPromiseExit(
+        startDetachedHostProxyWorker({
+          app,
+          plan,
+          paths: { userDataRoot },
+          shimArtifactPath: join(root, "shim"),
+          spawnWorker: () => {
+            spawned++;
+            throw new Error("a worker must not be spawned");
+          },
+        }),
+      );
+      // Then the actionable reason reaches the caller and the recorded worker state is untouched.
+      if (!Exit.isFailure(exit)) throw new TypeError("Expected the start to fail");
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        _tag: "HostProxyTransportUnavailableError",
+        remediation: expect.stringContaining("shorter app name"),
+      });
+      expect(spawned).toBe(0);
+      expect(await readFile(workerStatePath(app, { userDataRoot }), "utf8")).toBe(before);
+      expect(await readdir(dirname(workerStatePath(app, { userDataRoot })))).toEqual(["worker.json"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

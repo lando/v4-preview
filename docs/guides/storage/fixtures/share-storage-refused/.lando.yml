@@ -1,0 +1,7 @@
+services:
+  web:
+    type: "node:22"
+    storage:
+      - store: shared
+        target: /models
+        scope: global

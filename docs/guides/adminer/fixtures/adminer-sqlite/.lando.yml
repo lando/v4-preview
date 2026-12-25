@@ -1,0 +1,9 @@
+name: adminer-sqlite
+primary: appserver
+services:
+  appserver:
+    type: "php:8.3"
+    sqlite:
+      path: data/site.sqlite
+  adminer:
+    type: adminer

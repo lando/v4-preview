@@ -1,0 +1,47 @@
+{
+  "name": "@lando/source-acquisition",
+  "description": "Private pinned source acquisition store (git, npm, archive) for Lando runtimes.",
+  "version": "4.0.0-dev",
+  "author": "Lando Alliance",
+  "license": "MIT",
+  "homepage": "https://github.com/lando/v4-preview",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lando/v4-preview.git",
+    "directory": "source-acquisition"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./locator": "./src/locator.ts",
+    "./npm": "./src/npm.ts",
+    "./integrity": "./src/integrity.ts",
+    "./archive": "./src/archive.ts",
+    "./testing": "./src/testing.ts",
+    "./errors": "./src/errors.ts",
+    "./types": "./src/types.ts",
+    "./gc": "./src/gc.ts"
+  },
+  "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
+  "keywords": ["lando", "source-acquisition"],
+  "dependencies": {
+    "@lando/git": "workspace:*",
+    "@lando/paths": "workspace:*",
+    "@lando/redaction": "workspace:*",
+    "@lando/sdk": "workspace:*",
+    "@lando/state-store": "workspace:*",
+    "effect": "catalog:"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist .tsbuildinfo",
+    "test": "bun --cwd=.. test ./source-acquisition/test",
+    "typecheck": "bun check --no-script -b -i"
+  }
+}

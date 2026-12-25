@@ -1,14 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
-import { AbsolutePath, AppPlan, appIdentityKey } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererRuntime from "@lando/renderer/runtime";
 import { renderPlain } from "@lando/renderer/runtime";
+import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { EventService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
 import { SPINNER_FRAMES, styleFrame } from "../src/task-tree-render.ts";
@@ -123,7 +121,7 @@ describe("task-tree visual golden frames", () => {
 
   test("tokenizes a spinning glyph as pink and the running label as cyan", () => {
     const glyph = SPINNER_FRAMES[0] ?? "⠋";
-    const styled = styleFrame([`│ ${glyph} appserver`]);
+    const styled = styleFrame([`│ ${glyph} appserver`], true);
     expect(tokenizeAnsi(styled[0] ?? "")).toBe(`⟨pink⟩│⟨reset⟩⟨pink⟩ ${glyph}⟨reset⟩⟨cyan⟩ appserver⟨reset⟩`);
   });
 });
@@ -138,9 +136,10 @@ describe("summary visual golden frames", () => {
         const captured = captureSummaryFrame(fixture.doc, columns);
         expect(hasBareCsiTail(captured.styled)).toBe(false);
         expect(captured.tokenized).not.toContain(ESC);
-        // Summaries pad every line to the exact width.
+        // Open-right rail summaries stay within width and never emit right-side box walls.
         for (const line of captured.lines) {
-          expect(displayWidth(line), `line not exactly ${columns} cols:\n${line}`).toBe(columns);
+          expect(displayWidth(line), `line over ${columns} cols:\n${line}`).toBeLessThanOrEqual(columns);
+          expect(line).not.toMatch(/[╮╯┤]/u);
         }
         const name = goldenName("summary", fixture.id, columns);
         const golden = readOrWriteGolden(name, captured.tokenized);
@@ -161,6 +160,16 @@ describe("summary visual golden frames", () => {
       100,
     );
     expect(captured.tokenized).toContain("[redacted]");
+  });
+
+  test("compact verdict fixture omits panel rail chrome while staying within width", () => {
+    const fixture = SUMMARY_FIXTURES.find((f) => f.id === "compact-verdict");
+    if (fixture === undefined) throw new Error("missing compact-verdict fixture");
+    const captured = captureSummaryFrame(fixture.doc, 80);
+    expect(captured.tokenized).not.toContain("╭─");
+    expect(captured.tokenized).not.toContain("╰─");
+    expect(captured.tokenized).toContain("✓ Config updated");
+    expect(captured.tokenized).toContain("~ telemetry.enabled");
   });
 });
 
@@ -210,33 +219,27 @@ describe("provider-free injected-event pipeline", () => {
   test("renders a decorated TTY frame from injected events with TestRuntimeProvider in scope", async () => {
     // TestRuntimeProvider is a pure in-memory provider: no real container
     // runtime, network, or host mutation is reachable from this gate.
-    const available = await Effect.runPromise(TestRuntimeProvider.isAvailable);
+    const provider = makeTestRuntimeProvider();
+    const available = await Effect.runPromise(provider.isAvailable);
     expect(available).toBe(true);
     // A service-less plan is the smallest plan the provider contract admits; applying it
     // changes nothing, and destroying it afterwards leaves no applied state behind.
     const appRoot = AbsolutePath.make("/tmp/lando-renderer-visual-qa");
-    const plan = Schema.decodeUnknownSync(AppPlan)({
-      id: "visual-qa",
+    const plan = makeAppPlanFixture({
+      id: AppId.make("visual-qa"),
       name: "visual-qa",
       slug: "visual-qa",
       root: appRoot,
-      provider: TestRuntimeProvider.id,
+      provider: ProviderId.make(provider.id),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
       identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-      extensions: {},
-      metadata: { resolvedAt: "2026-01-01T00:00:00Z", source: `${appRoot}/.lando.yml`, runtime: 4 },
     });
-    const applied = await Effect.runPromise(
-      Effect.scoped(TestRuntimeProvider.apply(plan, { reconcile: false })),
-    );
-    expect(applied).toEqual({ changed: false });
+    const applied = await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: false })));
+    expect(applied).toEqual({ changed: false, createdVolumes: [] });
     const destroyed = await Effect.runPromise(
-      TestRuntimeProvider.destroy({ app: plan.id }, { volumes: false }),
+      provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }),
     );
-    expect(destroyed).toEqual({ kind: "destroyed" });
+    expect(destroyed).toEqual({ kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } });
 
     const io = {
       ...createBufferedRendererIO({ isTTY: true, terminalColumns: 100 }),

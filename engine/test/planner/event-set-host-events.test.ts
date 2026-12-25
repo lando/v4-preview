@@ -1,15 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option } from "effect";
-
-import { ConfigError } from "@lando/sdk/errors";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadLandofileLayers } from "@lando/landofile/service";
+import { ConfigError, LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
 import { LandofileShape, type ProviderCapabilities } from "@lando/sdk/schema";
-import { ConfigService, PluginRegistry } from "@lando/sdk/services";
+import { ConfigService, FileSystem, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 
-import { PluginLoadError } from "@lando/sdk/errors";
-import { planApp } from "../../src/planner/assemble.ts";
+import { resolveKnownEventSet } from "../../src/planner/event-set.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as ConfigLayer from "../../src/services/config.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { placedAs, planApp } from "../plan-app.ts";
 
 const missingPlugin = (id: string) =>
   new PluginLoadError({
@@ -41,14 +46,15 @@ describe("event-set global config load failures", () => {
     const exit = await Effect.runPromiseExit(
       Effect.gen(function* () {
         return yield* planApp(
-          pluginRegistry,
-          undefined,
-          yield* ConfigService,
-          undefined,
-          undefined,
-          undefined,
-          yield* compileTestLandofile(landofile),
-          capabilities,
+          {
+            purpose: "create",
+            landofile: yield* compileTestLandofile(landofile),
+            providerCapabilities: capabilities,
+          },
+          Layer.mergeAll(
+            Layer.succeed(PluginRegistry, pluginRegistry),
+            Layer.succeed(ConfigService, yield* ConfigService),
+          ),
         );
       }).pipe(Effect.provide(configLayer)),
     );
@@ -60,7 +66,59 @@ describe("event-set global config load failures", () => {
     expect(failure.issues?.[0]?.source).toEqual({ layer: "host", path: ["hostEvents", "pre-start", 0] });
     expect(failure.issues?.[0]?.path).toEqual(["hostEvents", "pre-start", 0]);
     expect(failure.remediation).toContain("host config");
-    expect(failure.message).toContain("hostEvents.pre-start[0]");
+    expect(failure.message).toContain("1 validation issue.");
   });
 });
-import { compileTestLandofile } from "../compiled-landofile.ts";
+
+describe("planning host shell dialect", () => {
+  test("lifecycle host step fails planning; broken tooling does not", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-plan-host-shell-"));
+    try {
+      await writeFile(
+        join(root, ".lando.yml"),
+        [
+          "name: planhost",
+          "services:",
+          "  web:",
+          "    type: node:22",
+          "    image: alpine:3",
+          "    home: false",
+          "tooling:",
+          "  broken:",
+          '    service: ":host"',
+          '    cmd: "echo $${NOPE}"',
+          "events:",
+          "  post-start:",
+          '    - service: ":host"',
+          '      cmd: "echo $${NOPE}"',
+          "",
+        ].join("\n"),
+      );
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const landofile = yield* loadLandofileLayers(root, join(root, ".lando.yml"));
+          return yield* resolveKnownEventSet({
+            landofile,
+            pluginRegistry: yield* PluginRegistry,
+            configService: undefined,
+            fileSystem: yield* FileSystem,
+            pathsService: undefined,
+            placement: placedAs(TestRuntimeProvider.capabilities),
+            appRoot: root,
+            file: join(root, ".lando.yml"),
+          });
+        }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provide(BunFileSystem.layer)),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (!Exit.isFailure(exit)) throw new Error("expected failure");
+      const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(failure).toBeInstanceOf(LandofileValidationError);
+      if (!(failure instanceof LandofileValidationError)) throw failure;
+      const paths = failure.issues.map((i) => JSON.stringify(i.path));
+      expect(paths).toContain(JSON.stringify(["events", "post-start", 0, "cmd"]));
+      expect(paths.some((p) => p.includes('"tooling"'))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

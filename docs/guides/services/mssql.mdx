@@ -2,7 +2,7 @@
 id: mssql
 provider: test
 timeout: 90000
-tags: [beta, docs, mssql, service, database]
+tags: [docs, mssql, service, database]
 ---
 
 # Add SQL Server
@@ -23,26 +23,13 @@ Start the service and check the database:
 ```sh
 lando start
 lando sqlcmd -d master -Q "SELECT name, state_desc FROM sys.databases"
-lando logs --service database
 ```
 
-On the selected catalog image, Lando starts SQL Server, waits for it to accept
-connections, and creates the resolved `creds.database` if it doesn't exist. The
-default name is your app name. Every start checks again without dropping or
-replacing an existing database. Initialization failure fails startup. The
-healthcheck connects to `master` and checks that the target database is online
-and accessible, including after a restart. It never creates a database or keeps
-a target connection open.
+Lando runs the catalog image's stock entrypoint. During `lando start`, Lando applies `creds` and creates the configured database if it confirms the database is absent. In the query results, look for your database with state `ONLINE`. The default name is the app's data name (the name the folder's data was first created under). When that name is `master`, `model`, `msdb`, or `tempdb` in any letter case, the default gets a `_db` suffix, such as `model_db`.
 
-When Lando creates the database, its startup logs include a
-`lando.database.created` record naming that database. A warm startup reuses the
-database without emitting another creation record.
+An image outside the catalog, or an override of the build or startup process, is responsible for its own database initialization. The catalog healthcheck probes `master`: a successful query means the server is up. A login rejection for `sa` means the server is up only once this boot's error log shows recovery complete, because SQL Server refuses the same login while it is still starting. It still does not prove the password or the application database.
 
-A custom `image:`, `build:`, `command:`, or `entrypoint:` owns initialization
-instead. An explicit `image:` equal to the selected catalog image still gets
-Lando's launcher unless you override the build or process. Your custom startup
-must make the configured database available before the read-only healthcheck can
-pass.
+After a restart, Lando retries the login for a limited time while SQL Server opens the configured database, even if `master` already answers. A service that requires SQL Server with `condition: service_healthy` starts only after Lando verifies that its configured credentials can open that database. With `required: false`, a failed check doesn't block the waiting service. If nothing requires the database to be healthy, start can still finish, but it reports the database service as `unhealthy` and explains the credential failure. See [Start services that wait on the database](../tooling/db-creds-apply.mdx#start-services-that-wait-on-the-database).
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -54,6 +41,47 @@ pass.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\"[\\s\\S]*\"type\":\\s*\"mssql\"" } }} />
     </Step>
     <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a SQL Server system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mssql-demo" />
+      <Run command="lando app:config:set name model" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"model_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="declared-architecture-refusal-asks-provider" render={false} reason="On a non-amd64 host the provider's offline declaration refuses architecture emulation, so refresh asks the provider, which emulates; lint reads only the declaration and reports a capability finding">
+    <Step name="plan-on-arm64">
+      <Run runtime="library" code={`yield* context.fixtures.use("mssql-demo");
+const arch = Object.getOwnPropertyDescriptor(process, "arch") ?? { value: process.arch, configurable: true };
+// Plan as an arm64 host, whatever CPU runs this scenario.
+const [refreshed, linted] = yield* Effect.acquireUseRelease(
+  Effect.sync(() => Object.defineProperty(process, "arch", { ...arch, value: "arm64" })),
+  () => Effect.all([
+    context.runCli("lando app:cache:refresh --format=json"),
+    context.runCli("lando app:config:lint --format=json"),
+  ]),
+  () => Effect.sync(() => Object.defineProperty(process, "arch", arch)),
+);
+expect(refreshed.exitCode).toBe(0);
+expect(JSON.parse(refreshed.stdout).result.services).toContainEqual(expect.objectContaining({ service: "database", type: "mssql" }));
+expect(JSON.parse(linted.stdout).result.violations).toContainEqual(expect.objectContaining({
+  rule: "landofile.capability",
+  path: ["services", "database", "type"],
+  message: "Upstream SQL Server images are amd64-only.",
+  suggestion: "Use an amd64 host or a provider with architecture emulation.",
+}));
+`} displayCode="lando app:cache:refresh --format=json" />
+    </Step>
+    <Step name="cleanup-arm64">
       <Cleanup />
     </Step>
   </Scenario>
@@ -71,7 +99,7 @@ services:
 
 ## Set credentials
 
-Set `creds:` when you need explicit values. `rootPassword` becomes `SA_PASSWORD` inside the container. The login is `sa`. Lando sets `ACCEPT_EULA=Y` and `MSSQL_PID=Developer` on the image. Omit `rootPassword` and Lando generates one per app and service, so don't guess it. `lando info` redacts it too.
+Set a member under `creds:` when you need an explicit value. A member you leave out keeps its default. `rootPassword` becomes `SA_PASSWORD` inside the container. The login is `sa`. Lando sets `ACCEPT_EULA=Y` and `MSSQL_PID=Developer` on the image. Omit `rootPassword` and the password is `Landolando1`. `lando info` prints that published default. SQL Server rejects `lando`, so this default is longer and mixes case and a digit.
 
 Use `sa`; another `creds.user` fails planning rather than creating a separate login.
 `creds.password`, `creds.rootPassword`, and any authored native password aliases
@@ -79,14 +107,15 @@ must agree. Secret references must name the same reference, without reading the
 secret during planning. The launcher and generated clients read the password from
 the runtime environment, not a password argument.
 
-Replace `ReplaceMe!2026` with a private password before using this example. SQL Server requires at least eight characters and characters from at least three categories: uppercase letters, lowercase letters, digits, and symbols. See [Microsoft's container password requirements](https://learn.microsoft.com/sql/linux/install-upgrade/quickstart-install-docker). Alternatively, omit `rootPassword` and use Lando's generated value.
+`creds.database` can't name a SQL Server system database (`master`, `model`, `msdb`, or `tempdb`, in any case). Lando refuses it with guidance to pick another name; see [Point `creds.database` at the right data](../tooling/db-creds-apply.mdx#point-credsdatabase-at-the-right-data).
+
+Replace `ReplaceMe!2026` with a private password before using this example. SQL Server requires at least eight characters and characters from at least three categories: uppercase letters, lowercase letters, digits, and symbols. See [Microsoft's container password requirements](https://learn.microsoft.com/sql/linux/install-upgrade/quickstart-install-docker). Alternatively, omit `rootPassword` and use `Landolando1`.
 
 ```yaml
 services:
   database:
     type: mssql
     creds:
-      user: sa
       rootPassword: "ReplaceMe!2026"
       database: LANDO_DB
 ```
@@ -124,7 +153,7 @@ services:
 
 Other services connect to `database` on port `14330`; SQL Server tools write that as `database,14330`. Lando sets `MSSQL_TCP_PORT` for the server and exposes the same value as `LANDO_DB_PORT`. The `sqlcmd` task and `lando db:*` commands pass `-S localhost,14330`.
 
-Port `1434` fails during planning. SQL Server reserves it for its dedicated admin connection, so a server listening there never becomes ready.
+Ports `135`, `1431`, and `1434` fail during planning. SQL Server reserves `135` for its MSDTC RPC endpoint mapper, `1431` for an internal loopback connection, and `1434` for its dedicated admin connection.
 
 Lando sets `MSSQL_TCP_PORT` from `port:`. An authored `MSSQL_TCP_PORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.<name>.environment.MSSQL_TCP_PORT`. An authored `command:` or `entrypoint:` owns the daemon's flags and must honor that port.
 
@@ -134,6 +163,18 @@ Apply the change with `lando rebuild`, then connect through the generated client
 lando sqlcmd -Q "SELECT @@VERSION"
 ```
 
+## Recover when credentials don't match
+
+After editing `creds`, run `lando start`. Lando applies the settings, including changes to the `sa` password, without dropping or renaming existing logins or databases. Lando makes these updates through its own `lando_admin` sysadmin login. It connects locally with a password derived from a private key and the volume identity.
+
+If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. If Lando needs a fallback password, supply the current `sa` password, not the new one. Creating a database does not restore its contents. Use a backup if you need to recover data.
+
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired `sa` password instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
+
 ## Plan on amd64
 
-Upstream SQL Server images are amd64-only. On a non-amd64 host the type fails at plan time unless the provider declares architecture emulation. Use an amd64 host or a provider with architecture emulation. This is a capability check, not a container start failure.
+Upstream SQL Server images are amd64-only. On other hosts, the provider must declare `architectureEmulation: true`. Otherwise, `lando start` returns a `CapabilityError` before pulling the image. Use an amd64 host or a provider that declares emulation support.
+
+Check `architectureEmulation` with `lando doctor --section provider --all`. On arm64 Linux engines, Podman may report a registered `linux/amd64` emulator even when this capability is false. Registration alone doesn't prove SQL Server can run. Doctor shows when Podman reported it, either during the managed runtime status check or at system provider selection.
+
+`lando app:cache:refresh` checks the provider's offline declaration first. When that declaration has no emulation, refresh asks the provider itself and plans with what it reports. It fails with the same error only when the provider refuses too or Lando can't reach it. `lando app:config:lint` reads only the declaration and reports a `landofile.capability` finding at `services.<name>.type`.

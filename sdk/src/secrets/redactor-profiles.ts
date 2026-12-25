@@ -11,7 +11,22 @@
  *    pattern boundary.
  * 2. The **pattern layer**: a fixed catalog of pattern classes, selected by
  *    profile, that normalizes secrets and PII to deterministic sentinels and
- *    placeholders.
+ *    placeholders. An assignment or signed-query value that is exactly one
+ *    complete environment-variable reference (`${IDENT}`, `${IDENT?}`,
+ *    `$${IDENT}`, `$${IDENT?}`, `$IDENT`, bare or double-quoted, with equal
+ *    backslash runs when escaped) is left intact at a verified terminator so
+ *    config examples and remediation stay readable; a suffix, a single-quoted
+ *    or escaped-dollar form, unequal backslash runs, and malformed or truncated
+ *    bodies still mask. Registered values win in the value layer below.
+ *
+ *    The secret classes recognize `name=value` (spaced or not), an unquoted key
+ *    followed by a colon, at least one space or tab, and a quoted value anywhere
+ *    in a line, a quoted-key member in JSON/Python/escaped-JSON spelling, and a
+ *    block-mapping key at line start (whose bare value is the rest of the line).
+ *    A quoted value may span newlines; an escaped opener is read as its decoded text.
+ *    `redactString` treats its input as complete text and masks an
+ *    unterminated quoted value to the end, while `redactPrefix` leaves it as
+ *    written for a stream holder.
  *
  * Three profiles are published:
  *
@@ -30,20 +45,18 @@
  * docs build without constructing a runtime.
  */
 
-import { replacePatternsBounded } from "./bounded-redaction.ts";
+import { retainWithinBytes } from "./bounded-redaction.ts";
 import { redactedInspection } from "./inspection.ts";
+import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { REDACTED, createSecretRedactor } from "./redactor.ts";
-import {
-  SECRET_FIELD_PATTERN,
-  SECRET_WORD_SOURCE,
-  SIGNED_QUERY_WORD_SOURCE,
-  isSecretFieldName,
-} from "./secret-names.ts";
+import { SECRET_FIELD_PATTERN, isSecretFieldName } from "./secret-names.ts";
+import { redactSecrets, redactSecretsBounded } from "./secret-scanner.ts";
 import {
   TRANSCRIPT_PATTERN_CLASSES,
   type TranscriptRedactionEnv,
   redactTranscriptString,
 } from "./transcript-redaction.ts";
+import { URL_USERINFO_PATTERN } from "./url-userinfo.ts";
 import { redactValueWith } from "./value-redaction.ts";
 
 export type { TranscriptRedactionEnv } from "./transcript-redaction.ts";
@@ -58,6 +71,7 @@ export type RedactionProfile = (typeof REDACTION_PROFILES)[number];
 export interface CreateRedactorOptions {
   /** Known secret values masked by the value layer before any pattern pass. */
   readonly values?: Iterable<string>;
+  readonly wholeTokenValues?: Iterable<string>;
   /** Explicit secret values; unsafe exact matches suppress the whole affected detail. */
   readonly authoritativeValues?: Iterable<string>;
   /** Environment roots for the `transcript` profile's literal masking. */
@@ -66,8 +80,17 @@ export interface CreateRedactorOptions {
 
 /** A composed redactor returned by {@link createRedactor}. */
 export interface Redactor {
-  /** Redact a single string with the value layer then the profile patterns. */
+  /**
+   * Redact a complete string: the value layer, then the profile patterns, then
+   * the value of an unterminated quoted construct to the end of the input.
+   */
   readonly redactString: (text: string) => string;
+  /**
+   * The same layers without closing an unterminated construct, for a caller
+   * holding a stream until its closer arrives. The optional merge observer
+   * tracks numeric line positions through the secrets profile.
+   */
+  readonly redactPrefix: (text: string, onLineMerge?: LineMergeObserver) => string;
   readonly redactStringBounded?: (text: string, maxBytes: number) => string | undefined;
   /**
    * Redact an arbitrary value, preserving array/object/`Error` shape, masking
@@ -87,38 +110,6 @@ const URL = "[url]";
 const EMAIL = "[email]";
 const ID = "[id]";
 const HOST = "[host]";
-
-const SECRET_ASSIGNMENT_PATTERN = new RegExp(
-  String.raw`(?<![?&A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:${SECRET_WORD_SOURCE})[A-Za-z0-9_.-]*)=(\\+"[^"]*\\+"|\\+'[^']*\\+'|"[^"]*"|'[^']*'|(?:\[redacted\]|[^\s,;"'\]}])+)`,
-  "giu",
-);
-
-const URL_USERINFO_PATTERN =
-  /\b([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:\[redacted\]|[^/\s:@])+:(?:\[redacted\]|[^/\s@])+@/gu;
-
-const ENCODED_URL_USERINFO_PATTERN =
-  /\b([a-zA-Z][a-zA-Z0-9+.-]*%3A%2F%2F)(?:\[redacted\]|[^&\s"'\]}{])*?%3A(?:\[redacted\]|[^&\s"'\]}{])*?%40/giu;
-
-const BEARER_TOKEN_PATTERN = /\b(Bearer)\s+(?:\[redacted\]|[\w.~+/=-])+/giu;
-
-const SIGNED_QUERY_PARAM_PATTERN = new RegExp(
-  String.raw`([?&](?:[\w-]*[-_])?(?:${SIGNED_QUERY_WORD_SOURCE})=)((?:\[redacted\]|[^&\s"'\]}])+)`,
-  "giu",
-);
-
-const SECRETS_REPLACEMENTS = [
-  { pattern: URL_USERINFO_PATTERN, replace: (_m: string, scheme: string) => `${scheme}${REDACTED}@` },
-  {
-    pattern: ENCODED_URL_USERINFO_PATTERN,
-    replace: (_m: string, scheme: string) => `${scheme}${REDACTED}%40`,
-  },
-  { pattern: SECRET_ASSIGNMENT_PATTERN, replace: (_m: string, name: string) => `${name}=${REDACTED}` },
-  { pattern: BEARER_TOKEN_PATTERN, replace: (_m: string, scheme: string) => `${scheme} ${REDACTED}` },
-  { pattern: SIGNED_QUERY_PARAM_PATTERN, replace: (_m: string, prefix: string) => `${prefix}${REDACTED}` },
-] as const;
-
-const redactSecretsString = (text: string): string =>
-  SECRETS_REPLACEMENTS.reduce((result, { pattern, replace }) => result.replace(pattern, replace), text);
 
 const TELEMETRY_URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>`]+/giu;
 const UNC_PATH_PATTERN = /\\\\[A-Za-z0-9._$-]+(?:\\[^\s\\'"]+)*/gu;
@@ -151,16 +142,7 @@ const redactTelemetryString = (text: string): string =>
  * apply to string values.
  */
 export const PATTERN_CLASSES: Readonly<Record<string, PatternClass>> = Object.freeze({
-  secretAssignment: {
-    pattern: SECRET_ASSIGNMENT_PATTERN,
-    replace: (_m, name: string) => `${name}=${REDACTED}`,
-  },
-  urlUserinfo: { pattern: URL_USERINFO_PATTERN, replace: (_m, scheme: string) => `${scheme}${REDACTED}@` },
-  bearerToken: { pattern: BEARER_TOKEN_PATTERN, replace: (_m, scheme: string) => `${scheme} ${REDACTED}` },
-  signedQueryParam: {
-    pattern: SIGNED_QUERY_PARAM_PATTERN,
-    replace: (_m, prefix: string) => `${prefix}${REDACTED}`,
-  },
+  urlUserinfo: { pattern: URL_USERINFO_PATTERN, replace: `${REDACTED}@` },
   secretKeyedField: { pattern: SECRET_FIELD_PATTERN, replace: REDACTED },
   url: { pattern: TELEMETRY_URL_PATTERN, replace: URL },
   posixPath: { pattern: POSIX_PATH_PATTERN, replace: PATH },
@@ -178,6 +160,42 @@ export const PATTERN_CLASSES: Readonly<Record<string, PatternClass>> = Object.fr
 });
 
 /**
+ * A registered value that overlaps the sentinel (`"[redacted]"` registered with
+ * its quotes) can match text the pattern layer just produced, so for such a
+ * value set the composed layers repeat until the output stops changing and fail
+ * closed after a bounded number of passes. Other value sets reach a fixed point
+ * in one pass, so they skip the check.
+ */
+const MAX_CONVERGENCE_PASSES = 8;
+
+const convergeLayers =
+  (redact: Redactor["redactPrefix"]) =>
+  (text: string, onLineMerge?: LineMergeObserver): string => {
+    let output = redact(text, onLineMerge);
+    for (let pass = 1; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
+      const next = redact(output, onLineMerge);
+      if (next === output) return output;
+      output = next;
+    }
+    if (onLineMerge !== undefined)
+      observeLineMerge(output, { start: 0, end: output.length, replacement: REDACTED }, onLineMerge);
+    return REDACTED;
+  };
+
+const convergeBoundedLayers =
+  (redact: (text: string, maxBytes: number) => string | undefined) =>
+  (text: string, maxBytes: number): string | undefined => {
+    let output = redact(text, maxBytes);
+    for (let pass = 1; pass < MAX_CONVERGENCE_PASSES; pass += 1) {
+      if (output === undefined) return undefined;
+      const next = redact(output, maxBytes);
+      if (next === output) return output;
+      output = next;
+    }
+    return retainWithinBytes(REDACTED, maxBytes);
+  };
+
+/**
  * Build a {@link Redactor} for the given profile. The value layer (known secret
  * values) is always applied before the profile's pattern layer.
  */
@@ -185,37 +203,50 @@ export const createRedactor = (
   profile: RedactionProfile,
   options: CreateRedactorOptions = {},
 ): Redactor & typeof redactedInspection => {
-  const valueLayer = createSecretRedactor(options.values ?? [], options.authoritativeValues);
+  const valueLayer = createSecretRedactor(
+    options.values ?? [],
+    options.authoritativeValues,
+    options.wholeTokenValues,
+  );
   const env = options.env ?? {};
 
-  let patternString: (text: string) => string;
-  switch (profile) {
-    case "telemetry":
-      patternString = (text) => redactTelemetryString(redactSecretsString(text));
-      break;
-    case "transcript":
-      patternString = (text) => redactTranscriptString(text, env, redactSecretsString);
-      break;
-    case "secrets":
-      patternString = redactSecretsString;
-      break;
-  }
+  // Telemetry and transcript normalization runs after the secrets stage closes an
+  // open value, so their placeholders never see an unproven tail.
+  const normalize = (secrets: string): string => {
+    switch (profile) {
+      case "telemetry":
+        return redactTelemetryString(secrets);
+      case "transcript":
+        return redactTranscriptString(secrets, env, (value) => value);
+      case "secrets":
+        return secrets;
+    }
+  };
 
-  const redactString = (text: string): string => patternString(valueLayer.redact(text));
+  const converge = valueLayer.crossesSentinel ? convergeLayers : (redact: Redactor["redactPrefix"]) => redact;
+  const redactPrefix = converge((text, onLineMerge) =>
+    normalize(redactSecrets(valueLayer.redact(text, onLineMerge), false, onLineMerge)),
+  );
+  const redactComplete = converge((text) => normalize(redactSecrets(valueLayer.redact(text), true)));
+  const redactString = (text: string): string => redactComplete(text);
+
   const boundedValueLayer = valueLayer.redactBounded;
-  const redactStringBounded =
+  const boundedOnce =
     profile === "secrets" && boundedValueLayer !== undefined
       ? (text: string, maxBytes: number): string | undefined => {
           const valueRedacted = boundedValueLayer(text, maxBytes);
-          return valueRedacted === undefined
-            ? undefined
-            : replacePatternsBounded(valueRedacted, SECRETS_REPLACEMENTS, maxBytes);
+          return valueRedacted === undefined ? undefined : redactSecretsBounded(valueRedacted, maxBytes);
         }
       : undefined;
+  const redactStringBounded =
+    boundedOnce === undefined || !valueLayer.crossesSentinel
+      ? boundedOnce
+      : convergeBoundedLayers(boundedOnce);
 
   return {
     ...redactedInspection,
     redactString,
+    redactPrefix,
     ...(redactStringBounded === undefined ? {} : { redactStringBounded }),
     redactValue: (value) => redactValueWith(redactString, isSecretFieldName, value),
   };

@@ -1,44 +1,27 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
+import { join } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
-import { suggestBuiltInCommandForSuffix } from "../../src/cli/built-in-command-registry.ts";
-import { renderColdAllHelp } from "../../src/cli/cold-path-output.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+import { Effect } from "effect";
+import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
+import { suggestCommandForSuffix } from "../../src/cli/built-in-command-registry.ts";
+import { allHelpPage } from "../../src/cli/cold-help.ts";
+import { metaEventsFollowSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { unknownCommandError } from "../../src/cli/unknown-command-error.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
-const nonHiddenBuiltInCount = Object.values(COMMAND_REGISTRY_MANIFEST.commands).filter(
-  (entry) => !entry.hidden,
-).length;
+const nonHiddenBuiltInCount = BUILT_IN_COMMAND_META.filter((entry) => entry.hidden !== true).length;
 
 type RunOptions = {
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
 };
 
-const runCli = async (argv: ReadonlyArray<string>, options: RunOptions = {}) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    // Default outside any app: a Landofile above the repo would route unknown commands to tooling.
-    cwd: options.cwd ?? tmpdir(),
-    ...(options.env === undefined ? {} : { env: options.env }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+// Default outside any app: a Landofile above the repo would route unknown commands to tooling.
+const runCli = (argv: ReadonlyArray<string>, options: RunOptions = {}): Promise<RunResult> =>
+  runSource({ root: options.cwd ?? tmpdir(), env: options.env }, argv);
 
 const makeAppFixture = async (): Promise<{
   readonly root: string;
@@ -69,8 +52,18 @@ const makeAppFixture = async (): Promise<{
 const writeFreshCache = async (fixture: Awaited<ReturnType<typeof makeAppFixture>>): Promise<void> => {
   await Effect.runPromise(
     writeAppCommandCacheStrict({
+      env: fixture.env,
       landofile: { name: "native-help" },
-      entries: [{ id: "app:known", summary: "Known task", hidden: false, source: "bun-script" }],
+      entries: [
+        {
+          id: "app:known",
+          summary: "Known task",
+          _tag: "Ready",
+          sourceKind: "bun-script",
+          visibility: "public",
+          input: emptyToolingInput(),
+        },
+      ],
       cwd: fixture.root,
       cacheRoot: fixture.cacheRoot,
     }),
@@ -102,7 +95,7 @@ describe("native registry help", () => {
     expect(result.stdout).toContain("USAGE");
     expect(result.stdout).toContain("Lando  ");
     expect(result.stdout).toContain(`${process.platform}-${process.arch}`);
-    expect(result.stdout).not.toContain("meta:plugin:login");
+    expect(result.stdout).not.toContain("meta:events:follow");
     expect(result.stdout).not.toContain("node-v");
     expect(result.stdout).not.toContain("TOPICS");
     expect(result.stdout).not.toContain("COMMANDS");
@@ -110,25 +103,24 @@ describe("native registry help", () => {
   });
 
   // Completeness of every built-in id is dispatched by `help --all` (see help-dispatch.test.ts).
-  test("Given the full catalog renderer, when renderColdAllHelp runs, then deferred built-ins appear", () => {
+  test("Given the full catalog renderer, when the all page is drawn, then deferred built-ins appear", () => {
     // Given / When
-    const help = renderColdAllHelp({ style: false });
+    const help = renderHelpPage(allHelpPage(), { styled: false });
 
     // Then
-    expect(help).toContain("plugin:login");
-    expect(help).toContain("meta:plugin:login");
+    expect(help).toContain("events:follow");
+    expect(help).toContain("meta:events:follow");
   });
 
-  test("Given a registered command, when its help is requested, then catalog metadata and spec-owned flags render", async () => {
+  test("Given a registered command, when its help is requested, then catalog metadata and global flags render", async () => {
     // Given / When
-    const result = await runCli(["meta:plugin:login", "--help"]);
+    const result = await runCli(["meta:events:follow", "--help"]);
 
     // Then
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("Authenticate with a plugin source.");
-    expect(result.stdout).not.toContain("Authenticate with a private plugin registry.");
-    expect(result.stdout).toContain("meta:plugin:login");
-    expect(result.stdout).toContain("--registry");
+    expect(result.stdout).toContain("Follow the lifecycle event trace stream for diagnostics and e2e tests.");
+    expect(result.stdout).toContain("meta:events:follow");
+    expect(result.stdout).toContain("--format");
   });
 
   test.each(["app:pull", "pull"] as const)(
@@ -143,14 +135,16 @@ describe("native registry help", () => {
     },
   );
 
-  test("Given a deferred command, when help is requested, then its phase status renders successfully", async () => {
+  test("Given a deferred command, when help is requested, then its deferral status renders successfully", async () => {
     // Given / When
-    const result = await runCli(["plugin:login", "--help"]);
+    const result = await runCli(["events", "--help"]);
 
     // Then
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("STATUS");
-    expect(result.stdout).toContain("Planned for Lando 4.1.");
+    expect(result.stdout).toContain(
+      metaEventsFollowSpec.unavailable?.summary ?? "<missing deferral summary>",
+    );
   });
 
   test("Given a bounded compatibility form, when help is requested, then it resolves to canonical command help", async () => {
@@ -173,13 +167,23 @@ describe("native registry help", () => {
       apiVersion: "v4",
       command: "cli:help",
       ok: true,
+      result: {
+        sections: {
+          more: expect.arrayContaining([
+            expect.objectContaining({ typeable: "lando help storage" }),
+            expect.objectContaining({ typeable: "lando help agent" }),
+          ]),
+        },
+      },
     });
-    expect((envelope as { result: { all: ReadonlyArray<{ source: string }> } }).result.all).toHaveLength(
-      nonHiddenBuiltInCount,
-    );
+    expect(
+      (envelope as { result: { all: ReadonlyArray<{ source: string }> } }).result.all.filter(
+        (row) => row.source === "built-in",
+      ),
+    ).toHaveLength(nonHiddenBuiltInCount);
     expect(
       (envelope as { result: { all: ReadonlyArray<{ source: string }> } }).result.all.every(
-        (row) => row.source === "built-in",
+        (row) => row.source === "built-in" || row.source === "plugin",
       ),
     ).toBe(true);
   });
@@ -199,9 +203,9 @@ describe("native unknown-command failures", () => {
   test("Given a unique built-in suffix, when dispatched, then the canonical command is suggested without resolving the suffix", async () => {
     const result = await runCli(["includes:verify"]);
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("UnknownCommandError");
-    expect(result.stderr).toContain("Command includes:verify not found");
+    expect(result.stderr).toContain('Unknown command "includes:verify".');
     expect(result.stderr).toContain("Run `lando app:includes:verify` instead.");
     expect(result.stderr).not.toContain("lando help --all");
   });
@@ -209,29 +213,30 @@ describe("native unknown-command failures", () => {
   test("Given a unique built-in suffix, when JSON is requested, then the tagged failure carries the suggestion", async () => {
     const result = await runCli(["includes:verify", "--format=json"]);
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toMatchObject({
       command: "cli:unknown-command",
       ok: false,
       error: {
         _tag: "UnknownCommandError",
-        message: "Command includes:verify not found",
+        message: 'Unknown command "includes:verify".',
+        commandToken: "includes:verify",
         remediation: "Run `lando app:includes:verify` instead.",
       },
     });
   });
 
   test("Given an ambiguous, absent, or deferred suffix, when searched, then no canonical command is suggested", () => {
-    expect(suggestBuiltInCommandForSuffix("config")).toBeUndefined();
-    expect(suggestBuiltInCommandForSuffix("does-not-exist")).toBeUndefined();
-    expect(suggestBuiltInCommandForSuffix("plugin:login")).toBeUndefined();
+    expect(suggestCommandForSuffix("config")).toBeUndefined();
+    expect(suggestCommandForSuffix("does-not-exist")).toBeUndefined();
+    expect(suggestCommandForSuffix("events:follow")).toBeUndefined();
   });
 
   test("Given control characters in a near suffix, when dispatched, then the generic diagnostic stays escaped", async () => {
     const result = await runCli(["config:lint\u001b[31m"]);
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("config:lint\\u001b[31m");
     expect(result.stderr).toContain("lando help --all");
     expect(result.stderr).not.toContain("lando app:config:lint");
@@ -245,6 +250,7 @@ describe("native unknown-command failures", () => {
     ["retired share-list dispatcher alias", ["share:app:list"]],
     ["retired plugin trust dispatcher alias", ["plugin:trust-authoring-root"]],
     ["unsupported app space form", ["app", "unsupported"]],
+    ["unsupported app lifecycle space form", ["app", "start"]],
     ["unsupported space form", ["apps", "list"]],
     ["unsupported meta space form", ["meta", "unsupported"]],
     ["unsupported global space form", ["global", "unsupported"]],
@@ -255,9 +261,9 @@ describe("native unknown-command failures", () => {
       const result = await runCli(argv);
 
       // Then
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(2);
       expect(result.stderr).toContain("UnknownCommandError");
-      expect(result.stderr).toContain(`Command ${argv[0]} not found`);
+      expect(result.stderr).toContain(`Unknown command "${argv[0]}".`);
       expect(result.stderr).toContain("↳");
       expect(result.stderr).not.toMatch(STACK_OR_SOURCE_PATH);
     },
@@ -268,11 +274,57 @@ describe("native unknown-command failures", () => {
     const result = await runCli(["does-not-exist"]);
 
     // Then
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("lando help --all");
+    // With nothing to suggest, no empty suggestions line is printed.
+    expect(result.stderr).not.toContain("suggestions:");
   });
 
-  test("Given an app context and an unregistered share-list permutation, when dispatched, then dynamic tooling precedence is preserved", async () => {
+  test("Given a typo of a built-in, when dispatched, then the closest command is named without bug-report locations", async () => {
+    // Given / When
+    const result = await runCli(["strat"]);
+
+    // Then
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Did you mean `lando start`?");
+    expect(result.stderr).toContain("suggestions: start");
+    expect(result.stderr).not.toContain("logsDir:");
+    expect(result.stderr).not.toContain("cacheDir:");
+  });
+
+  test("Given a space-separated meta spelling, when JSON is requested, then the routable colon id is the closest command", async () => {
+    // Given / When
+    const result = await runCli(["meta", "version", "--format=json"]);
+
+    // Then
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "cli:unknown-command",
+      error: { _tag: "UnknownCommandError", commandToken: "meta", suggestions: ["meta:version"] },
+    });
+  });
+
+  test("Given an app context, when a typo of an app task is dispatched, then the task is suggested", async () => {
+    // Given
+    const fixture = await makeAppFixture();
+    try {
+      await writeFreshCache(fixture);
+
+      // When
+      const result = await runCli(["knwon", "--format=json"], { cwd: fixture.root, env: fixture.env });
+
+      // Then
+      expect(result.exitCode).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        command: "cli:unknown-command",
+        error: { _tag: "UnknownCommandError", commandToken: "knwon", suggestions: ["known"] },
+      });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  test("Given an app context and an unregistered share-list permutation, when dispatched, then the fresh index makes it an unknown command", async () => {
     // Given
     const fixture = await makeAppFixture();
     try {
@@ -282,9 +334,9 @@ describe("native unknown-command failures", () => {
       const result = await runCli(["app:list:share"], { cwd: fixture.root, env: fixture.env });
 
       // Then
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("ToolingCompileError");
-      expect(result.stderr).not.toContain("UnknownCommandError");
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("commandToken: app:list:share");
+      expect(result.stderr).not.toContain("ToolingCommandUnavailableError");
     } finally {
       await fixture.cleanup();
     }
@@ -302,9 +354,9 @@ describe("native unknown-command failures", () => {
         const fixtureResult = await runCli([head, "unsupported"], { cwd: fixture.root, env: fixture.env });
 
         // Then
-        expect(fixtureResult.exitCode).toBe(1);
+        expect(fixtureResult.exitCode).toBe(2);
         expect(fixtureResult.stderr).toContain("UnknownCommandError");
-        expect(fixtureResult.stderr).not.toContain("ToolingCompileError");
+        expect(fixtureResult.stderr).not.toContain("ToolingCommandUnavailableError");
         expect(fixtureResult.stderr).not.toMatch(STACK_OR_SOURCE_PATH);
       } finally {
         await fixture.cleanup();
@@ -312,7 +364,7 @@ describe("native unknown-command failures", () => {
     },
   );
 
-  test("Given an app context and an unknown tooling token with terminal controls, when dispatched, then ToolingCompileError text is escaped", async () => {
+  test("Given an app context and an unknown tooling token with terminal controls, when dispatched, then unknown-command text is escaped", async () => {
     // Given
     const fixture = await makeAppFixture();
     const commandToken = "unknown-tooling\u001b[31m";
@@ -323,9 +375,9 @@ describe("native unknown-command failures", () => {
       const result = await runCli([commandToken], { cwd: fixture.root, env: fixture.env });
 
       // Then
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("ToolingCompileError");
-      expect(result.stderr).toContain("commandId: app:unknown-tooling\\u001b[31m");
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("UnknownCommandError");
+      expect(result.stderr).toContain("commandToken: unknown-tooling\\u001b[31m");
       expect(result.stderr).not.toContain("\u001b");
     } finally {
       await fixture.cleanup();
@@ -344,16 +396,16 @@ describe("native unknown-command failures", () => {
       const envelope: unknown = JSON.parse(result.stdout);
 
       // Then
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(2);
       expect(result.stderr).toBe("");
       expect(result.stdout).not.toContain("\u001b");
       expect(envelope).toMatchObject({
-        command: `app:${name}`,
+        command: "cli:unknown-command",
         ok: false,
         error: {
-          _tag: "ToolingCompileError",
-          message:
-            "Tooling command app:unknown-tooling-json\\u001b[31m is unavailable because the app command cache is missing, stale, or does not contain that task.",
+          _tag: "UnknownCommandError",
+          commandToken: name,
+          message: expect.stringContaining("unknown-tooling-json\\u001b[31m"),
         },
       });
     } finally {
@@ -369,7 +421,7 @@ describe("native unknown-command failures", () => {
     const result = await runCli([commandToken]);
 
     // Then
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("\\u001b[31m");
     expect(result.stderr).not.toContain("\u001b");
   });
@@ -384,7 +436,7 @@ describe("native unknown-command failures", () => {
     const typedError = unknownCommandError(commandToken);
 
     // Then
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.stderr).toBe("");
     expect(result.stdout).not.toContain("\u001b");
     expect(encoded).toMatchObject({
@@ -392,7 +444,7 @@ describe("native unknown-command failures", () => {
       ok: false,
       error: {
         _tag: "UnknownCommandError",
-        message: "Command does-not-exist\\u001b[31m not found",
+        message: 'Unknown command "does-not-exist\\u001b[31m".',
       },
     });
     expect(typedError.commandToken).toBe(commandToken);
@@ -404,7 +456,7 @@ describe("native unknown-command failures", () => {
     const envelope: unknown = JSON.parse(result.stdout);
 
     // Then
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(envelope).toMatchObject({
       command: "cli:unknown-command",
       ok: false,
@@ -413,3 +465,5 @@ describe("native unknown-command failures", () => {
     expect(result.stderr).toBe("");
   });
 });
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

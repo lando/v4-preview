@@ -2,10 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TestClock } from "effect/testing";
-
-import { type Context, Deferred, Effect, Fiber, Layer } from "effect";
-
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
@@ -13,8 +9,12 @@ import type { RuntimeServiceStatus } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, type GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { type Context, Deferred, Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
 
-import { type DoctorCheck, doctor, renderDoctorResult } from "../../src/cli/commands/doctor.ts";
+import { doctor } from "../../src/cli/commands/doctor.ts";
+import type { DoctorCheck } from "../../src/cli/commands/doctor-contract.ts";
 import { type SetupReadinessStep, writeSetupReadiness } from "../../src/cli/commands/setup-readiness.ts";
 
 interface RuntimeServiceTestProvider extends RuntimeProviderShape {
@@ -30,12 +30,8 @@ const steps = [
 ] satisfies ReadonlyArray<SetupReadinessStep>;
 
 const buildRegistry = (provider: RuntimeServiceTestProvider) =>
-  RuntimeProviderRegistry.of({
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-    appliedPlansFor: () => Effect.succeed([]),
+  makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make(provider.id)]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
 
@@ -81,7 +77,7 @@ describe("meta:doctor runtime-service check", () => {
     const provider: RuntimeServiceTestProvider = {
       ...TestRuntimeProvider,
       id: "lando",
-      getStatus: Effect.succeed({ running: false, message: "stale stopped" }),
+      getStatus: Effect.succeed({ state: "running", message: "runtime reachable" }),
       getRuntimeServiceStatus: Effect.succeed({
         running: true,
         socketReachable: true,
@@ -93,8 +89,8 @@ describe("meta:doctor runtime-service check", () => {
     const check = await runtimeServiceCheck(provider);
 
     expect(check.status).toBe("pass");
-    expect(check.runtime.running).toBe(true);
-    expect(check.runtime.version).toBe("0.0.0-test");
+    expect(check.runtime?.running).toBe(true);
+    expect(check.runtime?.version).toBe("0.0.0-test");
     expect(check.context.runtimeRunning).toBe("true");
     expect(check.context.socketReachable).toBe("true");
     expect(check.context.ownedServiceProcess).toBe("true");
@@ -105,13 +101,13 @@ describe("meta:doctor runtime-service check", () => {
     const provider: RuntimeServiceTestProvider = {
       ...TestRuntimeProvider,
       id: "lando",
-      getStatus: Effect.succeed({ running: false, message: "provider stopped" }),
+      getStatus: Effect.succeed({ state: "idle", message: "idle (starts on demand)" }),
     };
 
     const check = await runtimeServiceCheck(provider);
 
-    expect(check.status).toBe("warn");
-    expect(check.runtime.running).toBe(false);
+    expect(check.status).toBe("pass");
+    expect(check.runtime?.running).toBe(false);
     expect(check.context.runtimeRunning).toBe("false");
     expect(check.context.socketReachable).toBe("false");
     expect(check.context.ownedServiceProcess).toBe("false");
@@ -121,14 +117,14 @@ describe("meta:doctor runtime-service check", () => {
     const provider: RuntimeServiceTestProvider = {
       ...TestRuntimeProvider,
       id: "lando",
-      getStatus: Effect.succeed({ running: true, message: "provider running" }),
+      getStatus: Effect.succeed({ state: "running" as const, message: "provider running" }),
       getRuntimeServiceStatus: Effect.fail(new Error("status unavailable")),
     };
 
     const check = await runtimeServiceCheck(provider);
 
     expect(check.status).toBe("pass");
-    expect(check.runtime.running).toBe(true);
+    expect(check.runtime?.running).toBe(true);
     expect(check.context.runtimeRunning).toBe("true");
     expect(check.context.socketReachable).toBe("true");
     expect(check.context.ownedServiceProcess).toBe("false");
@@ -159,7 +155,9 @@ describe("meta:doctor runtime-service check", () => {
 
     // Then
     expect(detailedStatusReads).toBe(0);
-    expect((result.selfChecks ?? []).map((entry) => entry.section)).toContain("provider-status");
+    expect(
+      result.checks.filter((entry) => entry.name === "doctor-self").map((entry) => entry.context.probe),
+    ).not.toContain("provider-status");
   });
 
   test("skips detailed managed status after the primary status probe times out", async () => {
@@ -192,7 +190,9 @@ describe("meta:doctor runtime-service check", () => {
 
     // Then
     expect(detailedStatusReads).toBe(0);
-    expect((result.selfChecks ?? []).map((entry) => entry.section)).toContain("provider-status");
+    expect(
+      result.checks.filter((entry) => entry.name === "doctor-self").map((entry) => entry.context.probe),
+    ).toContain("provider-status");
   });
 
   test("records detailed managed status failure while falling back after primary success", async () => {
@@ -200,7 +200,7 @@ describe("meta:doctor runtime-service check", () => {
     const provider: RuntimeServiceTestProvider = {
       ...TestRuntimeProvider,
       id: "lando",
-      getStatus: Effect.succeed({ running: true, message: "provider running" }),
+      getStatus: Effect.succeed({ state: "running" as const, message: "provider running" }),
       getRuntimeServiceStatus: Effect.fail(new Error("detailed status unavailable")),
     };
 
@@ -208,8 +208,10 @@ describe("meta:doctor runtime-service check", () => {
     const result = await Effect.runPromise(doctor().pipe(Effect.provide(buildLayers(provider))));
 
     // Then
-    expect(result.checks.find((entry) => entry.name === "runtime-service")?.runtime.running).toBe(true);
-    expect((result.selfChecks ?? []).map((entry) => entry.section)).toContain("runtime-service-status");
+    expect(result.checks.find((entry) => entry.name === "runtime-service")?.runtime?.running).toBe(true);
+    expect(
+      result.checks.filter((entry) => entry.name === "doctor-self").map((entry) => entry.context.probe),
+    ).toContain("runtime-service-status");
   });
 
   test("warns with remediation on orphan pid", async () => {
@@ -241,7 +243,7 @@ describe("meta:doctor runtime-service check", () => {
       ...TestRuntimeProvider,
       id: "lando",
       getStatus: Effect.succeed({
-        running: true,
+        state: "running",
         message: "runtime socket reachable; pid 1234 owned; orphan pids 4242",
       }),
       getRuntimeServiceStatus: Effect.succeed({
@@ -255,7 +257,7 @@ describe("meta:doctor runtime-service check", () => {
     const result = await Effect.runPromise(doctor().pipe(Effect.provide(buildLayers(provider))));
     const selected = result.checks.find((entry) => entry.name === "selected-provider");
     expect(selected?.status).toBe("warn");
-    expect(selected?.context.orphanPids).toBe("4242");
+    expect(selected?.context.orphanPids).toEqual(["4242"]);
     expect(selected?.solutions[0]?.command).toBe("kill 4242");
     expect(selected?.solutions[0]?.description).not.toContain("before retrying");
   });
@@ -264,11 +266,15 @@ describe("meta:doctor runtime-service check", () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "lando-doctor-runtime-service-"));
     try {
       await Effect.runPromise(
-        writeSetupReadiness(dataRoot, "lando", steps, {
-          running: true,
-          socketPath: "/home/u/.local/share/lando/runtime/run/podman.sock",
-          pid: 2468,
-          runtimeVersion: "5.0.0",
+        writeSetupReadiness(dataRoot, "lando", {
+          status: "ready",
+          steps,
+          runtimeService: {
+            running: true,
+            socketPath: "/home/u/.local/share/lando/runtime/run/podman.sock",
+            pid: 2468,
+            runtimeVersion: "5.0.0",
+          },
         }),
       );
       const provider: RuntimeServiceTestProvider = {
@@ -296,11 +302,15 @@ describe("meta:doctor runtime-service check", () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "lando-doctor-runtime-service-redact-"));
     try {
       await Effect.runPromise(
-        writeSetupReadiness(dataRoot, "lando", steps, {
-          running: true,
-          socketPath:
-            "/home/u/.local/share/lando/runtime/run/podman.sock?token=ABC123&X-Amz-Signature=deadbeef",
-          pid: 2468,
+        writeSetupReadiness(dataRoot, "lando", {
+          status: "ready",
+          steps,
+          runtimeService: {
+            running: true,
+            socketPath:
+              "/home/u/.local/share/lando/runtime/run/podman.sock?token=ABC123&X-Amz-Signature=deadbeef",
+            pid: 2468,
+          },
         }),
       );
       const provider: RuntimeServiceTestProvider = {
@@ -317,15 +327,12 @@ describe("meta:doctor runtime-service check", () => {
         doctor().pipe(Effect.provide(buildLayers(provider, { userDataRoot: AbsolutePath.make(dataRoot) }))),
       );
       const check = result.checks.find((candidate) => candidate.name === "runtime-service");
-      const text = renderDoctorResult(result);
 
       expect(check?.context.lastRecordedSocketPath).toBe(
         "/home/u/.local/share/lando/runtime/run/podman.sock?token=[redacted]&X-Amz-Signature=[redacted]",
       );
-      expect(text).toContain("lastRecordedSocketPath:");
-      expect(text).toContain("[redacted]");
-      expect(text).not.toContain("ABC123");
-      expect(text).not.toContain("deadbeef");
+      expect(JSON.stringify(result)).not.toContain("ABC123");
+      expect(JSON.stringify(result)).not.toContain("deadbeef");
     } finally {
       await rm(dataRoot, { recursive: true, force: true });
     }

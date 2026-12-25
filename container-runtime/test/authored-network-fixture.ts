@@ -1,42 +1,34 @@
-import { AppPlan, landoNetworkingPlan } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  ServiceName,
+  landoNetworkingPlan,
+  landoServiceContainerName,
+} from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
-import { commonContainerLabels } from "../src/plan.ts";
+import { commonContainerLabels } from "./support/service-creation.ts";
 
-export const networkPlan = Schema.decodeUnknownSync(AppPlan)({
-  valueModel: 1,
-  id: "networks",
+export const networkPlan = makeExecutableAppPlanFixture({
+  id: AppId.make("networks"),
   name: "Networks",
   slug: "networks",
-  root: "/tmp/networks",
-  provider: "docker",
+  root: AbsolutePath.make("/tmp/networks"),
+  provider: ProviderId.make("docker"),
   services: Object.fromEntries(
     ["web", "worker"].map((name) => [
       name,
-      {
-        name,
+      makeServicePlanFixture({
+        name: ServiceName.make(name),
         type: "generic",
-        provider: "docker",
-        primary: name === "web",
+        provider: ProviderId.make("docker"),
         artifact: { kind: "ref", ref: "example/web:latest" },
-        environment: {},
-        mounts: [],
-        storage: [],
-        endpoints: [],
-        routes: [],
-        dependsOn: [],
-        hostAliases: [],
-        extensions: {},
-        metadata: { runtime: 4, resolvedAt: "2026-10-25T00:00:00Z", source: "test" },
-      },
+      }),
     ]),
   ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { runtime: 4, resolvedAt: "2026-10-25T00:00:00Z", source: "test" },
   networking: landoNetworkingPlan({
     slug: "networks",
     serviceNames: ["web", "worker"],
@@ -61,13 +53,14 @@ export const networkApi = (
   const requests: EngineHttpRequest[] = [];
   const containers = new Map<string, unknown>();
   const owned = {
+    Id: "owned-authored-network",
     Name: "lando-networks_private",
     Driver: "macvlan",
     Labels: networkOwnershipLabels(networkPlan),
   };
   if (options.existing) {
     for (const service of Object.values(networkPlan.services))
-      containers.set(`lando-networks-${service.name}`, {
+      containers.set(landoServiceContainerName("networks", service.name), {
         Id: `id-${service.name}`,
         Config: { Labels: commonContainerLabels(networkPlan, service) },
         State: { Running: true },
@@ -78,12 +71,26 @@ export const networkApi = (
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         requests.push(request);
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const name = decodeURIComponent(request.path.slice("/networks/".length));
           return (
             options.inspect?.(name) ?? {
               status: 200,
-              body: JSON.stringify(name === owned.Name ? owned : { Name: name }),
+              body: JSON.stringify(
+                name === owned.Name
+                  ? owned
+                  : name === "lando-networks"
+                    ? {
+                        Id: "owned-app-bridge",
+                        Name: name,
+                        Driver: "bridge",
+                        Labels: networkOwnershipLabels(networkPlan),
+                      }
+                    : { Name: name },
+              ),
             }
           );
         }

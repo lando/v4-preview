@@ -3,9 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
-
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
@@ -29,13 +26,20 @@ import {
   type RuntimeProviderShape,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 
 import { execApp } from "../../src/operations/exec.ts";
 import { followLogsForPlan } from "../../src/operations/logs.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../src/subsystems/host-proxy/worker-records.ts";
 import { workerStatePath } from "../../src/subsystems/host-proxy/worker-state-file.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 
 const password = "lando-1bd5b0ac12d8296a";
 const slashPassword = "s3cr/et-pa55word";
@@ -48,13 +52,13 @@ const metadata = {
   source: "stream-plan-secret-redaction.test",
   runtime: 4 as const,
 };
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("stream-plan-secret-redaction"),
   name: "stream-plan-secret-redaction",
   slug: "stream-plan-secret-redaction",
   root: AbsolutePath.make("/tmp/stream-plan-secret-redaction"),
   provider: providerId,
+  primaryService: serviceName,
   services: Object.fromEntries([
     [
       serviceName,
@@ -62,8 +66,8 @@ const plan: CurrentExecutableAppPlan = {
         name: serviceName,
         type: "postgres",
         provider: providerId,
-        primary: true,
         environment: { DISPLAY_VALUE: "${secret:X}", DISPLAY_URL: "${secret:Y}" },
+        processUser: { source: "image" as const },
         mounts: [],
         endpoints: [],
         routes: [],
@@ -74,15 +78,10 @@ const plan: CurrentExecutableAppPlan = {
       },
     ],
   ]),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const provider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
-  readAppEnvironment: () => Effect.succeed([Redacted.make(password), Redacted.make(slashPassword)]),
+  readContainerSecrets: () => Effect.succeed(containerHolding([password, slashPassword])),
   execStream: () =>
     Stream.fromIterable<ExecChunk>([
       { kind: "stdout", chunk: new TextEncoder().encode(bareLine.slice(0, 8)) },
@@ -98,12 +97,8 @@ const provider: RuntimeProviderShape = {
 };
 const registryLayer = Layer.succeed(
   RuntimeProviderRegistry,
-  RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
   }),
 );
@@ -137,7 +132,7 @@ describe("live plan-secret redaction", () => {
           appId: foreign ? "another-app" : plan.id,
           appRoot: plan.root,
           providerId: provider.id,
-          protocolVersion: 2,
+          protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
           pid: 123,
           transport: "unix-socket",
           socketPath: "/unused/socket",
@@ -152,7 +147,7 @@ describe("live plan-secret redaction", () => {
       );
       const workerProvider = {
         ...provider,
-        readAppEnvironment: () => Effect.succeed([]),
+        readContainerSecrets: () => Effect.succeed([]),
         execStream: () =>
           Stream.make(
             { kind: "stdout" as const, chunk: new TextEncoder().encode(`${token}\n`) },
@@ -164,14 +159,13 @@ describe("live plan-secret redaction", () => {
         layer,
         PrivateFileAccessService.layer,
         Layer.succeed(PathsService, paths),
-        Layer.succeed(RuntimeProviderRegistry, {
-          list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(provider.capabilities),
-          appliedPlansFor: () => Effect.succeed([]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          select: () => Effect.succeed(outputRegisteredTestProvider(workerProvider, plan)),
-        }),
+        Layer.succeed(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            list: Effect.succeed([providerId]),
+            select: () => Effect.succeed(outputRegisteredTestProvider(workerProvider, plan)),
+          }),
+        ),
         Layer.succeed(
           LandofileService,
           LandofileService.of({ discover: Effect.succeed(literalTestLandofile({ name: plan.name })) }),
@@ -198,26 +192,25 @@ describe("live plan-secret redaction", () => {
     const { io, layer } = makeSink();
     const failure = new ProviderUnavailableError({
       providerId: provider.id,
-      operation: "readAppEnvironment",
+      operation: "readContainerSecrets",
       message: "Read denied.",
       remediation:
-        "Install or start the selected runtime provider and confirm it can perform `readAppEnvironment`.",
+        "Install or start the selected runtime provider and confirm it can perform `readContainerSecrets`.",
     });
-    const failedProvider = { ...provider, readAppEnvironment: () => Effect.fail(failure) };
+    const failedProvider = { ...provider, readContainerSecrets: () => Effect.fail(failure) };
     const result = await Effect.runPromise(
       Effect.result(
         followLogsForPlan(plan).pipe(
           Effect.provide(
             Layer.merge(
               layer,
-              Layer.succeed(RuntimeProviderRegistry, {
-                list: Effect.succeed([providerId]),
-                capabilities: Effect.succeed(provider.capabilities),
-                appliedPlansFor: () => Effect.succeed([]),
-                resolveAppliedPlan: () => Effect.succeed(undefined),
-                resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                select: () => Effect.succeed(outputRegisteredTestProvider(failedProvider, plan)),
-              }),
+              Layer.succeed(
+                RuntimeProviderRegistry,
+                makeTestRuntimeProviderRegistry({
+                  list: Effect.succeed([providerId]),
+                  select: () => Effect.succeed(outputRegisteredTestProvider(failedProvider, plan)),
+                }),
+              ),
             ),
           ),
         ),
@@ -225,7 +218,7 @@ describe("live plan-secret redaction", () => {
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
+      failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
     });
     expect(io.stdout() + io.stderr()).toBe("");
   });
@@ -299,5 +292,6 @@ describe("live plan-secret redaction", () => {
     expect(io.stdout() + io.stderr()).not.toContain(slashPassword);
   });
 });
+
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";

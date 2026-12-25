@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, Effect, Exit } from "effect";
-
 import { update } from "@lando/engine/operations/update";
+import { CORE_VERSION } from "@lando/engine/version";
 import { LandoCommandError } from "@lando/sdk/errors";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import {
@@ -11,6 +9,7 @@ import {
   recordUpdateOutcomeTelemetry,
   updateOutcomeFromError,
 } from "@lando/telemetry/events";
+import { Cause, Effect, Exit } from "effect";
 
 const makeTelemetry = () => {
   const records: Array<{ readonly event: string; readonly data: Readonly<Record<string, unknown>> }> = [];
@@ -153,7 +152,7 @@ describe("update telemetry", () => {
       {
         event: "update-outcome",
         data: {
-          version: "0.0.0",
+          version: CORE_VERSION,
           targetVersion: "4.1.0",
           channel: "dev",
           platform: `${process.platform}-${process.arch}`,
@@ -196,7 +195,7 @@ describe("update telemetry", () => {
       {
         event: "update-outcome",
         data: {
-          version: "0.0.0",
+          version: CORE_VERSION,
           targetVersion: "4.1.0",
           channel: "stable",
           platform: `${process.platform}-${process.arch}`,

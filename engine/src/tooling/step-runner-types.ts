@@ -1,12 +1,12 @@
-import type { Effect } from "effect";
-
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import type {
   ConfigExpressionError,
   LandofileExpressionParseError,
-  ToolingStepConditionError,
+  ToolingCompileError,
 } from "@lando/sdk/errors";
 import type { ExpressionContext, LandofileExpressionEvaluationError } from "@lando/sdk/expressions";
 import type { PortablePath } from "@lando/sdk/schema";
+import type { Effect } from "effect";
 
 import type { ToolingStepLeaf } from "./step-program.ts";
 
@@ -21,15 +21,18 @@ export interface ResolvedToolingCmdStepLeaf extends ResolvedLeafBase {
   readonly kind: "cmd";
   readonly command: string;
   readonly service?: string;
+  readonly serviceSite?: InvocationProgram[number];
   readonly env?: import("@lando/sdk/schema").Environment;
   readonly user?: string;
   readonly dir?: PortablePath;
+  readonly ephemeral?: true;
 }
 
 export interface ResolvedToolingTaskStepLeaf extends ResolvedLeafBase {
   readonly kind: "task";
   readonly task: string;
   readonly vars: Readonly<Record<string, unknown>>;
+  readonly flags?: { readonly yes?: boolean };
 }
 
 export interface ResolvedToolingCommandStepLeaf extends ResolvedLeafBase {
@@ -58,12 +61,14 @@ export interface ToolingStepRunners<E, A> {
     leaf: ResolvedToolingCommandStepLeaf,
     context: ExpressionContext,
   ) => Effect.Effect<A, E>;
+  /** True for a run of the step already reported as skipped; `context.key` names its `for` item. */
+  readonly skips?: (leaf: ToolingStepLeaf, context: ExpressionContext) => boolean;
   readonly present: (presentation: ToolingStepPresentation<A>) => Effect.Effect<void, E>;
   readonly mapLeafError?: (leaf: ToolingStepLeaf, error: unknown) => E;
 }
 
 export type ToolingStepExpressionError =
+  | ToolingCompileError
   | ConfigExpressionError
   | LandofileExpressionParseError
   | LandofileExpressionEvaluationError;
-export type ToolingStepRunError<E> = E | ToolingStepConditionError | ToolingStepExpressionError;

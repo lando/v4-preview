@@ -1,34 +1,47 @@
-import { RedactionService } from "@lando/redaction/service";
-import { HttpTrustError } from "@lando/sdk/errors";
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import { PostHttpCallEvent, PreHttpCallEvent } from "@lando/sdk/events";
-import { REDACTED, createRedactor } from "@lando/sdk/secrets";
-import { ConfigService, EventService } from "@lando/sdk/services";
-import { Clock, Context, DateTime, Effect, Exit, Layer, Option, Scope } from "effect";
+import { REDACTED } from "@lando/sdk/secrets";
+import { EventService, HttpRequestTimeout } from "@lando/sdk/services";
+import { Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { acceptedAdditionalCaPems } from "./additional-ca.ts";
+import { strictDecodingFetch } from "./content-decoding.ts";
 import { type DirectHttpTransport, directHttpRequest } from "./direct-http.ts";
+import { LocalCaTrustSource } from "./local-ca-trust.ts";
 import { requestWithNetworkTrust } from "./network-request.ts";
 import {
   NetworkTrust,
-  type ResolvedNetworkTrust,
   type SystemCaProvider,
   defaultSystemCaPems,
-  loadCaPems,
-  resolveNetworkTrustPlan,
+  resolveTrust,
   withWindowsHostTrust,
 } from "./network-trust.ts";
-import { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+import {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 import { requestBody } from "./request-body.ts";
 import { failureDetail, observeResponse } from "./response-events.ts";
+import { trustFailure } from "./trust-failure.ts";
 
-export { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
+export {
+  RequestPolicy,
+  type RequestPolicyShape,
+  httpTimeoutError,
+  resolveRequestTimeouts,
+} from "./policy.ts";
 
 export interface ClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetch?: typeof fetch;
   readonly direct?: DirectHttpTransport;
+  readonly lookup?: (hostname: string) => Promise<ReadonlyArray<string>>;
   readonly systemCaPems?: SystemCaProvider;
 }
 
@@ -39,80 +52,13 @@ const redactedUrl = (url: URL, policy: RequestPolicyShape): string => {
   safe.password = "";
   for (const key of new Set(safe.searchParams.keys())) safe.searchParams.set(key, REDACTED);
   safe.hash = "";
-  return createRedactor("secrets", { values: policy.redactionTokens ?? [] }).redactString(safe.href);
+  return createStandaloneRedactor("secrets", { authoritativeTokens: policy.redactionTokens }).redactString(
+    safe.href,
+  );
 };
 
 const transportError = (request: HttpClientRequest.HttpClientRequest, cause: unknown) =>
   new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) });
-
-const isProxyTunnelError = (cause: unknown): cause is Error & { code: "ERR_PROXY_TUNNEL"; status: number } =>
-  cause instanceof Error &&
-  "code" in cause &&
-  cause.code === "ERR_PROXY_TUNNEL" &&
-  "status" in cause &&
-  typeof cause.status === "number";
-
-const trustFailure = (url: URL, cause: unknown, redact: (value: string) => string): unknown => {
-  if (isProxyTunnelError(cause)) {
-    return new HttpTrustError({
-      message: redact(cause.message),
-      urlOrigin: url.origin,
-      kind: "proxy-tunnel-refused",
-      remediation: `Proxy answered ${cause.status}; check network.proxy / HTTPS_PROXY credentials or add the host to network.proxy.noProxy / NO_PROXY.`,
-      cause,
-    });
-  }
-  if (
-    url.protocol === "https:" &&
-    cause instanceof Error &&
-    /cert|tls|ssl|self.signed|issuer/i.test(cause.message)
-  ) {
-    return new HttpTrustError({
-      message: "TLS trust verification failed",
-      urlOrigin: url.origin,
-      kind: "missing-custom-ca",
-      remediation: "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS.",
-      cause,
-    });
-  }
-  return cause;
-};
-
-const resolveTrust = Effect.fnUntraced(function* (
-  context: Context.Context<never>,
-  injected: ResolvedNetworkTrust | undefined,
-  env: Readonly<Record<string, string | undefined>>,
-) {
-  if (injected !== undefined) return injected;
-  const config = Context.getOption(context, ConfigService);
-  if (Option.isNone(config)) return undefined;
-  const globalConfig = yield* config.value.load;
-  const plan = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: globalConfig.network }, env),
-    catch: (cause) =>
-      new HttpTrustError({
-        message: cause instanceof Error ? cause.message : "Could not resolve network trust",
-        urlOrigin: "unknown",
-        kind: "missing-custom-ca",
-        remediation:
-          "Check network.ca.certs, LANDO_NETWORK_CA_CERTS, and proxy trust settings (HTTPS_PROXY / network.proxy), then retry.",
-        cause,
-      }),
-  });
-  const loaded = yield* loadCaPems(plan.caCertPaths).pipe(
-    Effect.mapError(
-      (cause) =>
-        new HttpTrustError({
-          message: cause.message,
-          urlOrigin: "unknown",
-          kind: "missing-custom-ca",
-          remediation: cause.remediation,
-          cause,
-        }),
-    ),
-  );
-  return { proxy: plan.proxy, caPems: loaded.map((cert) => cert.pem), trustHost: plan.trustHost };
-});
 
 export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.HttpClient> => {
   const env = { ...(options.env ?? process.env) };
@@ -127,16 +73,22 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
         (session) => Effect.sync(() => session.close()),
       );
       const transports = {
-        fetch: options.fetch ?? session.fetch,
+        fetch: options.fetch ?? strictDecodingFetch(session.fetch),
         direct: options.direct ?? directHttpRequest,
+        pinDirectRedirects: options.direct !== undefined || options.fetch === undefined,
+        ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
       };
       const layerContext = yield* Effect.context<never>();
       const layerEvents = yield* Effect.serviceOption(EventService);
       const client = HttpClient.make((request, url, signal, fiber) => {
         const policy = fiber.getRef(RequestPolicy);
+        const timeouts = resolveRequestTimeouts(policy, fiber.getRef(HttpRequestTimeout));
+        const network = url.protocol === "http:" || url.protocol === "https:";
         const safeUrl = redactedUrl(url, policy);
         const safeRequest = HttpClientRequest.setUrlParams(HttpClientRequest.setUrl(request, safeUrl), []);
-        const redact = createRedactor("secrets", { values: policy.redactionTokens ?? [] }).redactString;
+        const redact = createStandaloneRedactor("secrets", {
+          authoritativeTokens: policy.redactionTokens,
+        }).redactString;
         const eventService = Option.orElse(Context.getOption(fiber.context, EventService), () => layerEvents);
         const publish = (event: Parameters<EventService["Service"]["publish"]>[0]) =>
           Option.isSome(eventService)
@@ -148,7 +100,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
             ? safeUrl
             : (yield* canonical.value.forProfile("secrets", {
                 sourceEnv: env,
-                redactionTokens: policy.redactionTokens,
+                authoritativeTokens: policy.redactionTokens,
               })).redactString(safeUrl);
           yield* Effect.annotateCurrentSpan({ "http.request.method": request.method, "url.full": spanUrl });
           const startedAt = yield* Clock.currentTimeMillis;
@@ -169,7 +121,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
           const controller = new AbortController();
           const scoped = yield* Effect.serviceOption(Scope.Scope);
           let published = false;
-          let status: number | undefined = undefined;
+          let status: number | undefined;
           const complete = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
             if (published) return;
             published = true;
@@ -197,6 +149,19 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                 complete(exit),
               ),
             );
+          // Stall deadlines: headers covers connect plus the whole redirect
+          // chain until final headers arrive; body is an idle bound reset by
+          // each chunk. Firing aborts the fetch so the socket reaps. The
+          // origin is scheme+host only, so no credential or query can leak.
+          const stallError = (phase: "headers" | "body", timeoutMs: number, buffered = false) => {
+            controller.abort();
+            return transportError(
+              safeRequest,
+              httpTimeoutError({ urlOrigin: redact(url.origin), phase, timeoutMs, buffered }),
+            );
+          };
+          const headersTimeoutMs = network ? timeouts.headersTimeoutMs : undefined;
+          const bodyIdleTimeoutMs = network ? timeouts.bodyIdleTimeoutMs : undefined;
           const response = yield* Effect.gen(function* () {
             if (policy.offline === true)
               return yield* Effect.fail(
@@ -217,8 +182,21 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
               Context.merge(layerContext, fiber.context),
               fiber.getRef(NetworkTrust),
               env,
-            ).pipe(Effect.mapError((cause) => transportError(safeRequest, cause)));
-            const hostCaPems = process.platform === "win32" || resolved !== undefined ? systemCaPems() : [];
+            ).pipe(mapFailures((cause) => transportError(safeRequest, cause)));
+            const localSource = yield* Effect.serviceOption(LocalCaTrustSource);
+            const prepared =
+              url.protocol !== "https:" || Option.isNone(localSource)
+                ? undefined
+                : yield* localSource.value.prepare(url.hostname);
+            const accepted = acceptedAdditionalCaPems(prepared?.pem === undefined ? [] : [prepared.pem]);
+            const localCa =
+              prepared === undefined || accepted[0] === undefined
+                ? undefined
+                : { pem: accepted[0], isLocalHost: prepared.isLocalHost };
+            const hostCaPems =
+              process.platform === "win32" || resolved !== undefined || localCa !== undefined
+                ? systemCaPems()
+                : [];
             const trust = resolved === undefined ? undefined : withWindowsHostTrust(resolved, hostCaPems);
             const body = yield* requestBody(request);
             const web = yield* Effect.tryPromise({
@@ -232,15 +210,38 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                     redirect: policy.redirect ?? "follow",
                     connectionTarget: policy.connectionTarget,
                   },
-                  { transports, trust, systemCaPems: hostCaPems },
+                  {
+                    transports,
+                    trust,
+                    systemCaPems: hostCaPems,
+                    env,
+                    ...(localCa === undefined ? {} : { localCa }),
+                  },
                   AbortSignal.any([signal, controller.signal]),
                 ),
               catch: (cause) => transportError(safeRequest, trustFailure(url, cause, redact)),
             });
             return HttpClientResponse.fromWeb(safeRequest, web);
-          }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)));
+          }).pipe(
+            headersTimeoutMs === undefined
+              ? (effect) => effect
+              : Effect.timeoutOrElse({
+                  duration: Duration.millis(headersTimeoutMs),
+                  orElse: () => Effect.fail(stallError("headers", headersTimeoutMs)),
+                }),
+            Effect.onExit((exit) => (Exit.isFailure(exit) ? complete(exit) : Effect.void)),
+          );
           status = response.status;
-          return observeResponse(response, complete);
+          return observeResponse(
+            response,
+            complete,
+            bodyIdleTimeoutMs === undefined
+              ? undefined
+              : {
+                  timeoutMs: bodyIdleTimeoutMs,
+                  makeError: (buffered) => stallError("body", bodyIdleTimeoutMs, buffered),
+                },
+          );
         });
         return execute();
       });

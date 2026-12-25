@@ -2,88 +2,65 @@
 id: drupal-testing
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, drupal, php, phpunit, selenium, compose]
+tags: [docs, recipes, drupal, php, phpunit, selenium, compose]
 ---
 
 # Run Drupal tests with PHPUnit and headless Chrome
 
 Run Drupal's PHPUnit tests inside `appserver`, using the recipe's database and web server. Unit tests need neither; Kernel tests use the database, Functional tests also use the web server, and FunctionalJavascript tests add a browser.
 
-Start with a running, scaffolded Drupal 11 app from [Run the Drupal recipe](./drupal-workflow.mdx). This example uses `drupal-demo` with Apache, MariaDB, and webroot `web`. You can skip the site-install step: browser tests install their own temporary sites. Keep this test setup local, and don't publish Selenium's ports or expose the test site to untrusted networks.
+The Drupal recipe's `testing` option sets all of that up. Run the commands on this page from the app directory on your host.
 
-## Install Drupal's test dependencies
-
-From the app directory on your host, install the development dependencies. `-W` allows Composer to update related locked packages, so review the changes to `composer.json` and `composer.lock` before committing:
+## Start a new site with testing on
 
 ```sh
+lando init --recipe drupal --name=drupal-demo --yes --answer=testing=true
+cd drupal-demo
+lando start
+lando phpunit --version
+```
+
+Check that `lando phpunit --version` prints a PHPUnit version. The first start scaffolds Drupal, installs `drupal/core-dev`, and prepares the writable test directories. The option adds a `chrome` service with 2 GB of shared memory, the test environment on `appserver`, and the `lando phpunit` task.
+
+`lando phpunit` cannot run Drupal 12 tests yet. Drupal 12 release packages omit `core/tests`, so PHPUnit cannot load Drupal's test bootstrap even with `testing: true`. Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
+
+For Drupal CMS, select `--recipe drupal-cms` and run `lando start` the same way. If your webroot is `docroot`, use `docroot` in place of `web` in the test paths below. You can skip site install: browser tests create their own temporary sites.
+
+If the git repository is the module, theme, or profile, use [Run the Drupal contrib recipe](./drupal-contrib-workflow.mdx) instead. That recipe always includes the Chrome service, test environment, and `lando phpunit` task.
+
+## Turn testing on for an existing site
+
+On a site that already runs on the Drupal recipe, set the option, install Drupal's development dependencies, and restart:
+
+```sh
+lando app:config:set recipe.options.testing true
 lando composer require --dev drupal/core-dev -W
-lando exec appserver -- vendor/bin/phpunit --version
-```
-
-`drupal/core-dev` supplies PHPUnit, Mink, and Drupal's WebDriver client. Check that the second command prints a PHPUnit version, then run a Unit test without any browser configuration:
-
-```sh
-lando exec appserver -- vendor/bin/phpunit -c web/core web/core/tests/Drupal/Tests/Component/Utility/HtmlTest.php
-```
-
-An `OK` result confirms that PHPUnit and Drupal's test bootstrap load. An HTML-output-directory notice is harmless for this Unit test; the browser-output directory is configured below.
-
-## Add Chrome and the test settings
-
-In `.lando.yml`, merge the `environment` entries into `services.appserver`, then add the `chrome` service and the `phpunit` tooling task. Keep everything the recipe already wrote. Replace `drupal-demo` in `SIMPLETEST_DB` with your app's database name; `lando info` shows the connection details.
-
-```yaml
-services:
-  appserver:
-    environment:
-      SIMPLETEST_BASE_URL: http://appserver
-      SIMPLETEST_DB: mysql://lando:lando@database/drupal-demo
-      BROWSERTEST_OUTPUT_DIRECTORY: /app/web/sites/simpletest/browser_output
-      MINK_DRIVER_ARGS_WEBDRIVER: '["chrome", {"browserName":"chrome","goog:chromeOptions":{"w3c":true,"args":["--headless=new","--disable-gpu","--no-sandbox"]}}, "http://chrome:4444"]'
-  chrome:
-    type: compose
-    image: selenium/standalone-chromium:155.0-20261010
-    appMount: false
-    home: false
-    shm_size: 2gb
-    healthcheck:
-      test: [CMD, /opt/bin/check-grid.sh]
-      interval: 5s
-      retries: 24
-tooling:
-  phpunit:
-    service: appserver
-    user: www-data
-    description: Run Drupal's PHPUnit suites as the web server user.
-    cmd:
-      - vendor/bin/phpunit
-      - -c
-      - web/core
-```
-
-Apply the changes:
-
-```sh
 lando restart
-lando info
+lando phpunit --version
 ```
 
-Check that `lando info` lists `chrome` as running next to `appserver` and `database`.
+Check that the last command prints a PHPUnit version, and that `lando info` lists `chrome` next to `appserver` and `database`.
 
-## Give tests a writable sites directory
+`drupal/core-dev` supplies PHPUnit, Mink, and Drupal's WebDriver client. Lando doesn't change the Composer files of an existing site, so that step is yours. `-W` allows Composer to update related locked packages; review the changes to `composer.json` and `composer.lock` before you commit them. If you restart before installing it, the start output says `PHPUnit is not installed` and prints the Composer command to run.
 
-Browser tests need both `web/sites/simpletest` for temporary sites and snapshots, and `public://simpletest` for test artifacts. On this scaffold, the public-files directory is `web/sites/default/files`. If your site's `$settings['file_public_path']` or multisite directory changes that path, use its `simpletest` subdirectory below instead.
+On a fresh clone of a project whose `composer.lock` already has `drupal/core-dev`, run `lando composer install` after `lando start` instead.
 
-The test runner and Apache both use `www-data`. Give that user ownership of only the two test directories, not the whole site or public-files directory. On a Linux bind mount, this also changes ownership on your host; rootless providers can map `www-data` to a different host UID.
+If your `.lando.yml` has no `variants:` block, the option can't add the browser or the `phpunit` task; see [Check whether your options are live](./recipe-options.mdx#check-whether-your-options-are-live).
+
+To turn testing on for yourself only, or to turn it off again, see [Change recipe options after init](./recipe-options.mdx). Turning it off removes the `chrome` service, the test environment, and the `lando phpunit` task. It leaves `drupal/core-dev` in your Composer files.
+
+## Check the writable test directories
+
+Browser tests need both `web/sites/simpletest` for temporary sites and snapshots, and `public://simpletest` for test artifacts. On this scaffold, the public-files directory is `web/sites/default/files`. With testing on, Lando creates both directories when the app starts. Check that `www-data`, the account that runs the tests, can write to them:
 
 ```sh
-lando exec appserver --user=root -- mkdir -p web/sites/simpletest/browser_output web/sites/default/files/simpletest
-lando exec appserver --user=root -- chown -R www-data:www-data web/sites/simpletest web/sites/default/files/simpletest
 lando exec appserver --user=www-data -- test -w web/sites/simpletest/browser_output
 lando exec appserver --user=www-data -- test -w web/sites/default/files/simpletest
 ```
 
-The last two commands exit successfully without output when both directories are writable.
+Both commands exit successfully without output when the directories are writable. A symlink or a permission error can prevent Lando from preparing a directory without failing the start. Fix the path or permissions named in the warning, then run `lando rebuild` to prepare them again. See [Who owns your app files](../services/file-ownership.mdx) for help with permissions.
+
+If your site's `$settings['file_public_path']` or multisite directory moves the public files, Lando doesn't know that path. Create its `simpletest` subdirectory and use that path in the second check.
 
 ## Run a Kernel test
 
@@ -91,42 +68,24 @@ The last two commands exit successfully without output when both directories are
 lando phpunit web/core/modules/user/tests/src/Kernel/UserEntityLabelTest.php
 ```
 
-An `OK` result confirms the test can use MariaDB through `SIMPLETEST_DB`. The new `lando phpunit` task runs as `www-data` and selects core's PHPUnit configuration for you.
+An `OK` result confirms the test can use the database through `SIMPLETEST_DB`. The `lando phpunit` task runs as `www-data` and selects core's PHPUnit configuration for you.
 
 Pass a test path with this task. Without one, PHPUnit discovers the full configured suites, including tests that need a Drupal source checkout rather than a scaffolded site.
 
 ## Test your own module in a browser
 
-The scaffold can leave `web/modules` owned by container root. Create the new module directory, then match its owner to your host-created `.lando.yml`:
+Drupal needs a module's info file to discover its test namespace. From the app directory on your host, [create the module](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project) and its test directories:
 
 ```sh
-lando exec appserver --user=root -- mkdir -p web/modules/custom/hello
-lando exec appserver --user=root -- chown --reference=/app/.lando.yml web/modules/custom/hello
-```
-
-The second command reads the Landofile's ownership without changing the file. This uses the owner as the container sees it, so it doesn't assume host and container UIDs match. If it fails, check that `/app/.lando.yml` exists in `appserver`; don't substitute a guessed UID.
-
-Create the test directories on your host, then save the three files below:
-
-```sh
+lando create drupal-module --add --name hello --yes
 mkdir -p web/modules/custom/hello/tests/src/Functional web/modules/custom/hello/tests/src/FunctionalJavascript
 ```
 
-The command should finish without a permission error. Drupal needs the module's info file to discover its test namespace; you don't need to enable the module.
-
-Save this as `web/modules/custom/hello/hello.info.yml`:
-
-```yaml nolint
-name: Hello
-type: module
-description: Example module for running tests.
-core_version_requirement: ^11
-package: Custom
-```
+The first command writes `web/modules/custom/hello/hello.info.yml` and leaves the rest of the site alone. Both should finish without a permission error. You don't need to enable the module.
 
 Save this as `web/modules/custom/hello/tests/src/Functional/LoginPageTest.php`:
 
-```php
+```php fixture="browser-module/hello/tests/src/Functional/LoginPageTest.php"
 <?php
 
 declare(strict_types=1);
@@ -189,9 +148,9 @@ Run both tests:
 lando phpunit web/modules/custom/hello
 ```
 
-Check for an `OK` result with two tests. The Functional test loads the login form through Apache. The FunctionalJavascript test loads it in Chromium and runs JavaScript through a WebDriver session.
+Check for an `OK` result with two tests. The Functional test loads the login form through the web server. The FunctionalJavascript test loads it in Chromium and runs JavaScript through a WebDriver session.
 
-PHPUnit prints snapshot links under `http://appserver/`, which only resolve on the app network. Open the same files from `web/sites/simpletest/browser_output` in your project instead.
+PHPUnit prints snapshot links under `http://appserver/`, or `http://edge/` with nginx, which only resolve on the app network. Open the same files from `web/sites/simpletest/browser_output` in your project instead.
 
 To run one test method, add PHPUnit's `--filter`:
 
@@ -201,16 +160,20 @@ lando phpunit --filter testLoginPageInChrome web/modules/custom/hello
 
 ## Adjust the test settings
 
-- `SIMPLETEST_BASE_URL` is the HTTP address both the test runner and Chromium use. `http://appserver` reaches Apache directly on the app network. If you use nginx, point it at the service that serves HTTP instead of PHP-FPM.
-- `SIMPLETEST_DB` selects the local test database. Drupal's Kernel and browser tests use separate table prefixes. The recipe's MariaDB defaults are user `lando`, password `lando`, and a database named after the app.
-- `BROWSERTEST_OUTPUT_DIRECTORY` selects where browser tests save HTML snapshots. Keep its absolute path in step with your webroot and the writable directory you created.
-- `MINK_DRIVER_ARGS_WEBDRIVER` sets the browser, Chrome options, and Selenium URL. Keep `"w3c":true` for Drupal 11; its test base class otherwise selects the old protocol. See [Drupal's W3C testing guidance](https://www.drupal.org/node/3460567).
+The option's settings live in one entry of the `variants:` list in `.lando.yml`, the one with `when: "{{ recipe.testing }}"`. Lando applies that entry on top of the plain `services:` and `tooling:` keys in the same file, so a `chrome` or `phpunit` key you add outside it loses. To change a setting for everyone, use `lando app:config:set`. It edits the `chrome` service inside that entry, and for a key that loses to the entry it prints the selector to set instead. To change it for yourself, put it in `.lando.local.yml`. [Override something an option sets](./recipe-options.mdx#override-something-an-option-sets) shows both.
 
-The `chrome` service uses Selenium's [standalone Chromium image](https://github.com/SeleniumHQ/docker-selenium), pinned to a dated tag to avoid unexpected browser updates. `shm_size: 2gb` supplies the shared memory Selenium recommends. `appMount: false` keeps your project out of the browser container, and `home: false` disables Lando's managed home for this third-party image. WebDriver stays on the app network at `http://chrome:4444`; no host port is needed.
+The entry sets these on `appserver`:
+
+- `SIMPLETEST_BASE_URL` is the HTTP address both the test runner and Chromium use. It follows the `webserver` option: `appserver` on its listen port with Apache, `edge` with nginx.
+- `SIMPLETEST_DB` selects the local test database, built from the `database` service's credentials and port. Drupal's Kernel and browser tests use separate table prefixes.
+- `BROWSERTEST_OUTPUT_DIRECTORY` selects where browser tests save HTML snapshots. It follows the `webroot` option.
+- `MINK_DRIVER_ARGS_WEBDRIVER` sets the browser, Chrome options, and Selenium URL. Keep `"w3c":true` for Drupal 11; the test base class otherwise selects the old protocol. See [Drupal's W3C testing guidance](https://www.drupal.org/node/3460567).
+
+The `chrome` service uses Selenium's [standalone Chromium image](https://github.com/SeleniumHQ/docker-selenium), pinned to a dated tag to avoid unexpected browser updates. `shm_size: 2gb` supplies the shared memory Selenium recommends. `appMount: false` keeps your project out of the browser container. WebDriver stays on the app network at `http://chrome:4444`; no host port is needed.
 
 The healthcheck uses the image's `check-grid.sh` script, which checks Selenium's readiness value rather than just a successful HTTP response. Lando waits for that check during start and restart.
 
-The `phpunit` task selects `web/core/phpunit.xml.dist` with `-c web/core` and appends your arguments. PHPUnit preserves environment variables that are already set, so this setup doesn't need a copied `phpunit.xml`.
+The `phpunit` task runs the site's `vendor/bin/phpunit`, selects core's `phpunit.xml.dist` from your webroot, and forwards your arguments. Test paths are relative to the directory you run it from. PHPUnit preserves environment variables that are already set, so this setup doesn't need a copied `phpunit.xml`.
 
 ## Fix a failed test run
 
@@ -230,21 +193,92 @@ lando exec appserver --user=root -- rm -rf web/sites/simpletest web/sites/defaul
 Then remove the app's containers, including `chrome`:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Volumes stay unless you pass `--volumes` or `--purge`.
+Without `--keep-data`, Lando deletes the app's named data volumes, including the Drupal database.
 
-## Verify the resolved config
+## Check the option without starting
 
-These checks validate the example Landofile and inspect its resolved Chrome service, environment variables, and `phpunit` task. They do not run Drupal tests:
+`lando app:config` shows what the option resolves to before any container starts. These checks start from a site generated with testing off, turn the option on, and inspect the Chrome service, the environment, and the `phpunit` task. They do not run Drupal tests:
 
 <Guide>
-  <Scenario id="drupal-testing-config" render>
-    <Step name="scaffold">
-      <UseFixture name="drupal-demo" />
+  <Scenario id="scaffold-browser-tests" layer="e2e" timeout={1200000} render={false} reason="Run Drupal PHPUnit and verify a real login form in Chromium">
+    <Step name="start">
+      <UseFixture name="browser-module" />
+      <Run command="lando init . --recipe drupal --name=drupal-browser-tests --yes --answer=testing=true" />
+      <Run command="lando app:config:set services.appserver.port 8080 --format=json" />
+      <Run command="lando app:config:set services.database.port 3307 --format=json" />
+      <Run command="lando start" />
     </Step>
-    <Step name="lint-config">
+    <Step name="test">
+      <Verify command="lando phpunit --version" expect={{ stdout: { regex: "PHPUnit" } }} />
+      <Verify command="lando exec appserver --user=www-data -- test -w web/sites/simpletest/browser_output" />
+      <Verify command="lando exec appserver --user=www-data -- test -w web/sites/default/files/simpletest" />
+      <Verify command="lando phpunit web/core/modules/user/tests/src/Kernel/UserEntityLabelTest.php" expect={{ stdout: { regex: "OK \\(" } }} />
+      <Run command="lando exec appserver -- mkdir -p web/modules/custom" />
+      <Run command="lando exec appserver -- mv hello web/modules/custom/hello" />
+      <Run command="lando create drupal-module --add --name hello --yes" />
+      <Verify file="browser-module/web/modules/custom/hello/hello.info.yml" expect={{ regex: "core_version_requirement" }} />
+      <Verify command="lando phpunit web/modules/custom/hello" expect={{ stdout: { regex: "(?:OK \\(2 tests|Tests:\\s*2, Assertions:)" } }} />
+      <Verify command="lando phpunit --filter testLoginPageInChrome web/modules/custom/hello" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />
+    </Step>
+    <Step name="existing-site">
+      <Run command="lando exec appserver --user=www-data -- mv web/sites/simpletest web/sites/previous-simpletest" />
+      <Run command="lando rebuild --yes" />
+      <Verify command="lando exec appserver --user=www-data -- sh -ec 'test -w web/sites/simpletest/browser_output && test -w web/sites/default/files/simpletest'" />
+    </Step>
+    <Step name="remove-test-output">
+      <Run command="lando exec appserver --user=root -- rm -rf web/sites/simpletest web/sites/default/files/simpletest" />
+      <Verify command="lando exec appserver -- test -e web/sites/simpletest" expectExit={1} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="turn-on-testing-later" layer="e2e" timeout={1200000} render={false} reason="Turn testing on for a running nginx site generated with testing off, then run a browser test against nginx">
+    <Step name="start-without-testing">
+      <UseFixture name="browser-module" />
+      <Run command="lando init . --recipe drupal --name=drupal-testing-later --yes --answer=webserver=nginx" />
+      <Run command="lando start" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"chrome\"" } } }} />
+      <Verify command="lando exec appserver -- test -e vendor/bin/phpunit" expectExit={1} />
+    </Step>
+    <Step name="turn-on">
+      <Run command="lando app:config:set recipe.options.testing true" />
+      <Run command="lando composer require --dev drupal/core-dev -W" />
+      <Run command="lando restart" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"chrome\"" } }} />
+      <Verify command="lando phpunit --version" expect={{ stdout: { regex: "PHPUnit" } }} />
+    </Step>
+    <Step name="test">
+      <Verify command="lando exec appserver --user=www-data -- test -w web/sites/simpletest/browser_output" />
+      <Verify command="lando exec appserver --user=www-data -- test -w web/sites/default/files/simpletest" />
+      <Run command="lando exec appserver -- mkdir -p web/modules/custom" />
+      <Run command="lando exec appserver -- mv hello web/modules/custom/hello" />
+      <Run command="lando create drupal-module web/modules/custom/hello --add --yes" />
+      <Verify command="lando phpunit web/modules/custom/hello/tests/src/FunctionalJavascript/LoginPageJsTest.php" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />
+    </Step>
+    <Step name="turn-off">
+      <Run command="lando app:config:set recipe.options.testing false" />
+      <Run command="lando restart" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"chrome\"" } } }} />
+      <Verify command="lando exec appserver -- test -e vendor/bin/phpunit" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="drupal-testing-config" render>
+    <Step name="init-with-testing-off">
+      <Variable name="appName" value="drupal-testing-config" display="drupal-demo" />
+      <Run command="lando init . --recipe drupal --name={{appName}} --yes" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("phpunit"))]'`} expect={{ stdout: "[[\"appserver\",\"database\"],false]\n" }} />
+    </Step>
+    <Step name="turn-on-testing">
+      <Run command="lando app:config:set recipe.options.testing true" />
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
@@ -254,19 +288,25 @@ These checks validate the example Landofile and inspect its resolved Chrome serv
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"shm_size\":\\s*2147483648" } }} />
     </Step>
     <Step name="inspect-test-settings">
-      <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "SIMPLETEST_DB" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "MINK_DRIVER_ARGS_WEBDRIVER" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"user\":\\s*\"www-data\"" } }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile | [.tooling.phpunit.user, .services.appserver.depends_on, .services.appserver.build.app[0].run]'" expect={{ stdout: "[\"www-data\",[\"database\",\"chrome\"],\"lando-drupal-scaffold 11 \\\"$LANDO_WEBROOT\\\" --testing=true\"]\n" }} />
     </Step>
+    <Hidden reason="The option adds the browser and the test task to Drupal CMS too">
+      <Step name="drupal-cms">
+        <Run command="lando init --recipe drupal-cms --name=cms-testing --yes --answer=testing=true" />
+        <Verify command={`lando app:config --format=json --jq '.result.landofile | [.name, (.services | has("chrome")), .tooling.phpunit.user]'`} expect={{ stdout: "[\"cms-testing\",true,\"www-data\"]\n" }} />
+      </Step>
+    </Hidden>
   </Scenario>
 </Guide>
 
-The checks confirm that `2gb` resolves to `2147483648` bytes and that the test settings and `www-data` task user are present in the configuration. The PHPUnit runs above check the working database, web server, and browser.
+The checks confirm that the option adds the `chrome` service, that `2gb` resolves to `2147483648` bytes, and that the test settings and `www-data` task user are present. The PHPUnit runs above check the working database, web server, and browser.
 
 ## Next
 
-- [Run the Drupal recipe](../drupal-workflow/)
-- [Change a Drupal stack after init](../drupal-stack-overrides/)
-- [Debug PHP with Xdebug in PhpStorm](../../tooling/xdebug-phpstorm/)
-- [Add a Compose service](../../services/compose-passthrough/)
+- [Run the Drupal recipe](./drupal-workflow.mdx)
+- [Change recipe options after init](./recipe-options.mdx)
+- [Change a Drupal stack after init](./drupal-stack-overrides.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
+- [Add a Compose service](../services/compose-passthrough.mdx)

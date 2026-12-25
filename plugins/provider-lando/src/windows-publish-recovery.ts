@@ -1,10 +1,11 @@
 import { APP_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
 import { physicalListenerPorts } from "@lando/container-runtime/physical-publications";
-import { Effect, Predicate } from "effect";
-
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { EndpointPlan, NetworkingPlan, ServiceNetworkAttachment } from "@lando/sdk/schema";
+import { storeErrorRemediation } from "@lando/state-store";
+import { Effect, Predicate } from "effect";
 
 import {
   type PublishedContainerReceipt,
@@ -12,19 +13,15 @@ import {
   currentPublishedRules,
   dnatChainForNetwork,
   loadPublishedContainerReceipt,
+  openPublishedContainerReceipt,
   parseExactPublishedRules,
   receiptMatchesOwner,
   savePublishedContainerReceipt,
   staleReceiptHandles,
 } from "./windows-nft-receipt.ts";
 import { validIpv4Address, windowsSharedDnatClaims } from "./windows-publish-claims.ts";
+import { WslUnresponsiveError } from "./windows-wsl-calls.ts";
 
-export const withPublishedRecoveryAfterLifecycle = <A, E, R, E2, R2>(
-  action: "start" | "stop" | "restart",
-  lifecycle: Effect.Effect<A, E, R>,
-  reconcile: Effect.Effect<void, E2, R2>,
-): Effect.Effect<A, E | E2, R | R2> =>
-  action === "start" || action === "restart" ? lifecycle.pipe(Effect.tap(() => reconcile)) : lifecycle;
 export const compatNetworkIds = (value: unknown): ReadonlyArray<string> => {
   if (!Array.isArray(value)) throw new Error("Podman network list is not an array.");
   const ids = value.map((entry) => {
@@ -44,7 +41,7 @@ export const supportsWindowsPublishedRecovery = (input: {
   readonly endpoints: ReadonlyArray<EndpointPlan>;
 }): boolean => {
   // Internal facets of a published listener describe the same physical port, not an unpublished one.
-  const published = input.endpoints.flatMap((endpoint) => (endpoint._tag === "published" ? [endpoint] : []));
+  const published = input.endpoints.flatMap((endpoint) => (endpoint.kind === "published" ? [endpoint] : []));
   return (
     input.networking?.perAppBridge === null &&
     input.networking.sharedNetworkMembership !== undefined &&
@@ -177,6 +174,7 @@ export const publishedFactsFromPodman = (input: {
 export interface WindowsPublishedRecoveryDeps {
   readonly stateStore: PluginStateStore;
   readonly facts: (containerId: string) => Effect.Effect<WindowsPublishedFacts, unknown>;
+  readonly containerExists: (containerId: string) => Effect.Effect<boolean, unknown>;
   readonly machineCreated: Effect.Effect<string, unknown>;
   readonly guestSnapshot: Effect.Effect<{ readonly kernelBootId: string; readonly nftJson: string }, unknown>;
   readonly hostPortOwners: (
@@ -190,8 +188,10 @@ const failure = (operation: string, message: string, cause?: unknown) =>
     providerId: "lando",
     operation,
     message,
-    remediation:
+    remediation: storeErrorRemediation(
+      cause,
       "Check the Lando-owned Podman machine and its published-port rules. Lando will not change ambiguous shared WSL firewall rules.",
+    ),
     ...(cause === undefined ? {} : { cause }),
   });
 
@@ -303,8 +303,14 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
         }),
       )
       .pipe(
-        Effect.mapError((cause) =>
-          failure("matchingPublishPorts", "Unable to validate an owned Windows published-port pair.", cause),
+        mapFailures((cause) =>
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "matchingPublishPorts",
+                "Unable to validate an owned Windows published-port pair.",
+                cause,
+              ),
         ),
       );
 
@@ -376,14 +382,39 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
         }),
       )
       .pipe(
-        Effect.mapError((cause) =>
-          failure(
-            "reconcilePublishedPorts",
-            "Unable to reconcile the Lando-owned Windows port mapping.",
-            cause,
-          ),
+        mapFailures((cause) =>
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "reconcilePublishedPorts",
+                "Unable to reconcile the Lando-owned Windows port mapping.",
+                cause,
+              ),
         ),
       );
 
-  return { matchingPorts, reconcileAndRecord };
+  /** Drops the receipt of a container that is gone, and leaves one that a replacement has written since. */
+  const forgetRemoved = (appId: string, serviceId: string) =>
+    deps.stateStore
+      .withLock(
+        "windows-published-container-recovery",
+        Effect.gen(function* () {
+          const bucket = yield* openPublishedContainerReceipt(deps.stateStore, appId, serviceId);
+          const receipt = yield* bucket.get;
+          if (receipt === null || !(yield* deps.containerExists(receipt.containerId))) yield* bucket.remove;
+        }),
+      )
+      .pipe(
+        mapFailures((cause) =>
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "forgetPublishedPorts",
+                "Unable to remove the record of a removed container's Windows ports.",
+                cause,
+              ),
+        ),
+      );
+
+  return { matchingPorts, reconcileAndRecord, forgetRemoved };
 };

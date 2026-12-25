@@ -10,7 +10,7 @@ import {
 const source = (input: {
   readonly id: string;
   readonly path: string;
-  readonly strategy: LogSource["strategy"];
+  readonly strategy: "redirect" | "follow";
   readonly stream?: LogSource["stream"];
 }): LogSource => ({
   id: LogSourceId.make(input.id),
@@ -22,6 +22,19 @@ const source = (input: {
 });
 
 describe("redirectLogSourceBuildSteps", () => {
+  test("never emits filesystem build steps or followers for native aliases", () => {
+    // Given two logical names sharing a native daemon pipe.
+    const logSources: LogSource[] = [
+      { id: LogSourceId.make("access"), strategy: "console", stream: "stderr" },
+      { id: LogSourceId.make("error"), strategy: "console", stream: "stderr" },
+    ];
+    // When reifying the sources.
+    const steps = redirectLogSourceBuildSteps({ base: "lando", logSources });
+    // Then aliases need neither file preparation nor runtime followers.
+    expect(steps).toEqual([]);
+    expect(runtimeFollowLogSources(logSources)).toEqual([]);
+  });
+
   test("emits argv-safe parent creation immediately before a stdout redirect", () => {
     const steps = redirectLogSourceBuildSteps({
       base: "lando",
@@ -136,7 +149,9 @@ describe("redirectLogSourceBuildSteps", () => {
     expect(steps).toEqual([]);
   });
 
-  test("orders paired mkdir and link steps by source id and skips follow sources", () => {
+  test("orders steps by source id, creates a shared parent once, and skips follow sources", () => {
+    // Given: each build step commits an image layer, and a second `mkdir -p` of
+    // a parent the first one created changes nothing.
     const steps = redirectLogSourceBuildSteps({
       base: "lando",
       logSources: [
@@ -146,11 +161,29 @@ describe("redirectLogSourceBuildSteps", () => {
       ],
     });
 
-    expect(steps.map((step) => step.id)).toEqual([
-      "lando-log-redirect-mkdir:access",
-      "lando-log-redirect:access",
-      "lando-log-redirect-mkdir:error",
-      "lando-log-redirect:error",
+    expect(steps.map((step) => [step.id, step.command])).toEqual([
+      ["lando-log-redirect-mkdir:access", ["mkdir", "-p", "/logs"]],
+      ["lando-log-redirect:access", ["ln", "-sf", "/dev/stdout", "/logs/access_log"]],
+      ["lando-log-redirect:error", ["ln", "-sf", "/dev/stderr", "/logs/error_log"]],
+    ]);
+  });
+
+  test("creates each distinct parent right before its first redirect", () => {
+    const steps = redirectLogSourceBuildSteps({
+      base: "lando",
+      logSources: [
+        source({ id: "a", path: "/logs/a/one.log", strategy: "redirect" }),
+        source({ id: "b", path: "/logs/b/two.log", strategy: "redirect" }),
+        source({ id: "c", path: "/logs/a/three.log", strategy: "redirect" }),
+      ],
+    });
+
+    expect(steps.map((step) => step.command)).toEqual([
+      ["mkdir", "-p", "/logs/a"],
+      ["ln", "-sf", "/dev/stderr", "/logs/a/one.log"],
+      ["mkdir", "-p", "/logs/b"],
+      ["ln", "-sf", "/dev/stderr", "/logs/b/two.log"],
+      ["ln", "-sf", "/dev/stderr", "/logs/a/three.log"],
     ]);
   });
 

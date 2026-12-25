@@ -2,7 +2,7 @@
 id: fastapi-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, fastapi, python, postgres, redis]
+tags: [docs, recipes, fastapi, python, postgres, redis]
 ---
 
 # Run the FastAPI recipe
@@ -15,9 +15,9 @@ cd fastapi-demo
 lando start
 ```
 
-`--yes` accepts every prompt default. The named init creates `fastapi-demo/` and writes only `.lando.yml` there. Change into that directory before app commands. Start brings up Python, Postgres, and Redis, creating `/app/.venv` on the app mount if it's missing. The recipe puts its `bin` directory first on `PATH`, so `lando pip`, `lando uvicorn`, and bare commands inside `web` use that environment. Existing packages survive restarts and container recreation. `web` still idles until you serve an app, so the URL answers only after uvicorn runs. No application files or dependencies are installed automatically, even if `requirements.txt` exists.
+`--yes` accepts every prompt default. The named init creates `fastapi-demo/` and writes only `.lando.yml` there. Start brings up Python, Postgres, and Redis. The stock [Python service](../services/python.mdx) gives `web` an active `/app/.venv` that survives rebuilds. `lando pip`, `lando uvicorn`, and bare commands inside `web` use it. No application files or dependencies are installed automatically, even if `requirements.txt` exists. The URL answers after you start uvicorn.
 
-If something else owns 80 or 443, Lando takes the next free port (usually `:8080` / `:8443`), and `lando info` shows it.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold FastAPI with pip
 
@@ -39,12 +39,13 @@ def root():
     return {"hello": "lando"}
 ```
 
-Add `.venv/` to `.gitignore`. Keep `requirements.txt` in git for reproducible installs on a fresh clone or after removing `.venv`:
+Add `.venv/` to `.gitignore`. Keep `requirements.txt` in git for reproducible installs on a fresh clone or after `lando destroy --volumes` removes the overlay:
 
 ```sh
-lando pip freeze > requirements.txt
-lando pip install -r requirements.txt
+lando pip freeze --local > requirements.txt
 ```
+
+On a fresh clone, `lando start` installs `requirements.txt` before `web` starts. Run `lando restart` after editing the file in a running app.
 
 Check the installed tools and both backing services:
 
@@ -67,11 +68,13 @@ lando uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 It runs in the foreground, so use a second terminal for everything else. `--reload` restarts it on code edits. Open the URL from `lando info`. Expect JSON like `{"hello":"lando"}`.
 
-Lando reads `--log-level`, `--debug`, and `--verbose` itself, so pass uvicorn's log level through `lando exec`:
+`uvicorn` is a wrapper task, so every flag after `lando uvicorn` goes to uvicorn, including `--log-level`, which Lando also has:
 
 ```sh
-lando exec web -- uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level debug
+lando uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level debug
 ```
+
+For Lando's own diagnostics, put the flag before the task name, as in `lando --debug uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 
 ## See what the recipe writes
 
@@ -82,7 +85,7 @@ lando exec web -- uvicorn app.main:app --host 0.0.0.0 --port 8000 --log-level de
 | `cache` | `type: redis` |
 | Tooling | `lando uvicorn` and `lando pip` on `web`, plus `lando psql` (from `database`) and `lando redis-cli` (from `cache`) |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. The recipe declares no options. Pass an `--answer` anyway and init fails instead of quietly ignoring it.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The recipe declares no options. Pass an `--answer` anyway and init fails instead of quietly ignoring it.
 
 ## Init, start, and tear down
 
@@ -113,21 +116,38 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. The rec
     </Step>
   </Scenario>
 
+  <Scenario id="public-urls" layer="e2e" timeout={600000} render={false} reason="Regression for #4034: FastAPI builds redirects and links from the public HTTPS URL">
+    <Step name="serve">
+      <UseFixture name="public-urls" />
+      <Run command="lando init . --recipe fastapi --name=fastapi-public-urls --yes" />
+      <Run command="lando pip install 'fastapi>=0.115' 'uvicorn>=0.30'" />
+      <Run command="lando start --format=json" />
+      <Run command="lando exec web -- sh -c 'nohup uvicorn app.main:app >/tmp/uvicorn.log 2>&1 &'" />
+    </Step>
+    <Step name="follow-public-urls">
+      <Run command="lando info --service web --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command="lando exec web -- python check_public_urls.py {{capture:siteUrl}}" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="venv-and-env" render={false} reason="Validates bare uvicorn with the recipe environment and credential-scope env snippets">
     <Step name="env-config">
       <UseFixture name="venv-and-env" />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"uvicorn\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VIRTUAL_ENV\":\\s*\"/app/\\.venv\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PATH\":\\s*\"/app/\\.venv/bin:" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pip\":\\s*\\{[^}]*\"cmds\":\\s*\\[\\s*\"pip\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uvicorn\":\\s*\\{[^}]*\"cmds\":\\s*\\[\\s*\"uvicorn\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ services\\.database\\.creds\\.password \\}\\}@database:5432/\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379/0\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"\\{\\{ services\\.cache\\.connectionUrl \\}\\}/0\"" } }} />
     </Step>
     <Step name="plan">
-      <Run command="lando app:cache:refresh" />
-      <Run command="lando info" />
+      <Run command={`lando app:config:set services.web.command '[uvicorn, app.main:app, --host, 0.0.0.0, --port, "{{ service.port }}", --reload]' --format=json`} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/\\.venv\"" } }} />
     </Step>
   </Scenario>
 
@@ -140,15 +160,15 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. The rec
 
 ## Serve on every start
 
-Install dependencies before setting a serving command. The recipe creates the venv, but it does not install `requirements.txt` for you. Keep the generated entrypoint and environment; give `web` a bare uvicorn `command` in `.lando.yml`:
+Install dependencies before setting a serving command. Give `web` a bare uvicorn `command` in `.lando.yml`:
 
 ```yaml
 services:
   web:
-    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --reload]
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "{{ service.port }}", --reload]
 ```
 
-Start to pick up the new command:
+The [port expression](../landofile/expressions.mdx#your-services-own-port) passes the `web` service's planned port to Uvicorn. Start to pick up the new command:
 
 ```sh
 lando start
@@ -164,31 +184,31 @@ lando info
 | Host | `database` | `cache` |
 | Database | app name (here `fastapi-demo`) | n/a |
 | User | `lando` | n/a (no auth) |
-| Password | generated per app; read it with `{{ services.database.creds.password }}` | n/a |
-| Port | `5432` | `6379` |
+| Password | `lando`; another service reads `{{ services.database.creds.password }}` | n/a |
+| Default port | `5432` | `6379` |
 
 Put host `database` in your SQLAlchemy / psycopg DSN, not `127.0.0.1` or `localhost`. Redis is host `cache` on `6379` with no password.
 
 ## Hand FastAPI its settings with env vars
 
-The recipe doesn't set connection URLs on `web`. Add them under the generated `web.environment`, keeping `VIRTUAL_ENV` and `PATH`, and let Lando fill the Postgres credentials from the `database` service:
+The recipe doesn't set connection URLs on `web`. Add `environment` under `services.web` and let Lando fill the Postgres credentials from the `database` service:
 
 ```yaml
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
-      REDIS_URL: redis://cache:6379/0
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
+      REDIS_URL: "{{ services.cache.connectionUrl }}/0"
 ```
 
-The password never lands in your Landofile, and the URL follows an authored `creds:` block. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials). Start so `web` picks them up, then check what it got:
+The URL follows the `database` service's `creds:` and `port:` settings without putting the password in a committed file. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials). Start so `web` picks up the URLs, then check what it got:
 
 ```sh
 lando start
 lando exec web -- printenv DATABASE_URL REDIS_URL
 ```
 
-Lando masks the credentials in what it prints, so `DATABASE_URL` shows as `postgresql://[redacted]@database:5432/fastapi-demo`. FastAPI inside `web` gets the real value. `lando info` redacts the password too.
+Lando masks the credentials in what it prints. With the defaults, `DATABASE_URL` shows as `postgresql://[redacted]@database:5432/fastapi-demo`. FastAPI inside `web` gets the real value.
 
 psycopg takes `DATABASE_URL` as is. SQLAlchemy with psycopg 3 wants the `postgresql+psycopg://` scheme.
 
@@ -254,14 +274,14 @@ lando ssh --service web
 
 ## Destroy the app
 
-`lando destroy -y` removes containers and networks. Volumes, including the Postgres data, stay unless you pass `--volumes` or `--purge`.
+Use `--keep-data` to remove containers and networks without deleting the app's named volumes, including the Postgres data.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Next
 
-- [FastAPI recipe](/recipes/fastapi/)
+- [FastAPI recipe](../../../recipes/fastapi/README.mdx)
 - [Add Python](../services/python.mdx)
 - [Import and export app databases](../tooling/db-import-export.mdx)

@@ -1,5 +1,6 @@
 import { SchemaAST as AST, Schema, SchemaTransformation } from "effect";
 import { decodeUnknownEffect, encodeUnknownEffect } from "effect/SchemaParser";
+import { propertyNameCheckedRecord, propertyNameRecordProjection } from "./property-name-check.ts";
 
 const JSON_PROJECTION = "lando/authoring/json-projection";
 
@@ -14,7 +15,7 @@ const structuralChecks = (checks: AST.Checks | undefined): AST.Checks | undefine
   return first === undefined ? undefined : [first, ...rest];
 };
 
-const droppedWireAnnotations = ["jsonSchemaProjection", "acceptsImportRef"] as const;
+const droppedWireAnnotations = ["acceptsImportRef"] as const;
 
 const withoutJsonSchemaProjection = (annotations: AST.AST["annotations"]): AST.AST["annotations"] => {
   if (annotations === undefined || !droppedWireAnnotations.some((key) => annotations[key] !== undefined)) {
@@ -155,6 +156,12 @@ const propertyNameChecks = (check: AST.Check<unknown>): ReadonlyArray<AST.Check<
     case "FilterGroup":
       return check.checks.flatMap(propertyNameChecks);
     case "Filter": {
+      if (
+        check.annotations?.["lando/authoring-key-presence"] === true ||
+        check.annotations?.["lando/authoring-entry-check"] === true
+      ) {
+        return [check.annotate({ "~structural": true })];
+      }
       const output = check.annotations?.toJsonSchema?.({ type: "object", schemas: [] });
       const projection = Array.isArray(output) ? output[0] : output;
       return projection !== null &&
@@ -170,29 +177,47 @@ const propertyNameChecks = (check: AST.Check<unknown>): ReadonlyArray<AST.Check<
 };
 
 export const authoringJsonContainer = (source: AST.AST, runtime: AST.AST): AST.AST | undefined => {
-  const [first, ...rest] = (source.checks ?? []).flatMap(propertyNameChecks);
+  const checks = (source.checks ?? []).flatMap(propertyNameChecks);
+  // Entry checks judge raw entries, so they run beside the value decode like name checks.
+  const isIndexed = (check: AST.Check<unknown>): check is AST.Filter<unknown> =>
+    check._tag === "Filter" &&
+    (check.annotations?.["lando/indexed-property-names"] === true ||
+      check.annotations?.["lando/authoring-entry-check"] === true);
+  const [indexed, ...otherIndexed] = checks.filter(isIndexed);
+  if (indexed !== undefined) {
+    const schema = Schema.make<Schema.Codec<unknown>>(runtime);
+    const [check, ...others] = checks.filter((entry) => !isIndexed(entry));
+    return propertyNameCheckedRecord(
+      check === undefined ? schema : schema.check(check, ...others),
+      indexed,
+      ...otherIndexed,
+    ).ast;
+  }
+  const [first, ...rest] = checks;
   const keyChecks: AST.Checks | undefined = first === undefined ? undefined : [first, ...rest];
   const container =
     keyChecks === undefined ? runtime : Schema.make<Schema.Codec<unknown>>(runtime).check(...keyChecks).ast;
   if (source.checks === undefined || !source.checks.some(checkProjectsObjectSchema)) {
     return keyChecks === undefined ? undefined : container;
   }
+  // Project the derived members so the published object accepts expressions and directives
+  // exactly where the authoring schema does; the source check only proves the object projects.
   const projection =
-    source._tag === "Objects"
+    runtime._tag === "Objects"
       ? new AST.Objects(
-          source.propertySignatures.map(
+          runtime.propertySignatures.map(
             (property) => new AST.PropertySignature(property.name, property.type),
           ),
-          source.indexSignatures.map((index) => new AST.IndexSignature(index.parameter, index.type)),
-          source.annotations,
+          runtime.indexSignatures.map((index) => new AST.IndexSignature(index.parameter, index.type)),
+          runtime.annotations,
           keyChecks,
         )
-      : source._tag === "Arrays"
+      : runtime._tag === "Arrays"
         ? new AST.Arrays(
-            source.isMutable,
-            [...source.elements],
-            [...source.rest],
-            source.annotations,
+            runtime.isMutable,
+            [...runtime.elements],
+            [...runtime.rest],
+            runtime.annotations,
             keyChecks,
           )
         : undefined;
@@ -231,7 +256,12 @@ export const authoringWireAst = (ast: AST.AST): AST.AST => {
     }
     return mapComposite(node, go, "walk");
   });
-  const strip = memoWalk((node, go) => mapComposite(node, go, "keep"));
+  const strip = memoWalk((node, go) => {
+    const checkedRecord = propertyNameRecordProjection(node);
+    return checkedRecord === undefined
+      ? mapComposite(node, go, "keep")
+      : go(AST.toEncoded(unwrap(checkedRecord)));
+  });
   const root = AST.isSuspend(ast)
     ? Schema.make<Schema.Codec<unknown>>(ast.thunk()).annotate(ast.annotations ?? {}).ast
     : ast;

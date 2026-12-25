@@ -1,27 +1,22 @@
 export type {
-  GitIncludeCloner,
-  NpmIncludeRecipeSource,
-  NpmIncludeFetcher,
-  NpmIncludeExtractor,
   LandofileIncludeDeps,
   LandofileRelaxedRead,
-  ResolveLandofileIncludesOptions,
   ResolveIncludesError,
+  ResolveLandofileIncludesOptions,
 } from "./include-context.ts";
-export { hasResolvableIncludes } from "./include-source.ts";
-export { resolveLandofileIncludes, resolveLandofileIncludeLayers } from "./include-resolve.ts";
+export { resolveLandofileIncludeLayers, resolveLandofileIncludes } from "./include-resolve.ts";
 export {
-  updateLandofileIncludes,
-  type IncludeUpdateStatus,
   type IncludeUpdateEntry,
   type IncludeUpdateReport,
+  type IncludeUpdateStatus,
   type UpdateLandofileIncludesOptions,
+  updateLandofileIncludes,
 } from "./include-update.ts";
 export {
-  verifyLandofileIncludes,
-  type IncludeVerifyStatus,
   type IncludeVerifyEntry,
   type IncludeVerifyMismatch,
   type IncludeVerifyReport,
+  type IncludeVerifyStatus,
   type VerifyLandofileIncludesOptions,
+  verifyLandofileIncludes,
 } from "./include-verify.ts";

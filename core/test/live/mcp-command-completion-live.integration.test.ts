@@ -124,7 +124,7 @@ suite("compiled CLI managed MCP command completion", () => {
   }, 60_000);
 
   test.each([0, 7])(
-    "executes exact container argv through MCP with exit %s",
+    "executes exact container argv through MCP with exit %d",
     async (exitCode) => {
       // Given: an explicit exec argument vector with a space-bearing shell argument.
       const app = current();
@@ -204,7 +204,7 @@ suite("compiled CLI managed MCP command completion", () => {
         child.kill(signal);
         const exitCode = await within(child.exited, "idle CLI shutdown", 5_000);
         const milliseconds = performance.now() - started;
-        for (;;) {
+        while (true) {
           const next = await reader.read();
           if (next.done) break;
           stdout += decoder.decode(next.value, { stream: true });
@@ -247,10 +247,17 @@ suite("compiled CLI managed MCP command completion", () => {
           messages: client.messages,
           stderr,
         });
-        // Then: the process releases the read without needing another container log line.
+        // Then: the process releases the read without needing another container log line. EOF
+        // stops the follower with its normal result; cancellation and SIGTERM abandon it silently.
         expect(exitCode).toBe(stop === "SIGTERM" ? 143 : 0);
         expect(stderr).toBe("");
-        expect(client.messages.filter((message) => message.id === requestId)).toEqual([]);
+        const replies = client.messages.filter((message) => message.id === requestId);
+        if (stop === "eof") {
+          expect(replies).toHaveLength(1);
+          const result = decodeTool(replies[0]).result;
+          expect(result.isError).toBe(false);
+          expect(result.structuredContent).toMatchObject({ ok: true, command: "app:logs" });
+        } else expect(replies).toEqual([]);
       } finally {
         await client.dispose();
       }

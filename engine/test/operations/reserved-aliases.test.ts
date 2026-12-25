@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import { CommandAliasConflictError } from "@lando/sdk/errors";
 
-import { reservedToolingNameConflict } from "../../src/operations/reserved-aliases.ts";
+import {
+  commandAliasConflictError,
+  reservedToolingNameConflict,
+} from "../../src/operations/reserved-aliases.ts";
 
 describe("reservedToolingNameConflict", () => {
   test("returns CommandAliasConflictError for the reserved run name", () => {
@@ -92,5 +95,18 @@ describe("reservedToolingNameConflict", () => {
       claimedBy: "tooling task run",
       remediation: "Rename tooling task run; run belongs to apps:scratch:run.",
     });
+  });
+});
+
+describe("commandAliasConflictError", () => {
+  test("a script claiming a reserved scratch name is told to rename it, not to remap an alias", () => {
+    // Given a .bun.sh script that registers the reserved run name
+    const claimedBy = "script-backed tooling task run.bun.sh";
+    // When
+    const conflict = commandAliasConflictError("run", claimedBy);
+    // Then
+    expect(conflict).toMatchObject({ alias: "run", reservedFor: "apps:scratch:run" });
+    expect(conflict.remediation).toStartWith(`Rename ${claimedBy}.`);
+    expect(conflict.remediation).not.toContain("commandAliases.custom");
   });
 });

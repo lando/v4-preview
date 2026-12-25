@@ -2,7 +2,7 @@
 id: route-shorthand
 provider: test
 timeout: 60000
-tags: [beta, docs, proxy, landofile, routes]
+tags: [docs, proxy, landofile, routes]
 ---
 
 # Write routes as shorthand strings and add filters
@@ -11,28 +11,38 @@ Put a `hostname[:port][/path]` string under a service's `routes:` to send matchi
 requests to that service through Lando's proxy. Use an object when you need to
 specify a scheme, a named endpoint, or filters.
 
-The following `.lando.yml` shows several route patterns. The optional port selects
-a backend endpoint, not a public listener port; the service must provide that
-endpoint. Quote wildcard strings so YAML does not interpret `*` as an alias.
+A numeric `:port` selects the HTTP backend and, when the service has no network
+listener at that container port, declares an unnamed internal HTTP listener there.
+That is how one route sets both the hostname and the backend. Use endpoint-only
+authoring when you want the default HTTPS hostname, a named reusable listener, or
+an HTTPS backend. Quote wildcard strings so YAML does not interpret `*` as an alias.
+
+The following `.lando.yml` shows several route patterns. The optional port is a
+backend selector, not a public host listener.
 
 ```yaml
 name: route-shorthand-demo
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - app.lndo.site
       - "*.app.lndo.site"
       - "*-app.lndo.site"
-      - "wild.*.app.lndo.site"
-      - "lets.combine.*.lndo.site:8080/everything/for-real"
+      - hostname: "wild.*.app.lndo.site"
+        scheme: http
+      - hostname: "lets.combine.*.lndo.site"
+        scheme: http
+        endpoint: 8080
+        pathPrefix: /everything/for-real
 ```
 
 Save the Landofile in your app directory, then lint it before starting containers.
-A successful lint checks route syntax and binds each authored route to a declared
-HTTP or HTTPS listener. It does not contact the service to prove that it is serving HTTP:
+A successful lint checks route syntax and binds each authored route to an HTTP or
+HTTPS listener, including listeners a numeric route declares. It does not contact
+the service to prove that it is serving HTTP:
 
 ```sh
 lando app:config:lint
@@ -44,58 +54,71 @@ lando app:config:lint
 
 | Piece | Rule | Example |
 | --- | --- | --- |
-| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253 | `app.lndo.site` |
+| `hostname` | Dot-separated labels. Letters, digits, hyphens, and `*`. No leading or trailing hyphen on a label. Each label at most 63 characters; whole hostname at most 253. The last label cannot be a number, except a full IPv4 address such as `127.0.0.1` or a last label that contains `*` | `app.lndo.site` |
 | `:port` | Numeric, 1 through 65535. Becomes the route's `endpoint` | `app.lndo.site:8080` |
 | `/path` | Starts with `/`. Becomes the route's `pathPrefix` | `app.lndo.site/admin` |
 
-Wildcards go anywhere inside a label, and you can mix all three pieces:
+Routing accepts a `*` anywhere inside a label. HTTPS (the default scheme) is stricter: every wildcard character on an HTTPS or `both` route must sit in the **leftmost** label, and at least two domain labels must follow `*.`, so Lando can issue a certificate that TLS clients accept. A wildcard in any lower label is a deep wildcard, and a pattern like `*.localhost` or `api-*.localhost` has only one domain label after the wildcard. Both are HTTP-only; write them as object routes with `scheme: http`.
 
-| Shorthand | Matches |
-| --- | --- |
-| `*.app.lndo.site` | Any single subdomain of `app.lndo.site` |
-| `*-app.lndo.site` | `foo-app.lndo.site`, `bar-app.lndo.site` |
-| `wild.*.app.lndo.site` | A wildcard in the middle label |
-| `lets.combine.*.lndo.site:8080/everything/for-real` | Wildcard host, port 8080, path prefix `/everything/for-real` |
+| Pattern | Matches | HTTPS? |
+| --- | --- | --- |
+| `*.app.lndo.site` | Any single subdomain of `app.lndo.site` | Yes. The leaf SAN is `*.app.lndo.site`. |
+| `*-app.lndo.site` | `foo-app.lndo.site`, `bar-app.lndo.site` | Yes. The leaf SAN is the broader `*.lndo.site` (see trust note below). |
+| `*.localhost` | Any single subdomain of `localhost` | No. TLS wildcards require at least two domain labels; use an exact name such as `app.localhost`, a multi-label wildcard such as `*.app.localhost`, or `scheme: http`. |
+| `wild.*.app.lndo.site` | A wildcard in a middle label | No. Use an object route with `scheme: http`. |
+| `lets.combine.*.lndo.site` with port and path | Wildcard host, endpoint 8080, path prefix `/everything/for-real` | No. Same object form with `scheme: http`. |
+
+Partial leftmost wildcards such as `*-app.lndo.site` and `api*.app.lndo.site` are certificate-coverable. The issued SAN is always `*.` plus the rest of the hostname after the leftmost label (`*.lndo.site` and `*.app.lndo.site` in those examples). That certificate identity is broader than the route match: any single label under that rest satisfies the cert, even names the route does not select. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN to match the route tightly. See [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
 
 Quote any string that contains `*` so YAML does not read it as an alias.
 
+### The last label cannot be a number
+
+Browsers read a hostname ending in a number as an IPv4 address. They reject `web.123` and rewrite `127.1` to `127.0.0.1`. Use a name like `web-123.test` or a full IPv4 address such as `127.0.0.1`. A last label containing `*` (`web.*`, `web.1*`) is exempt because the pattern isn't itself a URL, but it is a deep wildcard, so write it as an object route with `scheme: http`. `proxy.defaultDomain` must end in a non-numeric label, with no IPv4 exemption, so `lndo.123` isn't allowed.
+
 Three things a shorthand cannot say:
 
-- A scheme. `https://app.lndo.site` is rejected; the grammar has no scheme slot.
+- A scheme. `https://app.lndo.site` is rejected; the grammar has no scheme slot. Shorthand therefore inherits the default `https` scheme, so deep wildcards cannot be written as shorthand.
 - A query string or fragment. `?` and `#` are rejected.
 - Filters. A string is host, port, path, and nothing else.
 
-Write an object route for a scheme or filters. Neither form matches on a query string or fragment.
+Write an object route for a scheme (including HTTP-only deep wildcards) or filters. Neither form matches on a query string or fragment.
+
+`lando app:config:lint` and `lando start` report `landofile.route` when an HTTPS or `both` route cannot be covered by a certificate name, including routes a plugin generates. The finding names the nearest pattern a certificate can cover, such as `*.app.lndo.site` for `wild.*.app.lndo.site`. Use that pattern, or keep yours and set `scheme: http` on the object form.
 
 ## Object form
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - hostname: api.lndo.site
         scheme: https
         endpoint: 8080
         pathPrefix: /v1
         filters:
-          - type: stripPrefix
+          - kind: stripPrefix
             prefix: /v1
 ```
 
-| Key | Meaning | Default |
-| --- | --- | --- |
-| `hostname` | Host pattern only, with the same label rules as shorthand. No port or path; put those in `endpoint` and `pathPrefix`, or write the shorthand | required |
-| `scheme` | `http`, `https`, or `both` | `https` |
-| `endpoint` | Port number or named endpoint on the service | the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener |
-| `pathPrefix` | Only requests under this path match. Begins with `/`, with no whitespace, query string, or fragment | every path |
-| `filters` | Ordered list of request and response tweaks | none |
+See the [route object fields](../../reference/schemas/route-object-input.mdx) for their types and accepted values.
 
-Shorthand and object routes live in the same list. `app.lndo.site:8080/admin` and `{hostname: app.lndo.site, endpoint: 8080, pathPrefix: /admin}` mean the same thing.
+When Lando plans a route, an omitted `scheme` means HTTPS and an omitted `pathPrefix` matches every path. If you leave out `endpoint`, Lando selects the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener. Leave out `filters` if you don't need request or response tweaks.
 
-Routes may use expressions such as `{{ app.name }}.{{ proxy.defaultDomain }}`. Lint, `lando start`, and `lando app:cache:refresh` all check `hostname`, `pathPrefix`, shorthand, and authored HTTP endpoint selection after the expression resolves, under rule `landofile.route`. Independent findings are reported together: lint lists them as violations, and start or refresh fails with one `LandofileValidationError` carrying the same issues. An expression that cannot resolve still stops materialization at its first error.
+Shorthand and object routes live in the same list. These two routes mean the same thing:
+
+```yaml
+routes:
+  - app.lndo.site:8080/admin
+  - hostname: app.lndo.site
+    endpoint: 8080
+    pathPrefix: /admin
+```
+
+Routes may use expressions such as `{{ app.name }}.{{ proxy.defaultDomain }}`. Lint, `lando start`, and `lando app:cache:refresh` all check `hostname`, `pathPrefix`, shorthand, and authored HTTP endpoint selection after the expression resolves, under rule `landofile.route`. Independent findings are reported together: lint lists them as violations, and start or refresh fails with one `LandofileValidationError` carrying the same issues. Load-time expression failures are reported together. When every load failure is a local isolable problem (for example an unset env value in another service), lint still runs effective route checks on unblocked routes; a missing include or other missing content keeps those checks behind a clean load. See [Lint a Landofile](../landofile/config-lint.mdx#what-lint-catches).
 
 Layer merging matches routes by the same scheme, case-insensitive hostname, and path-prefix identity used for conflict detection, regardless of spelling. Omitted scheme means HTTPS and omitted path prefix means `/`. Backend ports do not change that identity. `both` participates in both schemes; overlaying only HTTPS keeps the inherited HTTP entry.
 
@@ -111,10 +134,7 @@ services:
   web:
     type: nginx
     endpoints:
-      - _tag: internal
-        name: browser
-        protocol: http
-        port: 80
+      - browser=http:80
     routes:
       - hostname: catalog-endpoints.lndo.site
         endpoint: browser
@@ -122,6 +142,10 @@ services:
     type: redis
     endpoints: []
 ```
+
+`browser=http:80` is endpoint shorthand: an internal HTTP listener on port 80 named `browser`. The grammar is `protocol:port` or `name=protocol:port`. Protocols are lowercase `http`, `https`, `tcp`, and `udp`. The optional name is case-sensitive (`[A-Za-z0-9][A-Za-z0-9_-]*`), with no trimming. Ports are decimal 1 through 65535 with no leading zero. There is no host-port, Unix, `primary`, or `appProtocol` shorthand; write a `kind: internal` or `kind: published` object for those.
+
+When layers merge `endpoints:`, they match objects by `name` and shorthand by its written `name=` prefix. For example, `ui=http:{{ env.PORT }}` matches `ui`, even before the port resolves. An expression in place of the alias does not give the entry a merge key. For a matching name, two objects with the same `kind` merge their fields. A change of `kind`, or a switch between shorthand and an object, replaces the entry. A higher shorthand also replaces a matching lower shorthand. An unnamed entry on either side, or a duplicate name within either list, makes the higher layer replace the whole list. `[]` clears the list.
 
 Check the complete plan without starting containers:
 
@@ -132,19 +156,31 @@ lando app:cache:refresh --format=json
 An explicit `endpoints:` list replaces the service type's default endpoints and
 anything inferred from `ports:` or `expose:`. This applies to catalog types such
 as Redis, PHP, and nginx as well as raw `lando` and `compose` services. An explicit
-`endpoints: []` contributes no service endpoints; omit the key to keep defaults.
+`endpoints: []` clears those contributions. Valid numeric routes on the service still
+declare internal HTTP listeners after that list, in first-route order, one per port.
+Omit the key to keep defaults.
 
 This does not change what the daemon listens on or disable its healthcheck.
-Keep endpoint ports aligned with the daemon's configuration. Routes must target
-an HTTP or HTTPS endpoint that remains in the list; Lando won't restore a default
-endpoint to satisfy a route. Normal Landofile layer merging still happens first,
-including merging endpoint entries by exact name when every entry on both sides is named.
+Keep endpoint ports aligned with the daemon's configuration. A string selector, an
+omitted selector, and a generated default route never declare a listener. A numeric
+selector never invents a host bind. An existing HTTP(S) listener still works beside
+an independent UDP listener on the same port. Without HTTP(S), a known TCP or UDP
+listener blocks the numeric route, even if `endpoints: []` cleared a listener from the
+service type or a feature. Declare `http:N` or `https:N` if the backend speaks that
+protocol. A Compose UDP publication alone does not block an implied HTTP listener.
+An HTTPS backend must be declared as `https` on the selected
+port; the route's public scheme does not upgrade an implied listener. Normal Landofile
+layer merging still happens first, including merging endpoint entries by exact name when
+every entry on both sides is named.
 
 A route that names no `endpoint` targets the HTTP or HTTPS listener marked
 `primary: true`. If no HTTP(S) listener is marked, it uses the service's only
 HTTP(S) listener. A TCP primary does not prevent that fallback: Mailpit's route
 uses its HTTP UI even though SMTP is primary. Order in the list does not decide.
 The same rule picks the target of the generated default route and of `lando open`.
+
+For a default route, Lando joins the [DNS-compatible service part and app slug](../landofile/app-name-edge-cases.mdx) with `proxy.defaultDomain`. This can give different service keys the same hostname, such as `pma_theme` and `pma-theme`. If lint reports a conflict, give one service its own hostname in `routes:`. You don't need to rename either service.
+
 When you author two or more HTTP listeners, mark the one those should use, or
 name an endpoint in every route:
 
@@ -154,15 +190,12 @@ services:
     type: compose
     image: example/app
     endpoints:
-      - _tag: internal
+      - kind: internal
         name: site
         protocol: http
         port: 80
         primary: true
-      - _tag: internal
-        name: admin
-        protocol: http
-        port: 8081
+      - admin=http:8081
     routes:
       - web.{{ app.name }}.lndo.site
       - hostname: admin.{{ app.name }}.lndo.site
@@ -178,12 +211,15 @@ an ambiguous generated default route fails only during planning. Both report a
 `primary: true` or name the endpoint. `lando app:cache:refresh` reports it
 without starting containers.
 
-For a raw Compose service, declare `protocol: http` or `https` on its real listener.
-An image name, port 80, `expose:`, and a TCP endpoint's `appProtocol: http` do not
-prove HTTP. Service and app features may contribute declared listeners. Lint uses
-the same declarations as planning without applying features or acquiring a provider.
-If a service cannot resolve, its bindings are skipped rather than reported as
-missing HTTP. See [Fix a route's HTTP endpoint](../landofile/config-lint.mdx#fix-a-routes-http-endpoint).
+For a raw Compose service, a numeric route such as `whoami.{{ app.name }}.lndo.site:80`
+declares the HTTP listener and the hostname together. Prefer that when the custom URL
+is the point. Use endpoint-only authoring (`http:80`, `https:443`, or a `kind` object)
+for the default hostname, named reusable listeners, or an HTTPS backend. An image name,
+port 80, `expose:`, and a TCP endpoint's `appProtocol: http` do not prove HTTP. Service
+and app features may contribute declared listeners. Lint uses the same declarations as
+planning without applying features or acquiring a provider. If a service cannot resolve,
+its bindings are skipped rather than reported as missing HTTP. See
+[Fix a route's HTTP endpoint](../landofile/config-lint.mdx#fix-a-routes-http-endpoint).
 
 `primary: true` is the only accepted value; leave the key off the other entries.
 It only chooses which listener Lando treats as the main one. It doesn't change
@@ -220,20 +256,54 @@ lando start
 lando info
 ```
 
-Use the HTTPS URLs and ports printed by `lando info`. Matching uses the scheme,
+`lando info` prints a URL, including the router port when needed, for each
+assigned exact route. A pending route has no URL yet. A wildcard route names
+many hostnames, so no single URL stands for it, and
+`lando info` lists it under Route patterns instead. With the router on the
+default HTTPS port, the `wild` service's entry there reads:
+
+```text
+*.route-order.lndo.site [https pattern]
+```
+
+In `lando info --format=json`, that route is an entry in the service's `routes`
+with `hostMatch: "pattern"`. It has a `port` and no `url`. These are its fields
+(`endpoint` is left out here):
+
+```json
+{
+  "host": "*.route-order.lndo.site",
+  "protocol": "https",
+  "pathPrefix": "",
+  "hostMatch": "pattern",
+  "port": 443,
+  "binding": "assigned",
+  "state": "active"
+}
+```
+
+An exact route has `hostMatch: "exact"` and a `url` once assigned. A plain
+`lando open` and terminal links in `lando info` use only active exact routes
+among the router entries. To reach a pattern route,
+[name a hostname it matches](#open-a-hostname-a-wildcard-matches).
+
+Matching uses the scheme,
 case-insensitive hostname and path prefix on the router's selected listener port.
-The shorthand `:port` selects a **backend endpoint**, not a new listener. Two
-declarations that differ only in backend port therefore conflict, rather than
-creating two public ports. Set listener ports under `router:` instead.
+The shorthand `:port` selects a **backend** container port. It can declare an internal
+HTTP listener there when none exists, but it never opens a new public host port. Two
+declarations that differ only in backend port therefore conflict, rather than creating
+two public ports. Set public listener ports under `router:` instead.
 
 The proxy merges every running app into one router table, so this ordering spans
 all apps running at the same time, not just yours. Exact hostnames beat wildcard
-hostnames, then a longer path prefix beats a shorter one. A route's rank comes
+hostnames, then a longer path prefix beats a shorter one within the same band
+unless both prefixes reach the path weight cap. A route's rank comes
 only from its own hostname specificity and path prefix length, never from how
 many routes an app declares or the order you declare them in. The diagnostic
 fallback always sits below every app route. Two routes of equal specificity have
 no defined winner, including the same hostname and path claimed by two running
-apps: Lando does not assign hostname ownership between apps.
+apps: Lando does not assign hostname ownership between apps. Within one app,
+[Lando warns about wildcard routes like that](#find-wildcard-routes-that-overlap).
 
 Equivalent declarations of one match dedupe. Different backends or ordered filter
 operations for the same match fail planning with `RouteInputError`, naming the
@@ -242,11 +312,81 @@ After layer merging, an omitted filter list equals an empty list for this confli
 not HTTP execution, so changing only that name does not create a distinct route.
 Layer precedence and filter merging happen before this check.
 
+## Find wildcard routes that overlap
+
+Every wildcard hostname ranks the same, however much text surrounds the `*`. So when two
+wildcard routes with the same path prefix can match one hostname and lead to different
+services or filters, either route can answer it. Here
+`docs-api.wildcard-tie.lndo.site` matches both:
+
+```yaml fixture="wildcard-tie/.lando.yml"
+name: wildcard-tie
+services:
+  web:
+    type: nginx
+    routes:
+      - "*.wildcard-tie.lndo.site"
+  docs:
+    type: nginx
+    routes:
+      - "docs-*.wildcard-tie.lndo.site"
+```
+
+`lando app:config:lint` reports the pair as a `landofile.route` warning with reason
+`wildcard-tie` and lists the second route under `related`. `lando start` and
+`lando app:cache:refresh` print the same warning, coded `LANDO_ROUTE_WILDCARD_TIE` in
+`--format=json`. The app still starts, and both routes keep working for the hosts only
+one of them matches.
+
+To remove the overlap, change one hostname, for example to `*.docs.wildcard-tie.lndo.site`,
+or give one route a longer path prefix. Lando doesn't compare your routes with those of
+other running apps.
+
+## Open a hostname a wildcard matches
+
+Pass `lando open` a hostname and it opens that hostname through the route of
+this app that serves it:
+
+```sh
+lando open docs.route-order.lndo.site
+```
+
+Give only the hostname. Lando adds the scheme, the router port, and the route's
+path prefix. With the router on the default HTTPS port, this opens the `wild`
+service at `https://docs.route-order.lndo.site`. Add `--print` to see the URL without
+opening a browser. You can't combine a hostname with `--service` or `--all`.
+
+A wildcard matches a hostname by three rules:
+
+- Each `*` stands for one or more letters, digits, or hyphens.
+- A `*` never matches a dot, so it stays inside one label.
+- A `*` can be part of a label, as in `*-app.lndo.site`.
+
+| Route | Matches | Doesn't match |
+| --- | --- | --- |
+| `*.app.lndo.site` | `docs.app.lndo.site` | `app.lndo.site`, `a.b.app.lndo.site` |
+| `*-app.lndo.site` | `foo-app.lndo.site` | `-app.lndo.site`, `foo.app.lndo.site` |
+
+`lando open` prefers a published exact route for the hostname if no
+higher-priority rule answers its URL. If that service isn't running, the command
+fails and names it instead of falling back to a wildcard. If the router hasn't
+published the exact route, a published wildcard can still serve the hostname.
+For example, when both routes are published, `lando open app.route-order.lndo.site`
+opens `web`, not `wild`.
+
+Lando reads what the router has published, so start the app first. Only this
+app's routes are considered. A route of another running app can outrank yours in
+the shared router table, and `lando open` can't see that.
+
+The hostname has to be concrete. `lando open "*.route-order.lndo.site"` exits 2
+because a pattern names no single URL, and a hostname no route of this app
+matches exits 1 with the route hostnames the app declares.
+
 ## Add filters
 
-Five filter types ship. Each has a `type`, an optional `name`, and its own fields.
+Five filter kinds ship. Each has a `kind`, an optional `name`, and its own fields.
 
-| `type` | Fields | What it does |
+| `kind` | Fields | What it does |
 | --- | --- | --- |
 | `stripPrefix` | `prefix` | Removes `prefix` from the request path before it reaches the service |
 | `addPrefix` | `prefix` | Prepends `prefix` to the request path |
@@ -266,18 +406,18 @@ routes:
     pathPrefix: /v1
     filters:
       - name: strip-v1
-        type: stripPrefix
+        kind: stripPrefix
         prefix: /v1
-      - type: addPrefix
+      - kind: addPrefix
         prefix: /internal
       - name: trace-id
-        type: requestHeader
+        kind: requestHeader
         header: X-Request-Source
         value: lando
-      - type: responseHeader
+      - kind: responseHeader
         header: X-Served-By
         value: lando-proxy
-      - type: redirect
+      - kind: redirect
         to: https://api.lndo.site/v1/docs
         permanent: false
 ```
@@ -294,8 +434,8 @@ A `pathPrefix` route matches the path and forwards it unchanged. Your service se
 
 `name` on a filter is not an HTTP header name. It is how Lando matches filters across Landofile layers (`.lando.yml`, `.lando.local.yml`, and friends) when it merges them.
 
-- A named filter in an overlay merges with the base filter with the same `name`. Changing its type replaces the matched entry instead.
-- An unnamed filter matches an unnamed base filter with the same `type`.
+- A named filter in an overlay merges with the base filter with the same `name`. Changing its `kind` replaces the matched entry instead.
+- An unnamed filter matches an unnamed base filter with the same `kind`.
 - Named and unnamed filters never match each other.
 - Filters that match nothing are appended.
 
@@ -308,9 +448,9 @@ routes:
     pathPrefix: /v1
     filters:
       - name: strip-v1
-        type: stripPrefix
+        kind: stripPrefix
         prefix: /v1
-      - type: responseHeader
+      - kind: responseHeader
         header: X-Served-By
         value: base
 ```
@@ -324,14 +464,14 @@ routes:
     pathPrefix: /v1
     filters:
       - name: strip-v1
-        type: stripPrefix
+        kind: stripPrefix
         prefix: /v2
-      - type: responseHeader
+      - kind: responseHeader
         header: X-Served-By
         value: local
 ```
 
-merges to exactly two filters: `strip-v1` with `prefix: /v2` and one `responseHeader` with `value: local`. Give a filter a `name` whenever two filters share a `type` on the same route; otherwise an overlay can only replace the first unnamed one.
+merges to exactly two filters: `strip-v1` with `prefix: /v2` and one `responseHeader` with `value: local`. Give a filter a `name` whenever two filters share a `kind` on the same route; otherwise an overlay can only replace the first unnamed one.
 
 To clear every inherited filter on a matching route, set `filters: []` in the higher layer. Omitting `filters` keeps the inherited list. The same empty-list rule applies to `routes: []`, `endpoints: []`, and every other array. See [Override a list in a local layer](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer) for a two-file routes example.
 
@@ -347,6 +487,8 @@ lando app:config:lint --format=json
 A route like `api..lndo.site:99999` fails lint with `valid: false`, a `path` of `["services", "app", "routes", 0]`, and a `suggestion` that repeats the grammar. Fix the entry, lint again, then `lando start`.
 
 An object route with `hostname: app.lndo.site:8080/api` fails lint with a `path` of `["services", "app", "routes", 0, "hostname"]` and a suggestion to move the port to `endpoint` and the path to `pathPrefix`.
+
+An object route whose hostname ends in a numeric label, such as `hostname: web.123`, fails lint at the same path with a suggestion to use a last label that is not a number.
 
 Skip lint and `lando start` reports the same entries, at the same paths, in one `LandofileValidationError`. `RouteInputError` is reserved for a conflict between two routes that planning can only see once endpoints resolve.
 
@@ -369,6 +511,18 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="overlapping-wildcards" render>
+    <Step name="lint-wildcard-tie">
+      <UseFixture name="wildcard-tie" />
+      <Run command="lando app:config:lint" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.route") | {rule, reason, severity, path, related: [.related[].path]}]'`} expect={{ stdout: "[{\"rule\":\"landofile.route\",\"reason\":\"wildcard-tie\",\"severity\":\"warning\",\"path\":[\"services\",\"web\",\"routes\",0],\"related\":[[\"services\",\"docs\",\"routes\",0]]}]\n" }} />
+    </Step>
+    <Step name="start-warns-and-starts">
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando start --format=json --jq '[.warnings[] | select(.code == "LANDO_ROUTE_WILDCARD_TIE") | [.context.hostname, .context.otherHostname]]'`} expect={{ stdout: "[[\"*.wildcard-tie.lndo.site\",\"docs-*.wildcard-tie.lndo.site\"]]\n" }} />
+    </Step>
+    <Step name="cleanup-wildcard-tie"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="shorthand-and-filters" render>
     <Step name="scaffold">
       <UseFixture name="route-shorthand-demo" />
@@ -380,19 +534,51 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     <Step name="inspect-shorthand">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lets\\.combine\\.\\*\\.lndo\\.site:8080/everything/for-real\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"wild\\.\\*\\.app\\.lndo\\.site\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"lets\\.combine\\.\\*\\.lndo\\.site\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pathPrefix\":\\s*\"/everything/for-real\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"wild\\.\\*\\.app\\.lndo\\.site\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"scheme\":\\s*\"http\"" } }} />
     </Step>
     <Step name="inspect-filters">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pathPrefix\":\\s*\"/v1\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"stripPrefix\",\\s*\"name\":\\s*\"strip-v1\",\\s*\"prefix\":\\s*\"/v1\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"addPrefix\",\\s*\"prefix\":\\s*\"/internal\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"requestHeader\",\\s*\"name\":\\s*\"trace-id\",\\s*\"header\":\\s*\"X-Request-Source\",\\s*\"value\":\\s*\"lando\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"responseHeader\",\\s*\"header\":\\s*\"X-Served-By\",\\s*\"value\":\\s*\"lando-proxy\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redirect\",\\s*\"to\":\\s*\"https://api\\.lndo\\.site/v1/docs\",\\s*\"permanent\":\\s*false" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"stripPrefix\",\\s*\"name\":\\s*\"strip-v1\",\\s*\"prefix\":\\s*\"/v1\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"addPrefix\",\\s*\"prefix\":\\s*\"/internal\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"requestHeader\",\\s*\"name\":\\s*\"trace-id\",\\s*\"header\":\\s*\"X-Request-Source\",\\s*\"value\":\\s*\"lando\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"responseHeader\",\\s*\"header\":\\s*\"X-Served-By\",\\s*\"value\":\\s*\"lando-proxy\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"redirect\",\\s*\"to\":\\s*\"https://api\\.lndo\\.site/v1/docs\",\\s*\"permanent\":\\s*false" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="wildcard-routes-reported-as-patterns" timeout={120000} render={false} reason="Prove lando info and lando start report wildcard routes as hostname patterns with no URL, and concrete routes with one, and that lando open resolves a concrete hostname through the exact or wildcard route that serves it">
+    <Step name="start">
+      <UseFixture name="route-shorthand-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="open-hostname">
+      <Verify command={`lando open docs.app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://docs\\.app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando open foo-app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://foo-app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando open lets.combine.x.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*http://lets\\.combine\\.x\\.lndo\\.site:38080/everything/for-real\\s*$" } }} />
+      <Verify command={`lando open app.lndo.site --print --jq '.result.targets[0].url'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command="lando open a.b.app.lndo.site --print --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"OpenTargetUnresolvedError\"" } }} />
+      <Verify command={`lando open "*.app.lndo.site" --print --format=json`} expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+    </Step>
+    <Step name="inspect-info">
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "*.app.lndo.site" and .protocol == "https") | .hostMatch][0]'`} expect={{ stdout: { regex: "^\\s*pattern\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "lets.combine.*.lndo.site") | .hostMatch + " " + .pathPrefix + " " + (.port | tostring)][0]'`} expect={{ stdout: { regex: "^\\s*pattern /everything/for-real 38080\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app") | .routes[] | select(.host == "app.lndo.site" and .protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://app\\.lndo\\.site:38443\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | .routes[] | select(.hostMatch == "pattern" and .url != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command={`lando info --jq '[.result.services[] | .connections[] | select(.source == "route")] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="inspect-start">
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | .routes[] | select(.hostMatch == "pattern")] | length'`} expect={{ stdout: { regex: "^\\s*[1-9][0-9]*\\s*$" } }} />
+      <Verify command={`lando start --jq '[.result.servicesStarted[] | .routes[] | select(.hostMatch == "pattern" and .url != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 
@@ -426,6 +612,25 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     </Step>
   </Scenario>
 
+  <Scenario id="numeric-last-label-rejected" render>
+    <Step name="scaffold-numeric-last-label">
+      <UseFixture name="route-numeric-last-label" />
+    </Step>
+    <Step name="lint-numeric-last-label">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"routes\",\\s*0,\\s*\"hostname\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "IPv4" } }} />
+    </Step>
+    <Step name="refresh-numeric-last-label">
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "web\\.123" }} />
+    </Step>
+    <Step name="cleanup-numeric-last-label">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="ambiguous-default-route-rejected" render>
     <Step name="scaffold-ambiguous">
       <UseFixture name="ambiguous-default-route" />
@@ -439,7 +644,7 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     </Step>
   </Scenario>
 
-  <Scenario id="filter-layer-merge" render={false} reason="Regression coverage: an overlay filter replaces its named base filter and an unnamed filter merges by type without duplication">
+  <Scenario id="filter-layer-merge" render={false} reason="Regression coverage: an overlay filter replaces its named base filter and an unnamed filter merges by kind without duplication">
     <Step name="scaffold-layered">
       <UseFixture name="route-shorthand-layered" />
     </Step>
@@ -461,4 +666,4 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
 ## Next
 
 - How the proxy itself is wired: [ProxyService and Traefik](../subsystems/proxy-traefik.mdx)
-- Where `lndo.site` hostnames resolve: [Host proxy](../subsystems/host-proxy.mdx)
+- Where `lndo.site` hostnames resolve: [Resolve lndo.site on this machine](../subsystems/host-dns.mdx)

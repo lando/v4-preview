@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { AbsolutePath, LogSourceId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 for (const type of ["node:22", "compose"]) {
   for (const timestamps of [undefined, true]) {
@@ -28,9 +29,11 @@ for (const type of ["node:22", "compose"]) {
               const landofile = yield* adapter === "file"
                 ? loadLandofileFile(file)
                 : loadLandofileLayers(root, file);
-              const planner = yield* AppPlanner;
-              return yield* planner.plan(landofile, TestRuntimeProvider.capabilities);
-            }).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(PluginRegistryLayer.layer)),
+              return yield* planWithCapabilities(landofile, TestRuntimeProvider.capabilities);
+            }).pipe(
+              Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+              Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer)),
+            ),
           );
 
           // Then the service plan retains the declared source and its timestamp policy.

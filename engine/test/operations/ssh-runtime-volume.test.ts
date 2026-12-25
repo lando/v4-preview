@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import type { MessageWarnEvent } from "@lando/sdk/events";
+import { AbsolutePath, AppId, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import {
   EventService,
@@ -11,42 +12,38 @@ import {
   RuntimeProviderRegistry,
   SshService,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Fiber, Schema } from "effect";
+import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
 import { startSshSidecar } from "../../src/operations/start-ssh-sidecar.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import { globalPlanAt } from "../../src/testing/global-teardown.ts";
 
-const metadata = { resolvedAt: "2026-01-01T00:00:00Z", source: "test", runtime: 4 };
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "demo",
+const testPaths = makeLandoPaths();
+const runWithPaths = <A, E>(effect: Effect.Effect<A, E, PathsService>) =>
+  Effect.runPromise(effect.pipe(Effect.provideService(PathsService, testPaths)));
+
+const plan = makeAppPlanFixture({
+  id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
-  root: "/app/demo",
-  provider: "lando",
+  root: AbsolutePath.make("/app/demo"),
+  provider: ProviderId.make("lando"),
+  primaryService: undefined,
   services: {
-    web: {
-      name: "web",
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "lando",
-      provider: "lando",
-      primary: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
+      provider: ProviderId.make("lando"),
       extensions: { "@lando/core/ssh-agent": { mode: "sidecar" } },
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
 });
 const app = { kind: "user" as const, id: "demo", root: plan.root };
 const capabilities = { agentSocket: { delivery: "guest-bridge" as const } };
@@ -75,34 +72,40 @@ const ssh = {
   getAgentSocket: (appId: AppId) =>
     Effect.succeed({ appId, socketPath: "/missing-host-agent.sock", runtimeVolume: "plugin-owned-agent" }),
 };
-const registry = (state: string, selected: string[]) => ({
-  appliedPlansFor: () => Effect.succeed([]),
-  resolveAppliedPlan: () => Effect.succeed(undefined),
-  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-  list: Effect.succeed([ProviderId.make("lando")]),
-  capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-  select: (selectedPlan?: AppPlan | ProviderId) => {
-    selected.push(String(typeof selectedPlan === "string" ? selectedPlan : selectedPlan?.provider));
-    return Effect.succeed({
-      ...TestRuntimeProvider,
-      id: ProviderId.make("lando"),
-      inspect: () =>
-        Effect.succeed({
-          app: AppId.make("global"),
-          service: ServiceName.make("ssh-agent"),
-          providerId: ProviderId.make("lando"),
-          status: state,
-          publications: { status: "unknown" as const },
-          state,
-        }),
-      exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
-    });
-  },
+const appliedGlobal = globalPlanAt(AbsolutePath.make("/global"), {
+  kind: "command",
+  command: ["check-agent"],
+  timeoutSeconds: 5,
+  intervalSeconds: 1,
+  retries: 1,
 });
+const registry = (state: "running" | "exited", selected: string[], providerId = appliedGlobal.provider) =>
+  makeTestRuntimeProviderRegistry({
+    appliedStateInventory: () => Effect.succeed({ plans: [appliedGlobal], unreadable: [] }),
+    readAppliedPlanStrict: () => Effect.succeed(appliedGlobal),
+    resolveAppliedPlan: () => Effect.succeed({ ...appliedGlobal, provider: providerId }),
+    list: Effect.succeed([providerId]),
+    select: (selectedPlan?: AppPlanBase | ProviderId) => {
+      selected.push(String(typeof selectedPlan === "string" ? selectedPlan : selectedPlan?.provider));
+      return Effect.succeed({
+        ...TestRuntimeProvider,
+        id: providerId,
+        inspect: () =>
+          Effect.succeed({
+            app: AppId.make("global"),
+            service: ServiceName.make("ssh-agent"),
+            providerId,
+            status: state,
+            publications: { status: "unknown" as const },
+          }),
+        exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+      });
+    },
+  });
 
 test("Docker app uses the runtime volume when the global app is realized on Docker", async () => {
   const selected: string[] = [];
-  const upstream = await Effect.runPromise(
+  const upstream = await runWithPaths(
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
@@ -113,7 +116,10 @@ test("Docker app uses the runtime volume when the global app is realized on Dock
         ...globalApp,
         providerId: Effect.succeed(ProviderId.make("docker")),
       }),
-      Effect.provideService(RuntimeProviderRegistry, registry("running", selected)),
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        registry("running", selected, ProviderId.make("docker")),
+      ),
       Effect.provide(LandoEventService.layer),
     ),
   );
@@ -125,7 +131,7 @@ test("global placement failure keeps its reason and remediation in the sidecar e
   // Given
   const remediation = "Remove the duplicate global app realization, then retry.";
   // When
-  const failure = await Effect.runPromise(
+  const failure = await runWithPaths(
     resolveSshAgentUpstream({
       appId: plan.id,
       provider: ProviderId.make("docker"),
@@ -154,7 +160,7 @@ test.each(["win32", "linux", "darwin"] as const)(
     // Given
     const selected: string[] = [];
     let setups = 0;
-    const warnings: string[] = [];
+    const warnings: MessageWarnEvent[] = [];
     // When
     const session = await Effect.runPromise(
       Effect.gen(function* () {
@@ -166,7 +172,7 @@ test.each(["win32", "linux", "darwin"] as const)(
           { mode: "sidecar" },
           { use: Effect.succeed },
         );
-        warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+        warnings.push(...(yield* events.query("message.warn")));
         return overlaid;
       }).pipe(
         Effect.provideService(SshService, {
@@ -196,7 +202,7 @@ test.each(["win32", "linux", "darwin"] as const)(
 
 test("stopped sidecar warns and leaves the app without an overlay", async () => {
   // Given
-  const warnings: string[] = [];
+  const warnings: MessageWarnEvent[] = [];
   let setups = 0;
   // When
   const result = await Effect.runPromise(
@@ -209,7 +215,7 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
         { mode: "sidecar" },
         { use: Effect.succeed },
       );
-      warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+      warnings.push(...(yield* events.query("message.warn")));
       return result;
     }).pipe(
       Effect.provideService(SshService, {
@@ -231,56 +237,64 @@ test("stopped sidecar warns and leaves the app without an overlay", async () => 
   expect(result.services[ServiceName.make("web")]?.mounts).toEqual([]);
   expect(result.stores).toEqual([]);
   expect(setups).toBe(1);
-  expect(warnings[0]).toContain("The SSH agent sidecar stopped before its agent answered.");
-  expect(warnings[0]).toContain("global:logs --service ssh-agent");
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_SSH_AGENT_UNAVAILABLE",
+    context: { phase: "start", error: "SshAgentUnavailableError", reason: "sidecar-not-running" },
+  });
+  expect(warnings[0]?.body).toContain("The SSH agent sidecar stopped before its agent answered.");
+  expect(warnings[0]?.remediation).toContain("global:logs --service ssh-agent");
 });
 
-test.each(["docker", "podman", "missing-volume"])("%s keeps the host socket probe path", async (provider) => {
-  // Given
-  const selected: string[] = [];
-  const service =
-    provider === "missing-volume"
-      ? {
-          ...ssh,
-          getAgentSocket: (appId: AppId) => Effect.succeed({ appId, socketPath: "/missing-host-agent.sock" }),
-        }
-      : ssh;
-  // When
-  const result = await Effect.runPromise(
-    Effect.result(
-      resolveSshAgentUpstream({
-        appId: plan.id,
-        provider: ProviderId.make(provider === "missing-volume" ? "lando" : provider),
-        intent: { mode: "sidecar" },
-      }),
-    ).pipe(
-      Effect.provideService(SshService, {
-        ...service,
-        setup: () =>
-          Effect.fail(
-            new SshError({
-              sshId: "sidecar",
-              message: "offline",
-              remediation:
-                "Repair the `sidecar` SSH service (agent socket, plugin install, or sidecar), then re-run.",
-            }),
-          ),
-      }),
-      Effect.provideService(RuntimeProviderRegistry, registry("running", selected)),
-      Effect.provideService(GlobalAppService, globalApp),
-      Effect.provide(LandoEventService.layer),
-    ),
-  );
-  // Then
-  expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "sidecar-not-running" } });
-  expect(selected).toEqual([]);
-});
+test.each(["docker", "podman", "missing-volume"])(
+  "%s refuses an unavailable sidecar delivery",
+  async (provider) => {
+    // Given
+    const selected: string[] = [];
+    const service =
+      provider === "missing-volume"
+        ? {
+            ...ssh,
+            getAgentSocket: (appId: AppId) =>
+              Effect.succeed({ appId, socketPath: "/missing-host-agent.sock" }),
+          }
+        : ssh;
+    // When
+    const result = await runWithPaths(
+      Effect.result(
+        resolveSshAgentUpstream({
+          appId: plan.id,
+          provider: ProviderId.make(provider === "missing-volume" ? "lando" : provider),
+          intent: { mode: "sidecar" },
+        }),
+      ).pipe(
+        Effect.provideService(SshService, {
+          ...service,
+          setup: () =>
+            Effect.fail(
+              new SshError({
+                sshId: "sidecar",
+                message: "offline",
+                remediation:
+                  "Repair the `sidecar` SSH service (agent socket, plugin install, or sidecar), then re-run.",
+              }),
+            ),
+        }),
+        Effect.provideService(RuntimeProviderRegistry, registry("running", selected)),
+        Effect.provideService(GlobalAppService, globalApp),
+        Effect.provide(LandoEventService.layer),
+      ),
+    );
+    // Then
+    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "sidecar-not-running" } });
+    expect(selected).toEqual(provider === "missing-volume" ? ["lando"] : []);
+  },
+);
 
 test("host-socket path stops waiting when the started sidecar exits", async () => {
   // Given
   let setups = 0;
   // When
-  const result = await Effect.runPromise(
+  const result = await runWithPaths(
     Effect.result(
       resolveSshAgentUpstream({
         appId: plan.id,
@@ -340,22 +354,29 @@ test("stopped sidecar starts once and forwards after delayed readiness with task
             setups++;
           }),
       }),
-      Effect.provideService(RuntimeProviderRegistry, {
-        ...providerRegistry,
-        select: (input) =>
-          providerRegistry.select(input).pipe(
-            Effect.map((provider) => ({
-              ...provider,
-              inspect: () =>
-                provider
-                  .inspect()
-                  .pipe(
-                    Effect.map((service) => ({ ...service, state: setups === 0 ? "exited" : "running" })),
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({
+          base: providerRegistry,
+          select: (input) =>
+            providerRegistry.select(input).pipe(
+              Effect.map((provider) => ({
+                ...provider,
+                inspect: (target: Parameters<typeof provider.inspect>[0]) =>
+                  provider.inspect(target).pipe(
+                    Effect.map((service) => ({
+                      app: service.app,
+                      service: service.service,
+                      providerId: service.providerId,
+                      publications: service.publications,
+                      status: setups === 0 ? ("exited" as const) : ("running" as const),
+                    })),
                   ),
-              exec: () => Effect.sync(() => ({ exitCode: ++probes < 3 ? 2 : 0, stdout: "", stderr: "" })),
-            })),
-          ),
-      }),
+                exec: () => Effect.sync(() => ({ exitCode: ++probes < 3 ? 2 : 0, stdout: "", stderr: "" })),
+              })),
+            ),
+        }),
+      ),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
       Effect.provide(PrivateFileAccessService.layer),
       Effect.provide(LandoEventService.layer),
@@ -381,7 +402,7 @@ test.each([
     Effect.gen(function* () {
       const events = yield* EventService;
       yield* withStartedSshAgent(plan, app, capabilities, { mode: "sidecar" }, { use: Effect.succeed });
-      return (yield* events.query("message.warn")).map((event) => event.body);
+      return yield* events.query("message.warn");
     }).pipe(
       Effect.provideService(SshService, {
         ...ssh,
@@ -399,7 +420,7 @@ test.each([
       Effect.provideService(GlobalAppService, globalApp),
       Effect.provideService(RedactionService, {
         registerValues: () => Effect.void,
-        payloadValues: () => Effect.succeed(() => ["super-secret"]),
+        payloadValues: () => Effect.succeed(() => ({ substring: ["super-secret"], wholeToken: [] })),
         forProfile: () => Effect.succeed(redactor),
       }),
       Effect.provideService(PathsService, makeLandoPaths({ platform: "linux" })),
@@ -409,11 +430,14 @@ test.each([
   );
   // Then
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("sidecar-not-running");
-  expect(warnings[0]).toContain(`starting without it. ${redactor.redactString(message)}.`);
-  expect(warnings[0]).toContain("lando restart");
-  expect(warnings[0]).not.toContain("lando setup");
-  expect(warnings[0]).not.toContain("super-secret");
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_SSH_AGENT_UNAVAILABLE",
+    context: { phase: "start", error: "SshAgentUnavailableError", reason: "sidecar-not-running" },
+  });
+  expect(warnings[0]?.body).toContain(`starting without it. ${redactor.redactString(message)}.`);
+  expect(warnings[0]?.remediation).toContain("lando restart");
+  expect(warnings[0]?.remediation).not.toContain("lando setup");
+  expect(`${warnings[0]?.body} ${warnings[0]?.remediation ?? ""}`).not.toContain("super-secret");
 });
 
 test.each([false, true])(
@@ -451,17 +475,21 @@ test.each([false, true])(
           yield* TestClock.adjust("30 seconds");
           return yield* Fiber.join(fiber);
         }).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...providerRegistry,
-            select: (input) =>
-              providerRegistry.select(input).pipe(
-                Effect.map((provider) => ({
-                  ...provider,
-                  exec: () => Effect.succeed({ exitCode: 2, stdout: "", stderr: `exec denied ${secret}` }),
-                })),
-              ),
-          }),
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: providerRegistry,
+              select: (input) =>
+                providerRegistry.select(input).pipe(
+                  Effect.map((provider) => ({
+                    ...provider,
+                    exec: () => Effect.succeed({ exitCode: 2, stdout: "", stderr: `exec denied ${secret}` }),
+                  })),
+                ),
+            }),
+          ),
           Effect.provideService(GlobalAppService, globalApp),
+          Effect.provideService(PathsService, makeLandoPaths()),
           Effect.provide(LandoEventService.layer),
           Effect.provide(TestClock.layer()),
         ),
@@ -472,7 +500,7 @@ test.each([false, true])(
       expect(result.failure.message).toContain("denied [redacted]");
       if (!setupFails) {
         expect(result.failure).toMatchObject({
-          detail: "SSH readiness shell probe exited with code 2. exec denied [redacted]",
+          detail: "SSH readiness command exited with code 2. exec denied [redacted]",
         });
         expect(result.failure.message).toContain("30 seconds. Last probe failure:");
       }

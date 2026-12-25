@@ -1,7 +1,13 @@
-import { Effect } from "effect";
-
+import { type StructuralRedactionNode, redactStableString } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
-import type { Redactor } from "@lando/sdk/secrets";
+import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
+import {
+  inlineMountContentMask,
+  isSecretFieldName,
+  redactSecretField,
+  resolveRedactedObjectKey,
+} from "@lando/sdk/secrets";
+import { Effect } from "effect";
 
 import { isRuntimeProxy } from "./runtime-proxy";
 import { MAX_OUTBOUND_QUEUED_BYTES, stdioTransportError } from "./stdio-limits";
@@ -11,6 +17,7 @@ const STRING_CHUNK_CODE_UNITS = 1_024;
 const SEGMENT_CODE_UNITS = 64 * 1_024;
 const identityRedactor: Redactor = {
   redactString: (text) => text,
+  redactPrefix: (text) => text,
   redactStringBounded: (text) => text,
   redactValue: (value) => value,
 };
@@ -41,15 +48,18 @@ class BoundedJsonWriter {
   readonly #encoder = new TextEncoder();
   readonly #redactor: Redactor;
   readonly #context: string;
+  readonly #policy: StructuralRedactionNode | undefined;
   readonly #ancestors = new WeakSet<object>();
   readonly #segments: string[] = [];
   #pending = "";
   #bytes = 0;
   #inputBytes = 0;
+  #warnings: object | undefined;
 
-  constructor(redactor: Redactor, context: string) {
+  constructor(redactor: Redactor, context: string, policy?: StructuralRedactionNode) {
     this.#redactor = redactor;
     this.#context = context;
+    this.#policy = policy;
   }
 
   #append(text: string): void {
@@ -72,16 +82,22 @@ class BoundedJsonWriter {
     }
   }
 
-  #appendString(value: string, redact: boolean, inspectInput = true): void {
-    if (inspectInput) this.#assertBoundedInputString(value);
-    const remainingBytes = MAX_OUTBOUND_QUEUED_BYTES - this.#bytes - 2;
-    if (remainingBytes < 0) throw limitFailure(this.#context);
-    const safeValue = redact ? this.#redactor.redactStringBounded?.(value, remainingBytes) : value;
-    if (safeValue === undefined) {
-      throw this.#redactor.redactStringBounded === undefined
-        ? serializationFailure(this.#context)
-        : limitFailure(this.#context);
-    }
+  #projectString(value: string): string {
+    if (this.#redactor === identityRedactor) return value;
+    const bounded = this.#redactor.redactStringBounded;
+    if (bounded === undefined) throw serializationFailure(this.#context);
+    const remaining = MAX_OUTBOUND_QUEUED_BYTES - this.#bytes;
+    // Only warning strings use the CLI token check. A command's multiline stdout must
+    // not be scanned as a single assignment with literal backslash-n separators.
+    const safe =
+      this.#warnings !== undefined && this.#ancestors.has(this.#warnings)
+        ? redactStableString(value, (text) => bounded(text, remaining))
+        : bounded(value, remaining - 2);
+    if (safe === undefined) throw limitFailure(this.#context);
+    return safe;
+  }
+
+  #appendString(safeValue: string): void {
     this.#append('"');
     for (let start = 0; start < safeValue.length; ) {
       const end = chunkEnd(safeValue, start);
@@ -92,22 +108,42 @@ class BoundedJsonWriter {
     this.#append('"');
   }
 
-  #secretKeyReplacement(key: string): string | undefined {
-    const redacted = this.#redactor.redactValue({ [key]: null });
-    if (
-      redacted === null ||
-      typeof redacted !== "object" ||
-      Array.isArray(redacted) ||
-      isRuntimeProxy(redacted)
-    ) {
+  #secretDecision(value: unknown, scope: StructuralRedactionNode | undefined): SecretFieldRedaction {
+    // Classification must never run a proxy trap, so a proxy is rejected here
+    // for object fields and array elements alike.
+    if (typeof value === "object" && value !== null && isRuntimeProxy(value))
       throw serializationFailure(this.#context);
+    return redactSecretField((text) => this.#projectString(text), value, scope);
+  }
+
+  #writeSecretValue(value: unknown, scope: StructuralRedactionNode | undefined): void {
+    this.#writeDecision(this.#secretDecision(value, scope), value, scope);
+  }
+
+  #writeDecision(
+    decision: SecretFieldRedaction,
+    value: unknown,
+    scope: StructuralRedactionNode | undefined,
+  ): void {
+    if (decision.kind === "replace") {
+      this.#appendString(decision.text);
+      return;
     }
-    const descriptor = Object.getOwnPropertyDescriptor(redacted, key);
-    if (descriptor === undefined || !("value" in descriptor)) throw serializationFailure(this.#context);
-    const replacement = descriptor.value;
-    if (replacement === null) return undefined;
-    if (typeof replacement !== "string") throw serializationFailure(this.#context);
-    return replacement;
+    if (decision.kind === "ordinary") {
+      this.#writeValue(value, false, scope);
+      return;
+    }
+    // The rule keeps structure only for an array or an object whose every key
+    // the schema describes, so no other shape can reach this branch.
+    if (Array.isArray(value)) {
+      this.#writeArray(value, scope, true);
+      return;
+    }
+    if (typeof value === "object" && value !== null) {
+      this.#writeObject(value, scope, true);
+      return;
+    }
+    throw serializationFailure(this.#context);
   }
 
   #withAncestor(value: object, write: () => void): void {
@@ -120,7 +156,11 @@ class BoundedJsonWriter {
     }
   }
 
-  #writeArray(value: ReadonlyArray<unknown>): void {
+  #writeArray(
+    value: ReadonlyArray<unknown>,
+    scope: StructuralRedactionNode | undefined,
+    secret = false,
+  ): void {
     if (
       Object.getPrototypeOf(value) !== Array.prototype ||
       value.length > MAX_OUTBOUND_QUEUED_BYTES ||
@@ -142,14 +182,19 @@ class BoundedJsonWriter {
         } else if (isOmittedObjectValue(descriptor.value)) {
           this.#append("null");
         } else {
-          this.#writeValue(descriptor.value, false);
+          const elementScope = scope?.element(index, value.length);
+          if (secret) this.#writeSecretValue(descriptor.value, elementScope);
+          else this.#writeValue(descriptor.value, false, elementScope);
         }
       }
       this.#append("]");
     });
   }
 
-  #writeObject(value: object): void {
+  #writeObject(value: object, scope: StructuralRedactionNode | undefined, secret = false): void {
+    // A runtime proxy is not inspectable output, and its traps must never run
+    // during classification.
+    if (isRuntimeProxy(value)) throw serializationFailure(this.#context);
     const prototype = Object.getPrototypeOf(value);
     if (
       (prototype !== Object.prototype && prototype !== null) ||
@@ -160,34 +205,82 @@ class BoundedJsonWriter {
     this.#withAncestor(value, () => {
       this.#append("{");
       let emitted = 0;
+      const emittedKeys: string[] = [];
+      let usedKeys: Set<string> | undefined;
+      let retainedKeys: Set<string> | undefined;
       for (const key in value) {
         if (!Object.hasOwn(value, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
         if (descriptor === undefined) throw serializationFailure(this.#context);
         this.#assertBoundedInputString(key);
-        const secretKeyReplacement = this.#secretKeyReplacement(key);
-        if (secretKeyReplacement === undefined && !("value" in descriptor)) {
-          throw serializationFailure(this.#context);
+        if (!("value" in descriptor)) throw serializationFailure(this.#context);
+        const fieldValue = descriptor.value;
+        const child = scope?.child(key, value);
+        const isDeclared = scope?.keyIsDeclared(key, value) === true;
+        let projectedKey = isDeclared ? key : this.#projectString(key);
+        const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
+        const inlineMask = inlineMountContentMask(value, key);
+        const decision: SecretFieldRedaction | undefined =
+          inlineMask !== undefined
+            ? { kind: "replace", text: inlineMask }
+            : secretField
+              ? this.#secretDecision(fieldValue, child)
+              : undefined;
+        // `JSON.stringify` never emits a key whose value it omits, and the rule
+        // keeps `undefined` under a secret key.
+        const omitted =
+          (decision === undefined || decision.kind === "ordinary") && isOmittedObjectValue(fieldValue);
+        if (omitted) continue;
+        if (projectedKey !== key || usedKeys !== undefined) {
+          usedKeys ??= new Set(emittedKeys);
+          if (retainedKeys === undefined) {
+            retainedKeys = new Set();
+            for (const candidateKey in value) {
+              if (!Object.hasOwn(value, candidateKey)) continue;
+              const candidateDescriptor = Object.getOwnPropertyDescriptor(value, candidateKey);
+              if (
+                candidateDescriptor !== undefined &&
+                "value" in candidateDescriptor &&
+                !isOmittedObjectValue(candidateDescriptor.value) &&
+                (scope?.keyIsDeclared(candidateKey, value) === true ||
+                  this.#projectString(candidateKey) === candidateKey)
+              ) {
+                retainedKeys.add(candidateKey);
+              }
+            }
+          }
+          projectedKey = resolveRedactedObjectKey(
+            projectedKey,
+            key,
+            isDeclared,
+            usedKeys,
+            retainedKeys,
+            (text) => this.#projectString(text),
+          );
+          if (usedKeys.has(projectedKey)) continue;
+          usedKeys.add(projectedKey);
+        } else {
+          emittedKeys.push(projectedKey);
         }
-        if (secretKeyReplacement === undefined && isOmittedObjectValue(descriptor.value)) continue;
         if (emitted > 0) this.#append(",");
-        this.#appendString(key, true, false);
+        this.#appendString(projectedKey);
         this.#append(":");
-        if (secretKeyReplacement !== undefined) this.#appendString(secretKeyReplacement, false, false);
-        else this.#writeValue(descriptor.value, false);
+        if (decision !== undefined) this.#writeDecision(decision, fieldValue, child);
+        else this.#writeValue(fieldValue, false, child);
         emitted += 1;
       }
       this.#append("}");
     });
   }
 
-  #writeValue(value: unknown, root: boolean): void {
+  #writeValue(value: unknown, root: boolean, scope: StructuralRedactionNode | undefined): void {
     if (value === null) {
       this.#append("null");
       return;
     }
     if (typeof value === "string") {
-      this.#appendString(value, true);
+      this.#assertBoundedInputString(value);
+      this.#appendString(scope?.stringIsExempt(value) ? value : this.#projectString(value));
       return;
     }
     if (typeof value === "number") {
@@ -206,30 +299,30 @@ class BoundedJsonWriter {
     if (typeof value !== "object") throw serializationFailure(this.#context);
     if (isRuntimeProxy(value)) throw serializationFailure(this.#context);
     if (Array.isArray(value)) {
-      this.#writeArray(value);
+      this.#writeArray(value, scope);
       return;
     }
-    this.#writeObject(value);
+    this.#writeObject(value, scope);
   }
 
-  write(value: unknown): string {
-    this.#writeValue(value, true);
+  write(value: unknown, warnings?: object): string {
+    this.#warnings = warnings;
+    this.#writeValue(value, true, this.#policy);
     if (this.#segments.length === 0) return this.#pending;
     if (this.#pending.length > 0) this.#segments.push(this.#pending);
     return this.#segments.join("");
   }
 }
 
-const stringifyWithinLimit = (value: unknown, redactor: Redactor, context: string): string =>
-  new BoundedJsonWriter(redactor, context).write(value);
-
 export const stringifyBoundedJson = (
   value: unknown,
   context: string,
   redactor: Redactor = identityRedactor,
+  policy?: StructuralRedactionNode,
+  warnings?: readonly unknown[],
 ): Effect.Effect<string, McpTransportError> =>
   Effect.try({
-    try: () => stringifyWithinLimit(value, redactor, context),
+    try: () => new BoundedJsonWriter(redactor, context, policy).write(value, warnings),
     catch: (cause) => (cause instanceof McpTransportError ? cause : serializationFailure(context)),
   });
 
@@ -237,8 +330,10 @@ export const redactBoundedJsonValue = (
   value: unknown,
   redactor: Redactor,
   context: string,
+  policy?: StructuralRedactionNode,
+  warnings?: readonly unknown[],
 ): Effect.Effect<import("effect").Schema.Json, McpTransportError> =>
-  stringifyBoundedJson(value, context, redactor).pipe(
+  stringifyBoundedJson(value, context, redactor, policy, warnings).pipe(
     Effect.flatMap((encoded) =>
       Effect.try({
         try: (): import("effect").Schema.Json => JSON.parse(encoded),

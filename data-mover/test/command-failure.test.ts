@@ -1,229 +1,214 @@
 import { expect, test } from "bun:test";
-import { annotateFailureRole, failureOutcomeFromCause, mergeFailure } from "@lando/sdk/command-result";
-import { Cause, Effect, Exit, Option } from "effect";
+import { RedactionService } from "@lando/redaction/service";
+import {
+  FailureRoleAnnotation,
+  annotateFailureRole,
+  encodeCommandResult,
+  failureDefectCause,
+  failureOutcomeFromCause,
+  identityRedactor,
+  mergeFailure,
+  taggedErrorJson,
+} from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Cause, Context, Effect, Exit, Schema, Stream } from "effect";
 import { checkedTransferCommand } from "../src/command-failure.ts";
 
+const bytes = (text: string) => new TextEncoder().encode(text);
+const failed = async <A>(effect: Effect.Effect<A, unknown>) => {
+  const exit = await Effect.runPromiseExit(effect);
+  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
+  return failureOutcomeFromCause(exit.cause);
+};
+
 test.each([undefined, "peer", "rollback"] as const)(
-  "uses ordinary remediation when a tagged failure has role %s and no exit evidence",
+  "sanitizes provider failures while preserving role %s",
   async (role) => {
-    // Given a non-cleanup failure with private context and no completion evidence.
-    const secret = "PRIMARY_1789_SECRET";
-    const failure = {
-      _tag: "ProviderUnavailableError",
-      message: `Provider startup failed: ${secret}`,
-      cause: "PRIVATE CAUSE",
-    };
-    const cause = role === undefined ? Cause.fail(failure) : annotateFailureRole(Cause.fail(failure), role);
-    // When the failure crosses the transfer boundary.
-    const exit = await Effect.runPromiseExit(
-      checkedTransferCommand(Effect.failCause(cause), "run", { MYSQL_PWD: secret }),
+    const raw = Cause.fail(
+      new ProviderUnavailableError({
+        providerId: "test",
+        operation: "runStream",
+        message: "PRIVATE",
+        cause: "PRIVATE",
+        details: { exitCode: 7, stderrTail: "PRIVATE" },
+        remediation: "Start the runtime, then retry.",
+      }),
     );
-    if (!Exit.isFailure(exit)) throw new Error("expected failure");
-    const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-    // Then safe context survives without suggesting that cleanup or completion occurred.
-    expect(error.message).toBe("Provider startup failed: [redacted]");
-    expect(error.remediation).toBe("Inspect the service command and retry after the service is healthy.");
-    expect(error.exitCode).toBeUndefined();
-    expect(error.stderrTail).toBeUndefined();
-    expect(error.cause).toBeUndefined();
-    expect(JSON.stringify(error)).not.toMatch(/PRIMARY_1789_SECRET|PRIVATE CAUSE/u);
+    const source = Stream.failCause(role === undefined ? raw : annotateFailureRole(raw, role));
+    const exit = await Effect.runPromiseExit(checkedTransferCommand(source, "exec", ["PRIVATE"]));
+    if (!Exit.isFailure(exit)) throw new Error("Expected transfer failure");
+    expect(
+      exit.cause.reasons.map((reason) =>
+        Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation),
+      ),
+    ).toEqual([role]);
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({
+      _tag: "DataTransferError",
+      reason: "provider",
+      exitCode: undefined,
+      stderrTail: undefined,
+      cause: { _tag: "ProviderUnavailableError", message: "[redacted]" },
+      remediation: "Start the runtime, then retry.",
+    });
+    expect(JSON.stringify(outcome)).not.toContain("PRIVATE");
+    expect(JSON.stringify(taggedErrorJson(outcome.error))).not.toContain("PRIVATE");
   },
 );
 
-test("keeps primary and cleanup remediation distinct when neither has exit evidence", async () => {
-  // Given startup and removal failures, each with a tagged diagnostic but no exit code.
-  const primary = { _tag: "VolumeOperationError", message: "Start failed: MIXED_SECRET", cause: "PRIVATE" };
-  const cleanup = {
-    _tag: "ProviderUnavailableError",
-    message: "Remove failed: MIXED_SECRET",
-    cause: "PRIVATE",
-  };
-  const cause = mergeFailure(Cause.fail(primary), Cause.fail(cleanup), "cleanup");
-  // When both reasons cross the same transfer boundary.
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(Effect.failCause(cause), "run", { MYSQL_PWD: "MIXED_SECRET" }),
+test("preserves primary and cleanup reasons with distinct remediation", async () => {
+  const cause = mergeFailure(
+    Cause.fail({ message: "PRIVATE" }),
+    Cause.fail({ message: "PRIVATE" }),
+    "cleanup",
   );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  // Then only the cleanup reason receives the caution about repeating a completed transfer.
-  const outcome = failureOutcomeFromCause(exit.cause);
+  const outcome = await failed(checkedTransferCommand(Stream.failCause(cause), "run"));
   expect(outcome.error).toMatchObject({
-    message: "Start failed: [redacted]",
+    reason: "provider",
     remediation: "Inspect the service command and retry after the service is healthy.",
   });
   expect(outcome.additionalErrors).toEqual([
     {
       role: "cleanup",
       error: expect.objectContaining({
-        message: "Remove failed: [redacted]",
+        reason: "provider",
         remediation: expect.stringContaining("may already have completed"),
       }),
     },
   ]);
-  expect(JSON.stringify(outcome)).not.toMatch(/MIXED_SECRET|PRIVATE/u);
+  expect(JSON.stringify(outcome)).not.toContain("PRIVATE");
 });
 
-test.each(["exec", "run"])("keeps safe destination diagnostics without stdout for %s", async (operation) => {
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(
-      Effect.succeed({ exitCode: 4, stdout: "PRIVATE DUMP", stderr: "cannot load database; lando\n" }),
-      operation,
-      { MYSQL_PWD: "lando" },
-    ),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-  expect(error.exitCode).toBe(4);
-  expect(error.stderrTail).toContain("cannot load database");
-  expect(error.stderrTail).not.toContain("lando");
-  expect(error.cause).toBeUndefined();
-  expect(JSON.stringify(error)).not.toContain("PRIVATE DUMP");
-});
-
-test("does not manufacture diagnostics from a provider execution failure", async () => {
-  const result = await Effect.runPromise(
-    checkedTransferCommand(Effect.fail("raw private error"), "exec").pipe(Effect.result),
-  );
-  if (result._tag !== "Failure") throw new Error("expected failure");
-  expect(result.failure.exitCode).toBeUndefined();
-  expect(result.failure.stderrTail).toBeUndefined();
-  expect(JSON.stringify(result.failure)).not.toContain("raw private error");
-});
-
-test("preserves interruption instead of converting it to a transfer failure", async () => {
-  const exit = await Effect.runPromiseExit(checkedTransferCommand(Effect.interrupt, "exec"));
-  if (!Exit.isFailure(exit)) throw new Error("expected interruption");
-  expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-  expect(Option.isNone(Cause.findErrorOption(exit.cause))).toBe(true);
-});
-
-test("preserves exit evidence and a cleanup role from a provider failure", async () => {
-  const primary = {
-    _tag: "VolumeOperationError",
-    message: "completed",
-    details: { exitCode: 9, stderrTail: "disk full" },
-    cause: "SECRET",
-  };
-  const cleanup = { _tag: "ProviderUnavailableError", message: "Container removal failed.", cause: "SECRET" };
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(
-      Effect.failCause(mergeFailure(Cause.fail(primary), Cause.fail(cleanup), "cleanup")),
-      "run",
-    ),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  const outcome = failureOutcomeFromCause(exit.cause);
-  expect(outcome.error).toMatchObject({ _tag: "DataTransferError", exitCode: 9, stderrTail: "disk full" });
-  expect(outcome.additionalErrors).toEqual([
-    {
-      role: "cleanup",
-      error: expect.objectContaining({ _tag: "DataTransferError", message: "Container removal failed." }),
-    },
-  ]);
-  expect(JSON.stringify(outcome)).not.toContain("SECRET");
-});
-
-test("redacts command secrets when a provider reports completion evidence", async () => {
-  // Given provider completion evidence containing a command-only secret.
-  const secret = "CANARY_1789_SECRET";
-  const failure = {
-    _tag: "VolumeOperationError",
-    message: "failed",
-    details: { exitCode: 9, stderrTail: `disk full ${secret}`, stdout: "PRIVATE DUMP" },
-    cause: "PRIVATE CAUSE",
-  };
-  // When the failure crosses the transfer boundary.
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(Effect.fail(failure), "run", { MYSQL_PWD: secret }),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  const outcome = failureOutcomeFromCause(exit.cause);
-  // Then completion context survives without private payloads.
-  expect(outcome.error).toMatchObject({
-    _tag: "DataTransferError",
-    operation: "run",
-    exitCode: 9,
-    stderrTail: "disk full [redacted]",
-  });
-  expect(Option.getOrThrow(Cause.findErrorOption(exit.cause)).cause).toBeUndefined();
-  expect(outcome.additionalErrors).toEqual([]);
-  expect(JSON.stringify(outcome)).not.toMatch(/CANARY_1789_SECRET|PRIVATE DUMP|PRIVATE CAUSE/u);
-});
-
-test("redacts cleanup-only messages when the transfer may already have completed", async () => {
-  // Given a cleanup failure with no failed-command exit evidence.
-  const secret = "CLEANUP_1789_SECRET";
-  const cleanup = { _tag: "ProviderUnavailableError", message: `Container removal failed: ${secret}` };
-  // When cleanup is the only failure.
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(Effect.failCause(annotateFailureRole(Cause.fail(cleanup), "cleanup")), "run", {
-      MYSQL_PWD: secret,
-    }),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-  // Then its context is safe and no command exit is invented.
-  expect(error.message).toBe("Container removal failed: [redacted]");
-  expect(error.remediation).toContain("may already have completed");
-  expect(error.exitCode).toBeUndefined();
-  expect(error.stderrTail).toBeUndefined();
-});
-
-test.each(["stderr", "message"] as const)(
-  "bounds long Unicode %s evidence before publishing it",
-  async (field) => {
-    // Given evidence exceeding the tail budget but not the canonical context budget.
-    const secret = "UNICODE_1789_SECRET";
-    const evidence = `${"界é diagnostic\n".repeat(900)}last ${secret}\n`;
-    const failure =
-      field === "stderr"
-        ? { _tag: "VolumeOperationError", message: "failed", details: { exitCode: 7, stderrTail: evidence } }
-        : { _tag: "ProviderUnavailableError", message: evidence };
-    // When either copied field crosses the transfer boundary.
-    const exit = await Effect.runPromiseExit(
-      checkedTransferCommand(Effect.fail(failure), "run", { MYSQL_PWD: secret }),
+test.each([false, true])(
+  "encoded transfer failure keeps provider identity with live registry=%s",
+  async (live) => {
+    const secret = "transfer-authoritative-canary";
+    const late = "transfer-late-canary";
+    const original = new ProviderUnavailableError({
+      providerId: "test",
+      operation: "exec",
+      message: `Cannot connect ${secret} ${late} https://user:transfer-url-canary@example.test`,
+      remediation: "Start the runtime and retry.",
+      cause: "nested-transfer-canary",
+    });
+    const effect = Effect.gen(function* () {
+      const service = yield* Effect.serviceOption(RedactionService);
+      const source = Stream.unwrap(
+        Effect.gen(function* () {
+          if (service._tag === "Some") yield* service.value.registerValues([late]);
+          return Stream.fail(original);
+        }),
+      );
+      return yield* checkedTransferCommand(source, "exec", [secret, ...(live ? [] : [late])]).pipe(
+        Effect.exit,
+      );
+    });
+    const exit = await Effect.runPromise(
+      live ? effect.pipe(Effect.provide(RedactionService.layer), Effect.scoped) : effect,
     );
-    if (!Exit.isFailure(exit)) throw new Error("expected failure");
-    const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-    const diagnostic = (field === "stderr" ? error.stderrTail : error.message) ?? "";
-    // Then UTF-8 survives truncation and the final evidence remains redacted.
-    expect(new TextEncoder().encode(diagnostic).length).toBeLessThanOrEqual(8192);
-    expect(diagnostic).toContain("[diagnostic truncated]");
-    expect(diagnostic).toContain("界é diagnostic");
-    expect(diagnostic).toContain("last [redacted]");
-    expect(diagnostic).not.toContain("�");
-    expect(diagnostic).not.toContain(secret);
+    if (!Exit.isFailure(exit)) throw new Error("Expected transfer failure");
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.error).toMatchObject({
+      cause: { _tag: original._tag },
+      remediation: original.remediation,
+    });
+    const encoded = await Effect.runPromise(
+      encodeCommandResult({
+        command: "transfer",
+        resultSchema: Schema.Void,
+        outcome,
+        redactor: identityRedactor,
+      }),
+    );
+    expect(JSON.parse(encoded)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "DataTransferError",
+        cause: { _tag: original._tag, remediation: original.remediation },
+        remediation: original.remediation,
+      },
+    });
+    for (const value of [secret, late, "transfer-url-canary", "nested-transfer-canary"]) {
+      expect(encoded).not.toContain(value);
+      expect(JSON.stringify(taggedErrorJson(outcome.error))).not.toContain(value);
+    }
   },
 );
 
-test("keeps independently redacted evidence and roles when several cause reasons fail", async () => {
-  // Given a suppressed primary tail, a cleanup message and independent peer completion evidence.
-  const secret = "MULTI_1789_SECRET";
-  const primary = { _tag: "VolumeOperationError", details: { exitCode: 9, stderrTail: "x".repeat(70000) } };
-  const cleanup = {
-    _tag: "ProviderUnavailableError",
-    message: `remove failed ${secret}`,
-    cause: "PRIVATE CAUSE",
-  };
-  const peer = {
-    _tag: "VolumeOperationError",
-    details: { exitCode: 23, stderrTail: `peer failed ${secret}` },
-  };
-  const cause = mergeFailure(
-    mergeFailure(Cause.fail(primary), Cause.fail(cleanup), "cleanup"),
-    Cause.fail(peer),
-    "peer",
+test.each(["exec", "run"])(
+  "discards arbitrary stdout while preserving safe stderr for %s",
+  async (operation) => {
+    const source = Stream.make(
+      { kind: "stdout" as const, chunk: new Uint8Array(16 * 1024 * 1024) },
+      { kind: "stderr" as const, chunk: bytes("cannot load database; lando\n") },
+      { exitCode: 4 },
+    );
+    const outcome = await failed(checkedTransferCommand(source, operation, ["lando"]));
+    expect(outcome.error).toMatchObject({
+      exitCode: 4,
+      reason: "exit",
+      stderrTail: "cannot load database; [redacted]\n",
+    });
+  },
+);
+
+test("observes live registrations and keeps diagnostics within 8 KiB", async () => {
+  const outcome = await Effect.runPromise(
+    Effect.gen(function* () {
+      const redaction = yield* RedactionService;
+      yield* redaction.registerValues(["UNICODE_PRIVATE"]);
+      return yield* checkedTransferCommand(
+        Stream.make(
+          { kind: "stderr", chunk: bytes(`${"界é diagnostic\n".repeat(900)}last UNICODE_PRIVATE\n`) },
+          { exitCode: 7 },
+        ),
+        "exec",
+      ).pipe(Effect.result);
+    }).pipe(Effect.provide(RedactionService.layer), Effect.scoped),
   );
-  // When all reasons are mapped in the same command subscription.
-  const exit = await Effect.runPromiseExit(
-    checkedTransferCommand(Effect.failCause(cause), "run", { MYSQL_PWD: secret }),
+  if (outcome._tag !== "Failure") throw new Error("Expected failure");
+  const diagnostic = outcome.failure.stderrTail ?? "";
+  expect(bytes(diagnostic).length).toBeLessThanOrEqual(8192);
+  expect(diagnostic).toContain("last [redacted]");
+  expect(diagnostic).not.toContain("�");
+});
+
+test("sanitizes scoped cleanup defects beside observed command exit", async () => {
+  const source = Stream.unwrap(
+    Effect.gen(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.failCause(
+          failureDefectCause(
+            annotateFailureRole(
+              Cause.fail({ _tag: "ProviderUnavailableError", message: "PRIVATE", cause: "PRIVATE" }),
+              "cleanup",
+            ),
+          ),
+        ),
+      );
+      return Stream.make({ exitCode: 9 });
+    }),
   );
-  if (!Exit.isFailure(exit)) throw new Error("expected failure");
-  const outcome = failureOutcomeFromCause(exit.cause);
-  // Then one collector's suppression or finish cannot contaminate another reason.
-  expect(outcome.error).toMatchObject({ exitCode: 9, stderrTail: "[diagnostic truncated]" });
+  const outcome = await failed(checkedTransferCommand(source, "run"));
+  expect(outcome.error).toMatchObject({ reason: "exit", exitCode: 9 });
   expect(outcome.additionalErrors).toEqual([
-    { role: "cleanup", error: expect.objectContaining({ message: "remove failed [redacted]" }) },
-    { role: "peer", error: expect.objectContaining({ exitCode: 23, stderrTail: "peer failed [redacted]" }) },
+    {
+      role: "cleanup",
+      error: expect.objectContaining({
+        reason: "provider",
+        exitCode: 9,
+        remediation: expect.stringContaining("may already have completed"),
+      }),
+    },
   ]);
-  expect(JSON.stringify(outcome)).not.toMatch(/MULTI_1789_SECRET|PRIVATE CAUSE/u);
+  expect(JSON.stringify(outcome)).not.toContain("PRIVATE");
+});
+
+test("preserves interruption instead of converting it to a transfer failure", async () => {
+  const exit = await Effect.runPromiseExit(
+    checkedTransferCommand(Stream.fromEffect(Effect.interrupt), "exec"),
+  );
+  if (!Exit.isFailure(exit)) throw new Error("Expected interruption");
+  expect(Cause.hasInterrupts(exit.cause)).toBe(true);
+  expect(Cause.hasFails(exit.cause)).toBe(false);
 });

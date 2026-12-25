@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import ts from "typescript";
-
 import * as sdkTest from "@lando/sdk/test";
+import ts from "@typescript/typescript6";
 
 /**
  * Plugin contract-kit layer-coverage gate.
@@ -63,6 +62,13 @@ const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
  * (unless core ships none bundled by default).
  */
 const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
+  {
+    abstraction: "FileSyncEngine.appLifecycle",
+    makeExport: "makeFileSyncAppLifecycleContractSuite",
+    runExport: "runFileSyncAppLifecycleContract",
+    defaultPolicy: "built-in",
+    invocationFiles: ["plugins/file-sync-mutagen/test/app-lifecycle-contract.test.ts"],
+  },
   {
     abstraction: "Renderer",
     makeExport: "makeRendererContractSuite",
@@ -131,11 +137,15 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
       "core/test/recipes/lamp.decomposer.test.ts",
       "core/test/recipes/lemp.decomposer.test.ts",
       "core/test/recipes/wordpress.decomposer.test.ts",
+      "core/test/recipes/bedrock.decomposer.test.ts",
       "core/test/recipes/laravel.decomposer.test.ts",
       "core/test/recipes/symfony.decomposer.test.ts",
       "core/test/recipes/drupal.decomposer.test.ts",
       "core/test/recipes/drupal-cms.decomposer.test.ts",
+      "core/test/recipes/drupal-contrib.decomposer.test.ts",
+      "core/test/recipes/wordpress-plugin.decomposer.test.ts",
       "core/test/recipes/backdrop.decomposer.test.ts",
+      "core/test/recipes/craft.decomposer.test.ts",
       "core/test/recipes/joomla.decomposer.test.ts",
       "core/test/recipes/node-postgres.decomposer.test.ts",
       "core/test/recipes/node-api.decomposer.test.ts",
@@ -166,7 +176,10 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
     makeExport: "makeDoctorCheckContractSuite",
     runExport: "runDoctorCheckContractSuite",
     defaultPolicy: "built-in",
-    invocationFiles: ["core/test/cli/doctor-check-contract.test.ts"],
+    invocationFiles: [
+      "core/test/cli/doctor-check-contract.test.ts",
+      "plugins/provider-lando/test/managed-runtime-current-check.test.ts",
+    ],
   },
   {
     abstraction: "TunnelService",
@@ -269,7 +282,7 @@ describe("plugin-abstraction contract-kit layer coverage", () => {
           file.startsWith("core/test/") ||
             file.startsWith("engine/test/") ||
             file.startsWith("renderer/test/") ||
-            file.startsWith("plugins/renderer-lando/test/"),
+            /^plugins\/[^/]+\/test\//u.test(file),
         ).toBe(true);
         expect(file.startsWith("sdk/test/")).toBe(false);
         expect(existsSync(resolve(REPO_ROOT, file))).toBe(true);

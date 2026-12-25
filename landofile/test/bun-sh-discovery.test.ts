@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
 
-import { canonicalIdFromRelativePath, discoverBunShellScripts } from "../src/bun-sh-discovery.ts";
+import {
+  canonicalIdFromRelativePath,
+  discoverBunShellScripts,
+  inspectBunShellScripts,
+} from "../src/bun-sh-discovery.ts";
 
 const withAppRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   const root = await mkdtemp(join(tmpdir(), "lando-bun-sh-discovery-"));
@@ -62,6 +66,69 @@ describe("canonicalIdFromRelativePath", () => {
 });
 
 describe("discoverBunShellScripts", () => {
+  test("reports env findings from a block that also has an unsupported key", async () => {
+    await withAppRoot(async (root) => {
+      // Given a script whose block has an unsupported key and an env value from another scope
+      await writeScript(
+        root,
+        "agg.bun.sh",
+        '# ---\n# engine: custom\n# env:\n#   SITE: "{{ env.HOME }}"\n# ---\necho hi\n',
+      );
+      // When
+      const inspected = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      // Then both independent findings are reported, each located at its front-matter key
+      expect(inspected.problems.map((problem) => [problem.reason, problem.path])).toEqual(
+        expect.arrayContaining([
+          ["unsupported-key", ["engine"]],
+          ["other-scope", ["env", "SITE"]],
+        ]),
+      );
+      expect(inspected.problems.every((problem) => problem.file.endsWith("agg.bun.sh"))).toBe(true);
+    });
+  });
+
+  test("inspection collects invalid scripts while strict and skipInvalid discovery preserve their policies", async () => {
+    await withAppRoot(async (root) => {
+      await writeScript(root, "bad.bun.sh", "echo hi");
+      await writeScript(root, "empty.bun.sh", "");
+      await writeScript(root, "valid.bun.sh", "# ---\n# desc: x\n# ---\necho hi");
+      const inspected = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      expect(inspected.problems.map(({ error }) => error._tag)).toEqual([
+        "BunShellScriptFrontMatterError",
+        "BunShellScriptEmptyError",
+      ]);
+      expect(inspected.scripts.map(({ id }) => id)).toEqual(["app:valid"]);
+      expect(inspected.discoveredPaths).toEqual(
+        ["bad.bun.sh", "empty.bun.sh", "valid.bun.sh"].map((file) => join(root, ".lando", "scripts", file)),
+      );
+      const strict = await expectFailureTag(discoverBunShellScripts({ appRoot: root }));
+      expect(strict._tag).toBe("BunShellScriptFrontMatterError");
+      expect(await Effect.runPromise(discoverBunShellScripts({ appRoot: root, skipInvalid: true }))).toEqual(
+        inspected.scripts,
+      );
+    });
+  });
+
+  test("skipInvalid discovery still fails on duplicate canonical ids", async () => {
+    await withAppRoot(async (root) => {
+      const content = "# ---\n# desc: x\n# ---\necho hi";
+      await writeScript(root, "Build.bun.sh", content);
+      await writeScript(root, "build.bun.sh", content);
+      const inspected = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      expect(inspected.problems).toHaveLength(1);
+      const failure = await expectFailureTag(discoverBunShellScripts({ appRoot: root, skipInvalid: true }));
+      expect(failure.message).toContain("same canonical id");
+    });
+  });
+  test("does not turn a failed directory read into an empty inspection", async () => {
+    await withAppRoot(async (root) => {
+      await writeFile(join(root, ".lando"), "# not a directory");
+      const inspected = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      expect(inspected.discoveredPaths).toEqual([]);
+      expect(inspected.problems).toMatchObject([{ file: join(root, ".lando", "scripts"), io: true }]);
+    });
+  });
+
   test("returns an empty list when .lando/scripts is absent", async () => {
     await withAppRoot(async (root) => {
       const scripts = await Effect.runPromise(discoverBunShellScripts({ appRoot: root }));
@@ -140,7 +207,7 @@ describe("discoverBunShellScripts", () => {
     });
   });
 
-  test("preserves an explicit service value in the front-matter", async () => {
+  test("reports a service-targeted script as unavailable during discovery", async () => {
     await withAppRoot(async (root) => {
       await writeScript(
         root,
@@ -155,9 +222,13 @@ describe("discoverBunShellScripts", () => {
           "",
         ].join("\n"),
       );
-      const scripts = await Effect.runPromise(discoverBunShellScripts({ appRoot: root }));
-      expect(scripts).toHaveLength(1);
-      expect(scripts[0]?.service).toBe("appserver");
+      const inspection = await Effect.runPromise(inspectBunShellScripts({ appRoot: root }));
+      expect(inspection.scripts).toHaveLength(0);
+      expect(inspection.problems[0]).toMatchObject({
+        id: "app:compose",
+        path: ["service"],
+        error: { _tag: "NotImplementedError" },
+      });
     });
   });
 
@@ -234,14 +305,14 @@ describe("discoverBunShellScripts", () => {
     });
   });
 
-  test("rejects unsupported front-matter object-form keys (flags:) with NotImplementedError", async () => {
+  test("rejects invalid nested flag types with BunShellScriptFrontMatterError", async () => {
     await withAppRoot(async (root) => {
       await writeScript(
         root,
         "unsupported-flags.bun.sh",
         [
           "# ---",
-          "# desc: flags map is unsupported",
+          "# desc: invalid flag field",
           "# flags:",
           "#   verbose:",
           "#     type: boolean",
@@ -251,8 +322,7 @@ describe("discoverBunShellScripts", () => {
         ].join("\n"),
       );
       const failure = await expectFailureTag(discoverBunShellScripts({ appRoot: root }));
-      expect(failure._tag).toBe("NotImplementedError");
-      expect(failure.commandId).toBe("landofile.parse");
+      expect(failure._tag).toBe("BunShellScriptFrontMatterError");
     });
   });
 

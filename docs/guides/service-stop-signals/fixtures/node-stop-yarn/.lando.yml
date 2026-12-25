@@ -1,0 +1,9 @@
+name: node-stop-yarn
+primary: app
+services:
+  app:
+    type: node:22
+    command: [":node-install-run", "start"]
+    environment:
+      STOP_NAME: yarn
+    readiness: test -f /app/ready-yarn.txt

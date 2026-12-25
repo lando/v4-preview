@@ -1,21 +1,24 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { realpathSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chmodTreeUserWritable } from "@lando/engine/operations/uninstall-runtime-dir";
+import * as BunFileSystem from "@lando/engine/services/file-system";
+import { isPathWithin } from "@lando/paths";
+import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
 import {
-  type Cause,
-  Clock,
-  Console,
-  Context,
-  DateTime,
-  Effect,
-  Exit,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
-
-import { Transcript, type TranscriptFrame } from "@lando/sdk/docs/components";
+  annotateFailureRole,
+  failureDefectCause,
+  mapFailures,
+  mergeFailure,
+} from "@lando/sdk/command-result";
+import {
+  type FetchProps,
+  type ScenarioProps,
+  Transcript,
+  type TranscriptFrame,
+} from "@lando/sdk/docs/components";
 import {
   FileIoError,
   FileNotFoundError,
@@ -24,16 +27,35 @@ import {
   NotImplementedError,
 } from "@lando/sdk/errors";
 import { FileSystem, type FileSystemError, type LandoEvent } from "@lando/sdk/services";
-
-import * as BunFileSystem from "@lando/engine/services/file-system";
-import { CORE_VERSION } from "@lando/engine/version";
-import { createStandaloneRedactor } from "@lando/redaction/service";
-import { redactDetails } from "../cli/redact";
+import { Cause, Clock, Console, Context, DateTime, Effect, Exit, Schema, type Scope, Stream } from "effect";
+import { initSpec } from "../cli/command-specs/apps-init.ts";
+import { resolveInitDestination } from "../cli/commands/init-destination";
+import { flagDefinitionsByToken, specOwnerPolicy, splitCommandTokens } from "../cli/invocation-parse";
+import { formatFlagDefsForCommand } from "../cli/spec/format-capabilities";
+import { type GuideCommandSyntaxError, guideCommandArgv } from "../docs/guide-compiler/command-argv.ts";
+import { RECIPE_FIXTURE_FILE_NAME } from "../docs/guide-compiler/fixtures.ts";
+import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../docs/variant.ts";
 import { withInteractionServiceOverride } from "../interaction/testing-override";
-import { withRuntimeProviderRegistryOverride } from "../runtime/layer";
+import type { AuthoringEvidence } from "../runtime/invocation-context";
 import { makeTestInteractionService } from "./interaction";
+import { makeScenarioCapture } from "./scenario-capture.ts";
+import {
+  ScenarioFetchError,
+  readScenarioCa,
+  requestScenarioRoute,
+  resolveFetchUrl,
+} from "./scenario-fetch.ts";
+import { ScenarioOwnershipError, checkScenarioOwnership, isPermissionDenied } from "./scenario-ownership.ts";
+import { errorTagFromStderr, scenarioChild, startScenarioProcess } from "./scenario-process";
+import { ScenarioProcessError } from "./scenario-process-error";
 import { makeScenarioProvider } from "./scenario-provider.ts";
+import { SERVICE_LOGS_TIMEOUT_MS } from "./scenario-service-logs";
+import { sanitizeTranscriptValue } from "./scenario-transcript-sanitizer.ts";
 import { type TestRuntime, makeTestRuntime } from "./test-runtime";
+
+const repoRoot = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
+
+export { ScenarioProcessError } from "./scenario-process-error";
 
 /**
  * Scenario runner layer used by generated guide tests.
@@ -69,7 +91,9 @@ export interface ScenarioRunResult {
   readonly stderr: string;
   /** Process exit code or in-process command status. */
   readonly exitCode: number;
-  /** Events recorded for the run. */
+  /** Signal reported by the child process, when it was terminated by a signal. */
+  readonly signal?: NodeJS.Signals | number;
+  /** Redacted events this invocation published; empty for child runs. */
   readonly events: ReadonlyArray<LandoEvent>;
 }
 
@@ -80,6 +104,37 @@ export interface ScenarioRunResult {
 export interface ScenarioRunOptions {
   /** Prompt answers keyed by prompt name. */
   readonly answers?: Readonly<Record<string, string>>;
+  /** Working directory for this run only. Defaults to the scenario's current working directory. */
+  readonly cwd?: string;
+  /** Enter a scenario-local directory after a successful command such as create. */
+  readonly enter?: string;
+  /** Hard timeout for a compiled CLI child. */
+  readonly timeoutMs?: number;
+  /**
+   * Environment overrides for this run only. A value starting with `./` or `../` resolves
+   * against the scenario's `testDir`, where `<UseFixture>` copies fixtures.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface ScenarioStartOptions {
+  /** Keep stdin open for writes. The default is EOF at spawn. */
+  readonly stdin?: "pipe";
+}
+
+export interface ScenarioCliProcess {
+  readonly command: readonly string[];
+  /** Write and flush bytes to the child's input. */
+  readonly write: (text: string) => Effect.Effect<void, ScenarioProcessError>;
+  /** Send EOF. Repeated calls are safe. */
+  readonly closeInput: Effect.Effect<void>;
+  /** Find the first matching stdout line since spawn, with a bounded wait. */
+  readonly stdoutLine: (
+    matches: (line: string) => boolean,
+    options?: { readonly timeoutMs?: number },
+  ) => Effect.Effect<string, ScenarioProcessError>;
+  /** Await exit and output, recording a run frame at most once. */
+  readonly result: Effect.Effect<ScenarioRunResult, ScenarioProcessError>;
 }
 
 /**
@@ -146,14 +201,16 @@ export interface ScenarioContext {
   readonly layer: ScenarioContextLayer;
   /** Whether the generated guide scenario is reader-visible. */
   readonly render: boolean;
-  /** Variant values for the scenario. Currently empty for generated scenarios. */
-  readonly variant: Readonly<Record<string, never>>;
+  /** Selected axis values, empty for a guide without variants. */
+  readonly variant: Readonly<Record<string, string>>;
   /** Temporary directory that contains the scenario workspace. */
   readonly testDir: string;
   /** Deterministic runtime services available to the scenario. */
   readonly runtime: TestRuntime;
   /** Scenario variables keyed by variable name. */
   readonly vars: Map<string, ScenarioVariable>;
+  /** Scenario-local JSON captures used by generated hidden commands. */
+  readonly capture: ReturnType<typeof makeScenarioCapture>;
   /**
    * Runs a Lando CLI command in the current scenario working directory.
    * @param command Command string or pre-split argv. A leading `lando` is ignored.
@@ -164,6 +221,14 @@ export interface ScenarioContext {
     command: string | ReadonlyArray<string>,
     options?: ScenarioRunOptions,
   ) => Effect.Effect<ScenarioRunResult, unknown>;
+  /**
+   * Starts a real CLI child in the current scenario working directory. Default-layer
+   * dialogues must be host-only: roots isolate state, not access to host providers.
+   */
+  readonly startCli: (
+    command: string | ReadonlyArray<string>,
+    options?: ScenarioStartOptions,
+  ) => Effect.Effect<ScenarioCliProcess, ScenarioProcessError | GuideCommandSyntaxError, Scope.Scope>;
   /**
    * Rejects shell commands, which are not implemented for guide scenarios.
    * @param command Shell command from a guide `<Run shell="...">` block.
@@ -182,9 +247,14 @@ export interface ScenarioContext {
    * @returns The wrapped effect with hidden depth restored afterward.
    */
   readonly hidden: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Registers a cleanup step and returns the checkpoint to take at its authored position. */
+  readonly deferCleanup: <R = never>(
+    actions: ReadonlyArray<Effect.Effect<unknown, unknown, R>>,
+    hidden: boolean,
+  ) => Effect.Effect<() => void, never, Scope.Scope | R>;
   /**
-   * Events captured by the scenario context.
-   * Only the `testOnlyFake` runner records events here, since the other runners don't bridge the real event service.
+   * Redacted events published by every in-process CLI invocation in this scenario, in order.
+   * Child invocations do not contribute events.
    */
   readonly events: ReadonlyArray<LandoEvent>;
   /** Transcript buffer for this scenario. */
@@ -204,16 +274,25 @@ export const ScenarioContext = Context.Service<ScenarioContext>("@lando/core/Sce
  * Callers identify the guide and scenario, then may override rendering, variables, runtime, or CLI execution.
  */
 export interface WithScenarioContextOptions {
+  readonly repositoryRoot?: string;
   /** Guide identifier for fixtures and transcript output. */
   readonly guideId: string;
   /** Scenario identifier for temp directory and transcript output. */
   readonly scenarioId: string;
+  /** Compiler-selected axis values for this execution. */
+  readonly variant?: Readonly<Record<string, string>>;
   /** Whether the scenario should be marked reader-visible in transcripts. Defaults to true. */
   readonly render?: boolean;
+  /** Faults to inject into this scenario's in-memory provider. */
+  readonly faults?: NonNullable<ScenarioProps["faults"]>;
+  /** In-memory scenario provider project-user mapping option. */
+  readonly projectUserMapping?: ScenarioProps["projectUserMapping"];
   /** Variables available to scenario code. */
   readonly vars?: ReadonlyMap<string, ScenarioVariable>;
   /** Runtime services to expose through the context. Defaults to provider bootstrap test runtime. */
   readonly runtime?: TestRuntime;
+  /** Complete child environment for compiled CLI scenarios. Defaults to the inherited environment. */
+  readonly e2eEnv?: Readonly<Record<string, string | undefined>>;
   /**
    * Optional CLI runner override used instead of the built-in runners.
    * @param command Parsed command arguments after scenario command normalization.
@@ -226,32 +305,22 @@ export interface WithScenarioContextOptions {
   ) => Promise<ScenarioRunResult>;
 }
 
-const parseCommand = (command: string | ReadonlyArray<string>): ReadonlyArray<string> => {
-  const parsed = typeof command === "string" ? command.trim().split(/\s+/).filter(Boolean) : command;
-  return parsed[0] === "lando" || parsed[0] === "lando4" ? parsed.slice(1) : parsed;
+// A string command means the argv a POSIX shell gives it, the same reading the guide compiler emits.
+const parseCommand = (
+  command: string | ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<string>, GuideCommandSyntaxError> => {
+  if (typeof command !== "string") return Effect.succeed(withoutLandoPrefix(command));
+  return Effect.fromResult(guideCommandArgv(command)).pipe(Effect.map(withoutLandoPrefix));
 };
 
-const stringFlagValue = (args: ReadonlyArray<string>, name: string): string | undefined => {
-  const equalsPrefix = `--${name}=`;
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === undefined) continue;
-    if (arg.startsWith(equalsPrefix)) return arg.slice(equalsPrefix.length);
-    if (arg === `--${name}`) return args[index + 1];
-  }
-  return undefined;
-};
-
-const errorTagFromStderr = (stderr: string): string | undefined => {
-  const match = /code:\s*([A-Za-z0-9_]+)/.exec(stderr) ?? /"code"\s*:\s*"([A-Za-z0-9_]+)"/.exec(stderr);
-  return match?.[1];
-};
+const withoutLandoPrefix = (argv: ReadonlyArray<string>): ReadonlyArray<string> =>
+  argv[0] === "lando" || argv[0] === "lando4" ? argv.slice(1) : argv;
 
 const shellNotImplemented = (command: string): NotImplementedError =>
   new NotImplementedError({
-    message: `<Run shell=\"${command}\"> is not implemented`,
+    message: `<Run shell="${command}"> is not implemented`,
     commandId: "guide.run.shell",
-    remediation: 'Use `<Run command="…">` for guide scenarios. Shell runners are not available yet.',
+    remediation: 'Use `<Run command="…">` for guide scenarios. Shell runners are not supported.',
   });
 
 const fixtureSymlinkError = (name: string, path: string): GuideFixtureSymlinkError =>
@@ -275,8 +344,6 @@ const fixtureIoError = (path: string, message: string): FileIoError =>
     remediation: `Ensure \`${path}\` exists and is readable/writable by this user, then re-run the command.`,
   });
 
-const TIMESTAMP_PATTERN = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z\b|\b\d{10,13}\b/g;
-
 const stable = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(stable);
   if (value === null || typeof value !== "object") return value;
@@ -287,35 +354,11 @@ const stable = (value: unknown): unknown => {
   );
 };
 
-const sanitizeTranscriptValue = (value: unknown, testDir: string): unknown => {
-  const redacted = redactDetails(value, createStandaloneRedactor("secrets", { sourceEnv: {} }));
-  const sanitize = (input: unknown, key?: string): unknown => {
-    if (typeof input === "string") {
-      const withPath = input.split(testDir).join("<testDir>");
-      const lowerKey = key?.toLowerCase() ?? "";
-      return lowerKey === "stderr" || lowerKey.includes("stdout")
-        ? withPath.replace(TIMESTAMP_PATTERN, "<timestamp>")
-        : withPath;
-    }
-    if (Array.isArray(input)) return input.map((child) => sanitize(child, key));
-    if (input === null || typeof input !== "object") return input;
-    return Object.fromEntries(
-      Object.entries(input as Record<string, unknown>).map(([childKey, child]) => [
-        childKey,
-        sanitize(child, childKey),
-      ]),
-    );
-  };
-  return sanitize(redacted);
-};
-
-const transcriptPath = (guideId: string, scenarioId: string): string =>
-  join(process.cwd(), "dist", "transcripts", "guides", guideId, `${scenarioId}.json`);
-
 const persistTranscript = Effect.fnUntraced(function* (
   context: ScenarioContext,
   startedAt: string,
   exit: Exit.Exit<unknown, unknown>,
+  repositoryRoot: string,
 ): Effect.fn.Return<void, import("effect").Cause.UnknownError> {
   const finished = yield* DateTime.now;
   const finishedAt = DateTime.formatIso(finished);
@@ -334,7 +377,19 @@ const persistTranscript = Effect.fnUntraced(function* (
       frames: context.transcript.frames,
     });
     const sanitized = sanitizeTranscriptValue(transcript, context.testDir);
-    const output = transcriptPath(context.guideId, context.scenarioId);
+    const variant = encodeVariantString(
+      Object.entries(context.variant).map(([axis, value]) =>
+        encodeVariantPair(encodeURIComponent(axis), encodeURIComponent(value)),
+      ),
+    );
+    const output = join(
+      repositoryRoot,
+      "dist",
+      "transcripts",
+      "guides",
+      context.guideId,
+      `${context.scenarioId}${variantFileSuffix(variant)}.json`,
+    );
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, `${JSON.stringify(stable(sanitized), null, 2)}\n`);
   });
@@ -360,6 +415,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
   name: string,
   source: string,
   target: string,
+  isRoot = true,
 ): Effect.fn.Return<void, GuideFixtureSymlinkError | FileSystemError, FileSystem> {
   const fileSystem = yield* FileSystem;
   const sourceStat = yield* fileSystem.lstat(source);
@@ -375,6 +431,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
   yield* fileSystem.mkdir(target);
   const entries = yield* fileSystem.readDir(source);
   for (const entry of entries) {
+    if (isRoot && entry === RECIPE_FIXTURE_FILE_NAME) continue;
     const childSource = join(source, entry);
     const childTarget = join(target, entry);
     const childStat = yield* fileSystem.lstat(childSource);
@@ -382,7 +439,7 @@ const copyFixtureDirectory = Effect.fnUntraced(function* (
       return yield* Effect.fail(fixtureSymlinkError(name, childSource));
     }
     if (childStat.isDirectory) {
-      yield* copyFixtureDirectory(name, childSource, childTarget);
+      yield* copyFixtureDirectory(name, childSource, childTarget, false);
       continue;
     }
     if (childStat.isFile) {
@@ -426,6 +483,7 @@ const createFixtureUse = (
   testDir: string,
   setWorkingDirectory: (path: string) => void,
   appendFrame: (frame: ScenarioTranscriptFrame) => void,
+  repositoryRoot: string,
 ): ScenarioFixtures["use"] => {
   const copied = new Set<string>();
 
@@ -439,8 +497,8 @@ const createFixtureUse = (
     }
 
     const candidates = [
-      join(process.cwd(), "docs", "guides", guideId, "fixtures", name),
-      join(process.cwd(), "docs", "guides", "fixtures", name),
+      join(repositoryRoot, "docs", "guides", guideId, "fixtures", name),
+      join(repositoryRoot, "docs", "guides", "fixtures", name),
     ];
     return findFixtureSource(name, candidates).pipe(
       Effect.flatMap((source) => copyFixtureDirectory(name, source, target)),
@@ -494,22 +552,6 @@ const createInspect = (
     yield* Effect.sync(() => appendFrame({ kind: "inspect", target: "output", value }));
   });
 
-const captureWrite = (stream: typeof process.stdout | typeof process.stderr) => {
-  const chunks: string[] = [];
-  const original = stream.write.bind(stream) as typeof stream.write;
-  (stream as unknown as { write: typeof stream.write }).write = ((chunk: string | Uint8Array) => {
-    chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-    return true;
-  }) as typeof stream.write;
-
-  return {
-    content: () => chunks.join(""),
-    restore: () => {
-      (stream as unknown as { write: typeof stream.write }).write = original;
-    },
-  };
-};
-
 const appendInitAnswers = (
   args: ReadonlyArray<string>,
   answers: Readonly<Record<string, string>> | undefined,
@@ -519,103 +561,48 @@ const appendInitAnswers = (
   return [...args, ...Object.entries(answers).map(([name, value]) => `--answer=${name}=${value}`)];
 };
 
-const staticRootFromLandofile = (content: string): string | undefined => {
-  if (!/^\s*type:\s*static(?::\w+)?\s*$/m.test(content)) return undefined;
-  const webroot = /^\s*webroot:\s*(\S+)\s*$/m.exec(content)?.[1]?.replace(/^["']|["']$/g, "") ?? ".";
-  if (
-    posix.isAbsolute(webroot) &&
-    (webroot.split("/").includes("..") || (webroot !== "/app" && !webroot.startsWith("/app/")))
-  ) {
-    return undefined;
-  }
-  const resolved = posix.resolve("/app", webroot);
-  if (resolved === "/app") return ".";
-  return resolved.startsWith("/app/") ? resolved.slice("/app/".length) : undefined;
-};
-
-const runScenarioLayerCommand = async (
+type ArgvRunner = (
   args: ReadonlyArray<string>,
   cwd: string,
-  events: LandoEvent[],
-): Promise<ScenarioRunResult | undefined> => {
-  if (args[0] === "destroy" || args[0] === "app:destroy") {
-    return { command: args, stdout: "destroyed\n", stderr: "", exitCode: 0, events: [...events] };
-  }
-  if (args[0] === "curl") {
-    const landofile = Bun.file(join(cwd, ".lando.yml"));
-    if (!(await landofile.exists())) return undefined;
+  options?: ScenarioRunOptions,
+) => Effect.Effect<ScenarioRunResult, unknown>;
 
-    const root = staticRootFromLandofile(await landofile.text());
-    if (root === undefined) return undefined;
+const initFlagDefinitions = formatFlagDefsForCommand(initSpec);
+const initFlagsByToken = flagDefinitionsByToken(initFlagDefinitions);
 
-    const requestPath = (args[1] ?? "index.html").replace(/^\/+/, "");
-    if (requestPath.split("/").includes("..")) {
-      return {
-        command: args,
-        stdout: "",
-        stderr: "path traversal is not allowed\n",
-        exitCode: 1,
-        events: [...events],
-      };
+/**
+ * The destination argument and `--name` of an `init` argv, read with init's
+ * own flag spec after the CLI's token split removes Lando's flags. This stays
+ * off the command registry so `@lando/core/testing` does not load every plugin.
+ */
+const initTarget = (args: ReadonlyArray<string>): { destination?: string; name?: string } => {
+  const { command } = splitCommandTokens(args, specOwnerPolicy(initSpec, initFlagDefinitions), "all");
+  let destination: string | undefined;
+  let name: string | undefined;
+  for (let index = 0; index < command.argv.length; index += 1) {
+    const token = command.argv[index];
+    if (token === undefined) continue;
+    if (token === "--") {
+      destination ??= command.argv[index + 1];
+      break;
     }
-
-    const file = Bun.file(join(cwd, root, requestPath));
-    if (!(await file.exists())) {
-      return {
-        command: args,
-        stdout: "",
-        stderr: `not found: ${requestPath}\n`,
-        exitCode: 1,
-        events: [...events],
-      };
+    if (!token.startsWith("-")) {
+      destination ??= token;
+      continue;
     }
-
-    return { command: args, stdout: await file.text(), stderr: "", exitCode: 0, events: [...events] };
+    const [flag = token, inline] = token.split(/=(.*)/su, 2);
+    const definition = initFlagsByToken.get(flag);
+    if (definition === undefined || definition.boolean === true) continue;
+    const value = inline ?? command.argv[index + 1];
+    if (inline === undefined) index += 1;
+    if (flag === "--name") name = value;
   }
-  if (args[0] !== "start" && args[0] !== "app:start") return undefined;
-
-  const landofile = Bun.file(join(cwd, ".lando.yml"));
-  if (!(await landofile.exists())) {
-    return {
-      _tag: "LandofileNotFoundError",
-      command: args,
-      stdout: "",
-      stderr: "code: LandofileNotFoundError\nNo .lando.yml or .lando.ts found.\n",
-      exitCode: 1,
-      events: [...events],
-    };
-  }
-
-  const content = await landofile.text();
-  if (content.includes("totally-not-a-service")) {
-    return {
-      _tag: "LandofileValidationError",
-      command: args,
-      stdout: "",
-      stderr:
-        "code: LandofileValidationError\nUnsupported service type totally-not-a-service for service cache. Registered service types: node:lts, postgres.\n",
-      exitCode: 1,
-      events: [...events],
-    };
-  }
-
-  events.push({ _tag: "post-start" } as LandoEvent);
-  return { command: args, stdout: "ready\n", stderr: "", exitCode: 0, events: [...events] };
+  return { ...(destination === undefined ? {} : { destination }), ...(name === undefined ? {} : { name }) };
 };
 
-const isVersionCommand = (args: ReadonlyArray<string>): boolean =>
-  args.length === 1 && (args[0] === "version" || args[0] === "--version" || args[0] === "-v");
-
-const versionResult = (args: ReadonlyArray<string>, events: LandoEvent[]): ScenarioRunResult => ({
-  command: args,
-  stdout: `${CORE_VERSION}\n`,
-  stderr: "",
-  exitCode: 0,
-  events: [...events],
-});
-
-// `init` creates the app under a `<name>` subdirectory; advance the scenario cwd
-// into it so later commands find the generated `.lando.yml`. Shared by both runners.
+// `init` writes the app where `resolveInitDestination` points: its destination
+// argument, else a `<name>` subdirectory. Advance the scenario cwd there so
+// later commands find the generated `.lando.yml`. Shared by both runners.
 const advanceWorkingDirectoryAfterInit = (
   args: ReadonlyArray<string>,
   options: ScenarioRunOptions | undefined,
@@ -624,8 +611,16 @@ const advanceWorkingDirectoryAfterInit = (
   setWorkingDirectory: (path: string) => void,
 ): void => {
   if ((args[0] !== "init" && args[0] !== "apps:init") || exitCode !== 0) return;
-  const appName = stringFlagValue(args, "name") ?? options?.answers?.name;
-  if (appName !== undefined && appName !== "") setWorkingDirectory(join(cwd, appName));
+  const { destination, name: flagName } = initTarget(args.slice(1));
+  const name = flagName ?? options?.answers?.name;
+  if (destination === undefined && (name === undefined || name === "")) return;
+  setWorkingDirectory(
+    resolveInitDestination({
+      cwd,
+      ...(destination === undefined ? {} : { destination }),
+      ...(name === undefined ? {} : { name }),
+    }),
+  );
 };
 
 // When a scenario `<Run answers>` drives `init`/`apps:init`, route the prompt
@@ -649,151 +644,143 @@ const invokeRealCli = async (
   args: ReadonlyArray<string>,
   options: ScenarioRunOptions | undefined,
   events: LandoEvent[],
-  getWorkingDirectory: () => string,
+  provider: ReturnType<typeof makeScenarioProvider>,
+  cwd: string,
   setWorkingDirectory: (path: string) => void,
-  providerRegistryLayer = makeScenarioProvider().layer,
+  env: Readonly<Record<string, string | undefined>>,
+  signal: AbortSignal,
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): Promise<ScenarioRunResult> => {
-  const previousCwd = process.cwd();
-  const previousExitCode = process.exitCode;
-  const stdout = captureWrite(process.stdout);
-  const stderr = captureWrite(process.stderr);
-  const cwd = getWorkingDirectory();
+  // Scenario commands read an empty stdin, never the test runner's.
+  const io = createBufferedRendererIO({ stdin: "" });
+  let exitCode = 0;
+  const runEvents: LandoEvent[] = [];
+  const context = {
+    cwd,
+    env,
+    io,
+    setExitCode: (code: number) => {
+      exitCode = code;
+    },
+    providerRegistry: provider.layer,
+    serviceLayers: [provider.hostServices],
+    ...(observeAuthoring === undefined ? {} : { observeAuthoring }),
+    observeEvent: (event: LandoEvent) => {
+      runEvents.push(event);
+      events.push(event);
+    },
+  };
 
-  try {
-    process.chdir(cwd);
-    // Bun ignores `undefined` after an exit code is set, so reset explicitly to success.
-    process.exitCode = 0;
-    const cli = await import("../cli/index");
-    const runDispatch = () =>
-      cli.runCli({ argv: args, rootUrl: new URL("../../bin/lando.ts", import.meta.url).href });
-    await withRuntimeProviderRegistryOverride(providerRegistryLayer, () =>
-      runInitDispatchWithSeededAnswers(args, options, runDispatch),
-    );
-    const stdoutText = stdout.content();
-    const stderrText = stderr.content();
-    const exitCode = typeof process.exitCode === "number" ? process.exitCode : 0;
-    advanceWorkingDirectoryAfterInit(args, options, exitCode, cwd, setWorkingDirectory);
+  const cli = await import("../cli/index");
+  const runDispatch = () =>
+    cli.runCli({ argv: args, rootUrl: new URL("../../bin/lando.ts", import.meta.url).href, context, signal });
+  await runInitDispatchWithSeededAnswers(args, options, runDispatch);
+  const stdoutText = io.stdout();
+  const stderrText = io.stderr();
+  if (!signal.aborted) advanceWorkingDirectoryAfterInit(args, options, exitCode, cwd, setWorkingDirectory);
 
-    const result = {
-      command: args,
-      stdout: stdoutText,
-      stderr: stderrText,
-      exitCode,
-      events: [...events],
-    } satisfies Omit<ScenarioRunResult, "_tag">;
-    const errorTag = errorTagFromStderr(stderrText);
-    return errorTag === undefined ? result : { ...result, _tag: errorTag };
-  } finally {
-    process.chdir(previousCwd);
-    process.exitCode = previousExitCode ?? 0;
-    stdout.restore();
-    stderr.restore();
-  }
+  const result = {
+    command: args,
+    stdout: stdoutText,
+    stderr: stderrText,
+    exitCode,
+    events: runEvents,
+  } satisfies Omit<ScenarioRunResult, "_tag">;
+  const errorTag = errorTagFromStderr(stderrText);
+  return errorTag === undefined ? result : { ...result, _tag: errorTag };
 };
 
-const createTestOnlyFakeRunCli = (
+// Wait for cancellation to settle before the scenario can start tearing down the app.
+const runInterruptibleCli = (run: (signal: AbortSignal) => Promise<ScenarioRunResult>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const controller = new AbortController();
+      return { controller, pending: Effect.runPromiseExit(Effect.tryPromise(() => run(controller.signal))) };
+    }),
+    ({ pending }) =>
+      Effect.flatMap(
+        Effect.promise(() => pending),
+        (exit) => exit,
+      ),
+    ({ controller, pending }) =>
+      Effect.promise(() => {
+        controller.abort();
+        return pending;
+      }),
+  );
+
+// Windows matches environment names without case, so an override replaces every spelling it inherits.
+const withRunEnv = (
+  base: Readonly<Record<string, string | undefined>>,
+  overrides: Readonly<Record<string, string | undefined>> | undefined,
+): Readonly<Record<string, string | undefined>> => {
+  if (overrides === undefined) return base;
+  const replaced = new Set(Object.keys(overrides).map((key) => key.toUpperCase()));
+  return {
+    ...Object.fromEntries(Object.entries(base).filter(([key]) => !replaced.has(key.toUpperCase()))),
+    ...overrides,
+  };
+};
+
+const createScenarioRunCli = (
   events: LandoEvent[],
-  getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
-): ScenarioContext["runCli"] => {
-  const provider = makeScenarioProvider();
-  return (command, options) =>
-    Effect.tryPromise(async () => {
-      const args = appendInitAnswers(parseCommand(command), options?.answers);
-      if (isVersionCommand(args)) return versionResult(args, events);
-      if (args[0] === "poweroff" || args[0] === "apps:poweroff") {
-        const started = events.some((event) => event._tag === "post-start");
-        const poweredOff = events.some((event) => event._tag === "post-global-stop");
-        if (started && !poweredOff) events.push({ _tag: "post-global-stop" } as LandoEvent);
-        return {
-          command: args,
-          stdout: started && !poweredOff ? "Powered off: test app\n" : "No Lando apps to power off.\n",
-          stderr: "",
-          exitCode: 0,
-          events: [...events],
-        };
-      }
-
-      const scenarioLayerResult = await runScenarioLayerCommand(args, getWorkingDirectory(), events);
-      if (scenarioLayerResult !== undefined) {
-        if (scenarioLayerResult.exitCode === 0 && (args[0] === "start" || args[0] === "app:start")) {
-          await provider.remember(getWorkingDirectory());
-        }
-        if (args[0] === "destroy" || args[0] === "app:destroy") await provider.forget(getWorkingDirectory());
-        return scenarioLayerResult;
-      }
-
-      return invokeRealCli(args, options, events, getWorkingDirectory, setWorkingDirectory, provider.layer);
+  env: Readonly<Record<string, string | undefined>>,
+  faults: ScenarioProps["faults"],
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
+  projectUserMapping?: ScenarioProps["projectUserMapping"],
+): ArgvRunner => {
+  const provider = makeScenarioProvider(faults, projectUserMapping);
+  return (command, cwd, options) =>
+    runInterruptibleCli((signal) => {
+      const args = appendInitAnswers(command, options?.answers);
+      return invokeRealCli(
+        args,
+        options,
+        events,
+        provider,
+        cwd,
+        setWorkingDirectory,
+        withRunEnv(env, options?.env),
+        signal,
+        observeAuthoring,
+      );
     });
 };
 
-// The in-process scenario runner is limited to init, whose seeded answers and
-// generated working-directory transition are owned here. Other commands run
-// through the compiled binary via `ScenarioContextFactory.e2e`.
-const SCENARIO_INPROCESS_COMMANDS: ReadonlySet<string> = new Set(["init", "apps:init"]);
+// This is an executable path, not a module for Knip to follow.
+const compiledBinaryPath = (env: Readonly<Record<string, string | undefined>>): string =>
+  resolve(env.LANDO_SCENARIO_E2E_BINARY ?? join(dirname(fileURLToPath(import.meta.url)), "../../dist/lando"));
 
-const unsupportedInProcessResult = (
-  args: ReadonlyArray<string>,
-  events: LandoEvent[],
-): ScenarioRunResult => ({
-  command: args,
-  stdout: "",
-  stderr: `command "${args[0] ?? ""}" is not supported by the in-process scenario runner because only init commands support seeded answers and scenario working-directory transitions; use ScenarioContextFactory.e2e to run it against the compiled binary\n`,
-  exitCode: 1,
-  events: [...events],
-});
-
-const createScenarioRunCli =
-  (
-    events: LandoEvent[],
-    getWorkingDirectory: () => string,
-    setWorkingDirectory: (path: string) => void,
-  ): ScenarioContext["runCli"] =>
-  (command, options) =>
-    Effect.tryPromise(async () => {
-      const args = appendInitAnswers(parseCommand(command), options?.answers);
-      if (isVersionCommand(args)) return versionResult(args, events);
-      if (args[0] === undefined || !SCENARIO_INPROCESS_COMMANDS.has(args[0])) {
-        return unsupportedInProcessResult(args, events);
-      }
-
-      return invokeRealCli(args, options, events, getWorkingDirectory, setWorkingDirectory);
-    });
-
-const compiledBinaryPath = (): string =>
-  process.env.LANDO_SCENARIO_E2E_BINARY ?? fileURLToPath(new URL("../../dist/lando", import.meta.url));
+const compiledLauncher = async (env: Readonly<Record<string, string | undefined>>) => {
+  const binary = compiledBinaryPath(env);
+  return { binary, exists: await Bun.file(binary).exists() };
+};
 
 const createE2eRunCli =
   (
-    events: LandoEvent[],
-    getWorkingDirectory: () => string,
     setWorkingDirectory: (path: string) => void,
-  ): ScenarioContext["runCli"] =>
-  (command, options) =>
-    Effect.tryPromise(async () => {
-      const args = appendInitAnswers(parseCommand(command), options?.answers);
-      const binary = compiledBinaryPath();
-      if (!(await Bun.file(binary).exists())) {
+    env: Readonly<Record<string, string | undefined>>,
+  ): ArgvRunner =>
+  (command, cwd, options) =>
+    runInterruptibleCli(async (signal) => {
+      const args = appendInitAnswers(command, options?.answers);
+      const runEnv = withRunEnv(env, options?.env);
+      const { binary, exists } = await compiledLauncher(env);
+      if (!exists) {
         return {
           command: args,
           stdout: "",
           stderr: `compiled lando binary not found: ${binary}\n`,
           exitCode: 127,
-          events: [...events],
+          events: [],
         } satisfies ScenarioRunResult;
       }
 
-      const cwd = getWorkingDirectory();
       const proc = Bun.spawn({
-        cmd: [binary, ...args],
-        cwd,
-        env: {
-          ...process.env,
-          BUN_BE_BUN: undefined,
-          LANDO_DISALLOW_BUN_BE_BUN_REENTRY: undefined,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
+        ...scenarioChild([binary, ...args], { cwd, env: runEnv, mode: "compiled" }),
+        signal,
+        ...(options?.timeoutMs === undefined ? {} : { timeout: options.timeoutMs, killSignal: "SIGKILL" }),
       });
       const [exitCode, stdout, stderr] = await Promise.all([
         proc.exited,
@@ -807,7 +794,8 @@ const createE2eRunCli =
         stdout,
         stderr,
         exitCode,
-        events: [...events],
+        ...(proc.signalCode === null ? {} : { signal: proc.signalCode }),
+        events: [],
       } satisfies Omit<ScenarioRunResult, "_tag">;
       const errorTag = errorTagFromStderr(stderr);
       return errorTag === undefined ? result : { ...result, _tag: errorTag };
@@ -816,34 +804,90 @@ const createE2eRunCli =
 const selectRunner = (
   runnerKind: ScenarioRunnerKind,
   events: LandoEvent[],
-  getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
-): ScenarioContext["runCli"] => {
-  if (runnerKind === "e2e") return createE2eRunCli(events, getWorkingDirectory, setWorkingDirectory);
-  if (runnerKind === "scenario")
-    return createScenarioRunCli(events, getWorkingDirectory, setWorkingDirectory);
-  return createTestOnlyFakeRunCli(events, getWorkingDirectory, setWorkingDirectory);
+  env: Readonly<Record<string, string | undefined>>,
+  faults: ScenarioProps["faults"],
+  observeAuthoring?: (evidence: AuthoringEvidence) => void,
+  projectUserMapping?: ScenarioProps["projectUserMapping"],
+): ArgvRunner => {
+  if (runnerKind === "e2e") return createE2eRunCli(setWorkingDirectory, env);
+  return createScenarioRunCli(events, setWorkingDirectory, env, faults, observeAuthoring, projectUserMapping);
 };
 
 const createRunCli = (
   events: LandoEvent[],
   appendFrame: (frame: ScenarioTranscriptFrame) => void,
+  testDir: string,
   getWorkingDirectory: () => string,
   setWorkingDirectory: (path: string) => void,
   runnerKind: ScenarioRunnerKind,
-  override?: (command: ReadonlyArray<string>, options?: ScenarioRunOptions) => Promise<ScenarioRunResult>,
+  env: Readonly<Record<string, string | undefined>>,
+  options: Pick<
+    WithScenarioContextOptions,
+    "runCli" | "faults" | "guideId" | "scenarioId" | "projectUserMapping"
+  >,
 ): ScenarioContext["runCli"] => {
-  const runner =
+  const { runCli: override, faults, projectUserMapping } = options;
+
+  // Use only static case names and a call ordinal; argv, paths and output may contain secrets.
+  const authoringCase =
+    options.guideId === "authoring-new-plugin" && options.scenarioId === "scaffold-bare"
+      ? "scaffold-bare"
+      : options.guideId === "template-plugin" && options.scenarioId === "preview-standalone-plugin"
+        ? "preview-standalone-plugin"
+        : options.guideId === "template-plugin" && options.scenarioId === "create-plugin"
+          ? "create-plugin"
+          : undefined;
+  const traceIO =
+    authoringCase !== undefined && process.env.LANDO_TEST_AUTHORING_STEPS === "1"
+      ? createStdioRendererIO()
+      : undefined;
+  let step = 0;
+  const observeAuthoring =
+    traceIO === undefined
+      ? undefined
+      : (record: AuthoringEvidence) => {
+          const detail =
+            record.kind === "start"
+              ? "start"
+              : record.kind === "elapsed"
+                ? `elapsedMs=${record.elapsedMs}`
+                : `payload=${record.payload} packageCount=${record.count}`;
+          traceIO.writeStderr(
+            `authoring-phase case=${authoringCase} step=${step} phase=${record.phase} ${detail}\n`,
+          );
+        };
+  const runner: ArgvRunner =
     override === undefined
-      ? selectRunner(runnerKind, events, getWorkingDirectory, setWorkingDirectory)
-      : (command: string | ReadonlyArray<string>, options?: ScenarioRunOptions) =>
-          Effect.tryPromise(() => override(parseCommand(command), options));
+      ? selectRunner(
+          runnerKind,
+          events,
+          setWorkingDirectory,
+          env,
+          faults,
+          observeAuthoring,
+          projectUserMapping,
+        )
+      : (args, _cwd, options) => Effect.tryPromise(() => override(args, options));
 
   return Effect.fn("ScenarioContext.runCli")(function* (command, options) {
     const started = yield* Clock.currentTimeMillis;
-    const result = yield* runner(command, options);
+    const args = yield* parseCommand(command);
+    const stepNumber = traceIO === undefined ? 0 : ++step;
+    if (traceIO !== undefined) {
+      yield* Effect.sync(() => {
+        traceIO.writeStderr(`authoring-step case=${authoringCase} step=${stepNumber} start\n`);
+      });
+    }
+    const cwd = options?.cwd ?? getWorkingDirectory();
+    const result = yield* runner(args, cwd, resolveWorkspaceEnv(testDir, options));
     const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - started);
     yield* Effect.sync(() => {
+      if (traceIO !== undefined) {
+        traceIO.writeStderr(
+          `authoring-step case=${authoringCase} step=${stepNumber} elapsedMs=${durationMs}\n`,
+        );
+      }
       appendFrame({
         kind: "run",
         command: result.command,
@@ -851,17 +895,53 @@ const createRunCli = (
         stderr: result.stderr,
         exit: result.exitCode,
         durationMs,
+        ...(result.events.length === 0 ? {} : { events: [...result.events] }),
       });
+      const enter = options?.enter;
+      if (result.exitCode === 0 && enter !== undefined) {
+        const target = resolve(cwd, enter);
+        if (isAbsolute(enter) || !isPathWithin(testDir, target)) {
+          throw new Error("Guide Run enter requires a relative path inside the scenario workspace.");
+        }
+        const directory = realpathSync(target);
+        if (!isPathWithin(testDir, directory) || !statSync(directory).isDirectory()) {
+          throw new Error("Guide Run enter requires a directory inside the scenario workspace.");
+        }
+        setWorkingDirectory(directory);
+      }
     });
     return result;
   });
 };
 
+const resolveWorkspaceEnv = (
+  testDir: string,
+  options: ScenarioRunOptions | undefined,
+): ScenarioRunOptions | undefined =>
+  options?.env === undefined
+    ? options
+    : {
+        ...options,
+        env: Object.fromEntries(
+          Object.entries(options.env).map(([key, value]) => [
+            key,
+            value?.startsWith("./") || value?.startsWith("../") ? resolve(testDir, value) : value,
+          ]),
+        ),
+      };
+
+type E2eScenarioContext = ScenarioContext & {
+  readonly fetch: (
+    props: Pick<FetchProps, "url" | "headers" | "method">,
+  ) => ReturnType<typeof requestScenarioRoute>;
+};
+type InternalScenarioContext = ScenarioContext & Partial<Pick<E2eScenarioContext, "fetch">>;
+
 const makeScenarioContext = (
   options: WithScenarioContextOptions,
   testDir: string,
   runnerKind: ScenarioRunnerKind,
-): ScenarioContext => {
+): InternalScenarioContext => {
   const runtime = options.runtime ?? makeTestRuntime({ bootstrap: "provider" });
   const events: LandoEvent[] = [];
   const transcriptFrames: ScenarioTranscriptFrame[] = [];
@@ -883,54 +963,215 @@ const makeScenarioContext = (
     );
   let workingDirectory = testDir;
   const getWorkingDirectory = () => workingDirectory;
+  // A scenario never leaves its own workspace, whatever path a command names.
   const setWorkingDirectory = (path: string) => {
+    if (!isPathWithin(testDir, path)) {
+      throw new Error(`Scenario working directory ${path} is outside the scenario workspace ${testDir}.`);
+    }
     workingDirectory = path;
   };
 
-  return ScenarioContext.of({
+  const deferCleanup: ScenarioContext["deferCleanup"] = Effect.fnUntraced(function* <R>(
+    actions: ReadonlyArray<Effect.Effect<unknown, unknown, R>>,
+    isHidden: boolean,
+  ) {
+    let checkpoint: { readonly cwd: string; readonly frameIndex: number } | undefined;
+    const cleanup = Effect.gen(function* () {
+      let failure: Cause.Cause<unknown> | undefined;
+      const previousCwd = workingDirectory;
+      const end = transcriptFrames.length;
+      workingDirectory = checkpoint?.cwd ?? previousCwd;
+      try {
+        for (const action of actions) {
+          const exit = yield* Effect.exit(action);
+          if (Exit.isFailure(exit)) {
+            failure =
+              failure === undefined
+                ? annotateFailureRole(exit.cause, "cleanup")
+                : mergeFailure(failure, exit.cause, "cleanup");
+          }
+        }
+      } finally {
+        workingDirectory = previousCwd;
+        // Scope closes these in reverse order, so earlier frame indexes remain valid.
+        if (checkpoint !== undefined) {
+          const frames = transcriptFrames.splice(end);
+          transcriptFrames.splice(checkpoint.frameIndex, 0, ...frames);
+        }
+        appendFrame({ kind: "cleanup", command: [], exit: failure === undefined ? 0 : 1 });
+      }
+      if (failure !== undefined) return yield* Effect.failCause(failureDefectCause(failure));
+    });
+    yield* Effect.addFinalizer(() => (isHidden ? hidden(cleanup) : cleanup));
+    return () => {
+      checkpoint = { cwd: workingDirectory, frameIndex: transcriptFrames.length };
+    };
+  });
+
+  const gitEnv = {
+    GIT_CONFIG_GLOBAL: join(testDir, "host", "gitconfig"),
+    XDG_CONFIG_HOME: join(testDir, "host", "xdg"),
+  };
+  const env =
+    runnerKind === "e2e"
+      ? withRunEnv(options.e2eEnv ?? process.env, gitEnv)
+      : {
+          ...process.env,
+          ...gitEnv,
+          LANDO_USER_DATA_ROOT: join(testDir, "host", "data"),
+          LANDO_USER_CACHE_ROOT: join(testDir, "host", "cache"),
+          LANDO_USER_CONF_ROOT: join(testDir, "host", "config"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "host", "system-plugins"),
+        };
+  const runCli = createRunCli(
+    events,
+    appendFrame,
+    testDir,
+    getWorkingDirectory,
+    setWorkingDirectory,
+    runnerKind,
+    env,
+    options,
+  );
+  const context = ScenarioContext.of({
     guideId: options.guideId,
     scenarioId: options.scenarioId,
     layer: runnerKind === "e2e" ? "e2e" : "scenario",
     render: options.render ?? true,
-    variant: {},
+    variant: options.variant ?? {},
     testDir,
     runtime,
     vars: new Map(options.vars ?? []),
-    runCli: createRunCli(
-      events,
-      appendFrame,
-      getWorkingDirectory,
-      setWorkingDirectory,
-      runnerKind,
-      options.runCli,
-    ),
+    capture: makeScenarioCapture(),
+    runCli,
+    startCli: Effect.fn("ScenarioContext.startCli")(function* (command, startOptions) {
+      const args = yield* parseCommand(command);
+      let launcher: readonly string[];
+      if (runnerKind === "e2e") {
+        const { binary, exists } = yield* Effect.promise(() => compiledLauncher(env));
+        if (!exists) {
+          return yield* new ScenarioProcessError({
+            reason: "missing-binary",
+            message: `Compiled Lando binary not found: ${binary}`,
+            remediation: "Build Lando or select a compiled binary in LANDO_SCENARIO_E2E_BINARY.",
+            stderr: "",
+          });
+        }
+        launcher = [binary];
+      } else {
+        launcher = [
+          process.execPath,
+          "--no-env-file",
+          fileURLToPath(new URL("../../bin/lando.ts", import.meta.url)),
+        ];
+      }
+      return yield* startScenarioProcess(
+        scenarioChild([...launcher, ...args], {
+          cwd: getWorkingDirectory(),
+          env,
+          mode: runnerKind === "e2e" ? "compiled" : "host-only",
+        }),
+        {
+          command: args,
+          ...startOptions,
+          ...(hiddenDepth === 0
+            ? { record: (frame: ScenarioTranscriptFrame) => transcriptFrames.push(frame) }
+            : {}),
+        },
+      );
+    }),
     shell: (command) => Effect.fail(shellNotImplemented(command)),
     inspect: createInspect(testDir, events, transcriptFrames, appendFrame),
     hidden,
+    deferCleanup,
     events,
     transcript: {
       frames: transcriptFrames,
       append: (frame) => Effect.sync(() => appendFrame(frame)),
     },
     fixtures: {
-      use: createFixtureUse(options.guideId, testDir, setWorkingDirectory, appendFrame),
+      use: createFixtureUse(
+        options.guideId,
+        testDir,
+        setWorkingDirectory,
+        appendFrame,
+        options.repositoryRoot ?? repoRoot,
+      ),
     },
   });
+  if (runnerKind !== "e2e") return context;
+  return {
+    ...context,
+    fetch: Effect.fnUntraced(function* (props: Pick<FetchProps, "url" | "headers" | "method">) {
+      const info = hidden(context.runCli(["info", "--format=json"])).pipe(
+        mapFailures(
+          () =>
+            new ScenarioFetchError({
+              message: "Fetch could not run lando info to resolve the route.",
+              remediation: "Check that the guide can run `lando info --format=json` in the fixture.",
+            }),
+        ),
+        Effect.flatMap((run) =>
+          run.exitCode === 0
+            ? Effect.succeed(run.stdout)
+            : Effect.fail(
+                new ScenarioFetchError({
+                  message: `Fetch could not resolve the route: lando info exited with status ${run.exitCode}.`,
+                  remediation: "Run `lando info --format=json` in the fixture and resolve its error first.",
+                }),
+              ),
+        ),
+      );
+      const url = yield* resolveFetchUrl(props.url, info);
+      const ca = url.protocol === "https:" ? yield* readScenarioCa(getWorkingDirectory(), env) : undefined;
+      return yield* requestScenarioRoute(url, props, ca);
+    }),
+  } satisfies E2eScenarioContext;
 };
 
-const withScenarioContextInternal = <A, E, R>(
+// Drupal can leave sites/default read-only, blocking recursive removal.
+const removeScenarioDir = (dir: string) =>
+  rm(dir, { recursive: true, force: true }).catch(async () => {
+    await chmodTreeUserWritable(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+// Cleanup removes the app's containers, so a failed scenario records their logs in its transcript first.
+const recordServiceLogs = (context: ScenarioContext) =>
+  Effect.exit(context.runCli(["logs", "--tail=500"], { timeoutMs: SERVICE_LOGS_TIMEOUT_MS }));
+
+const withScenarioContextInternal = <A, E, R, WorkspaceError = never>(
   options: WithScenarioContextOptions,
-  runnerKind: ScenarioRunnerKind,
-  body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
+  runner: {
+    readonly kind: ScenarioRunnerKind;
+    readonly checkWorkspace?: (root: string) => Effect.Effect<void, WorkspaceError>;
+  },
+  body: (context: InternalScenarioContext) => Effect.Effect<A, E, R>,
+): Effect.Effect<
+  A,
+  E | Cause.UnknownError | WorkspaceError,
+  Exclude<Exclude<R, ScenarioContext>, Scope.Scope>
+> =>
   Effect.scoped(
     Effect.acquireRelease(
       Effect.tryPromise(() =>
-        mkdtemp(join(tmpdir(), `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        realpath(tmpdir()).then((root) =>
+          mkdtemp(join(root, `lando-scenario-${options.guideId}-${options.scenarioId}-`)),
+        ),
       ),
-      (testDir) => {
+      (testDir, exit) => {
         if (process.env.KEEP_SCENARIO_DIRS !== "1") {
-          return Effect.promise(() => rm(testDir, { recursive: true, force: true }));
+          return Effect.promise(() =>
+            removeScenarioDir(testDir).catch((error: unknown) => {
+              const ownershipFailed =
+                Exit.isFailure(exit) &&
+                exit.cause.reasons.some(
+                  (reason) => Cause.isFailReason(reason) && reason.error instanceof ScenarioOwnershipError,
+                );
+              // The ownership diagnostic already explains why the workspace could not be removed.
+              if (!ownershipFailed || !isPermissionDenied(error)) throw error;
+            }),
+          );
         }
         return process.env.LANDO_DOCS_SCENARIO_KEEP === "1"
           ? Console.log(`Scenario temp dir: ${testDir}`)
@@ -939,21 +1180,32 @@ const withScenarioContextInternal = <A, E, R>(
     ).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (testDir) {
-          const context = makeScenarioContext(options, testDir, runnerKind);
+          const context = makeScenarioContext(options, testDir, runner.kind);
           const startedAt = DateTime.formatIso(yield* DateTime.now);
           // Inner Effect.scoped is load-bearing: it closes the body's scope
-          // (running `addFinalizer` callbacks that push cleanup frames) BEFORE
-          // Effect.onExit fires persistTranscript. Do not remove.
+          // (running `addFinalizer` callbacks that push cleanup frames) before
+          // the ownership check and transcript persistence.
           return yield* Effect.scoped(
-            body(context).pipe(Effect.provideService(ScenarioContext, context)),
-          ).pipe(Effect.onExit((exit) => persistTranscript(context, startedAt, exit)));
+            body(context).pipe(
+              Effect.provideService(ScenarioContext, context),
+              Effect.onExit((exit) =>
+                runner.kind === "e2e" && Exit.isFailure(exit) ? recordServiceLogs(context) : Effect.void,
+              ),
+            ),
+          ).pipe(
+            Effect.onExit(() => runner.checkWorkspace?.(testDir) ?? Effect.void),
+            Effect.onExit((exit) =>
+              persistTranscript(context, startedAt, exit, options.repositoryRoot ?? repoRoot),
+            ),
+          );
         }),
       ),
     ),
   );
 
 /**
- * Runs a scenario body with a temporary context backed by the test-only fake runner.
+ * Runs a scenario body with a temporary context that dispatches the real CLI in process against
+ * the scenario's own in-memory provider.
  * The temp directory is cleaned up unless scenario preservation environment variables are set, and a transcript is persisted after the body exits.
  * @param options Context creation options for the guide scenario.
  * @param body Effectful scenario body that receives the created context.
@@ -963,7 +1215,7 @@ export const withScenarioContext = <A, E, R>(
   options: WithScenarioContextOptions,
   body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-  withScenarioContextInternal(options, "testOnlyFake", body);
+  withScenarioContextInternal(options, { kind: "testOnlyFake" }, body);
 
 /**
  * Factory for running scenario bodies against each supported runner.
@@ -980,7 +1232,7 @@ export const ScenarioContextFactory = {
     options: WithScenarioContextOptions,
     body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "scenario", body),
+    withScenarioContextInternal(options, { kind: "scenario" }, body),
   /**
    * Runs with the compiled binary e2e runner.
    * @param options Context creation options for the guide scenario.
@@ -989,11 +1241,22 @@ export const ScenarioContextFactory = {
    */
   e2e: <A, E, R>(
     options: WithScenarioContextOptions,
-    body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "e2e", body),
+    body: (context: E2eScenarioContext) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<
+    A,
+    E | Cause.UnknownError | ScenarioOwnershipError,
+    Exclude<Exclude<R, ScenarioContext>, Scope.Scope>
+  > =>
+    withScenarioContextInternal(
+      options,
+      { kind: "e2e", checkWorkspace: checkScenarioOwnership },
+      ({ fetch, ...context }) => {
+        if (fetch === undefined) throw new Error("The e2e runner must supply Fetch.");
+        return body({ ...context, fetch });
+      },
+    ),
   /**
-   * Runs with the deterministic fake runner used by unit tests.
+   * Runs the real CLI in process against the scenario's in-memory provider, as generated guides do.
    * @param options Context creation options for the guide scenario.
    * @param body Effectful scenario body that receives the created context.
    * @returns The body effect with fake scenario CLI behavior.
@@ -1002,5 +1265,5 @@ export const ScenarioContextFactory = {
     options: WithScenarioContextOptions,
     body: (context: ScenarioContext) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | Cause.UnknownError, Exclude<Exclude<R, ScenarioContext>, Scope.Scope>> =>
-    withScenarioContextInternal(options, "testOnlyFake", body),
+    withScenarioContextInternal(options, { kind: "testOnlyFake" }, body),
 } as const;

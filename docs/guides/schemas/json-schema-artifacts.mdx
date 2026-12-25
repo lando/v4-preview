@@ -3,7 +3,7 @@ id: json-schema-artifacts
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, schemas]
+tags: [docs, schemas]
 ---
 
 # JSON Schema artifacts
@@ -26,7 +26,12 @@ Every document under `dist/schemas/**` and `dist/command-schemas/**` is a
 draft 2020-12 schema (`https://json-schema.org/draft/2020-12/schema`) with
 shared definitions under `$defs`. The indexes (`dist/schemas/index.json` and
 `dist/command-schemas/index.json`) cover every public SDK registry entry and
-every exact canonical command id, while each schema file remains standalone.
+every exact canonical command id, including commands contributed by bundled
+plugins such as `db:export` and `schedule:list`, while each schema file
+remains standalone.
+The command index also carries `cli:help` (`dist/command-schemas/cli-help.json`),
+the result of `lando help --format=json`, so a client can validate the help
+catalog and its plugin rows the same way it validates any command result.
 
 Reach for these when you generate types, build a validator, or diff the
 contract between releases.
@@ -43,7 +48,7 @@ most IDE schema stores still speak draft-07:
 
 Schema snapshot codegen writes these files to `docs/public/schemas/` as
 gitignored, derived outputs. `bun run docs:build` regenerates them before
-Astro copies them to `/core4/schemas/` on the docs site.
+Astro copies them to `/v4-preview/schemas/` on the docs site.
 
 Both are closed objects (an unknown key is an error, matching
 `lando app:config:lint`) and carry generated descriptions, so hover text in
@@ -51,19 +56,24 @@ your editor reads the same as the schema reference.
 
 `landofile.schema.json` describes the file as authored, not as resolved. At a
 boolean, number, list, or object field it accepts the literal type or one
-whole-value `{{ ... }}` string, so `primary: "{{ recipe.primary }}"` and
-`httpPort: "{{ number(env.PORT) }}"` are valid; `primary: maybe` is not.
+whole-value `{{ ... }}` string, so `packageCache: "{{ recipe.packageCache }}"` and
+`httpPort: "{{ number(env.PORT) }}"` are valid; `packageCache: maybe` is not.
+The same rule applies inside a build declaration. For example, `build.args`
+can be `"{{ { MODE: env.BUILD_MODE } }}"` in the Landofile. The runtime schema
+checks the resulting argument map, not the expression that produced it. Use
+`dockerfile_inline` to write the Dockerfile text in the build declaration.
 That whole value is one interpolation and nothing else. Surrounding text,
 including spaces and a trailing newline, is rejected, so
 `"  {{ recipe.flag }}  "` fails at a typed field. `{{-` / `-}}` trim markers
 inside the braces stay allowed. Text fields take plain or interpolated text.
-The expression arm is the pattern `^\{\{-?(?:(?!\{\{|\}\})[\s\S])+?-?\}\}(?![\s\S])`. It
-doesn't parse the body, so it can't reject a plan-time scope like
-`{{ app.name }}` at a boolean field or a wrong helper type. A valid body that
-contains a quoted `}}` or adjacent object-closing braces, for example
-`{{ length({a:{b:1}}) }}`, is accepted by the loader and the
-[Standard Schema view](./standard-schema.mdx), but this pattern can't match
-it. Lint and Standard Schema catch the scope and helper gaps.
+The expression arm is a pattern that finds the end of the tag the way the
+parser does: quoted strings stay opaque, and object braces nest up to three
+levels, so `{{ length({a:{b:1}}) }}` and a quoted `}}` are accepted. It doesn't
+parse the body, so it can't reject a plan-time scope like `{{ app.name }}` at a
+boolean field or a wrong helper type. A tag that nests braces more than three
+levels deep is accepted by the loader and the
+[Standard Schema view](./standard-schema.mdx), but this pattern can't match it.
+Lint and Standard Schema catch the scope and helper gaps.
 
 `dist/schemas/landofile-shape.json` is the other side: the strict runtime
 shape with every expression already resolved. Validate authored YAML against
@@ -71,7 +81,7 @@ shape with every expression already resolved. Validate authored YAML against
 against `landofile-shape.json`.
 
 The docs build publishes the Landofile editor schema at
-`https://aaronfeledy.github.io/core4/schemas/landofile.schema.json`. The
+`https://lando.github.io/v4-preview/schemas/landofile.schema.json`. The
 SDK exports that URL as `LANDOFILE_EDITOR_SCHEMA_URL` from
 `@lando/sdk/schema`, and a test holds the two in agreement, so tooling
 imports the constant instead of hard-coding the string:
@@ -101,24 +111,31 @@ the editor pattern's limits; use lint or Standard Schema when you need expressio
 scope and helper-type validation.
 
 <Guide>
-  <Scenario id="editor-pattern-matches-whole-values" render={false} reason="Editor pattern rejects surrounding text">
+  <Scenario id="editor-pattern-matches-whole-values" render={false} reason="Editor pattern rejects surrounding text and reads quotes and nested braces">
     <Step name="check-editor-pattern">
       <Run
         runtime="library"
         code={`const { getEditorJsonSchema } = yield* Effect.promise(() => import("@lando/sdk/schema"));
 const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
-const text = JSON.stringify(getEditorJsonSchema("LandofileShape"));
 const bs = String.fromCharCode(92);
-const needle = "^" + bs + "{" + bs + "{";
-const encoded = JSON.stringify(needle).slice(1, -1);
-const start = text.indexOf(encoded);
-expect(start).toBeGreaterThan(-1);
-const end = text.indexOf('"', start);
-const source = JSON.parse('"' + text.slice(start, end) + '"');
-const pattern = new RegExp(source);
+const prefix = "^" + bs + "{" + bs + "{";
+const patterns = new Set<string>();
+const collect = (node: unknown): void => {
+  if (Array.isArray(node)) node.forEach(collect);
+  else if (typeof node === "object" && node !== null)
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "pattern" && typeof value === "string" && value.startsWith(prefix)) patterns.add(value);
+      else collect(value);
+    }
+};
+collect(getEditorJsonSchema("LandofileShape"));
+expect(patterns.size).toBe(1);
+const pattern = new RegExp([...patterns][0] ?? "");
 expect(pattern.test("{{ number(env.PORT) }}")).toBe(true);
 expect(pattern.test("  {{ recipe.flag }}  ")).toBe(false);
-expect(pattern.test("{{ length({a:{b:1}}) }}")).toBe(false);
+expect(pattern.test("{{ length({a:{b:1}}) }}")).toBe(true);
+expect(pattern.test('{{ eq("}}", "}}") }}')).toBe(true);
+expect(pattern.test("{{ length({a:{b:{c:{d:{}}}}}) }}")).toBe(false);
 const accepted = yield* Effect.promise(async () =>
   LandofileStandardSchema["~standard"].validate({
     name: "demo",

@@ -1,63 +1,16 @@
+import { describe, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-
-import { describe, expect, test } from "bun:test";
-
-type ChecksumResult = {
-  readonly entries: ReadonlyArray<{ readonly vendored: string; readonly ok: boolean }>;
-  readonly missing: ReadonlyArray<string>;
-  readonly unpinned: ReadonlyArray<string>;
-  readonly ok: boolean;
-};
-
-type ComposeFixtureModule = {
-  readonly ComposeFixturePinError: ErrorConstructor;
-  readonly composeFixtureSourceUrl: (ref: string, path: string) => string;
-  readonly listComposeFixtures: (options: {
-    readonly fixturesRoot: string;
-  }) => Promise<ReadonlyArray<string>>;
-  readonly parseComposeFixturePin: (value: unknown, pinPath: string) => unknown;
-  readonly verifyComposeFixtureChecksums: (paths: {
-    readonly pinPath: string;
-    readonly fixturesRoot: string;
-  }) => Promise<ChecksumResult>;
-};
-
-class ComposeFixtureModuleLoadError extends Error {
-  constructor() {
-    super("Invalid compose fixture module exports");
-    this.name = "ComposeFixtureModuleLoadError";
-  }
-}
-
-const isComposeFixtureModule = (value: unknown): value is ComposeFixtureModule =>
-  typeof value === "object" &&
-  value !== null &&
-  "ComposeFixturePinError" in value &&
-  typeof value.ComposeFixturePinError === "function" &&
-  "composeFixtureSourceUrl" in value &&
-  typeof value.composeFixtureSourceUrl === "function" &&
-  "listComposeFixtures" in value &&
-  typeof value.listComposeFixtures === "function" &&
-  "parseComposeFixturePin" in value &&
-  typeof value.parseComposeFixturePin === "function" &&
-  "verifyComposeFixtureChecksums" in value &&
-  typeof value.verifyComposeFixtureChecksums === "function";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const importedModule: unknown = await import(
-  pathToFileURL(resolve(repoRoot, "scripts/compose-fixtures.ts")).href
-);
-if (!isComposeFixtureModule(importedModule)) throw new ComposeFixtureModuleLoadError();
-const {
+import {
   ComposeFixturePinError,
   composeFixtureSourceUrl,
   listComposeFixtures,
   parseComposeFixturePin,
   verifyComposeFixtureChecksums,
-} = importedModule;
+} from "../../../scripts/compose-fixtures.ts";
+
+const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixturesRoot = resolve(repoRoot, "core/test/fixtures/compose");
 const pinPath = resolve(fixturesRoot, "pin.json");
 const ref = "7cc9c7ce7fa630fc8e250482e1feae397459352b";

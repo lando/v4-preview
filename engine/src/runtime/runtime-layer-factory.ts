@@ -1,5 +1,3 @@
-import { Context, type Layer } from "effect";
-
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import type {
   ConfigService,
@@ -7,14 +5,14 @@ import type {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Context, type Layer } from "effect";
 import type { GlobalConfigSnapshot } from "../services/config.ts";
 import type { LandoRuntimeOptions } from "./runtime-options.ts";
 
-export type RuntimeLayer =
-  | Layer.Layer<never>
-  | Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+export type RuntimeLayer = Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
 export type ProviderRuntimeLayer = Layer.Layer<
-  PathsService | RuntimeProviderRegistry | PluginRegistry,
+  PathsService | RuntimeProviderRegistry | PluginRegistry | PrivateFileAccessService,
   ConfigError | LandoRuntimeBootstrapError
 >;
 
@@ -23,6 +21,10 @@ type ProviderRuntimeOptions = LandoRuntimeOptions & { readonly bootstrap: "provi
 export class RuntimeLayerFactory extends Context.Service<
   RuntimeLayerFactory,
   {
+    readonly makeProviderInventory?: (
+      options: LandoRuntimeOptions,
+      snapshot?: GlobalConfigSnapshot["Service"],
+    ) => Layer.Layer<RuntimeProviderRegistry | PluginRegistry, unknown>;
     readonly make: {
       (options: ProviderRuntimeOptions, snapshot?: GlobalConfigSnapshot["Service"]): ProviderRuntimeLayer;
       (

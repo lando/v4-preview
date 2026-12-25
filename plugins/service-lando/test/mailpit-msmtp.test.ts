@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Option, Schema } from "effect";
-
 import { MailpitMsmtpBaseFamilyError } from "@lando/sdk/errors";
 import { ServiceConfig } from "@lando/sdk/schema";
 import type {
@@ -9,9 +7,11 @@ import type {
   AppFeatureServiceView,
   ServiceBuildStepIntent,
 } from "@lando/sdk/services";
+import { Cause, Effect, Option, Schema } from "effect";
 
 import { mailpitWireFeature } from "../src/app-features/mailpit.ts";
 import { PHP_FEATURE_ID } from "../src/services/php.ts";
+import { phpResolution } from "./support/php-resolution.ts";
 
 const unsupported = (name: string) => () => {
   throw new Error(`unexpected mutator ${name}`);
@@ -22,38 +22,45 @@ const view = (
   serviceType: string,
   config: Record<string, unknown>,
   featureIds: ReadonlyArray<string> = [],
-): AppFeatureServiceView => ({
-  serviceName,
-  serviceType,
-  base: "lando",
-  primary: false,
-  featureIds,
-  normalizedConfig: Schema.decodeUnknownSync(ServiceConfig)(config),
-});
+): AppFeatureServiceView => {
+  const normalizedConfig = Schema.decodeUnknownSync(ServiceConfig)(config);
+  return {
+    serviceName,
+    serviceType,
+    base: "lando",
+    primary: false,
+    featureIds,
+    normalizedConfig,
+    resolutionMetadata: featureIds.includes(PHP_FEATURE_ID)
+      ? phpResolution(normalizedConfig).metadata
+      : undefined,
+  };
+};
 
 const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
   const steps: ServiceBuildStepIntent[] = [];
-  const mutatorsFor = (target: AppFeatureServiceView): AppFeatureServiceMutators =>
-    ({
-      service: target,
-      addEnv: () => {},
-      addDependency: () => {},
-      addBuildStep: (step: ServiceBuildStepIntent) => {
-        steps.push(step);
-      },
-      addMount: unsupported("addMount"),
-      setAppMount: unsupported("setAppMount"),
-      addStorage: unsupported("addStorage"),
-      addHostAlias: unsupported("addHostAlias"),
-      setHealthcheck: unsupported("setHealthcheck"),
-      setReadiness: unsupported("setReadiness"),
-      setCerts: unsupported("setCerts"),
-      setEntrypoint: unsupported("setEntrypoint"),
-      setCommand: unsupported("setCommand"),
-      setArtifact: unsupported("setArtifact"),
-      setUser: unsupported("setUser"),
-      setWorkingDirectory: unsupported("setWorkingDirectory"),
-    }) as unknown as AppFeatureServiceMutators;
+  const mutatorsFor = (target: AppFeatureServiceView): AppFeatureServiceMutators => ({
+    service: target,
+    addEnv: () => {},
+    addDependency: () => {},
+    addBuildStep: (step: ServiceBuildStepIntent) => {
+      steps.push(step);
+    },
+    addMount: unsupported("addMount"),
+    setAppMount: unsupported("setAppMount"),
+    addStorage: unsupported("addStorage"),
+    addHostAlias: unsupported("addHostAlias"),
+    setHealthcheck: unsupported("setHealthcheck"),
+    setReadiness: unsupported("setReadiness"),
+    setCerts: unsupported("setCerts"),
+    setEntrypoint: unsupported("setEntrypoint"),
+    setCommand: unsupported("setCommand"),
+    setInit: unsupported("setInit"),
+    setArtifact: unsupported("setArtifact"),
+    setUser: unsupported("setUser"),
+    setWorkingDirectory: unsupported("setWorkingDirectory"),
+    setDocumentRoot: unsupported("setDocumentRoot"),
+  });
 
   const context: AppFeatureContext = {
     featureId: mailpitWireFeature.id,
@@ -61,13 +68,14 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/mail-demo",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
+    forEachMutable: (mutate) => {
       for (const target of views) mutate(mutatorsFor(target));
     },
     select: (name) => {
       const target = views.find((candidate) => candidate.serviceName === name);
       return target === undefined ? undefined : mutatorsFor(target);
     },
+    addClonedService: () => undefined,
   };
 
   return Effect.runPromiseExit(mailpitWireFeature.apply(context)).then((result) => ({ result, steps }));

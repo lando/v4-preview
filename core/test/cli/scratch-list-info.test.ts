@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { DateTime, Effect, Schema } from "effect";
-
+import { SCRATCH_DESIRED_PLAN_VERSION } from "@lando/engine/scratch-app/plan";
+import { type ScratchRegistryEntry, makeScratchRegistry } from "@lando/engine/scratch-app/registry";
+import { ProxyError } from "@lando/sdk/errors";
+import type { RouteEvidence, RoutePlan } from "@lando/sdk/schema";
 import {
   AbsolutePath,
   AppId,
@@ -15,18 +16,49 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { ScratchInfo, ScratchSummary } from "@lando/sdk/services";
-import { ScratchAppService } from "@lando/sdk/services";
-
-import { type ScratchRegistryEntry, makeScratchRegistry } from "@lando/engine/scratch-app/registry";
+import type { RouterServiceShape, ScratchInfo, ScratchSummary } from "@lando/sdk/services";
+import { RouterService, ScratchAppService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
+import { makeStateStore } from "@lando/state-store/service";
+import { Effect, Schema } from "effect";
 import {
   ScratchInfoResultSchema,
   ScratchListResultSchema,
   renderScratchInfoResult,
   renderScratchListResult,
+  scratchInfo,
+  scratchList,
 } from "../../src/cli/commands/scratch.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
+import { withService } from "../../src/testing/test-runtime.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
+
+const testRegistry = () => makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess }));
+
+/** Seeds pass through acquisition, as a real scratch start does, before their recorded status. */
+const seedRegistry = (entry: ScratchRegistryEntry) => {
+  const registry = testRegistry();
+  return registry.upsert("acquire", entry).pipe(Effect.andThen(registry.upsert("mark-running", entry)));
+};
+
+const seedScratchPlan = (instanceRoot: string, plan: AppPlan): Promise<void> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+      const bucket = yield* store.open({
+        root: { path: AbsolutePath.make(instanceRoot) },
+        key: "plan.bin",
+        schema: AppPlanSchema,
+        version: SCRATCH_DESIRED_PLAN_VERSION,
+        codec: "binary",
+        mode: 0o600,
+        onCorrupt: "quarantine",
+        onVersionMismatch: "discard",
+      });
+      yield* bucket.set(plan);
+    }),
+  );
 
 const fixtureDir = join(import.meta.dirname, "fixtures");
 
@@ -36,7 +68,7 @@ const listFixtureInput: ReadonlyArray<ScratchSummary> = [
     app: {
       kind: "scratch",
       id: "scratch-drupal-abc123",
-      root: AbsolutePath.make("/cache/scratch/scratch-drupal-abc123/root"),
+      root: AbsolutePath.make("/data/scratch/scratch-drupal-abc123/root"),
     },
     source: { kind: "fork" },
     mode: "full",
@@ -48,7 +80,7 @@ const listFixtureInput: ReadonlyArray<ScratchSummary> = [
     app: {
       kind: "scratch",
       id: "scratch-empty-def456",
-      root: AbsolutePath.make("/cache/scratch/scratch-empty-def456/root"),
+      root: AbsolutePath.make("/data/scratch/scratch-empty-def456/root"),
     },
     source: { kind: "recipe", ref: "empty" },
     mode: "full",
@@ -62,7 +94,7 @@ const infoFixtureInput: ScratchInfo = {
   app: {
     kind: "scratch",
     id: "scratch-drupal-abc123",
-    root: AbsolutePath.make("/cache/scratch/scratch-drupal-abc123/root"),
+    root: AbsolutePath.make("/data/scratch/scratch-drupal-abc123/root"),
   },
   source: { kind: "fork" },
   mode: "full",
@@ -90,6 +122,28 @@ describe("scratch list/info JSON renderer snapshots", () => {
     expect(Schema.encodeSync(ScratchInfoResultSchema)(infoFixtureInput)).toEqual(expected);
   });
 
+  test("list and info publish the config source kind without private provenance", () => {
+    const source = {
+      kind: "config" as const,
+      sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+      configDigest: `sha256:${"b".repeat(64)}`,
+      config: { command: "raw-private-command" },
+      sourceRoots: ["/private/source-grant"],
+      mountRoots: ["/private/mount-grant"],
+    };
+    const info = { ...infoFixtureInput, source };
+    const list = [{ ...infoFixtureInput, source }];
+    const expected = { kind: "config" } as const;
+    expect(Schema.encodeSync(ScratchListResultSchema)(list)[0]?.source).toEqual(expected);
+    expect(Schema.encodeSync(ScratchInfoResultSchema)(info).source).toEqual(expected);
+    expect(renderScratchListResult(list, "table")).toContain("\tconfig\t");
+    expect(renderScratchInfoResult(info, "table")).toContain("source: config");
+    for (const text of [renderScratchListResult(list, "table"), renderScratchInfoResult(info, "table")]) {
+      expect(text).not.toContain("raw-private-command");
+      expect(text).not.toContain("/private/");
+    }
+  });
+
   test("list table renderer surfaces id / source / mode / created / status", () => {
     const table = renderScratchListResult(listFixtureInput, "table");
     expect(table.split("\n")[0]).toBe("ID\tSOURCE\tMODE\tCREATED\tSTATUS");
@@ -108,36 +162,43 @@ describe("scratch list/info JSON renderer snapshots", () => {
   });
 });
 
-const withTempCache = async <T>(run: (cacheRoot: string) => Promise<T>): Promise<T> => {
-  const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-listinfo-")));
-  const previous = process.env.LANDO_USER_CACHE_ROOT;
+const withTempRoots = async <T>(
+  run: (roots: { readonly dataRoot: string; readonly cacheRoot: string }) => Promise<T>,
+): Promise<T> => {
+  const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-listinfo-data-")));
+  const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-listinfo-cache-")));
   try {
-    process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
-    return await run(cacheRoot);
+    return await withEnvVar("LANDO_USER_DATA_ROOT", dataRoot, () =>
+      withEnvVar("LANDO_USER_CACHE_ROOT", cacheRoot, () => run({ dataRoot, cacheRoot })),
+    );
   } finally {
-    if (previous === undefined) {
-      // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
-      delete process.env.LANDO_USER_CACHE_ROOT;
-    } else {
-      process.env.LANDO_USER_CACHE_ROOT = previous;
-    }
+    await rm(dataRoot, { recursive: true, force: true });
     await rm(cacheRoot, { recursive: true, force: true });
   }
 };
 
-const scratchRuntime = () => makeLandoRuntime({ bootstrap: "scratch" });
+const scratchRuntime = (router?: RouterServiceShape) =>
+  makeLandoRuntime({
+    bootstrap: "scratch",
+    ...(router === undefined
+      ? {}
+      : { plugins: { policy: "bundled-only", layers: [withService(RouterService, router)] } }),
+  });
 
-const runScratch = <A, E>(effect: Effect.Effect<A, E, ScratchAppService>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(scratchRuntime())));
+const runScratch = <A, E>(
+  effect: Effect.Effect<A, E, ScratchAppService>,
+  router?: RouterServiceShape,
+): Promise<A> => Effect.runPromise(effect.pipe(Effect.provide(scratchRuntime(router))));
 
-const seedEntry = (cacheRoot: string, overrides: Partial<ScratchRegistryEntry>): ScratchRegistryEntry => {
+const seedEntry = (dataRoot: string, overrides: Partial<ScratchRegistryEntry>): ScratchRegistryEntry => {
   const id = overrides.id ?? "scratch-seed-000000";
   return {
     id,
     source: { kind: "fork" },
     isolate: "full",
     detached: false,
-    rootPath: join(cacheRoot, "scratch", id, "root"),
+    rootPath: join(dataRoot, "scratch", id, "root"),
+    layout: "managed",
     status: "running",
     createdAt: "2026-05-31T18:00:00.000Z",
     updatedAt: "2026-05-31T18:00:00.000Z",
@@ -145,25 +206,17 @@ const seedEntry = (cacheRoot: string, overrides: Partial<ScratchRegistryEntry>):
   };
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-31T18:00:00Z"),
-  source: "scratch-list-info.test",
-  runtime: 4 as const,
-};
-
-const planWithDetails = (cacheRoot: string, id: string): AppPlan => {
+const planWithDetails = (dataRoot: string, id: string): AppPlan => {
   const appserverName = ServiceName.make("appserver");
   const databaseName = ServiceName.make("database");
-  const appserver: ServicePlan = {
+  const appserver: ServicePlan = makeServicePlanFixture({
     name: appserverName,
     type: "php",
     provider: ProviderId.make("lando"),
-    primary: true,
-    environment: {},
     mounts: [
       {
         type: "bind",
-        source: AbsolutePath.make(join(cacheRoot, "scratch", id, "root")),
+        source: AbsolutePath.make(join(dataRoot, "scratch", id, "root")),
         target: PortablePath.make("/app"),
         readOnly: false,
         excludes: [],
@@ -178,37 +231,21 @@ const planWithDetails = (cacheRoot: string, id: string): AppPlan => {
         readOnly: false,
       },
     ],
-    endpoints: [{ _tag: "internal", protocol: "http", port: 80, name: "web" }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  const database: ServicePlan = {
+    endpoints: [{ kind: "internal", protocol: "http", port: 80, name: "web" }],
+  });
+  const database: ServicePlan = makeServicePlanFixture({
     name: databaseName,
     type: "mariadb",
     provider: ProviderId.make("lando"),
-    primary: false,
-    environment: {},
-    mounts: [],
-    endpoints: [{ _tag: "internal", protocol: "tcp", port: 3306 }],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+    endpoints: [{ kind: "internal", protocol: "tcp", port: 3306 }],
+  });
+  return makeAppPlanFixture({
     id: AppId.make(id),
     name: id,
     slug: id,
-    root: AbsolutePath.make(join(cacheRoot, "scratch", id, "root")),
+    root: AbsolutePath.make(join(dataRoot, "scratch", id, "root")),
     provider: ProviderId.make("lando"),
     services: { [appserverName]: appserver, [databaseName]: database },
-    routes: [],
-    stores: [],
-    fileSync: [],
     networking: {
       perAppBridge: { name: `lando-${id}`, driver: "bridge" },
       sharedNetworkMembership: {
@@ -219,23 +256,20 @@ const planWithDetails = (cacheRoot: string, id: string): AppPlan => {
         },
       },
     },
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 describe("ScratchAppService list/info backed by the registry", () => {
   test("list derives attached / detached / orphan lifetime status", async () => {
-    await withTempCache(async (cacheRoot) => {
-      const registry = makeScratchRegistry(ownerOnlyFileAccess);
+    await withTempRoots(async ({ dataRoot }) => {
       await Effect.runPromise(
-        registry.upsert(seedEntry(cacheRoot, { id: "scratch-attached-000001", ownerPid: process.pid })),
+        seedRegistry(seedEntry(dataRoot, { id: "scratch-attached-000001", ownerPid: process.pid })),
       );
       await Effect.runPromise(
-        registry.upsert(seedEntry(cacheRoot, { id: "scratch-detached-000002", detached: true })),
+        seedRegistry(seedEntry(dataRoot, { id: "scratch-detached-000002", detached: true })),
       );
       await Effect.runPromise(
-        registry.upsert(seedEntry(cacheRoot, { id: "scratch-orphan-000003", ownerPid: 999_999_999 })),
+        seedRegistry(seedEntry(dataRoot, { id: "scratch-orphan-000003", ownerPid: 999_999_999 })),
       );
 
       const listed = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.list()));
@@ -249,25 +283,42 @@ describe("ScratchAppService list/info backed by the registry", () => {
     });
   });
 
+  test("list and info project config provenance from the retained registry", async () => {
+    await withTempRoots(async ({ dataRoot }) => {
+      const id = "scratch-config-000010";
+      const source = {
+        kind: "config" as const,
+        sourceRootIdentity: `sha256:${"a".repeat(64)}`,
+        configDigest: `sha256:${"b".repeat(64)}`,
+      };
+      await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id, source })));
+
+      const retained = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.info(id)));
+      const listed = await runScratch(scratchList());
+      const info = await runScratch(scratchInfo(id));
+
+      expect(retained.source).toEqual(source);
+      expect(listed.find((entry) => entry.id === id)?.source).toEqual({ kind: "config" });
+      expect(info.source).toEqual({ kind: "config" });
+    });
+  });
+
   test("info reads mounts, network membership, and endpoints from the cached plan", async () => {
-    await withTempCache(async (cacheRoot) => {
+    await withTempRoots(async ({ dataRoot }) => {
       const id = "scratch-detail-000004";
-      await Effect.runPromise(makeScratchRegistry(ownerOnlyFileAccess).upsert(seedEntry(cacheRoot, { id })));
-      const instanceRoot = join(cacheRoot, "scratch", id);
+      await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id })));
+      const instanceRoot = join(dataRoot, "scratch", id);
       await rm(instanceRoot, { recursive: true, force: true }).catch(() => undefined);
       await Bun.write(join(instanceRoot, ".keep"), "");
-      const plan = planWithDetails(cacheRoot, id);
-      await writeFile(
-        join(instanceRoot, "plan.bin"),
-        `${JSON.stringify(Schema.encodeSync(AppPlanSchema)(plan))}\n`,
-      );
+      const plan = planWithDetails(dataRoot, id);
+      await seedScratchPlan(instanceRoot, plan);
 
       const info = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.info(id)));
       expect(info.status).toBe("attached");
       expect(info.mounts).toContainEqual({
         service: "appserver",
         target: "/app",
-        source: join(cacheRoot, "scratch", id, "root"),
+        source: join(dataRoot, "scratch", id, "root"),
         kind: "app",
         readOnly: false,
       });
@@ -294,11 +345,9 @@ describe("ScratchAppService list/info backed by the registry", () => {
   });
 
   test("info degrades gracefully to empty detail when no plan is cached", async () => {
-    await withTempCache(async (cacheRoot) => {
+    await withTempRoots(async ({ dataRoot }) => {
       const id = "scratch-noplan-000005";
-      await Effect.runPromise(
-        makeScratchRegistry(ownerOnlyFileAccess).upsert(seedEntry(cacheRoot, { id, detached: true })),
-      );
+      await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id, detached: true })));
       const info = await runScratch(Effect.flatMap(ScratchAppService, (service) => service.info(id)));
       expect(info.status).toBe("detached");
       expect(info.mounts).toEqual([]);
@@ -306,4 +355,141 @@ describe("ScratchAppService list/info backed by the registry", () => {
       expect(info.endpoints).toEqual([]);
     });
   });
+
+  const route = (service: string, hostname: string): RoutePlan => ({
+    priority: 2,
+    hostname,
+    scheme: "http",
+    service: ServiceName.make(service),
+    backend: { service: ServiceName.make(service), protocol: "http", port: 80 },
+  });
+  const routes = [
+    { ...route("appserver", "appserver.scratch-routes-000006.lndo.site"), pathPrefix: "/hello" },
+    route("database", "admin.scratch-routes-000006.lndo.site"),
+    route("appserver", "*.scratch-routes-000006.lndo.site"),
+  ];
+  const observing = (observeRoutes: RouterServiceShape["observeRoutes"]): RouterServiceShape => ({
+    ...makeTestRouterService(),
+    id: "test",
+    observeRoutes,
+  });
+  const confirmed =
+    (only: ReadonlyArray<RoutePlan>): RouterServiceShape["observeRoutes"] =>
+    () =>
+      Effect.succeed({
+        configuredAuthorities: [],
+        observation: {
+          status: "present",
+          publications: only.map((entry) => ({
+            route: entry,
+            authority: { scheme: "http", hostname: entry.hostname, port: 38080 },
+          })),
+        },
+      } satisfies RouteEvidence);
+
+  interface InfoRoutesCase {
+    readonly router: RouterServiceShape;
+    readonly plan?: Partial<Pick<AppPlan, "router" | "routes">>;
+    readonly expected: typeof ScratchInfoResultSchema.Encoded.routes;
+    readonly routeLines?: readonly string[];
+  }
+  const appserverRoute = {
+    service: "appserver",
+    host: "appserver.scratch-routes-000006.lndo.site",
+    protocol: "http",
+    port: 38080,
+    pathPrefix: "/hello",
+    hostMatch: "exact",
+    url: "http://appserver.scratch-routes-000006.lndo.site:38080/hello",
+  } as const;
+  const infoRoutesCases: ReadonlyArray<readonly [string, InfoRoutesCase]> = [
+    [
+      "every route the router confirms",
+      {
+        router: observing(confirmed(routes)),
+        expected: [
+          appserverRoute,
+          {
+            service: "database",
+            host: "admin.scratch-routes-000006.lndo.site",
+            protocol: "http",
+            port: 38080,
+            pathPrefix: "",
+            hostMatch: "exact",
+            url: "http://admin.scratch-routes-000006.lndo.site:38080",
+          },
+          {
+            service: "appserver",
+            host: "*.scratch-routes-000006.lndo.site",
+            protocol: "http",
+            port: 38080,
+            pathPrefix: "",
+            hostMatch: "pattern",
+          },
+        ],
+        routeLines: [
+          "routes:",
+          "  appserver http://appserver.scratch-routes-000006.lndo.site:38080/hello",
+          "  database http://admin.scratch-routes-000006.lndo.site:38080",
+          "  appserver *.scratch-routes-000006.lndo.site:38080 [http pattern]",
+        ],
+      },
+    ],
+    [
+      "only the routes the router confirms",
+      {
+        router: observing(confirmed(routes.slice(0, 1))),
+        expected: [appserverRoute],
+      },
+    ],
+    [
+      "no routes when the router cannot confirm them",
+      {
+        router: observing(() =>
+          Effect.succeed({ configuredAuthorities: [], observation: { status: "unknown" } }),
+        ),
+        expected: [],
+      },
+    ],
+    [
+      "no routes when observation fails",
+      {
+        router: observing(() =>
+          Effect.fail(new ProxyError({ proxyId: "test", message: "down", remediation: "Start the router." })),
+        ),
+        expected: [],
+      },
+    ],
+    [
+      "no routes field when routing is disabled",
+      { router: observing(confirmed(routes)), plan: { router: { enabled: false } }, expected: undefined },
+    ],
+    [
+      "no routes field when the scratch declares no routes",
+      { router: observing(confirmed(routes)), plan: { routes: [] }, expected: undefined },
+    ],
+  ];
+
+  test.each(infoRoutesCases)(
+    "info reports %s",
+    async (_label, { router, plan: overrides, expected, routeLines }) => {
+      await withTempRoots(async ({ dataRoot }) => {
+        const id = "scratch-routes-000006";
+        await Effect.runPromise(seedRegistry(seedEntry(dataRoot, { id })));
+        const instanceRoot = join(dataRoot, "scratch", id);
+        await Bun.write(join(instanceRoot, ".keep"), "");
+        await seedScratchPlan(instanceRoot, { ...planWithDetails(dataRoot, id), routes, ...overrides });
+
+        const info = await runScratch(
+          Effect.flatMap(ScratchAppService, (service) => service.info(id)),
+          router,
+        );
+        expect(Schema.encodeSync(ScratchInfoResultSchema)(info).routes).toStrictEqual(expected);
+        if (routeLines !== undefined)
+          expect(renderScratchInfoResult(info).split("\n").slice(-routeLines.length)).toEqual([
+            ...routeLines,
+          ]);
+      });
+    },
+  );
 });

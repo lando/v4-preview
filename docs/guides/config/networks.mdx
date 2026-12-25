@@ -3,7 +3,7 @@ id: networks
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 90000
-tags: [beta, docs, config, compose, networking]
+tags: [docs, config, compose, networking]
 ---
 
 # Reach another project's services
@@ -63,7 +63,7 @@ lando app:config:lint --format=json
 lando app:config --format=json
 ```
 
-In the resolved config, `mailpit` has `"type": "compose"`, its bind source is `./mailstack/data`, and `envFile` is `./mailstack/.env.mail`, both rebased onto the app root. Run `lando start` once for the whole app instead of a separate `docker compose up`.
+In the resolved config, `mailpit` has `"type": "compose"`, its bind source is `./mailstack/data`, and `env_file` is `./mailstack/.env.mail`, both rebased onto the app root. Run `lando start` once for the whole app instead of a separate `docker compose up`.
 
 ## Join the stack's network
 
@@ -120,13 +120,26 @@ A supported way to run `docker compose` projects on Lando's own engine is still 
 
 ## How the two spellings relate
 
-A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so `networks: [backend]` and `networks: { backend: {} }` mean the same thing. Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so these two mean the same thing:
 
-The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. `default: { aliases: [frontend] }` adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
+```yaml
+services:
+  web:
+    networks: [backend]
+  worker:
+    networks:
+      backend: {}
+```
+
+Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+
+The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. Setting `networks.default.aliases` to `[frontend]` on a service adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
 
 Network keys start with a letter or digit and use only letters, digits, `_`, `.`, and `-`.
 
 `aliases` is the only attachment option. `ipv4_address`, `ipv6_address`, `mac_address`, `link_local_ips`, `driver_opts`, `priority`, `gw_priority`, and `interface_name` fail lint with the remediation `Lando doesn't pin network addresses or interface settings. Remove networks.*.<field> and reach the service by its name or an alias.`
+
+`use_service_name_alias` fails lint too, with its own remediation: `Remove networks.*.use_service_name_alias. Lando registers the service name on the app network only; add a name on another network with aliases.` [Names on an extra network](#names-on-an-extra-network) explains why.
 
 ## Membership is additive
 
@@ -175,7 +188,7 @@ On every extra network a member is reachable as `<service>.<app>.internal` plus 
 - two joined entries that resolve to the same network, for example two external entries with the same `name`
 - a key with characters outside letters, digits, `_`, `.`, and `-`
 
-Attachment fields other than `aliases` are rejected Compose keys, reported under `landofile.compose-rejection` at the field's path with the remediation above.
+Attachment fields other than `aliases` are rejected Compose keys, reported under `landofile.compose-rejection` at the field's path with its remediation from [How the two spellings relate](#how-the-two-spellings-relate).
 
 Lint also reports provider capability problems under `landofile.capability`, such as a Compose field the selected provider can't realize, without starting anything. When Lando can't determine the provider's capabilities offline, it adds one warning saying those checks run at `lando start`. Whether an external network exists is still a start-time check; lint has no engine to ask.
 
@@ -191,7 +204,7 @@ Lint also reports provider capability problems under `landofile.capability`, suc
     <Step name="inspect-resolved-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"mailpit\":\\s*\\{\\s*\"type\":\\s*\"compose\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"envFile\":\\s*\\[\\s*\"\\./mailstack/\\.env\\.mail\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"env_file\":\\s*\\[\\s*\"\\./mailstack/\\.env\\.mail\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"source\":\\s*\"\\./mailstack/data\",\\s*\"target\":\\s*\"/data\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"volume\",\\s*\"source\":\\s*\"pgdata\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/data\"[\\s\\S]*?\"appMount\":\\s*false" } }} />
@@ -275,11 +288,26 @@ Lint also reports provider capability problems under `landofile.capability`, suc
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="service-name-alias-fails-lint" render={false} reason="Regression: lint rejects use_service_name_alias at its path with the naming remediation.">
+    <Step name="scaffold">
+      <UseFixture name="networks-service-name-alias" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.compose-rejection\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"networks\",\\s*\"backend\",\\s*\"use_service_name_alias\"\\s*\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Remove networks\\.\\*\\.use_service_name_alias\\. Lando registers the service name on the app network only; add a name on another network with aliases\\." } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Tear down
 
-`lando destroy -y` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
+`lando destroy --keep-data` removes the app's containers and its app-owned networks, including `lando-networks-demo_backend`. The external `mailstack_default` network and the project that owns it are untouched.
 
 ## Next
 

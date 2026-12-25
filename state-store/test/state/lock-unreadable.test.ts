@@ -1,133 +1,78 @@
 import { expect, spyOn, test } from "bun:test";
-import * as fs from "node:fs/promises";
-import { chmod, chown, lstat, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import * as fs from "node:fs";
+import { chmod, chown, lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
+import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
+import { lockTestAccess } from "./lock-test-access.ts";
 
-test("preserves a live replacement inode during unreadable stale takeover", async () => {
-  // Given an old unreadable inode replaced while its record is being read
-  const dir = await mkdtemp(join(tmpdir(), "lando-lock-replacement-"));
-  const path = join(dir, "transaction.lock");
-  await writeFile(path, "");
-  await chmod(path, 0);
-  await utimes(path, new Date(0), new Date(0));
-  const replacement = JSON.stringify({ pid: process.pid, token: "replacement", createdAt: 0 });
-  const readSpy = spyOn(fs, "readFile").mockImplementationOnce(async () => {
-    await fs.rename(path, join(dir, "original"));
-    await writeFile(path, replacement, { mode: 0o600 });
-    await utimes(path, new Date(0), new Date(0));
-    throw Object.assign(new Error("unreadable lock"), { code: "EACCES" });
-  });
+const sentinelFor = (dir: string) => join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`);
+
+test("stale diagnostic bytes alone never block a kernel acquisition", async () => {
+  // Diagnostic record is never reclaim authority; a free kernel lock acquires.
+  const dir = await mkdtemp(join(tmpdir(), "lando-lock-unreadable-"));
+  const path = sentinelFor(dir);
+  await writeFile(path, "{not-json", { mode: 0o600 });
   try {
-    // When stale takeover rechecks identity before unlinking
-    const result = await Effect.runPromise(
-      Effect.result(
-        Effect.acquireUseRelease(
-          acquireAdvisoryLockAt(path, "test", {
-            expireLiveOwner: false,
-            privateFileAccess: ownerOnlyFileAccess,
-          }),
-          () => Effect.void,
-          (lock) => lock.release,
-        ),
+    await Effect.runPromise(
+      Effect.scoped(
+        acquireAdvisoryLockAt(path, "test", {
+          privateFileAccess: lockTestAccess,
+          timeoutMs: 2_000,
+        }),
       ),
     );
-    // Then the valid live replacement is never deleted
-    expect(result._tag).toBe("Failure");
-    expect(await fs.readFile(path, "utf8")).toBe(replacement);
   } finally {
-    readSpy.mockRestore();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-for (const old of [true, false]) {
-  test.skipIf(process.platform === "win32")(
-    `mode-000 empty lock is ${old ? "reclaimed when old" : "preserved when fresh"}`,
-    async () => {
-      // Given an owner-owned regular lock interrupted before its chmod
-      const dir = await mkdtemp(join(tmpdir(), "lando-unreadable-lock-"));
-      const path = join(dir, "transaction.lock");
-      await writeFile(path, "");
-      await chmod(path, 0);
-      if (old) await utimes(path, new Date(0), new Date(0));
-      const before = await lstat(path);
-      try {
-        // When a non-expiring acquisition encounters the unreadable lock
-        const result = await Effect.runPromise(
-          Effect.result(
-            Effect.acquireUseRelease(
-              acquireAdvisoryLockAt(path, "test", {
-                expireLiveOwner: false,
-                privateFileAccess: ownerOnlyFileAccess,
-              }),
-              () => Effect.void,
-              (lock) => lock.release,
-            ),
-          ),
-        );
-        // Then only an old artifact is reclaimed, and a fresh inode is untouched
-        expect(result._tag).toBe(old ? "Success" : "Failure");
-        if (old) await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
-        else {
-          const after = await lstat(path);
-          expect({ ino: after.ino, mode: after.mode, size: after.size }).toEqual({
-            ino: before.ino,
-            mode: before.mode,
-            size: before.size,
-          });
-        }
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    },
-  );
-}
-
-for (const kind of ["symlink", "directory", "foreign-owner"] as const) {
+for (const [kind, defect] of [
+  ["symlink", "a symbolic link"],
+  ["directory", "not a regular file"],
+  ["foreign-owner", "owned by another user"],
+] as const) {
   test.skipIf(kind === "foreign-owner" && process.getuid?.() !== 0)(
-    `preserves an old ${kind} lock artifact`,
+    `refuses an unsafe ${kind} lock path without mutating it`,
     async () => {
-      // Given a stale artifact that cannot establish private regular-file ownership
-      const dir = await mkdtemp(join(tmpdir(), "lando-foreign-lock-"));
-      const path = join(dir, "transaction.lock");
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-foreign-lock-")));
+      const path = sentinelFor(dir);
       const target = join(dir, "target");
       switch (kind) {
         case "symlink":
           await writeFile(target, "");
-          await utimes(target, new Date(0), new Date(0));
           await symlink(target, path);
           break;
         case "directory":
           await mkdir(path);
           break;
         case "foreign-owner":
-          await writeFile(path, "");
-          await chmod(path, 0);
+          await writeFile(path, "", { mode: 0o600 });
           await chown(path, 65_534, 65_534);
           break;
       }
-      if (kind !== "symlink") await utimes(path, new Date(0), new Date(0));
       const before = await lstat(path);
       try {
-        // When non-expiring acquisition considers stale takeover
         const result = await Effect.runPromise(
           Effect.result(
-            Effect.acquireUseRelease(
+            Effect.scoped(
               acquireAdvisoryLockAt(path, "test", {
-                expireLiveOwner: false,
-                privateFileAccess: ownerOnlyFileAccess,
+                privateFileAccess: lockTestAccess,
+                timeoutMs: 200,
               }),
-              () => Effect.void,
-              (lock) => lock.release,
             ),
           ),
         );
-        // Then the foreign inode and its ownership/type remain unchanged
-        expect(result._tag).toBe("Failure");
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            reason: "path",
+            path,
+            remediation: expect.stringContaining(`Lock path ${path} is ${defect}`),
+          },
+        });
         const after = await lstat(path);
         expect({ ino: after.ino, uid: after.uid, mode: after.mode }).toEqual({
           ino: before.ino,
@@ -135,8 +80,73 @@ for (const kind of ["symlink", "directory", "foreign-owner"] as const) {
           mode: before.mode,
         });
       } finally {
+        if (kind === "foreign-owner") await chmod(path, 0o600).catch(() => undefined);
         await rm(dir, { recursive: true, force: true });
       }
     },
   );
+}
+
+// A releasing POSIX holder unlinks its sentinel, so a waiter's stat can report a link count of 0.
+for (const phase of ["before open", "after the lock is granted"] as const) {
+  for (const [nlink, outcome, expected] of [
+    [
+      0,
+      "retries until the deadline",
+      { _tag: "Failure", failure: { reason: "lock", lockFailure: "timeout" } },
+    ],
+    [1, "acquires", { _tag: "Success" }],
+    [
+      2,
+      "is refused as a hard link",
+      {
+        _tag: "Failure",
+        failure: { reason: "path", remediation: expect.stringContaining("is hard-linked to another file") },
+      },
+    ],
+  ] as const) {
+    test(`a sentinel stat with link count ${nlink} ${phase} ${outcome}`, async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lock-nlink-")));
+      const path = sentinelFor(dir);
+      await writeFile(path, "", { mode: 0o600 });
+      let handleOpen = false;
+      const realLstat = fs.lstatSync;
+      const lstatSpy = spyOn(fs, "lstatSync").mockImplementation(((
+        target: fs.PathLike,
+        options?: fs.StatSyncOptions,
+      ) => {
+        const stat = realLstat(target, options);
+        const faked =
+          target === path && stat !== undefined && handleOpen === (phase === "after the lock is granted");
+        return faked ? Object.assign(stat, { nlink }) : stat;
+      }) as typeof fs.lstatSync);
+      const load = async () => {
+        const open = await nativeLock();
+        return (lockPath: string) => {
+          const handle = open(lockPath);
+          handleOpen = true;
+          return {
+            ...handle,
+            close: () => {
+              handleOpen = false;
+              handle.close();
+            },
+          };
+        };
+      };
+      try {
+        const result = await Effect.runPromise(
+          Effect.result(
+            Effect.scoped(
+              acquireAdvisoryLockAt(path, "test", { privateFileAccess: lockTestAccess, timeoutMs: 100 }),
+            ),
+          ).pipe(Effect.provideService(NativeLockLoader, load)),
+        );
+        expect(result).toMatchObject(expected);
+      } finally {
+        lstatSpy.mockRestore();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
 }

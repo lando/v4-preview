@@ -4,8 +4,6 @@ import { join, relative, resolve } from "node:path";
 
 const cliRoot = resolve(import.meta.dirname, "../../src/cli");
 
-const CARVE_OUTS = new Set([resolve(cliRoot, "pre-renderer.ts")]);
-
 const DIRECT_WRITE = /\bconsole\.(log|error|warn|info|debug)\s*\(|\bprocess\.(stdout|stderr)\.write\s*\(/;
 
 const collectTsFiles = async (dir: string): Promise<ReadonlyArray<string>> => {
@@ -23,11 +21,10 @@ const collectTsFiles = async (dir: string): Promise<ReadonlyArray<string>> => {
 };
 
 describe("CLI command-boundary direct-write canary (US-157 zero-state)", () => {
-  test("no console.* or process.std*.write outside the fast-path carve-outs", async () => {
+  test("no console.* or process.std*.write in CLI source", async () => {
     const files = await collectTsFiles(cliRoot);
     const offenders: string[] = [];
     for (const file of files) {
-      if (CARVE_OUTS.has(file)) continue;
       const source = await Bun.file(file).text();
       source.split("\n").forEach((line, index) => {
         if (DIRECT_WRITE.test(line)) {

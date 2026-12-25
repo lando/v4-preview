@@ -1,19 +1,19 @@
-import { Semaphore } from "effect";
-import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
-
 import type { RendererNarrationIO } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
+import { DateTime, Effect, Fiber, Layer, Option, Queue, Semaphore } from "effect";
 
-import { renderLandoLine } from "./format.ts";
 import { TaskTreeInputController } from "./keybindings.ts";
+import { startLineNarration } from "./line-narrator.ts";
 import type { LiveRegionControllerOptions } from "./opentui/live-region-controller.ts";
 import {
   claimOpenTuiDegradationNotice,
   recordOpenTuiSubstrateFailure,
 } from "./opentui/substrate-availability.ts";
 import { outputJournalFor } from "./renderer-output-journal.ts";
-import { type SessionSubstrate, commitOpenSession, routeSessionEvent } from "./task-tree-session-consume.ts";
+import { isProvisionalStartupCommand } from "./task-tree-provisional.ts";
+import { QuietTreeLedger } from "./task-tree-quiet.ts";
 import { type TaskTreeSession, idleSession, shouldFlushSessionOnDispose } from "./task-tree-session.ts";
+import { type SessionSubstrate, commitOpenSession, routeSessionEvent } from "./task-tree-session-consume.ts";
 import { type LiveRegionHandle, makeTaskTreeSubstrateHandler } from "./task-tree-substrate-handler.ts";
 import { createToolingStatusPainter } from "./tooling-status.ts";
 import { makeTranscriptTailController } from "./transcript-tail-controller.ts";
@@ -44,6 +44,7 @@ export const layer = (
   createLiveRegion: (options: LiveRegionControllerOptions) => Promise<LiveRegionHandle>,
   raiseInterrupt: () => void,
   prefetchLiveRegion: () => void,
+  color: boolean,
 ): Layer.Layer<never, never, EventService | TranscriptTailReader> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -60,15 +61,15 @@ export const layer = (
       let handleResize = (_width: number, _height: number): void => {};
       let unsubscribe: (() => void) | undefined;
       let session: TaskTreeSession = idleSession();
-      const toolingStatus = createToolingStatusPainter(undefined, () => closing);
-      let active:
-        | (SessionSubstrate & { readonly dispose: () => void; readonly hasTasks: () => boolean })
-        | undefined;
-
-      const line = (event: LandoEvent): void => {
-        const text = renderLandoLine(event, true, io.terminalColumns);
-        if (text !== null) journal.writeStderr(`${text}\n`);
-      };
+      const toolingStatus = createToolingStatusPainter(color, undefined, () => closing);
+      let active: (SessionSubstrate & { readonly dispose: () => void }) | undefined;
+      // Fed every event. Those with no live region to paint are narrated as piped output is.
+      const ledger = new QuietTreeLedger();
+      const line = yield* startLineNarration(io, {
+        color,
+        ledger,
+        write: (text) => journal.writeNarration(text),
+      });
       const reportDegradation = Effect.suspend(() => {
         const cause = claimOpenTuiDegradationNotice();
         return cause === undefined
@@ -94,6 +95,7 @@ export const layer = (
         const acquired = yield* Effect.tryPromise(() =>
           createLiveRegion({
             stdout,
+            noColor: !color,
             width: io.terminalColumns ?? 80,
             height: io.terminalRows ?? 24,
             onResize: (width, height) => handleResize(width, height),
@@ -114,9 +116,8 @@ export const layer = (
           renderFooter,
           openSession,
           closeSession,
-          hasTasks,
           dispose,
-        } = makeTaskTreeSubstrateHandler(io, controller);
+        } = makeTaskTreeSubstrateHandler(io, controller, { color, ledger });
         const transcriptTail = yield* makeTranscriptTailController({
           reader: transcriptReader,
           viewModel,
@@ -227,13 +228,13 @@ export const layer = (
           });
         }
         active = {
+          color,
           controller,
           consume,
           dispose,
           viewModel,
           openSession,
           closeSession,
-          hasTasks,
           transcriptTail,
         };
         journal.attach(controller);
@@ -271,17 +272,18 @@ export const layer = (
           unsubscribe?.();
           yield* Fiber.interrupt(fiber);
           const remaining = yield* Queue.clear(queue).pipe(Effect.option);
-          if (Option.isSome(remaining)) {
-            for (const event of remaining.value) yield* serialized(consume(event));
-          }
           toolingStatus.stop();
+          const queued = Option.isSome(remaining) ? remaining.value : [];
+          // Drain in publication order: a warning queued before a later task event must not be
+          // moved behind it, and the still-open final frame commits only after everything drains.
+          for (const event of queued) yield* serialized(consume(event));
           const substrate = active;
+          if (substrate !== undefined && shouldFlushSessionOnDispose(session)) {
+            session = yield* serialized(commitOpenSession(session, substrate, recordOpenTuiSubstrateFailure));
+          }
           if (substrate !== undefined) {
-            if (shouldFlushSessionOnDispose(session, substrate.hasTasks())) {
-              session = yield* serialized(
-                commitOpenSession(session, substrate, recordOpenTuiSubstrateFailure),
-              );
-            }
+            if (session.kind === "armed" && isProvisionalStartupCommand(session.commandId))
+              substrate.controller.clearFooter();
             journal.detach(substrate.controller);
             yield* serialized(substrate.transcriptTail.close);
             substrate.dispose();

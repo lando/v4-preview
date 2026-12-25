@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { mergeLandofiles } from "@lando/sdk/landofile";
 import { ConfigTranslateInput, LandofileAuthoringFragment } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 
@@ -52,7 +51,7 @@ describe("bundled lando3 recipe lowering", () => {
     );
     const services = asRecord(merged.services);
     expect(services).not.toHaveProperty("cache");
-    expect(asRecord(services.appserver).dependsOn).toEqual(["database"]);
+    expect(asRecord(services.appserver).depends_on).toEqual(["database"]);
     expect(asRecord(services.database).type).toBe("mariadb");
     expect(asRecord(merged.recipe).options).toMatchObject({ redis: false, php: "8.4" });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(

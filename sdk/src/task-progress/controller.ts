@@ -1,5 +1,6 @@
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 
+import type { TaskCompleteEvent, TaskTreeChild } from "../events/task.ts";
 import type { AbsolutePath } from "../schema/primitives.ts";
 import {
   type ProgressEmitter,
@@ -14,13 +15,8 @@ import {
 
 export const startChildTaskId = (parentId: string, localId: string): string => `${parentId}:${localId}`;
 
-export interface TaskSpec {
-  readonly id: string;
-  readonly label: string;
-}
-
-export interface TaskTreeSummaries {
-  readonly success: string;
+export interface TaskTreeSummaries<A> {
+  readonly success: (result: A) => string;
   readonly failure: string;
   readonly interrupt: string;
 }
@@ -40,14 +36,19 @@ export interface TaskTreeController {
   readonly childId: (localId: string) => string;
   readonly start: Effect.Effect<void>;
   readonly startTask: (localId: string, options?: TaskStartOptions) => Effect.Effect<void>;
-  readonly completeTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
+  readonly completeTask: (
+    localId: string,
+    summary?: string,
+    durationMs?: number,
+    disposition?: TaskCompleteEvent["disposition"],
+  ) => Effect.Effect<void>;
   /** Settle a child as complete-with-warnings: counted as succeeded, painted as a warning. */
   readonly warnTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
   /**
    * Settle a child with a neutral, reader-owned result (an app answered with an
    * error, for example): counted as succeeded, painted as neither success nor warning.
    */
-  readonly infoTask: (localId: string, summary?: string, durationMs?: number) => Effect.Effect<void>;
+  readonly infoTask: TaskTreeController["completeTask"];
   readonly failTask: (localId: string, summary?: string, options?: TaskFailOptions) => Effect.Effect<void>;
   readonly detail: (localId: string, stream: "stdout" | "stderr", line: string) => Effect.Effect<void>;
   readonly settleSuccess: (summary: string, durationMs?: number) => Effect.Effect<void>;
@@ -59,7 +60,7 @@ export interface TaskTreeController {
 export interface MakeTaskTreeArgs {
   readonly parentId: string;
   readonly label: string;
-  readonly children: ReadonlyArray<TaskSpec>;
+  readonly children: ReadonlyArray<TaskTreeChild>;
   readonly mode?: "list" | "grid";
   readonly prefixChildIds?: boolean;
   readonly now?: () => number;
@@ -87,7 +88,10 @@ export const makeTaskTree = (
     localId: string,
     outcome: "complete" | "fail",
     summary?: string,
-    options?: TaskFailOptions & { readonly outcome?: TaskOutcome },
+    options?: TaskFailOptions & {
+      readonly outcome?: TaskOutcome;
+      readonly disposition?: TaskCompleteEvent["disposition"];
+    },
   ): Effect.Effect<void> => {
     if (succeeded.has(localId) || failed.has(localId)) return Effect.void;
     const taskId = childId(localId);
@@ -99,6 +103,7 @@ export const makeTaskTree = (
         return publishTaskComplete(events, {
           taskId,
           ...(summary === undefined ? {} : { summary }),
+          ...(options?.disposition === undefined ? {} : { disposition: options.disposition }),
           ...(options?.outcome === undefined ? {} : { outcome: options.outcome }),
           durationMs,
         });
@@ -130,29 +135,45 @@ export const makeTaskTree = (
     });
   };
 
-  const closeTree = (summary?: string, durationMs?: number): Effect.Effect<void> =>
+  const closeTree = (
+    summary?: string,
+    durationMs?: number,
+    outcome?: "failure" | "interrupted",
+  ): Effect.Effect<void> =>
     Effect.suspend(() => {
       if (!opened || closed) return Effect.void;
       closed = true;
+      // A failed child makes the tree a failure even when the producer closes it directly.
+      const resolved = outcome ?? (failed.size > 0 ? "failure" : undefined);
       return publishTreeComplete(events, {
         parentId: args.parentId,
         ...(summary === undefined ? {} : { summary }),
         succeeded: succeeded.size,
         failed: failed.size,
         durationMs: durationMs ?? elapsedMs(treeStartedAt, nowFn()),
+        ...(resolved === undefined ? {} : { outcome: resolved }),
       });
     });
 
-  const settleRemaining = (outcome: "complete" | "fail", summary?: string): Effect.Effect<void> =>
+  const unsettled = (child: TaskTreeChild): boolean => !succeeded.has(child.id) && !failed.has(child.id);
+
+  // Success settles every declared child: the work ran to completion.
+  const completeRemaining: Effect.Effect<void> = Effect.suspend(() =>
     Effect.forEach(
-      args.children,
-      (child) =>
-        Effect.gen(function* () {
-          if (succeeded.has(child.id) || failed.has(child.id)) return;
-          if (!started.has(child.id)) yield* startDeclared(child.id);
-          yield* settleChild(child.id, outcome, summary);
-        }),
+      args.children.filter(unsettled),
+      (child) => startDeclared(child.id).pipe(Effect.andThen(settleChild(child.id, "complete"))),
       { discard: true },
+    ),
+  );
+
+  // Failure fails only children that were running; never-started children stay pending.
+  const failRunning = (summary: string): Effect.Effect<void> =>
+    Effect.suspend(() =>
+      Effect.forEach(
+        args.children.filter((child) => started.has(child.id) && unsettled(child)),
+        (child) => settleChild(child.id, "fail", summary),
+        { discard: true },
+      ),
     );
 
   return {
@@ -166,32 +187,41 @@ export const makeTaskTree = (
         publishTreeStart(events, {
           parentId: args.parentId,
           label: args.label,
-          children: args.children.map((child) => childId(child.id)),
+          children: args.children.map((child) => ({ id: childId(child.id), label: child.label })),
           ...(args.mode === undefined ? {} : { mode: args.mode }),
         }),
       ),
     ),
     startTask: startDeclared,
-    completeTask: (localId, summary, durationMs) =>
-      settleChild(localId, "complete", summary, durationMs === undefined ? undefined : { durationMs }),
+    completeTask: (localId, summary, durationMs, disposition) =>
+      settleChild(localId, "complete", summary, {
+        ...(durationMs === undefined ? {} : { durationMs }),
+        disposition,
+      }),
     warnTask: (localId, summary, durationMs) =>
       settleChild(localId, "complete", summary, {
         outcome: "warn",
         ...(durationMs === undefined ? {} : { durationMs }),
       }),
-    infoTask: (localId, summary, durationMs) =>
+    infoTask: (localId, summary, durationMs, disposition) =>
       settleChild(localId, "complete", summary, {
         outcome: "info",
+        disposition,
         ...(durationMs === undefined ? {} : { durationMs }),
       }),
     failTask: (localId, summary, options) => settleChild(localId, "fail", summary, options),
-    detail: (localId, stream, line) => publishTaskDetail(events, { taskId: childId(localId), stream, line }),
+    detail: (localId, stream, line) =>
+      Effect.suspend(() =>
+        closed || succeeded.has(localId) || failed.has(localId)
+          ? Effect.void
+          : publishTaskDetail(events, { taskId: childId(localId), stream, line }),
+      ),
     settleSuccess: (summary, durationMs) =>
-      settleRemaining("complete").pipe(Effect.andThen(closeTree(summary, durationMs))),
+      completeRemaining.pipe(Effect.andThen(closeTree(summary, durationMs))),
     settleFailure: (summary, durationMs) =>
-      settleRemaining("fail", summary).pipe(Effect.andThen(closeTree(summary, durationMs))),
+      failRunning(summary).pipe(Effect.andThen(closeTree(summary, durationMs, "failure"))),
     settleInterrupt: (summary, durationMs) =>
-      settleRemaining("fail", summary).pipe(Effect.andThen(closeTree(summary, durationMs))),
+      failRunning(summary).pipe(Effect.andThen(closeTree(summary, durationMs, "interrupted"))),
     close: closeTree,
   };
 };
@@ -199,11 +229,15 @@ export const makeTaskTree = (
 export const runWithTaskTree = <A, E, R>(
   tree: TaskTreeController,
   work: (tree: TaskTreeController) => Effect.Effect<A, E, R>,
-  summaries: TaskTreeSummaries,
+  summaries: TaskTreeSummaries<A>,
 ): Effect.Effect<A, E, R> =>
   tree.start.pipe(
     Effect.andThen(work(tree)),
-    Effect.tap(() => tree.settleSuccess(summaries.success)),
-    Effect.tapError(() => tree.settleFailure(summaries.failure)),
-    Effect.onInterrupt(() => tree.settleInterrupt(summaries.interrupt)),
+    Effect.onExit((exit) =>
+      Exit.isSuccess(exit)
+        ? tree.settleSuccess(summaries.success(exit.value))
+        : Cause.hasInterruptsOnly(exit.cause)
+          ? tree.settleInterrupt(summaries.interrupt)
+          : tree.settleFailure(summaries.failure),
+    ),
   );

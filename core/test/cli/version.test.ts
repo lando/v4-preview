@@ -1,12 +1,12 @@
-import { tmpdir } from "node:os";
-import { resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import corePackage from "../../package.json";
+import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
-const binaryPath = resolve(coreRoot, "dist/lando");
 
 interface RunResult {
   readonly exitCode: number;
@@ -34,12 +34,30 @@ const runCommand = async (cmd: Array<string>, cwd = coreRoot): Promise<RunResult
   return { exitCode, stdout, stderr };
 };
 
+describe("source CLI version command", () => {
+  test("prints the checkout's source-tagged version outside the repository", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "lando-source-version-"));
+    try {
+      const cli = join(coreRoot, "bin/lando.ts");
+      const version = await runCommand([process.execPath, cli, "version"], cwd);
+
+      expect(version.exitCode).toBe(0);
+      expect(version.stderr).toBe("");
+      expect(version.stdout.trim()).not.toBe("0.0.0");
+      expect(version.stdout.trim()).toMatch(
+        /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+(?:[0-9A-Za-z.-]+\.)?source$/,
+      );
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
   "compiled CLI version command",
   () => {
-    test("prints a stamped 4.x prerelease, never the working-tree 0.0.0 pin", async () => {
-      const build = await runCommand([process.execPath, "run", "build"]);
-      expect(build.exitCode).toBe(0);
+    test("prints a stamped 4.x prerelease, never the working-tree placeholder", async () => {
+      const binaryPath = await ensureCompiledCli();
 
       // Outside any app: app commandAliases route `version` past the bare-version fast path.
       const version = await runCommand([binaryPath, "version"], tmpdir());

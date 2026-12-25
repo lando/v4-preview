@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { Effect } from "effect";
-import { lando3ConfigTranslator } from "../src/translator.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
+import { testTranslator as lando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 test.each(["events", "endpoints", "member endpoints"])(
   "inventories overridden established maps for %s",
@@ -43,7 +43,7 @@ test.each(["events", "endpoints", "member endpoints"])(
                         _tag: "LandofileOverride",
                         value: {
                           image: "php:8.3",
-                          endpoints: [{ _tag: "internal", protocol: "http", port: 80 }],
+                          endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
                         },
                       },
                     }
@@ -52,7 +52,7 @@ test.each(["events", "endpoints", "member endpoints"])(
                       value: {
                         appserver: {
                           image: "php:8.3",
-                          endpoints: [{ _tag: "internal", protocol: "http", port: 80 }],
+                          endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
                         },
                       },
                     },
@@ -65,22 +65,20 @@ test.each(["events", "endpoints", "member endpoints"])(
         ],
       }),
     );
-    // Then events name the real service and routes retain its existing endpoint.
+    // Then lifecycle events name the service and task brackets inherit it; proxy routes stay numeric.
     const fragment = result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment;
     if (!isPlainRecord(fragment)) throw new Error("Expected a local mapping fragment");
     if (inventory === "events") {
       expect(fragment?.events).toEqual({
         "post-start": [{ cmd: "echo ready", service: "appserver" }],
-        "post-audit": [{ cmd: "echo audited", service: "appserver" }],
+        "post-audit": [{ cmd: "echo audited" }],
       });
       return;
     }
-    const services: unknown = fragment.services;
-    const appserver = isPlainRecord(services) ? services.appserver : undefined;
-    expect(isPlainRecord(appserver) ? appserver.endpoints : undefined).toEqual([
-      { _tag: "internal", protocol: "http", port: 80 },
-      { _tag: "internal", protocol: "http", port: 8080 },
-    ]);
+    expect(fragment.services).toBeUndefined();
+    expect(fragment.proxy).toEqual({
+      appserver: [{ hostname: "appserver.demo", scheme: "both", endpoint: 8080 }],
+    });
   },
 );
 

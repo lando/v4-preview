@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import { type GuideLintDiagnostic, formatGuideLintDiagnostic } from "../../../scripts/lint-guides.ts";
 import { lintYamlDocument, lintYamlFences } from "../../../scripts/lint-guides-yaml-fence.ts";
 import { lintFixtureLandofiles } from "../../../scripts/lint-guides-yaml-fixtures.ts";
-import { type GuideLintDiagnostic, formatGuideLintDiagnostic } from "../../../scripts/lint-guides.ts";
 
 describe("fixture Landofile invalid expectations", () => {
   test.each([
@@ -21,6 +20,20 @@ describe("fixture Landofile invalid expectations", () => {
       content:
         "# lando-lint: expect-invalid demonstrate an unknown service key\nname: demo\nservices:\n  web:\n    notARealServiceKey: true\n",
       expected: [],
+    },
+    {
+      name: "a valid schema with an app lint expectation is left for parity",
+      content:
+        "# lando-lint: expect-invalid app:config:lint landofile.service@services.web.type\nname: demo\nservices:\n  web:\n    type: unknown\n",
+      expected: [],
+    },
+    {
+      name: "an app lint expectation cannot waive schema errors",
+      content:
+        "# lando-lint: expect-invalid app:config:lint landofile.service@services.web.type\nname: demo\nservices:\n  web:\n    notARealServiceKey: true\n",
+      expected: [
+        "docs/guides/probe/fixtures/app/.lando.yml:1:1: guide.fixture.landofile-invalid: services.web.notARealServiceKey: Expected no excess property",
+      ],
     },
     {
       name: "marked valid input reports a stale expectation",
@@ -92,7 +105,7 @@ describe("fixture Landofile invalid expectations", () => {
 
       await lintFixtureLandofiles(
         root,
-        [{ name: "app", sourcePath, scope: "local", kind: "directory" }],
+        [{ name: "app", sourcePath, scope: "local", kind: "directory", serializedFiles: [".lando.yml"] }],
         diagnostics,
       );
 
@@ -137,4 +150,46 @@ describe("fixture Landofile invalid expectations", () => {
     );
     expect(diagnostics.length > 0).toBe(invalid);
   });
+});
+
+test("lints whole-file Lando syntax without requiring runtime inputs", () => {
+  const diagnostics: Parameters<typeof lintYamlDocument>[0]["diagnostics"] = [];
+  const lint = (value: string) =>
+    lintYamlDocument({
+      sourcePath: "fixture/.lando.yml",
+      cwd: ".",
+      content: value,
+      formOverride: "full",
+      fence: { type: "code", position: { start: { line: 0, column: 1 } } },
+      code: "invalid",
+      parseCode: "parse",
+      diagnostics,
+    });
+  lint(
+    [
+      "template: lando",
+      "name: valid-template",
+      "{{ if eq(env.LANDO_TEST_DOCS_TEMPLATE_INPUT, 'configured') }}",
+      "services: {}",
+      "{{ end }}",
+    ].join("\n"),
+  );
+  expect(diagnostics).toEqual([]);
+
+  lint(["template: lando", "name: template", "{{ end }}"].join("\n"));
+  expect(diagnostics).toEqual([expect.objectContaining({ line: 3, column: 1, code: "parse" })]);
+});
+
+test("foreign YAML stays outside guide lint even with a template: lando key", () => {
+  const diagnostics: GuideLintDiagnostic[] = [];
+  lintYamlFences(
+    "docs/guides/foreign.mdx",
+    {
+      type: "code",
+      lang: "yaml",
+      value: "template: lando\napiVersion: example/v1\n{{ end }}",
+    },
+    diagnostics,
+  );
+  expect(diagnostics).toEqual([]);
 });

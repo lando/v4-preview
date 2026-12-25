@@ -1,28 +1,32 @@
 {
   "name": "@lando/sdk",
   "description": "Type-only contracts for Lando v4 plugin authors: Effect Schemas, Effect Service tags, and tagged-error classes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "sdk"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./abortable-promise": "./src/abortable-promise.ts",
     "./app": "./src/app/index.ts",
+    "./app-features": "./src/app-features/index.ts",
+    "./certificates": "./src/certificates/index.ts",
     "./command-result": "./src/command-result/index.ts",
     "./database-creds": "./src/database-creds/index.ts",
     "./digest": "./src/digest/index.ts",
+    "./errno": "./src/errors/errno.ts",
     "./schema": "./src/schema/index.ts",
     "./schema/standard": "./src/schema/standard.ts",
     "./schema/services": "./src/schema/services/index.ts",
@@ -31,6 +35,8 @@
     "./schema/services/mailpit": "./src/schema/services/mailpit.ts",
     "./schema/services/minio": "./src/schema/services/minio.ts",
     "./schema/services/rabbitmq": "./src/schema/services/rabbitmq.ts",
+    "./schema/services/adminer": "./src/schema/services/adminer.ts",
+    "./schema/services/desktop": "./src/schema/services/desktop.ts",
     "./schema/services/dotnet": "./src/schema/services/dotnet.ts",
     "./schema/services/mssql": "./src/schema/services/mssql.ts",
     "./schema/services/mysql": "./src/schema/services/mysql.ts",
@@ -38,22 +44,29 @@
     "./schema/services/phpmyadmin": "./src/schema/services/phpmyadmin.ts",
     "./schema/services/tomcat": "./src/schema/services/tomcat.ts",
     "./schema/services/varnish": "./src/schema/services/varnish.ts",
+    "./schema/services/xhgui": "./src/schema/services/xhgui.ts",
     "./docs/components": "./src/docs/components/index.ts",
+    "./engine-placement": "./src/engine-placement/index.ts",
     "./errors": "./src/errors/index.ts",
     "./services": "./src/services/index.ts",
     "./events": "./src/events/index.ts",
+    "./execution": "./src/execution/index.ts",
     "./expressions": "./src/expressions/index.ts",
     "./fuzzy": "./src/fuzzy/index.ts",
     "./landofile": "./src/landofile/index.ts",
+    "./landofile/execution-sites": "./src/landofile/execution-sites.ts",
     "./landofile/flow-mapping-remediation": "./src/landofile/flow-mapping-remediation.ts",
     "./log-follow": "./src/log-follow/index.ts",
     "./network-trust": "./src/network-trust/index.ts",
     "./probe": "./src/probe/index.ts",
+    "./transitions": "./src/transitions/index.ts",
+    "./ui": "./src/ui/index.ts",
     "./recipes": "./src/recipes/index.ts",
     "./task-progress": "./src/task-progress/index.ts",
     "./renderer": "./src/renderer/index.ts",
     "./plugins": "./src/plugins/index.ts",
     "./secrets": "./src/secrets/index.ts",
+    "./settings": "./src/settings/index.ts",
     "./template": "./src/template/index.ts",
     "./tool-provisioning": "./src/tool-provisioning/index.ts",
     "./verified-stream": "./src/verified-stream/index.ts",
@@ -64,14 +77,25 @@
   "keywords": ["lando", "lando-sdk", "effect"],
   "dependencies": {
     "effect": "catalog:",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
+  },
+  "peerDependencies": {
+    "@typescript/typescript6": "^6.0.2"
+  },
+  "peerDependenciesMeta": {
+    "@typescript/typescript6": {
+      "optional": true
+    }
   },
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   },
   "devDependencies": {
-    "@types/semver": "^7.7.1"
+    "@types/semver": "^7.8.0",
+    "ajv": "^8.20.0",
+    "js-yaml": "4.3.1",
+    "yaml": "2.9.1"
   }
 }

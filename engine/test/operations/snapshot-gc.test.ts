@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { DataTransferError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId, type VolumeSnapshotArtifact } from "@lando/sdk/schema";
 import { DataMover, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Option } from "effect";
 import { snapshotGc } from "../../src/operations/snapshot-gc.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
@@ -14,12 +14,8 @@ const orphan: VolumeSnapshotArtifact = {
 };
 
 test("reports providers unavailable when registry construction cannot reach their runtime", async () => {
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("offline")]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
     select: () =>
       Effect.fail(
         new ProviderUnavailableError({
@@ -45,16 +41,12 @@ test("reports providers unavailable when registry construction cannot reach thei
 test("reports a stopped native provider as unavailable without invoking data-plane or startup", async () => {
   const provider = {
     ...TestRuntimeProvider,
-    getStatus: Effect.succeed({ running: false }),
+    getStatus: Effect.succeed({ state: "idle" as const }),
     ensureReady: Effect.die("must not start"),
   };
   const mover = { ...emptySnapshots, findOrphanedSnapshots: Effect.die("must not inspect stopped runtime") };
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const report = await Effect.runPromise(
@@ -87,12 +79,8 @@ test.each([false, true])("reports orphan details and prunes only when requested 
         removed.push(artifact.ref.id);
       }),
   };
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   const report = await Effect.runPromise(
@@ -119,13 +107,8 @@ test("does not issue a successful removal report when the orphan recheck refuses
     message: "Snapshot became indexed.",
     remediation: "Review the current orphan report.",
   });
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-    select: () => Effect.succeed(TestRuntimeProvider),
   });
   const result = await Effect.runPromise(
     snapshotGc({ prune: true }).pipe(
@@ -165,12 +148,8 @@ test("reports a failing provider without hiding another provider's orphans", asy
       return [orphan];
     }),
   };
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("broken"), ProviderId.make("healthy")]),
-    capabilities: Effect.succeed(healthy.capabilities),
     select: (target) => Effect.succeed(String(target) === "broken" ? broken : healthy),
   });
   const report = await Effect.runPromise(
@@ -204,13 +183,8 @@ test("reports failed removal without counting it when the runtime stops after re
     findOrphanedSnapshots: Effect.succeed([orphan]),
     removeOrphanedSnapshot: () => Effect.fail(failure),
   };
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("test")]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-    select: () => Effect.succeed(TestRuntimeProvider),
   });
   // When the engine prunes through its DataMover boundary.
   const report = await Effect.runPromise(

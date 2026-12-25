@@ -1,15 +1,13 @@
+import { afterEach, describe, expect, test } from "bun:test";
 import { Readable, Writable } from "node:stream";
 import { ReadStream } from "node:tty";
-
-import { afterEach, describe, expect, test } from "bun:test";
-
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Redacted, type Scope } from "effect";
-
-import { ChoicesUnavailableError } from "@lando/sdk/errors";
-import { Logger, Renderer } from "@lando/sdk/services";
-
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { RendererHost, createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
+import type { PromptSpec } from "@lando/sdk/schema";
+import { Logger, Renderer } from "@lando/sdk/services";
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Redacted, type Scope } from "effect";
+import { SuspendCommandProgress } from "../../src/cli/command-progress.ts";
 import { landoRenderer } from "../../src/cli/renderer/bundled-renderers.ts";
 import { resetInteractivePromptDegradationForTest } from "../../src/interaction/interactive-driver.ts";
 import {
@@ -17,6 +15,7 @@ import {
   makeDefaultResolveInteractionDriver,
   makeInteractionService as makeStdioInteractionService,
 } from "../../src/interaction/service.ts";
+import { type PromptDriverRequest, PromptGoBackError } from "../../src/recipes/prompts/driver.ts";
 
 type RendererService = Context.Service.Shape<typeof Renderer>;
 
@@ -57,6 +56,7 @@ const capturingRenderer = (id = "plain") => {
         Effect.sync(() => {
           err += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
         }),
+      document: () => Effect.void,
     },
   });
   return { service, out: () => out, err: () => err };
@@ -186,6 +186,23 @@ describe("InteractionServiceLive — answer-source precedence", () => {
     await expect(Effect.runPromise(service.isInteractive)).resolves.toBe(true);
   });
 
+  test.each([
+    ["auto", true],
+    ["interactive", true],
+    ["non-interactive", false],
+  ] as const)(
+    "isInteractive with terminals follows the %s invocation mode",
+    async (defaultMode, expected) => {
+      // Given real terminals, as in a library host or an MCP session on a developer machine.
+      const tty = Object.assign(new Readable({ read() {} }), { isTTY: true });
+      const stderr = Object.assign(capturingWritable().stream, { isTTY: true });
+      const service = makeInteractionService({ stdin: tty, stderr, defaultMode });
+
+      // Then the answer matches what a prompt would do in that mode.
+      await expect(Effect.runPromise(service.isInteractive)).resolves.toBe(expected);
+    },
+  );
+
   for (const inputTTY of [true, false]) {
     for (const stderrTTY of [true, false]) {
       for (const stdoutTTY of [true, false]) {
@@ -261,71 +278,6 @@ describe("InteractionServiceLive — answer-source precedence", () => {
     );
 
     expect(answers).toEqual({ app: "from-cwd" });
-  });
-
-  test("promptAll forwards the runs allowlist to dynamic choicesFrom prompts", async () => {
-    let invoked = 0;
-    const service = makeInteractionService({
-      stdin: neverStdin(),
-      choicesRunner: async () => {
-        invoked += 1;
-        return { exitCode: 0, stdout: "8.3\n", stderr: "" };
-      },
-    });
-
-    const exit = await runScopedExit(
-      service.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP version?",
-            choicesFrom: { command: "services:list", args: ["--type=php"], parse: "lines" },
-          },
-        ],
-        { interactive: false, runs: ["git"] },
-      ),
-    );
-
-    expect(Exit.isFailure(exit)).toBe(true);
-    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
-    expect(Option.isSome(failure) ? failure.value : undefined).toBeInstanceOf(ChoicesUnavailableError);
-    if (Option.isSome(failure) && failure.value instanceof ChoicesUnavailableError) {
-      expect(failure.value.command).toBe("services:list");
-      expect(failure.value.message).toContain("runs: allowlist");
-    }
-    expect(invoked).toBe(0);
-  });
-
-  test("promptAll accepts a batch-scoped choicesRunner override", async () => {
-    let invoked = 0;
-    const service = makeInteractionService({
-      stdin: scriptedStdin(["8.3"]),
-      stdout: capturingWritable().stream,
-    });
-
-    const answers = await runScoped(
-      service.promptAll(
-        [
-          {
-            name: "phpVersion",
-            type: "select",
-            message: "PHP version?",
-            choicesFrom: { command: "services:list", args: ["--type=php"], parse: "lines" },
-          },
-        ],
-        {
-          interactive: true,
-          choicesRunner: async () => {
-            invoked += 1;
-            return { exitCode: 0, stdout: "8.2\n8.3\n", stderr: "" };
-          },
-        } as Parameters<typeof service.promptAll>[1] & { choicesRunner: unknown },
-      ),
-    );
-
-    expect(answers).toEqual({ phpVersion: "8.3" });
-    expect(invoked).toBe(1);
   });
 });
 
@@ -469,6 +421,476 @@ describe("InteractionServiceLive — secret redaction", () => {
     expect(JSON.stringify(value)).not.toContain("hunter2");
     expect(capture.text()).not.toContain("hunter2");
     expect(capture.text()).toContain("Password?");
+  });
+
+  const secretPrompt = (registered: string, pattern: string): PromptSpec => ({
+    name: "token",
+    type: "text",
+    message: `Deploy ${registered} token=${pattern}?`,
+    validate: { pattern: "^ok$", message: `Rejected ${registered} token=${pattern}` },
+  });
+
+  test("host prompt path masks registered and pattern secrets in prompt chrome and validation errors", async () => {
+    const registered = "prompt-host-registered-7741";
+    const pattern = "prompt-host-pattern-5519";
+    const capture = capturingRenderer();
+    const hostWrites: string[] = [];
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({ stdin: scriptedStdin(["bad", "ok"]) });
+
+    const answers = await runScoped(
+      service.promptAll([secretPrompt(registered, pattern)], { interactive: true }).pipe(
+        Effect.provideService(Renderer, capture.service),
+        Effect.provideService(RendererHost, {
+          env: {},
+          io: {
+            writeStdout: () => {},
+            writeStderr: () => {},
+            writePrompt: async (chunk) => {
+              hostWrites.push(chunk);
+              return true as const;
+            },
+          },
+        }),
+        Effect.provideService(RedactionService, redaction),
+      ),
+    );
+
+    expect(answers).toEqual({ token: "ok" });
+    const chrome = hostWrites.join("");
+    expect(chrome).toContain("Deploy [redacted]");
+    expect(chrome).toContain("Invalid value: Rejected [redacted]");
+    expect(chrome).not.toContain(registered);
+    expect(chrome).not.toContain(pattern);
+    // The validation message takes the acknowledged host path too, not the command's renderer.
+    expect(capture.err()).toBe("");
+  });
+
+  test("renderer fallback prompt path masks registered and pattern secrets in prompt chrome and validation errors", async () => {
+    const registered = "prompt-renderer-registered-6632";
+    const pattern = "prompt-renderer-pattern-4471";
+    const capture = capturingRenderer();
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({ stdin: scriptedStdin(["bad", "ok"]) });
+
+    const answers = await runScoped(
+      service
+        .promptAll([secretPrompt(registered, pattern)], { interactive: true })
+        .pipe(
+          Effect.provideService(Renderer, capture.service),
+          Effect.provideService(RedactionService, redaction),
+        ),
+    );
+
+    expect(answers).toEqual({ token: "ok" });
+    expect(capture.out()).toBe("");
+    expect(capture.err()).toContain("[redacted]");
+    expect(capture.err()).not.toContain(registered);
+    expect(capture.err()).not.toContain(pattern);
+  });
+
+  test("standalone prompt path masks pattern secrets without RedactionService", async () => {
+    const pattern = "prompt-standalone-pattern-8821";
+    const capture = capturingRenderer();
+    const service = makeInteractionService({ stdin: scriptedStdin(["bad", "ok"]) });
+    const prompt: PromptSpec = {
+      name: "token",
+      type: "text",
+      message: `Deploy token=${pattern}?`,
+      validate: { pattern: "^ok$", message: `token=${pattern}` },
+    };
+
+    const answers = await runScoped(
+      service
+        .promptAll([prompt], { interactive: true })
+        .pipe(Effect.provideService(Renderer, capture.service)),
+    );
+
+    expect(answers).toEqual({ token: "ok" });
+    expect(capture.err()).toContain("[redacted]");
+    expect(capture.err()).not.toContain(pattern);
+  });
+
+  test.each(["host", "renderer"] as const)(
+    "delivers prompt chrome before stdin is read on the %s path",
+    async (mode) => {
+      const readStarted = Promise.withResolvers<void>();
+      const stdin = Object.assign(
+        new Readable({
+          read() {
+            readStarted.resolve();
+          },
+        }),
+        { isTTY: true },
+      );
+      const capture = capturingRenderer();
+      const hostWrites: string[] = [];
+      const service = makeInteractionService({ stdin, stderr: capturingWritable().stream });
+      const base = service
+        .prompt({ name: "app", type: "text", message: "Name?" })
+        .pipe(Effect.provideService(Renderer, capture.service));
+      const effect =
+        mode === "host"
+          ? base.pipe(
+              Effect.provideService(RendererHost, {
+                env: {},
+                io: {
+                  writeStdout: () => {},
+                  writeStderr: () => {},
+                  writePrompt: async (chunk) => {
+                    hostWrites.push(chunk);
+                    return true as const;
+                  },
+                },
+              }),
+            )
+          : base;
+
+      const pending = runScoped(effect);
+      await readStarted.promise;
+      expect(mode === "host" ? hostWrites.join("") : capture.err()).toContain("Name?");
+      stdin.push("typed\n");
+      stdin.push(null);
+      await expect(pending).resolves.toBe("typed");
+    },
+  );
+
+  test("interactive driver display text is masked while returned answers and choice values stay intact", async () => {
+    const registered = "driver-registered-secret-7391";
+    const pattern = "driver-pattern-secret-6125";
+    const requests: PromptDriverRequest[] = [];
+    const rawAnswers = ["bad", "ok", "1"];
+    let cursor = 0;
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([""]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async (request: PromptDriverRequest) => {
+          requests.push(request);
+          return rawAnswers[cursor++] ?? "ok";
+        },
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll(
+          [
+            secretPrompt(registered, pattern),
+            {
+              name: "pick",
+              type: "select",
+              message: `Pick ${registered}`,
+              choices: [{ value: registered, label: `Use ${registered}` }],
+            },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    expect(answers).toEqual({ token: "ok", pick: registered });
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.prompt.message).toContain("Deploy");
+    expect(requests[0]?.prompt.message).toContain("[redacted]");
+    expect(requests[0]?.prompt.message).not.toContain(registered);
+    expect(requests[0]?.prompt.message).not.toContain(pattern);
+    expect(requests[1]?.issue).toContain("[redacted]");
+    expect(requests[1]?.issue).not.toContain(registered);
+    expect(requests[1]?.issue).not.toContain(pattern);
+    expect(requests[2]?.prompt.message).toContain("Pick");
+    expect(requests[2]?.prompt.message).not.toContain(registered);
+    expect(requests[2]?.choices).toEqual([{ value: registered, label: "Use [redacted]" }]);
+  });
+
+  test("a session driver shows masked labels for unlabeled choices and gets no seed that needs masking", async () => {
+    const registered = "session-registered-secret-4410";
+    const requests: PromptDriverRequest[] = [];
+    const rawAnswers = ["", "1"];
+    let cursor = 0;
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([""]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async () => {
+          throw new Error("the session should read every prompt");
+        },
+        openSession: async () => ({
+          readRaw: async (request: PromptDriverRequest) => {
+            requests.push(request);
+            return rawAnswers[cursor++] ?? "";
+          },
+          close: async () => {},
+        }),
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll(
+          [
+            { name: "token", type: "text", message: "Token", default: registered },
+            {
+              name: "pick",
+              type: "select",
+              message: "Pick",
+              choices: ["plain", registered, { value: registered }],
+              default: registered,
+            },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    // Then: an empty answer still takes the real default, and the picked value is returned unmasked.
+    expect(answers).toEqual({ token: registered, pick: "plain" });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.defaultRaw).toBeUndefined();
+    expect(requests[0]?.prompt.default).toBeUndefined();
+    expect(requests[1]?.choices).toEqual([
+      "plain",
+      { value: registered, label: "[redacted]" },
+      { value: registered, label: "[redacted]" },
+    ]);
+    // The control starts on the default's choice by index, so the raw seed is withheld.
+    expect(requests[1]?.selected).toEqual([1]);
+    expect(requests[1]?.defaultRaw).toBeUndefined();
+    expect(requests[1]?.step?.summary.map(({ value }) => value).join(" ")).not.toContain(registered);
+  });
+
+  test("a revisited text step keeps a safe previous answer and withholds only the seed that needs masking", async () => {
+    const registered = "revisit-registered-secret-8817";
+    const requests: PromptDriverRequest[] = [];
+    // token: safe answer; label: registered answer; done: back twice to revisit label, then token.
+    const script: ReadonlyArray<string | Error> = [
+      "safe-answer",
+      registered,
+      new PromptGoBackError(),
+      new PromptGoBackError(),
+      "",
+      "relabeled",
+      "finished",
+    ];
+    let cursor = 0;
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([""]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async () => {
+          throw new Error("the session should read every prompt");
+        },
+        openSession: async () => ({
+          readRaw: async (request: PromptDriverRequest) => {
+            requests.push(request);
+            const next = script[cursor++];
+            if (next === undefined) throw new Error("Ran out of scripted answers");
+            if (next instanceof Error) throw next;
+            return next;
+          },
+          close: async () => {},
+        }),
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll(
+          [
+            { name: "token", type: "text", message: "Token", default: registered },
+            { name: "label", type: "text", message: "Label", default: "plain-default" },
+            { name: "done", type: "text", message: "Done" },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    const [, , , labelRevisit, tokenRevisit] = requests;
+    // The previous label answer needs masking, so only it is withheld; the safe default still shows.
+    expect(labelRevisit?.prompt.name).toBe("label");
+    expect(labelRevisit?.initialRaw).toBeUndefined();
+    expect(labelRevisit?.defaultRaw).toBe("plain-default");
+    expect(labelRevisit?.prompt.default).toBe("plain-default");
+    // The token default needs masking, so only it is withheld; the safe previous answer still prefills.
+    expect(tokenRevisit?.prompt.name).toBe("token");
+    expect(tokenRevisit?.initialRaw).toBe("safe-answer");
+    expect(tokenRevisit?.defaultRaw).toBeUndefined();
+    expect(tokenRevisit?.prompt.default).toBeUndefined();
+    // An empty answer still takes the real default.
+    expect(answers).toEqual({ token: registered, label: "relabeled", done: "finished" });
+  });
+
+  test("a select default named by a label that needs masking still preselects that choice", async () => {
+    const registered = "label-registered-secret-5531";
+    const choices = [
+      { value: "first", label: "First" },
+      { value: "second", label: registered },
+    ];
+    const requests: PromptDriverRequest[] = [];
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async (request: PromptDriverRequest) => {
+          requests.push(request);
+          return "";
+        },
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll([{ name: "pick", type: "select", message: "Pick", choices, default: registered }], {
+          interactive: true,
+        })
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    expect(answers).toEqual({ pick: "second" });
+    const request = requests[0];
+    const shown = request?.choices ?? request?.prompt.choices ?? [];
+    expect(shown.map((choice) => (typeof choice === "object" ? choice.label : choice))).toEqual([
+      "First",
+      "[redacted]",
+    ]);
+    expect(request?.selected).toEqual([1]);
+    expect(request?.defaultRaw).toBeUndefined();
+  });
+
+  test("a prompt whose name is an Object.prototype key still suspends command progress while it asks", async () => {
+    let suspended = 0;
+    const service = makeInteractionService({ stdin: scriptedStdin(["typed"]) });
+
+    const answers = await runScoped(
+      service
+        .promptAll([{ name: "constructor", type: "text", message: "Value" }], { interactive: true })
+        .pipe(
+          Effect.provideService(SuspendCommandProgress, {
+            suspend: (body) => Effect.sync(() => (suspended += 1)).pipe(Effect.andThen(body)),
+          }),
+        ),
+    );
+
+    expect(answers).toEqual({ constructor: "typed" });
+    expect(suspended).toBe(1);
+  });
+
+  test("a confirm prompt asked as a typed list gets no seed that needs masking", async () => {
+    const registered = "manual-registered-secret-7302";
+    const requests: PromptDriverRequest[] = [];
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      resolveDriver: async () => ({
+        readRaw: async (request: PromptDriverRequest) => {
+          requests.push(request);
+          if (requests.length > 1) throw new Error("the prompt should accept the first answer");
+          return "y";
+        },
+        declines: () => false,
+        supportsOmission: true,
+      }),
+    });
+
+    const exit = await runScopedExit(
+      service
+        .promptAll(
+          [
+            {
+              name: "list",
+              type: "confirm",
+              message: "List",
+              default: registered,
+              validate: { items: { valueType: "string" } },
+            },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.mode).toBe("manual-choice");
+    expect(requests[0]?.defaultRaw).toBeUndefined();
+    expect(requests[0]?.prompt.default).toBeUndefined();
+  });
+
+  test("an editor prompt opens without a seed that needs masking and still applies that default to an empty save", async () => {
+    const registered = "editor-registered-secret-2290";
+    const redaction = makeRedactionService();
+    await Effect.runPromise(redaction.registerValues([registered]));
+    const seeds: string[] = [];
+    const service = makeInteractionService({
+      stdin: Object.assign(scriptedStdin([]), { isTTY: true }),
+      stderr: Object.assign(capturingWritable().stream, { isTTY: true }),
+      editorRunner: async ({ content }) => {
+        seeds.push(content);
+        return { kind: "edited", content: "" };
+      },
+    });
+
+    const answers = await runScoped(
+      service
+        .promptAll(
+          [
+            { name: "notes", type: "editor", message: "Notes", default: registered },
+            { name: "plain", type: "editor", message: "Plain", default: "visible default" },
+          ],
+          { interactive: true },
+        )
+        .pipe(Effect.provideService(RedactionService, redaction)),
+    );
+
+    expect(seeds).toEqual(["", "visible default"]);
+    expect(answers).toEqual({ notes: registered, plain: "visible default" });
+  });
+
+  test("a validation message through an asynchronous renderer is delivered before the prompt repeats", async () => {
+    let err = "";
+    const renderer = Renderer.of({
+      ...capturingRenderer().service,
+      output: {
+        stdout: () => Effect.void,
+        stderr: (chunk) =>
+          Effect.promise(async () => {
+            await Promise.resolve();
+            err += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+          }),
+        document: () => Effect.void,
+      },
+    });
+    const service = makeInteractionService({ stdin: scriptedStdin(["", "named"]) });
+
+    const answers = await runScoped(
+      service
+        .promptAll([{ name: "app", type: "text", message: "Name?" }], { interactive: true })
+        .pipe(Effect.provideService(Renderer, renderer)),
+    );
+
+    expect(answers).toEqual({ app: "named" });
+    expect(err).toContain("Value is required. Please try again.");
   });
 });
 

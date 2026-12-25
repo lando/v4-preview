@@ -46,20 +46,21 @@ const runCommand = async (
 describe("app command aliases", () => {
   test("register alias metadata in the native command registry", () => {
     const aliasesById = new Map(
-      builtInCommandEntries.map((entry) => [entry.spec.id, resolveTopLevelAliases(entry.spec)] as const),
+      builtInCommandEntries.map((entry) => [entry.id, resolveTopLevelAliases(entry.meta)] as const),
     );
 
     expect(aliasesById.get("app:start")).toContain("start");
     expect(aliasesById.get("app:stop")).toContain("stop");
     expect(aliasesById.get("app:info")).toContain("info");
+    expect(aliasesById.get("app:check")).toContain("check");
     expect(aliasesById.get("app:exec")).toContain("exec");
     expect(aliasesById.get("app:ssh")).toContain("ssh");
     expect(aliasesById.get("app:shell")).toContain("shell");
-    expect(aliasesById.get("app:config:lint")).toContain("config:lint");
-    expect(aliasesById.get("app:config:explain")).toContain("config:explain");
-    expect(aliasesById.get("app:config:translate")).toContain("config:translate");
-    expect(aliasesById.get("app:config:migrate")).toContain("config:migrate");
-    expect(aliasesById.get("meta:config")).not.toContain("config:lint");
+    const aliases = [...aliasesById.values()].flat();
+    for (const alias of ["config:lint", "config:explain", "config:translate", "config:migrate"]) {
+      expect(aliases).not.toContain(alias);
+    }
+    expect(aliasesById.get("meta:config")).toContain("config");
     expect(aliasesById.get("apps:scratch:start")).toEqual(
       expect.arrayContaining(["scratch:start", "scratch"]),
     );
@@ -111,19 +112,30 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     test("route app command overrides through the compiled dispatcher", async () => {
       const cwd = await mkdtemp(join(tmpdir(), "lando-compiled-app-alias-"));
       const cacheRoot = join(cwd, "cache");
+      const env = { ...process.env, LANDO_USER_CACHE_ROOT: cacheRoot };
       try {
         await mkdir(join(cwd, ".lando", "scripts"), { recursive: true });
         await writeFile(join(cwd, ".lando.yml"), "name: compiled-alias\n");
         await writeFile(join(cwd, ".lando", "scripts", "greet.bun.sh"), "echo -n compiled-alias-ok\n");
         await Effect.runPromise(
           writeAppCommandCacheStrict({
+            env,
             landofile: {
               name: "compiled-alias",
               commandAliases: {
-                custom: { start: "app:greet", bun: "app:greet", x: "app:greet" },
+                custom: { version: "app:greet", bun: "app:greet", x: "app:greet" },
               },
             },
-            entries: [{ id: "app:greet", summary: "Greet", hidden: false, source: "bun-script" }],
+            entries: [
+              {
+                id: "app:greet",
+                summary: "Greet",
+                _tag: "Ready",
+                sourceKind: "bun-script",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd,
             cacheRoot,
           }),
@@ -137,10 +149,9 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
           if (payload === null) throw new Error(`Could not decode app command cache at ${path}`);
           await writeFile(path, encodeAppCommandIndex({ ...payload, landoVersion: compiledVersion }));
         }
-        const env = { ...process.env, LANDO_USER_CACHE_ROOT: cacheRoot };
 
         const results = await Promise.all(
-          ["start", "bun", "x"].map((alias) => runCommand([binaryPath, alias, "--format=json"], cwd, env)),
+          ["version", "bun", "x"].map((alias) => runCommand([binaryPath, alias, "--format=json"], cwd, env)),
         );
 
         for (const result of results) expect(result.stdout).toContain('"command":"app:greet"');
@@ -150,3 +161,5 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     }, 120_000);
   },
 );
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

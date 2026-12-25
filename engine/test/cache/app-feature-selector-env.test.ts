@@ -11,18 +11,18 @@ import {
   type ServiceType,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as AppCacheService from "../../src/cache/service.ts";
-import { planApp } from "../../src/planner/assemble.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { snapshotAppFeatureEnv } from "../../src/services/app-feature.ts";
+import { planApp } from "../plan-app.ts";
 
 const featureFor = (fromConfig: string): AppFeatureDefinition => ({
   id: "test.selector-env",
   priority: 100,
   selectors: { fromConfig },
   apply: (context) =>
-    Effect.sync(() => context.forEachSelected((service) => service.addEnv("SELECTED", "true"))),
+    Effect.sync(() => context.forEachMutable((service) => service.addEnv("SELECTED", "true"))),
 });
 
 for (const scenario of [
@@ -106,19 +106,20 @@ for (const scenario of [
             compileTestLandofile(landofile, root).pipe(
               Effect.flatMap((compiled) =>
                 planApp(
-                  registry,
                   {
-                    ...cache,
-                    writeAtomic: (path, bytes) =>
-                      cache.writeAtomic(path, bytes).pipe(Effect.tap(() => Effect.sync(() => writes++))),
+                    purpose: "create",
+                    landofile: compiled,
+                    providerCapabilities: TestRuntimeProvider.capabilities,
+                    appRoot: root,
                   },
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  compiled,
-                  TestRuntimeProvider.capabilities,
-                  root,
+                  Layer.mergeAll(
+                    Layer.succeed(PluginRegistry, registry),
+                    Layer.succeed(CacheService, {
+                      ...cache,
+                      writeAtomic: (path, bytes) =>
+                        cache.writeAtomic(path, bytes).pipe(Effect.tap(() => Effect.sync(() => writes++))),
+                    }),
+                  ),
                 ),
               ),
             ),
@@ -159,6 +160,7 @@ for (const expression of ["{{ env[env.LOOKUP] }}", "{{ keys(env) }}", '{{ get(en
     const snapshot = snapshotAppFeatureEnv([{ id: "test", definition: featureFor(expression) }], env);
     // Then
     expect(snapshot.bindings).toEqual(env);
+    expect(snapshot.dependencies).toEqual({ _tag: "Complete" });
     expect(Object.keys(snapshot.bindings)).toEqual(["LOOKUP", "TARGET", "UNRELATED"]);
   });
 }
@@ -175,5 +177,29 @@ test("selector cache unions static env reads with absent values and shell parame
   // Then
   expect(snapshot.bindings).toEqual({ MISSING: null, PAREN: null, SHELL_TARGET: null, TARGET: "web", Z: "" });
   expect(Object.keys(snapshot.bindings)).toEqual(["MISSING", "PAREN", "SHELL_TARGET", "TARGET", "Z"]);
+  expect(snapshot.dependencies).toEqual({
+    _tag: "Names",
+    names: ["MISSING", "PAREN", "SHELL_TARGET", "TARGET", "Z"],
+  });
 });
+
 import { compileTestLandofile } from "../compiled-landofile.ts";
+
+test("selector cache includes env reads from a mutates fromConfig clause", () => {
+  // Given: selection is static; only the mutates declaration reads the env.
+  const definition: AppFeatureDefinition = {
+    id: "test.mutates-env",
+    priority: 100,
+    selectors: { types: ["web", "worker"] },
+    mutates: { fromConfig: "{{ [env.TARGET] }}" },
+    apply: () => Effect.void,
+  };
+  // When
+  const snapshot = snapshotAppFeatureEnv([{ id: definition.id, definition }], {
+    TARGET: "web",
+    UNRELATED: "ignored",
+  });
+  // Then
+  expect(snapshot.bindings).toEqual({ TARGET: "web" });
+  expect(snapshot.dependencies).toEqual({ _tag: "Names", names: ["TARGET"] });
+});

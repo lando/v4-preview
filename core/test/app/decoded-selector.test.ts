@@ -1,16 +1,15 @@
+import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
 import { makeLandoRuntime, resolveApp } from "@lando/core";
 import { AbsolutePath, LandofileShape, LogSourceId, ProviderId, ServiceName } from "@lando/core/schema";
 import { RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { rememberVersionConstraintEntries } from "@lando/landofile/version-constraint";
+import { authoredDocumentFrom } from "@lando/landofile/provenance";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const decode = Schema.decodeUnknownSync(LandofileShape);
@@ -45,13 +44,8 @@ const appLayer = (root: string) =>
         makeTestStateStore().layer,
         Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            resolveAppliedPlan: () => Effect.succeed(undefined),
-            resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-            appliedPlansFor: () => Effect.succeed([]),
+          makeTestRuntimeProviderRegistry({
             list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-            capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-            select: () => Effect.succeed(TestRuntimeProvider),
           }),
         ),
       ],
@@ -128,9 +122,19 @@ for (const includes of [[], ["fragment.yml"]]) {
       // Given: the visible range is valid but a remembered lower layer is incompatible.
       await Bun.write(join(root, "fragment.yml"), "lando: '*'\n");
       const source = join(root, ".lando.base.yml");
-      const landofile = rememberVersionConstraintEntries(decodedLandofile(includes), [
-        { range: ">=99", source, layer: "base", order: 0 },
-      ]);
+      const landofile = decodedLandofile(includes);
+      Object.defineProperty(landofile, "provenance", {
+        value: {
+          ...authoredDocumentFrom(landofile, {
+            file: join(root, ".lando.yml"),
+            layer: "canonical",
+            path: [],
+          }).provenance,
+          versionConstraints: [{ range: ">=99", source, layer: "base", order: 0 }],
+        },
+        enumerable: false,
+        configurable: true,
+      });
 
       // When: the public API resolves the decoded object.
       const error = await Effect.runPromise(

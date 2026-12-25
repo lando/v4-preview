@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import {
   type ContainerBuildHttpRequest,
   type ContainerBuildHttpResponse,
@@ -15,63 +13,54 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("image-build-user-app");
 const serviceName = ServiceName.make("web");
-const baseTag = "lando-build-docker-web-privilege-key-base";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00Z"),
-  source: "image-build-user.test.ts",
-  runtime: 4 as const,
-};
+const baseTag = "sha256:base-image";
 
 const buildWithInspection = (
   request: (
     entry: ContainerBuildHttpRequest,
   ) => Effect.Effect<ContainerBuildHttpResponse, ProviderUnavailableError>,
 ) => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "debian:12" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [
           {
-            id: "lando.boot",
+            id: "root-setup",
             phase: "build",
-            command: "mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs",
+            command: "mkdir -p /opt/app/cache",
             user: "root",
           },
         ],
       },
     },
-  };
-  const plan: AppPlan = {
+  });
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: "Image Build User App",
     slug: "image-build-user-app",
     root: AbsolutePath.make("/tmp/image-build-user-app"),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   return buildContainerArtifact(
-    { app: appId, service: serviceName, plan, buildKey: "privilege-key" },
+    {
+      app: appId,
+      service: serviceName,
+      plan,
+      buildKey: "privilege-key",
+      labels: { "dev.lando.test": "user" },
+      ref: "lando-build-docker-web-privilege-key",
+    },
     { providerId, api: { request }, sourceEnv: {} },
   );
 };
@@ -81,7 +70,9 @@ const inspectionEffect = (user: string | undefined) =>
     Effect.succeed({
       status: 200,
       body:
-        entry.method === "POST" ? "" : JSON.stringify({ Config: user === undefined ? {} : { User: user } }),
+        entry.method === "POST"
+          ? '{"aux":{"ID":"sha256:base-image"}}'
+          : JSON.stringify({ Config: user === undefined ? {} : { User: user } }),
     }),
   );
 
@@ -106,7 +97,9 @@ const dockerfileFor = async (user: string | undefined): Promise<string> => {
       return Effect.succeed({
         status: 200,
         body:
-          entry.method === "POST" ? "" : JSON.stringify({ Config: user === undefined ? {} : { User: user } }),
+          entry.method === "POST"
+            ? '{"aux":{"ID":"sha256:base-image"}}'
+            : JSON.stringify({ Config: user === undefined ? {} : { User: user } }),
       });
     }),
   );
@@ -131,9 +124,7 @@ describe("inherited image user inspection through artifact builds", () => {
     const dockerfile = await dockerfileFor(user);
 
     // Then
-    expect(dockerfile).toBe(
-      `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER ${user}\n`,
-    );
+    expect(dockerfile).toBe(`FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER ${user}\n`);
   });
 
   test.each([undefined, "", "root"])(
@@ -143,7 +134,7 @@ describe("inherited image user inspection through artifact builds", () => {
       const dockerfile = await dockerfileFor(user);
 
       // Then
-      expect(dockerfile).toBe(`FROM ${baseTag}\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\n`);
+      expect(dockerfile).toBe(`FROM ${baseTag}\nRUN mkdir -p /opt/app/cache\n`);
     },
   );
 
@@ -175,7 +166,8 @@ describe("inherited image user inspection through artifact builds", () => {
     });
     let inspectCount = 0;
     const request = (entry: ContainerBuildHttpRequest) => {
-      if (entry.method === "POST") return Effect.succeed({ status: 200, body: "" });
+      if (entry.method === "POST")
+        return Effect.succeed({ status: 200, body: '{"aux":{"ID":"sha256:base-image"}}' });
       inspectCount += 1;
       return inspectCount === 1 ? Effect.succeed({ status: 200, body: "{}" }) : Effect.fail(incoming);
     };

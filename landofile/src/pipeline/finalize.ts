@@ -1,51 +1,59 @@
-import { LandofileParseError } from "@lando/sdk/errors";
-import { isPlainRecord, mergeValuesWithOrigins, valueOriginAt, withValueOrigins } from "@lando/sdk/landofile";
+import { isPlainRecord, mergeValuesWithOrigins, valueOriginAt } from "@lando/sdk/landofile";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile, type ParsedPendingSite } from "@lando/sdk/schema";
 import type { Logger } from "@lando/sdk/services";
-import { type Context, Effect } from "effect";
+import { type Context, Effect, Result } from "effect";
 import { captureCompilationContext, composedCarrier } from "../compilation.ts";
 import { survivingSites } from "../compiled-sites.ts";
 import { composeKeyRejectedError, firstComposeRejection } from "../compose/rejections.ts";
-import { copyLandofileProvenance } from "../copy-provenance.ts";
 import { decodedPendingSites } from "../decoded-sites.ts";
+import { validateDerivedServices } from "../derived-services.ts";
+import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
+import { prepareDeferredExtraHosts } from "../extra-host-sites.ts";
 import type { LandofileRelaxedRead } from "../include-context.ts";
+import { ownVersionConstraintEntries } from "../include-fragment.ts";
 import { includeAcquisitionView } from "../include-layer-overlays.ts";
-import { getLocalIncludePaths, rememberLocalIncludePaths } from "../include-provenance.ts";
+import {
+  type LandofileLintDiagnostic,
+  type LoadUnavailableSite,
+  diagnosticUnavailableSites,
+} from "../lint-diagnostic.ts";
+import { healthcheckDialectIssues } from "../lint-healthcheck.ts";
+import { prepareIncludeAcquisition } from "../load-acquisition.ts";
 import type { LandofileLoadPolicy } from "../load-expression-file.ts";
 import {
-  getLandofileReferencedFiles,
-  rememberLandofileReferencedFiles,
-} from "../load-expression-provenance.ts";
+  type LoadFailureRecorder,
+  type RecordedLoadFailure,
+  createLoadFailureRecorder,
+  finishLoadStage,
+} from "../load-failures.ts";
+import { loadVersionConstraints } from "../load-version-constraints.ts";
+import {
+  type AuthoredDocument,
+  type LandofileProvenance,
+  type SourceDocument,
+  normalizeLocalIncludePaths,
+  normalizeReferencedFiles,
+} from "../provenance.ts";
+import { hostReadinessPortSite, servicePortSiteError } from "../service-port-sites.ts";
 import { applyToolingIncludeDefaults } from "../tooling-include-defaults.ts";
-import {
-  getInternalToolingTasks,
-  rememberInternalToolingTasks,
-  winningInternalToolingTasks,
-} from "../tooling-include-provenance.ts";
-import { resolveToolingIncludes } from "../tooling-includes.ts";
+import { resolveToolingIncludes, winningInternalToolingTasks } from "../tooling-includes.ts";
 import { rejectUnsupportedToolingFeatures, scanToolingForUnsupported } from "../tooling-unsupported.ts";
-import { validateLandofile, validationErrorFromCause } from "../validation.ts";
-import {
-  type VersionConstraintEntry,
-  getVersionConstraintEntries,
-  isValidSemverRange,
-  rememberVersionConstraintEntries,
-} from "../version-constraint.ts";
+import { landofileValidationError, validateLandofile, validationErrorFromCause } from "../validation.ts";
 import { type LandofileFinalizeOverrides, applyFinalizeOverrides } from "./finalize-overrides.ts";
+import { finishClassifiedLoadStage } from "./load-stage.ts";
 import {
   type LandofileLoadScope,
   buildLandofileLoadScope,
   materializeLandofileLayer,
 } from "./materialize.ts";
-import { getOrigins, rememberOrigins } from "./origins.ts";
-import type { AuthoredOrigin } from "./prepare.ts";
-import { getSourceDocuments, rememberSourceDocuments } from "./source-table.ts";
 
 export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
   file: string,
-  authoredDocument: Record<string, unknown>,
+  authoredDocument: AuthoredDocument,
   context: {
+    readonly recorder?: LoadFailureRecorder | undefined;
     readonly appRoot: string;
+    readonly rootDocuments?: readonly SourceDocument[];
     readonly overrides?: LandofileFinalizeOverrides | undefined;
     readonly pendingSites?: ParsedPendingSite[] | undefined;
     readonly env?: Readonly<Record<string, string>> | undefined;
@@ -53,34 +61,63 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     readonly loadPolicy?: LandofileLoadPolicy;
     readonly onRelaxedRead?: (read: LandofileRelaxedRead) => Effect.Effect<void>;
     readonly logger?: Context.Service.Shape<typeof Logger> | undefined;
+    /** Observe the assembled document after tooling composition, before final refusal checks. */
+    readonly onAssembled?: (document: AuthoredDocument) => void;
+    readonly onDiagnostic?: (diagnostic: LandofileLintDiagnostic) => void;
+    readonly onLoadBlocked?: (cause: RecordedLoadFailure | undefined) => void;
   },
 ) {
   // Replacement origins on overridden keys make every origin-filtered site consumer drop the
   // displaced expressions; shadowed `lando:` sites stay in scope for constraint accumulation.
   const document = applyFinalizeOverrides(authoredDocument, context.overrides);
-  const scope =
-    context.scope ??
-    (yield* buildLandofileLoadScope([{ file, value: document }], context.env, context.pendingSites));
-  const constraintScope = { ...scope, pendingSites: [...(scope.pendingSites ?? [])] };
+  const recorder = context.recorder ?? context.scope?.recorder ?? createLoadFailureRecorder();
+  if (context.onDiagnostic !== undefined) recorder.diagnostic = true;
+  const scope = {
+    ...(context.scope ??
+      (yield* buildLandofileLoadScope([{ file, value: document.value }], context.env, context.pendingSites))),
+    recorder,
+  };
   const composed = yield* Effect.try({
     try: () =>
       composedCarrier({
-        document,
+        document: document.value,
+        provenance: document.provenance,
         pendingSites: context.pendingSites ?? scope.pendingSites ?? [],
         context: captureCompilationContext(context.appRoot, scope.env),
       }),
-    catch: (cause) => validationErrorFromCause(file, document, cause),
+    catch: (cause) => validationErrorFromCause(file, document.value, cause),
+  }).pipe(
+    Effect.catch((error) => {
+      recorder.record(error);
+      return Effect.succeed(undefined);
+    }),
+  );
+  const composedDocument: AuthoredDocument = {
+    value: composed !== undefined && isPlainRecord(composed.document) ? composed.document : document.value,
+    provenance: document.provenance,
+  };
+  const materialized = yield* materializeLandofileLayer(file, composedDocument, {
+    ...scope,
+    siteFilter: (site) => site.path[0] !== "lando",
   });
-  const materialized = yield* materializeLandofileLayer(file, composed.document, scope);
-  if (!isPlainRecord(materialized))
-    return yield* Effect.fail(validationErrorFromCause(file, materialized, undefined));
-  const value = materialized;
+  // A whole-map expression can introduce service ids after the authored map was filtered.
+  const value =
+    context.overrides?.excludedServices === undefined
+      ? materialized
+      : applyFinalizeOverrides(materialized, { excludedServices: context.overrides.excludedServices });
+  const acquisitionDocument = prepareIncludeAcquisition(value, {
+    recorder,
+    source: { file, layer: "canonical", path: [] },
+  });
   const acquisition = yield* Effect.try({
-    try: () => includeAcquisitionView(value),
-    catch: (cause) => validationErrorFromCause(file, value, cause),
-  });
-  const origin: AuthoredOrigin = { file, layer: "canonical", path: [] };
-  const ownOrigins = getOrigins(value) ?? withValueOrigins(value, (path) => ({ ...origin, path })).origins;
+    try: () => includeAcquisitionView(acquisitionDocument.value),
+    catch: (cause) => validationErrorFromCause(file, acquisitionDocument.value, cause),
+  }).pipe(
+    Effect.catch((error) => {
+      recorder.record(error);
+      return Effect.succeed(includeAcquisitionView({}));
+    }),
+  );
   const logger = context.logger;
   const onRelaxedRead =
     context.onRelaxedRead ??
@@ -96,128 +133,164 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
             })
             .pipe(Effect.catch(() => Effect.void)));
   const tooling = yield* resolveToolingIncludes({
-    landofile: acquisition,
+    recorder,
+    document: { value: acquisition, provenance: acquisitionDocument.provenance },
     loadScope: scope,
     appRoot: context.appRoot,
     sourceRoot: context.appRoot,
     ...(context.loadPolicy === undefined ? {} : { loadPolicy: context.loadPolicy }),
     ...(onRelaxedRead === undefined ? {} : { onRelaxedRead }),
-    origins: ownOrigins,
   });
-  rememberSourceDocuments(document, [...getSourceDocuments(document), ...tooling.sources]);
-  rememberSourceDocuments(value, getSourceDocuments(document));
-  const includedOrigins = withValueOrigins({ tooling: tooling.tooling }, (path) => ({
-    ...origin,
-    path,
-  })).origins;
-  const includedChildren = new Map(includedOrigins.children);
-  const taskOrigins = getOrigins(tooling.tooling);
-  if (taskOrigins !== undefined) includedChildren.set("tooling", taskOrigins);
+  const ownOrigins = value.provenance.origins;
+  const includedOrigins: LandofileProvenance["origins"] = {
+    source: { file, layer: "canonical", path: [] },
+    deleted: false,
+    children: new Map([["tooling", tooling.tooling.origins]]),
+  };
   const merged = mergeValuesWithOrigins(
     LandofileShape,
-    { value: { tooling: tooling.tooling }, origins: { ...includedOrigins, children: includedChildren } },
-    { value: Object.hasOwn(value, "tooling") ? { tooling: value.tooling } : {}, origins: ownOrigins },
+    { value: { tooling: tooling.tooling.value }, origins: includedOrigins },
+    {
+      value: Object.hasOwn(value.value, "tooling") ? { tooling: value.value.tooling } : {},
+      origins: ownOrigins,
+    },
   );
   const tasks = isPlainRecord(merged.value) ? merged.value.tooling : undefined;
-  const { include: _include, includes: _includes, toolingIncludes: _toolingIncludes, ...rest } = value;
-  const assembled = copyLandofileProvenance(value, {
-    ...rest,
-    ...(isPlainRecord(tasks) && Object.keys(tasks).length > 0 ? { tooling: tasks } : {}),
-  });
+  const { include: _include, includes: _includes, toolingIncludes: _toolingIncludes, ...rest } = value.value;
   const children = new Map(ownOrigins.children);
   const toolingOrigins = merged.origins.children.get("tooling");
   if (toolingOrigins !== undefined) children.set("tooling", toolingOrigins);
-  rememberOrigins(assembled, { ...ownOrigins, children });
-  rememberLandofileReferencedFiles(assembled, [
-    ...getLandofileReferencedFiles(value),
-    ...tooling.referencedFiles,
-  ]);
-  rememberLocalIncludePaths(assembled, [
-    ...new Set([...getLocalIncludePaths(value), ...tooling.localFragmentPaths]),
-  ]);
-  rememberInternalToolingTasks(
-    assembled,
-    winningInternalToolingTasks([
-      { tooling: tooling.tooling, internalTaskIds: tooling.internalTaskIds },
-      {
-        tooling: isPlainRecord(value.tooling) ? value.tooling : undefined,
-        internalTaskIds: getInternalToolingTasks(value),
-      },
-    ]),
+  const constraints = yield* loadVersionConstraints(
+    ownVersionConstraintEntries(document, file, "canonical", 3),
+    scope,
   );
-  const effectiveOrigins = getOrigins(assembled) ?? ownOrigins;
-  const unsupported = scanToolingForUnsupported(assembled);
-  const unsupportedPath =
-    unsupported === undefined
-      ? []
-      : unsupported.event === undefined
-        ? [
-            "tooling",
-            unsupported.task,
-            ...unsupported.key
-              .replace(/\[(\d+)\]/g, ".$1")
-              .split(".")
-              .map((part) => (/^\d+$/.test(part) ? Number(part) : part)),
-          ]
-        : ["events", unsupported.event];
-  yield* rejectUnsupportedToolingFeatures(
-    valueOriginAt(effectiveOrigins, unsupportedPath).source.file,
-    assembled,
-  );
-  const compose = firstComposeRejection(assembled);
-  if (compose !== undefined) {
-    const path = compose.documentPath
-      .replace(/\[(\d+)\]/g, ".$1")
-      .split(".")
-      .map((part) => (/^\d+$/.test(part) ? Number(part) : part));
-    return yield* Effect.fail(
-      composeKeyRejectedError({ source: valueOriginAt(effectiveOrigins, path).source.file, match: compose }),
+  const assembledValue: Record<string, unknown> = {
+    ...rest,
+    ...(isPlainRecord(tasks) && Object.keys(tasks).length > 0 ? { tooling: tasks } : {}),
+  };
+  for (const entry of constraints)
+    if (valueOriginAt(ownOrigins, ["lando"]).source.file === entry.source) assembledValue.lando = entry.range;
+  const assembled: AuthoredDocument = {
+    value: assembledValue,
+    provenance: {
+      ...value.provenance,
+      origins: { ...ownOrigins, children },
+      documents: [...value.provenance.documents, ...tooling.sources],
+      referencedFiles: normalizeReferencedFiles([
+        ...value.provenance.referencedFiles,
+        ...tooling.referencedFiles,
+      ]),
+      localIncludePaths: normalizeLocalIncludePaths([
+        ...value.provenance.localIncludePaths,
+        ...tooling.localFragmentPaths,
+      ]),
+      internalToolingTasks: winningInternalToolingTasks([
+        { tooling: tooling.tooling.value, internalTaskIds: tooling.internalTaskIds },
+        {
+          tooling: isPlainRecord(value.value.tooling) ? value.value.tooling : undefined,
+          internalTaskIds: value.provenance.internalToolingTasks,
+        },
+      ]),
+      versionConstraints: constraints,
+    },
+  };
+  context.onAssembled?.(assembled);
+  const effectiveOrigins = assembled.provenance.origins;
+  const effectiveSites = survivingSites(effectiveOrigins, scope.pendingSites ?? []);
+  const hostPortSite = hostReadinessPortSite(assembled.value, effectiveSites);
+  if (hostPortSite !== undefined)
+    recorder.record(servicePortSiteError(hostPortSite.source, "host-readiness"));
+  const extraHosts = prepareDeferredExtraHosts(assembled.value, effectiveSites, {
+    file,
+    env: scope.env,
+    recipe: scope.recipe,
+    recorder,
+  });
+  const load =
+    context.rootDocuments === undefined
+      ? finishLoadStage(file, recorder)
+      : finishClassifiedLoadStage(file, recorder, {
+          appRoot: context.appRoot,
+          documents: context.rootDocuments,
+        });
+  let diagnosticUnavailable: readonly LoadUnavailableSite[] | undefined;
+  const finalize = Effect.gen(function* () {
+    yield* Effect.forEach(recorder.effectiveChecks, (check) => check);
+    const unsupportedPath = scanToolingForUnsupported(assembled.value)[0]?.path ?? [];
+    yield* rejectUnsupportedToolingFeatures(
+      valueOriginAt(effectiveOrigins, unsupportedPath).source.file,
+      assembled.value,
     );
-  }
-  const constraints: VersionConstraintEntry[] = [];
-  for (const entry of getVersionConstraintEntries(document, file)) {
-    const authored = { lando: entry.range };
-    const origins = withValueOrigins(authored, (path) => ({
-      file: entry.source,
-      layer: entry.layer,
-      path,
-    })).origins;
-    const resolved = yield* materializeLandofileLayer(
-      entry.source,
-      rememberOrigins(authored, origins),
-      constraintScope,
-    );
-    const range = isPlainRecord(resolved) ? resolved.lando : undefined;
-    if (typeof range !== "string" || !isValidSemverRange(range))
+    const compose = firstComposeRejection(assembled.value);
+    if (compose !== undefined) {
       return yield* Effect.fail(
-        new LandofileParseError({
-          message: `Landofile "lando:" is not a valid semver range: "${range}". Use npm semver syntax such as ">=4.1 <5", "^4", or "4.x".`,
-          filePath: entry.source,
-          line: undefined,
-          column: undefined,
-          remediation: `Edit the lando: field in ${entry.source} to a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".`,
+        composeKeyRejectedError({
+          source: valueOriginAt(effectiveOrigins, compose.path).source.file,
+          match: compose,
         }),
       );
-    constraints.push({ ...entry, range });
+    }
+    const dialectIssues = healthcheckDialectIssues(assembled, diagnosticUnavailable);
+    if (dialectIssues.length > 0) {
+      return yield* Effect.fail(
+        landofileValidationError(file, dialectIssues, {
+          headline: "Landofile mixes probe dialects within a source",
+          remediation:
+            "Use the replacement keys in each finding, or write the entire probe in Compose syntax with `test:`.",
+          documents: assembled.provenance.documents,
+        }),
+      );
+    }
+    const validated = yield* validateLandofile(file, extraHosts.value, assembled.provenance);
+    yield* validateDerivedServices(file, validated.services, assembled.provenance);
+    const defaults = applyToolingIncludeDefaults(validated, tooling.defaults, {
+      included: tooling.tooling.value,
+      authored: ownOrigins,
+      effective: effectiveOrigins,
+    });
+    const decoded = defaults.document;
+    const compiled = LoadScopedLandofile.make({
+      stage: "load-scoped",
+      document: decoded,
+      pendingSites: [
+        ...decodedPendingSites(extraHosts.value, decoded, {
+          sites: effectiveSites,
+          extraHosts: extraHosts.prepared,
+        }),
+        ...survivingSites(defaults.addedOrigins, scope.pendingSites ?? []),
+      ],
+      context: { appRoot: AbsolutePath.make(context.appRoot), env: scope.env },
+      provenance: {
+        ...assembled.provenance,
+        landofilePath: file,
+        origins: defaults.origins,
+        appRoot: context.appRoot,
+        environmentDependencies: unionEnvironmentDependencies(
+          assembled.provenance.environmentDependencies,
+          ...(scope.environmentRecorder === undefined ? [] : [scope.environmentRecorder.dependencies()]),
+        ),
+      } satisfies LandofileProvenance,
+    });
+    return compiled;
+  });
+  if (context.onDiagnostic === undefined) {
+    yield* load;
+    return yield* finalize;
   }
-  rememberVersionConstraintEntries(assembled, constraints);
-  const validated = yield* validateLandofile(file, assembled);
-  const defaults = applyToolingIncludeDefaults(validated, tooling.defaults, {
-    included: tooling.tooling,
-    authored: ownOrigins,
-    effective: effectiveOrigins,
-  });
-  const decoded = defaults.document;
-  const compiled = LoadScopedLandofile.make({
-    stage: "load-scoped",
-    document: decoded,
-    pendingSites: [
-      ...decodedPendingSites(assembled, decoded, survivingSites(effectiveOrigins, scope.pendingSites ?? [])),
-      ...survivingSites(defaults.addedOrigins, scope.pendingSites ?? []),
-    ],
-    context: { appRoot: AbsolutePath.make(context.appRoot), env: scope.env },
-  });
-  rememberOrigins(assembled, defaults.origins);
-  copyLandofileProvenance(assembled, compiled.document);
-  return copyLandofileProvenance(assembled, compiled);
+  const loaded = yield* load.pipe(Effect.result);
+  if (Result.isSuccess(loaded)) return yield* finalize;
+  const identityPending = effectiveSites.some((site) => site.path[0] === "name");
+  const unavailable =
+    !recorder.diagnostic || identityPending
+      ? Result.fail(recorder.entries.find((entry) => entry.kind !== "local") ?? recorder.entries[0])
+      : diagnosticUnavailableSites(assembled, recorder.entries);
+  if (Result.isSuccess(unavailable)) {
+    diagnosticUnavailable = unavailable.success;
+    const diagnostic = yield* finalize.pipe(Effect.result);
+    if (Result.isSuccess(diagnostic))
+      context.onDiagnostic({ landofile: diagnostic.success, unavailable: unavailable.success });
+  } else {
+    context.onLoadBlocked?.(unavailable.failure);
+  }
+  return yield* Effect.fail(loaded.failure);
 });

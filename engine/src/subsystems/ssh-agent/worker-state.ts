@@ -1,19 +1,27 @@
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
-import { SshAgentTransportError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { SshAgentTransportError, errnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AgentSocketKind, AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Duration, Effect, Option } from "effect";
+import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
+import { terminateWorker } from "../detached-worker/lifecycle.ts";
 import {
   isOwnerOnlyRecordFile,
   readDetachedWorkerRecord,
-  withDetachedWorkerLock,
   writeDetachedWorkerRecord,
 } from "../detached-worker/state-file.ts";
-import { AGENT_RELAY_DIRECTORY_MODE, ensureAgentRelayRunRoot, sshAgentSessionPaths } from "./session.ts";
+import {
+  AGENT_RELAY_DIRECTORY_MODE,
+  AGENT_RELAY_KEYRING_DIRECTORY,
+  AGENT_RELAY_SOCKET_DIRECTORY,
+  ensureAgentRelayRunRoot,
+  sshAgentSessionPaths,
+} from "./session.ts";
 import {
   AgentRelayWorkerRecord,
   type TerminableAgentRelayWorkerIdentity,
@@ -27,12 +35,15 @@ export interface AgentRelayWorkerStateOptions {
   readonly privateFileAccess: PrivateFileAccess;
 }
 export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateOptions {
+  readonly removeDir?: (path: string) => Promise<void>;
   readonly identify?: (
     record: TerminableAgentRelayWorkerRecord,
   ) => Promise<TerminableAgentRelayWorkerIdentity>;
   readonly isAlive?: (pid: number) => boolean;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
 }
+export type AgentRelayCleanupIntent = "stop" | "retire";
+
 const stateError = (cause: unknown) =>
   cause instanceof SshAgentTransportError
     ? cause
@@ -47,36 +58,39 @@ const recordPath = (app: Pick<AppRef, "id" | "root">, options: AgentRelayWorkerS
 export const readAgentRelayWorkerRecord = (
   app: Pick<AppRef, "id" | "root">,
   options: AgentRelayWorkerStateOptions,
-) =>
-  readDetachedWorkerRecord(recordPath(app, options), AgentRelayWorkerRecord).pipe(
-    Effect.mapError(stateError),
-  );
-export const writeAgentRelayWorkerRecord = (
-  app: Pick<AppRef, "id" | "root">,
+) => readDetachedWorkerRecord(recordPath(app, options), AgentRelayWorkerRecord).pipe(mapFailures(stateError));
+/** Publishes the record under a claim the caller already holds. */
+export const publishAgentRelayWorkerRecord = (
+  claim: WorkerClaim,
   options: AgentRelayWorkerStateOptions,
   record: AgentRelayWorkerRecord,
 ) =>
   writeDetachedWorkerRecord(
+    claim,
     {
-      path: recordPath(app, options),
       schema: AgentRelayWorkerRecord,
       privateFileAccess: options.privateFileAccess,
       directoryMode: AGENT_RELAY_DIRECTORY_MODE,
     },
     record,
   ).pipe(
-    Effect.mapError(stateError),
+    mapFailures(stateError),
     Effect.andThen(
       Effect.tryPromise({
-        try: () => ensureAgentRelayRunRoot(sshAgentSessionPaths(app, options.paths, options.kind).stateDir),
+        try: () => ensureAgentRelayRunRoot(dirname(claim.path)),
         catch: stateError,
       }),
     ),
   );
+export const writeAgentRelayWorkerRecord = (
+  app: Pick<AppRef, "id" | "root">,
+  options: AgentRelayWorkerStateOptions,
+  record: AgentRelayWorkerRecord,
+) => withAgentRelayWorkerLock(app, options, (claim) => publishAgentRelayWorkerRecord(claim, options, record));
 export const withAgentRelayWorkerLock = <A, E>(
   app: Pick<AppRef, "id" | "root">,
   options: AgentRelayWorkerStateOptions,
-  body: Effect.Effect<A, E>,
+  body: (claim: WorkerClaim) => Effect.Effect<A, E>,
 ) =>
   withDetachedWorkerLock(
     {
@@ -86,7 +100,7 @@ export const withAgentRelayWorkerLock = <A, E>(
       privateFileAccess: options.privateFileAccess,
     },
     body,
-  ).pipe(Effect.mapError(stateError));
+  ).pipe(mapFailures(stateError));
 
 export const agentRelayWorkerProcessAlive = (pid: number): boolean => {
   try {
@@ -98,36 +112,57 @@ export const agentRelayWorkerProcessAlive = (pid: number): boolean => {
   }
 };
 
-export const replaceExistingAgentRelayWorker = Effect.fnUntraced(function* (
+/** Replaces whatever worker the held claim names; the caller already owns the record lock. */
+export const replaceAgentRelayWorkerClaim = Effect.fnUntraced(function* (
+  claim: WorkerClaim,
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
 ) {
   const record = yield* readDetachedWorkerRecord(
     recordPath(app, options),
     TerminableAgentRelayWorkerRecord,
-  ).pipe(Effect.mapError(stateError));
-  if (record !== undefined) {
-    yield* registerAgentRelayControlToken(record.controlToken);
-    if (record.appId !== app.id || record.appRoot !== app.root || record.kind !== options.kind)
-      return yield* Effect.fail(stateError("Worker record belongs to another app."));
-    if (!(yield* isOwnerOnlyRecordFile(recordPath(app, options), options.privateFileAccess)))
-      return yield* Effect.fail(stateError("Worker record is not private and owned by this user."));
-    const alive = options.isAlive ?? agentRelayWorkerProcessAlive;
-    if (yield* Effect.try({ try: () => alive(record.pid), catch: stateError })) {
-      const identity = yield* Effect.tryPromise({
-        try: () => (options.identify ?? identifyAgentRelayWorker)(record),
-        catch: stateError,
-      });
-      if (
-        identity.pid !== record.pid ||
-        identity.sessionId !== record.sessionId ||
-        identity.appId !== app.id ||
-        identity.appRoot !== app.root ||
-        identity.kind !== options.kind ||
-        identity.protocolVersion !== record.protocolVersion ||
-        (record.protocolVersion === 2 && identity.configDigest !== record.configDigest)
-      )
-        return yield* Effect.fail(stateError("Live worker identity differs from its record."));
+  ).pipe(mapFailures(stateError));
+  const paths = sshAgentSessionPaths(app, options.paths, options.kind);
+  const remove = Effect.tryPromise({
+    try: async () => {
+      if (record !== undefined) await rm(join(paths.socketDir, record.socketName), { force: true });
+      await rm(paths.recordPath, { force: true });
+    },
+    catch: stateError,
+  });
+  if (record === undefined) {
+    yield* changeWorkerClaim(claim, "reap-stale", remove).pipe(mapFailures(stateError));
+    return false;
+  }
+  const alive = options.isAlive ?? agentRelayWorkerProcessAlive;
+  yield* terminateWorker({
+    claim,
+    owned: Effect.gen(function* () {
+      yield* registerAgentRelayControlToken(record.controlToken);
+      if (record.appId !== app.id || record.appRoot !== app.root || record.kind !== options.kind)
+        return yield* Effect.fail(stateError("Worker record belongs to another app."));
+      if (!(yield* isOwnerOnlyRecordFile(recordPath(app, options), options.privateFileAccess)))
+        return yield* Effect.fail(stateError("Worker record is not private and owned by this user."));
+      if (yield* Effect.try({ try: () => alive(record.pid), catch: stateError })) {
+        const identity = yield* Effect.tryPromise({
+          try: () => (options.identify ?? identifyAgentRelayWorker)(record),
+          catch: stateError,
+        });
+        if (
+          identity.pid !== record.pid ||
+          identity.sessionId !== record.sessionId ||
+          identity.appId !== app.id ||
+          identity.appRoot !== app.root ||
+          identity.kind !== options.kind ||
+          identity.protocolVersion !== record.protocolVersion ||
+          (record.protocolVersion === 2 && identity.configDigest !== record.configDigest)
+        )
+          return yield* Effect.fail(stateError("Live worker identity differs from its record."));
+        return true;
+      }
+      return false;
+    }),
+    shutdown: Effect.gen(function* () {
       const terminate =
         options.terminateProcess ??
         (async (pid: number, signal: NodeJS.Signals) => {
@@ -141,40 +176,81 @@ export const replaceExistingAgentRelayWorker = Effect.fnUntraced(function* (
           classify: { success: (value) => (value === false ? "green" : "red"), failure: () => "red" },
         },
         Effect.try({ try: () => alive(record.pid), catch: stateError }),
-      ).pipe(Effect.mapError(stateError));
+      ).pipe(mapFailures(stateError));
       if (exited.outcome !== "green")
         return yield* Effect.fail(
           stateError("Worker did not exit after termination; its state was retained."),
         );
-    }
-  }
-  const paths = sshAgentSessionPaths(app, options.paths, options.kind);
-  yield* Effect.tryPromise({
-    try: async () => {
-      if (record !== undefined) await rm(join(paths.socketDir, record.socketName), { force: true });
-      await rm(paths.recordPath, { force: true });
-    },
-    catch: stateError,
-  });
+    }),
+    remove,
+  }).pipe(mapFailures(stateError));
+  return true;
 });
 
-export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
+export const replaceExistingAgentRelayWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
-) {
-  yield* replaceExistingAgentRelayWorker(app, options);
-  yield* Effect.tryPromise({
-    try: () =>
-      rm(sshAgentSessionPaths(app, options.paths, options.kind).stateDir, { recursive: true, force: true }),
-    catch: stateError,
+) => withAgentRelayWorkerLock(app, options, (claim) => replaceAgentRelayWorkerClaim(claim, app, options));
+
+const entriesOf = (directory: string) =>
+  readdir(directory).catch((cause: unknown) => {
+    if (errnoCode(cause) === "ENOENT" || errnoCode(cause) === "ENOTDIR") return [];
+    throw cause;
   });
+
+/** Removes a relay's sockets and records but not the directories containers bind. */
+const emptyRelayDirectory = async (stateDir: string): Promise<void> => {
+  const bound: ReadonlyArray<string> = [AGENT_RELAY_SOCKET_DIRECTORY, AGENT_RELAY_KEYRING_DIRECTORY];
+  for (const entry of await entriesOf(stateDir))
+    if (!bound.includes(entry)) await rm(join(stateDir, entry), { recursive: true, force: true });
+  const socketDir = join(stateDir, AGENT_RELAY_SOCKET_DIRECTORY);
+  for (const entry of await entriesOf(socketDir))
+    await rm(join(socketDir, entry), { recursive: true, force: true });
+};
+
+/**
+ * Terminates the claimed worker; the caller holds the lock. `stop` keeps the directories the app's
+ * stopped containers bind, so they can be read and start again: an empty one, and the public
+ * keyring. `retire` removes the whole state directory.
+ */
+export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
+  claim: WorkerClaim,
+  app: Pick<AppRef, "id" | "root">,
+  options: TerminateAgentRelayWorkerOptions,
+  intent: AgentRelayCleanupIntent,
+) {
+  const retired = yield* replaceAgentRelayWorkerClaim(claim, app, options);
+  const dir = dirname(claim.path);
+  yield* changeWorkerClaim(
+    claim,
+    "remove",
+    Effect.tryPromise({
+      try: () =>
+        intent === "stop"
+          ? emptyRelayDirectory(dir)
+          : (options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true })),
+      catch: (cause) => {
+        // A purge refusal must not become a best-effort cleanup failure.
+        if (
+          typeof cause === "object" &&
+          cause !== null &&
+          "_tag" in cause &&
+          cause._tag === "UninstallProtectedPathError"
+        ) {
+          throw cause;
+        }
+        return stateError(cause);
+      },
+    }),
+  ).pipe(mapFailures(stateError));
+  return retired;
 });
 
 export const terminateOwnedAgentRelayWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
-) => withAgentRelayWorkerLock(app, options, disposeAgentRelayWorker(app, options));
-export const removeOwnedAgentRelayWorkerState = terminateOwnedAgentRelayWorker;
+  intent: AgentRelayCleanupIntent = "retire",
+) => withAgentRelayWorkerLock(app, options, (claim) => disposeAgentRelayWorker(claim, app, options, intent));
 
 export const registerAgentRelayControlToken = Effect.fnUntraced(function* (token: string) {
   const redaction = yield* Effect.serviceOption(RedactionService);

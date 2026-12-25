@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { pathToFileURL } from "node:url";
 
 import { hyperlink, stripAnsi } from "@lando/renderer/console-layout";
+import type { ColorMode } from "@lando/sdk/schema";
 
 import { type ListServicesResult, renderAppsListResult } from "../../src/cli/commands/list.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
@@ -21,12 +22,12 @@ const result: ListServicesResult = {
   ],
 };
 
-const tty = (env: Record<string, string | undefined> = { TERM: "xterm-256color" }): RenderContext => ({
+const tty = (colorMode: ColorMode = "auto"): RenderContext => ({
   mode: "lando",
   format: "text",
   columns: 80,
   isTTY: true,
-  env,
+  colorMode,
 });
 
 describe("renderAppsListResult ROOT hyperlinks", () => {
@@ -56,23 +57,24 @@ describe("renderAppsListResult ROOT hyperlinks", () => {
   });
 
   test("keeps ROOT plain when NO_COLOR is set", () => {
-    const out = renderAppsListResult(result, "table", tty({ TERM: "xterm-256color", NO_COLOR: "1" }));
+    const out = renderAppsListResult(result, "table", tty("never"));
     expect(out).toContain("/srv/apps/my-app");
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
   test("keeps ROOT plain when TERM is dumb", () => {
-    const out = renderAppsListResult(result, "table", tty({ TERM: "dumb" }));
+    const out = renderAppsListResult(result, "table", tty("never"));
     expect(out).toContain("/srv/apps/my-app");
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
-  test("keeps ROOT plain when env is missing on a TTY context", () => {
+  test("keeps ROOT plain when injected IO opts out on a TTY context", () => {
     const out = renderAppsListResult(result, "table", {
       mode: "lando",
       format: "text",
       columns: 80,
       isTTY: true,
+      colorMode: "never",
     });
     expect(out).toContain("/srv/apps/my-app");
     expect(out).not.toContain(`${ESC}]8;`);
@@ -92,7 +94,8 @@ describe("renderAppsListResult ROOT hyperlinks", () => {
       ],
     };
     const out = renderAppsListResult(dirty, "table", tty());
-    expect(out).toContain("/srv/apps/my-app\u0007x");
+    expect(stripAnsi(out)).toContain("/srv/apps/my-app\\u0007x");
+    expect(out).not.toContain("\u0007");
     expect(out).not.toContain(`${ESC}]8;`);
   });
 });

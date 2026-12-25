@@ -1,14 +1,14 @@
 import { appendFile } from "node:fs/promises";
 import * as Schema from "effect/Schema";
-import { type CiSelection, selectPaths } from "./ci-selection.ts";
+import { type CiRunSelection, capMergeGroupSelection, selectPaths } from "./ci-selection.ts";
 
 export class CiGitError extends Error {
   constructor(
     readonly args: readonly string[],
-    readonly exitCode: number,
+    readonly exitCode: number | null,
     readonly stderr: string,
   ) {
-    super(`git ${args.join(" ")} exited ${exitCode}: ${stderr}`);
+    super(`git ${args.join(" ")} ${exitCode === null ? "was killed" : `exited ${exitCode}`}: ${stderr}`);
   }
 }
 
@@ -22,9 +22,29 @@ export const selectCi = (input: {
   readonly base: string;
   readonly head: string;
   readonly cwd: string;
-}): CiSelection => {
-  if (input.event !== "pull_request") return { profile: "runtime", broad: true, reason: "broad event" };
-  const fallback = (reason: string): CiSelection => ({ profile: "providers", broad: false, reason });
+}): CiRunSelection => {
+  if (input.event !== "pull_request" && input.event !== "merge_group")
+    return {
+      profile: "runtime",
+      broad: true,
+      reason: "broad event",
+      providerChanges: false,
+      arm64PlanningChanges: false,
+      windowsAppChanges: false,
+      mergeQueue: false,
+    };
+  const mergeQueue = input.event === "merge_group";
+  const fallback = (reason: string): CiRunSelection => ({
+    ...capMergeGroupSelection(input.event, {
+      profile: "providers",
+      broad: false,
+      reason,
+      providerChanges: true,
+      arm64PlanningChanges: true,
+      windowsAppChanges: true,
+    }),
+    mergeQueue,
+  });
   if (![input.base, input.head].every((sha) => /^[a-f0-9]{40,64}$/.test(sha)))
     return fallback("missing or unusable SHAs");
   const repoArgs = ["rev-parse", "--git-dir"];
@@ -43,7 +63,10 @@ export const selectCi = (input: {
   const args = ["diff", "--name-only", "-z", "--no-renames", merge.stdout.trim(), input.head, "--"];
   const diff = git(input.cwd, args);
   if (diff.code !== 0) throw new CiGitError(args, diff.code, diff.stderr);
-  return selectPaths(diff.stdout.split("\0").filter(Boolean));
+  return {
+    ...capMergeGroupSelection(input.event, selectPaths(diff.stdout.split("\0").filter(Boolean))),
+    mergeQueue,
+  };
 };
 
 if (import.meta.main) {
@@ -65,6 +88,6 @@ if (import.meta.main) {
   if (env.GITHUB_OUTPUT)
     await appendFile(
       env.GITHUB_OUTPUT,
-      `profile=${selection.profile}\nbroad=${selection.broad}\nreason=${selection.reason}\n`,
+      `profile=${selection.profile}\nbroad=${selection.broad}\nreason=${selection.reason}\nprovider_changes=${selection.providerChanges}\nmerge_queue=${selection.mergeQueue}\narm64_planning_changes=${selection.arm64PlanningChanges}\nwindows_app_changes=${selection.windowsAppChanges}\n`,
     );
 }

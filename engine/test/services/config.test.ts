@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import { ConfigError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
+import { Cause, Effect, Exit } from "effect";
 import * as LandoConfigService from "../../src/services/config.ts";
 
 const withTempConfigRoot = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -16,27 +15,23 @@ const withTempConfigRoot = async <T>(run: (dir: string) => Promise<T>): Promise<
   const previousOverride = process.env.LANDO_CONFIG__default_provider_id;
   try {
     process.env.LANDO_USER_CONF_ROOT = dir;
-    // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
     delete process.env.LANDO_USER_DATA_ROOT;
     return await run(dir);
   } finally {
-    // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
     if (previousRoot === undefined) delete process.env.LANDO_USER_CONF_ROOT;
     else process.env.LANDO_USER_CONF_ROOT = previousRoot;
-    // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
     if (previousDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
     else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-    // biome-ignore lint/performance/noDelete: process.env delete is required for correct cleanup on Windows (Bun sets undefined as string "undefined" otherwise)
     if (previousOverride === undefined) delete process.env.LANDO_CONFIG__default_provider_id;
     else process.env.LANDO_CONFIG__default_provider_id = previousOverride;
     await rm(dir, { recursive: true, force: true });
   }
 };
 
-const loadConfig = () =>
+const loadConfig = (env: Record<string, string>) =>
   Effect.runPromise(
     Effect.flatMap(ConfigService, (configService) => configService.load).pipe(
-      Effect.provide(LandoConfigService.layer),
+      Effect.provide(LandoConfigService.layerWith({ env, sources: { user: true, env: true } })),
     ),
   );
 
@@ -61,13 +56,14 @@ describe("LandoConfigService.layer", () => {
       expect(result.failure.issues).toEqual([
         {
           path: ["router", "httpPort"],
+          kind: "value",
           message: expect.any(String),
           source: { layer: "config-file", file: path, path: ["router", "httpPort"] },
           suggestion:
             "Run `lando config unset router.httpPort` or `lando config set router.httpPort <value>`.",
         },
       ]);
-      expect(result.failure.message).toContain("router.httpPort:");
+      expect(result.failure.message).toContain("1 validation issue.");
       for (const command of [
         "lando config validate",
         "lando config set <key> <value>",
@@ -127,9 +123,10 @@ describe("LandoConfigService.layer", () => {
           "",
         ].join("\n"),
       );
-      process.env.LANDO_CONFIG__default_provider_id = "lando";
-
-      const config = await loadConfig();
+      const config = await loadConfig({
+        LANDO_USER_CONF_ROOT: dir,
+        LANDO_CONFIG__default_provider_id: "lando",
+      });
 
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.userDataRoot === "/tmp/lando-data").toBe(true);
@@ -156,7 +153,7 @@ describe("LandoConfigService.layer", () => {
         ["router", "httpsPort"],
       ]);
       expect(result.failure.message).toContain("Invalid config file");
-      expect(result.failure.message).toContain("(and 1 more issues)");
+      expect(result.failure.message).toContain("2 validation issues.");
     });
   });
 
@@ -208,7 +205,7 @@ describe("LandoConfigService.layer", () => {
 
   test("missing config.yml returns schema defaults", async () => {
     await withTempConfigRoot(async (dir) => {
-      const config = await loadConfig();
+      const config = await loadConfig({ LANDO_USER_CONF_ROOT: dir });
 
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.telemetry).toEqual({ enabled: true });
@@ -216,9 +213,9 @@ describe("LandoConfigService.layer", () => {
   });
 
   test("config.yml with column-0 comments parses without error", async () => {
-    await withTempConfigRoot(async (_dir) => {
+    await withTempConfigRoot(async (dir) => {
       await writeFile(
-        join(_dir, "config.yml"),
+        join(dir, "config.yml"),
         [
           "# Lando global config",
           "defaultProviderId: docker",
@@ -229,7 +226,7 @@ describe("LandoConfigService.layer", () => {
         ].join("\n"),
       );
 
-      const config = await loadConfig();
+      const config = await loadConfig({ LANDO_USER_CONF_ROOT: dir });
 
       expect(config.defaultProviderId).toBe(ProviderId.make("docker"));
       expect(config.telemetry.enabled).toBe(true);

@@ -2,14 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
+import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName, bindSyncIgnores, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
 
@@ -34,6 +36,7 @@ test.each([
       Layer.provide(
         Layer.mergeAll(
           PluginRegistryLayer.layer,
+          FileSyncResolver.layerWithEngine(TestFileSyncEngine, { platform: ["linux"] }),
           BunFileSystem.layer,
           Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", home: root, env: {} })),
         ),
@@ -42,22 +45,26 @@ test.each([
 
     // When the production planner resolves storage and app binds.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (service) =>
-        service.plan(compiled, {
-          ...TestRuntimeProvider.capabilities,
-          bindMountPerformance: slow ? "slow" : "native",
-        }),
-      ).pipe(Effect.provide(planner)),
+      planWithCapabilities(compiled, {
+        ...TestRuntimeProvider.capabilities,
+        bindMountPerformance: slow ? "slow" : "native",
+        fileSyncTargets: "prepared-volume",
+      }).pipe(Effect.provide(planner)),
     );
 
-    // Then worker mode shares host vendor, while the default retains its vendor shadow.
-    for (const name of worker ? ["appserver", "worker"] : ["appserver"]) {
+    // Then every service that mounts the app shares vendor, with no includes needed.
+    for (const name of worker ? ["appserver", "worker", "node"] : ["appserver", "node"]) {
       const service = plan.services[ServiceName.make(name)];
       if (service === undefined) throw new Error("Expected Laravel service");
-      const vendor = service.mounts.filter(({ target }) => target === "/app/vendor");
-      expect(vendor.map(({ type }) => type)).toEqual(worker ? [] : ["volume"]);
+      expect(service.mounts.filter(({ target }) => target === "/app/vendor")).toEqual([]);
       const appMount = serviceAppMount(service);
-      expect(appMount).toMatchObject({ source: root, target: "/app" });
+      expect(appMount).toMatchObject({
+        source: root,
+        target: "/app",
+        realization: slow ? "accelerated" : "passthrough",
+      });
+      expect(appMount?.includes ?? []).toEqual([]);
+      expect(appMount?.excludes ?? []).not.toContain("vendor");
       expect(
         service.mounts.filter(
           (mount) => mount.type === "bind" && mount.source === root && mount !== appMount,
@@ -67,29 +74,23 @@ test.each([
         if (appMount === undefined) throw new Error("Expected Laravel app mount");
         const ignores = plan.fileSync.find(({ session }) => session.service === name)?.session.excludes;
         expect(ignores).toEqual(bindSyncIgnores(service, appMount));
-        expect(ignores?.includes("vendor")).toBe(!worker);
+        expect(ignores?.includes("vendor")).toBe(false);
       }
     }
 
     // Then npm runs in a private Node service on the same project bind in either mode.
-    expect(landofile.tooling?.npm).toMatchObject({ service: "node", cmds: ["npm"] });
+    expect(effectiveToolingForPlan(plan)?.npm).toMatchObject({ service: "node", cmd: ["npm"] });
     const node = plan.services[ServiceName.make("node")];
     expect(node).toMatchObject({
       type: "node:22",
       artifact: { kind: "ref", ref: "node:22" },
-      primary: false,
       workingDirectory: "/app",
       endpoints: [],
       routes: [],
     });
     expect(landofile.services?.[ServiceName.make("node")]).toEqual({
       type: "node:22",
-      primary: false,
       endpoints: [],
-    });
-    expect(node === undefined ? undefined : serviceAppMount(node)).toMatchObject({
-      source: root,
-      target: "/app",
     });
     expect(node?.healthcheck).toBeUndefined();
     expect(node?.command).toEqual([

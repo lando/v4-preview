@@ -1,15 +1,10 @@
+import { join } from "node:path";
 import * as EngineLandofileServiceLayer from "@lando/engine/services/landofile-live";
-import { ManagedFileTransactionGuard, StateStore } from "@lando/sdk/services";
+import { makeLandoPaths } from "@lando/paths";
+import { PathsService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Layer } from "effect";
-
-export const layerTransactionGuard = Layer.succeed(
-  ManagedFileTransactionGuard,
-  ManagedFileTransactionGuard.of({
-    ensureConsistent: () => Effect.void,
-    pending: () => Effect.succeed(null),
-  }),
-);
+import { Layer } from "effect";
 
 export const testStateStoreLayer = Layer.succeed(
   StateStore,
@@ -21,9 +16,14 @@ export const testStateStoreLayer = Layer.succeed(
   }),
 );
 
-const TestLandofileDependencies = Layer.merge(layerTransactionGuard, testStateStoreLayer);
+export const appConfigWriteTestLayer = (directory: string) =>
+  Layer.mergeAll(
+    testStateStoreLayer,
+    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: join(directory, "config-state") })),
+    PrivateFileAccessService.layer,
+  );
 
-export const layer = EngineLandofileServiceLayer.layerDefault.pipe(Layer.provide(TestLandofileDependencies));
+export const layer = EngineLandofileServiceLayer.layerDefault.pipe(Layer.provide(testStateStoreLayer));
 
 export const layerWithInputs = (inputs: Parameters<typeof EngineLandofileServiceLayer.layer>[0]) =>
-  EngineLandofileServiceLayer.layer(inputs).pipe(Layer.provide(TestLandofileDependencies));
+  EngineLandofileServiceLayer.layer(inputs).pipe(Layer.provide(testStateStoreLayer));

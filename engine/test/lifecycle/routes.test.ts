@@ -1,24 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { RouterService, type RouterServiceShape } from "@lando/sdk/services";
-import { makeTestRouterService } from "@lando/sdk/test";
+import { type LandoEvent, RouterService, type RouterServiceShape } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
+import { Effect } from "effect";
 
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { applyAppRoutes } from "../../src/lifecycle/routes.ts";
 import { collectObservedConnections, observeService } from "../../src/operations/connection-collector.ts";
+import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 
 const service = ServiceName.make("web");
-const cachedPlan: AppPlan = {
+const cachedPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
   root: AbsolutePath.make("/srv/apps/demo"),
   provider: ProviderId.make("lando"),
   services: {
-    [service]: { ...web, name: service, endpoints: [{ _tag: "internal", protocol: "http", port: 8080 }] },
+    [service]: makeServicePlanFixture({
+      ...web,
+      name: service,
+      endpoints: [{ kind: "internal", protocol: "http", port: 8080 }],
+    }),
   },
   routes: [
     {
@@ -29,14 +34,14 @@ const cachedPlan: AppPlan = {
       backend: { service, protocol: "http", port: 8080 },
     },
   ],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00.000Z"),
-    source: "routes.test",
-    runtime: 4,
-  },
-  extensions: {},
+});
+
+const recordingEvents = () => {
+  const events: LandoEvent[] = [];
+  return {
+    emitter: { publish: (event: LandoEvent) => Effect.sync(() => void events.push(event)) },
+    warnings: () => events.flatMap((event) => (event._tag === "message.warn" ? [event] : [])),
+  };
 };
 
 describe("applyAppRoutes", () => {
@@ -44,14 +49,19 @@ describe("applyAppRoutes", () => {
     "withdraws routes without setup when the plan has no routes (cleanup fails: %s)",
     async (fails) => {
       // Given
-      const plan: AppPlan = { ...cachedPlan, routes: [], router: { enabled: true } };
-      const calls: AppPlan["id"][] = [];
+      const plan: AppPlan = makeAppPlanFixture({
+        ...cachedPlan,
+        routes: [],
+        router: { enabled: true },
+        primaryService: cachedPlan.primaryService,
+      });
+      const calls: ReturnType<typeof routeOwnerFromPlan>[] = [];
       const proxy: RouterServiceShape = {
         ...makeTestRouterService(),
         setup: () => expect.unreachable("route-free app must not run setup"),
         applyRoutes: () => expect.unreachable("route-free app must not publish routes"),
-        removeRoutes: (app) =>
-          Effect.sync(() => void calls.push(app)).pipe(
+        removeRoutes: (owner) =>
+          Effect.sync(() => void calls.push(owner)).pipe(
             Effect.andThen(
               fails
                 ? Effect.fail(
@@ -67,18 +77,62 @@ describe("applyAppRoutes", () => {
           ),
       };
 
-      // When
-      const result = await Effect.runPromise(applyAppRoutes(proxy, plan));
+      const recorded = recordingEvents();
 
-      // Then
-      expect(calls).toEqual([plan.id]);
+      // When
+      const result = await Effect.runPromise(applyAppRoutes(proxy, plan, recorded.emitter));
+
+      // Then the start still succeeds, and a failed withdrawal says the old URLs may remain.
+      expect(calls).toEqual([routeOwnerFromPlan(plan)]);
       expect(result).toEqual({ app: plan.id, appliedRoutes: [], authorities: [] });
+      expect(recorded.warnings()).toEqual(
+        fails
+          ? [
+              expect.objectContaining({
+                code: "LANDO_ROUTES_NOT_WITHDRAWN",
+                body: "Routes that demo published earlier were not withdrawn, so its old URLs may still resolve. router unavailable",
+                remediation:
+                  "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                context: { owner: String(routeOwnerFromPlan(plan).id), cause: "router-failed" },
+              }),
+            ]
+          : [],
+      );
     },
   );
 
+  test("stays quiet for a route-free plan when no router is available", async () => {
+    // Given a host with no selectable router, which published nothing to withdraw.
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      routes: [],
+      router: { enabled: true },
+      primaryService: cachedPlan.primaryService,
+    });
+    const proxy = makeUnavailableRouter(
+      new ProxyError({
+        message: "No router is installed.",
+        proxyId: "unavailable",
+        remediation: "Install a RouterService plugin.",
+      }),
+    );
+    const recorded = recordingEvents();
+
+    // When
+    const result = await Effect.runPromise(applyAppRoutes(proxy, plan, recorded.emitter));
+
+    // Then
+    expect(result).toEqual({ app: plan.id, appliedRoutes: [], authorities: [] });
+    expect(recorded.warnings()).toEqual([]);
+  });
+
   test("skips setup and route publication when the plan disables the router", async () => {
     // Given: declared routes and a conflicting Landofile must not override the plan.
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: false } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: false },
+      primaryService: cachedPlan.primaryService,
+    });
     const calls: string[] = [];
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
@@ -94,7 +148,9 @@ describe("applyAppRoutes", () => {
     };
 
     // When
-    const result = await Effect.runPromise(applyAppRoutes(proxy, plan, { enabled: true }));
+    const result = await Effect.runPromise(
+      applyAppRoutes(proxy, plan, recordingEvents().emitter, { enabled: true }),
+    );
 
     // Then
     expect(calls).toEqual(["removeRoutes"]);
@@ -113,14 +169,16 @@ describe("applyAppRoutes", () => {
         ...base,
         setup: (config) =>
           Effect.sync(() => void calls.push("setup")).pipe(Effect.andThen(base.setup(config))),
-        applyRoutes: (routes, app) =>
+        applyRoutes: (routes, owner) =>
           Effect.sync(() => void calls.push("applyRoutes")).pipe(
-            Effect.andThen(base.applyRoutes(routes, app)),
+            Effect.andThen(base.applyRoutes(routes, owner)),
           ),
       };
 
       // When: enablement comes from the plan, not the Landofile.
-      const result = await Effect.runPromise(applyAppRoutes(proxy, plan, { enabled: false }));
+      const result = await Effect.runPromise(
+        applyAppRoutes(proxy, plan, recordingEvents().emitter, { enabled: false }),
+      );
 
       // Then
       expect(calls).toEqual(["setup", "applyRoutes"]);
@@ -136,7 +194,11 @@ describe("applyAppRoutes", () => {
 describe("route connection collection", () => {
   test("retains inactive configured routes without reading status when the plan disables the router", async () => {
     // Given
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: false } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: false },
+      primaryService: cachedPlan.primaryService,
+    });
     const calls: string[] = [];
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
@@ -170,15 +232,20 @@ describe("route connection collection", () => {
 
     // Then
     expect(calls).toEqual([]);
-    expect(rows[0]?.connections.find((connection) => connection.source === "route")).toMatchObject({
+    expect(rows[0]?.routes[0]).toMatchObject({
+      hostMatch: "exact",
       state: "inactive",
       url: "https://demo.lndo.site:38443",
     });
   });
 
-  test("returns active routed connections only with matching live evidence", async () => {
+  test("returns active routes only with matching live evidence", async () => {
     // Given
-    const plan: AppPlan = { ...cachedPlan, router: { enabled: true } };
+    const plan: AppPlan = makeAppPlanFixture({
+      ...cachedPlan,
+      router: { enabled: true },
+      primaryService: cachedPlan.primaryService,
+    });
     const proxy: RouterServiceShape = {
       ...makeTestRouterService(),
       observeRoutes: () =>
@@ -213,7 +280,8 @@ describe("route connection collection", () => {
     );
 
     // Then
-    expect(rows[0]?.connections.find((connection) => connection.source === "route")).toMatchObject({
+    expect(rows[0]?.routes[0]).toMatchObject({
+      hostMatch: "exact",
       state: "active",
       url: "https://demo.lndo.site:38443",
     });

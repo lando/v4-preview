@@ -1,8 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 const repositoryRoot = join(import.meta.dirname, "../../../..");
 const command = join(repositoryRoot, "scripts/check-boundaries.ts");
@@ -34,6 +33,7 @@ describe("check-boundaries CLI", () => {
       "effect-idioms",
       "env-helper",
       "import-cycle",
+      "invocation-cwd",
       "machine-output",
       "managed-file",
       "network",
@@ -45,6 +45,9 @@ describe("check-boundaries CLI", () => {
       "spec-reference",
       "state-store",
       "generated-output",
+      "test-each-title",
+      "plan-weakmap",
+      "cli-spawn-env",
     ];
 
     // When

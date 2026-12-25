@@ -1,31 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { AppLockTimeoutError } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import { EventService, PathsService } from "@lando/sdk/services";
+import { ADVISORY_LOCK_SUFFIX, resolveOperationLockTimeoutMs } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
 
+import { APP_LOCK_HOLDERS_ENV, isSelfOrAncestorPid } from "../../src/operations/app-lock-borrow.ts";
 import {
-  APP_LOCK_HOLDERS_ENV,
-  APP_LOCK_TIMEOUT_ENV,
-  APP_LOCK_WAIT_MESSAGE,
   appMutationLockIdentity,
   appMutationLockKey,
   canonicalAppRoot,
   canonicalAppRootSync,
-  isSelfOrAncestorPid,
-  resolveAppLockTimeoutMs,
   withAppMutationLock,
 } from "../../src/operations/app-mutation-lock.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
+const APP_LOCK_TIMEOUT_ENV = "LANDO_LOCK_TIMEOUT_MS";
 const previousTimeout = process.env[APP_LOCK_TIMEOUT_ENV];
 const previousHolders = process.env[APP_LOCK_HOLDERS_ENV];
 
@@ -40,6 +36,7 @@ const isolate = async () => {
   const userDataRoot = await mkdtemp(join(tmpdir(), "lando-app-lock-"));
   const appRoot = await mkdtemp(join(tmpdir(), "lando-app-root-"));
   const events: LandoEvent[] = [];
+  const waitAnnounced = Deferred.makeUnsafe<void>();
   const layer = Layer.mergeAll(
     PrivateFileAccessService.layer,
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot })),
@@ -48,24 +45,27 @@ const isolate = async () => {
       EventService.of({
         publish: (event) =>
           Schema.is(LandoEventSchema)(event)
-            ? Effect.sync(() => {
+            ? Effect.gen(function* () {
                 events.push(event);
+                if (event._tag === "lock.wait")
+                  yield* Deferred.succeed(waitAnnounced, undefined).pipe(Effect.ignore);
               })
             : Effect.die(new TypeError(`Unexpected event in app mutation lock test: ${String(event)}`)),
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.die("not used"),
         query: () => Effect.succeed([]),
       }),
     ),
   );
-  return { userDataRoot, appRoot, events, layer };
+  return { userDataRoot, appRoot, events, layer, waitAnnounced };
 };
 
 const lockPathFor = (userDataRoot: string, appId: string, appRoot: string): string => {
   const key = appMutationLockKey(appId, canonicalAppRootSync(appRoot));
-  return join(userDataRoot, "operation-locks", `${key}.lock`);
+  return join(userDataRoot, "operation-locks", `${key}${ADVISORY_LOCK_SUFFIX}`);
 };
 
 const exists = async (path: string): Promise<boolean> =>
@@ -74,41 +74,47 @@ const exists = async (path: string): Promise<boolean> =>
     () => false,
   );
 
+const waitWarnings = (events: ReadonlyArray<LandoEvent>) =>
+  events.filter((event) => event._tag === "lock.wait");
+
 describe("per-app mutation lock", () => {
-  test("reclaims a dead holder without a wait event", async () => {
-    // Given a fresh app lock left by a dead command.
+  test("acquires over a stale diagnostic record with an inherited token without a wait event", async () => {
+    // Given a leftover sentinel with a dead command's diagnostic bytes and no kernel hold.
     const isolated = await isolate();
     const app = { id: "dead-holder", root: isolated.appRoot };
     const path = lockPathFor(isolated.userDataRoot, app.id, await realpath(app.root));
     await mkdir(join(isolated.userDataRoot, "operation-locks"), { recursive: true });
-    await writeFile(path, JSON.stringify({ pid: 99_999_999, token: "dead", createdAt: Date.now() }));
+    await writeFile(path, JSON.stringify({ pid: 99_999_999, token: "dead", createdAt: Date.now() }), {
+      mode: 0o600,
+    });
+    process.env[APP_LOCK_HOLDERS_ENV] = `${appMutationLockKey(app.id, await realpath(app.root))}:dead`;
     try {
       // When the next mutation acquires that lock.
       const result = await Effect.runPromise(
-        withAppMutationLock(app, Effect.succeed("entered")).pipe(Effect.provide(isolated.layer)),
+        withAppMutationLock(
+          app,
+          Effect.promise(() => Bun.file(path).json()),
+        ).pipe(Effect.provide(isolated.layer)),
       );
       // Then it proceeds without reporting live contention.
-      expect(result).toBe("entered");
-      expect(
-        isolated.events.filter(
-          (event) => event._tag === "message.warn" && event.body === APP_LOCK_WAIT_MESSAGE,
-        ),
-      ).toHaveLength(0);
+      expect(result.pid).toBe(process.pid);
+      expect(result.token).not.toBe("dead");
+      expect(waitWarnings(isolated.events)).toHaveLength(0);
     } finally {
       await rm(isolated.userDataRoot, { recursive: true, force: true });
       await rm(isolated.appRoot, { recursive: true, force: true });
     }
   });
-  test("reads LANDO_APP_LOCK_TIMEOUT_MS and rejects invalid values", () => {
-    expect(resolveAppLockTimeoutMs({})).toBe(120_000);
-    expect(resolveAppLockTimeoutMs({ [APP_LOCK_TIMEOUT_ENV]: "2500" })).toBe(2500);
-    expect(resolveAppLockTimeoutMs({ [APP_LOCK_TIMEOUT_ENV]: "nope" })).toBe(120_000);
+  test("reads LANDO_LOCK_TIMEOUT_MS and rejects invalid values", () => {
+    expect(resolveOperationLockTimeoutMs({})).toBe(120_000);
+    expect(resolveOperationLockTimeoutMs({ [APP_LOCK_TIMEOUT_ENV]: "2500" })).toBe(2500);
+    expect(resolveOperationLockTimeoutMs({ [APP_LOCK_TIMEOUT_ENV]: "nope" })).toBe(120_000);
     expect(isSelfOrAncestorPid(process.pid)).toBe(true);
     expect(isSelfOrAncestorPid(process.ppid)).toBe(true);
     expect(isSelfOrAncestorPid(1)).toBe(process.ppid === 1);
   });
 
-  test("mutating start holds the lock file for the canonical app key", async () => {
+  test("mutating start holds the lock record for the canonical app key", async () => {
     const held = await Deferred.make<void>().pipe(Effect.runPromise);
     const release = await Deferred.make<void>().pipe(Effect.runPromise);
     const harness = makeHarness({
@@ -127,27 +133,29 @@ describe("per-app mutation lock", () => {
     await Effect.runPromise(Deferred.await(held));
     const path = lockPathFor(harness.userDataRoot, String(plan.id), String(plan.root));
     expect(await exists(path)).toBe(true);
+    const during = JSON.parse(await readFile(path, "utf8")) as { pid: number; token: string };
+    expect(during.pid).toBe(process.pid);
+    expect(during.token.length).toBeGreaterThan(0);
     await Effect.runPromise(Deferred.succeed(release, undefined));
     const exit = await Effect.runPromise(Fiber.await(fiber));
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(await exists(path)).toBe(false);
+    expect(await exists(path)).toBe(process.platform === "win32");
+    if (process.platform === "win32") expect(await readFile(path, "utf8")).toBe("");
   });
 
   test("info, logs, and config lint stay off the mutate lock", async () => {
-    const [info, logs, lint, start, stop, rebuild, restart, destroy] = await Promise.all([
+    const [info, logs, lint, activation, stop, destroy] = await Promise.all([
       Bun.file(new URL("../../src/operations/info.ts", import.meta.url)).text(),
       Bun.file(new URL("../../src/operations/logs.ts", import.meta.url)).text(),
       Bun.file(new URL("../../src/operations/app-config-lint.ts", import.meta.url)).text(),
-      Bun.file(new URL("../../src/operations/start.ts", import.meta.url)).text(),
+      Bun.file(new URL("../../src/operations/app-activation.ts", import.meta.url)).text(),
       Bun.file(new URL("../../src/operations/stop.ts", import.meta.url)).text(),
-      Bun.file(new URL("../../src/operations/rebuild.ts", import.meta.url)).text(),
-      Bun.file(new URL("../../src/operations/restart.ts", import.meta.url)).text(),
       Bun.file(new URL("../../src/operations/destroy.ts", import.meta.url)).text(),
     ]);
     for (const source of [info, logs, lint]) {
       expect(source).not.toContain("withAppMutationLock");
     }
-    for (const source of [start, stop, rebuild, restart, destroy]) {
+    for (const source of [activation, stop, destroy]) {
       expect(source).toContain("withAppMutationLock");
     }
   });
@@ -250,10 +258,7 @@ describe("per-app mutation lock", () => {
       const second = Effect.runFork(
         withAppMutationLock(app, Effect.succeed("entered")).pipe(Effect.provide(isolated.layer)),
       );
-      for (let attempts = 0; attempts < 100 && isolated.events.length === 0; attempts++) {
-        await Bun.sleep(10);
-      }
-      expect(isolated.events.length).toBeGreaterThan(0);
+      await Effect.runPromise(Deferred.await(isolated.waitAnnounced).pipe(Effect.timeout("2 seconds")));
       await rm(alias);
       await symlink(otherRoot, alias, "dir");
       await Effect.runPromise(Deferred.succeed(release, undefined));
@@ -283,56 +288,85 @@ describe("per-app mutation lock", () => {
     }
   });
 
-  test("parent-held lock lets a child mutate on the same app without hanging", async () => {
-    const isolated = await isolate();
-    try {
-      const app = { id: "child-reentry", root: isolated.appRoot };
-      const started = await Effect.runPromise(
-        withAppMutationLock(
-          app,
-          Effect.promise(async () => {
-            const child = Bun.spawn(
-              [
-                process.execPath,
-                "--eval",
-                `
-              import { Effect, Layer } from ${JSON.stringify(import.meta.resolve("effect"))};
-              import { PathsService } from ${JSON.stringify(import.meta.resolve("@lando/sdk/services"))};
-              import { makeLandoPaths } from ${JSON.stringify(import.meta.resolve("@lando/paths"))};
-              import { PrivateFileAccessService } from ${JSON.stringify(import.meta.resolve("@lando/state-store/private-file-access"))};
-              import { withAppMutationLock } from ${JSON.stringify(import.meta.resolve("../../src/operations/app-mutation-lock.ts"))};
-              const userDataRoot = ${JSON.stringify(isolated.userDataRoot)};
-              const app = { id: "child-reentry", root: ${JSON.stringify(isolated.appRoot)} };
-              const started = Date.now();
-              await Effect.runPromise(
-                withAppMutationLock(app, Effect.succeed("ok")).pipe(
-                  Effect.provide(Layer.mergeAll(
-                    PrivateFileAccessService.layer,
-                    Layer.succeed(PathsService, makeLandoPaths({ userDataRoot })),
-                  )),
-                ),
+  test.each(["inherited", "removed", "zero budget"] as const)(
+    "child refuses borrowed ownership immediately (%s)",
+    async (scenario) => {
+      const isolated = await isolate();
+      try {
+        const app = { id: "child-reentry", root: isolated.appRoot };
+        const observed = await Effect.runPromise(
+          withAppMutationLock(
+            app,
+            Effect.promise(async () => {
+              const path = lockPathFor(isolated.userDataRoot, app.id, isolated.appRoot);
+              const before = await readFile(path, "utf8");
+              const env = {
+                ...process.env,
+                [APP_LOCK_TIMEOUT_ENV]: scenario === "zero budget" ? "0" : "10000",
+              };
+              if (scenario === "removed") Reflect.deleteProperty(env, APP_LOCK_HOLDERS_ENV);
+              const child = Bun.spawn(
+                [
+                  process.execPath,
+                  "--eval",
+                  `
+          import { Effect, Layer } from ${JSON.stringify(import.meta.resolve("effect"))};
+          import { PathsService } from ${JSON.stringify(import.meta.resolve("@lando/sdk/services"))};
+          import { makeLandoPaths } from ${JSON.stringify(import.meta.resolve("@lando/paths"))};
+          import { PrivateFileAccessService } from ${JSON.stringify(import.meta.resolve("@lando/state-store/private-file-access"))};
+          import { withAppMutationLock } from ${JSON.stringify(import.meta.resolve("../../src/operations/app-mutation-lock.ts"))};
+          const layer = Layer.mergeAll(PrivateFileAccessService.layer,Layer.succeed(PathsService,makeLandoPaths({userDataRoot:${JSON.stringify(isolated.userDataRoot)}})));
+          let entered = false;
+          const started=Date.now();
+          const result=await Effect.runPromise(withAppMutationLock(${JSON.stringify(app)},Effect.sync(()=>{entered=true})).pipe(Effect.result,Effect.provide(layer)));
+          const independent=await Effect.runPromise(withAppMutationLock({kind:"scratch",id:"independent",root:${JSON.stringify(app.root)}},Effect.succeed("own lease")).pipe(Effect.provide(layer)));
+          console.log(JSON.stringify({result,entered,elapsed:Date.now()-started,independent}));
+        `,
+                ],
+                { env, stdout: "pipe", stderr: "pipe" },
               );
-              if (Date.now() - started > 2000) throw new Error("child hung on inherited app lock");
-              process.stdout.write("ok");
-            `,
-              ],
-              { stdout: "pipe", stderr: "pipe" },
-            );
-            const [exitCode, stdout, stderr] = await Promise.all([
-              child.exited,
-              new Response(child.stdout).text(),
-              new Response(child.stderr).text(),
-            ]);
-            return { exitCode, stdout, stderr };
-          }),
-        ).pipe(Effect.provide(isolated.layer)),
-      );
-      expect(started).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
-    } finally {
-      await rm(isolated.userDataRoot, { recursive: true, force: true });
-      await rm(isolated.appRoot, { recursive: true, force: true });
-    }
-  });
+              const deadline = setTimeout(() => child.kill(), 5000);
+              try {
+                const [code, stdout, stderr] = await Promise.all([
+                  child.exited,
+                  new Response(child.stdout).text(),
+                  new Response(child.stderr).text(),
+                ]);
+                return {
+                  code,
+                  stderr,
+                  receipt: JSON.parse(stdout),
+                  sameOwner: before === (await readFile(path, "utf8")),
+                };
+              } finally {
+                clearTimeout(deadline);
+              }
+            }),
+          ).pipe(Effect.provide(isolated.layer)),
+        );
+        expect(observed.code).toBe(0);
+        expect(observed.stderr).toBe("");
+        expect(observed.sameOwner).toBe(true);
+        expect(observed.receipt).toMatchObject({
+          entered: false,
+          independent: "own lease",
+          result: {
+            _tag: "Failure",
+            failure: {
+              _tag: "StateStoreError",
+              reason: "lock",
+              operation: "nestedAppMutation",
+              lockFailure: "refused",
+            },
+          },
+        });
+        expect(observed.receipt.elapsed).toBeLessThan(2000);
+      } finally {
+        await rm(isolated.userDataRoot, { recursive: true, force: true });
+        await rm(isolated.appRoot, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("fiber interrupt releases the app lock", async () => {
     const isolated = await isolate();
@@ -348,16 +382,26 @@ describe("per-app mutation lock", () => {
       await Effect.runPromise(Deferred.await(acquired));
       const path = lockPathFor(isolated.userDataRoot, app.id, app.root);
       expect(await exists(path)).toBe(true);
+      const during = JSON.parse(await readFile(path, "utf8")) as { pid: number };
+      expect(during.pid).toBe(process.pid);
       const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
       expect(Exit.hasInterrupts(exit)).toBe(true);
-      expect(await exists(path)).toBe(false);
+      // Sentinel may remain; the next acquire must succeed immediately.
+      expect(
+        await Effect.runPromise(
+          withAppMutationLock(app, Effect.succeed("reacquired")).pipe(
+            Effect.provide(isolated.layer),
+            Effect.timeout("1 second"),
+          ),
+        ),
+      ).toBe("reacquired");
     } finally {
       await rm(isolated.userDataRoot, { recursive: true, force: true });
       await rm(isolated.appRoot, { recursive: true, force: true });
     }
   });
 
-  test("a second mutate waits then fails after LANDO_APP_LOCK_TIMEOUT_MS", async () => {
+  test("a second mutate waits then fails after LANDO_LOCK_TIMEOUT_MS", async () => {
     process.env[APP_LOCK_TIMEOUT_ENV] = "400";
     const isolated = await isolate();
     try {
@@ -381,13 +425,9 @@ describe("per-app mutation lock", () => {
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
         expect(result.failure).toBeInstanceOf(AppLockTimeoutError);
-        expect(result.failure.message).toBe(APP_LOCK_WAIT_MESSAGE);
+        expect(result.failure).toMatchObject({ app: "timeout", timeoutMs: 400 });
       }
-      expect(
-        isolated.events.filter(
-          (event) => event._tag === "message.warn" && event.body === APP_LOCK_WAIT_MESSAGE,
-        ),
-      ).toHaveLength(1);
+      expect(waitWarnings(isolated.events)).toHaveLength(0);
       await Effect.runPromise(Deferred.succeed(release, undefined));
       await Effect.runPromise(Fiber.await(holder));
     } finally {

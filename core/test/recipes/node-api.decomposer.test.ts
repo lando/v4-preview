@@ -1,22 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest, type RecipeOptionValue } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { nodeApiDecomposer } from "../../src/recipes/builtin/node-api/decomposer.ts";
-import { nodeApiRecipeYaml } from "../../src/recipes/builtin/node-api/manifest.ts";
-import {
-  NODE_API_CONTENT_DIGEST,
-  nodeApiDefaults,
-  nodeApiProducer,
-  nodeApiSnapshot,
-} from "../../src/recipes/builtin/node-api/snapshot.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: nodeApiDecomposer,
+  defaults: nodeApiDefaults,
+  producer: nodeApiProducer,
+  snapshot: nodeApiSnapshot,
+  contentDigest: NODE_API_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("node-api");
 
 const defaults = { ...nodeApiDefaults };
 const alternatives = { node: "22", framework: "hono", database: "postgres" };
@@ -27,14 +25,10 @@ const decomposer = nodeApiDecomposer({ redactor: createStandaloneRedactor("secre
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: nodeApiProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(nodeApiRecipeYaml));
 
 describe("node-api decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -60,27 +54,30 @@ describe("node-api decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "api",
       services: {
         api: {
           type: "node:{{ recipe.node }}",
-          primary: true,
           port: 3000,
           environment: {
             API_FRAMEWORK: "{{ recipe.framework }}",
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+            DATABASE_URL: "{{ services.database.connectionUrl }}",
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
-          dependsOn: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },
       },
       tooling: {
-        npm: { service: "api", description: "Run npm inside the api service.", cmds: ["npm"] },
-        node: { service: "api", description: "Run Node inside the api service.", cmds: ["node"] },
+        node: {
+          service: "api",
+          description: "Run Node inside the api service.",
+          cmds: ["node"],
+          wrapper: true,
+        },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -92,10 +89,10 @@ describe("node-api decomposition", () => {
       Schema.Struct({ services: Schema.Record(Schema.String, Schema.Unknown) }),
     )(authoringOf(noDatabase));
     expect(Object.keys(authoring.services)).toEqual(["api"]);
-    const api = Schema.decodeUnknownSync(Schema.Struct({ dependsOn: Schema.optionalKey(Schema.Unknown) }))(
+    const api = Schema.decodeUnknownSync(Schema.Struct({ depends_on: Schema.optionalKey(Schema.Unknown) }))(
       authoring.services.api,
     );
-    expect(api.dependsOn).toBeUndefined();
+    expect(api.depends_on).toBeUndefined();
     expect(authoring.services.api).toHaveProperty("environment", { API_FRAMEWORK: "{{ recipe.framework }}" });
   });
 
@@ -121,27 +118,21 @@ describe("node-api decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+    expect(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(NODE_API_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(NODE_API_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(nodeApiSnapshot);
-    expect(nodeApiSnapshot.identity.contentDigest).toBe(
-      "sha256:d5212f35f982bed13330b4022bab136bf231b5f1969a763e2d0e04b67d31e205",
-    );
+    expect(nodeApiSnapshot.identity.contentDigest).toBe(NODE_API_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives, noDatabase])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(nodeApiSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(nodeApiSnapshot, options, decompose(options)),
   );
 });

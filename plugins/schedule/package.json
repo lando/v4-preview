@@ -1,0 +1,62 @@
+{
+  "name": "@lando/schedule",
+  "description": "Bundled per-service scheduled jobs for Lando.",
+  "version": "4.0.0-dev",
+  "author": "Lando Alliance",
+  "license": "MIT",
+  "homepage": "https://github.com/lando/v4-preview",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lando/v4-preview.git",
+    "directory": "plugins/schedule"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo", "./plugin.yaml"],
+  "keywords": ["lando", "lando-plugin", "schedule"],
+  "lando": {
+    "manifest": "./plugin.yaml"
+  },
+  "landoPlugin": {
+    "name": "@lando/schedule",
+    "version": "4.0.0-dev",
+    "api": 4,
+    "requires": { "@lando/core": "^4.0.0" },
+    "description": "Bundled per-service scheduled jobs for Lando.",
+    "enabled": true,
+    "entry": "./src/index.ts",
+    "contributes": {
+      "appFeatures": ["schedule.compile"],
+      "commands": [
+        {
+          "id": "schedule:list",
+          "summary": "List scheduled jobs with their next run, last run, and scheduler state.",
+          "mcpAllowed": true
+        },
+        {
+          "id": "schedule:run",
+          "summary": "Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap."
+        }
+      ]
+    }
+  },
+  "dependencies": {
+    "@lando/container-runtime": "workspace:*",
+    "@lando/redaction": "workspace:*",
+    "@lando/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist .tsbuildinfo",
+    "typecheck": "bun check --no-script -b -i"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

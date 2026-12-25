@@ -3,7 +3,7 @@ id: host-open
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, subsystems, host-proxy]
+tags: [docs, subsystems, host-proxy]
 ---
 
 # Open host URLs and reveal app files from a container
@@ -24,7 +24,9 @@ lando exec web -- open https://example.com/x
 
 Both commands take exactly one URL or path. Flags, including macOS `open -a`, `--help`, and `--`, are unsupported and fail without launching anything. Use `./-filename` for a filename beginning with a dash.
 
-Lando mounts the same static client read-only as `/usr/local/bin/lando`, `/usr/local/bin/xdg-open`, and `/usr/local/bin/open`. The two opener names intentionally shadow image-provided openers when `/usr/local/bin` precedes `/usr/bin` on `PATH`. They do not install a browser inside the container. A client without host-proxy connection settings fails with an error rather than trying a container opener.
+Lando mounts the same static client read-only as `/usr/local/bin/lando`, `/usr/local/bin/xdg-open`, and `/usr/local/bin/open`. The two opener names intentionally shadow image-provided openers when `/usr/local/bin` precedes `/usr/bin` on `PATH`. They do not install a browser inside the container. If your service binds its own directory or volume at `/usr/local/bin` or above it, Lando leaves these commands out of that service and `lando start` warns with `LANDO_HELPER_COMMANDS_UNAVAILABLE`. A mount at exactly one of these three paths is a validation error instead: `lando app:config:lint` reports it, and `lando start` fails with `LandofileValidationError` before it builds anything. Move that mount to another path; see [the overlap rules](../services/home-and-host.mdx#already-mounting-something-there) for every case. A client without host-proxy connection settings fails with an error rather than trying a container opener.
+
+Any user in a host-proxy-enabled service can use `lando`, `xdg-open`, and `open`: the socket and credentials are reachable on the host only through an owner-only run directory. If the proxy is unreachable, the client reports the connection problem and tells you to run `lando start` for the app on the host, then retry.
 
 ## Reveal an app file on the host
 
@@ -47,7 +49,14 @@ An argument beginning with a URI scheme, such as `https:`, `mailto:`, or `vscode
 
 The host proxy accepts `http`, `https`, `mailto`, `tel`, `vscode`, `vscode-insiders`, `cursor`, `phpstorm`, `idea`, `webstorm`, `goland`, `pycharm`, `rubymine`, `clion`, `fleet`, and `zed`.
 
-`file:` URLs are always forbidden, including mixed-case spellings. Reveal an app file by path instead. Other schemes fail with `scheme-not-allowed`. There is no global `hostProxy.allowedSchemes` config key yet; embedding hosts can extend schemes through the host-proxy opener implementation, but cannot enable `file:` through its allowlist.
+To allow another scheme, set the additional schemes from your host terminal:
+
+```sh
+lando config set hostProxy.allowedSchemes '["figma","slack"]'
+lando config get hostProxy.allowedSchemes --format=json
+```
+
+The lookup should include `figma` and `slack`. This list extends the defaults, and scheme comparisons ignore case. Set every additional scheme you want to keep because setting the array replaces the previous array. The change applies to the next call without restarting the app. `file:` URLs are always forbidden, including mixed-case spellings and config entries. Reveal an app file by path instead. Other schemes fail with `scheme-not-allowed` and a `lando config set` command that allows the scheme while keeping the schemes you already added. See [global config](../config/global-config.mdx#allow-additional-host-url-schemes) for configuration precedence.
 
 ## Verify the host callback
 
@@ -56,4 +65,47 @@ lando exec web -- lando open --print
 lando exec web -- xdg-open https://example.com/x
 ```
 
-The first command prints the app URL through the existing `runLando` channel without opening a browser. The second launches the exact URL on your host. On Linux, the host needs a working `xdg-open` and desktop session. Stopping or destroying the app closes its host-proxy session.
+The first command prints the app URL without opening a browser. `lando open <hostname>` works the same from inside a service. Container `lando` commands stream the same human output as the command on the host; use `--format=json` when a program needs machine output. Ctrl-C or disconnecting the client cancels the host command. The second command launches the exact URL on your host. On Linux, the host needs a working `xdg-open` and desktop session. Stopping or destroying the app closes its host-proxy session.
+
+Each call runs a fresh Lando process that reads current global config and installed plugins. The worker keeps the host environment from the start that launched it; in-memory config or plugins supplied by an embedding host are not reproduced in children. An invalid global config fails the call with remediation rather than keeping an older config active.
+
+Running `lando start` on a running app keeps its host-proxy session, socket, and credentials, even after you edit the Landofile or global config. Lando replaces the session only when the worker is unhealthy or its Lando roots, provider, or Lando install changed. Each service reaches the proxy through a directory Lando mounts at `/run/lando/host-proxy`, and a replacement session publishes its socket and credentials into that same directory. Running containers pick it up in place, so `lando start` keeps them and any files you changed inside them.
+
+Lando recreates a host-proxy service's container only when what the container sees of the proxy changes, such as a new in-container client after a Lando upgrade, or when you turn the proxy on or off for that service. On Windows each session gets its own endpoint, so replacing the session there still recreates the host-proxy service containers.
+
+## Troubleshoot the host-proxy session
+
+Moving or deleting the app directory ends its host-proxy session. If you move the app and still need host callbacks, run `lando start` from its new directory.
+
+If `open` or `xdg-open` can't reach the host, or `lando start` fails with `HostProxyTransportUnavailableError`, run this on the host:
+
+<Guide>
+  <Scenario id="doctor-without-host-proxy-worker" render>
+    <Step name="inspect">
+      <Run runtime="library" displayCode="lando doctor --format=json" code={`const run = yield* context.runCli(["doctor", "--format=json"]);
+const report = JSON.parse(run.stdout);
+expect(report.apiVersion).toBe("v4");
+expect(report.result.checks).toEqual(expect.any(Array));
+expect(report.result.checks).toContainEqual(
+  expect.objectContaining({ section: "provider", name: "selected-provider", status: "pass" }),
+);
+expect(report.result.checks).not.toContainEqual(
+  expect.objectContaining({ name: expect.stringMatching(/^host-proxy-/u) }),
+);`} />
+    </Step>
+  </Scenario>
+</Guide>
+
+In `result.checks`, look for entries with `section: "provider"`. Doctor checks host-proxy sessions separately from [host DNS resolution](./host-dns.mdx). With no saved worker record for your app, there's no transport check for it.
+
+- `host-proxy-transport` reports whether the host proxy is reachable. If doctor says the worker stopped, run `lando start` from the app directory and retry the callback.
+- `host-proxy-state` warns that Lando can't read the saved worker state or that it's malformed. Inspect the path in `context.statePath`.
+- When the provider is idle, doctor skips the reachability probe. For a local Unix socket, `host-proxy-privacy` still checks the directory permissions. A pass here doesn't mean the worker is reachable.
+
+If the detached worker cannot start, the error names its log at `<userCacheRoot>/logs/host-proxy-worker-<appId>-<folderHash>.log`. An observed worker exit includes its exit code and a redacted stderr tail. Payload delivery failures, readiness timeouts, closed stdout, and invalid readiness frames also name the log; a worker still alive after the bounded wait has no reported exit code. Logs are owner-only (`0600` on POSIX, a private ACL on Windows), and Lando creates the logs directory with mode `0700`. Worker outer-failure output is redacted before it reaches the log, and tails are redacted before entering errors.
+
+That log also records one bounded diagnostic line per call, including rejections and cancellation, without command arguments, environment values, URLs, or paths. Log growth is bounded.
+
+Lando delivers host-proxy credentials as a read-only file at `/run/lando/host-proxy/credentials`, not environment variables, so `printenv` shows no host-proxy token. Processes in the service can read this file; they already hold the app's host-proxy capability. Upgrading to this build replaces older host-proxy sessions on the next `lando start`, recreating host-proxy service containers once.
+
+Any command that runs in or reads from a service container masks host-proxy credentials as `[redacted]`, including commands run after `start` exits. This also covers containers created before an upgrade or a Landofile edit. If Lando cannot read the current credentials, the command fails before emitting app output.

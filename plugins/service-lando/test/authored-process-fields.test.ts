@@ -19,6 +19,7 @@ const planService = (serviceType: ServiceType, fields: ServiceConfig) =>
     service: {
       type: serviceType.id,
       ...(serviceType.id === "compose" || serviceType.id === "lando" ? { image: "alpine:3" } : {}),
+      ...(serviceType.id === "minio" ? { image: "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z" } : {}),
       ...(serviceType.name === "varnish" ? { backend: "backend" } : {}),
       ...fields,
     },
@@ -36,7 +37,7 @@ describe.each([...serviceTypes])("%s authored process fields", (_id, serviceType
     const authored = {
       command: ["custom-command", "--custom-argument"],
       entrypoint: ["custom-entrypoint"],
-      workingDirectory: PortablePath.make("/custom-directory"),
+      working_dir: PortablePath.make("/custom-directory"),
       user: "custom-user",
     };
 
@@ -44,7 +45,7 @@ describe.each([...serviceTypes])("%s authored process fields", (_id, serviceType
 
     expect(plan.command).toEqual(authored.command);
     expect(plan.entrypoint).toEqual(authored.entrypoint);
-    expect(plan.workingDirectory).toBe(authored.workingDirectory);
+    expect(plan.workingDirectory).toBe(authored.working_dir);
     expect(plan.user).toBe(authored.user);
   });
 

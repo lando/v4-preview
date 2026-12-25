@@ -11,25 +11,23 @@ export const ownerPidIsDead = (entry: ScratchRegistryEntry): boolean => {
   }
 };
 
+/**
+ * `traceIds` are scratch ids found in host state outside the registry: provider labels, build
+ * output, and provider ownership inventories. Each is a candidate unless the registry still holds it.
+ */
 export const scratchGcCandidates = (
   entries: readonly ScratchRegistryEntry[],
   directoryIds: readonly string[],
-  providerIds: readonly string[],
+  traceIds: readonly string[],
 ): { readonly inspected: number; readonly candidates: readonly string[] } => {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const dirIds = new Set(directoryIds);
-  const labelIds = new Set(providerIds);
-  const allIds = [...new Set([...byId.keys(), ...dirIds, ...labelIds])].sort();
+  const allIds = [...new Set([...byId.keys(), ...dirIds, ...traceIds])].sort();
   const candidates = allIds.filter((id) => {
     const entry = byId.get(id);
-    const hasRegistry = entry !== undefined;
-    const hasDir = dirIds.has(id);
-    const registryStale = hasRegistry && !hasDir;
-    const directoryOrphan = hasDir && !hasRegistry;
-    const providerLabelOrphan = labelIds.has(id) && !hasRegistry;
-    const deadOwner = entry !== undefined && ownerPidIsDead(entry);
-    const cleanupPending = entry?.status === "destroyed-pending-cleanup";
-    return cleanupPending || registryStale || directoryOrphan || providerLabelOrphan || deadOwner;
+    if (entry === undefined) return true;
+    const deadOwner = ownerPidIsDead(entry);
+    return entry.status === "destroyed-pending-cleanup" || !dirIds.has(id) || deadOwner;
   });
   return { inspected: allIds.length, candidates };
 };

@@ -6,40 +6,54 @@ import {
   ROUTE_PRIORITY_WILDCARD_BASE,
   type RouteFilter,
   type RoutePlan,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  isWildcardHostname,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 export interface RouteSource {
-  readonly key: string;
+  readonly path: ValidationIssuePath;
   readonly file?: string;
 }
 
+const routeLocation = (source: RouteSource): string => {
+  const coordinate = formatValidationIssuePath(source.path);
+  return source.file === undefined ? coordinate : `${source.file}:${coordinate}`;
+};
+
 const filterSemantics = (filter: RouteFilter): readonly unknown[] => {
-  switch (filter.type) {
+  switch (filter.kind) {
     case "stripPrefix":
     case "addPrefix":
-      return [filter.type, filter.prefix];
+      return [filter.kind, filter.prefix];
     case "requestHeader":
     case "responseHeader":
-      return [filter.type, filter.header.toLowerCase(), filter.value];
+      return [filter.kind, filter.header.toLowerCase(), filter.value];
     case "redirect":
-      return [filter.type, filter.to, filter.permanent ?? false];
+      return [filter.kind, filter.to, filter.permanent ?? false];
     default:
       return filter satisfies never;
   }
 };
 
-const semantics = (route: RoutePlan): string =>
+export const routeExecutionKey = (route: RoutePlan): string =>
   JSON.stringify([
     route.backend.service,
     route.backend.protocol,
     route.backend.port,
     route.backend.host,
+    route.backend.tls === undefined ? undefined : [route.backend.tls.caId, route.backend.tls.serverName],
     (route.filters ?? []).map(filterSemantics),
   ]);
 
-const schemes = (scheme: RoutePlan["scheme"]): readonly ("http" | "https")[] =>
-  scheme === "both" ? ["http", "https"] : [scheme];
+/**
+ * The schemes one route publishes, HTTPS when it names none. `both` is an authoring shortcut for two
+ * independent plans; the planner never recombines them, because each half may select a different
+ * listener (plain or the generated TLS listener).
+ */
+export const routeSchemes = (scheme: RoutePlan["scheme"] | undefined): readonly ("http" | "https")[] =>
+  scheme === "both" ? ["http", "https"] : [scheme ?? "https"];
 
 /** One accumulator per plan; indexes remain stable for ServicePlan route references. */
 export const makeRouteAccumulator = () => {
@@ -54,10 +68,10 @@ export const makeRouteAccumulator = () => {
       route: RoutePlan,
       source: RouteSource,
     ): Effect.fn.Return<readonly { readonly index: number }[], RouteInputError> {
-      const execution = semantics(route);
+      const execution = routeExecutionKey(route);
       const refs: { readonly index: number }[] = [];
       const uncovered: ("http" | "https")[] = [];
-      for (const scheme of schemes(route.scheme)) {
+      for (const scheme of routeSchemes(route.scheme)) {
         // The router owns one listener per scheme. :port selects a backend, not a listener.
         const key = routeMatchKey({ ...route, scheme });
         const existing = matches.get(key);
@@ -68,8 +82,11 @@ export const makeRouteAccumulator = () => {
         } else {
           return yield* Effect.fail(
             new RouteInputError({
-              ...source,
-              message: `Route ${source.key} conflicts with ${existing.source.file === undefined ? "" : `${existing.source.file}:`}${existing.source.key} for ${scheme}://${route.hostname}${route.pathPrefix ?? "/"}: backend or ordered filters differ.`,
+              path: source.path,
+              ...(source.file === undefined ? {} : { file: source.file }),
+              otherPath: existing.source.path,
+              ...(existing.source.file === undefined ? {} : { otherFile: existing.source.file }),
+              message: `Route ${formatValidationIssuePath(source.path)} conflicts with ${routeLocation(existing.source)} for ${scheme}://${route.hostname}${route.pathPrefix ?? "/"}: backend or ordered filters differ.`,
               remediation:
                 "Use distinct hosts, schemes or path prefixes, or make the backend and ordered filters equivalent. The shorthand port selects the backend endpoint, not a listener.",
             }),
@@ -103,7 +120,7 @@ export const makeRouteAccumulator = () => {
  * cap shares the top of its band rather than crossing into the band above.
  */
 export const routePriority = (route: RoutePlan): number =>
-  (route.hostname.includes("*") ? ROUTE_PRIORITY_WILDCARD_BASE : ROUTE_PRIORITY_EXACT_BASE) +
+  (isWildcardHostname(route.hostname) ? ROUTE_PRIORITY_WILDCARD_BASE : ROUTE_PRIORITY_EXACT_BASE) +
   Math.min((route.pathPrefix ?? "/").length, ROUTE_PATH_WEIGHT_CAP);
 
 /** Stamps every route with its intrinsic rank, preserving accumulator indexes. */

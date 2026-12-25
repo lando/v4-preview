@@ -1,0 +1,9 @@
+# lando-lint: expect-invalid app:config:lint landofile.healthcheck@services.web.healthcheck.interval
+name: healthcheck-duration
+services:
+  web:
+    type: compose
+    image: busybox
+    healthcheck:
+      test: [CMD, "true"]
+      interval: 500us

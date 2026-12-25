@@ -9,9 +9,8 @@ const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
 export { appliedPlanPath, appliedPlansDir };
 export const {
   listAppliedPlans,
-  listObservedPlans,
-  loadAppliedPlan,
   loadAppliedPlanStrict,
   persistAppliedPlan,
+  pruneAppliedPlan,
   removeAppliedPlan,
 } = store;

@@ -1,11 +1,12 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
-import type { LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
-import {
-  isBareRecipeReference,
-  renderRecipeSnapshot,
-  validateLandofileRecipeProvenance,
-} from "@lando/sdk/recipes";
+import type {
+  CommandConfirmationError,
+  ConfigError,
+  LandofileNotFoundError,
+  ManagedFileTransactionError,
+} from "@lando/sdk/errors";
+import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import {
   type RecipeMigration,
   type RecipeMigrationHunk,
@@ -15,10 +16,12 @@ import {
   sameRecipeFamily,
   sameRecipeVersion,
 } from "@lando/sdk/schema";
-import { type InteractionError, InteractionService, ManagedFileTransactionGuard } from "@lando/sdk/services";
+import { InteractionService, interactionErrorConfirmationReason } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { BUILTIN_RECIPE_SNAPSHOTS } from "../../recipes/builtin/snapshots.ts";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { confirmationRefusal } from "../require-confirmation";
 import { analyzeRecipeMigration } from "./app-config-migrate-analysis.ts";
 import type { AppConfigMigrateResult, MigrateBlockedReason } from "./app-config-migrate-output.ts";
 import {
@@ -33,16 +36,17 @@ import {
   discoverRecipeAnalysisRoot,
   generatedServiceNames,
   provenanceWithoutServiceMap,
+  renderForDocument,
 } from "./app-config-recipe-analysis.ts";
 
+export type { AppConfigMigrateResult } from "./app-config-migrate-output.ts";
 export {
   AppConfigMigrateResultSchema,
   MigrateBlockedReason,
   MigrateHunkBlockReason,
   renderAppConfigMigrateResult,
 } from "./app-config-migrate-output.ts";
-export type { AppConfigMigrateResult } from "./app-config-migrate-output.ts";
-export { AppConfigMigrateError, AppConfigMigrateCommitError } from "./app-config-migrate-write.ts";
+export { AppConfigMigrateCommitError, AppConfigMigrateError } from "./app-config-migrate-write.ts";
 
 export interface AppConfigMigrateOptions {
   readonly cwd?: string;
@@ -59,14 +63,6 @@ export interface AppConfigMigrateOptions {
 const bundledRecipes = new Map(
   [...BUILTIN_RECIPE_SNAPSHOTS].map(([id, snapshot]) => [id, { snapshot, migrations: [] }]),
 );
-// Opaque input has no resolvable target. Never claim it belongs to a bundled recipe.
-const unresolvedTarget: RecipeProducer = {
-  sourceKind: "local",
-  packageName: "unresolved",
-  recipeId: "unresolved",
-  manifestVersion: "0.0.0",
-  contentDigest: `sha256:${"0".repeat(64)}`,
-};
 
 export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   function* (
@@ -74,16 +70,16 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
   ): Effect.fn.Return<
     AppConfigMigrateResult,
     | LandofileNotFoundError
+    | ConfigError
     | ManagedFileTransactionError
     | AppConfigMigrateError
     | AppConfigMigrateCommitError
-    | InteractionError,
+    | CommandConfirmationError,
     Scope.Scope
   > {
-    const cwd = options.cwd ?? process.cwd();
+    const cwd = options.cwd ?? (yield* CliInvocation).cwd;
     const { appRoot, dualForm } = yield* discoverRecipeAnalysisRoot(cwd);
-    const guard = yield* Effect.serviceOption(ManagedFileTransactionGuard);
-    if (Option.isSome(guard)) yield* honorMigrationJournal(guard.value, appRoot, options.dryRun === true);
+    yield* honorMigrationJournal(appRoot, options.dryRun === true, options.privateFileAccess);
     const landofilePath = join(appRoot, CANONICAL_LANDOFILE);
     const programmaticPath = join(appRoot, PROGRAMMATIC_LANDOFILE);
     const recipes = options.recipes ?? bundledRecipes;
@@ -91,12 +87,12 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     const blocked = (
       reason: MigrateBlockedReason,
       detail: string,
-      target = unresolvedTarget,
+      target?: RecipeProducer,
     ): AppConfigMigrateResult => ({
       mode,
       status: "blocked",
       landofilePath,
-      target,
+      ...(target === undefined ? {} : { target }),
       edges: [],
       next: "",
       blocked: {
@@ -126,7 +122,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     const validated = validateLandofileRecipeProvenance(document.recipe);
     const facts = provenanceWithoutServiceMap(document.recipe);
     const target =
-      facts === undefined ? unresolvedTarget : (recipes.get(facts.id)?.snapshot.identity ?? facts.producer);
+      facts === undefined ? undefined : (recipes.get(facts.id)?.snapshot.identity ?? facts.producer);
     if (document.includes !== undefined)
       return blocked("includes-present", "Included documents are never followed for migration.", target);
     if (Result.isFailure(validated))
@@ -161,7 +157,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
       source.migrations.find((edge) => sameRecipeVersion(edge.from, provenance.producer))?.fromSnapshot ??
       (sameRecipeVersion(provenance.producer, source.snapshot.identity) ? source.snapshot : undefined);
     if (oldSnapshot !== undefined && provenance.services !== undefined) {
-      const rendered = renderRecipeSnapshot(oldSnapshot, provenance.options);
+      const rendered = renderForDocument(oldSnapshot, provenance.options, document);
       if (Result.isSuccess(rendered)) {
         const names = generatedServiceNames(rendered.success);
         const mappings = provenance.services;
@@ -170,8 +166,8 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
           source.migrations.flatMap((edge) =>
             edge.hunks.flatMap((hunk) =>
               hunk.kind === "rename" &&
-              /^services\.[^.\[]+$/.test(hunk.old) &&
-              /^services\.[^.\[]+$/.test(hunk.new)
+              /^services\.[^.[]+$/.test(hunk.old) &&
+              /^services\.[^.[]+$/.test(hunk.new)
                 ? [[hunk.old.slice(9), hunk.new.slice(9)] as const]
                 : [],
             ),
@@ -201,24 +197,26 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
       },
     });
     if (!options.dryRun && !options.yes && selectable.length > 0) {
+      const refuse = (reason: "declined" | "non-interactive") =>
+        confirmationRefusal(reason, {
+          commandId: "app:config:migrate",
+          steps: selectable.map((hunk) => `Apply ${hunk.kind} at ${hunk.path}`),
+          alternative: "or pass --dry-run to review the changes first",
+        });
       const interaction = yield* Effect.serviceOption(InteractionService);
       if (options.nonInteractive || Option.isNone(interaction) || !(yield* interaction.value.isInteractive))
-        return yield* Effect.fail(
-          new AppConfigMigrateError({
-            reason: "confirmation-required",
-            message: "Migration requires explicit hunk approval.",
-            remediation: "Review --dry-run, then re-run with --yes in non-interactive mode.",
-          }),
-        );
+        return yield* refuse("non-interactive");
       const answers = new Map<string, boolean>();
       for (const hunk of selectable)
         answers.set(
           hunk.id,
-          yield* interaction.value.confirm({
-            name: hunk.id,
-            message: `Apply ${hunk.kind} at ${hunk.path}?`,
-            default: false,
-          }),
+          yield* interaction.value
+            .confirm({
+              name: hunk.id,
+              message: `Apply ${hunk.kind} at ${hunk.path}?`,
+              default: false,
+            })
+            .pipe(Effect.catch((error) => refuse(interactionErrorConfirmationReason(error)))),
         );
       analysis = analyzeRecipeMigration({ ...input, decide: (hunk) => answers.get(hunk.id) === true });
     }

@@ -1,14 +1,17 @@
-import { type Effect, Layer, Schema } from "effect";
-
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import { type Effect, Layer, Schema } from "effect";
+import packageJson from "../package.json";
 
 import { appFeatures } from "./app-features/index.ts";
 import { SERVICE_FEATURE_IDS, serviceFeatures as bundledServiceFeatures } from "./features/index.ts";
 import mailpitGlobalService from "./global-services/mailpit.ts";
+import { buildServiceTypeFacts } from "./service-type-facts.ts";
+import { adminer6ServiceType, adminerServiceType } from "./services/adminer.ts";
 import { apacheServiceType } from "./services/apache.ts";
 import { composeServiceType } from "./services/compose.ts";
+import { desktopServiceType } from "./services/desktop.ts";
 import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "./services/elasticsearch.ts";
 import { go122ServiceType, go123ServiceType } from "./services/go.ts";
@@ -22,12 +25,7 @@ import { memcachedServiceType } from "./services/memcached.ts";
 import { minioServiceType } from "./services/minio.ts";
 import { mongodbServiceType } from "./services/mongodb.ts";
 import { mssql2019ServiceType, mssql2022ServiceType, mssqlServiceType } from "./services/mssql.ts";
-import {
-  mysql80ServiceType,
-  mysql84ServiceType,
-  mysql97ServiceType,
-  mysqlServiceType,
-} from "./services/mysql.ts";
+import { mysqlServiceType } from "./services/mysql.ts";
 import { nginxServiceType } from "./services/nginx.ts";
 import {
   node22ServiceType,
@@ -58,13 +56,14 @@ import { ruby33ServiceType } from "./services/ruby.ts";
 import { solr9ServiceType, solrServiceType } from "./services/solr.ts";
 import { staticCaddyServiceType, staticNginxServiceType } from "./services/static.ts";
 import {
-  tomcat9ServiceType,
   tomcat10ServiceType,
   tomcat11ServiceType,
+  tomcat9ServiceType,
   tomcatServiceType,
 } from "./services/tomcat.ts";
 import { valkeyServiceType } from "./services/valkey.ts";
 import { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "./services/varnish.ts";
+import { xhguiServiceType } from "./services/xhgui.ts";
 
 export const PLUGIN_NAME = "@lando/service-lando" as const;
 
@@ -73,6 +72,7 @@ export * from "./services/index.ts";
 export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, ServiceType>([
   ["apache", apacheServiceType],
   ["compose", composeServiceType],
+  ["desktop", desktopServiceType],
   ["dotnet", dotnetServiceType],
   ["dotnet:8.0", dotnet80ServiceType],
   ["dotnet:9.0", dotnet90ServiceType],
@@ -94,9 +94,6 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["mssql:2019", mssql2019ServiceType],
   ["mssql:2022", mssql2022ServiceType],
   ["mysql", mysqlServiceType],
-  ["mysql:8.0", mysql80ServiceType],
-  ["mysql:8.4", mysql84ServiceType],
-  ["mysql:9.7", mysql97ServiceType],
   ["nginx", nginxServiceType],
   ["node", nodeServiceType],
   ["node:lts", nodeLtsServiceType],
@@ -111,6 +108,8 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["php:8.4", php84ServiceType],
   ["php:8.5", php85ServiceType],
   ["php:8.6", php86ServiceType],
+  ["adminer", adminerServiceType],
+  ["adminer:6", adminer6ServiceType],
   ["phpmyadmin", phpmyadminServiceType],
   ["phpmyadmin:5", phpmyadmin5ServiceType],
   ["phpmyadmin:latest", phpmyadminLatestServiceType],
@@ -134,9 +133,13 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["varnish", varnishServiceType],
   ["varnish:6", varnish6ServiceType],
   ["varnish:7", varnish7ServiceType],
+  ["xhgui", xhguiServiceType],
 ]);
 
 export const services = Layer.empty;
+
+export const serviceTypeFacts = () => buildServiceTypeFacts(serviceTypes);
+export { listenerContracts } from "./service-type-facts.ts";
 
 export const globalServices: ReadonlyMap<string, Effect.Effect<ServiceConfig>> = new Map([
   ["mailpit", mailpitGlobalService],
@@ -144,13 +147,9 @@ export const globalServices: ReadonlyMap<string, Effect.Effect<ServiceConfig>> =
 
 export const serviceFeatures: ReadonlyMap<string, ServiceFeatureDefinition> = bundledServiceFeatures;
 
-export { appFeatures };
-
-export { SERVICE_FEATURE_IDS } from "./features/index.ts";
-
 export {
+  SERVICE_FEATURE_IDS,
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoHealthcheckFeature,
@@ -160,15 +159,26 @@ export {
   landoUserFeature,
   landoUserIdFeature,
 } from "./features/index.ts";
+export { appFeatures };
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "The opinionated `lando` service base.",
   enabled: true,
   contributes: {
+    commands: [
+      {
+        id: "profile:list",
+        summary: "List the PHP requests and scripts XHProf profiled, newest first.",
+      },
+      {
+        id: "profile:show",
+        summary: "Show which functions took the time in a PHP profile, and what called them.",
+      },
+    ],
     globalServices: [
       {
         id: "mailpit",
@@ -183,8 +193,10 @@ export const manifest = Schema.decodeSync(PluginManifest)({
     appFeatures: [
       "service-lando.mailpit.wire",
       "service-lando.php.db-client",
+      "service-lando.adminer.wire",
       "service-lando.phpmyadmin.wire",
       "service-lando.nginx.php-fpm.wire",
+      "service-lando.xhgui.wire",
     ],
   },
   entry: "./src/index.ts",
@@ -198,4 +210,8 @@ export const plugin = definePlugin({
   serviceFeatures,
   appFeatures,
   globalServices,
+  commands: new Map([
+    ["profile:list", () => import("./profile/commands/list.ts").then((module) => module.spec)],
+    ["profile:show", () => import("./profile/commands/show.ts").then((module) => module.spec)],
+  ]),
 });

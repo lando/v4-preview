@@ -1,143 +1,42 @@
-import { Effect, Result } from "effect";
-
-import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
-import { recordPreexistingConfigIssues } from "../config/config-warnings.ts";
-import { parsePathSegments, setAtPath } from "./dot-path";
-import { prepareConfigEdit } from "./prepare-edit";
-import { parseTypedValue } from "./value-parse";
-
+import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
-  type ValueType,
-  applySetMutation,
-  applyUnsetMutation,
-  writeValidationErrorFromIssues,
-} from "./write-core";
+  type ValidationIssue,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import { captureCommandWarnings } from "../services/command-warnings.ts";
+import {
+  type ConfigDocument,
+  persistMutation,
+  resolveDocumentEffect as resolve,
+  validateWrite,
+} from "./document.ts";
+import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
+import { selectedEntryRefusal } from "./selected-entry.ts";
+import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
+import type { UnsupportedEdit } from "./unsupported-edit.ts";
+import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
+import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
+import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
+import {
+  type DecodeAttempt,
+  failureRemediation,
+  interpretationLabel,
+  mergeAttemptIssues,
+} from "./write-issues.ts";
+import { locateYamlEdit, readEditDocument } from "./yaml-locate";
 
-export const noEditorError = (file: string): LandofileWriteValidationError =>
-  new LandofileWriteValidationError({
-    message: "No editor is configured.",
-    file,
-    issues: [validationIssue([], "Neither $VISUAL nor $EDITOR is set.")],
-    remediation: "Set `$VISUAL` or `$EDITOR`, or pass `--editor <bin>`.",
-  });
+export {
+  type ConfigDocument,
+  editorFailedError,
+  landofileSyntax,
+  noEditorError,
+} from "./document.ts";
+export { runEditVerb } from "./edit.ts";
 
-export const editorFailedError = (
-  file: string,
-  reason: string,
-  remediation: string,
-): LandofileWriteValidationError =>
-  new LandofileWriteValidationError({
-    message: `The editor session failed: ${reason}`,
-    file,
-    issues: [validationIssue([], reason)],
-    remediation,
-  });
-
-export interface ConfigVerbIo<
-  D extends Result.Result<unknown, readonly ValidationIssue[]>,
-  ERead,
-  EWrite,
-  EAfter = never,
-  R = never,
-  EParse = never,
-> {
-  readonly file: string;
-  readonly readText: Effect.Effect<string, ERead, R>;
-  readonly parse: (
-    text: string,
-  ) => Record<string, unknown> | Effect.Effect<Record<string, unknown>, EParse, R>;
-  readonly editCommand: string;
-  readonly decode: (next: unknown) => D | Effect.Effect<D, EAfter, R>;
-  /** Decodes the unchanged file for comparison; must not record warnings. Defaults to `decode`. */
-  readonly decodeBaseline?: ((current: unknown) => D | Effect.Effect<D, EAfter, R>) | undefined;
-  readonly afterDecode?: (decoded: D) => EAfter | undefined;
-  readonly writeText: (file: string, text: string) => Effect.Effect<void, EWrite, R>;
-}
-
-const persistMutation = Effect.fnUntraced(function* <
-  D extends Result.Result<unknown, readonly ValidationIssue[]>,
-  ERead,
-  EWrite,
-  EAfter = never,
-  R = never,
-  EParse = never,
->(
-  input: ConfigVerbIo<D, ERead, EWrite, EAfter, R, EParse> & { readonly key: string },
-  mutation: { readonly text: string; readonly shouldWrite: boolean; readonly decoded: D },
-): Effect.fn.Return<void, LandofileWriteValidationError | EAfter | EWrite, R> {
-  const afterError = input.afterDecode?.(mutation.decoded);
-  if (afterError !== undefined) return yield* Effect.fail(afterError);
-  if (mutation.shouldWrite) {
-    yield* input.writeText(input.file, mutation.text);
-  }
-  if (Result.isFailure(mutation.decoded)) {
-    yield* recordPreexistingConfigIssues(input.file, mutation.decoded.failure);
-  }
-});
-
-const resolve = <A, E, R>(value: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.isEffect(value) ? value : Effect.succeed(value);
-
-interface DecodeAttempt {
-  readonly label: string;
-  readonly issues: readonly ValidationIssue[];
-}
-
-const interpretationLabel = (value: unknown): string => {
-  if (typeof value === "string") return "text";
-  if (value === null) return "null";
-  if (typeof value === "object") return "JSON";
-  return typeof value;
-};
-
-const issueIdentity = (issue: ValidationIssue): string => JSON.stringify([issue.path, issue.message]);
-
-const blockingIssues = (
-  issues: readonly ValidationIssue[],
-  baseline: readonly ValidationIssue[],
-  key: string,
-): readonly ValidationIssue[] => {
-  const existing = new Set(baseline.map(issueIdentity));
-  const path = parsePathSegments(key)?.map((segment) =>
-    segment.kind === "key" ? segment.key : segment.index,
-  );
-  return issues.filter(
-    (issue) =>
-      !existing.has(issueIdentity(issue)) || path?.every((segment, index) => issue.path[index] === segment),
-  );
-};
-
-// Issues every interpretation shares stay as-is; the rest name the interpretation that produced them.
-const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): ValidationIssue[] => {
-  const identities = attempts.map((attempt) => new Set(attempt.issues.map(issueIdentity)));
-  const seen = new Set<string>();
-  const merged: ValidationIssue[] = [];
-  for (const attempt of attempts) {
-    for (const issue of attempt.issues) {
-      const identity = issueIdentity(issue);
-      if (seen.has(identity)) continue;
-      seen.add(identity);
-      const shared = identities.every((set) => set.has(identity));
-      if (shared) {
-        merged.push(issue);
-      } else {
-        merged.push({ ...issue, message: `as ${attempt.label}: ${issue.message}` });
-      }
-    }
-  }
-  return merged;
-};
-
-const failureRemediation = (attemptCount: number): { readonly remediation?: string } => {
-  if (attemptCount > 1) {
-    return {
-      remediation:
-        "Fix the reported issue(s), or pass `--type` to force how the value is parsed, then retry the write. The file was left unchanged.",
-    };
-  }
-  return {};
-};
+type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
 
 export const runSetVerb = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
@@ -147,66 +46,133 @@ export const runSetVerb = Effect.fnUntraced(function* <
   R = never,
   EParse = never,
 >(
-  input: ConfigVerbIo<D, ERead, EWrite, EAfter, R, EParse> & {
+  input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
     readonly key: string;
+    readonly selectTarget?: typeof variantTarget;
+    readonly checkPath?: WritePathPolicy;
     readonly raw: string;
+    readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
   },
 ) {
+  const parsedPath = parseConfigPath(input.key, input.file, "set");
+  const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
+  if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
-  const tree = yield* resolve(input.parse(source));
-  const mutation = applySetMutation({
-    tree,
-    key: input.key,
-    raw: input.raw,
-    type: input.type ?? "string",
-    file: input.file,
+  const tree = yield* resolve(input.syntax.parse(source));
+  const requested = yield* Effect.fromResult(parsedPath);
+  const selection =
+    input.selectTarget &&
+    (yield* input.selectTarget(tree, requested, { key: input.key, file: input.file, source }));
+  const key = selection?.key ?? input.key;
+  const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
+  const document = readEditDocument(source, input.syntax.policy);
+  const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
+    const denied = input.checkPath?.(path);
+    if (denied) return yield* Effect.fail(denied);
+    const candidates = yield* Effect.fromResult(
+      setCandidates(document, { ...input, tree, path, policy: input.syntax.policy }, target),
+    );
+    const attempts: DecodeAttempt[] = [];
+    let baseline: readonly ValidationIssue[] | undefined;
+    let alias: (Omit<UnsupportedEdit, "suggestion"> & { readonly suggestion: string }) | undefined;
+    for (const candidate of candidates) {
+      const { changed, paths, definition } = candidate;
+      if (changed && !preview && Result.isSuccess(document) && document.success.anchors.size) {
+        const located = locateYamlEdit(document.success, path, "set", true);
+        if (
+          Result.isFailure(located) &&
+          located.failure.reason === "anchor-or-alias" &&
+          located.failure.suggestion
+        ) {
+          alias = { ...located.failure, suggestion: located.failure.suggestion(input.configCommand) };
+          continue;
+        }
+      }
+      const pathRefusal = writePathRefusal(paths, input);
+      if (pathRefusal) return yield* Effect.fail(pathRefusal);
+      const text = changed
+        ? yield* prepareConfigEdit({
+            ...input,
+            path,
+            source,
+            tree,
+            next: candidate.next,
+            definition,
+            document,
+            operation: "set",
+          })
+        : source;
+      const evaluated = yield* validateWrite(
+        input,
+        {
+          original: { text: source, tree },
+          candidate: { text, tree: candidate.next },
+          paths: [path, ...paths],
+        },
+        baseline,
+      );
+      const { remainingIssues, blocking } = evaluated;
+      baseline = evaluated.baseline;
+      if (blocking.length === 0) {
+        yield* persistMutation(input, {
+          text,
+          shouldWrite: changed && !input.dryRun && !preview,
+          ...evaluated,
+          warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
+        });
+        return Result.succeed({
+          key,
+          value: candidate.value,
+          changed,
+          affectedPaths: paths.map(formatValidationIssuePath),
+          dryRun: input.dryRun,
+          ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
+        });
+      }
+      attempts.push({ label: interpretationLabel(candidate.value), issues: blocking });
+    }
+    if (alias) return Result.fail(alias);
+    const kindAccepted = attempts.filter(
+      (attempt) =>
+        !attempt.issues.some(
+          (issue) =>
+            issue.kind === "type" &&
+            issue.path.length === path.length &&
+            path.every((segment, index) => segment === issue.path[index]),
+        ),
+    );
+    const reported = kindAccepted.length > 0 ? kindAccepted : attempts;
+    const issues = mergeAttemptIssues(reported);
+    return yield* Effect.fail(
+      writeValidationErrorFromIssues({
+        file: input.file,
+        path: input.key,
+        issues,
+        remediation: failureRemediation(reported, { file: input.file, key: input.key, path }, input.schema),
+      }),
+    );
   });
-  if (Result.isFailure(mutation)) return yield* Effect.fail(mutation.failure);
-  const candidates = [mutation.success];
-  if (input.type === undefined) {
-    const parsed = parseTypedValue(input.raw, "yaml");
-    if (Result.isSuccess(parsed) && typeof parsed.success !== "string") {
-      candidates.push({ next: setAtPath(tree, input.key, parsed.success), value: parsed.success });
-    }
-  }
-  const attempts: DecodeAttempt[] = [];
-  let baseline: readonly ValidationIssue[] | undefined;
-  for (const candidate of candidates) {
-    const decoded = yield* resolve(input.decode(candidate.next));
-    const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
-    if (Result.isFailure(decoded) && baseline === undefined) {
-      const original = yield* resolve((input.decodeBaseline ?? input.decode)(tree));
-      baseline = Result.isFailure(original) ? original.failure : [];
-    }
-    const blocking = blockingIssues(remainingIssues, baseline ?? [], input.key);
-    if (blocking.length === 0) {
-      const text = yield* prepareConfigEdit({
-        ...input,
-        source,
-        tree,
-        next: candidate.next,
-        operation: "set",
-      });
-      yield* persistMutation(input, { text, shouldWrite: !input.dryRun, decoded });
-      return {
-        key: input.key,
-        value: candidate.value,
-        changed: true as const,
-        dryRun: input.dryRun,
-        ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
-      };
-    }
-    attempts.push({ label: interpretationLabel(candidate.value), issues: blocking });
-  }
-  const issues = mergeAttemptIssues(attempts);
+  const result = yield* setPath(target.path, false);
+  if (Result.isSuccess(result)) return result.success;
+  const { definitionPath: path } = result.failure;
+  const trial = path && (yield* captureCommandWarnings(Effect.result(setPath(path, true))));
+  const suggestion =
+    path && trial && Result.isSuccess(trial.value) && Result.isSuccess(trial.value.success)
+      ? replacementSuggestion(input.configCommand, path, input.type ?? "infer")
+      : result.failure.suggestion;
   return yield* Effect.fail(
     writeValidationErrorFromIssues({
       file: input.file,
       path: input.key,
-      issues,
-      ...failureRemediation(attempts.length),
+      issues: [
+        {
+          ...validationIssue(result.failure.path, result.failure.message, suggestion),
+          reason: result.failure.reason,
+        },
+      ],
+      remediation: `${suggestion} The file was left unchanged.`,
     }),
   );
 });
@@ -219,42 +185,88 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   R = never,
   EParse = never,
 >(
-  input: ConfigVerbIo<D, ERead, EWrite, EAfter, R, EParse> & {
+  input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
     readonly key: string;
+    readonly selectTarget?: typeof variantTarget;
+    readonly checkPath?: WritePathPolicy;
     readonly dryRun: boolean;
   },
 ) {
+  const parsedPath = parseConfigPath(input.key, input.file);
+  const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
+  if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
-  const tree = yield* resolve(input.parse(source));
-  const mutation = applyUnsetMutation({ tree, key: input.key, file: input.file });
-  if (Result.isFailure(mutation)) return yield* Effect.fail(mutation.failure);
-  const decoded = yield* resolve(input.decode(mutation.success.next));
-  const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
-  const original = Result.isFailure(decoded)
-    ? yield* resolve((input.decodeBaseline ?? input.decode)(tree))
-    : decoded;
-  const baseline = Result.isFailure(original) ? original.failure : [];
-  const issues = blockingIssues(remainingIssues, baseline, input.key);
+  const tree = yield* resolve(input.syntax.parse(source));
+  const requested = yield* Effect.fromResult(parsedPath);
+  const selection =
+    input.selectTarget &&
+    (yield* input.selectTarget(tree, requested, { key: input.key, file: input.file, source }));
+  const key = selection?.key ?? input.key;
+  const target = yield* Effect.fromResult(resolveWriteTarget(tree, key, input.file));
+  const path =
+    target._tag !== "Resolved"
+      ? undefined
+      : key === input.key
+        ? target.path
+        : variantUnsetPath(tree, target.path);
+  const document = readEditDocument(source, input.syntax.policy);
+  const mutation =
+    path === undefined
+      ? { next: tree, changed: false, definition: false, paths: [] }
+      : yield* Effect.fromResult(
+          writeIntent(
+            document,
+            { ...input, key, tree, path, policy: input.syntax.policy },
+            { operation: "unset" },
+          ),
+        );
+  const pathRefusal = writePathRefusal(mutation.paths, input);
+  if (pathRefusal) return yield* Effect.fail(pathRefusal);
+  const rename =
+    target._tag === "Resolved"
+      ? selectedEntryRefusal(target, { next: mutation.next, operation: "unset" }, input)
+      : undefined;
+  if (rename !== undefined) return yield* Effect.fail(rename);
+  // Validate what would actually be written, not a hypothetical removal of a required merged key.
+  const text =
+    mutation.changed && path !== undefined
+      ? yield* prepareConfigEdit({
+          ...input,
+          key,
+          path,
+          source,
+          tree,
+          next: mutation.next,
+          definition: mutation.definition,
+          document,
+          operation: "unset",
+        })
+      : source;
+  const evaluated = yield* validateWrite(input, {
+    original: { text: source, tree },
+    candidate: { text, tree: mutation.next },
+    paths: path ? [path, ...mutation.paths] : [],
+  });
+  const { remainingIssues, blocking: issues } = evaluated;
   if (issues.length > 0) {
     return yield* Effect.fail(
       writeValidationErrorFromIssues({
         file: input.file,
         issues,
-        path: input.key,
+        path: key,
       }),
     );
   }
-  const text = mutation.success.changed
-    ? yield* prepareConfigEdit({ ...input, source, tree, next: mutation.success.next, operation: "unset" })
-    : source;
   yield* persistMutation(input, {
     text,
-    shouldWrite: !input.dryRun && mutation.success.changed,
-    decoded,
+    shouldWrite: !input.dryRun && mutation.changed,
+    ...evaluated,
+    warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
   });
   return {
-    key: input.key,
-    changed: mutation.success.changed,
+    key,
+    changed: mutation.changed,
+    affectedPaths: mutation.paths.map(formatValidationIssuePath),
     dryRun: input.dryRun,
     ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
   };

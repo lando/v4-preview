@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-
-import { Layer, Result, Schema } from "effect";
-
 import { definePlugin } from "@lando/sdk/plugins";
-import { EmbeddingPluginPolicy, PluginManifest, getJsonSchema } from "@lando/sdk/schema";
+import {
+  EmbeddingPluginPolicy,
+  PluginContribution,
+  PluginManifest,
+  getJsonSchema,
+  getJsonSchemaWithDeprecations,
+} from "@lando/sdk/schema";
+import { Layer, Result, Schema } from "effect";
 
 describe("PluginManifest", () => {
   const notice = {
@@ -45,7 +49,7 @@ describe("PluginManifest", () => {
       version: "1.0.0",
       api: 4,
       contributes: {
-        commands: [{ id: "meta:legacy", deprecated: notice }],
+        commands: [{ id: "meta:legacy", summary: "Legacy command.", deprecated: notice }],
         serviceTypes: [{ id: "legacy:php", deprecated: notice }],
         serviceFeatures: [{ id: "legacy-feature", deprecated: notice }],
         providers: [{ id: "legacy-provider", deprecated: notice }],
@@ -82,7 +86,11 @@ describe("PluginManifest", () => {
       },
     });
 
-    expect(decoded.contributes?.commands?.[0]).toEqual({ id: "meta:legacy", deprecated: notice });
+    expect(decoded.contributes?.commands?.[0]).toEqual({
+      id: "meta:legacy",
+      summary: "Legacy command.",
+      deprecated: notice,
+    });
     expect(decoded.contributes?.globalServices?.[0]).toMatchObject({
       id: "legacy-global",
       deprecated: notice,
@@ -105,7 +113,7 @@ describe("PluginManifest", () => {
         version: "1.0.0",
         api: 4,
         contributes: {
-          commands: [{ id: "meta:bad", deprecated: { since: "next", note: "bad" } }],
+          commands: [{ id: "meta:bad", summary: "Bad command.", deprecated: { since: "next", note: "bad" } }],
         },
       },
       { onExcessProperty: "error" },
@@ -124,6 +132,7 @@ describe("PluginManifest", () => {
           commands: [
             {
               id: "meta:bad",
+              summary: "Bad command.",
               deprecated: { since: "4.2.0", severity: "warn", note: "bad", extra: true },
             },
           ],
@@ -335,7 +344,7 @@ describe("PluginContribution.configTranslators", () => {
   });
 
   test("publishes configTranslators in the PluginContribution JSON schema", () => {
-    const jsonSchema = getJsonSchema("PluginContribution") as {
+    const jsonSchema = getJsonSchemaWithDeprecations(PluginContribution) as {
       readonly properties?: Record<string, unknown>;
     };
 

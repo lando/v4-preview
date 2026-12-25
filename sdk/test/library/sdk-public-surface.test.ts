@@ -1,12 +1,18 @@
+import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import ts from "typescript";
-
-import { ConfigError, NoProviderInstalledError, SshAgentUnavailableError } from "@lando/sdk/errors";
-import * as sdkServices from "@lando/sdk/services";
+import {
+  ConfigError,
+  ConfigExpressionError,
+  ConfigTranslateError,
+  ManagedFileTransactionError,
+  NoProviderInstalledError,
+  SshAgentUnavailableError,
+} from "@lando/sdk/errors";
+import { RouterServiceContribution } from "@lando/sdk/schema";
 import type { LandofileServiceError } from "@lando/sdk/services";
+import * as sdkServices from "@lando/sdk/services";
+import ts from "@typescript/typescript6";
 
 import sdkPackage from "../../package.json";
 import publicSurface from "../fixtures/sdk-public-surface.json";
@@ -26,6 +32,47 @@ const normalizeSignature = (value: string): string =>
     .replace(/\s+/g, " ")
     .trim()
     .replace(/;$/, "");
+
+test("provider apply names every service an activation starts", () => {
+  const file = join(servicesSourceDir, "provider.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const options = source.statements.find(
+    (statement): statement is ts.InterfaceDeclaration =>
+      ts.isInterfaceDeclaration(statement) && statement.name.text === "ApplyOptions",
+  );
+  const earlier = options?.members.find((member) => member.name?.getText(source) === "activationServices");
+  expect(earlier === undefined ? undefined : normalizeSignature(earlier.getText(source))).toBe(
+    normalizeSignature(publicSurface.applyActivationServicesSignature),
+  );
+});
+
+test("host maintenance teardown receives the contributing plugin's confined state store", () => {
+  const file = join(repoRoot, "sdk/src/plugins/module.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const contract = source.statements.find(
+    (statement): statement is ts.InterfaceDeclaration =>
+      ts.isInterfaceDeclaration(statement) && statement.name.text === "HostMaintenanceContribution",
+  );
+  const teardown = contract?.members.find((member) => member.name?.getText(source) === "teardown");
+  expect(teardown === undefined ? undefined : normalizeSignature(teardown.getText(source))).toBe(
+    normalizeSignature(publicSurface.hostMaintenanceTeardownSignature),
+  );
+});
+
+test("yamlMappingKeyText requires the continuation indent", () => {
+  const file = join(repoRoot, "sdk/src/yaml/scalar.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const declaration = source.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((member) => member.name.getText(source) === "yamlMappingKeyText");
+  const initializer = declaration?.initializer;
+  if (initializer === undefined || !ts.isArrowFunction(initializer)) {
+    throw new Error("Missing yamlMappingKeyText declaration");
+  }
+  const signature = `(${initializer.parameters.map((parameter) => parameter.getText(source)).join(", ")}) => ${initializer.type?.getText(source)}`;
+  expect(normalizeSignature(signature)).toBe(normalizeSignature(publicSurface.yamlMappingKeyTextSignature));
+});
 
 // Every `Context.Service` contract lives in its own module under `sdk/src/services/`; `index.ts`
 // only re-exports them. Parse the whole directory so a shape extracted into a named interface in
@@ -62,7 +109,7 @@ const serviceShapeMembers = (typeNode: ts.TypeNode): ReadonlyArray<string> => {
     return interfaceDeclaration.members.map((member) => normalizeSignature(member.getText())).sort();
   }
 
-  return [];
+  return [normalizeSignature(typeNode.getText())];
 };
 
 const tagTypeArguments = (expression: ts.Expression): ts.NodeArray<ts.TypeNode> | undefined => {
@@ -95,6 +142,25 @@ const currentServiceTagSignatures = (): Record<string, ReadonlyArray<string>> =>
 
 // Public changes must update sdk/test/fixtures/sdk-public-surface.json in the same change.
 describe("SDK public-surface snapshot", () => {
+  test("matches router contribution fields", () => {
+    expect(Object.keys(RouterServiceContribution.fields).sort()).toEqual(
+      publicSurface.routerContributionFields,
+    );
+  });
+  test("matches every ServiceFeatureContext member signature", () => {
+    const members = interfaces.get("ServiceFeatureContext")?.members;
+    expect(members?.map((member) => normalizeSignature(member.getText())).sort()).toEqual(
+      publicSurface.serviceFeatureContextMembers.map(normalizeSignature).sort(),
+    );
+  });
+  test("matches the app-feature command writer signature", () => {
+    const member = interfaces
+      .get("AppFeatureServiceMutators")
+      ?.members.find((entry) => entry.name?.getText() === "setCommand");
+    expect(normalizeSignature(member?.getText() ?? "")).toBe(
+      normalizeSignature(publicSurface.appFeatureSetCommand),
+    );
+  });
   test("matches endpoint declaration signatures and excludes apply-time endpoint mutation", () => {
     for (const [name, signature] of Object.entries(publicSurface.featureEndpointDeclarations)) {
       const member = interfaces
@@ -108,6 +174,22 @@ describe("SDK public-surface snapshot", () => {
       );
     }
   });
+  test("matches the optional effective feature validation signature", () => {
+    const member = interfaces
+      .get("ServiceFeatureDefinition")
+      ?.members.find((entry) => entry.name?.getText() === "validateEffective");
+    expect(normalizeSignature(member?.getText() ?? "")).toBe(
+      normalizeSignature(publicSurface.featureEffectiveValidation),
+    );
+  });
+  test("matches the optional service type planned-port selector signature", () => {
+    const member = interfaces
+      .get("ServiceType")
+      ?.members.find((entry) => entry.name?.getText() === "plannedPort");
+    expect(normalizeSignature(member?.getText() ?? "")).toBe(
+      normalizeSignature(publicSurface.serviceTypePlannedPort),
+    );
+  });
   test("matches every Landofile service failure tag", () => {
     const tags = {
       ComposeKeyRejectedError: true,
@@ -117,12 +199,14 @@ describe("SDK public-surface snapshot", () => {
       LandofileFormConflictError: true,
       LandofileImportRefMisuseError: true,
       LandofileIncludeError: true,
+      LandofileLoadError: true,
       LandofileLoadLimitError: true,
       LandofileLoadOutsideRootError: true,
       LandofileLockMismatchError: true,
       LandofileNotFoundError: true,
       LandofileParseError: true,
       LandofileSandboxError: true,
+      HostApprovalRequiredError: true,
       LandofileTimeoutError: true,
       LandofileValidationError: true,
       ManagedFileTransactionError: true,
@@ -133,6 +217,25 @@ describe("SDK public-surface snapshot", () => {
   });
   test("matches the structured global config error fields", () => {
     expect(Object.keys(ConfigError.fields).sort()).toEqual(publicSurface.configErrorFields);
+  });
+  test("matches structured expression error provenance", () => {
+    expect(Object.keys(ConfigExpressionError.fields).sort()).toEqual(
+      publicSurface.configExpressionErrorFields,
+    );
+  });
+  test("matches the structured translation error fields", () => {
+    // Given
+    const expected = publicSurface.configTranslateErrorFields;
+    // When
+    const fields = Object.keys(ConfigTranslateError.fields).sort();
+    // Then
+    expect(fields).toEqual(expected);
+  });
+  test("matches managed-file transaction failure reasons", () => {
+    // Given / When: the public tagged error schema is the wire contract.
+    const reasons: readonly string[] = ManagedFileTransactionError.fields.reason.literals;
+    // Then
+    expect([...reasons]).toEqual(publicSurface.managedFileTransactionErrorReasons);
   });
   test("matches the provider installation diagnostic fields", () => {
     expect(Object.keys(NoProviderInstalledError.fields).sort()).toEqual(

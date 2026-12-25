@@ -3,7 +3,7 @@ id: release-compiled-bytecode-budget
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, release]
+tags: [docs, release]
 ---
 
 # Release compiled bytecode budget
@@ -19,13 +19,13 @@ without compiling every platform binary during docs tests.
 
 Stage 7 compiles the canonical CLI entry (`./core/bin/lando.ts`).
 
-Every release binary is compiled with Bun bytecode enabled. Windows targets must compile on a Windows host so Bun embeds the Lando icon and Windows version info. See [Platform scope](../../contributing/release.md#platform-scope) for target selection. Use Bun 1.4.3 or newer; `.bun-version` pins the CI compiler.
+Every release binary is compiled with Bun bytecode enabled. Windows targets must compile on a Windows host so Bun embeds the Lando icon and Windows version info. See [Platform scope](../../contributing/release.md#platform-scope) for target selection. `.bun-version` pins the compiler that CI and release builds use, and the root `package.json` `engines.bun` sets the minimum Bun version.
 
 ```sh
 --compile --bytecode
 ```
 
-Compile targets match the Beta 1 CI platform ids (`darwin-arm64,darwin-x64,linux-arm64,linux-x64,windows-x64,windows-arm64`).
+Compile targets match the CI platform ids (`darwin-arm64,darwin-x64,linux-arm64,linux-x64,windows-x64,windows-arm64`).
 
 The reference cold-build budget is enforced on linux-x64.
 

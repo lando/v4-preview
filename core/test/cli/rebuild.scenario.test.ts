@@ -2,18 +2,25 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { DateTime, Effect, Layer, Stream } from "effect";
-
-import { rebuildApp, renderRebuildAppResult, startApp } from "@lando/core/cli/operations";
+import { join } from "node:path";
+import {
+  rebuildApp,
+  renderRebuildAppResult,
+  restartApp,
+  startApp,
+  stopApp,
+} from "@lando/core/cli/operations";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   type ProviderCapabilities,
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -26,38 +33,37 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
-import type { AppSelector, DestroyOptions, RuntimeProviderShape } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
-
 import { makeTestStateStore } from "@lando/core/testing";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as BuildOrchestratorLayer from "@lando/engine/services/build-orchestrator";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
-import * as BunShellRunner from "@lando/engine/services/shell-runner";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import type { AppSelector, BringDownOptions, RuntimeProviderShape } from "@lando/sdk/services";
 import { ContainerHelperAssets } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
+import { Effect, Layer, Stream } from "effect";
+import * as BunShellRunner from "../_support/shell-runner.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import "../../src/runtime/engine-composition.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 const shellRunnerLive = BunShellRunner.layer(() => {
   throw new TypeError("Interactive shell IO is not used by rebuild scenarios.");
 });
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -66,6 +72,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -74,7 +81,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -85,75 +91,60 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "rebuild.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: string): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary: name === "web",
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints:
-    name === "web"
-      ? [
-          {
-            _tag: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { hostPort: 3000 },
-          },
-        ]
-      : [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: string): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+    endpoints:
+      name === "web"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { hostPort: 3000 },
+            },
+          ]
+        : [],
+  });
 
 const web = servicePlan("web");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-rebuild-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-rebuild"),
   name: "test-rebuild",
   slug: "test-rebuild",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const database = servicePlan("database");
-const api: ServicePlan = {
+const api: ServicePlan = makeServicePlanFixture({
   ...servicePlan("api"),
   dependsOn: [{ service: database.name, condition: "service_started", required: true }],
-};
-const dependent: ServicePlan = {
+});
+const dependent: ServicePlan = makeServicePlanFixture({
   ...servicePlan("dependent"),
   dependsOn: [{ service: api.name, condition: "service_started", required: true }],
-};
+});
 const unrelated = servicePlan("unrelated");
-const scopedPlan: AppPlan = {
+const scopedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
     [api.name]: api,
@@ -161,21 +152,23 @@ const scopedPlan: AppPlan = {
     [dependent.name]: dependent,
     [unrelated.name]: unrelated,
   },
-};
+  primaryService: plan.primaryService,
+});
 
-const planWithAppBuild: AppPlan = {
+const planWithAppBuild: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       extensions: {
         "@lando/core/service-features": {
           buildSteps: [{ id: "install", phase: "app", command: { command: ["bun", "install"] } }],
         },
       },
-    },
+    }),
   },
-};
+  primaryService: plan.primaryService,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-rebuild-scenario-")));
@@ -196,22 +189,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const requiredStartServicesLayer = Layer.mergeAll(
   environmentResolverLayer(),
@@ -220,7 +199,6 @@ const requiredStartServicesLayer = Layer.mergeAll(
     ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
   ),
   PrivateFileAccessService.layer,
-  TestLandofileLayers.layerTransactionGuard,
   LandoConfigService.layer,
   BunFileSystem.layer,
   GlobalAppServiceLayer.layer.pipe(
@@ -243,13 +221,13 @@ const requiredStartServicesLayer = Layer.mergeAll(
 
 const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
   const lifecycleOrder: string[] = [];
-  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: DestroyOptions }> = [];
+  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const applyCalls: Array<{
     readonly reconcile: boolean;
     readonly services: ReadonlyArray<string>;
     readonly recordedServices: ReadonlyArray<string>;
   }> = [];
-  const recordedPlans: AppPlan[] = [];
+  const recordedPlans: AppliedAppPlan[] = [];
   const stopCalls: ServiceName[] = [];
   const buildAppCalls: Array<{ readonly force: boolean; readonly services: ReadonlyArray<string> }> = [];
   const provider: RuntimeProviderShape = {
@@ -261,23 +239,36 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
     apply: (appliedPlan, options) =>
       Effect.sync(() => {
         lifecycleOrder.push("apply");
-        recordedPlans.push(options.recordedPlan ?? appliedPlan);
+        recordedPlans.push(appliedPlanRecord(options.recordedPlan ?? appliedPlan));
         applyCalls.push({
           reconcile: options.reconcile ?? false,
           services: Object.keys(appliedPlan.services),
           recordedServices: Object.keys((options.recordedPlan ?? appliedPlan).services),
         });
       }).pipe(Effect.as({ changed: true })),
-    stop: (target) =>
+    list: () =>
+      Effect.succeed(
+        Object.values(plannedApp.services).map((service) => ({
+          app: plannedApp.id,
+          appRoot: plannedApp.identity?.appRoot ?? plannedApp.root,
+          service: service.name,
+          providerId: plannedApp.provider,
+          containerId: `cid-${String(service.name)}`,
+          status: "running" as const,
+          publications: { status: "unknown" as const },
+        })),
+      ),
+    bringDownObserved: (observed) =>
       Effect.sync(() => {
-        lifecycleOrder.push(`stop:${String(target.service)}`);
-        stopCalls.push(target.service);
+        lifecycleOrder.push(`stop:${String(observed.service)}`);
+        stopCalls.push(observed.service);
+        return { service: observed.service, action: "stopped" as const };
       }),
-    destroy: (target, options) =>
+    bringDown: (target, options) =>
       Effect.sync(() => {
         lifecycleOrder.push("destroy");
         destroyCalls.push({ target, options });
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
     inspect: (target) =>
       Effect.succeed({
@@ -285,7 +276,6 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
         service: target.service,
         providerId,
         status: "running",
-        state: "running",
         publications: {
           status: "present",
           bindings: [{ port: 3000, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 3000 }],
@@ -310,18 +300,21 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
       BuildOrchestrator.of({
         build: (appPlan) =>
           Effect.succeed({
-            ...appPlan,
-            services: {
-              ...appPlan.services,
-              ...(appPlan.services[api.name] === undefined
-                ? {}
-                : {
-                    [api.name]: {
-                      ...appPlan.services[api.name],
-                      artifact: { kind: "ref" as const, ref: "api:new-built-artifact" },
-                    },
-                  }),
+            plan: {
+              ...appPlan,
+              services: {
+                ...appPlan.services,
+                ...(appPlan.services[api.name] === undefined
+                  ? {}
+                  : {
+                      [api.name]: {
+                        ...appPlan.services[api.name],
+                        artifact: { kind: "ref" as const, ref: "api:new-built-artifact" },
+                      },
+                    }),
+              },
             },
+            artifacts: new Map(),
           }),
         buildApp: (appPlan, options) =>
           Effect.sync(() => {
@@ -332,17 +325,15 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
     requiredStartServicesLayer,
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: (root) => Effect.succeed(root === plannedApp.root ? plannedApp : undefined),
-        resolveTeardownEvidence: (root) =>
+      makeTestRuntimeProviderRegistry({
+        appliedState: (root) =>
           Effect.succeed(
             root === plannedApp.root
               ? { kind: "applied" as const, plan: plannedApp }
               : { kind: "absent" as const },
           ),
-        appliedPlansFor: () => Effect.succeed([]),
+        appliedPlansFor: (root) => Effect.succeed(root === plannedApp.root ? [plannedApp] : []),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -353,6 +344,7 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.die("not used"),
         query: () => Effect.succeed([]),
       }),
@@ -364,19 +356,44 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
 
 const makeCachedBuildLayer = () => {
   let appBuildCalls = 0;
+  let containerGeneration = 1;
+  let applied: AppPlan | undefined;
   const events: LandoEvent[] = [];
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: "lando",
     capabilities,
-    apply: () => Effect.succeed({ changed: true }),
+    apply: (plan) =>
+      Effect.sync(() => {
+        applied = { ...plan, identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) } };
+        return { changed: true };
+      }),
+    // Stop keeps the container, so its id and the app-step results bound to it survive; removal
+    // replaces it on the next start.
+    bringDown: (_target, options) =>
+      Effect.sync(() => {
+        if (options.containers === "stop")
+          return {
+            kind: "stopped" as const,
+            containers: [
+              {
+                service: ServiceName.make("web"),
+                containerId: `web-${containerGeneration}`,
+                action: "stopped" as const,
+              },
+            ],
+          };
+        containerGeneration += 1;
+        applied = undefined;
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+      }),
     inspect: (target) =>
       Effect.succeed({
         app: planWithAppBuild.id,
         service: target.service,
+        containerId: `web-${containerGeneration}`,
         providerId,
         status: "running",
-        state: "running",
         publications: {
           status: "present",
           bindings: [{ port: 3000, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 3000 }],
@@ -390,12 +407,13 @@ const makeCachedBuildLayer = () => {
   const paths = Layer.succeed(PathsService, makeLandoPaths());
   const registry = Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
+      appliedState: () =>
+        Effect.sync(() =>
+          applied === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan: applied },
+        ),
+      appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -406,6 +424,7 @@ const makeCachedBuildLayer = () => {
       subscribe: () => Stream.empty,
       subscribeQueue: Effect.die("not used"),
       waitFor: () => Effect.die("not used"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("not used"),
       query: () => Effect.die("not used"),
     }),
@@ -438,12 +457,12 @@ const makeCachedBuildLayer = () => {
 };
 
 describe("lando rebuild", () => {
-  test("destroys then re-applies with reconcile=true and lists services rebuilt", async () => {
+  test("stops the old containers, then re-applies with reconcile=true and lists services rebuilt", async () => {
     const harness = makeRebuildLayer();
     const result = await Effect.runPromise(rebuildApp().pipe(Effect.provide(harness.layer)));
 
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls[0]?.options).toEqual({ volumes: false, removeState: false });
+    expect(harness.destroyCalls[0]?.options).toEqual({ containers: "stop" });
     expect(harness.applyCalls).toEqual([{ reconcile: true, services: ["web"], recordedServices: ["web"] }]);
     expect(
       harness.lifecycleOrder.filter((entry) =>
@@ -472,32 +491,33 @@ describe("lando rebuild", () => {
       {
         reconcile: true,
         services: ["database", "api"],
-        recordedServices: ["api", "database", "dependent", "unrelated"],
+        recordedServices: ["database", "api"],
       },
     ]);
     expect(harness.recordedPlans[0]?.services[api.name]?.artifact).toEqual({
       kind: "ref",
       ref: "api:new-built-artifact",
     });
-    expect(harness.recordedPlans[0]?.services[unrelated.name]).toEqual(unrelated);
+    expect(harness.recordedPlans[0]?.routes).toEqual(scopedPlan.routes);
     expect(harness.buildAppCalls).toEqual([{ force: true, services: ["database", "api"] }]);
     expect(result.servicesRebuilt).toEqual(["database", "api"]);
   });
 
   test("ignores absent optional prerequisites without hanging", async () => {
-    const optionalPlan: AppPlan = {
+    const optionalPlan: AppPlan = makeAppPlanFixture({
       ...scopedPlan,
       services: {
         ...scopedPlan.services,
-        [api.name]: {
+        [api.name]: makeServicePlanFixture({
           ...api,
           dependsOn: [
             ...api.dependsOn,
             { service: ServiceName.make("optional-cache"), condition: "service_started", required: false },
           ],
-        },
+        }),
       },
-    };
+      primaryService: scopedPlan.primaryService,
+    });
     const harness = makeRebuildLayer(optionalPlan);
 
     const result = await Effect.runPromise(
@@ -577,6 +597,29 @@ describe("lando rebuild", () => {
     });
   });
 
+  test("keeps app build steps cached across stop and start, since stop keeps their container", async () => {
+    await withTempCwd(async () => {
+      const harness = makeCachedBuildLayer();
+      await Effect.runPromise(startApp().pipe(Effect.provide(harness.layer)));
+
+      await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
+      await Effect.runPromise(startApp().pipe(Effect.provide(harness.layer)));
+
+      expect(harness.appBuildCalls()).toBe(1);
+    });
+  });
+
+  test("keeps app build steps cached across a bare restart", async () => {
+    await withTempCwd(async () => {
+      const harness = makeCachedBuildLayer();
+      await Effect.runPromise(startApp().pipe(Effect.provide(harness.layer)));
+
+      await Effect.runPromise(restartApp().pipe(Effect.provide(harness.layer)));
+
+      expect(harness.appBuildCalls()).toBe(1);
+    });
+  });
+
   test("fails outside an app directory with init remediation", async () => {
     await withTempCwd(async (dir) => {
       const result = await runCli(["rebuild", "--yes"], dir);
@@ -587,4 +630,5 @@ describe("lando rebuild", () => {
     });
   });
 });
+
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";

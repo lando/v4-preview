@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "@lando/engine/cache/command-index";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appCommandCachePath, appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { Effect } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
 describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compiled Bun script runtime", () => {
@@ -67,14 +68,14 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
           // Then
           if (expected === undefined) {
             expect(exitCode).not.toBe(0);
-            expect(stderr + stdout).toContain("Recursive `lando bun` invocation detected");
+            expect(stderr + stdout).toContain("code: BunSelfReentryError");
           } else {
             expect(exitCode, stderr || stdout).toBe(0);
             expect(stdout.trim()).toBe(expected);
           }
         }
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,
@@ -88,6 +89,13 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
       const bin = join(root, "bin");
       const cacheRoot = join(root, "cache");
       const emptyPath = join(root, "empty");
+      const env = {
+        ...process.env,
+        PATH: pathMode === "binary" ? bin : emptyPath,
+        LANDO_USER_CACHE_ROOT: cacheRoot,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+      };
       try {
         await mkdir(bin);
         await mkdir(emptyPath);
@@ -101,13 +109,23 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         );
         await Effect.runPromise(
           writeAppCommandCacheStrict({
+            env,
             landofile: { name: "compiled-script" },
-            entries: [{ id: "app:probe", summary: "Runtime probe", hidden: false, source: "bun-script" }],
+            entries: [
+              {
+                id: "app:probe",
+                summary: "Runtime probe",
+                _tag: "Ready",
+                sourceKind: "bun-script",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: root,
             cacheRoot,
           }),
         );
-        const versionProcess = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "pipe" });
+        const versionProcess = Bun.spawn([binary, "--version"], { env, stdout: "pipe", stderr: "pipe" });
         const version = (await new Response(versionProcess.stdout).text()).trim();
         expect(await versionProcess.exited).toBe(0);
         for (const path of [
@@ -119,15 +137,9 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
           await writeFile(path, encodeAppCommandIndex({ ...payload, landoVersion: version }));
         }
         // When
-        const child = Bun.spawn([binary, "probe"], {
+        const child = Bun.spawn([binary, "--trust-project", "probe"], {
           cwd: root,
-          env: {
-            ...process.env,
-            PATH: pathMode === "binary" ? bin : emptyPath,
-            LANDO_USER_CACHE_ROOT: cacheRoot,
-            LANDO_USER_DATA_ROOT: join(root, "data"),
-            LANDO_USER_CONF_ROOT: join(root, "conf"),
-          },
+          env,
           stdout: "pipe",
           stderr: "pipe",
         });
@@ -140,7 +152,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         expect(exitCode, stderr || stdout).toBe(0);
         expect(stdout).toContain(version);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,
@@ -154,12 +166,20 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
     ["json", 7],
     ["yaml", 7],
   ] as const)(
-    "runs native scripts without host Bun in %s mode with exit %i",
+    "runs native scripts without host Bun in %s mode with exit %d",
     async (format, scriptExitCode) => {
       // Given: only the relocated compiled CLI is available on PATH.
       const root = await mkdtemp(join(tmpdir(), "lando-compiled-script-"));
       const bin = join(root, "bin");
       const cacheRoot = join(root, "cache");
+      const env = {
+        ...process.env,
+        PATH: bin,
+        SCRIPT_RUNTIME_VALUE: "explicit-env",
+        LANDO_USER_CACHE_ROOT: cacheRoot,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+      };
       try {
         await mkdir(bin);
         const binary = join(bin, "lando");
@@ -172,13 +192,23 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         );
         await Effect.runPromise(
           writeAppCommandCacheStrict({
+            env,
             landofile: { name: "compiled-script" },
-            entries: [{ id: "app:probe", summary: "Runtime probe", hidden: false, source: "bun-script" }],
+            entries: [
+              {
+                id: "app:probe",
+                summary: "Runtime probe",
+                _tag: "Ready",
+                sourceKind: "bun-script",
+                visibility: "public",
+                input: emptyToolingInput(),
+              },
+            ],
             cwd: root,
             cacheRoot,
           }),
         );
-        const versionProcess = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "pipe" });
+        const versionProcess = Bun.spawn([binary, "--version"], { env, stdout: "pipe", stderr: "pipe" });
         const version = (await new Response(versionProcess.stdout).text()).trim();
         expect(await versionProcess.exited).toBe(0);
         for (const path of [
@@ -193,6 +223,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         const child = Bun.spawn(
           [
             binary,
+            "--trust-project",
             "probe",
             "two words",
             "",
@@ -203,14 +234,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
           ],
           {
             cwd: root,
-            env: {
-              ...process.env,
-              PATH: bin,
-              SCRIPT_RUNTIME_VALUE: "explicit-env",
-              LANDO_USER_CACHE_ROOT: cacheRoot,
-              LANDO_USER_DATA_ROOT: join(root, "data"),
-              LANDO_USER_CONF_ROOT: join(root, "conf"),
-            },
+            env,
             stdout: "pipe",
             stderr: "pipe",
           },
@@ -248,9 +272,11 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
             });
         }
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     60_000,
   );
 });
+
+import { emptyToolingInput } from "../_support/tooling-input.ts";

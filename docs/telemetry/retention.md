@@ -28,12 +28,12 @@ Lando does not collect per-user, per-host, per-app, or per-project stable identi
 
 ## What is retained
 
-- Categorized product events only, as listed in the [event inventory](./events.md): update outcomes and deprecated-surface use. No always-on heartbeat or liveness event is recorded.
+- Categorized product events only, as listed in the [event inventory](./events.md): update outcomes (`update-outcome`), deprecated-surface use (`deprecation-used`), and template publication attempts (`template-completion`). No always-on heartbeat or liveness event is recorded.
 - Only the redacted, allowlisted fields for each event. No paths, hostnames, user IDs, raw URLs, raw errors, or command arguments are retained.
 
 ## Where it is retained
 
-- In transit and at rest, telemetry is held only in the maintainer-operated telemetry backend for the active release channel. Beta channels report to a staging endpoint until the `next` channel stabilizes; production channels report to the production endpoint.
+- Lando hands redacted events only to the telemetry sinks registered by the host that runs it. The `lando` CLI registers no sink of its own, so its events stay in memory and are dropped at exit. A sink that forwards records off the host delivers them to the maintainer-operated telemetry backend, where they are held in transit and at rest.
 - Nothing is persisted to a local queue across process restarts. Pending in-memory telemetry is dropped rather than delaying process shutdown.
 
 ## Who can access it

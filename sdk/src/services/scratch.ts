@@ -1,57 +1,71 @@
-import { Context, type Effect, type Scope } from "effect";
+import { Context, type Effect, Schema, type Scope } from "effect";
 
 import type {
   AppPlacementError,
+  DebuggerHostUnavailableError,
   LandofileVersionConstraintError,
+  RouteUrlBindingError,
   ScratchAppError,
   ScratchAppNotFoundError,
-  ScratchIsolationConflictError,
   ScratchSourceUnresolvedError,
 } from "../errors/index.ts";
-import type { AbsolutePath, AppRef, IsolateMode } from "../schema/index.ts";
+import {
+  type AbsolutePath,
+  type AppRef,
+  type IsolateMode,
+  type OwnedResourcesCleanupResult,
+  ServiceName,
+} from "../schema/index.ts";
+import { exactRouteAddress, patternRouteAddress } from "../schema/route-address.ts";
+import type { ScratchForkExcludes } from "../schema/scratch-fork-excludes.ts";
+import type { ScratchSourceSummary } from "../schema/scratch-source.ts";
 
 export interface ScratchAppPaths {
   readonly base: AbsolutePath;
   readonly instanceRoot: AbsolutePath;
   readonly root: AbsolutePath;
   readonly planCache: AbsolutePath;
-  readonly infoCache: AbsolutePath;
-  readonly buildResults: AbsolutePath;
 }
 
-export type ScratchSource = { readonly kind: "fork" } | { readonly kind: "recipe"; readonly ref: string };
+export { ScratchSourceSummary } from "../schema/scratch-source.ts";
+export type ScratchSource = typeof ScratchSourceSummary.Type;
 
-/**
- * Opt-in to mounting the host current working directory ($PWD) into the
- * scratch app's primary service. Presence of this object enables the mount;
- * `target` overrides the container mount point (defaults to the primary
- * service's appMount destination, or `/app`).
- */
-export interface ScratchMountCwd {
-  readonly target?: string;
-}
-
-type ScratchAcquireIsolationMode = IsolateMode | "none";
+export type ScratchAcquireSource =
+  | {
+      readonly kind: "fork";
+      /** Existing directory to discover from. Relative paths resolve against the runtime's cwd. */
+      readonly path?: string;
+    }
+  | Extract<ScratchSource, { readonly kind: "recipe" }>;
 
 export interface ScratchAcquireInput {
-  readonly source: ScratchSource;
+  readonly source: ScratchAcquireSource;
   readonly detached: boolean;
   readonly name?: string;
   readonly answers?: Record<string, string>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  /** Isolation mode; legacy `none` is accepted as an input alias for `cwd`. */
-  readonly isolate?: ScratchAcquireIsolationMode;
-  /** Mount $PWD into the scratch app's primary service (`--mount-cwd`). */
-  readonly mountCwd?: ScratchMountCwd;
+  /**
+   * What the caller authorizes for a local `recipe.ts` source: `granted` evaluates it; `ask` lets
+   * Lando ask a person through the calling fiber's interaction service (refused as
+   * `non-interactive` when `yes`, `nonInteractive`, or a non-interactive service prevents asking).
+   * Omitted means the caller has no host-terminal authority, as for MCP tools and Landofile event
+   * steps, and a local recipe.ts is refused as `caller-not-authorized` without asking. The native
+   * CLI sets `granted` for `--trust` and `ask` otherwise; in-process hosts may set either.
+   */
+  readonly recipeTsConsent?: "granted" | "ask";
+  /** Isolation mode. Defaults to full for forks and baked for recipes. */
+  readonly isolate?: IsolateMode;
+  /** Add one writable cwd bind at an absolute container path in the primary service. */
+  readonly cwdMountTarget?: string;
   /**
    * Join the shared cross-app network and expose the global app's storage
    * scope (`--share-global-storage`). Explicit opt-in; never inferred.
    */
   readonly shareGlobalStorage?: boolean;
-  readonly excludes?: ReadonlyArray<string>;
+  /** Additional path patterns for a full fork only. An empty list is equivalent to omitting it. */
+  readonly excludes?: typeof ScratchForkExcludes.Encoded;
   readonly keepOnFailure?: boolean;
-  readonly runPostInit?: boolean;
   readonly noLocalOverrides?: boolean;
   readonly noHostnameSuffix?: boolean;
   readonly hostnames?: ReadonlyArray<string>;
@@ -60,6 +74,9 @@ export interface ScratchAcquireInput {
 export interface ScratchHandle {
   readonly id: string;
   readonly app: AppRef;
+  readonly credentialChanges?: NonNullable<
+    import("../schema/app-results.ts").StartAppResult["credentialChanges"]
+  >;
 }
 
 /**
@@ -74,7 +91,7 @@ export type ScratchLifetimeStatus = "attached" | "detached" | "orphan";
 export interface ScratchSummary {
   readonly id: string;
   readonly app: AppRef;
-  /** Where the scratch app came from — a fork of the cwd app or a recipe. */
+  /** How the scratch app was acquired, without the config document. */
   readonly source: ScratchSource;
   /** Isolation mode the scratch app was started in (`full` | `baked` | `cwd`). */
   readonly mode: IsolateMode;
@@ -116,15 +133,25 @@ export interface ScratchServiceEndpoints {
   }>;
 }
 
+const scratchRoute = {
+  service: ServiceName.annotate({ description: "Scratch service receiving requests on this route." }),
+};
+export const ScratchPublishedRoute = Schema.Union([
+  Schema.Struct({ ...scratchRoute, ...exactRouteAddress }),
+  Schema.Struct({ ...scratchRoute, ...patternRouteAddress }),
+]);
+export type ScratchPublishedRoute = typeof ScratchPublishedRoute.Type;
+
 /**
- * Full inspection of a single scratch app: the same fields as a
- * `ScratchSummary` plus the realized mount points, network membership, and
- * per-service endpoints read from the cached plan.
+ * Full scratch inspection: summary, cached mount/network/endpoint details,
+ * and, when the scratch declares enabled routes, the routes the router confirms.
  */
 export interface ScratchInfo extends ScratchSummary {
   readonly mounts: ReadonlyArray<ScratchMountPoint>;
   readonly network: ScratchNetworkMembership;
   readonly endpoints: ReadonlyArray<ScratchServiceEndpoints>;
+  /** Router-confirmed routes when enabled routes are declared; empty when none are confirmed. Only exact entries carry a URL. */
+  readonly routes?: ReadonlyArray<ScratchPublishedRoute>;
 }
 
 export interface ScratchStartOptions {
@@ -143,8 +170,12 @@ export interface ScratchGcOptions {
 
 export interface ScratchGcReport {
   readonly inspected: number;
+  /** Ids GC treats as orphaned: what a report-only run would prune, or what `--prune` tried to reap. */
+  readonly candidates: ReadonlyArray<string>;
   readonly reaped: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
+  /** Volumes retained because their generation or ownership changed after enumeration. */
+  readonly skipped?: NonNullable<OwnedResourcesCleanupResult["skipped"]>;
 }
 
 export class ScratchAppService extends Context.Service<
@@ -160,9 +191,10 @@ export class ScratchAppService extends Context.Service<
     ) => Effect.Effect<
       ScratchHandle,
       | ScratchSourceUnresolvedError
-      | ScratchIsolationConflictError
       | ScratchAppError
+      | RouteUrlBindingError
       | AppPlacementError
+      | DebuggerHostUnavailableError
       | LandofileVersionConstraintError,
       Scope.Scope
     >;
@@ -174,7 +206,7 @@ export class ScratchAppService extends Context.Service<
     readonly start: (
       id: string,
       options?: ScratchStartOptions,
-    ) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError>;
+    ) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError | RouteUrlBindingError>;
     readonly stop: (id: string) => Effect.Effect<ScratchHandle, ScratchAppNotFoundError | ScratchAppError>;
     readonly destroy: (
       id: string,

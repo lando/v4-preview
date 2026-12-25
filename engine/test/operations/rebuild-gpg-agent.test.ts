@@ -1,43 +1,44 @@
 import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AppPlan, PortablePath } from "@lando/sdk/schema";
 import { type ApplyOptions, RuntimeProviderRegistry, SshService } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit, Scope } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
-import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/ssh/intent.ts";
+import * as agentProbe from "../../src/subsystems/ssh-agent/agent-probe.ts";
+import * as worker from "../../src/subsystems/ssh-agent/detached-worker.ts";
+import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 for (const prepareExit of [0, 1]) {
   test(`selected-service rebuild composes the gpg overlay and prepares GNUPGHOME right after apply (exit ${prepareExit})`, async () => {
     // Given
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       extensions: {
         [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" },
         [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true },
       },
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           extensions: {
             [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "sidecar" },
             [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true },
           },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const root = await mkdtemp(join(tmpdir(), "rebuild-gpg-agent-"));
     const socketPath = join(root, "ssh-upstream.sock");
-    const server = createServer((socket) =>
-      socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
-    );
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const probe = spyOn(agentProbe, "probeSshAgent").mockResolvedValue({ identities: 0 });
     const applied: AppPlan[] = [];
     const applyOptions: (ApplyOptions | undefined)[] = [];
     const calls: string[] = [];
@@ -78,6 +79,18 @@ for (const prepareExit of [0, 1]) {
           ),
         ),
     );
+    const startWorker = spyOn(worker, "startDetachedAgentRelayWorker").mockImplementation((options) => {
+      const session: AgentRelaySession = {
+        appId: selected.id,
+        sessionId: "rebuild-ssh-session",
+        kind: "ssh",
+        socketName: "agent.sock",
+        mount: { _tag: "bind-directory", directory: AbsolutePath.make(join(root, "relay")) },
+        closed: Promise.resolve(),
+        close: async () => undefined,
+      };
+      return (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session));
+    });
     try {
       // When
       const result = await Effect.runPromise(
@@ -93,37 +106,51 @@ for (const prepareExit of [0, 1]) {
                   plan: selected,
                   root: selected.root,
                   app: { kind: "user", id: selected.id, root: selected.root },
-                  landofile: literalTestLandofile({
-                    name: selected.name,
-                    services: {},
-                    sshAgent: { sidecar: true },
-                    gpgAgent: { forward: true },
-                  }),
+                  landofile: literalTestLandofile(
+                    {
+                      name: selected.name,
+                      services: {},
+                      sshAgent: { sidecar: true },
+                      gpgAgent: { forward: true },
+                    },
+                    selected.root,
+                  ),
                 },
                 { scope },
               );
             }),
           ),
         ).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...harness.runtimeProviderRegistry,
-            select: () =>
-              Effect.succeed({
-                ...provider,
-                capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
-                stop: (target) => Effect.sync(() => calls.push(`stop:${target.service}`)),
-                exec: () =>
-                  Effect.sync(() => {
-                    calls.push("gpg-prepare");
-                    return { exitCode: prepareExit, stdout: "", stderr: "" };
-                  }),
-              }),
-          }),
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: harness.runtimeProviderRegistry,
+              select: () =>
+                Effect.succeed({
+                  ...provider,
+                  capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
+                  bringDownObserved: (observed, containers) =>
+                    Effect.sync(() => {
+                      calls.push(`stop:${observed.service}`);
+                      return {
+                        service: observed.service,
+                        action: containers === "stop" ? "stopped" : "removed",
+                      };
+                    }),
+                  exec: () =>
+                    Effect.sync(() => {
+                      calls.push("gpg-prepare");
+                      return { exitCode: prepareExit, stdout: "", stderr: "" };
+                    }),
+                }),
+            }),
+          ),
           Effect.provideService(SshService, {
             id: "sidecar",
             setup: () => Effect.void,
             getAgentSocket: (appId) => Effect.succeed({ appId, socketPath }),
           }),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         ),
       );
@@ -131,7 +158,9 @@ for (const prepareExit of [0, 1]) {
       expect(applied).toHaveLength(1);
       expect(applied[0]?.services[web.name]?.environment.GNUPGHOME).toBe("/tmp/lando-gnupg");
       expect(applyOptions[0]).not.toHaveProperty(["serviceEnvironment", web.name, "GNUPGHOME"]);
-      expect(applyOptions[0]?.recordedPlan?.services[web.name]?.environment.GNUPGHOME).toBeUndefined();
+      expect(applyOptions[0]?.recordedPlan?.services[web.name]?.environment.GNUPGHOME).toBe(
+        "/tmp/lando-gnupg",
+      );
       expect(applied[0]?.services[web.name]?.environment.SSH_AUTH_SOCK).toBe(
         "/run/lando/ssh-agent/agent.sock",
       );
@@ -157,11 +186,13 @@ for (const prepareExit of [0, 1]) {
         expect(calls).toEqual(["stop:web", "apply", "gpg-prepare"]);
       }
     } finally {
+      startWorker.mockRestore();
       gpgSession.mockRestore();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      probe.mockRestore();
       await rm(root, { recursive: true, force: true });
       await rm(harness.userDataRoot, { recursive: true, force: true });
     }
   });
 }
+
 import { literalTestLandofile } from "../compiled-landofile.ts";

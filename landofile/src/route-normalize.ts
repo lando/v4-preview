@@ -1,5 +1,6 @@
 import { parseRouteHostname, parseRoutePathPrefix, parseRouteShorthand } from "@lando/sdk/landofile";
 import {
+  PortNumber,
   type RouteFilter,
   type RouteInput,
   type RouteObjectInput,
@@ -7,16 +8,16 @@ import {
   type ValidationIssuePath,
   type ValidationIssueSource,
   formatValidationIssuePath,
+  routeHostnameUrlProblem,
 } from "@lando/sdk/schema";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 
 export { parseRouteShorthand } from "@lando/sdk/landofile";
 
 export interface NormalizedRoute {
   readonly source?: {
-    readonly key: string;
+    readonly path: ValidationIssuePath;
     readonly file?: string;
-    readonly path?: ValidationIssuePath;
     readonly provenance?: ValidationIssueSource;
   };
   readonly hostname: string;
@@ -33,7 +34,6 @@ type RouteContext = {
 };
 
 const routeSource = (ctx: RouteContext) => ({
-  key: formatValidationIssuePath(ctx.path),
   path: ctx.path,
   ...(ctx.file === undefined ? {} : { file: ctx.file }),
   ...(ctx.provenance === undefined ? {} : { provenance: ctx.provenance }),
@@ -43,6 +43,7 @@ const objectFieldErrors = (route: RouteObjectInput, ctx: RouteContext): Readonly
   const keyPath = formatValidationIssuePath(ctx.path);
   const hostname = parseRouteHostname(route.hostname);
   const pathPrefix = route.pathPrefix === undefined ? undefined : parseRoutePathPrefix(route.pathPrefix);
+  const urlProblem = Result.isSuccess(hostname) ? routeHostnameUrlProblem(route.hostname) : undefined;
   return [
     ...(Result.isFailure(hostname)
       ? [
@@ -53,12 +54,26 @@ const objectFieldErrors = (route: RouteObjectInput, ctx: RouteContext): Readonly
           },
         ]
       : []),
+    ...(urlProblem === undefined
+      ? []
+      : [
+          { path: [...ctx.path, "hostname"], message: urlProblem.message, suggestion: urlProblem.suggestion },
+        ]),
     ...(pathPrefix !== undefined && Result.isFailure(pathPrefix)
       ? [
           {
             path: [...ctx.path, "pathPrefix"],
             message: pathPrefix.failure,
             suggestion: `Correct ${keyPath}.pathPrefix to begin with / and contain no whitespace, query string, or fragment.`,
+          },
+        ]
+      : []),
+    ...(typeof route.endpoint === "number" && !Schema.is(PortNumber)(route.endpoint)
+      ? [
+          {
+            path: [...ctx.path, "endpoint"],
+            message: "A numeric route endpoint must be an integer from 1 to 65535.",
+            suggestion: `Set ${keyPath}.endpoint to a valid container port or an endpoint name.`,
           },
         ]
       : []),
@@ -82,14 +97,20 @@ export const normalizeRoute = (
       filters: route.filters ?? [],
     });
   }
-  return Result.mapError(
-    Result.map(parseRouteShorthand(route), (normalized) => ({ ...normalized, filters: [], source })),
-    (message) => [
-      {
-        path: ctx.path,
-        message,
-        suggestion: `Correct ${source.key} using hostname[:port][/pathPrefix]. ${message}`,
-      },
-    ],
-  );
+  return Result.match(parseRouteShorthand(route), {
+    onSuccess: (normalized) => {
+      const urlProblem = routeHostnameUrlProblem(normalized.hostname);
+      return urlProblem === undefined
+        ? Result.succeed({ ...normalized, filters: [], source })
+        : Result.fail([{ path: ctx.path, message: urlProblem.message, suggestion: urlProblem.suggestion }]);
+    },
+    onFailure: (message) =>
+      Result.fail([
+        {
+          path: ctx.path,
+          message,
+          suggestion: `Correct ${formatValidationIssuePath(ctx.path)} using hostname[:port][/pathPrefix]. ${message}`,
+        },
+      ]),
+  });
 };

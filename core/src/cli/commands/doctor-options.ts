@@ -1,6 +1,7 @@
 import type { HostPlatform } from "@lando/sdk/schema";
 
 export interface DoctorOptions {
+  readonly sections?: ReadonlyArray<string> | undefined;
   readonly execPath?: string;
   readonly flagProviderId?: string | undefined;
   readonly landofileProviderId?: string | undefined;
@@ -10,13 +11,12 @@ export interface DoctorOptions {
   readonly platform?: HostPlatform | undefined;
   /** Re-run setup for degraded subsystems whose recovery is safe to automate. */
   readonly fix?: boolean | undefined;
-  /** Additionally lint the current app's Landofile against the canonical schema. */
+  /** Additionally inspect the current app's config, version constraints, and applied TCP listeners. */
   readonly app?: boolean | undefined;
   readonly deprecations?: boolean | undefined;
   /** Render-only: list passing checks too instead of only degraded ones. */
   readonly all?: boolean | undefined;
   readonly diedEventPayloads?: ReadonlyArray<unknown> | undefined;
-  readonly format?: "text" | "json" | "yaml" | undefined;
   /** Cancels the run when aborted instead of letting the CLI SIGINT handler absorb it. */
   readonly signal?: AbortSignal | undefined;
 }

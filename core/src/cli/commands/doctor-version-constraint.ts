@@ -1,60 +1,21 @@
 import { relative } from "node:path";
-
-import { Effect, Result, Schema } from "effect";
-
-import { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
-
 import { findDiscoveredLandofilePath, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { CORE_VERSION } from "@lando/engine/version";
+import { provenanceOf, versionConstraintsFor } from "@lando/landofile/provenance";
 import {
   VERSION_CONSTRAINT_SKIP_ENV_VAR,
   type VersionConstraintEntry,
   evaluateVersionConstraints,
-  getVersionConstraintEntries,
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
+import { isPathWithin } from "@lando/paths";
+import { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
 import * as StateStoreLayer from "@lando/state-store/service";
-import {
-  DoctorSeveritySchema,
-  DoctorStatusSchema,
-  failCheck,
-  passCheckNamed,
-  warnCheck,
-} from "./doctor-check-builders";
-import type { DoctorSeverity, DoctorStatus } from "./doctor-contract";
+import { Effect, Result, Schema } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { failCheck, passCheckNamed, warnCheck } from "./doctor-check-builders";
+import type { DoctorFinding, DoctorSectionResult, DoctorSolution } from "./doctor-contract";
 import { resolveSecretsRedactor } from "./secrets-redactor";
-
-export interface AppVersionConstraintDoctorCheck {
-  readonly name: "app-version-constraint";
-  readonly status: DoctorStatus;
-  readonly severity: DoctorSeverity;
-  readonly context: Readonly<Record<string, string>>;
-  readonly solutions: ReadonlyArray<{
-    readonly kind: "manual";
-    readonly description: string;
-    readonly command?: string;
-  }>;
-}
-
-export interface AppVersionConstraintDoctorResult {
-  readonly checks: ReadonlyArray<AppVersionConstraintDoctorCheck>;
-}
-
-const DoctorSolutionSchema = Schema.Struct({
-  kind: Schema.Literal("manual"),
-  description: Schema.String,
-  command: Schema.optionalKey(Schema.String),
-});
-const AppVersionConstraintDoctorCheckSchema = Schema.Struct({
-  name: Schema.Literal("app-version-constraint"),
-  status: DoctorStatusSchema,
-  severity: DoctorSeveritySchema,
-  context: Schema.Record(Schema.String, Schema.String),
-  solutions: Schema.Array(DoctorSolutionSchema),
-});
-export const AppVersionConstraintDoctorResultSchema = Schema.Struct({
-  checks: Schema.Array(AppVersionConstraintDoctorCheckSchema),
-});
 
 const VERSION_CONSTRAINT_SOLUTION = {
   kind: "manual",
@@ -74,27 +35,29 @@ const MALFORMED_LANDOFILE_SOLUTION = {
   description: "Fix the Landofile syntax or `lando:` range, then rerun `lando doctor --app`.",
 } as const;
 
-const failedLoadResult = (
-  context: Readonly<Record<string, string>>,
-  solutions: AppVersionConstraintDoctorCheck["solutions"],
-): AppVersionConstraintDoctorResult => ({
-  checks: [
-    failCheck({
-      name: "app-version-constraint",
-      context: {
-        runningVersion: CORE_VERSION,
-        skipped: String(isVersionConstraintSkipped(process.env)),
-        ...context,
-      },
-      solutions,
-    }),
-  ],
+const failedLoadResult = Effect.fnUntraced(function* (
+  context: DoctorFinding["context"],
+  solutions: ReadonlyArray<DoctorSolution>,
+): Effect.fn.Return<DoctorSectionResult> {
+  return {
+    checks: [
+      failCheck({
+        name: "app-version-constraint",
+        context: {
+          runningVersion: CORE_VERSION,
+          skipped: String(isVersionConstraintSkipped((yield* CliInvocation).env)),
+          ...context,
+        },
+        solutions,
+      }),
+    ],
+  };
 });
 
 const relativeSource = (appRoot: string, source: string): string => {
   if (source === ".lando.yml") return source;
   const relativePath = relative(appRoot, source);
-  return relativePath === "" || relativePath.startsWith("..") ? source : relativePath;
+  return relativePath === "" || !isPathWithin(appRoot, source) ? source : relativePath;
 };
 
 const formatConstraintEntry = (
@@ -105,18 +68,18 @@ const formatConstraintEntry = (
   `${redact(entry.range)} (${entry.layer}#${entry.order}: ${relativeSource(appRoot, entry.source)})`;
 
 export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Effect.fn.Return<
-  AppVersionConstraintDoctorResult | undefined,
+  DoctorSectionResult | undefined,
   never,
   never
 > {
-  const cwd = process.cwd();
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: { ...process.env } });
+  const { cwd, env } = yield* CliInvocation;
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
   const redact = redactor.redactString;
   const discovery = yield* Effect.result(findDiscoveredLandofilePath(cwd));
   if (Result.isFailure(discovery)) {
     if (Schema.is(LandofileNotFoundError)(discovery.failure)) return undefined;
     if (Schema.is(LandofileFormConflictError)(discovery.failure)) {
-      return failedLoadResult(
+      return yield* failedLoadResult(
         {
           declared: "(conflicting Landofile forms)",
           layer: redact(discovery.failure.layer),
@@ -130,11 +93,24 @@ export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Ef
   const discovered = discovery.success;
   const { appRoot, filePath } = discovered;
   const resolved = yield* Effect.result(
-    loadLandofileLayers(appRoot, filePath).pipe(Effect.provide(StateStoreLayer.layer)),
+    loadLandofileLayers(appRoot, filePath).pipe(
+      Effect.provide(StateStoreLayer.layerWith({ writer: CORE_VERSION })),
+    ),
   );
   if (Result.isFailure(resolved)) {
+    if (resolved.failure._tag === "LandofileLoadError") {
+      const { failures } = resolved.failure;
+      return yield* failedLoadResult(
+        {
+          declared: "(Landofile load failures)",
+          loadFailure: redact(resolved.failure.message),
+          includeResolution: failures.map((error) => redact(error.message)),
+        },
+        failures.map((error) => ({ kind: "manual" as const, description: redact(error.remediation) })),
+      );
+    }
     if (resolved.failure._tag === "LandofileParseError") {
-      return failedLoadResult(
+      return yield* failedLoadResult(
         {
           declared: "(malformed Landofile)",
           loadFailure: redact(resolved.failure.message),
@@ -143,7 +119,7 @@ export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Ef
       );
     }
     if (resolved.failure._tag === "LandofileFormConflictError") {
-      return failedLoadResult(
+      return yield* failedLoadResult(
         {
           declared: "(conflicting Landofile forms)",
           layer: redact(resolved.failure.layer),
@@ -156,68 +132,56 @@ export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Ef
       resolved.failure._tag === "LandofileIncludeError" ||
       resolved.failure._tag === "LandofileLockMismatchError"
     ) {
-      return failedLoadResult(
+      return yield* failedLoadResult(
         {
           declared: "(unresolved includes)",
-          includeResolution: redact(resolved.failure.message),
+          includeResolution: [redact(resolved.failure.message)],
         },
         [INCLUDE_RESOLUTION_SOLUTION],
       );
     }
-    return undefined;
+    // Any other load failure is a Landofile problem the app-config section reports; the
+    // constraint was never evaluated, so it is listed as skipped rather than failed twice.
+    return {
+      checks: [],
+      skipped: [
+        {
+          check: "app-version-constraint",
+          reason: `The Landofile could not be loaded, so its version constraint was not evaluated: ${redact(resolved.failure.message)} The app-config checks list each problem.`,
+        },
+      ],
+    };
   }
   const landofile = resolved.success.document;
-  const entries = getVersionConstraintEntries(landofile, filePath);
-  const skipped = isVersionConstraintSkipped(process.env);
+  const entries = versionConstraintsFor(provenanceOf(resolved.success), landofile, filePath);
+  const skipped = isVersionConstraintSkipped(env);
   if (entries.length === 0 && !skipped) return undefined;
 
   const evaluation = evaluateVersionConstraints(entries, CORE_VERSION);
   const invalid = evaluation.invalid.map((entry) => formatConstraintEntry(entry, appRoot, redact));
   const unsatisfied = evaluation.unsatisfied.map((entry) => formatConstraintEntry(entry, appRoot, redact));
-  const status =
-    invalid.length > 0 || (unsatisfied.length > 0 && !skipped) ? "fail" : skipped ? "warn" : "pass";
-  const context: Record<string, string> = {
+  const context: Record<string, string | ReadonlyArray<string>> = {
     runningVersion: CORE_VERSION,
     skipped: String(skipped),
-    declared: entries.map((entry) => formatConstraintEntry(entry, appRoot, redact)).join(", ") || "(none)",
+    declared: entries.map((entry) => formatConstraintEntry(entry, appRoot, redact)),
   };
-  if (invalid.length > 0) context.invalid = invalid.join(", ");
-  if (unsatisfied.length > 0) context.unsatisfied = unsatisfied.join(", ");
+  if (invalid.length > 0) context.invalid = invalid;
+  if (unsatisfied.length > 0) context.unsatisfied = unsatisfied;
   if (skipped) context.skipEnv = `${VERSION_CONSTRAINT_SKIP_ENV_VAR}=1 is active`;
 
-  return {
-    checks: [
-      {
-        pass: () => passCheckNamed({ name: "app-version-constraint", context }),
-        warn: () =>
-          warnCheck({ name: "app-version-constraint", context, solutions: [VERSION_CONSTRAINT_SOLUTION] }),
-        fail: () =>
-          failCheck({ name: "app-version-constraint", context, solutions: [VERSION_CONSTRAINT_SOLUTION] }),
-      }[status](),
-    ],
-  } satisfies AppVersionConstraintDoctorResult;
+  if (invalid.length > 0 || (unsatisfied.length > 0 && !skipped)) {
+    return {
+      checks: [
+        failCheck({ name: "app-version-constraint", context, solutions: [VERSION_CONSTRAINT_SOLUTION] }),
+      ],
+    };
+  }
+  if (skipped) {
+    return {
+      checks: [
+        warnCheck({ name: "app-version-constraint", context, solutions: [VERSION_CONSTRAINT_SOLUTION] }),
+      ],
+    };
+  }
+  return { checks: [passCheckNamed({ name: "app-version-constraint", context })] };
 });
-
-export const appVersionConstraintCheckPayload = (
-  check: AppVersionConstraintDoctorCheck,
-): Record<string, unknown> => ({
-  _tag: "doctor.check",
-  name: check.name,
-  status: check.status,
-  severity: check.severity,
-  context: check.context,
-  solutions: check.solutions,
-});
-
-export const renderAppVersionConstraintResult = (result: AppVersionConstraintDoctorResult): string =>
-  result.checks
-    .flatMap((check) => {
-      const lines = [`${check.name}: ${check.status}`, `severity: ${check.severity}`];
-      for (const [field, value] of Object.entries(check.context)) lines.push(`${field}: ${value}`);
-      for (const solution of check.solutions) {
-        lines.push(`solution[${solution.kind}]: ${solution.description}`);
-        if (solution.command !== undefined) lines.push(`  command: ${solution.command}`);
-      }
-      return lines;
-    })
-    .join("\n");

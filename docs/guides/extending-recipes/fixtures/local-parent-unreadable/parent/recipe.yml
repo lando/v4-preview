@@ -1,0 +1,9 @@
+id: parent
+description: Local parent missing its required title.
+version: 0.1.0
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity

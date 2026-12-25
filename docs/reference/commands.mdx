@@ -1,32 +1,42 @@
 ---
 title: Command Reference
-description: Generated reference for every public Lando command and its flags.
+description: Generated reference for built-in and bundled plugin Lando commands and their flags.
 ---
 
 {/* GENERATED FILE — do not hand-edit. Regenerate via `bun run codegen:command-reference`. */}
 
 # Command Reference
 
-Find public Lando commands, aliases, arguments, and flags below. Hidden and
-internal commands are omitted. This page is generated from command metadata.
+Find built-in and bundled plugin commands, aliases, arguments, and flags below.
+Optional plugins document their own commands. Hidden and internal commands are
+omitted. This page is generated from command metadata.
 
 ## Machine-readable output
 
 Every command accepts `--format text`, `--format json`, and `--format yaml`.
 The equals forms, such as `--format=json`, work too. Text is the default.
-Commands offer `table` or `ndjson` only when they implement that format;
-check `lando <command> --help` for the formats that command supports.
+Commands that stream output, such as `lando exec` and `lando logs`, also accept
+`--format ndjson`: the same newline-delimited frames `--format json` emits.
+`lando doctor` accepts it for its per-check report. List commands accept
+`--format table`. Check `lando <command> --help` for the formats a command supports.
+
+These flags always work before the command name: `lando --format=json info`.
+Put them there for a command that hands the rest of the line to another
+program, such as `lando exec`, `lando ssh`, `lando run`, `lando bun`,
+`lando x`, and wrapper tasks like `lando composer`. Once that program's
+arguments start, a flag such as `--format=json` belongs to it.
 
 Use `--format=json` or `-j` to run a command and read its result as JSON.
 Bare `--json` instead lists selectable result keys without running the command
 body. Use `--json=key` to run the command and select a key inside `result`.
 Replace `key` with a name from that list. `--jq` applies a jq expression to the
-redacted result and prints the expression's output, not the original envelope.
+redacted result envelope and prints only the expression's output.
 
 Non-streaming JSON results use a `CommandResultEnvelope`: `ok: true` carries
 the typed `result`; `ok: false` carries the tagged `error`. The command's exit
 code is preserved. Streaming commands emit JSON frames and finish with a
-result frame instead of emitting one standalone envelope.
+result frame. With `--jq` or `--json=key`, they skip the event and data frames
+and write only the jq output or projected envelope.
 
 YAML normally emits the same result envelope as one document, including for
 streaming commands. Commands that export a product document, such as the
@@ -40,9 +50,21 @@ result rather than parse human-readable tables. Universal `--format` and
 
 ## Confirmation
 
-Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A
-destructive command that never prompts accepts it and ignores it, so scripts
-and agents can pass it to every destructive command.
+A command that can delete or overwrite something says so below, and says when it
+asks. Pass `--yes` (`-y`) to answer in advance. Lando cannot ask when there is no
+terminal, in CI, or with `--format=json`, so there the command fails with
+`CommandConfirmationError` and changes nothing until you add `--yes`. The error
+names the command and the flag to add.
+
+Some commands remove only what you can easily recreate and run without asking.
+They accept `--yes` too. An MCP client is asked before every one of them.
+
+## Default service
+
+`lando exec` and `lando ssh` use the app's [primary service](../guides/landofile/your-landofile.mdx#choose-the-default-service)
+when you omit `--service`. In a scratch app, `lando run` and `--mount-cwd`
+use the same primary. If there is no primary, pass `--service` to `lando run`
+or set top-level `primary:` in the Landofile. `--mount-cwd` requires a primary.
 
 ## Commands
 
@@ -55,6 +77,8 @@ Aliases: `lando agent:skills:install`
 ## `lando app:agent:skills:remove`
 
 Delete Lando-owned agent skill files in this app. Adopted or user files stay.
+
+Destructive. Runs without asking.
 
 Aliases: `lando agent:skills:remove`
 
@@ -74,6 +98,18 @@ Aliases: `lando agent:skills:update`
 
 Rebuild the app plan, tooling graph, and command index without starting services.
 
+## `lando app:check`
+
+Re-run the URL checks for the running app.
+
+Aliases: `lando check`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--only` | Run only the check with this id (repeatable). |
+
 ## `lando app:config`
 
 Read or write the current app's Landofile.
@@ -83,8 +119,8 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for set/unset. |
-| `subcommand` | Subcommand: view (default), set, unset, edit, validate. |
+| `key` | Dot-path key for get/set/unset/describe. |
+| `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
 | `value` | Value for set. |
 
 Flags:
@@ -93,9 +129,21 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
-| `--path` | Dot-path key selector. |
+| `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
+| `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+
+## `lando app:config:describe`
+
+Describe accepted values for a Landofile key.
+
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `key` | Dot-path key; omit to list root keys. |
 
 ## `lando app:config:edit`
 
@@ -106,25 +154,23 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
 
 ## `lando app:config:explain`
 
 Report recipe provenance and which generated value sites are still managed.
 
-Aliases: `lando config:explain`
-
 ## `lando app:config:lint`
 
-Check Landofile configuration, declared listeners, routes, and event names.
-
-Aliases: `lando config:lint`
+Check the app's Landofile without starting it; report every problem and every check that was skipped.
 
 ## `lando app:config:migrate`
 
 Migrate managed recipe configuration through satisfied recipe history.
 
-Aliases: `lando config:migrate`
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 
 Flags:
 
@@ -157,7 +203,6 @@ Flags:
 
 Translate a non-canonical config file into a canonical v4 Landofile.
 
-Aliases: `lando config:translate`
 
 Flags:
 
@@ -193,7 +238,9 @@ Validate the app's Landofile against the schema.
 
 ## `lando app:destroy`
 
-Destroy the current Lando app (preserves named volumes unless --purge or --volumes).
+Destroy the current Lando app and its data volumes, including databases.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando destroy`
 
@@ -201,11 +248,12 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also remove app/service-scoped storage volumes and this folder's snapshots, including provider-stored data. |
-| `--purge-caches` | Remove cache storage volumes. |
+| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
+| `--purge-caches` | Remove cache storage volumes and built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
-| `--volumes` | Also remove app/service-scoped storage volumes. |
+| `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando app:exec`
@@ -225,8 +273,16 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--cwd` | Working directory inside the service. |
-| `--interactive, -i` | Attach your terminal keyboard to the command. Piped stdin is always attached. |
+| `--interactive, -i` | Attach your terminal keyboard to the command (default when stdin and stdout are terminals). Piped stdin is always attached. |
+| `--no-interactive` | Keep your terminal keyboard detached, even on a terminal. Piped stdin is still attached. |
+| `--service, -s` | Service to run the command in (default: the primary service). |
 | `--user, -u` | User to run the command as inside the service. |
+
+Examples:
+
+- `lando exec -- echo hello`
+- `lando exec -s db -- psql`
+- `lando exec appserver -- echo hello`
 
 ## `lando app:includes:update`
 
@@ -260,8 +316,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--create-config` | Describe the container the next `lando start` would create for each service, without values. |
 | `--deep` | Include the host agent-context env names actually forwarded. |
 | `--service, -s` | Inspect a specific planned service (repeatable). |
+| `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
 ## `lando app:logs`
 
@@ -273,12 +331,14 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--build` | Show saved build output instead of service logs. |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--no-viewer` | Reserved for the 4.1 interactive log viewer; accepted as a no-op in 4.0 (does not change follow behavior). |
-| `--service, -s` | Filter logs to a single planned service. |
+| `--no-viewer` | Reserved for the interactive log viewer; accepted as a no-op until the viewer exists (does not change follow behavior). |
+| `--service, -s` | Filter logs to a specific planned service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
-| `--source` | Select a declared source id, or `console` for the container stream. Redirected sources share that stdout/stderr stream and cannot be isolated. |
+| `--source` | Select a declared source id, or `console` for all container logs. Console aliases and redirects select a native stdout/stderr pipe; aliases on the same pipe share its logs. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando app:open`
 
@@ -286,19 +346,26 @@ Open a resolved app URL in the host browser.
 
 Aliases: `lando open`
 
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `hostname` | Open this hostname through the route of this app that serves it, exact or wildcard. |
+
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--all` | Open every resolved route. |
+| `--all` | Open all eligible exact routes, or all eligible HTTP(S) publications if no route qualifies. |
 | `--print` | Print the resolved URL(s) instead of opening a browser. |
 | `--qr` | Print the resolved URL(s) and a QR instead of opening a browser. |
-| `--route` | Select an exact route hostname to open. |
 | `--service, -s` | Scope resolution to a single service's routes. |
 
 ## `lando app:pull`
 
-Pull remote datasets into the current app.
+Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando pull`
 
@@ -306,7 +373,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Remote name or remote@environment, for example dev@test. With --remote, pass the environment. |
 
 Flags:
 
@@ -316,12 +383,14 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 | `--yes, -y` | Answer yes to confirmation prompts. |
 
 ## `lando app:push`
 
-Push local datasets to a remote.
+Push local datasets to an explicitly selected remote environment.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando push`
 
@@ -329,7 +398,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `env` | Remote selector, optionally <remote>@<env>. |
+| `env` | Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment. |
 
 Flags:
 
@@ -339,12 +408,14 @@ Flags:
 | `--no-interactive` | Disable interactive confirmation prompts. |
 | `--no-snapshot` | Skip the safety snapshot before applying pulled data. Has no effect on push. |
 | `--only` | Comma-separated dataset kinds. |
-| `--remote` | Remote name. |
-| `--yes, -y` | Answer yes to confirmation prompts. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
+| `--yes, -y` | Confirm the push. You must still specify the environment. |
 
 ## `lando app:rebuild`
 
 Rebuild artifacts and restart the current app.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
 
 Aliases: `lando rebuild`
 
@@ -352,6 +423,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -382,7 +454,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | Remote name. Required when several remotes are configured. |
 
 ## `lando app:remote:list`
 
@@ -398,6 +470,8 @@ Flags:
 ## `lando app:remote:remove`
 
 Remove a remote from the current app Landofile.
+
+Destructive. Runs without asking.
 
 
 Arguments:
@@ -429,7 +503,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--force` | Force remote setup checks. |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:remote:test`
 
@@ -446,7 +520,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--remote` | Remote name. |
+| `--remote` | With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment. |
 
 ## `lando app:restart`
 
@@ -458,6 +532,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
 ## `lando app:share`
@@ -491,6 +566,8 @@ Flags:
 
 Stop a public tunnel session.
 
+Destructive. Runs without asking.
+
 Aliases: `lando share:stop`
 
 Arguments:
@@ -506,6 +583,7 @@ Flags:
 | `--force` | Force tunnel stop when supported by the provider. |
 | `--provider` | TunnelService provider id. |
 | `--session` | Tunnel session id. |
+| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
 ## `lando app:shell`
 
@@ -518,7 +596,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--host` | Deprecated: host is the default; --host is redundant. |
-| `--no-history` | Do not persist host shell history for this session. |
+| `--no-history` | Do not persist shell or client history for this session. |
 | `--no-interactive` | Reject interactive shell startup (use app:exec for automation). |
 | `--service, -s` | Open a shell inside this service instead of on the host. |
 
@@ -538,6 +616,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--no-history` | Do not persist shell or client history for this session. |
 | `--service, -s` | Service to open a shell in. |
 | `--sidecar` | Open the shell in a per-app SSH sidecar; not supported. |
 | `--subsystem` | SSH subsystem to invoke; not supported. |
@@ -549,11 +628,123 @@ Start the current Lando app.
 
 Aliases: `lando start`
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
+| `--service, -s` | Service to start, with its prerequisites (repeatable). |
+| `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
+
 ## `lando app:stop`
 
 Stop the current Lando app.
 
 Aliases: `lando stop`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--service, -s` | Service to stop, without stopping its dependents (repeatable) |
+
+## `lando app:storage:list`
+
+List planned storage and unused volumes without starting the runtime.
+
+Aliases: `lando storage:list`
+
+## `lando app:storage:prune`
+
+Delete this app's volumes that no service in the Landofile mounts.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando storage:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--approve` | Attempt deletion of this volume and its listed leftover containers using an approval token from storage:list (repeatable). Exit 1 if any token matches no candidate. |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
+
+## `lando app:storage:reset`
+
+Replace selected services' data volumes and start on fresh storage.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando storage:reset`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--path` | Reset only the volume mounted at this container path (repeatable). |
+| `--service, -s` | Select a service whose storage to reset (repeatable). |
+| `--yes, -y` | Skip confirmation. Lando takes no snapshot; export wanted data first. |
+
+## `lando app:trust`
+
+Approve or revoke host access for the current project.
+
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Remove the project's saved host approvals. |
+
+## `lando apps:create`
+
+Create project files from a bundled, local, or files-only Git template.
+
+Aliases: `lando create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Apply the template to an existing project. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run. |
+| `--describe` | Show the template's questions, steps, and required approval without planning files. |
+| `--dry-run` | Plan the output files without writing them. |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--trust` | Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only (not enough with --add). |
+
+## `lando apps:gc`
+
+Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--approve` | With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing. |
+| `--provider` | Inspect and clean up only this provider. |
+| `--prune` | Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage. |
+| `--purge` | Delete data volumes, file-sync copies of app files, and snapshots. |
+| `--purge-caches` | Delete cache volumes and built images. |
+| `--volumes` | Delete data volumes and file-sync copies of app files. |
+| `--yes, -y` | Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage. |
 
 ## `lando apps:init`
 
@@ -575,7 +766,6 @@ Flags:
 | `--answer` | Recipe answer in key=value form (repeatable). |
 | `--answers` | Path to a JSON answers file. |
 | `--checksum` | Expected SHA-256 of a --source=tarball archive (64 hex chars). |
-| `--full` | Use full recipe defaults instead of prompts. |
 | `--id` | Recipe id for --source=registry. |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
 | `--name` | App name (slugified for the project id). |
@@ -583,9 +773,10 @@ Flags:
 | `--option` | Recipe option in key=value form (repeatable). |
 | `--package` | npm package spec <name>[@version] (for --source=npm). |
 | `--path` | Subdirectory within a remote recipe source. |
-| `--recipe` | Recipe to apply. |
-| `--registry-url` | Override the recipe registry base URL (for --source=registry). |
-| `--source` | Init source id (cwd, git, tarball, npm, registry, template). |
+| `--recipe` | Bundled recipe id or local directory (e.g. ./my-recipe). Non-interactive default: empty. |
+| `--registry-url` | Override the registry base URL for --source=registry or --source=npm, including npm recipe parents. |
+| `--source` | Remote recipe source (git, tarball, npm, registry). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--url` | Remote recipe source URL (for --source=git/tarball); git accepts @ref (tag, branch, or full commit SHA). |
 | `--yes, -y` | Accept every prompt's default without asking. |
 
@@ -609,6 +800,8 @@ Flags:
 
 Stop every Lando-managed service across apps.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando poweroff`
 
 Flags:
@@ -617,11 +810,13 @@ Flags:
 | --- | --- |
 | `--keep-global` | Do not stop the global app. |
 | `--keep-scratch` | Do not stop scratch apps. |
-| `--yes, -y` | Skip confirmation prompts. |
+| `--yes, -y` | Skip the confirmation prompt for deleting scratch apps. |
 
 ## `lando apps:scratch:destroy`
 
 Destroy a scratch Lando app.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:destroy`
 
@@ -629,7 +824,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 Flags:
 
@@ -641,6 +836,8 @@ Flags:
 ## `lando apps:scratch:gc`
 
 Inspect scratch Lando app orphans.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:gc`
 
@@ -661,7 +858,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 ## `lando apps:scratch:list`
 
@@ -679,7 +876,17 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--follow, -f` | Stream new log lines until interrupted. |
+| `--service, -s` | Filter logs to a specific scratch service (repeatable). |
+| `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
+| `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando apps:scratch:run`
 
@@ -687,15 +894,22 @@ Run a one-off command in a disposable scratch app.
 
 Aliases: `lando scratch:run`, `lando run`
 
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `command` | Command argv after `--`. |
+
 Flags:
 
 | Flag | Description |
 | --- | --- |
 | `--answer` | Recipe answer in key=value form (repeatable). |
-| `--from` | Recipe reference for the disposable scratch app (default: the bundled toolbox). |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). Defaults to toolbox. |
 | `--keep` | Keep the scratch app after the command exits and print its id. |
 | `--no-mount` | Do not mount the current working directory into the scratch app. |
-| `--service` | Service to run the command in (default: the primary service). |
+| `--service` | Service to run the command in (default: the app's primary service). |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando apps:scratch:start`
 
@@ -710,26 +924,34 @@ Flags:
 | `--answer` | Recipe answer in key=value form (repeatable). |
 | `--answers` | Path to a JSON answers file. |
 | `--detach` | Return after acquiring the scratch app. |
-| `--exclude` | Exclude a path pattern from a fully isolated fork (repeatable). |
-| `--fork` | Use the current app as the scratch source. |
-| `--from` | Recipe reference to materialize as a scratch app. |
+| `--exclude` | Add a path pattern to the .lando/fork-ignore and built-in exclusions for a fully isolated fork (repeatable; up to 128 patterns, 512 UTF-8 bytes each). |
+| `--fork` | Fork an existing app. |
+| `--from` | Bundled recipe id or local directory (e.g. ./my-recipe). |
 | `--hostname` | Keep this exact planned route hostname unchanged (repeatable). |
 | `--interactive` | Force interactive prompting even when stdin or stderr is not a terminal. |
-| `--isolate` | Scratch isolation mode; 'none' is a legacy alias for 'cwd'. (one of `none`, `full`, `baked`, `cwd`) |
+| `--isolate` | Scratch isolation mode. Defaults to full for forks and baked for recipes. Use cwd to share app-relative mounts from your working directory; writes can change host files. (one of `full`, `baked`, `cwd`) |
 | `--keep-on-failure` | Keep the scratch root and registry entry when startup fails. |
-| `--mount-cwd` | Mount the current working directory into the scratch app's primary service. |
+| `--mount-cwd=<container-path>` | Add one writable bind of your working directory in the app's primary service, without changing isolation. |
 | `--name` | Base name for the generated scratch id. |
 | `--no-hostname-suffix` | Keep every planned route hostname unchanged. |
 | `--no-interactive` | Never prompt; recipe prompts must be satisfied by defaults or --answer. |
-| `--no-local-overrides` | Remove local and user Landofile overrides from a fully isolated fork. |
+| `--no-local-overrides` | Ignore local and user Landofile layers when forking an app. |
 | `--option` | Alias for --answer in key=value form (repeatable). |
-| `--run-post-init` | Run recipe post-init hooks after materialization. |
 | `--share-global-storage` | Join the shared cross-app network and expose the global app's storage scope. |
+| `--source` | Directory to discover the app to fork from. Requires --fork; defaults to the current directory. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 | `--yes, -y` | Accept every recipe prompt's default without asking. |
+
+Examples:
+
+- `lando scratch --fork --isolate=cwd`
+- `lando scratch --fork --mount-cwd=/workspace`
 
 ## `lando apps:scratch:stop`
 
-Stop a scratch Lando app.
+Stop and destroy a scratch Lando app.
+
+Destructive. Runs without asking.
 
 Aliases: `lando scratch:stop`
 
@@ -737,7 +959,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `id` | Scratch app id. |
+| `id` | Scratch app id or the --name it was started with. |
 
 Flags:
 
@@ -745,11 +967,241 @@ Flags:
 | --- | --- |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
+## `lando db:creds:apply`
+
+Preview or repair credentials for a running database service.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
+
+Provided by `@lando/sql`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `adminPasswordSource` | Fallback database administrator password source. Use - to read from stdin. (one of `-`) |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--admin-user` | Existing PostgreSQL or MongoDB administrator login. |
+| `--service` | Target database service. |
+| `--yes, -y` | Apply the previewed changes. |
+
+## `lando db:export`
+
+Export a database dump from a service.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Provided by `@lando/sql`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `file` | Destination dump file. SQLite: .sqlite, .sqlite3, .db, or .db3 selects a database copy; optional .gz or .zst compresses it. Use - to write to stdout. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--compression` | Compress a dump written to stdout (-). File exports use the .gz or .zst suffix instead. (one of `gzip`, `zstd`) |
+| `--compression-level` | Host compression level: gzip 0-9 or zstd 1-22, chosen by the .gz or .zst suffix, or by --compression with -. |
+| `--service` | Source database service. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando db:import`
+
+Import a database dump into a service.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Provided by `@lando/sql`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `file` | Dump file to import. Use - to read from stdin. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--service` | Target database service. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando db:reset`
+
+Reset a database service to an empty state.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Provided by `@lando/sql`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--service` | Target database service. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando db:restore`
+
+Restore a database service from a snapshot.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Provided by `@lando/sql`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `snapshot` | Snapshot id or label to restore. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
+| `--service` | Target database service. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando db:seed`
+
+Seed a fresh database from a dump, snapshot, or running app.
+
+Provided by `@lando/sql`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `file` | Dump file to seed from. Use - to read from stdin. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--from-app` | Running app to copy the database from. |
+| `--from-path` | Checkout of a running app to copy the database from. |
+| `--from-service` | Database service in the source app. |
+| `--service` | Target database service. |
+| `--snapshot` | Snapshot id or label to seed from. |
+
+## `lando db:snapshot`
+
+Create a named snapshot of a database service.
+
+Provided by `@lando/sql`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--compression` | Store the snapshot as an archive with this compression. Archives use zstd by default. (one of `gzip`, `zstd`, `none`) |
+| `--label` | Optional snapshot label. |
+| `--service` | Source database service. |
+
+## `lando db:snapshots`
+
+List database snapshots and recovery points.
+
+Provided by `@lando/sql`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--from-app` | Explicit source app id. |
+| `--from-path` | Explicit canonical source app root. |
+| `--service` | Database service to list. |
+
+## `lando db:snapshots:prune`
+
+Preview or apply database snapshot retention.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Provided by `@lando/sql`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--from-app` | Explicit sibling source app id. |
+| `--from-path` | Explicit canonical source app root. |
+| `--keep-latest` | Number of newest snapshots to retain in the selected bucket. |
+| `--preview` | Show deletions without removing snapshots. |
+| `--recovery` | Select recovery snapshots, including upgrade restore points, instead of manual snapshots. |
+| `--service` | Database service to prune. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando github-actions:list`
+
+Inspect local GitHub Actions workflows without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; no glob patterns. |
+
+## `lando github-actions:plan`
+
+Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.
+
+Provided by `@lando/github-actions`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--activity` | Pull request activity type (default opened). |
+| `--assume` | What-if fact as path=value: needs.<job>.result, needs.<job>.outputs.<name>, or an allowed github field; repeatable. |
+| `--base-ref` | Target branch of the pull request. |
+| `--changed-file` | A path the event changed; repeat for each file. |
+| `--diff` | Compare local commits to HEAD from the previous tip for a push or the merge base for a pull request. |
+| `--event` | Event to plan for (required). (one of `push`, `pull_request`, `workflow_dispatch`, `workflow_call`, `schedule`) |
+| `--event-path` | Event payload JSON file, as GitHub would deliver it. |
+| `--input` | Workflow input as name=value; repeatable. |
+| `--job` | Show only this job ID. |
+| `--matrix` | Show only legs whose axis equals value (axis=value); needs --job. |
+| `--no-changed-files` | The event changed no files. |
+| `--ref` | Pushed or dispatched ref: a branch name, refs/heads/<branch>, or refs/tags/<tag>. |
+| `--root` | Repository directory (defaults to invocation working directory). |
+| `--schedule` | The declared cron expression that fired. |
+| `--var` | vars context value as name=value; repeatable. |
+| `--workflow` | Exact .github/workflows/<filename>.yml or .yaml path; required for workflow_dispatch and workflow_call. |
+
 ## `lando meta:bun`
 
-Proxy to the embedded Bun CLI via BunSelfRunner.
+Proxy to the embedded Bun CLI using the current executable.
 
 Aliases: `lando bun`
+
+## `lando meta:completion`
+
+Print the tab completion script for your shell.
+
+Aliases: `lando completion`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `shell` | Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (one of `bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
+
+Examples:
+
+- `lando completion zsh > ~/.zfunc/_lando`
+- `lando completion fish | source`
 
 ## `lando meta:config`
 
@@ -761,8 +1213,8 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for get/set/unset. |
-| `subcommand` | Subcommand: view (default), get, set, unset, edit, validate, translate. |
+| `key` | Dot-path key for get/set/unset/describe. |
+| `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`, `telemetry`, `translate`) |
 | `value` | Value for set. |
 
 Flags:
@@ -771,7 +1223,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
-| `--path` | Dot-path key selector. |
+| `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw config.yml or resolved config. (one of `raw`, `resolved`) |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
@@ -785,11 +1237,15 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--after` | Return checks strictly after this check id; requires --limit. |
 | `--all` | List every check, including passing ones, instead of only degraded checks. |
-| `--app` | Also lint the current app's Landofile against the canonical schema. |
+| `--app` | Also lint the current app's Landofile and check its running services' listeners. |
 | `--deprecations` | Also report deprecated surfaces used by the current app and loaded plugins. |
 | `--fix` | Re-run the setup step of each degraded subsystem whose recovery is safe to automate. |
+| `--limit` | Return at most this many checks (1 to 1000). |
 | `--provider` | Report what would be selected if `--provider=…` were used (e.g. lando, docker, podman). |
+| `--section` | Run only the selected diagnostic sections (repeatable); always report global config. (one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`) |
+| `--status` | Include checks with this status (repeatable). (one of `pass`, `warn`, `fail`) |
 
 ## `lando meta:events:follow`
 
@@ -807,8 +1263,8 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for set/unset. |
-| `subcommand` | Subcommand: view (default), set, unset, edit, validate. |
+| `key` | Key selector for get/set/unset/describe. |
+| `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
 | `value` | Value for set. |
 
 Flags:
@@ -817,8 +1273,20 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
-| `--path` | Dot-path key selector. |
+| `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+
+## `lando meta:global:config:describe`
+
+Describe accepted values for a global Landofile key.
+
+Aliases: `lando global:config:describe`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `key` | Dot-path key; omit to list root keys. |
 
 ## `lando meta:global:config:edit`
 
@@ -830,6 +1298,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
 
 ## `lando meta:global:config:set`
@@ -880,6 +1349,8 @@ Aliases: `lando global:config:validate`
 
 Destroy the host-level global Lando app provider resources.
 
+Destructive. Asks before it runs; pass --yes to skip the question.
+
 Aliases: `lando global:destroy`
 
 Flags:
@@ -887,8 +1358,50 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--provider` | Destroy the global app only on this provider. |
-| `--purge` | Also remove global service data volumes. |
-| `--yes, -y` | Confirm destruction of global app provider resources. |
+| `--purge` | Also remove global service- and app-scoped data volumes and built images. |
+| `--volumes` | Also remove global service- and app-scoped data volumes; built images are released for reuse. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando meta:global:disable`
+
+Disable selected global contributions or a plugin's current and future contributions.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
+
+Aliases: `lando global:disable`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `selector` | Contribution id or plugin package; repeat for related contributions. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--all` | Disable every known plugin's current and future global contributions. |
+| `--allow-disruption` | Acknowledge disruption to running apps or unknown consumer evidence. Volumes and resource ownership safeguards are preserved. |
+| `--dry-run` | Preview policy, dependencies, routes, and unresolved evidence without changing anything. |
+
+## `lando meta:global:enable`
+
+Enable selected global contributions or a plugin's current and future contributions.
+
+Aliases: `lando global:enable`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `selector` | Contribution id or plugin package; repeat for related contributions. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--all` | Enable every known plugin's current and future global contributions. |
+| `--dry-run` | Preview policy, dependencies, routes, and unresolved evidence without changing anything. |
 
 ## `lando meta:global:info`
 
@@ -901,24 +1414,6 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--service, -s` | Filter to a specific global service (repeatable). |
-
-## `lando meta:global:install`
-
-Materialize the host-level global Lando app Landofile stack.
-
-Aliases: `lando global:install`
-
-Arguments:
-
-| Argument | Description |
-| --- | --- |
-| `plugin` | Plugin name for future global-service enablement. |
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
 
 ## `lando meta:global:list`
 
@@ -937,13 +1432,16 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--follow, -f` | Stream new log lines until interrupted. |
-| `--service, -s` | Filter logs to a single global service. |
+| `--service, -s` | Filter logs to a specific global service (repeatable). |
 | `--since` | Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp. |
 | `--tail` | Show last N lines per service. |
+| `--timestamps, -t` | Show each line's timestamp in text output. |
 
 ## `lando meta:global:rebuild`
 
 Rebuild the host-level global Lando app.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Aliases: `lando global:rebuild`
 
@@ -951,7 +1449,22 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--yes, -y` | Skip the confirmation prompt. |
+
+## `lando meta:global:reconcile`
+
+Reconcile saved global policy and retry pending cleanup without starting services.
+
+Destructive. Never asks; pass --allow-disruption to approve what it would otherwise refuse or only report.
+
+Aliases: `lando global:reconcile`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--allow-disruption` | Acknowledge consumer disruption for this cleanup retry. This permission is not saved. |
+| `--dry-run` | Preview reconciliation without changing files or resources. |
 
 ## `lando meta:global:restart`
 
@@ -995,25 +1508,6 @@ Flags:
 | --- | --- |
 | `--service, -s` | Stop a specific global service (repeatable). |
 
-## `lando meta:global:uninstall`
-
-Clear generated services from the host-level global Lando app.
-
-Aliases: `lando global:uninstall`
-
-Arguments:
-
-| Argument | Description |
-| --- | --- |
-| `plugin` | Plugin name for future global-service disablement. |
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--purge` | Also remove global service provider resources and data volumes before clearing services. |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
-
 ## `lando meta:mcp`
 
 Serve the Model Context Protocol over stdio, or --list the effective tool catalog.
@@ -1031,23 +1525,21 @@ Flags:
 
 ## `lando meta:plugin:add`
 
-Install a plugin (npm source) with manifest validation and trust prompt.
+Install a plugin from npm or Git after validating its manifest.
 
-Aliases: `lando plugin:add`
+Aliases: `lando plugin:add`, `lando plugin:install`
 
 Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `spec` | Plugin spec (npm package name with optional @version). |
+| `spec` | npm name[@version], [github:]owner/repo[/subdir][@ref], or Git URL[@ref][#subdir]. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--force` | Re-install even if already present. |
-| `--trust` | Trust the plugin for this session (required for non-interactive installs; persistent trust is not supported). |
-| `--yes, -y` | Alias of --trust. |
+| `--trust` | Allow host code for this install. For npm only, also save that trust by package name. |
 
 ## `lando meta:plugin:build`
 
@@ -1063,53 +1555,6 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `path` | Plugin authoring directory to link (defaults to cwd). |
-
-## `lando meta:plugin:login`
-
-Authenticate with a plugin source.
-
-Aliases: `lando plugin:login`
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--registry` | Registry URL. |
-
-## `lando meta:plugin:logout`
-
-Forget plugin source authentication.
-
-Aliases: `lando plugin:logout`
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--registry` | Registry URL. |
-
-## `lando meta:plugin:new`
-
-Scaffold a new plugin from a built-in template (authoring command).
-
-
-Arguments:
-
-| Argument | Description |
-| --- | --- |
-| `destination` | Destination directory. |
-| `name` | New plugin package name. |
-
-Flags:
-
-| Flag | Description |
-| --- | --- |
-| `--answer` | Scaffold answer in key=value form (repeatable). |
-| `--answers` | Path to a JSON answers file. |
-| `--cspace` | Contribution namespace used by the scaffold. |
-| `--description` | Plugin description. |
-| `--no-interactive` | Never prompt; name, template, cspace, and description must be supplied. |
-| `--template` | Bundled plugin template id. (one of `service-type`, `provider`, `tooling-engine`, `template-engine`, `route-filter`, `config-translator`, `recipe`, `bare`) |
 
 ## `lando meta:plugin:publish`
 
@@ -1130,6 +1575,8 @@ Flags:
 
 Remove an installed Lando plugin.
 
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
 Aliases: `lando plugin:remove`
 
 Arguments:
@@ -1142,7 +1589,8 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+| `--revoke-trust` | Also revoke any saved trust grant for this plugin. |
+| `--yes, -y` | Skip the confirmation prompt. |
 
 ## `lando meta:plugin:test`
 
@@ -1150,7 +1598,7 @@ Run the current plugin's Bun test suite (authoring command).
 
 ## `lando meta:plugin:trust`
 
-Manage trusted plugin postinstall entries.
+Manage trusted npm plugins and authoring roots.
 
 Aliases: `lando plugin:trust`
 
@@ -1176,6 +1624,8 @@ Arguments:
 
 Remove a previously linked plugin (authoring command).
 
+Destructive. Runs without asking.
+
 
 Arguments:
 
@@ -1183,9 +1633,15 @@ Arguments:
 | --- | --- |
 | `name` | Plugin name. |
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+
 ## `lando meta:recipes:describe`
 
-Print a recipe's prompts and metadata without running it.
+Print a recipe's prompts and metadata.
 
 Aliases: `lando recipes:describe`
 
@@ -1195,6 +1651,13 @@ Arguments:
 | --- | --- |
 | `ref` | Recipe ref: a bundled recipe id or a local path. |
 
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
+
 ## `lando meta:recipes:list`
 
 List canonical recipes shipped with the binary.
@@ -1203,7 +1666,7 @@ Aliases: `lando recipes:list`, `lando recipes`
 
 ## `lando meta:recipes:validate`
 
-Validate a recipe.yml against the published schema.
+Validate a recipe and lint generated Landofiles across answer variants.
 
 Aliases: `lando recipes:validate`
 
@@ -1211,7 +1674,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `path` | Path to a recipe.yml or a recipe directory. |
+| `path` | Path to a recipe source or directory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-interactive` | Never ask before evaluating a local recipe.ts; without --trust, it is refused. |
+| `--trust` | Allow a local recipe.ts and its imports to run on the host. |
 
 ## `lando meta:setup`
 
@@ -1223,13 +1693,14 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--host-proxy` | Reserved for host DNS integration, which Lando does not provide; `auto` and `none` currently behave the same. (one of `auto`, `none`) |
+| `--dry-run` | Show the host changes setup would make and the administrator access it would need, without changing anything. |
+| `--enable-linger` | Approve enabling systemd lingering when no systemd user manager runs for you; setup cannot finish without it when your session has no runtime directory. It stays enabled across logout and reboot; --yes does not approve it. |
 | `--no-interactive` | Do not prompt; fail or use documented non-interactive setup defaults. |
 | `--provider` | Choose a provider (e.g. lando, docker, podman). Overrides Landofile/env/config selection. |
 | `--runtime-bundle-sha256` | Pinned SHA-256 paired with --runtime-bundle-url for verifying a local bundle. |
 | `--runtime-bundle-url` | Override the Lando-managed runtime bundle URL for setup. |
-| `--skip-file-sync` | Skip Mutagen binary download during setup on a slow-mount host. |
-| `--skip-install-ca` | Skip installing certificate authority trust on the host. |
+| `--skip-file-sync` | Skip file-sync engine installation during setup on a slow-mount host. |
+| `--skip-install-ca` | Create the local certificate authority without adding it to the host trust store. |
 | `--skip-provider` | Skip provider setup; continue the other setup steps. |
 | `--skip-proxy` | Skip router setup. |
 | `--skip-shell-integration` | Skip SSH service setup and shell profile integration. |
@@ -1246,11 +1717,13 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--shell` | Defaults to PowerShell on Windows and POSIX on other platforms. (one of `posix`, `powershell`, `pwsh`) |
+| `--shell` | Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `sh`, `bash`, `zsh`, `ksh`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
 ## `lando meta:snapshots:gc`
 
 Inspect orphaned native volume snapshots.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
 
 Aliases: `lando snapshots:gc`
 
@@ -1259,11 +1732,98 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--prune` | Remove orphaned snapshot images after rechecking the snapshot index. |
+| `--yes, -y` | With --prune, skip the confirmation prompt. |
+
+## `lando meta:sources:gc`
+
+Inspect unused entries in the remote source cache.
+
+Destructive. Runs without asking.
+
+Aliases: `lando sources:gc`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--older-than` | Only consider entries unused for at least this many days (default 30). |
+| `--prune` | Remove eligible source-cache entries after rechecking reachability and leases. |
 | `--yes, -y` | Accepted so scripts can confirm every destructive command the same way. This command does not prompt. |
+
+## `lando meta:templates:describe`
+
+Describe a bundled, local, or Git template: its questions, steps, and required approval.
+
+Aliases: `lando templates:describe`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
+## `lando meta:templates:list`
+
+List bundled and reviewed templates.
+
+Aliases: `lando templates`, `lando templates:list`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+
+## `lando meta:templates:trust`
+
+List or revoke saved template source approvals.
+
+Aliases: `lando templates:trust`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--revoke` | Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix. |
+| `--revoke-all` | Revoke all saved template source approvals. |
+
+## `lando meta:templates:validate`
+
+Check a bundled, local, or Git template and its planned files.
+
+Aliases: `lando templates:validate`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
+| `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--add` | Apply the template to an existing project. |
+| `--answer` | Supply a question answer as key=value. |
+| `--answers` | Read string answers from a JSON file. |
+| `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |
+| `--interactive` | Prompt for missing answers. |
+| `--name` | Name the project instance. |
+| `--no-interactive` | Never prompt for missing answers. |
+| `--yes, -y` | Use default answers without prompting. |
 
 ## `lando meta:uninstall`
 
 Remove Lando-owned installed files after confirmation.
+
+Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.
 
 Aliases: `lando uninstall`
 
@@ -1272,8 +1832,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Print the uninstall plan without changing the system. |
+| `--forget-engine` | With --purge, record this engine as gone: drop Lando's records of its resources without removing anything there (repeatable; ids come from --dry-run). |
 | `--keep-data` | Remove the managed CLI while preserving app data, the managed VM, and runtime tools. |
 | `--purge` | Remove Lando-owned apps, the managed VM, runtime tools, and data roots after confirmation. |
+| `--undo` | With --purge, also undo this recorded host change, such as provider-lando:enable-linger (repeatable; `all` for every one). |
 | `--yes, -y` | Confirm destructive uninstall execution after reviewing the plan. |
 
 ## `lando meta:update`
@@ -1288,7 +1850,8 @@ Flags:
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
 | `--dry-run` | Verify update metadata without replacing the binary. |
-| `--only` | Update only core or registry-installed plugins. (one of `core`, `plugins`) |
+| `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`
 
@@ -1298,7 +1861,7 @@ Aliases: `lando --version`, `lando -v`, `lando version`
 
 ## `lando meta:x`
 
-One-shot package execution via BunSelfRunner.x (bunx-equivalent).
+Run a package with the embedded Bun executable (bunx-equivalent).
 
 Aliases: `lando x`
 
@@ -1307,3 +1870,65 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `spec` | Package spec (e.g. prettier@latest, @astrojs/cli) |
+
+## `lando profile:list`
+
+List the PHP requests and scripts XHProf profiled, newest first.
+
+Provided by `@lando/service-lando`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--limit` | Number of runs to show, 1 to 1000. |
+
+## `lando profile:show`
+
+Show which functions took the time in a PHP profile, and what called them.
+
+Provided by `@lando/service-lando`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Run id from `lando profile:list`. The newest run when omitted. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--function` | Show only this function, with the functions that call it and the functions it calls. |
+| `--limit` | Number of functions, callers, or callees to show, 1 to 1000. |
+| `--sort` | Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
+
+## `lando schedule:list`
+
+List scheduled jobs with their next run, last run, and scheduler state.
+
+Provided by `@lando/schedule`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--service` | Limit the list to one service. |
+
+## `lando schedule:run`
+
+Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.
+
+Provided by `@lando/schedule`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Job name unique within the service. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--service` | Parent service when the job name is used more than once. |

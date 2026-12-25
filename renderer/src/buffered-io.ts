@@ -1,3 +1,4 @@
+import type { ColorMode } from "@lando/sdk/schema";
 import type { RendererIO } from "./io.ts";
 
 export interface BufferedRendererIO extends RendererIO {
@@ -12,6 +13,9 @@ export interface BufferedRendererIO extends RendererIO {
 }
 
 export interface BufferedRendererIOOptions {
+  readonly stdin?: string | Uint8Array;
+  readonly stdinIsTTY?: boolean;
+  readonly colorMode?: ColorMode;
   readonly stdoutIsTTY?: boolean;
   readonly stdoutColumns?: number | undefined;
   readonly isTTY?: boolean;
@@ -37,15 +41,34 @@ const concatBytes = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
 export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}): BufferedRendererIO => {
   const stdoutChunks: Uint8Array[] = [];
   const stderrChunks: Uint8Array[] = [];
+  const writeStderr = (chunk: string | Uint8Array): boolean => {
+    stderrChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
+    return true;
+  };
   const listeners = new Set<(raw: string) => void>();
   return {
+    stdinIsTTY: options.stdinIsTTY === true,
+    // Only an explicit stdin replaces the host's; buffering output alone leaves stdin inherited.
+    ...(options.stdin === undefined
+      ? {}
+      : {
+          stdin: new ReadableStream<Uint8Array>({
+            start(controller) {
+              const input = options.stdin;
+              if (input !== undefined)
+                controller.enqueue(typeof input === "string" ? new TextEncoder().encode(input) : input);
+              controller.close();
+            },
+          }),
+        }),
     writeStdout: (chunk) => {
       stdoutChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
       return true;
     },
-    writeStderr: (chunk) => {
-      stderrChunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
-      return true;
+    writeStderr,
+    writePrompt: (chunk) => {
+      writeStderr(chunk);
+      return Promise.resolve(true);
     },
     stdout: () => new TextDecoder().decode(concatBytes(stdoutChunks)),
     stderr: () => new TextDecoder().decode(concatBytes(stderrChunks)),
@@ -54,6 +77,7 @@ export const createBufferedRendererIO = (options: BufferedRendererIOOptions = {}
     stdoutLines: () => splitLines(new TextDecoder().decode(concatBytes(stdoutChunks))),
     stderrLines: () => splitLines(new TextDecoder().decode(concatBytes(stderrChunks))),
     ...(options.isTTY === undefined ? {} : { isTTY: options.isTTY }),
+    ...(options.colorMode === undefined ? {} : { colorMode: options.colorMode }),
     ...(options.stdoutIsTTY === undefined ? {} : { stdoutIsTTY: options.stdoutIsTTY }),
     stdoutColumns: options.stdoutColumns,
     terminalColumns: options.terminalColumns,

@@ -1,0 +1,369 @@
+---
+id: drupal-contrib-workflow
+provider: test
+tags: [docs, recipes, drupal, drupal-contrib, php, phpunit]
+---
+
+# Run the Drupal contrib recipe
+
+Develop a Drupal module, theme, or profile in its own git repository, with a
+working Drupal site, tests, and linters around it. Lando keeps the Drupal site
+in a volume at `/app` and mounts your checkout into it at
+`web/<type>s/custom/<project>`, so Drupal core and `vendor/` never land in your
+repository. The trade-off is that a host IDE indexing the checkout cannot see
+those volume-only files.
+
+After setting up Lando, run these commands from the extension root on your host.
+The root must contain exactly one `*.info.yml`. This guide uses a module named
+`example` with `example.info.yml`. Substitute your extension's machine name.
+
+```sh
+lando init . --recipe drupal-contrib --name=example --yes --answer=project=example
+lando start
+lando drush status
+```
+
+The first `lando start` builds the Drupal site around your extension, which
+takes a few minutes while Composer downloads Drupal. Every later `lando start`,
+`lando restart`, and `lando rebuild` checks the site against your `.lando.yml`
+and `composer.json` and updates it only when something changed.
+`lando drush status` reports the Drupal version once the site is ready.
+
+`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`module`, and machine name `example`. The machine name must match the root
+info file. Pass `--answer=type=theme` or `--answer=type=profile` when that file
+says so. The site's webroot is always `/app/web`.
+
+## What the site contains
+
+The site's `composer.json` lives in the volume, not in your repository. It
+requires `drupal/core-recommended` and `drupal/core-dev` at the recipe's
+`drupal` version, plus Drupal Coder and a Drush release that still has
+`site:install`: Drush 12.5 or 13 for Drupal 11, and Drush's 14.x branch for
+[Drupal 12](#change-the-drupal-version). It also requires everything in your
+extension's `require` and `require-dev`, with your constraints. Lando
+doesn't install your extension as a Composer package: Drupal finds it at the
+mounted path. Your extension's `composer.json` is never changed.
+
+## Work in your IDE
+
+Open the extension checkout as the project. Core and the site's Composer
+dependencies live at `/app/web/core` and `/app/vendor` in the container,
+so host-side indexing, go-to-definition, and static analysis cannot resolve
+them from the checkout alone. The recipe's in-container PHPStan and PHPUnit
+tasks below have access to those dependencies.
+
+For Xdebug, enable it on `appserver` and map your local project root to
+the extension's actual container path, not `/app`. For the example module,
+that path is `/app/web/modules/custom/example`; see
+[the IDE setup guide](../tooling/xdebug-phpstorm.mdx#map-an-extension-checkout)
+for mappings for themes and profiles too.
+
+This mapping supports breakpoints in your extension. To index or step into
+core and dependencies on the host, the IDE also needs matching local source
+files. A separately maintained source copy may be useful as an IDE library,
+but it is not the running site and can become stale after a dependency
+sync. Lando does not currently create or refresh a host indexing copy for
+this recipe.
+
+## Run PHPUnit
+
+Run tests from the extension root. Paths are relative to where you run the
+command, the same as in your editor:
+
+```sh
+lando phpunit tests/src/Unit
+lando phpunit --filter ExampleUnitTest tests/src/Unit
+```
+
+The task uses Drupal core's PHPUnit configuration and runs as `www-data`.
+Kernel and browser tests use the recipe database. FunctionalJavascript tests
+drive the `chrome` service. The recipe bakes in the Chrome service and
+SIMPLETEST settings from
+[Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx), and
+browser output goes under `/app/web/sites/simpletest`.
+
+## Lint PHP
+
+`lando phpcs`, `lando phpcbf`, and `lando phpstan` also run from your current
+directory, so they read your extension's own `phpcs.xml.dist` and
+`phpstan.neon.dist`, the same files drupal.org CI uses. With those files in the
+extension root, run:
+
+```sh
+lando phpcs
+lando phpstan analyse
+```
+
+Without a PHP_CodeSniffer ruleset, `lando phpcs` and `lando phpcbf` check the
+extension root against Drupal and DrupalPractice, including Drupal's file types
+such as `.module` and `.info.yml`, and skip `node_modules` and `vendor`. Without
+a PHPStan config, a bare `lando phpstan` analyses the extension root at PHPStan's
+default level 0.
+
+## Add a dependency to your extension
+
+Add the package to your extension's `composer.json`. The next `lando start`
+installs it, or sync the site now. If Composer isn't installed on your host, run
+it in `appserver` from the extension root:
+
+```sh
+lando exec appserver -- composer require --no-update psr/clock:^1.0
+lando drupal-contrib-sync
+lando composer show psr/clock
+```
+
+`lando drupal-contrib-sync` brings the site in line with your `.lando.yml` and
+your extension's `composer.json`. It adds, changes, and removes only the
+requirements it manages: Drupal core, your extension's requirements, and Drush
+and Drupal Coder. Packages you add to the site with `lando composer` keep their
+constraint. To pin Drush or Coder, require them in your extension's
+`composer.json`, because the sync puts a hand-edited managed package back. When
+nothing changed, it reports that the site is up to date without contacting
+Composer.
+
+## Change the Drupal version
+
+Set `recipe.options.drupal` in `.lando.yml` to a Drupal version, then restart.
+The value is a major such as `"11"` or `"12"`, or a major and minor such as
+`"11.4"`. Quote it so YAML keeps it a string: unquoted, `11.10` is the number
+11.1.
+
+Drupal 12 needs PHP 8.5 or newer, so moving to it changes both options. Keep
+the rest of the `recipe:` block:
+
+```yaml
+recipe:
+  id: drupal-contrib
+  options:
+    php: "8.5"
+    drupal: "12"
+```
+
+Restart, then check the Drupal and Drush versions:
+
+```sh
+lando restart
+lando drush status --field=drupal-version
+lando composer show drush/drush
+```
+
+The restart moves the appserver to PHP 8.5. The sync then moves
+`drupal/core-recommended` and `drupal/core-dev` to Drupal 12 and updates the
+rest of the site with them, because Drush and the test tools share Drupal's
+Symfony packages. This changes packages, not the database schema of an
+installed site.
+
+A major follows the newest release of that major: `"11"` requires Drupal core
+at `^11`. Add a minor to stay on one minor release, for example `"11.4"` to
+test against an older Drupal 11. Lando then requires `~11.4.0`, which takes
+patch releases of 11.4 and nothing newer.
+
+### Check what Drupal 12 needs
+
+If you set `drupal: "12"` and leave PHP at 8.4, the sync stops before it runs
+Composer and tells you to set `recipe.options.php` to 8.5 or newer. Fix the
+option and run `lando restart`.
+
+With PostgreSQL, Drupal 12 needs version 18. Choose `postgres:18` at init. The
+recipe's MariaDB and MySQL choices work with Drupal 12 as they are.
+
+Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so
+for Drupal 12 the sync requires Drush from its unreleased 14.x branch. That
+branch depends on packages with no stable release, so the sync also sets the
+site's Composer `minimum-stability` to `dev`. With `prefer-stable: true`, which
+the sync adds if the site lacks it, every other package stays on a stable
+release. Moving back to Drupal 11 leaves both settings in place.
+
+`lando phpunit` doesn't run on Drupal 12 yet. Drupal 12 release packages leave
+out core's test framework, so PHPUnit stops with
+`Cannot open bootstrap script "/app/web/core/tests/bootstrap.php"`. Follow
+[issue #3596](https://github.com/lando/v4-preview/issues/3596) for updates.
+
+## Inspect the generated services
+
+| Piece | What you get |
+| --- | --- |
+| `appserver` | `php:8.4`, webroot `/app/web`, the `site` volume at `/app`, your checkout at `/app/web/<type>s/custom/<project>`, Composer `2`, Apache on port `80`, and SIMPLETEST env; depends on `database` and `chrome` |
+| Events | `post-start` runs `lando drupal-contrib-sync` |
+| `database` | `type: mariadb:11.4` |
+| `chrome` | Selenium standalone Chromium for FunctionalJavascript tests |
+| Site tooling | `lando drush`, `lando dr`, `lando composer`, and `lando drupal-contrib-sync`, working directory `/app` |
+| Extension tooling | `lando phpunit`, `lando phpcs`, `lando phpcbf`, and `lando phpstan`, working directory: wherever you run them |
+
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
+`--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
+`--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
+want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
+and use `postgres:18` if you choose PostgreSQL. To change any of these after init,
+set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
+[Change recipe options after init](./recipe-options.mdx).
+
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`) and
+set `SIMPLETEST_BASE_URL` to `http://edge:{{ services.edge.port }}`. `edge` mounts the same `site`
+volume read-only, so it serves the files the sync installs. Both webserver
+choices set `uploadDirs: [sites/*/files]` on the service serving PHP.
+
+Add a Node service if a theme build needs npm. See
+[Compile PHP theme assets with Node](../services/node-theme-assets.mdx).
+
+## Install Drupal
+
+Install with Drush using the MariaDB credentials from `lando info`:
+
+```sh
+lando drush site:install standard \
+  --db-url='mysql://lando:lando@database/example' \
+  --site-name='Example' \
+  --account-name=admin \
+  --account-mail=admin@example.com \
+  -y
+```
+
+Match the database name in `--db-url` to the app name. Use host `database`,
+not `127.0.0.1`. For Postgres answers, use `pgsql://` and the password
+`lando info` shows.
+
+## Fix a failed sync
+
+`lando start` keeps the app running when the sync fails and prints a warning
+with the sync's output. If it reports a missing or mismatched extension, check that the checkout has exactly one root `*.info.yml`. In
+`.lando.yml`, set `recipe.options.project` to the filename without `.info.yml`
+and `recipe.options.type` to the file's `type` (`module`, `theme`, or
+`profile`). Keep the `recipe:` block, then move the mount and sync:
+
+```sh
+lando restart
+lando drupal-contrib-sync
+```
+
+If Composer fails, for example because your extension requires a package that
+conflicts with the Drupal version you chose, fix the requirement and run
+`lando drupal-contrib-sync` again. A failed sync puts the site's `composer.json`
+and `composer.lock` back the way they were, so the next run retries the same
+change. An interrupted first build resumes where it stopped.
+
+## Destroy the app
+
+This removes containers and networks. Omit `--keep-data` only if you also want to
+delete the Drupal site and database. The extension checkout stays on the host.
+
+```sh
+lando destroy --keep-data
+```
+
+## Verify the resolved config
+
+These checks initialize a contrib app and inspect the nested mount, Chrome
+service, site sync, and tooling. They do not download Drupal:
+
+<Guide>
+  <Scenario id="contrib-defaults" render>
+    <Step name="init">
+      <Variable name="appName" value="drupal-contrib-demo" display="example" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=example" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app/web\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/modules/custom/example" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "selenium/standalone-chromium:155.0-20261010" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "SIMPLETEST_DB" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"module\",\\s*\"example\",\\s*\"11\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"post-start\":\\s*\\[\\s*\\{\\s*\"task\":\\s*\"drupal-contrib-sync\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"cmd\":\\s*\\[\\s*\":drupal-local\",\\s*\"phpstan\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="contrib-theme-postgres" render>
+    <Step name="init">
+      <Variable name="appName" value="drupal-contrib-theme" display="hello" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=12" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.edge.type'" expect={{ stdout: "nginx\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="extension-journey" layer="e2e" timeout={1500000} render={false} reason="Exercise tests, linters, site install, and dependency sync on Drupal 11.4, then move the same site to PHP 8.5 and Drupal 12">
+    <Step name="init">
+      <UseFixture name="example-module" />
+      <Run command="lando init . --recipe drupal-contrib --name=contrib-journey --yes --answer=project=example --answer=drupal=11.4" />
+    </Step>
+    <Step name="test-and-lint">
+      <Run command="lando start" />
+      <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?11\\.4\\." } }} />
+      <Verify command="lando phpunit --filter ExampleUnitTest tests/src/Unit" expect={{ stdout: { regex: "OK \\(1 test" } }} />
+      <Verify command="lando phpunit tests/src/Kernel" expect={{ stdout: { regex: "(?:^|\\r?\\n)(?:OK \\(1 test, 1 assertion\\)|OK, but there were issues!\\r?\\nTests: 1, Assertions: 1, Deprecations: 1\\.)(?:\\r?\\n|$)" } }} />
+      <Verify command="lando phpunit tests/src/FunctionalJavascript" expect={{ stdout: { regex: "OK \\(1 test" } }} />
+      <Verify command="lando phpcs" />
+      <Verify command="lando phpstan analyse --no-progress" />
+    </Step>
+    <Hidden reason="Without a ruleset, phpcs checks the extension root against Drupal and DrupalPractice">
+      <Step name="lint-without-ruleset">
+        <Run command="lando exec appserver -- mv phpcs.xml.dist phpcs.xml.off" />
+        <Verify command="lando phpcs" />
+        <Run command="lando exec appserver -- mv phpcs.xml.off phpcs.xml.dist" />
+      </Step>
+    </Hidden>
+    <Step name="install-site">
+      <Run command="lando drush site:install standard --db-url=mysql://lando:lando@database/contrib-journey --site-name=Example --account-name=admin --account-mail=admin@example.com -y" />
+      <Verify command="lando drush status --field=bootstrap" expect={{ stdout: { regex: "Successful" } }} />
+    </Step>
+    <Step name="add-dependency">
+      <Run command="lando exec appserver -- composer require --no-update psr/clock:^1.0" />
+      <Run command="lando drupal-contrib-sync" />
+      <Verify command="lando composer show psr/clock --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"psr/clock\"" } }} />
+    </Step>
+    <Hidden reason="Drupal 12 on PHP 8.4: the sync stops before Composer and names the fix">
+      <Step name="php-gate">
+        <Run command={`lando exec appserver -- sed -i 's/drupal: .*/drupal: "12"/' .lando.yml`} />
+        <Verify command="lando drupal-contrib-sync" expectExit={1} expect={{ stderr: { regex: "Drupal 12 needs PHP 8\\.5 or newer; this appserver runs PHP 8\\.4\\. Set recipe\\.options\\.php to 8\\.5 or newer" } }} />
+        <Verify command="lando composer show drupal/core-recommended --format=json" expect={{ stdout: { regex: "\"versions\":\\s*\\[\\s*\"v?11\\." } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Edit recipe.options.php through the mounted checkout, as a reader edits .lando.yml">
+      <Step name="set-php-8-5">
+        <Run command="lando exec appserver -- sed -i '/php:/s/8.4/8.5/' .lando.yml" />
+      </Step>
+    </Hidden>
+    <Step name="restart-on-drupal-12">
+      <Run command="lando restart" />
+      <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^12\\." } }} />
+      <Verify command="lando composer show drush/drush" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 14\\.x-dev" } }} />
+    </Step>
+    <Step name="install-site-on-drupal-12">
+      <Run command="lando drush site:install standard --db-url=mysql://lando:lando@database/contrib-journey --site-name=Example --account-name=admin --account-mail=admin@example.com -y" />
+      <Verify command="lando drush status --field=bootstrap" expect={{ stdout: { regex: "Successful" } }} />
+      <Verify command="lando drupal-contrib-sync" expect={{ stdout: { regex: "is up to date" } }} />
+    </Step>
+    <Hidden reason="Tripwire for #3596: Drupal 12 release packages omit core/tests, so PHPUnit cannot bootstrap">
+      <Step name="phpunit-tripwire">
+        <Verify command="lando phpunit tests/src/Unit" expectExit={2} expect={{ stdout: { regex: "Cannot open bootstrap script" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Drupal contrib recipe](../../../recipes/drupal-contrib/README.mdx)
+- [Run the Drupal recipe](./drupal-workflow.mdx)
+- [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx)
+- [Change a Drupal stack after init](./drupal-stack-overrides.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)

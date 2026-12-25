@@ -19,15 +19,6 @@ export const promptValidationFields = {
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 } as const;
 
-export const choicesUnavailableFields = {
-  message: Schema.String,
-  promptName: Schema.String,
-  command: Schema.String,
-  kind: Schema.Literals(["command-failed", "unparseable", "empty"]),
-  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  exitCode: Schema.optional(Schema.Number),
-} as const;
-
 /** A required prompt could not be resolved without interaction (non-interactive mode). */
 export class InteractionRequiredError extends Schema.TaggedError<InteractionRequiredError>()(
   "InteractionRequiredError",
@@ -48,12 +39,6 @@ export class InteractionCancelledError extends Schema.TaggedError<InteractionCan
     promptName: Schema.optional(Schema.String),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
-) {}
-
-/** Dynamic prompt choices could not be resolved. */
-export class ChoicesUnavailableError extends Schema.TaggedError<ChoicesUnavailableError>()(
-  "ChoicesUnavailableError",
-  { ...choicesUnavailableFields },
 ) {}
 
 /** No interaction service was available to satisfy a prompt request. */

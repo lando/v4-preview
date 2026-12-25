@@ -1,54 +1,31 @@
+import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { APP_LABEL } from "@lando/container-runtime/labels";
 import { sameRealpath } from "@lando/paths";
-import { Effect } from "effect";
-
-import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncSessionSpec,
   fileSyncVolumeName,
-  plannedFileSyncSessions,
+  hasStructuralFileSyncCoverage,
 } from "@lando/sdk/schema";
 import type { AppliedFileSyncInspection } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 import { inspectAppliedPlan } from "./applied-state.ts";
 
-export const verifiedFileSyncSessions = (plan: AppPlan): ReadonlyArray<FileSyncSessionSpec> | undefined => {
-  const expected = plannedFileSyncSessions(plan);
-  if (expected === undefined || expected.length === 0 || plan.fileSync.length !== expected.length)
-    return undefined;
-  const seen = new Set<string>();
-  for (const { session } of plan.fileSync) {
-    const key = `${session.service}/${session.mountKey}`;
-    const mount = expected.find((candidate) => `${candidate.service}/${candidate.mountKey}` === key);
-    if (
-      mount === undefined ||
-      seen.has(key) ||
-      session.app.kind !== "user" ||
-      session.app.id !== plan.id ||
-      !sameRealpath(session.app.root, plan.root) ||
-      !sameRealpath(session.source, mount.source) ||
-      session.mode !== "two-way-safe" ||
-      session.permissions !== undefined ||
-      session.excludes.length !== mount.excludes.length ||
-      session.excludes.some((exclude, index) => exclude !== mount.excludes[index]) ||
-      session.target._tag !== "volume" ||
-      session.target.name !== mount.volumeName ||
-      session.target.path !== mount.targetPath
-    )
-      return undefined;
-    seen.add(key);
-  }
+export const verifiedFileSyncSessions = (
+  plan: AppPlanBase,
+): ReadonlyArray<FileSyncSessionSpec> | undefined => {
+  if (!hasStructuralFileSyncCoverage(plan, { pathEquals: sameRealpath })) return undefined;
   return plan.fileSync.map(({ session }) => session);
 };
 
-const expectedVolumeNames = (plan: AppPlan): ReadonlySet<string> =>
+const expectedVolumeNames = (plan: AppPlanBase): ReadonlySet<string> =>
   new Set(
     plan.fileSync.map(({ session }) => fileSyncVolumeName(plan.name, session.service, session.mountKey)),
   );
 
-const syncVolumeEvidence = (body: string, plan: AppPlan): "none" | "accelerated" | "unknown" => {
+const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelerated" | "unknown" => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -83,10 +60,11 @@ const syncVolumeEvidence = (body: string, plan: AppPlan): "none" | "accelerated"
 export const inspectAppliedFileSync = Effect.fnUntraced(function* (
   stateStore: PluginStateStore,
   api: Pick<PodmanApiClient, "request">,
-  plan: AppPlan,
+  plan: AppPlanBase,
 ): Effect.fn.Return<AppliedFileSyncInspection> {
   const prior = yield* inspectAppliedPlan(stateStore, plan.id);
-  if (prior.status === "unreadable") return { status: "unknown" } as const;
+  if (prior.status === "unreadable" || prior.status === "newer-version")
+    return { status: "unknown" } as const;
   if (prior.status === "readable") {
     if (prior.plan.id !== plan.id || prior.plan.root !== plan.root) return { status: "unknown" } as const;
     const sessions = verifiedFileSyncSessions(prior.plan);

@@ -1,0 +1,366 @@
+---
+id: dotenv-files
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [docs, services, dotenv, env, environment]
+---
+
+# Write service settings to a dotenv file
+
+Add `dotenv:` to a service and Lando writes the values you list into your app's `.env` each time the app starts. Your framework reads them from the file, and they never enter the container's process environment.
+
+Use it for settings another tool has to be able to replace. A value in the process environment wins over almost everything: PHPUnit won't replace it with a `phpunit.xml` `<env>` entry, and Laravel won't replace it from `.env`. A value in `.env` is a default that a test runner or your own later line can still change. For values that should win, keep using `environment:`.
+
+Run the commands on this page from the app directory on your host.
+
+## Declare the values
+
+Save this as `.lando.yml`:
+
+```yaml fixture="dotenv-seed/.lando.yml"
+name: dotenv-demo
+primary: web
+services:
+  web:
+    type: "php:8.4"
+    dotenv:
+      seed: .env.example
+      values:
+        DB_HOST: database
+        DB_PORT: "{{ services.database.port }}"
+        DB_DATABASE: "{{ services.database.creds.database }}"
+        DB_USERNAME: "{{ services.database.creds.user }}"
+        DB_PASSWORD: "{{ services.database.creds.password }}"
+  database:
+    type: "mariadb:11.4"
+```
+
+`values` is the only required key. Each name follows environment-variable syntax, and each value is text, a number, or a boolean. An expression such as `{{ services.database.port }}` is resolved first, so the file gets `3306`, not the expression. [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) lists what you can read from another service.
+
+`seed` names a file to copy when `.env` doesn't exist yet. Most frameworks ship one as `.env.example`. Save this beside the Landofile:
+
+```dotenv fixture="dotenv-seed/.env.example"
+APP_NAME=Demo
+APP_DEBUG=true
+DB_HOST=127.0.0.1
+```
+
+## Start the app
+
+```sh
+lando start
+```
+
+Lando writes the file before it creates any container and tells you so: `Lando created .env from .env.example and added its settings block.` Open `.env`:
+
+```dotenv
+APP_NAME=Demo
+APP_DEBUG=true
+DB_HOST=127.0.0.1
+
+# >>> lando:dotenv >>>
+# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.
+DB_DATABASE=dotenv-demo
+DB_HOST=database
+DB_PASSWORD=lando
+DB_PORT=3306
+DB_USERNAME=lando
+# <<< lando:dotenv <<<
+```
+
+The copied lines come first. Lando's values follow, sorted by name, between two marker lines. `DB_HOST` now appears twice. phpdotenv, the loader Laravel and most PHP frameworks use, takes the last line for a name, so the app connects to `database`. If your app uses a different loader, check how it treats a repeated name.
+
+`lando restart` and `lando rebuild` write the block the same way. Lando appends the block when it is absent. Later starts update it in place, wherever it sits in the file, and leave the file alone when nothing changed.
+
+## Override a value
+
+Add your own line below the closing marker:
+
+```dotenv
+# <<< lando:dotenv <<<
+DB_HOST=replica.internal
+```
+
+Lando never changes anything outside its block, so that line stays and wins. Don't edit inside the block. The next start replaces the block with the values from the Landofile, and anything you added there is gone. To change what Lando writes, change `values` and run `lando start`. Lando then recreates the services that declare the file, so a long-running process picks up the new value. A start limited with `--service` recreates only the services it applies. The others pick up the change the next time they start.
+
+## Add the block to an existing `.env`
+
+When `.env` already exists without a block, Lando ignores `seed` and appends the block without changing your existing lines.
+
+If you delete the block, the next start appends it again.
+
+## Remove a declaration
+
+Delete the `dotenv:` block from the last service that declares a file, or point that service at a different file, and the next start removes Lando's block from the old file. Lando keeps your own lines, removes the one blank line it inserted before the block, and reports `Lando removed its settings block from .env.` Changing only the letter case of the file name is a rename to the same file on the default macOS and Windows filesystems, so Lando leaves the block in place; on a case-sensitive filesystem such as Linux, it is a different file and Lando retires the old one. A file that held only the block is left as an empty file. The block goes away because Lando compares the plan it applied last time with the plan it is starting.
+
+This does not reach back to a plan Lando never applied. After `lando destroy`, or on a checkout where Lando has no record of the app, the old block stays. Delete the fenced block and any leftover `NAME=value` lines Lando wrote yourself.
+
+## Keep secrets out of the file
+
+Lando refuses to write a value from a secret store into a project file. A literal value typed into the Landofile, such as the default `lando` database password, is written as is, because it's already in a file you share. Both of these fail before anything starts:
+
+- a value that is a secret reference, such as `API_TOKEN: '${secret:API_TOKEN}'`
+- an expression that reads a password stored as a secret, such as `{{ services.database.creds.password }}` when `database` sets `creds.password: '${secret:DB_PASSWORD}'`
+
+Remove the key from `dotenv.values` first, then deliver it through `environment:`, where Lando injects it when the container starts. Leaving it in both places keeps the failure. See [Use secret stores](../config/secret-stores.mdx). Check a Landofile without starting it:
+
+```sh
+lando app:config:lint
+```
+
+Lint reports the exact value, for example `services.web.dotenv.values.API_TOKEN`, with the fix.
+
+## Share one file between services
+
+Services that mount the same code read the same `.env`, such as a web server and a queue worker. Give each one a `dotenv:` block. Lando merges every declaration of a file into one block, and each declaring service the invocation applies is recreated when any of its values change.
+
+Two services can't give one name different values in the same file. Lint and start fail with `Services appserver and worker both keep QUEUE_CONNECTION in .env but disagree on its value.` Give the name one value, or point one service at its own file:
+
+```yaml
+services:
+  worker:
+    dotenv:
+      file: worker/.env
+      values:
+        QUEUE_CONNECTION: redis
+```
+
+## Fix a damaged block
+
+Start fails with `ManagedFileError` and reason `conflict` when a marker line is missing or appears twice, which usually means a merge or a partial paste cut the block in half. Lando can't tell which lines are its own, so it doesn't guess. The two marker lines are exactly these:
+
+```dotenv
+# >>> lando:dotenv >>>
+# <<< lando:dotenv <<<
+```
+
+Delete every copy of both lines from the file. Also delete the lines the old block left behind: the `# Lando rewrites this block` comment and the `NAME=value` lines Lando wrote. Then run `lando start`. With no marker left in the file, Lando appends a fresh block.
+
+## Know where Lando doesn't write
+
+Lando writes service dotenv files only for user apps. A scratch app and a global app both start normally, leave the file alone, and return a `LANDO_DOTENV_NOT_WRITTEN` warning for each declaring service. Set those values under `services.<name>.environment` for such an app.
+
+## Choose between `dotenv`, `environment`, and `env_file`
+
+| Key | Direction | Where the value lives | Who wins |
+| --- | --- | --- | --- |
+| `dotenv` | Lando writes a file | A block in `.env` in your app directory | A test runner, the process environment, or your own later line |
+| `environment` | Lando sets a variable | The container's process environment | The variable, over anything the app loads from `.env` |
+| `env_file` | Lando reads a file | The container's process environment | Same as `environment` |
+
+[Share env files across services](../landofile/env-overrides.mdx#share-env-files-across-services) covers `env_file`.
+
+## `dotenv` keys
+
+See the [dotenv fields](../../reference/schemas/service-dotenv-config.mdx) for their required keys and value types. Lando chooses `.env` when you omit `file`. Use an app-relative filename, not a Landofile. A missing seed is not an error.
+
+Lando quotes a value when it needs to: a value with spaces, `#`, or `"` is written in single quotes, and one that contains `'` is written in double quotes with `"`, `$`, and `\` escaped. With phpdotenv 5, your app reads back the text you wrote in the Landofile, with no `$` interpolation. Another loader may parse quotes differently, so check a value with special characters there.
+
+<Guide>
+  <Scenario id="decimal-values" render={false} reason="Regression for #3171: the written dotenv file uses decimal text for numeric values.">
+    <Step name="write-numeric-values">
+      <Run runtime="library" displayCode="lando start" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: decimal-dotenv",
+  "services:",
+  "  web:",
+  '    type: "php:8.4"',
+  "    dotenv:",
+  "      values:",
+  "        RATIO: 0.0000001",
+  "        BIG: 1000000000000000000000",
+  "        ZERO: -0",
+  "        HALF: 1.5",
+  '        TEXT: "1e-7"',
+  "",
+].join("\n")));
+const result = yield* context.runCli("lando start --format=json");
+expect(result.exitCode, result.stdout).toBe(0);
+const dotenv = yield* Effect.promise(() => Bun.file(join(context.testDir, ".env")).text());
+expect(dotenv.split("\n").filter(line => !line.startsWith("#") && line !== "")).toEqual([
+  "BIG=1000000000000000000000",
+  "HALF=1.5",
+  "RATIO=0.0000001",
+  "TEXT=1e-7",
+  "ZERO=0",
+]);
+}`} />
+    </Step>
+  </Scenario>
+  <Scenario id="seeded-file" timeout={120000} render>
+    <Step name="start">
+      <UseFixture name="dotenv-seed" />
+      <Run command="lando start" />
+      <Verify event="post-start" />
+    </Step>
+    <Hidden reason="Pin the whole file: seed bytes, one blank line, then the sorted block with resolved peer facts">
+      <Step name="file-content">
+        <Verify file="dotenv-seed/.env" expect={{ regex: "^APP_NAME=Demo\nAPP_DEBUG=true\nDB_HOST=127[.]0[.]0[.]1\n\n# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start[.] Put your own settings below it; later lines win[.]\nDB_DATABASE=dotenv-demo\nDB_HOST=database\nDB_PASSWORD=lando\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="start-again">
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="A second start and a restart leave exactly one block and announce no rewrite">
+      <Step name="one-block">
+        <Verify command="lando start" expect={{ stderr: { not: { regex: "settings block" } } }} />
+        <Verify command="lando restart" expect={{ stderr: { not: { regex: "settings block" } } }} />
+        <Verify file="dotenv-seed/.env" expect={{ regex: "^APP_NAME=Demo\nAPP_DEBUG=true\nDB_HOST=127[.]0[.]0[.]1\n\n# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start[.] Put your own settings below it; later lines win[.]\nDB_DATABASE=dotenv-demo\nDB_HOST=database\nDB_PASSWORD=lando\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="existing-file" render={false} reason="An existing .env keeps every byte and gains the block at the end; the seed is ignored">
+    <Step name="start">
+      <UseFixture name="dotenv-existing" />
+      <Verify command="lando start" expect={{ stderr: { regex: "Lando updated its settings block in [.]env[.]" } }} />
+      <Verify file="dotenv-existing/.env" expect={{ regex: "^APP_NAME=Mine\nMAIL_FROM=\"me@example[.]test\"\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n# <<< lando:dotenv <<<\n$" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="edited-block" render={false} reason="Edits inside the block are overwritten while lines above and below it survive">
+    <Step name="start">
+      <UseFixture name="dotenv-edited-block" />
+      <Run command="lando start" />
+      <Verify file="dotenv-edited-block/.env" expect={{ regex: "^APP_NAME=Mine\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n# <<< lando:dotenv <<<\nMAIL_MAILER=log\n$" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stub-left-alone" render={false} reason="A file holding only the Lando block is left alone, and the seed is not copied into it">
+    <Step name="start">
+      <UseFixture name="dotenv-stub" />
+      <Run command="lando start" />
+      <Verify file="dotenv-stub/.env" expect={{ regex: "^# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n# <<< lando:dotenv <<<\n$" }} />
+      <Verify command="lando start" expect={{ stderr: { not: { regex: "settings block" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="broken-fence" render={false} reason="A block with no closing marker fails start with a remediation and leaves the file untouched">
+    <Step name="start">
+      <UseFixture name="dotenv-broken-fence" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="ManagedFileError" expect={{ regex: "\"message\":\\s*\"A file Lando manages has changes Lando cannot reconcile[.] [(][.]env[)]\"" }} />
+      <Verify errorTag="ManagedFileError" expect={{ regex: "\"reason\":\\s*\"conflict\"[\\s\\S]*\"path\":\\s*\"[.]env\"" }} />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "Delete the marker lines and any leftover lines of the old block" } }} />
+      <Verify file="dotenv-broken-fence/.env" expect={{ regex: "^APP_NAME=Mine\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_HOST=database\nDB_PORT=3306\n$" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="refusals" render={false} reason="Lint names the rule and the exact value for a secret reference, a secret-backed peer password, and two services that disagree">
+    <Step name="secret-value">
+      <UseFixture name="dotenv-secret-value" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]load\",\"reason\":\"unsupported-secret-reference\".*\"path\":\\[\"services\",\"web\",\"dotenv\",\"values\",\"API_TOKEN\"\\].*\"suggestion\":\"Lando never writes secret values into project files[.] Set services[.]web[.]environment[.]API_TOKEN" } }} />
+    </Step>
+    <Step name="secret-peer">
+      <UseFixture name="dotenv-secret-peer" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]expression\".*\"path\":\\[\"services\",\"web\",\"dotenv\",\"values\",\"DB_PASSWORD\"\\].*resolves to a secret reference.*services[.]web[.]environment[.]DB_PASSWORD", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "\"path\":\\s*\\[\"services\",\"web\",\"dotenv\",\"values\",\"DB_PASSWORD\"\\]" }} />
+    </Step>
+    <Step name="disagree">
+      <UseFixture name="dotenv-disagree" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]validation\".*\"path\":\\[\"services\",\"worker\",\"dotenv\",\"values\",\"QUEUE_CONNECTION\"\\].*Services appserver and worker both keep QUEUE_CONNECTION in [.]env but disagree on its value[.]", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "disagree on its value" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-not-written" render={false} reason="A scratch fork of an app that declares dotenv starts and returns one LANDO_DOTENV_NOT_WRITTEN warning naming the service and file">
+    <Step name="fork">
+      <UseFixture name="dotenv-seed" />
+      <Run command="lando scratch:start --fork --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
+      <Verify command="lando scratch:start --fork --name second --detach --format=json" expect={{ stdout: { regex: "\"code\":\"LANDO_DOTENV_NOT_WRITTEN\".*\"context\":\\{\"service\":\"web\",\"file\":\"[.]env\"\\}" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy {{capture:scratchId}} -y" />
+      <Run command="lando scratch:destroy second -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="quoted-values" render={false} reason="Every quoting form Lando writes is pinned as text, so the encoder cannot drift from what the e2e round trip proves">
+    <Step name="start">
+      <UseFixture name="dotenv-quoting" />
+      <Run command="lando start" />
+      <Verify file="dotenv-quoting/.env" expect={{ regex: "^# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nBACKSLASH='C:\\\\new'\nCOUNT=3\nDOLLAR='cost \\$5'\nDOUBLE='say \"hi\"'\nEMPTY=\"\"\nFLAG=true\nHASHED='a #b'\nMIXED=\"it's \\\\\"\\\\\\$HOME\\\\\" \\\\\\\\n #x\"\nPLAIN=plain-value_1\nSINGLE=\"it's\"\nSPACED='two words'\n# <<< lando:dotenv <<<\n$" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="phpdotenv-round-trip" layer="e2e" timeout={600000} render={false} reason="phpdotenv reads back each quoted value as authored, and a deleted or edited block is restored on restart in a real mounted app">
+    <Step name="start">
+      <UseFixture name="dotenv-quoting" />
+      <Run command="lando start" />
+      <Run command="lando exec web -- composer require vlucas/phpdotenv --no-interaction --no-progress" />
+    </Step>
+    <Step name="round-trip">
+      <Verify command="lando exec web -- php read-dotenv.php" expect={{ stdout: { regex: "\"BACKSLASH\":\"C:\\\\\\\\new\",\"COUNT\":\"3\",\"DOLLAR\":\"cost \\$5\",\"DOUBLE\":\"say \\\\\"hi\\\\\"\",\"EMPTY\":\"\",\"FLAG\":\"true\",\"HASHED\":\"a #b\",\"MIXED\":\"it's \\\\\"\\$HOME\\\\\" \\\\\\\\n #x\",\"PLAIN\":\"plain-value_1\",\"SINGLE\":\"it's\",\"SPACED\":\"two words\"" } }} />
+      <Verify command="lando exec web -- printenv PLAIN" expectExit={1} />
+    </Step>
+    <Step name="edited-block">
+      <Run command="lando exec web -- sed -i 's/^PLAIN=.*/PLAIN=edited/' .env" />
+      <Run command="lando restart" />
+      <Verify command="lando exec web -- grep -c '^PLAIN=plain-value_1$' .env" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Step name="deleted-block">
+      <Run command="lando exec web -- sed -i '/lando:dotenv >>>/,/lando:dotenv <<</d' .env" />
+      <Verify command="lando exec web -- grep -c lando:dotenv .env" expectExit={1} />
+      <Run command="lando restart" />
+      <Verify command="lando exec web -- grep -c '^# >>> lando:dotenv >>>$' .env" expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Verify command="lando exec web -- php read-dotenv.php" expect={{ stdout: { regex: "\"PLAIN\":\"plain-value_1\",\"SINGLE\":\"it's\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+  <Scenario id="retired-file" render={false} reason="Removing the last declaration returns the file to its seed bytes and reports the removal">
+    <Step name="start">
+      <UseFixture name="dotenv-seed" />
+      <Run command="lando start" />
+      <Verify file="dotenv-seed/.env" expect={{ regex: "# >>> lando:dotenv >>>" }} />
+    </Step>
+    <Step name="retire">
+      <Run command="lando app:config:unset services.web.dotenv" />
+      <Verify command="lando start" expect={{ stderr: { regex: "Lando removed its settings block from [.]env[.]" } }} />
+      <Verify file="dotenv-seed/.env" expect={{ regex: "^APP_NAME=Demo\nAPP_DEBUG=true\nDB_HOST=127[.]0[.]0[.]1\n$" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+</Guide>
+
+## Next
+
+- [Override config with env](../landofile/env-overrides.mdx)
+- [Configuration expressions](../landofile/expressions.mdx)
+- [Run Laravel tests](../recipes/laravel-testing.mdx)

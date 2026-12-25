@@ -4,9 +4,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
-import { Effect } from "effect";
-
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
 import {
   NFT_MANIFEST,
@@ -673,6 +672,9 @@ describe("NFT_MANIFEST", () => {
 describe("setupProviderLando nft helper", () => {
   test("provisions nft into the linux runtime bin during setup", async () => {
     const { setupProviderLando } = await import("../src/setup.ts");
+    const { catatonitFixture, installCatatonitFixture } = await import("./fixtures/catatonit.ts");
+    const { TEST_INSTALLED_RUNTIME_VERSION } = await import("./support/installed-runtime-fixture.ts");
+    const helper = catatonitFixture();
     const root = await mkdtemp(join(tmpdir(), "lando-setup-nft-"));
     const runtimeBinDir = join(root, "runtime", "bin");
     const runtimeConfigDir = join(root, "runtime", "config");
@@ -686,6 +688,8 @@ describe("setupProviderLando nft helper", () => {
 
     try {
       await mkdir(runtimeBinDir, { recursive: true });
+      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), TEST_INSTALLED_RUNTIME_VERSION);
+      await installCatatonitFixture(runtimeBinDir, helper);
       await Effect.runPromise(
         setupProviderLando({
           platform: "linux",
@@ -694,6 +698,7 @@ describe("setupProviderLando nft helper", () => {
           runtimeBinDir,
           runtimeConfigDir,
           nftArtifactDownload: download,
+          _catatonitPackage: helper.pkg,
           nftCacheDir: join(root, "nft-downloads"),
           stateDir: join(root, "state"),
         }),

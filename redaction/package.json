@@ -1,25 +1,35 @@
 {
   "name": "@lando/redaction",
   "description": "Private canonical redaction service implementation for Lando runtimes.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "redaction"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./service": "./src/service.ts"
+    "./attributed-payload": "./src/attributed-payload.ts",
+    "./service": "./src/service.ts",
+    "./line-stream": "./src/line-stream.ts",
+    "./live-hold-timer": "./src/live-hold-timer.ts",
+    "./live-channel": "./src/live-channel.ts",
+    "./plan-values": "./src/plan-values.ts",
+    "./provider-error": "./src/provider-error.ts",
+    "./provider-details": "./src/provider-details.ts",
+    "./container-values": "./src/container-values.ts",
+    "./delivered-secrets": "./src/delivered-secrets.ts",
+    "./source-url": "./src/source-url.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "redaction"],
@@ -30,7 +40,7 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "test": "bun test ./test",
-    "typecheck": "tsc -b"
+    "test": "bun --cwd=.. test ./redaction/test",
+    "typecheck": "bun check --no-script -b -i"
   }
 }

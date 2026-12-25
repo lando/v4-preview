@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
+import { landoServiceStoreName } from "@lando/sdk/schema";
 import type { ServiceFeatureContext } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 import { landoEnvFeature } from "../src/features/env.ts";
 
@@ -15,25 +15,33 @@ const featureContext = (config: Readonly<Record<string, unknown>> = {}) => {
     appName: "myapp",
     appRoot: "/srv/apps/myapp",
     normalizedConfig: {},
+    authoredMounts: [],
     config,
+    serviceStoreName: (role) => landoServiceStoreName("myapp", "web", role),
     addEnv(name, value) {
       env[name] = value;
     },
+    defaultEnvFromPrimaryRouteHostname() {},
     addMount() {},
     setAppMount() {},
     addBuildStep() {},
     addExtension() {},
     addStorage() {},
+    addDependencyEnvironment() {},
     addDependency() {},
     addHostAlias() {},
     setHealthcheck() {},
     setReadiness() {},
+    setListenerAuthority() {},
+    setDataVersion() {},
     setCerts() {},
     setEntrypoint() {},
     setCommand() {},
+    setInit() {},
     setArtifact() {},
     setUser() {},
     setWorkingDirectory() {},
+    setDocumentRoot() {},
   };
 
   return { ctx, env };

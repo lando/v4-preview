@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
-import { lempDecomposer } from "../../src/recipes/builtin/lemp/decomposer.ts";
-import { lempRecipeYaml } from "../../src/recipes/builtin/lemp/manifest.ts";
-import { lempProducer, lempSnapshot } from "../../src/recipes/builtin/lemp/snapshot.ts";
+import { Effect, Result } from "effect";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+
+const {
+  decomposer: lempDecomposer,
+  producer: lempProducer,
+  snapshot: lempSnapshot,
+  manifest,
+} = bundledRecipe("lemp");
 
 const validInput: RecipeDecomposeInput = {
   producer: lempProducer,
@@ -23,38 +24,33 @@ const missingRecipeInput: RecipeDecomposeInput = {
   producer: { ...lempProducer, recipeId: "missing" },
 };
 const decomposer = lempDecomposer({
-  redactor: { redactString: (text) => text, redactValue: (value) => value },
+  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
 });
 const authoring = {
   runtime: 4,
+  primary: "appserver",
   services: {
     web: {
       type: "nginx",
-      primary: false,
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     },
     appserver: {
       type: "php:{{ recipe.php }}",
-      primary: true,
-      framework: "none",
       via: "fpm",
       webroot: ".",
-      dependsOn: ["database"],
+      depends_on: ["database"],
     },
     database: { type: "mariadb" },
   },
   tooling: {
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
-    },
+    "create-project": createProjectTool,
     php: {
       service: "appserver",
       description: "Run the PHP CLI inside the appserver service.",
       cmds: ["php"],
+      wrapper: true,
     },
   },
 } as const;
@@ -72,14 +68,15 @@ describe("lemp decomposition", () => {
     )
       throw new TypeError("Expected object services");
     // Then nginx serves the shared webroot through the primary PHP-FPM service.
+    expect(fragment.primary).toBe("appserver");
     expect(fragment.services?.web).toMatchObject({
       type: "nginx",
-      primary: false,
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     });
-    expect(fragment.services?.appserver).toMatchObject({ primary: true, via: "fpm", webroot: "." });
+    expect(fragment.services?.web).not.toHaveProperty("uploadDirs");
+    expect(fragment.services?.appserver).toMatchObject({ via: "fpm", webroot: "." });
     expect(fragment.services?.appserver).not.toHaveProperty("routes");
   });
 
@@ -127,31 +124,24 @@ describe("lemp decomposition", () => {
 
   test("publishes exactly the declared file and post-init inventory", () => {
     // Given the published recipe YAML.
-    const raw = Bun.YAML.parse(lempRecipeYaml);
     // When decoded through the public manifest contract.
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(raw);
     // Then only the Landofile and the existing message are declared.
-    expect<unknown>(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." },
+    expect<unknown>(manifest.files).toEqual([]);
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring the LEMP stack up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
     expect(manifest.snapshot?.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
     });
     expect(manifest.snapshot?.defaults).toEqual({ php: "8.4" });
-    expect(lempRecipeYaml).toContain("default: '8.4'");
-    expect(lempRecipeYaml).toContain("value: '8.1'");
-    expect(lempRecipeYaml).toContain("value: '8.6'");
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
   });
 
-  test("publishes a self-consistent migratable snapshot", () => {
+  test("publishes a self-consistent migratable snapshot", async () => {
     // Given the schema-decoded published snapshot.
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(lempRecipeYaml));
     // When its canonical content identity is recomputed.
-    const digest = computeRecipeContentDigest(recipeContentDigestProjection(manifest));
+    const digest = await recompiledBundledDigest(manifest);
     // Then identity and migratability agree with the manifest.
     expect<unknown>(digest).toBe(manifest.snapshot?.identity.contentDigest);
     expect(manifest.snapshot?.identity.recipeId).toBe(manifest.id);

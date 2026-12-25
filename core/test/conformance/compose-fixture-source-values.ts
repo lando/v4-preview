@@ -129,20 +129,24 @@ export const normalizedSourceValue = (request: {
     }
     case "artifact-ref":
       return service.image;
-    case "configs": {
-      if (match.matrixPath === "configs") return service.configs;
-      const grant = service.configs?.[matchedIndex(match, "configs")];
-      return valueAt(grant, relativePath.replace(/^configs\[\d+\]\./u, ""));
+    case "configs":
+    case "secrets": {
+      const grants = service[assertion];
+      if (match.matrixPath === assertion) return grants;
+      return valueAt(
+        grants?.[matchedIndex(match, assertion)],
+        relativePath.replace(/^(?:configs|secrets)\[\d+\]\./u, ""),
+      );
     }
     case "dependencies": {
-      if (match.matrixPath === "depends_on") return service.dependsOn;
+      if (match.matrixPath === "depends_on") return service.depends_on;
       const dependencyName = relativePath.split(".")[1];
-      const dependency = service.dependsOn?.find((candidate) => candidate.service === dependencyName);
+      const dependency = service.depends_on?.find((candidate) => candidate.service === dependencyName);
       if (match.matrixPath === "depends_on.*") return dependency;
       return valueAt(dependency, match.matrixPath.slice("depends_on.*.".length));
     }
     case "environment":
-      if (match.matrixPath === "env_file") return service.envFile;
+      if (match.matrixPath === "env_file") return service.env_file;
       if (match.matrixPath === "environment") return service.environment;
       return requiredMapEntry(service.environment, relativePath.slice("environment.".length), match);
     case "healthcheck": {
@@ -188,10 +192,10 @@ export const normalizedSourceValue = (request: {
 export const preservedSourceValue = (match: ComposeDispositionMatch, service: ServiceConfig): unknown => {
   if (match.matrixPath === "depends_on.*.restart") {
     const dependencyName = serviceDocumentPath(match).split(".")[1];
-    return service.dependsOn?.find((candidate) => candidate.service === dependencyName)?.restart;
+    return service.depends_on?.find((candidate) => candidate.service === dependencyName)?.restart;
   }
   if (match.matrixPath === "healthcheck.start_interval")
-    return service.healthcheck === false ? undefined : service.healthcheck?.startInterval;
+    return service.healthcheck === false ? undefined : service.healthcheck?.start_interval;
   if (match.matrixPath.startsWith("volumes.tmpfs")) {
     const volume = service.volumes?.[matchedIndex(match, "volumes")];
     if (match.matrixPath === "volumes.tmpfs") return volume?.tmpfs;

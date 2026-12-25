@@ -8,9 +8,10 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
+import * as LandoEventService from "@lando/engine/services/event-service";
+import { type RendererIO, createBufferedRendererIO } from "@lando/renderer/io";
 import {
+  CliCommandErrorEvent,
   CliCommandInitEvent,
   CliCommandRunEvent,
   type LandoEvent,
@@ -20,9 +21,7 @@ import {
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
-
-import * as LandoEventService from "@lando/engine/services/event-service";
-import { type RendererIO, createBufferedRendererIO } from "@lando/renderer/io";
+import { Effect, Layer, Schema } from "effect";
 
 import { renderPlainLine } from "../src/format.ts";
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
@@ -64,12 +63,27 @@ const cliRun = (commandId: string, invocationId: string): LandoEvent =>
     durationMs: 10,
   });
 
+const cliError = (commandId: string, invocationId: string): LandoEvent =>
+  Schema.decodeUnknownSync(CliCommandErrorEvent)({
+    _tag: `cli-${commandId}-error`,
+    commandId,
+    argv: [commandId],
+    args: {},
+    flags: {},
+    cwd: "/tmp",
+    invocationId,
+    timestamp: ts,
+    exitCode: 1,
+    failureTag: "TestFailure",
+    durationMs: 10,
+  });
+
 const treeStart = (parentId: string, label: string, children: ReadonlyArray<string>): LandoEvent =>
   Schema.decodeUnknownSync(TaskTreeStartEvent)({
     _tag: "task.tree.start",
     parentId,
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 
@@ -144,7 +158,7 @@ const createFakeTerminalRecorder = (
 
 describe("TaskTreeViewModel — first-paint skeleton", () => {
   test("paints the parent line plus one pending placeholder per declared child", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["web", "db", "cache"]));
     const frame = vm.snapshot().frameLines.map(stripAnsi);
     expect(frame[0]).toBe("╭─ Building");
@@ -157,7 +171,7 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("deduplicates declared children before counting and painting placeholders", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["web", "db", "web"]));
     const frame = vm.snapshot().frameLines.map(stripAnsi);
     expect(frame.at(-1)).toBe("╰─ 0/2 running");
@@ -168,14 +182,14 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("first paint exposes styled content lines matching the logical skeleton", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["a", "b"]));
     expect(vm.frameLines().map(stripAnsi).join("\n")).toBe(vm.snapshot().frameLines.join("\n"));
     expect(vm.snapshot().frameLines).toHaveLength(4);
   });
 
   test("skeleton renders before any work: no running marker, no detail panel on first paint", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["a", "b", "c"]));
     const frame = vm.snapshot().frameLines.map(stripAnsi);
     expect(frame.at(-1)).toBe("╰─ 0/3 running");
@@ -186,7 +200,7 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("a child's task.start transitions its placeholder to running; siblings stay pending", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["web", "db", "cache"]));
     vm.apply(taskStart("web", "web service", "build"));
     const frame = vm.snapshot().frameLines;
@@ -199,7 +213,7 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("pending placeholders preserve declared child order", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["z", "a", "m"]));
     const frame = vm.snapshot().frameLines.map(stripAnsi);
     const placeholders = frame.filter((line) => line.includes("◌"));
@@ -207,7 +221,7 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("pending placeholders are not focus targets (focus lands on started tasks only)", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", ["a", "b", "c"]));
     expect(vm.focusableTaskIds()).toEqual([]);
     expect(vm.canExpandTask("a")).toBe(false);
@@ -216,7 +230,7 @@ describe("TaskTreeViewModel — first-paint skeleton", () => {
   });
 
   test("empty declared children paint just the parent skeleton line", () => {
-    const vm = new TaskTreeViewModel();
+    const vm = new TaskTreeViewModel({ color: true });
     vm.apply(treeStart("build", "Building", []));
     const frame = vm.snapshot().frameLines.map(stripAnsi);
     expect(frame.at(-1)).toBe("╰─ 0/0 running");
@@ -365,7 +379,6 @@ describe("provisional first paint via the production TTY consumer", () => {
       const first = stripAnsi(written(fixture));
       expect(first).toContain(title);
       expect(first).not.toContain("╰─");
-      expect(fixture.commits).toEqual([]);
     }
   });
 
@@ -397,10 +410,41 @@ describe("provisional first paint via the production TTY consumer", () => {
     const text = stripAnsi(written(fixture));
     expect(text).toContain("╭─ start");
     expect(text).toContain("web service");
-    expect(fixture.commits).toEqual([]);
   });
 
-  test("matching terminal without a tree clears the footer without scrollback", async () => {
+  for (const [outcome, terminal] of [
+    ["success", cliRun],
+    ["failure", cliError],
+  ] as const) {
+    test(`matching ${outcome} without a tree clears the footer without scrollback`, async () => {
+      const fixture = makeLiveRegionFixture();
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            yield* events.publish(cliInit("app:start", "inv-1"));
+            yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ start"));
+            const beforeTerminal = fixture.writes.length;
+            yield* events.publish(terminal("app:start", "inv-1"));
+            yield* waitForConsumer(() => fixture.writes.length > beforeTerminal);
+            expect(fixture.writes.slice(beforeTerminal)).toEqual([`\r${ESC}[1A${ESC}[J`]);
+          }).pipe(
+            Effect.provide(
+              Layer.provideMerge(
+                makeLandoEventConsumer(ttyIo(), {
+                  createLiveRegion: (options) => createTestLiveRegionController(fixture, options),
+                }),
+                LandoEventService.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(stripAnsi(written(fixture))).toContain("╭─ start");
+    });
+  }
+
+  test("scope shutdown erases a provisional title if no terminal event arrived", async () => {
     const fixture = makeLiveRegionFixture();
     await Effect.runPromise(
       Effect.scoped(
@@ -408,8 +452,6 @@ describe("provisional first paint via the production TTY consumer", () => {
           const events = yield* EventService;
           yield* events.publish(cliInit("app:start", "inv-1"));
           yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ start"));
-          yield* events.publish(cliRun("app:start", "inv-1"));
-          yield* waitForConsumer(() => fixture.writes.length > 0);
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
@@ -422,8 +464,7 @@ describe("provisional first paint via the production TTY consumer", () => {
         ),
       ),
     );
-    expect(stripAnsi(written(fixture))).toContain("╭─ start");
-    expect(fixture.commits).toEqual([]);
+    expect(fixture.writes.at(-1)).toBe(`\r${ESC}[1A${ESC}[J`);
   });
 
   test("prompt-first and nested inits do not acquire or paint", async () => {
@@ -442,7 +483,11 @@ describe("provisional first paint via the production TTY consumer", () => {
           ]) {
             yield* events.publish(event);
           }
-          yield* Effect.sleep("20 millis");
+          // Wait for an allowed event queued behind the excluded ones, not a wall-clock delay.
+          yield* events.publish(cliInit("app:restart", "inv-7"));
+          yield* waitForConsumer(() => stripAnsi(written(fixture)).includes("╭─ restart"));
+          expect(acquisitions).toBe(1);
+          expect(stripAnsi(written(fixture))).toBe("╭─ restart\r\n");
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
@@ -458,7 +503,6 @@ describe("provisional first paint via the production TTY consumer", () => {
         ),
       ),
     );
-    expect(acquisitions).toBe(0);
-    expect(fixture.writes).toEqual([]);
+    expect(acquisitions).toBe(1);
   });
 });

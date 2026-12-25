@@ -1,7 +1,6 @@
-import { Effect, type Scope, Stream } from "effect";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppId, AppPlan } from "@lando/sdk/schema";
+import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
+import type { AppId, AppPlanBase, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { planDataId } from "@lando/sdk/schema";
 import type {
   AppSelector,
   CommandSpec,
@@ -13,45 +12,52 @@ import type {
   ServiceExitResult,
   ServiceRuntimeInfo,
   ServiceSelector,
+  VolumeArchiveImportSpec,
   WaitForExitOptions,
 } from "@lando/sdk/services";
+import { Effect, type Scope, Stream } from "effect";
 
 import type { ProviderDataPlane } from "./data-plane.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
-export { readAppEnvironment } from "./app-environment.ts";
+
+export { readContainerSecrets } from "./container-secrets.ts";
 
 export interface ResolvedProviderOpsInput {
   readonly ctx: ProviderErrorContext;
-  readonly resolvePlan: (app: AppId) => Effect.Effect<AppPlan | undefined>;
-  readonly beforeMutation?: (app: AppId) => Effect.Effect<void, ProviderUnavailableError>;
+  readonly resolvePlan: (
+    app: AppId,
+  ) => Effect.Effect<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError>;
+  readonly beforeMutation?: (
+    app: AppId,
+  ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly noPlanError: (app: AppId, operation: string) => ProviderError;
-  readonly before?: Effect.Effect<void, ProviderError>;
-  readonly readAppEnvironment: RuntimeProviderShape["readAppEnvironment"];
+  readonly before?: (
+    operation: ResolvedProviderOperation,
+    plan?: AppPlanBase,
+    service?: ServiceName,
+  ) => Effect.Effect<void, ProviderError>;
+  readonly readContainerSecrets: RuntimeProviderShape["readContainerSecrets"];
   readonly service: {
-    readonly lifecycle: (
-      plan: AppPlan,
-      target: ServiceSelector,
-      action: "start" | "stop" | "restart",
-    ) => Effect.Effect<void, ProviderError>;
+    readonly restart: (plan: AppPlanBase, target: ServiceSelector) => Effect.Effect<void, ProviderError>;
     readonly resume?: NonNullable<RuntimeProviderShape["resume"]>;
     readonly suspend?: NonNullable<RuntimeProviderShape["suspend"]>;
     readonly waitForExit: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ServiceSelector,
       options?: WaitForExitOptions,
     ) => Effect.Effect<ServiceExitResult, ProviderError, Scope.Scope>;
     readonly exec: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ExecTarget,
       command: CommandSpec,
     ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
     readonly inspect: (
-      plan: AppPlan,
+      plan: AppPlanBase,
       target: ServiceSelector,
     ) => Effect.Effect<ServiceRuntimeInfo, ProviderError>;
   };
@@ -60,25 +66,27 @@ export interface ResolvedProviderOpsInput {
 
 export type ResolvedProviderOps = Pick<
   RuntimeProviderShape,
-  | "start"
-  | "stop"
   | "restart"
   | "resume"
   | "suspend"
   | "waitForExit"
   | "exec"
-  | "readAppEnvironment"
+  | "readContainerSecrets"
   | "execStream"
   | "inspect"
   | "run"
   | "runStream"
+  | "exportVolume"
+  | "importVolume"
   | "snapshotVolume"
   | "removeVolumeSnapshot"
   | "listVolumeSnapshots"
   | "restoreVolume"
   | "listVolumes"
   | "locateVolume"
+  | "volumeHolders"
   | "observeVolume"
+  | "observeBoundVolume"
   | "adoptVolume"
   | "removeVolume"
   | "copyToService"
@@ -86,9 +94,11 @@ export type ResolvedProviderOps = Pick<
   | "exportArtifact"
   | "importArtifact"
 >;
+export type ResolvedProviderOperation = keyof ResolvedProviderOps;
 
 export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): ResolvedProviderOps => {
-  const before = input.before ?? Effect.void;
+  const before = (operation: ResolvedProviderOperation, plan?: AppPlanBase, service?: ServiceName) =>
+    input.before?.(operation, plan, service) ?? Effect.void;
   const beforeMutation = (app: AppId) => input.beforeMutation?.(app) ?? Effect.void;
   const unavailable = (operation: string) =>
     new ProviderUnavailableError({
@@ -97,44 +107,41 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       message: `Provider data-plane operation ${operation} is unavailable.`,
       remediation: input.ctx.remediation,
     });
-  const resolve = <A, E extends ProviderError, R>(
-    app: AppId,
-    operation: string,
-    delegate: (plan: AppPlan) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, ProviderError | E, R> =>
+  const resolveTarget = <A, E extends ProviderError, R>(
+    target: AppSelector & { readonly service?: ServiceName },
+    operation: ResolvedProviderOperation,
+    delegate: (plan: AppPlanBase) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, ProviderError | E, R> => {
+    const observational =
+      operation === "inspect" ||
+      operation === "waitForExit" ||
+      operation === "observeVolume" ||
+      operation === "observeBoundVolume";
+    const supplied = target.plan;
+    const read =
+      supplied === undefined || observational || input.beforeMutation === undefined
+        ? input.resolvePlan(target.app).pipe(Effect.map((recorded) => supplied ?? recorded))
+        : beforeMutation(target.app).pipe(Effect.as(supplied));
+    return read.pipe(
+      Effect.flatMap((plan) =>
+        plan === undefined
+          ? Effect.fail(input.noPlanError(target.app, operation))
+          : before(operation, plan, target.service).pipe(Effect.flatMap(() => delegate(plan))),
+      ),
+    );
+  };
+  const withOptionalPlan = (target: ExecTarget) =>
     input
-      .resolvePlan(app)
+      .resolvePlan(target.app)
       .pipe(
-        Effect.flatMap((plan) =>
-          plan === undefined
-            ? Effect.fail(input.noPlanError(app, operation))
-            : before.pipe(Effect.flatMap(() => delegate(plan))),
+        Effect.map((plan) =>
+          target.plan !== undefined || plan === undefined ? target : { ...target, plan },
         ),
       );
-  const resolveTarget = <A, E extends ProviderError, R>(
-    target: AppSelector,
-    operation: string,
-    delegate: (plan: AppPlan) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, ProviderError | E, R> => {
-    const directPlan = target.plan;
-    const resolved =
-      directPlan === undefined
-        ? resolve(target.app, operation, delegate)
-        : before.pipe(Effect.flatMap(() => delegate(directPlan)));
-    return operation === "inspect" || operation === "waitForExit" || operation === "observeVolume"
-      ? resolved
-      : beforeMutation(target.app).pipe(Effect.andThen(resolved));
-  };
-  const withOptionalPlan = (target: ExecTarget): Effect.Effect<ExecTarget> =>
-    target.plan === undefined
-      ? input
-          .resolvePlan(target.app)
-          .pipe(Effect.map((plan) => (plan === undefined ? target : { ...target, plan })))
-      : Effect.succeed(target);
   const resolveTargetStream = <A, E extends ProviderError, R>(
     target: AppSelector,
-    operation: string,
-    delegate: (plan: AppPlan) => Stream.Stream<A, E, R>,
+    operation: ResolvedProviderOperation,
+    delegate: (plan: AppPlanBase) => Stream.Stream<A, E, R>,
   ): Stream.Stream<A, ProviderError | E, R> =>
     Stream.unwrap(resolveTarget(target, operation, (plan) => Effect.succeed(delegate(plan))));
   const requireDataPlane = (operation: string): Effect.Effect<ProviderDataPlane, ProviderUnavailableError> =>
@@ -145,22 +152,39 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
   ): Effect.Effect<Parameters<RuntimeProviderShape["run"]>[0], ProviderError> => {
     const owner = spec.owner;
     return owner === undefined
-      ? before.pipe(Effect.as(spec))
+      ? before(operation).pipe(Effect.as(spec))
       : resolveTarget(owner, operation, (plan) => Effect.succeed({ ...spec, owner: { ...owner, plan } }));
   };
 
+  const observeVolume = (
+    target: ServiceSelector,
+    destination: PortablePath,
+    expectedContainerId?: string,
+  ) => {
+    const operation = expectedContainerId === undefined ? "observeVolume" : "observeBoundVolume";
+    return resolveTarget(
+      target,
+      operation,
+      Effect.fnUntraced(function* (plan) {
+        const runtime = yield* input.service.inspect(plan, target);
+        if (
+          !runtime.containerId ||
+          (expectedContainerId !== undefined && runtime.containerId !== expectedContainerId)
+        )
+          return yield* unavailable(operation);
+        const dataPlane = yield* requireDataPlane(operation);
+        return yield* dataPlane.observeVolume({
+          app: planDataId(plan),
+          containerId: runtime.containerId,
+          destination,
+        });
+      }),
+    );
+  };
   return {
-    readAppEnvironment: input.readAppEnvironment,
-    start: Effect.fn("RuntimeProvider.start")(function* (target) {
-      return yield* resolveTarget(target, "start", (plan) => input.service.lifecycle(plan, target, "start"));
-    }),
-    stop: Effect.fn("RuntimeProvider.stop")(function* (target) {
-      return yield* resolveTarget(target, "stop", (plan) => input.service.lifecycle(plan, target, "stop"));
-    }),
+    readContainerSecrets: input.readContainerSecrets,
     restart: Effect.fn("RuntimeProvider.restart")(function* (target) {
-      return yield* resolveTarget(target, "restart", (plan) =>
-        input.service.lifecycle(plan, target, "restart"),
-      );
+      return yield* resolveTarget(target, "restart", (plan) => input.service.restart(plan, target));
     }),
     resume: Effect.fn("RuntimeProvider.resume")(function* (target, identity) {
       return yield* resolveTarget(target, "resume", () => {
@@ -187,25 +211,27 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     inspect: Effect.fn("RuntimeProvider.inspect")(function* (target) {
       return yield* resolveTarget(target, "inspect", (plan) => input.service.inspect(plan, target));
     }),
-    locateVolume: (ref) =>
+    locateVolume: (ref, options) =>
       requireDataPlane("locateVolume").pipe(
-        Effect.flatMap((dataPlane) => before.pipe(Effect.flatMap(() => dataPlane.locateVolume(ref)))),
+        Effect.flatMap((dataPlane) =>
+          (options?.metadataOnly ? Effect.void : before("locateVolume")).pipe(
+            Effect.andThen(dataPlane.locateVolume(ref, options)),
+          ),
+        ),
       ),
-    observeVolume: (target, destination) =>
-      resolveTarget(
-        target,
-        "observeVolume",
-        Effect.fn("RuntimeProvider.observeVolume")(function* (plan) {
-          const runtime = yield* input.service.inspect(plan, target);
-          if (!runtime.containerId) return yield* Effect.fail(unavailable("observeVolume"));
-          const dataPlane = yield* requireDataPlane("observeVolume");
-          return yield* dataPlane.observeVolume({
-            app: target.app,
-            containerId: runtime.containerId,
-            destination,
-          });
+    volumeHolders: (ref, lookup) =>
+      requireDataPlane("volumeHolders").pipe(
+        Effect.flatMap((dataPlane) =>
+          before("volumeHolders").pipe(Effect.flatMap(() => dataPlane.volumeHolders(ref, lookup))),
+        ),
+      ),
+    observeVolume: (target, destination) => observeVolume(target, destination),
+    ...(input.dataPlane === undefined
+      ? {}
+      : {
+          observeBoundVolume: (target, destination) =>
+            observeVolume(target, destination, target.expectedContainerId),
         }),
-      ),
     adoptVolume: (target, destination) =>
       resolveTarget(
         target,
@@ -216,7 +242,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           if (!runtime.containerId) return yield* Effect.fail(unavailable("adoptVolume"));
           const dataPlane = yield* requireDataPlane("adoptVolume");
           return yield* dataPlane.adoptVolume({
-            app: target.app,
+            app: planDataId(plan),
             containerId: runtime.containerId,
             destination,
             ownerRoot: plan.identity.appRoot,
@@ -235,11 +261,28 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           ),
         ),
       ),
+    exportVolume: (ref) =>
+      Stream.unwrap(
+        requireDataPlane("exportVolume").pipe(
+          Effect.flatMap((dataPlane) =>
+            before("exportVolume").pipe(Effect.map(() => dataPlane.exportVolume(ref))),
+          ),
+        ),
+      ),
+    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+      requireDataPlane("importVolume").pipe(
+        Effect.flatMap((dataPlane) =>
+          beforeMutation(spec.target.app).pipe(
+            Effect.andThen(before("importVolume")),
+            Effect.flatMap(() => dataPlane.importVolume(spec)),
+          ),
+        ),
+      ),
     snapshotVolume: (spec) =>
       requireDataPlane("snapshotVolume").pipe(
         Effect.flatMap((dataPlane) =>
           beforeMutation(spec.volume.app).pipe(
-            Effect.andThen(before),
+            Effect.andThen(before("snapshotVolume")),
             Effect.flatMap(() => dataPlane.snapshotVolume(spec)),
           ),
         ),
@@ -247,7 +290,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     removeVolumeSnapshot: (snapshot, options) =>
       requireDataPlane("removeVolumeSnapshot").pipe(
         Effect.flatMap((dataPlane) =>
-          (options?.startRuntime === false ? Effect.void : before).pipe(
+          (options?.startRuntime === false ? Effect.void : before("removeVolumeSnapshot")).pipe(
             Effect.flatMap(() => dataPlane.removeVolumeSnapshot(snapshot, options)),
           ),
         ),
@@ -256,24 +299,29 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       requireDataPlane("listVolumeSnapshots").pipe(
         Effect.flatMap((dataPlane) => dataPlane.listVolumeSnapshots()),
       ),
-    restoreVolume: (spec) =>
+    restoreVolume: <E = never>(
+      spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
+    ) =>
       requireDataPlane("restoreVolume").pipe(
         Effect.flatMap((dataPlane) =>
           beforeMutation(spec.target.app).pipe(
-            Effect.andThen(before),
-            Effect.flatMap(() => dataPlane.restoreVolume(spec)),
+            Effect.andThen(before("restoreVolume")),
+            Effect.flatMap(() => dataPlane.restoreVolume(spec, options)),
           ),
         ),
       ),
-    listVolumes: (filter) =>
+    listVolumes: (filter, options) =>
       requireDataPlane("listVolumes").pipe(
-        Effect.flatMap((dataPlane) => before.pipe(Effect.flatMap(() => dataPlane.listVolumes(filter)))),
+        Effect.flatMap((dataPlane) =>
+          before("listVolumes").pipe(Effect.flatMap(() => dataPlane.listVolumes(filter, options))),
+        ),
       ),
     removeVolume: (ref, expectedGeneration) =>
       requireDataPlane("removeVolume").pipe(
         Effect.flatMap((dataPlane) =>
           beforeMutation(ref.app).pipe(
-            Effect.andThen(before),
+            Effect.andThen(before("removeVolume")),
             Effect.flatMap(() => dataPlane.removeVolume(ref, expectedGeneration)),
           ),
         ),
@@ -284,7 +332,9 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           beforeMutation(target.app).pipe(
             Effect.andThen(withOptionalPlan(target)),
             Effect.flatMap((resolved) =>
-              before.pipe(Effect.flatMap(() => dataPlane.copyToService(resolved, spec))),
+              before("copyToService", resolved.plan).pipe(
+                Effect.flatMap(() => dataPlane.copyToService(resolved, spec)),
+              ),
             ),
           ),
         ),
@@ -295,7 +345,9 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
           Effect.flatMap((dataPlane) =>
             withOptionalPlan(target).pipe(
               Effect.flatMap((resolved) =>
-                before.pipe(Effect.map(() => dataPlane.copyFromService(resolved, spec))),
+                before("copyFromService", resolved.plan).pipe(
+                  Effect.map(() => dataPlane.copyFromService(resolved, spec)),
+                ),
               ),
             ),
           ),
@@ -304,12 +356,16 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     exportArtifact: (ref) =>
       Stream.unwrap(
         requireDataPlane("exportArtifact").pipe(
-          Effect.flatMap((dataPlane) => before.pipe(Effect.map(() => dataPlane.exportArtifact(ref)))),
+          Effect.flatMap((dataPlane) =>
+            before("exportArtifact").pipe(Effect.map(() => dataPlane.exportArtifact(ref))),
+          ),
         ),
       ),
     importArtifact: (data) =>
       requireDataPlane("importArtifact").pipe(
-        Effect.flatMap((dataPlane) => before.pipe(Effect.flatMap(() => dataPlane.importArtifact(data)))),
+        Effect.flatMap((dataPlane) =>
+          before("importArtifact").pipe(Effect.flatMap(() => dataPlane.importArtifact(data))),
+        ),
       ),
   };
 };

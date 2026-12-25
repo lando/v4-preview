@@ -1,11 +1,8 @@
 import { describe, expect, test } from "bun:test";
-
-import { Result, Schema, SchemaIssue } from "effect";
-import * as AST from "effect/SchemaAST";
-
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  AgentEnvConfig,
   DatasetBinding,
   GlobalConfig,
   IncludeEntry,
@@ -19,7 +16,10 @@ import {
   ToolingVar,
   formatValidationIssuePath,
   getJsonSchema,
+  getJsonSchemaWithDeprecations,
 } from "@lando/sdk/schema";
+import { Result, Schema, SchemaIssue } from "effect";
+import * as AST from "effect/SchemaAST";
 
 const SUPPORTED_TOOLING_FIELDS = [
   "service",
@@ -35,10 +35,11 @@ const SUPPORTED_TOOLING_FIELDS = [
   "flags",
   "args",
   "arguments",
+  "wrapper",
   "deprecated",
 ] as const;
 
-const MVP_COMPOSE_SUBSET = ["image", "ports", "environment", "volumes", "command", "dependsOn"] as const;
+const MVP_COMPOSE_SUBSET = ["image", "ports", "environment", "volumes", "command", "depends_on"] as const;
 
 const minimalLandofileFixture: typeof LandofileShape.Encoded = {
   name: "myapp",
@@ -49,12 +50,66 @@ const minimalLandofileFixture: typeof LandofileShape.Encoded = {
       environment: { NODE_ENV: "development" },
       volumes: ["./src:/app"],
       command: "npm start",
-      dependsOn: ["db"],
+      depends_on: ["db"],
     },
   },
 };
 
 describe("LandofileShape — schema gate", () => {
+  test.each(["nginx:latest", { source: "nginx:latest", tag: "web" }])(
+    "rejects service-level artifact %j at the authored boundary",
+    (artifact) => {
+      const result = Schema.decodeUnknownResult(LandofileShape)(
+        { name: "artifact-demo", services: { web: { type: "nginx", artifact } } },
+        { onExcessProperty: "error" },
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues).toContainEqual(
+          expect.objectContaining({
+            path: ["services", "web", "artifact"],
+            message: "Expected no excess property",
+          }),
+        );
+      }
+    },
+  );
+
+  test.each([
+    { image: "nginx:latest" },
+    { build: { context: ".", dockerfile: "Dockerfile" } },
+    { build: { dockerfile_inline: "FROM nginx" } },
+    { image: "nginx:latest", build: { artifact: ["echo built"] } },
+    { build: { context: ".", dockerfile: "Dockerfile", artifact: ["echo built"], prepare: ["echo prep"] } },
+  ])("accepts and round-trips image and build intent %j", (service) => {
+    const input = { name: "artifact-demo", services: { web: { type: "nginx", ...service } } };
+    const options = { onExcessProperty: "error" } as const;
+    const decoded = Schema.decodeUnknownSync(LandofileShape)(input, options);
+    const encoded = Schema.encodeSync(LandofileShape)(decoded, options);
+    expect(encoded.services?.web).toMatchObject(service);
+    expect(Schema.decodeUnknownSync(LandofileShape)(encoded, options)).toEqual(decoded);
+  });
+
+  test("collects an invalid user and each invalid port on one service", () => {
+    const result = Schema.decodeUnknownResult(LandofileShape)(
+      {
+        name: "demo",
+        services: { web: { type: "lando", user: "bad user", ports: ["invalid", "also invalid"] } },
+      },
+      { errors: "all", onExcessProperty: "error" },
+    );
+
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      const { issues } = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue);
+      expect(issues.map(({ path }) => path)).toEqual([
+        ["services", "web", "user"],
+        ["services", "web", "ports", 0],
+        ["services", "web", "ports", 1],
+      ]);
+    }
+  });
+
   test("include checksum is rejected with the usual unknown-key issue", () => {
     // Given
     const input = { includes: [{ source: "github:acme/shared", path: "web.yml", checksum: "ignored" }] };
@@ -175,20 +230,23 @@ describe("LandofileShape — schema gate", () => {
   test.each([
     ["scalar", "shared.env", ["shared.env"]],
     ["list", ["base.env", "local.env"], ["base.env", "local.env"]],
-  ] as const)("LandofileShape decodes top-level env_file from %s input", (_form, envFile, expected) => {
+  ] as const)("LandofileShape decodes top-level env_file from %s input", (_form, env_file, expected) => {
     // Given
-    const input = { name: "myapp", env_file: envFile };
+    const input = { name: "myapp", serviceDefaults: { env_file: env_file } };
 
     // When
     const decoded = Schema.decodeUnknownSync(LandofileShape)(input, { onExcessProperty: "error" });
 
     // Then
-    expect(decoded.env_file).toEqual(expected);
+    expect(decoded.serviceDefaults?.env_file).toEqual(expected);
   });
 
   test("LandofileShape accepts its canonical top-level env_file output on merged-layer decode", () => {
     // Given
-    const decoded = Schema.decodeUnknownSync(LandofileShape)({ name: "myapp", env_file: "shared.env" });
+    const decoded = Schema.decodeUnknownSync(LandofileShape)({
+      name: "myapp",
+      serviceDefaults: { env_file: "shared.env" },
+    });
 
     // When
     const decodedAgain = Schema.decodeUnknownSync(LandofileShape)(decoded, {
@@ -196,8 +254,10 @@ describe("LandofileShape — schema gate", () => {
     });
 
     // Then
-    expect(decodedAgain.env_file).toEqual(["shared.env"]);
-    expect(Schema.encodeUnknownSync(LandofileShape)(decodedAgain).env_file).toEqual(["shared.env"]);
+    expect(decodedAgain.serviceDefaults?.env_file).toEqual(["shared.env"]);
+    expect(Schema.encodeUnknownSync(LandofileShape)(decodedAgain).serviceDefaults?.env_file).toEqual([
+      "shared.env",
+    ]);
   });
 
   test("IncludeEntry still decodes the bare string form", () => {
@@ -232,7 +292,7 @@ describe("LandofileShape — schema gate", () => {
 
     for (const key of [
       "configs",
-      "env_file",
+      "serviceDefaults",
       "include",
       "includes",
       "networks",
@@ -261,7 +321,7 @@ describe("LandofileShape — schema gate", () => {
         volumes: { data: { name: "myapp-data" } },
         networks: { frontend: { name: "myapp-frontend" } },
         configs: { app_config: { file: "./config.json" } },
-        env_file: ["./shared.env"],
+        serviceDefaults: { env_file: ["./shared.env"] },
         secrets: {
           db_password: { file: "./.secrets/db-password" },
           api_token: { environment: "LANDO_SECRET_API_TOKEN" },
@@ -390,7 +450,7 @@ describe("LandofileShape — schema gate", () => {
 });
 
 describe("LandofileShape (MVP)", () => {
-  test.each([0, 70000, 1.5])("rejects service port %s outside the TCP port domain", (port) => {
+  test.each([0, 70000, 1.5])("rejects service port %d outside the TCP port domain", (port) => {
     const result = Schema.decodeUnknownResult(LandofileShape)({
       name: "port-test",
       services: { db: { type: "mysql", port } },
@@ -418,7 +478,7 @@ describe("LandofileShape (MVP)", () => {
       { type: "bind", source: "./src", target: "/app", readOnly: false, createHostPath: true },
     ]);
     expect(web.command).toBe("npm start");
-    expect(web.dependsOn).toEqual([{ service: "db" }]);
+    expect(web.depends_on).toEqual([{ service: "db" }]);
   });
 
   test("ServiceConfig exposes every MVP Compose-subset key as an optional field", () => {
@@ -641,7 +701,7 @@ describe("GlobalConfig (MVP)", () => {
   });
 
   test("agentEnv.enabled is documented as default true in the public schema", () => {
-    const jsonSchema = getJsonSchema("AgentEnvConfig") as {
+    const jsonSchema = getJsonSchemaWithDeprecations(AgentEnvConfig) as {
       readonly properties?: { readonly enabled?: { readonly default?: unknown } };
     };
     expect(jsonSchema.properties?.enabled?.default).toBe(true);
@@ -749,7 +809,7 @@ describe("LandofileShape — tooling: supported schema", () => {
     expect(decoded.tooling?.run?.flags?.loud?.boolean).toBe(true);
   });
 
-  test.each([-1, 0.5])("rejects argument order when it is %s", (order) => {
+  test.each([-1, 0.5])("rejects argument order when it is %d", (order) => {
     // Given
     const input = { tooling: { run: { args: { target: { order } } } } };
     // When
@@ -820,6 +880,18 @@ describe("LandofileShape — tooling: supported schema", () => {
     }
   });
 
+  test("tooling defaults vars accept only literals", () => {
+    const result = Schema.decodeUnknownResult(LandofileShape)({
+      toolingDefaults: { vars: { MODE: "dev", WHO: { sh: "whoami" } } },
+    });
+
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      const issues = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues;
+      expect(issues.map((row) => (row.path ?? []).join("."))).toEqual(["toolingDefaults.vars.WHO"]);
+    }
+  });
+
   test("decodes tooling tasks with cmd, cmds, service, description, and summary", () => {
     const decoded = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
@@ -839,7 +911,7 @@ describe("LandofileShape — tooling: supported schema", () => {
     expect(decoded.tooling?.test?.cmds).toEqual(["composer install", "phpunit"]);
   });
 
-  test("decodes supported `vars:` forms: literal, default, sh, and prompt", () => {
+  test("decodes supported `vars:` forms: literal and sh", () => {
     const decoded = Schema.decodeUnknownSync(LandofileShape)({
       tooling: {
         build: {
@@ -848,9 +920,8 @@ describe("LandofileShape — tooling: supported schema", () => {
             MODE: "dev",
             COUNT: 3,
             DEBUG: true,
-            ENV: { default: "development" },
+            ENV: "development",
             SHA: { sh: "git rev-parse HEAD" },
-            TAG: { prompt: "Enter the release tag" },
           },
         },
       },
@@ -859,9 +930,8 @@ describe("LandofileShape — tooling: supported schema", () => {
     expect(vars.MODE).toBe("dev");
     expect(vars.COUNT).toBe(3);
     expect(vars.DEBUG).toBe(true);
-    expect(vars.ENV).toEqual({ default: "development" });
+    expect(vars.ENV).toBe("development");
     expect(vars.SHA).toEqual({ sh: "git rev-parse HEAD" });
-    expect(vars.TAG).toEqual({ prompt: "Enter the release tag" });
   });
 
   test("strict decoding rejects unsupported task fields (`deps`)", () => {
@@ -895,12 +965,21 @@ describe("LandofileShape — tooling: supported schema", () => {
     }
   });
 
-  test("ToolingVar decodes literal, default, sh, and prompt forms", () => {
+  test("ToolingVar decodes literal and sh forms and rejects default and prompt", () => {
     expect(Schema.decodeUnknownSync(ToolingVar)("dev")).toBe("dev");
-    expect(Schema.decodeUnknownSync(ToolingVar)({ default: "latest" })).toEqual({ default: "latest" });
+    expect(Schema.decodeUnknownResult(ToolingVar)({ default: "latest" })._tag).toBe("Failure");
     expect(Schema.decodeUnknownSync(ToolingVar)({ sh: "git rev-parse HEAD" })).toEqual({
       sh: "git rev-parse HEAD",
     });
-    expect(Schema.decodeUnknownSync(ToolingVar)({ prompt: "Tag?" })).toEqual({ prompt: "Tag?" });
+    expect(Schema.decodeUnknownResult(ToolingVar)({ prompt: "Tag?" })._tag).toBe("Failure");
+  });
+
+  test("computed vars accept a target and sensitivity but no false opt-out", () => {
+    expect(
+      Schema.decodeUnknownSync(ToolingVar)({ sh: "git branch", service: ":host", sensitive: true }),
+    ).toEqual({ sh: "git branch", service: ":host", sensitive: true });
+    expect(Schema.decodeUnknownResult(ToolingVar)({ sh: "git branch", sensitive: false })._tag).toBe(
+      "Failure",
+    );
   });
 });

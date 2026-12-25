@@ -1,34 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
-import { parse } from "yaml";
-import { lampDecomposer } from "../../src/recipes/builtin/lamp/decomposer.ts";
-import { lampRecipeYaml } from "../../src/recipes/builtin/lamp/manifest.ts";
-import { lampProducer, lampSnapshot } from "../../src/recipes/builtin/lamp/snapshot.ts";
+import { Effect, Result } from "effect";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+
+const {
+  decomposer: lampDecomposer,
+  producer: lampProducer,
+  snapshot: lampSnapshot,
+  manifest,
+} = bundledRecipe("lamp");
 
 const defaults = { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." };
-const alternatives = { php: "8.1", database: "mysql:8.0", composer: "false", webroot: "/app/web" };
+const alternatives = { php: "8.1", database: "mysql:8.0", composer: false, webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: lampProducer, options: defaults, secrets: {} };
 const decomposer = lampDecomposer({
-  redactor: { redactString: (text) => text, redactValue: (value) => value },
+  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
 });
 const expectedServices = {
   appserver: {
     type: "php:{{ recipe.php }}",
-    primary: true,
-    framework: "none",
+    allowOverride: true,
     webroot: "{{ recipe.webroot }}",
     composer: "{{ recipe.composer }}",
     port: 80,
-    dependsOn: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+    depends_on: ["database"],
+    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };
@@ -36,6 +35,7 @@ const phpTool = {
   service: "appserver",
   description: "Run the PHP CLI inside the appserver service.",
   cmds: ["php"],
+  wrapper: true,
 };
 
 describe("lamp decomposition", () => {
@@ -59,18 +59,15 @@ describe("lamp decomposition", () => {
     const result = Effect.runSync(decomposer.decompose(validInput));
     // Then
     const provenance = { id: "lamp", version: "0.1.0", producer: lampProducer, options: defaults };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
         runtime: 4,
+        primary: "appserver",
         recipe: provenance,
         services: expectedServices,
         tooling: {
-          composer: {
-            service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
-          },
+          "create-project": createProjectTool,
           php: phpTool,
         },
       },
@@ -83,10 +80,11 @@ describe("lamp decomposition", () => {
     // When
     const { fragment, provenance } = Effect.runSync(decomposer.decompose(input));
     // Then
-    expect<unknown>(fragment).toEqual({
+    expect<unknown>(selectedFragment(fragment)).toEqual({
       runtime: 4,
+      primary: "appserver",
       recipe: provenance,
-      services: { ...expectedServices, appserver: { ...expectedServices.appserver, composer: false } },
+      services: expectedServices,
       tooling: { php: phpTool },
     });
     expect<unknown>(provenance.options).toEqual(alternatives);
@@ -97,12 +95,12 @@ describe("lamp decomposition", () => {
     ["php", "9.0"],
     ["database", false],
     ["database", "postgres:16"],
-    ["composer", false],
+    ["composer", "false"],
     ["composer", "3"],
     ["webroot", 42],
     ["webroot", "unsafe path"],
     ["webroot", "/app;bad"],
-  ] as const)("rejects %s=%s with a typed option path", (name, value) => {
+  ] as const)("rejects %s=%p with a typed option path", (name, value) => {
     // Given
     const input = { ...validInput, options: { ...defaults, [name]: value } };
     // When
@@ -117,22 +115,18 @@ describe("lamp decomposition", () => {
 
   test("publishes an explicit empty auxiliary inventory when decoding the manifest", () => {
     // Given / When
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(parse(lampRecipeYaml));
     // Then
-    expect<unknown>(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect<unknown>(manifest.postInit).toEqual([
-      { type: "message", text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
+    expect<unknown>(manifest.files ?? []).toEqual([]);
+    expect<unknown>(manifest.messages).toEqual([
+      { text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." },
     ]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a migratable snapshot with matching content identity", () => {
+  test("publishes a migratable snapshot with matching content identity", async () => {
     // Given
-    const manifest = Schema.decodeUnknownSync(RecipeManifest)(parse(lampRecipeYaml));
     // When
-    const digest = computeRecipeContentDigest(recipeContentDigestProjection(manifest));
+    const digest = await recompiledBundledDigest(manifest);
     // Then
     expect<unknown>(digest).toBe(manifest.snapshot?.identity.contentDigest);
     expect(manifest.snapshot?.identity.recipeId).toBe(manifest.id);

@@ -2,7 +2,7 @@
 id: eleventy-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, eleventy, static, node]
+tags: [docs, recipes, eleventy, static, node]
 ---
 
 # Run the Eleventy recipe
@@ -15,18 +15,13 @@ cd eleventy-demo
 lando start
 ```
 
-`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Eleventy declares no recipe options, so the only prompt is the app name. First start builds `builder` and `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
-## Install Eleventy, then build
+Init writes a `package.json` that lists `@11ty/eleventy` as a dev dependency. When `builder` starts, it installs the project's dependencies and then runs the `start` script, `eleventy --serve --port 8080`. You don't install Eleventy yourself, and nothing is fetched through `npx`. The `builder` URL answers once that install finishes. Follow it with `lando logs --service builder`.
 
-Init does not create Eleventy templates. Install into `builder`, then add a single entry page (one input that maps to `_site/index.html`, not both `index.md` and `index.html`):
+## Add a page, then build
 
-```sh
-lando npm init -y
-lando npm install @11ty/eleventy
-```
-
-Confirm tooling:
+Init does not create Eleventy templates. Add a single entry page (one input that maps to `_site/index.html`, not both `index.md` and `index.html`). First confirm the tooling:
 
 ```sh
 lando npm --version
@@ -41,23 +36,32 @@ printf '%s\n' '# Hello from Eleventy on Lando' > index.md
 lando eleventy
 ```
 
-That writes `_site/index.html`. The recipe already runs `npx @11ty/eleventy --serve --port 8080` on `builder`, so open the `builder` URL `lando info` prints (for example `https://builder.eleventy-demo.lndo.site` or the same host with a fallback port). That development server provides live reload.
+That writes `_site/index.html`. The `start` script already serves on `builder`, so open the `builder` URL `lando info` prints (for example `https://builder.eleventy-demo.lndo.site` or the same host with a fallback port). That development server provides live reload.
 
 Once a build has written `_site/`, the app hostname URL (the **web** entry from `lando info`, for example `https://eleventy-demo.lndo.site`) serves it through nginx. `web` ships with `webroot: _site`, so there's nothing to configure. Keep editing against the **builder** URL for live reload; nginx picks up the next `lando eleventy` build.
 
-Need a one-off rebuild while the development server keeps running? Use `lando eleventy`.
+Need a one-off rebuild while the development server keeps running? Use `lando eleventy`. It runs the Eleventy in your project's `node_modules` and never downloads one, so keep `@11ty/eleventy` in `package.json`.
+
+## Change dependencies or the package manager
+
+`builder` installs again each time its process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. To install without restarting, run `lando npm install`.
+
+The install and the `start` script both use the package manager `package.json` declares, and npm when it declares none. Add a `packageManager` entry for pnpm or Yarn and `builder` switches to it. See [Use your project's package manager](../services/node.mdx#use-your-projects-package-manager).
+
+If the install fails, Eleventy never starts. `lando logs --service builder` shows the package manager's error. Fix it, then run `lando restart`.
 
 ## See what the recipe writes
 
-Init writes `.lando.yml` only. Put an Eleventy app in after start.
+Init writes `.lando.yml` and `package.json`. Add your templates beside them.
 
 | Piece | What you get |
 | --- | --- |
-| `builder` | `node:lts`, port `8080`, command `npx @11ty/eleventy --serve --port 8080` |
-| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one route on both schemes |
-| Tooling | `lando eleventy` (`npx @11ty/eleventy`) and `lando npm` on `builder` |
+| `builder` | `node:lts`, port `8080`, command `[":node-install-run", "start"]`, which installs dependencies and then runs the `start` script |
+| `web` | `static:nginx` serving `_site/` from the app mounted at `/app`, one HTTPS route |
+| Tooling | `lando eleventy` on `builder`, which runs your project's installed `eleventy` binary. The `builder` service adds `lando npm` and `lando npx` |
+| `package.json` | Private package with `@11ty/eleventy` as a dev dependency, `start` set to `eleventy --serve --port 8080`, and `build` set to `eleventy` |
 
-`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS.
+`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 ## Init, start, and tear down
 
@@ -71,11 +75,13 @@ Init writes `.lando.yml` only. Put an Eleventy app in after start.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"builder\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8080" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "npx @11ty/eleventy --serve --port 8080" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"builder\":\\s*\\{[^}]*\"command\":\\s*\\[\\s*\":node-install-run\",\\s*\"start\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"eleventy\":\\s*\\{[^}]*\"cmd\":\\s*\\[\\s*\":node-local\",\\s*\"eleventy\"\\s*\\]" } }} />
+      <Verify file="{{appName}}/package.json" expect={{ regex: "\"start\":\\s*\"eleventy --serve --port 8080\"[\\s\\S]*\"build\":\\s*\"eleventy\"[\\s\\S]*\"@11ty/eleventy\":" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"static:nginx\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"_site\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"eleventy\":\\s*\\{[^}]*\"service\":\\s*\"builder\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"builder\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"builder\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -101,13 +107,13 @@ Init writes `.lando.yml` only. Put an Eleventy app in after start.
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
-- [Eleventy recipe](/recipes/eleventy/)
+- [Eleventy recipe](../../../recipes/eleventy/README.mdx)
 - [Serve a static site](../services/static.mdx)
 - [Add Node](../services/node.mdx)

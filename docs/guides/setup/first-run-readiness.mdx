@@ -3,7 +3,7 @@ id: first-run-readiness
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, setup, readiness]
+tags: [docs, setup, readiness]
 ---
 
 # Check first-run readiness
@@ -17,13 +17,37 @@ lando doctor
 
 The default provider is `lando` (managed Podman). Setup extracts a private runtime into Lando's own data directory, not into system Podman or Docker paths. On Linux that data root is `$XDG_DATA_HOME/lando` (`~/.local/share/lando`).
 
+## How the managed runtime stays isolated
+
+On Linux, each data root's managed runtime keeps its rootless Podman state (the pause process, user namespace handles, and temporary files) in its own private directory, `/run/user/<uid>/lando-<id>`. The id is derived from the data root's runtime path, so two data roots on one host never share a user namespace or a pause process, and neither shares one with system Podman. Lando creates that directory with mode 0700 inside a base directory that has to exist first: `/run/user/<uid>`, or your `XDG_RUNTIME_DIR` when `/run/user/<uid>` is missing or unusable.
+
+The base doesn't need mode 0700 itself. It has to be a directory you own that no other user can write to, because anyone who can write there could replace Lando's directory. Mode 0755 passes, and so does 0775 when the group is your own private group, as on Ubuntu and Debian. A directory every user can write to, such as `/tmp`, does not pass, even with its sticky bit. Lando checks the base the way you configured it: each symbolic link on the path and every directory above the base has to pass too, and a path that resolves into `/proc` is refused. The [write-privacy rule](../subsystems/doctor-walkthrough.mdx#check-that-landos-storage-is-private) has the details.
+
+When neither candidate works, `lando setup` stops with `Rootless Podman requires a private runtime directory base for your session.` Its remediation lists each directory it rejected with the reason and the fix, and the error's `details.candidates` carries the same list for scripts. `lando doctor` reports the same result ahead of time as the `managed-runtime-dir-base` check. It passes when a base works, including a fallback to `XDG_RUNTIME_DIR`, and warns with the rejected directory's `reason`, `path`, and `mode` when none does. When the problem is a directory above the base, the warning names that directory.
+
+Lando also won't take over an existing `lando-<id>` directory that a group or other users can write to, because someone else may already have put files in it. The error names the directory; remove it and run the command again, and Lando creates a fresh one. `lando poweroff` rechecks the base before it cleans up the runtime's pause process. If the base no longer passes, it skips that cleanup and warns.
+
+The managed Linux runtime starts both its service and `lando setup`'s Podman version check from a fixed environment rather than your shell's, without reading host Podman configuration. Variables that would redirect or reconfigure Podman, such as `CONTAINER_HOST`, `CONTAINER_CONNECTION`, `CONTAINERS_CONF_OVERRIDE`, and `PODMAN_CONNECTIONS_CONF`, never reach them. Lando does pass through proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and their lowercase forms), locale (`LANG`, `LANGUAGE`, `LC_*`, `TZ`), TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`), and the registry credential variables `REGISTRY_AUTH_FILE` and `DOCKER_CONFIG`.
+
+Registry credentials come from `REGISTRY_AUTH_FILE`, `DOCKER_CONFIG`, or `~/.docker/config.json`. Logins made with system Podman (`podman login`) land in system Podman's own runtime directory, so the managed runtime does not see them. Log in with `docker login`, or point `REGISTRY_AUTH_FILE` at the auth file you want the managed runtime to read.
+
+Setup fails fast in two cases. The managed socket lives at `<userDataRoot>/runtime/run/podman.sock`, and Linux caps a Unix socket path at 107 bytes, so the data root itself can be at most 83 bytes. Paths containing characters such as `=`, `%`, `#`, or spaces work within that 83-byte limit, while `?`, `:`, NUL, and line breaks are rejected up front. `lando setup` checks the length and characters before it downloads anything; when a path fails, setup reports why and asks you to point `LANDO_USER_DATA_ROOT` at a valid path of at most 83 bytes. `lando doctor` reports the same problems as a failed `managed-runtime-socket-path` check. The second case: if the runtime service exits while starting, setup fails at once instead of waiting for a readiness timeout and names `<userDataRoot>/runtime/run/service.log` to inspect.
+
+Running a command that needs the managed runtime, such as `lando start`, before you run `lando setup` also fails right away. Lando asks you to run `lando setup` without creating a partial `<userDataRoot>/runtime/` directory.
+
+When an older Lando build started the runtime service with your session's `XDG_RUNTIME_DIR`, the first command that needs the runtime moves it to the private directory. If containers from that older service are still running or paused, the command refuses, says how many are still running, and asks you to run `lando poweroff` first. Lando keeps their data; it only needs them stopped. After `lando poweroff`, the next `lando start`, `lando restart`, `lando rebuild`, scratch run, or `lando global:start` relaunches the managed runtime itself before it starts containers.
+
 ## When setup fails
 
-Default setup may fail on Alpha. Host prerequisites (uidmap, subuid/subgid ranges, cgroups) can block the managed runtime.
+Host prerequisites (uidmap, subuid/subgid ranges, cgroups delegation, a systemd user manager) can block the managed runtime. On Linux, setup installs or configures them itself after you approve, asking for administrator access through `sudo`. See [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access).
 
 If doctor or setup names a host prerequisite, fix it and rerun `lando setup`. Then run `lando doctor` again.
 
-Setup waits up to about 30 seconds for the SSH sidecar's agent to answer before recording the `shell` step as ready. An empty but reachable agent is ready too. A sidecar that cannot start, stops before answering, or never answers within that wait does not fail setup by itself. Setup prints a warning with the redacted cause and remediation, finishes everything else, and records `shell` as unavailable. Apps start without SSH agent forwarding until the agent answers. Fix the cause, then rerun `lando setup` to refresh the record. Later app starts also bring the sidecar up and wait for its agent, but `lando doctor` keeps showing setup's record until you rerun setup.
+Setup downloads the runtime bundle and, on Linux, a few pinned helper packages such as nftables. If a download drops, the connection is refused, the server stops sending data for a minute, or the server answers with a temporary error (HTTP 408, 429, 500, 502, 503, or 504), setup tries again, up to three attempts in total. The retry shows under the step that is running, for example `Retrying nftables_1.1.3-1_amd64.deb from https://deb.debian.org (attempt 2 of 3): the connection was reset (ECONNRESET).` If every attempt fails, only that step shows as failed, and the error names the file, the server, what happened, and how many attempts setup made. Check your network, VPN, or proxy settings, then rerun `lando setup`; downloads that already verified are reused. A certificate error is not retried: see [Read certificate errors](../config/corporate-network-trust.mdx#read-certificate-errors).
+
+If you interrupt setup, rerun `lando setup` before relying on its result. Setup saves progress in `<userDataRoot>/setup/readiness.json` with status `in-progress` until the run ends. A completed run records `ready`, `deferred` when an installation was postponed, or `failed` when a step failed or was unavailable. Doctor warns about `in-progress` and tells you to rerun setup, even if the provider step succeeded. A missing or corrupt readiness file provides no setup evidence; rerun setup to recreate it.
+
+After starting the SSH sidecar, setup waits up to about 30 seconds for the readiness command declared on the applied global service to pass before recording the `shell` step as ready. An empty identity list is a valid answer. If the sidecar cannot start or setup cannot prove readiness, setup warns, finishes its other steps, and records `shell` as unavailable. Apps can still start without SSH forwarding. `lando doctor --fix` can repair the live sidecar, but only a new setup run updates the saved result. See [how Lando checks the SSH sidecar](../subsystems/ssh-sidecar.mdx).
 
 On Linux, if the managed runtime still cannot install and you have working system Docker, run `lando setup --provider=docker` as the supported fallback.
 
@@ -31,11 +55,19 @@ Later commands stay on Docker without repeating the flag. See [What persists](./
 
 ## What doctor checks
 
-Doctor probes the managed runtime. If the runtime stopped, the next command that needs it starts it again.
+Doctor probes the managed runtime without launching it. On macOS and Windows, an absent API endpoint plus a managed machine inspected as stopped reports `idle (starts on demand)` and passes without setup remediation. Checks that need live containers are skipped; host-side checks continue. HTTP, protocol, permission, and timeout failures remain failures even if the machine appears stopped.
+
+On Linux and WSL, an absent API reports idle when Lando's shutdown receipt records a quiescent shutdown or comes from an earlier boot. Every runtime launch invalidates that evidence before starting the service. Doctor passes `selected-provider` for an idle runtime, and `lando list` reports apps as `stopped`. A missing or unreadable receipt, a launch during this boot without a completed shutdown, or live managed processes leaves runtime state unknown. A process scan alone cannot prove workloads stopped. Observation commands and `lando stop` do not launch the runtime.
+
+When the runtime is positively identified as idle, `lando stop` completes host-side cleanup without launching it. `lando destroy`, including `--root`, prepares the managed provider holding the app's resources whether it reports idle or its status cannot be read. That includes a crash, `wsl --terminate`, or the first poweroff after an upgrade without shutdown evidence. Lando waits for the runtime to answer before inspecting or removing resources; a preparation failure stops cleanup with that error. `lando apps:gc --prune` uses the same behavior. Observation commands such as `lando logs` never launch or repair a runtime; neither does `lando stop`.
 
 `lando poweroff` stops apps and then the managed runtime. Uninstall tears the runtime down before it removes Lando's private runtime directory.
 
-If doctor reports an orphaned runtime process, follow the printed remediation.
+On Linux, the `managed-runtime-container-cgroups` check reports whether the managed runtime gives each container its own cgroup, which `deploy.resources` limits need. Lando starts the runtime in a systemd user scope when a systemd user manager runs for you. On a headless server, over SSH without a login session, or on a CI runner, there may be none: `lando setup` then offers to enable lingering, which starts a user manager without a login session and keeps it running after logout and reboot. Setup asks separately before doing it, and `--yes` does not approve it; pass `--enable-linger` to approve it in automation. If you decline, the check warns and names those options along with the manual `loginctl enable-linger $USER`. When your session has no [usable runtime directory](#how-the-managed-runtime-stays-isolated) (`/run/user/<uid>` or `XDG_RUNTIME_DIR`) either, the runtime cannot start at all, so setup requires lingering and stops before any download when you decline it or run without `--enable-linger`; see [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access). For a running runtime the check reports where the runtime runs now and how many running containers still share its cgroup because they were created before it moved into the scope; recreate those with `lando rebuild`. For an idle runtime it reports what the next launch will do. When the `lando` provider applies `deploy.resources`, `lando setup --smoke` also starts a limited container and checks that its cgroup holds the memory, process, CPU, and memory-reservation values it asked for.
+
+On Linux, the `managed-runtime-current` check compares the installed runtime with the one this Lando build installs. When yours is older it warns and names `lando setup`, which updates it; an older runtime keeps working. The check also reports whether the runtime's service schedules native healthchecks, which [Make start wait for your app](../services/wait-for-your-app.mdx#inspect-configuration-without-claiming-readiness) explains.
+
+If doctor reports an orphaned runtime process, follow the printed remediation. A rootless child of the verified managed service is part of that service, not an orphan. Doctor gives no kill advice when it cannot read the process ancestry.
 
 ## Verify
 
@@ -45,3 +77,131 @@ lando --version
 ```
 
 Doctor should name the provider you are on.
+
+<Guide>
+  <Scenario id="saved-shell-readiness" render={false} reason="Check how doctor reports a saved setup warning without running setup.">
+    <Step name="read-saved-shell-result">
+      <Run runtime="library" displayCode="lando doctor --section provider --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/host/data/setup/readiness.json", JSON.stringify({
+  status: "failed",
+  providerId: "lando",
+  updatedAt: "2026-01-01T00:00:00Z",
+  steps: [{ id: "shell", status: "unavailable", evidence: "The SSH agent did not answer." }],
+})));
+const run = yield* context.runCli(["doctor", "--section", "provider", "--format=json"]);
+const report = JSON.parse(run.stdout);
+expect(report.result.checks).toContainEqual(expect.objectContaining({
+  name: "setup-readiness",
+  status: "warn",
+  context: expect.objectContaining({ lastFailedStep: "shell", stepShell: "unavailable" }),
+}));`} />
+    </Step>
+  </Scenario>
+  <Scenario id="older-managed-runtime" platforms={["linux"]} render={false} reason="Check that doctor warns with lando setup when the installed managed runtime is older than this build's.">
+    <Step name="read-older-runtime">
+      <Run runtime="library" displayCode="lando doctor --section provider --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/host/data/runtime/bin/.runtime-installed-version", "0.1.0\n"));
+const run = yield* context.runCli(["doctor", "--section", "provider", "--format=json"]);
+const report = JSON.parse(run.stdout);
+expect(report.result.checks).toContainEqual(expect.objectContaining({
+  name: "managed-runtime-current",
+  status: "warn",
+  context: expect.objectContaining({ installedVersion: "0.1.0" }),
+  solutions: [expect.objectContaining({ description: expect.stringContaining("lando setup") })],
+}));`} />
+    </Step>
+  </Scenario>
+  <Scenario id="uninstalled-start-writes-no-runtime" platforms={["linux"]} render={false} reason="Verify lando start without setup fails with lando setup remediation and writes nothing under runtime/.">
+    <Step name="start-without-installed-runtime">
+      <Run runtime="library" displayCode="lando start --format=json" code={`const [{ existsSync }, { mkdtemp, rm }, { tmpdir }, { runCli }] = yield* Effect.promise(() =>
+  Promise.all([import("node:fs"), import("node:fs/promises"), import("node:os"), import("@lando/core/cli")]),
+);
+const shortRoot = yield* Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(Buffer.byteLength(tmpdir(), "utf8") <= 60 ? tmpdir() : "/tmp", "l4-"))),
+  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+);
+const appDir = join(context.testDir, "app");
+const dataRoot = join(shortRoot, "d");
+yield* Effect.promise(() =>
+  Bun.write(
+    join(appDir, ".lando.yml"),
+    "name: unset-runtime-check\nservices:\n  app:\n    image: busybox:1.37\n",
+  ),
+);
+const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+let exitCode = 0;
+yield* Effect.promise(() =>
+  runCli({
+    argv: ["start", "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd: appDir,
+      env: {
+        ...process.env,
+        LANDO_PROVIDER: "lando",
+        LANDO_USER_DATA_ROOT: dataRoot,
+        LANDO_USER_CACHE_ROOT: join(shortRoot, "c"),
+        LANDO_USER_CONF_ROOT: join(shortRoot, "f"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(shortRoot, "p"),
+        LANDO_SHELL_PROFILE: join(shortRoot, "profile"),
+      },
+      io,
+      setExitCode: (code) => { exitCode = code; },
+    },
+  }),
+);
+expect(exitCode).not.toBe(0);
+const lastLine = io.stdout().trim().split(String.fromCharCode(10)).at(-1) ?? "";
+const parsed = JSON.parse(lastLine);
+const envelope = parsed._tag === "result" ? parsed.envelope : parsed;
+expect(envelope.error).toMatchObject({
+  _tag: "ProviderUnavailableError",
+  message: expect.stringContaining("not installed"),
+  remediation: expect.stringContaining("lando setup"),
+});
+expect(existsSync(join(dataRoot, "runtime"))).toBe(false);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="invalid-data-root-characters" platforms={["linux"]} render={false} reason="Check that doctor fails managed-runtime-socket-path when LANDO_USER_DATA_ROOT contains a forbidden character.">
+    <Step name="doctor-reports-invalid-data-root-characters">
+      <Run runtime="library" displayCode="lando doctor --section provider --format=json" code={`const [{ mkdtemp, rm }, { tmpdir }, { runCli }] = yield* Effect.promise(() =>
+  Promise.all([import("node:fs/promises"), import("node:os"), import("@lando/core/cli")]),
+);
+const shortRoot = yield* Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(Buffer.byteLength(tmpdir(), "utf8") <= 55 ? tmpdir() : "/tmp", "l4-"))),
+  (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+);
+const dataRoot = join(shortRoot, "d?q");
+const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+let exitCode = 0;
+yield* Effect.promise(() =>
+  runCli({
+    argv: ["doctor", "--section", "provider", "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd: context.testDir,
+      env: {
+        ...process.env,
+        LANDO_PROVIDER: "lando",
+        LANDO_USER_DATA_ROOT: dataRoot,
+        LANDO_USER_CACHE_ROOT: join(shortRoot, "c"),
+        LANDO_USER_CONF_ROOT: join(shortRoot, "f"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(shortRoot, "p"),
+        LANDO_SHELL_PROFILE: join(shortRoot, "profile"),
+      },
+      io,
+      setExitCode: (code) => { exitCode = code; },
+    },
+  }),
+);
+expect(exitCode).not.toBe(0);
+const lastLine = io.stdout().trim().split(String.fromCharCode(10)).at(-1) ?? "";
+const parsed = JSON.parse(lastLine);
+const report = parsed._tag === "result" ? parsed.envelope : parsed;
+expect(report.result.checks).toContainEqual(expect.objectContaining({
+  name: "managed-runtime-socket-path",
+  status: "fail",
+  context: expect.objectContaining({ invalidCharacters: "?" }),
+  solutions: [expect.objectContaining({ description: expect.stringContaining("LANDO_USER_DATA_ROOT") })],
+}));`} />
+    </Step>
+  </Scenario>
+</Guide>

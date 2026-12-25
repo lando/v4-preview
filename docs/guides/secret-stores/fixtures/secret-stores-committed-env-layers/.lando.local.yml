@@ -1,0 +1,5 @@
+services:
+  app:
+    environment:
+      GITHUB_TOKEN: '${secret:GITHUB_TOKEN}'
+      API_TOKEN: local-token-example

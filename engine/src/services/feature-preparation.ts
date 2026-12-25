@@ -1,16 +1,28 @@
+import { appFeatureServiceView } from "@lando/sdk/app-features";
 import { ServiceFeatureError } from "@lando/sdk/errors";
-import { type EndpointPlan, validationIssuesFromSchemaIssue } from "@lando/sdk/schema";
+import {
+  type EndpointPlan,
+  ServiceFeatureValidationResult,
+  validationIssuesFromSchemaIssue,
+} from "@lando/sdk/schema";
 import type { AppFeatureServiceView, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import { sortRecord } from "./draft.ts";
+import { decodeServiceEndpointDeclarations } from "./endpoint-declaration.ts";
 import type { ComposeServiceInput } from "./feature.ts";
+
+const decodeFeatureValidation = Schema.decodeUnknownResult(Schema.toType(ServiceFeatureValidationResult), {
+  onExcessProperty: "error",
+});
 
 export interface PreparedServiceFeature {
   readonly id: string;
   readonly index: number;
   readonly definition: ServiceFeatureDefinition;
+  readonly pluginId?: string;
   readonly originalRawConfig: Readonly<Record<string, unknown>>;
   readonly originalDecodedConfig?: Readonly<Record<string, unknown>>;
+  readonly validation?: ServiceFeatureValidationResult;
 }
 
 export type ApplicationConfig =
@@ -61,26 +73,32 @@ export const decodeServiceFeatureConfig = (
 export const prepareServiceComposition = (input: ComposeServiceInput): PreparedServiceComposition => {
   const { features, base, ...facts } = input;
   const { defaultFeatures, ...baseFacts } = base;
-  const ordered = [...defaultFeatures.map((definition) => ({ id: definition.id, definition })), ...features]
+  const defaults = defaultFeatures.map((definition): ComposeServiceInput["features"][number] => ({
+    id: definition.id,
+    definition,
+  }));
+  const ordered = [...defaults, ...features]
     .map(
       (feature, index): PreparedServiceFeature => ({
         id: feature.id,
         definition: feature.definition,
+        ...(feature.pluginId === undefined ? {} : { pluginId: feature.pluginId }),
         index,
-        originalRawConfig: "config" in feature ? (feature.config ?? {}) : {},
+        originalRawConfig: feature.config ?? {},
       }),
     )
     .sort((left, right) => left.definition.priority - right.definition.priority || left.index - right.index);
   return {
     facts: { ...facts, base: baseFacts },
     features: ordered,
-    view: Object.freeze({
+    view: appFeatureServiceView({
       serviceName: String(base.name),
       serviceType: base.type,
       base: input.baseKind,
       primary: base.primary,
-      featureIds: Object.freeze(ordered.map((feature) => feature.id)),
+      featureIds: ordered.map((feature) => feature.id),
       normalizedConfig: input.normalizedConfig,
+      resolutionMetadata: input.resolutionMetadata,
       connection: base.connection,
       framework: input.normalizedConfig.framework,
     }),
@@ -92,30 +110,70 @@ export const declarePreparedServiceEndpoints = Effect.fnUntraced(function* (
 ) {
   const endpoints: EndpointPlan[] = [];
   const features: PreparedServiceFeature[] = [];
+  const errors: ServiceFeatureError[] = [];
   for (const feature of prepared.features) {
     const declare = feature.definition.declareEndpoints;
-    if (declare === undefined) {
+    const validate = feature.definition.validateEffective;
+    if (declare === undefined && validate === undefined) {
       features.push(feature);
       continue;
     }
-    const config = yield* decodeServiceFeatureConfig(feature);
-    endpoints.push(
-      ...(yield* declare({
+    const result = yield* Effect.gen(function* () {
+      const config = yield* decodeServiceFeatureConfig(feature);
+      const context = Object.freeze({
         serviceName: prepared.facts.base.name,
         serviceType: prepared.facts.base.type,
         base: prepared.facts.baseKind,
         primary: prepared.facts.base.primary,
         appName: prepared.facts.appName,
+        dataName: prepared.facts.dataName,
         appRoot: prepared.facts.appRoot,
         host: prepared.facts.host,
         normalizedConfig: prepared.facts.normalizedConfig,
         connection: prepared.facts.base.connection,
-        config,
-      })),
-    );
-    features.push({ ...feature, originalDecodedConfig: config });
+        config: Object.freeze(config),
+      });
+      let validation: ServiceFeatureValidationResult | undefined;
+      if (validate !== undefined) {
+        const result = decodeFeatureValidation(yield* validate(context));
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(
+            new ServiceFeatureError({
+              feature: feature.id,
+              message: `Feature ${feature.id} returned an invalid effective validation result.`,
+              remediation:
+                "Return ServiceFeatureValidationResult with handledServiceFields and optional warnings; report errors through ServiceFeatureError.issues.",
+            }),
+          );
+        }
+        validation = result.success;
+      }
+      const contribution =
+        declare === undefined
+          ? []
+          : yield* decodeServiceEndpointDeclarations(yield* declare(context), {
+              feature: feature.id,
+              pluginId: feature.pluginId ?? "unregistered",
+              service: context.serviceName,
+            });
+      return {
+        feature: {
+          ...feature,
+          originalDecodedConfig: config,
+          ...(validation === undefined ? {} : { validation }),
+        },
+        contribution,
+      };
+    }).pipe(Effect.result);
+    if (Result.isFailure(result)) {
+      errors.push(result.failure);
+      features.push(feature);
+    } else {
+      features.push(result.success.feature);
+      endpoints.push(...result.success.contribution);
+    }
   }
-  return { prepared: { ...prepared, features }, contributions: endpoints };
+  return { prepared: { ...prepared, features }, contributions: endpoints, errors };
 });
 
 export const applicationFeatureConfig = (feature: PreparedServiceFeature, application: ApplicationConfig) => {

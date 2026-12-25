@@ -1,28 +1,30 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema, Stream } from "effect";
-
 import { makeTestDownloader, makeTestInteractionService } from "@lando/core/testing";
+import { GlobalConfigSources } from "@lando/engine/services/config";
+import * as BunFileSystem from "@lando/engine/services/file-system";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport";
+import { layerWith as httpClientLayerWith } from "@lando/http-client/live";
+import { makeLandoPaths } from "@lando/paths";
 import { makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
+
 import {
   ConfigService,
   Downloader,
   EventService,
   InteractionService,
+  PathsService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-
-import { GlobalConfigSources } from "@lando/engine/services/config";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport";
-import { layerWith as httpClientLayerWith } from "@lando/http-client/live";
-import { setupSpec } from "../../src/cli/command-specs/meta/setup.ts";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { setupSpec } from "../../src/cli/command-specs/meta-setup.ts";
 
 interface EventSink {
   readonly events: LandoEvent[];
@@ -56,6 +58,7 @@ const makeEventServiceLayer = (sink: EventSink) =>
       subscribe: () => Stream.die("not used in setup scenario test"),
       subscribeQueue: Effect.die("not used in setup scenario test"),
       waitFor: () => Effect.die("not used in setup scenario test"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("not used in setup scenario test"),
       query: () => Effect.succeed([]),
     }),
@@ -67,6 +70,7 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
     makeRuntimeProvider({
       sanitizeAppliedPlan: stripHostProxyRunLando,
       platform: "linux",
+      providerSocketPath: join(stateDir, "podman.sock"),
       podmanApi: {
         info: Effect.succeed({ version: { Version: "6.0.2" } }),
         ping: Effect.void,
@@ -83,15 +87,13 @@ const makeSetupLayer = async (sink: EventSink, stateDir: string) => {
       eventService: { publish: sink.publish },
     }),
   );
-  const registry = RuntimeProviderRegistry.of({
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-    appliedPlansFor: () => Effect.succeed([]),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("lando")]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
   });
   return Layer.mergeAll(
+    Layer.succeed(PathsService, makeLandoPaths()),
+    BunFileSystem.layer,
     Layer.succeed(RuntimeProviderRegistry, registry),
     makeEventServiceLayer(sink),
     makeConfigServiceLayer(),
@@ -160,7 +162,12 @@ describe("meta:setup task tree progress", () => {
       if (treeStart?._tag !== "task.tree.start") {
         throw new Error("expected task.tree.start as first event");
       }
-      expect(treeStart.children).toEqual(["bundle", "podman", "socket", "state"]);
+      expect(treeStart.children).toEqual([
+        { id: "bundle", label: "Verify runtime bundle" },
+        { id: "podman", label: "Detect Podman" },
+        { id: "socket", label: "Probe Podman API" },
+        { id: "state", label: "Persist setup state" },
+      ]);
 
       const childTaskStarts = sink.events.filter((event) => event._tag === "task.start");
       const childTaskIds = childTaskStarts.map((event) =>
@@ -210,6 +217,7 @@ describe("meta:setup task tree progress", () => {
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
           platform: "linux",
+          providerSocketPath: join(stateDir, "podman.sock"),
           podmanApi,
           podmanCommand: { version: Effect.succeed("podman version 6.0.2") },
           runtimeBundleDownloader: {
@@ -223,15 +231,13 @@ describe("meta:setup task tree progress", () => {
           eventService: { publish: sink.publish },
         }),
       );
-      const registry = RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      const registry = makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make("lando")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       });
       const layer = Layer.mergeAll(
+        Layer.succeed(PathsService, makeLandoPaths()),
+        BunFileSystem.layer,
         Layer.succeed(RuntimeProviderRegistry, registry),
         makeEventServiceLayer(sink),
         makeConfigServiceLayer(),
@@ -257,7 +263,9 @@ describe("meta:setup task tree progress", () => {
       if (treeComplete?._tag !== "task.tree.complete") {
         throw new Error("expected task.tree.complete as last event");
       }
-      expect(treeComplete.failed).toBe(2);
+      // Only the step that ran fails; never-started steps stay pending.
+      expect(treeComplete.failed).toBe(1);
+      expect(treeComplete.outcome).toBe("failure");
       expect(treeComplete.succeeded).toBeGreaterThanOrEqual(1);
     } finally {
       await rm(stateDir, { recursive: true, force: true });

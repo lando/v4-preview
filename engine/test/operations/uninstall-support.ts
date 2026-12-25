@@ -1,21 +1,76 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
+import { makeLandoPaths } from "@lando/paths";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { UninstallOptions } from "../../src/operations/uninstall.ts";
+import {
+  type RemoveRuntimeDirDeps,
+  defaultRemoveRuntimeDir,
+} from "../../src/operations/uninstall-runtime-dir.ts";
+
+export const privateRuntimeTestDeps = (runtimeDir: string): RemoveRuntimeDirDeps => {
+  const privateDir = join(dirname(runtimeDir), "test-session-runtime");
+  return {
+    resolvePrivateRuntimeDir: async () => privateDir,
+    preparePrivateRuntimeDir: async () => {
+      mkdirSync(privateDir, { recursive: true, mode: 0o700 });
+      return privateDir;
+    },
+    terminatePause: async () => undefined,
+  };
+};
 
 export const makeUninstallRoots = (prefix = "lando-uninstall-") => {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = makeProcessTestDir(prefix);
   return {
     root,
     userDataRoot: join(root, "data"),
     userCacheRoot: join(root, "cache"),
     userConfRoot: join(root, "config"),
-    cgroupsDelegatePath: join(root, "delegate.conf"),
     shellProfilePath: join(root, ".profile"),
-    socketProxyUnitDir: join(root, "units"),
-    socketProxyPolkitPath: join(root, "10-lando-proxy.rules"),
   };
+};
+
+/** An installed `lando4` with the install record that proves uninstall owns it. */
+export const installLando = (roots: ReturnType<typeof makeUninstallRoots>) => {
+  const paths = makeLandoPaths(roots);
+  const binary = join(paths.binDir, process.platform === "win32" ? "lando4.exe" : "lando4");
+  const record = paths.installRecordFile;
+  for (const path of [binary, record]) mkdirSync(dirname(path), { recursive: true });
+  const bytes = Buffer.from("Lando executable");
+  writeFileSync(binary, bytes, { mode: 0o755 });
+  writeFileSync(
+    record,
+    JSON.stringify({
+      version: 1,
+      data: {
+        executable: {
+          path: binary,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          size: bytes.length,
+          channel: "stable",
+          platform: "linux-x64",
+          releaseVersion: "4.2.0",
+        },
+        shellProfiles: [],
+      },
+    }),
+  );
+  return { binary, record };
+};
+
+/** macOS default roots under a sandbox home, where the config and data roots are one directory. */
+export const makeDarwinDefaultUninstallRoots = (prefix = "lando-uninstall-darwin-") => {
+  const roots = makeUninstallRoots(prefix);
+  const { userConfRoot, userDataRoot, userCacheRoot } = makeLandoPaths({
+    platform: "darwin",
+    home: roots.root,
+    env: {},
+    sources: { user: false, env: false },
+  }).roots;
+  return { ...roots, userConfRoot, userDataRoot, userCacheRoot };
 };
 
 export const sandboxUninstallOptions = (
@@ -25,16 +80,13 @@ export const sandboxUninstallOptions = (
   userDataRoot: roots.userDataRoot,
   userCacheRoot: roots.userCacheRoot,
   userConfRoot: roots.userConfRoot,
-  cgroupsDelegatePath: roots.cgroupsDelegatePath,
   shellProfilePath: roots.shellProfilePath,
-  socketProxyUnitPaths: [
-    join(roots.socketProxyUnitDir, "lando-proxy-http.socket"),
-    join(roots.socketProxyUnitDir, "lando-proxy-http.service"),
-    join(roots.socketProxyUnitDir, "lando-proxy-https.socket"),
-    join(roots.socketProxyUnitDir, "lando-proxy-https.service"),
-  ],
-  socketProxyPolkitPath: roots.socketProxyPolkitPath,
+  reportFallbackDir: roots.root,
   listDiscoveredApps: async () => [],
+  remove: (path) =>
+    path === join(roots.userDataRoot, "runtime")
+      ? defaultRemoveRuntimeDir(path, privateRuntimeTestDeps(path))
+      : rm(path, { recursive: true, force: true }),
   ...extra,
 });
 

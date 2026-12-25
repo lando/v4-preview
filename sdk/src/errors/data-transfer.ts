@@ -10,6 +10,7 @@ export class DataTransferError extends Schema.TaggedError<DataTransferError>()("
   toEndpoint: Schema.optional(Schema.String),
   operation: Schema.optional(Schema.String),
   exitCode: Schema.optional(Schema.Number),
+  reason: Schema.optional(Schema.Literals(["exit", "protocol", "provider", "timeout", "stdout-limit"])),
   stderrTail: Schema.optional(Schema.String),
   recoverySnapshotId: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
@@ -101,19 +102,6 @@ export class SnapshotNotFoundError extends Schema.TaggedError<SnapshotNotFoundEr
     message: Schema.String,
     snapshotId: Schema.String,
     store: Schema.optional(Schema.String),
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
-
-export class SnapshotAmbiguousError extends Schema.TaggedError<SnapshotAmbiguousError>()(
-  "SnapshotAmbiguousError",
-  {
-    message: Schema.String,
-    snapshotId: Schema.String,
-    matchCount: Schema.Number,
-    candidateIds: Schema.optional(Schema.Array(Schema.String)).annotate({
-      description: "Matching snapshot ids, newest first, when resolving an ambiguous label.",
-    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}

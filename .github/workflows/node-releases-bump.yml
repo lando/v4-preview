@@ -1,0 +1,33 @@
+name: node-releases-bump
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: node-releases-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: node-releases-bump
+      branch: automation/node-releases-bump
+      owned-paths: plugins/service-lando/node
+      test-selection: node-releases-bump
+      prepare: |
+        git show "origin/main:plugins/service-lando/node/releases.json" > "$MAINT_STATE_DIR/releases.json"
+        bun run update:node-releases
+      check-and-report: |
+        printf '%s\n' "bump Node release schedule" > "$MAINT_TITLE_FILE"
+        bun run scripts/report-node-releases-update.ts "$MAINT_STATE_DIR/releases.json" plugins/service-lando/node/releases.json > "$MAINT_BODY_FILE"

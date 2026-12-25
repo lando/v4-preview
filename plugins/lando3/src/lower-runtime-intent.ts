@@ -8,14 +8,21 @@
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId, ServiceName } from "@lando/sdk/schema";
+import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
-import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import {
+  droppedServiceKey,
+  needsReviewServiceKey,
+  rewrittenServiceKey,
+  unsupportedServiceKey,
+} from "./service-diagnostics.ts";
 
 /** Lando 4 bounds for the post-start probe. */
 const MAX_RETRIES = 20;
@@ -88,9 +95,9 @@ const lowerScanner = (
   if (timeout !== undefined && timeout > 0) {
     // Lando 3 bounded each attempt; Lando 4 bounds the whole probe, retries included.
     const attempts = (retries ?? DEFAULT_RETRIES) + 1;
-    scanner.timeout = Math.min(timeout * attempts, MAX_TIMEOUT_MS);
+    scanner.timeoutMs = Math.min(timeout * attempts, MAX_TIMEOUT_MS);
   } else if (value.timeout !== undefined) {
-    drop(["timeout"], "Scanner timeout must be a positive integer.", "Set scanner.timeout by hand.");
+    drop(["timeout"], "Scanner timeout must be a positive integer.", "Set scanner.timeoutMs by hand.");
   }
   if (value.maxRedirects !== undefined) {
     drop(
@@ -99,13 +106,15 @@ const lowerScanner = (
       "Add the redirect status codes the service returns to scanner.okCodes instead.",
     );
   }
-  if (retries !== undefined || typeof scanner.timeout === "number") {
+  if (retries !== undefined || typeof scanner.timeoutMs === "number") {
     diagnostics.push(
-      rewrittenServiceKey({
+      (timeout !== undefined || (retry !== undefined && retry > MAX_RETRIES)
+        ? needsReviewServiceKey
+        : rewrittenServiceKey)({
         ctx,
         relative: ["scanner"],
         message: `Rewrote scanner retry as retries${retry !== undefined && retry > MAX_RETRIES ? ` capped at ${MAX_RETRIES}` : ""} and the per-attempt timeout as one deadline covering every attempt.`,
-        remediation: "Review scanner.retries and scanner.timeout in the generated service.",
+        remediation: "Review scanner.retries and scanner.timeoutMs in the generated service.",
       }),
     );
   }
@@ -169,6 +178,11 @@ export const lowerScannerAndHome = (
   service: Readonly<Record<string, unknown>>,
   ctx: ServiceLoweringContext,
 ): LoweringPatch => {
+  const cursor = serviceCursor(service, ctx);
+  cursor.take(["scanner"]);
+  for (const key of ["path", "okCodes", "retry", "timeout", "maxRedirects"]) cursor.mapTo(["scanner", key]);
+  cursor.take(["home"]);
+  cursor.mapTo(["home", "path"]);
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const patch: Record<string, unknown> = {};
   if (Object.hasOwn(service, "scanner")) {
@@ -179,7 +193,7 @@ export const lowerScannerAndHome = (
     const home = lowerAuthoredHome(service.home, ctx, diagnostics);
     if (home !== undefined) patch.home = home;
   }
-  return { patch, diagnostics };
+  return { patch, claims: cursor.claims, diagnostics };
 };
 
 /**
@@ -193,8 +207,10 @@ export const withHomeIntent = (
 ): LoweringPatch => {
   const patch = lowered.patch;
   if (lowered.blocked === true || Object.hasOwn(patch, "home")) return lowered;
+  if (isInheritedServiceOverlay(service, ctx) && service.home === undefined) return lowered;
   if (service.home !== undefined && service.home !== true) return lowered;
   if (service.api !== 4 && service.type === "compose") return lowered;
+  if (service.api === 4 && service.type === "l337") return lowered;
   const occurrence = ctx.occurrenceAt([]);
   return {
     ...lowered,

@@ -1,9 +1,13 @@
-import { YAML_REFERENCE_NAME_PATTERN } from "../yaml-references.ts";
 import type { LegacyMappingEntry, LegacyNode, LegacyScalarNode } from "./contract.ts";
 import { parseQuotedScalar } from "./quoted-scalar.ts";
-import type { LegacyScanner } from "./scanner.ts";
+import { type LegacyScanner, isYamlBoundary, isYamlWhitespace } from "./scanner.ts";
 
-const REFERENCE = new RegExp(`^(?:${YAML_REFERENCE_NAME_PATTERN.source})`);
+const FLOW_INDICATOR = /[,[\]{}]/;
+type ValueContext =
+  | { readonly kind: "flow-value" }
+  | { readonly kind: "block-value"; readonly minIndent: number };
+type ScalarContext = ValueContext | { readonly kind: "flow-key" } | { readonly kind: "block-key" };
+
 interface NodeProperties {
   readonly anchor: string | undefined;
   readonly tag: string | undefined;
@@ -35,11 +39,11 @@ export class LegacyInlineParser {
           s.offset = end + 1;
         } else {
           s.offset += 1;
-          while (!s.done && !/[\s,[\]{}]/.test(s.char)) s.offset += 1;
+          while (!s.done && !isYamlWhitespace(s.char) && !FLOW_INDICATOR.test(s.char)) s.offset += 1;
         }
         tag = s.content.slice(at, s.offset);
       }
-      if (!s.done && !/\s/.test(s.char)) s.fail("Expected whitespace after YAML node properties.");
+      if (!s.done && !isYamlWhitespace(s.char)) s.fail("Expected whitespace after YAML node properties.");
       s.spaces();
     }
     return { anchor, tag, start };
@@ -71,23 +75,23 @@ export class LegacyInlineParser {
 
   reference(): string {
     const s = this.scan;
-    const name =
-      REFERENCE.exec(s.content.slice(s.offset))?.[0] ??
+    const start = s.offset;
+    while (!s.done && !isYamlWhitespace(s.char) && !FLOW_INDICATOR.test(s.char)) s.offset += 1;
+    if (s.offset === start)
       s.fail(
         "Invalid YAML reference name.",
         s.offset,
         "Use a non-empty name without whitespace or flow punctuation.",
       );
-    s.offset += name.length;
-    return name;
+    return s.content.slice(start, s.offset);
   }
 
-  read(depth: number, flow = false): LegacyNode {
+  read(depth: number, context: ValueContext): LegacyNode {
     const s = this.scan;
     s.depth(depth);
     s.structural();
     const props = this.properties();
-    if (flow) s.flowSpace();
+    if (context.kind === "flow-value") s.flowSpace();
     const start = s.offset;
     let node: LegacyNode;
     if (s.char === "*") {
@@ -102,51 +106,72 @@ export class LegacyInlineParser {
       s.aliasCount += 1;
       node = { kind: "alias", name, span: s.span(start) };
     } else if (s.char === "[" || s.char === "{") node = this.collection(depth);
-    else node = this.scalar(flow);
+    else node = this.scalar(context);
     return this.decorate(node, props);
   }
 
-  scalar(flow: boolean, key = false): LegacyScalarNode {
+  scalar(context: ScalarContext): LegacyScalarNode {
     const s = this.scan;
     if (s.char === "'" || s.char === '"') return parseQuotedScalar(s);
+    const key = context.kind === "block-key" || context.kind === "flow-key";
+    if (key && (s.char === "&" || s.char === "!" || s.char === "*"))
+      s.fail(
+        "YAML mapping keys cannot start with an anchor, tag, or alias.",
+        s.offset,
+        "Move the anchor or tag to the value.",
+      );
+    const flow = context.kind === "flow-value" || context.kind === "flow-key";
     const start = s.offset;
-    let text = "";
+    const parts: string[] = [];
+    let lineStart = start;
+    let fold = "";
     let end = start;
     while (!s.done) {
       if (s.atBreak) {
-        if (!flow || key) break;
-        const line = s.position().line;
-        s.nextLine();
-        s.significant();
-        s.structural();
-        if (s.done || /[,\[\]{}]/.test(s.char)) break;
-        const breaks = s.position().line - line;
-        text = text.trimEnd() + (breaks === 1 ? " " : "\n".repeat(breaks - 1));
+        if (key) break;
+        if (end > lineStart) parts.push(fold, s.content.slice(lineStart, end));
+        let breaks: number;
+        if (context.kind === "block-value") {
+          breaks = s.blockPlainBreak(context.minIndent);
+        } else {
+          s.consumeBreak();
+          breaks = 1 + s.significant();
+          s.structural();
+        }
+        lineStart = s.offset;
+        if (breaks === 0 || s.done || (flow && FLOW_INDICATOR.test(s.char))) break;
+        fold = breaks === 1 ? " " : "\n".repeat(breaks - 1);
       }
       const char = s.char;
-      if (flow && /[,\[\]{}]/.test(char)) break;
-      if (char === "#" && (s.offset === start || /\s/.test(s.content[s.offset - 1] ?? ""))) break;
+      if (flow && FLOW_INDICATOR.test(char)) break;
+      if (char === "#" && (s.offset === start || isYamlWhitespace(s.content[s.offset - 1]))) break;
       if (
         char === ":" &&
-        (/\s|^$/.test(s.content[s.offset + 1] ?? "") ||
-          (flow && /[,\]}]/.test(s.content[s.offset + 1] ?? "")))
+        (isYamlBoundary(s.content[s.offset + 1]) || (flow && /[,\]}]/.test(s.content[s.offset + 1] ?? "")))
       ) {
+        if (context.kind === "block-value" && lineStart !== start)
+          s.fail(
+            "Malformed YAML indentation: a plain scalar continuation contains a mapping separator.",
+            lineStart,
+            "Quote the scalar or use a block scalar; for a nested mapping, put child keys below a bare parent key.",
+          );
         if (!key)
           s.fail(
             flow
               ? "Single-pair flow entries are not supported."
               : "Unexpected mapping separator in a scalar.",
             s.offset,
-            "Use an explicit {key: value} mapping or quote the scalar.",
+            flow
+              ? "Use an explicit {key: value} mapping or quote the scalar."
+              : "Quote the scalar or use a block scalar; otherwise start a nested mapping below a bare parent key.",
           );
         break;
       }
-      text += char;
       s.offset += 1;
-      if (!/\s/.test(char)) end = s.offset;
+      if (!isYamlWhitespace(char)) end = s.offset;
     }
-    const trimmed = text.trimEnd();
-    return { ...s.scalar(trimmed, "plain", start), span: s.span(start, end) };
+    if (end > lineStart) parts.push(fold, s.content.slice(lineStart, end));
+    return { ...s.scalar(parts.join(""), "plain", start), span: s.span(start, end) };
   }
 
   private collection(depth: number): LegacyNode {
@@ -163,17 +188,17 @@ export class LegacyInlineParser {
       if (s.done || /[\]}]/.test(s.char)) s.fail("Malformed flow collection: expected a closing delimiter.");
       s.structural();
       if (mapping) {
-        const key = this.scalar(true, true);
+        const key = this.scalar({ kind: "flow-key" });
         if (key.text === "" && key.style === "plain") s.fail("Expected a scalar flow mapping key.");
         s.flowSpace();
         if (s.char !== ":") s.fail("Expected ':' after flow mapping key.");
-        s.uniqueKey(keys, key);
+        const projectedKey = s.uniqueKey(keys, key);
         s.offset += 1;
         s.flowSpace();
-        const value = this.read(depth + 1, true);
-        entries.push({ key, value, span: { start: key.span.start, end: value.span.end } });
+        const value = this.read(depth + 1, { kind: "flow-value" });
+        entries.push({ key, projectedKey, value, span: { start: key.span.start, end: value.span.end } });
       } else {
-        const value = this.read(depth + 1, true);
+        const value = this.read(depth + 1, { kind: "flow-value" });
         if (
           value.kind === "scalar" &&
           value.text === "" &&
@@ -197,11 +222,9 @@ export class LegacyInlineParser {
       s.flowSpace();
     }
     s.offset += 1;
-    const first = mapping ? entries[0]?.key : items[0];
-    const last = mapping ? entries.at(-1)?.value : items.at(-1);
-    const span = first && last ? { start: first.span.start, end: last.span.end } : s.span(start);
+    const span = s.span(start);
     return mapping
       ? { kind: "mapping", entries, span, tag: undefined, anchor: undefined }
-      : { kind: "sequence", items, span, tag: undefined, anchor: undefined };
+      : { kind: "sequence", items, markers: [], span, tag: undefined, anchor: undefined };
   }
 }

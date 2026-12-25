@@ -52,7 +52,7 @@ describe("route normalization", () => {
     { hostname: "app.lndo.site", scheme: "both", endpoint: "web", pathPrefix: "/api" },
     {
       hostname: "app.lndo.site",
-      filters: [{ type: "requestHeader", name: "identity", header: "X-Test", value: "yes" }],
+      filters: [{ kind: "requestHeader", name: "identity", header: "X-Test", value: "yes" }],
     },
   ] satisfies ReadonlyArray<RouteInput>)(
     "passes object routes through with filters defaulting to []: %j",
@@ -66,7 +66,7 @@ describe("route normalization", () => {
         Result.succeed({
           ...route,
           filters: route.filters ?? [],
-          source: { key: "services.web.routes[0]", path: ["services", "web", "routes", 0] },
+          source: { path: ["services", "web", "routes", 0] },
         }),
       );
     },
@@ -105,6 +105,45 @@ describe("route normalization", () => {
     }
   });
 
+  test.each(["web.123", "127.1", "*.123"])(
+    "refuses object hostname %s whose last label is a number",
+    (hostname) => {
+      // Given
+      const ctx = { path: ["services", "web", "routes", 0], file: "/app/.lando.yml" };
+      // When
+      const result = normalizeRoute({ hostname }, ctx);
+      // Then
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject([{ path: ["services", "web", "routes", 0, "hostname"] }]);
+        expect(result.failure[0]?.message).toContain("number");
+        expect(result.failure[0]?.suggestion).toContain("127.0.0.1");
+      }
+    },
+  );
+
+  test.each(["web.123:8080/api", "web.123"])("refuses shorthand %s at the route entry", (route) => {
+    // Given
+    const ctx = { path: ["services", "web", "routes", 1], file: "/app/.lando.yml" };
+    // When
+    const result = normalizeRoute(route, ctx);
+    // Then
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result))
+      expect(result.failure).toMatchObject([{ path: ["services", "web", "routes", 1] }]);
+  });
+
+  test.each(["127.0.0.1", "web.*", "web.1*"])("keeps URL-carriable hostname %s", (hostname) => {
+    // Given
+    const ctx = { path: ["services", "web", "routes", 0] };
+    // When
+    const object = normalizeRoute({ hostname }, ctx);
+    const shorthand = normalizeRoute(hostname, ctx);
+    // Then
+    expect(Result.isSuccess(object)).toBe(true);
+    expect(Result.isSuccess(shorthand)).toBe(true);
+  });
+
   test.each(["nope", "/a b", "/a?x", "/a#x"])("rejects object pathPrefix %j at its field", (pathPrefix) => {
     // Given
     const ctx = { path: ["services", "web", "routes", 0], file: "/app/.lando.yml" };
@@ -128,7 +167,7 @@ describe("route normalization", () => {
         Result.succeed({
           hostname,
           filters: [],
-          source: { key: "services.web.routes[0]", file: ctx.file, path: ["services", "web", "routes", 0] },
+          source: { path: ["services", "web", "routes", 0], file: ctx.file },
         }),
       );
     },
@@ -202,13 +241,13 @@ describe("route normalization", () => {
           hostname: "app",
           endpoint: 1,
           filters: [],
-          source: { key: "services.web.routes[0]", path: ["services", "web", "routes", 0] },
+          source: { path: ["services", "web", "routes", 0] },
         },
         {
           hostname: "app",
           endpoint: 65535,
           filters: [],
-          source: { key: "services.web.routes[1]", path: ["services", "web", "routes", 1] },
+          source: { path: ["services", "web", "routes", 1] },
         },
       ]),
     );

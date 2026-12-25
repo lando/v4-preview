@@ -1,16 +1,14 @@
 name: drupal-theme-child
+primary: appserver
 services:
   appserver:
     type: "php:8.4"
-    primary: true
-    framework: drupal
     webroot: web
     composer: "2"
     allowOverride: true
     port: 80
   node:
     type: "node:22"
-    primary: false
     endpoints: []
 tooling:
   npm:

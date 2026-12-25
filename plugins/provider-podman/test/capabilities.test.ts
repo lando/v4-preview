@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect } from "effect";
-
 import {
   InvalidPodmanMachineNameError,
   UnsupportedPodmanSocketError,
@@ -15,8 +13,14 @@ import {
 } from "@lando/provider-podman";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { ProviderCapabilities } from "@lando/sdk/schema";
+import { Cause, Effect } from "effect";
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths", "agentSocket"];
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = [
+  "composePreservedPaths",
+  "agentSocket",
+  "fileSyncTargets",
+  "privateStorageReclaim",
+];
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
@@ -59,6 +63,15 @@ describe("provider-podman capabilities", () => {
     expect(linuxPodmanCapabilities.rootless).toBe(true);
   });
 
+  test("maps a project user by keep-id when rootless and by image renumbering when rootful", () => {
+    expect(linuxPodmanCapabilities.projectUserMapping).toBe("userns-keep-id");
+    expect(linuxPodmanCapabilities.bindOwnership).toBe("root-is-host-user");
+    const rootful = podmanCapabilitiesForPlatform("linux", [], false);
+    expect(rootful.projectUserMapping).toBe("image-renumber");
+    expect(rootful.bindOwnership).toBe("host-ids");
+    expect(podmanCapabilitiesForPlatform("darwin", [], false).projectUserMapping).toBe("unsupported");
+  });
+
   test("declares slow bind-mount performance on macOS and Windows (VM-mediated)", () => {
     expect(macosPodmanCapabilities.bindMountPerformance).toBe("slow");
     expect(windowsPodmanCapabilities.bindMountPerformance).toBe("slow");
@@ -70,6 +83,16 @@ describe("provider-podman capabilities", () => {
     expect(linuxPodmanCapabilities.sharedCrossAppNetwork).toBe(true);
     expect(macosPodmanCapabilities.sharedCrossAppNetwork).toBe(true);
     expect(windowsPodmanCapabilities.sharedCrossAppNetwork).toBe(true);
+  });
+
+  test("declares native health offline, assuming the systemd session stock Podman schedules checks with", () => {
+    for (const capabilities of [
+      linuxPodmanCapabilities,
+      macosPodmanCapabilities,
+      windowsPodmanCapabilities,
+    ]) {
+      expect(capabilities.serviceHealth).toBe("native");
+    }
   });
 
   test("matches platform-keyed exports", () => {
@@ -282,7 +305,23 @@ describe("provider-podman RuntimeProvider layer", () => {
   const responsiveApi = { ping: Effect.void } as const;
   const podmanApiForArch = (arch: string) => ({
     ...responsiveApi,
-    info: Effect.succeed({ version: { Version: "6.0.2" }, host: { arch } }),
+    info: Effect.succeed({ version: { Version: "6.0.2" }, host: { arch, cgroupManager: "systemd" } }),
+  });
+
+  test("reports native health only when the live engine manages cgroups through systemd", async () => {
+    // Given engines that report systemd, cgroupfs, or no cgroup manager.
+    const serviceHealthFor = (host: Record<string, unknown>) =>
+      Effect.runPromise(
+        makeRuntimeProvider({
+          platform: "linux",
+          env: {},
+          podmanApi: { ...responsiveApi, info: Effect.succeed({ version: { Version: "6.0.2" }, host }) },
+        }),
+      ).then((provider) => provider.capabilities.serviceHealth);
+    // Then only systemd, whose timers run stock Podman's checks, schedules native health.
+    expect(await serviceHealthFor({ arch: "x64", cgroupManager: "systemd" })).toBe("native");
+    expect(await serviceHealthFor({ arch: "x64", cgroupManager: "cgroupfs" })).toBe("none");
+    expect(await serviceHealthFor({ arch: "x64" })).toBe("none");
   });
 
   test("linux advertises bind-directory", async () => {

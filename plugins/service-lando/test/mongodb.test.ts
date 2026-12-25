@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import {
   MONGODB_CONFIG_TARGET,
@@ -72,6 +71,48 @@ describe("mongodb ServiceType", () => {
     expect(plan.entrypoint).toEqual(["custom-start"]);
     expect(plan.command).toBeUndefined();
   });
+
+  test("sets launcher listener authority when an authored command replaces the Lando port launcher", async () => {
+    const plan = await planMongodb({
+      type: "mongodb",
+      port: 47017,
+      command: ["mongod", "--auth"],
+    });
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "launcher",
+      daemon: "MongoDB",
+      setting: "--port 47017",
+      port: 47017,
+    });
+  });
+
+  test("sets launcher listener authority when an authored entrypoint replaces the Lando port launcher", async () => {
+    const plan = await planMongodb({
+      type: "mongodb",
+      port: 47017,
+      entrypoint: ["custom-start"],
+    });
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "launcher",
+      daemon: "MongoDB",
+      setting: "--port 47017",
+      port: 47017,
+    });
+  });
+
+  test("omits listener authority when Lando owns the mongod launcher", async () => {
+    const plan = await planMongodb({ type: "mongodb", port: 47017 });
+    expect(plan.listenerAuthority).toBeUndefined();
+  });
+
+  test("omits listener authority when neither port nor config needs a Lando launcher", async () => {
+    const plan = await planMongodb({
+      type: "mongodb",
+      command: ["mongod", "--auth"],
+    });
+    expect(plan.listenerAuthority).toBeUndefined();
+  });
+
   test("plans a default MongoDB service with persistent data volume and credentials", async () => {
     const plan = await planMongodb({ type: "mongodb" });
 
@@ -84,11 +125,11 @@ describe("mongodb ServiceType", () => {
     });
     const volumes = plan.mounts.filter((mount) => mount.type === "volume");
     expect(volumes).toHaveLength(1);
-    expect(volumes[0]?.store).toBe("myapp-mongodb-data");
+    expect(volumes[0]?.store).toBe("lando-myapp--db--mongodb-data");
     expect(String(volumes[0]?.target)).toBe("/data/db");
     expect(volumes[0]?.readOnly).toBe(false);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 27017, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 27017, protocol: "tcp", name: "db", primary: true },
     ]);
     expect(plan.mounts.find((m) => String(m.target) === MONGODB_CONFIG_TARGET)).toBeUndefined();
     expect(plan.command).toBeUndefined();
@@ -112,7 +153,9 @@ describe("mongodb ServiceType", () => {
     });
 
     expect(plan.environment.MONGO_INITDB_DATABASE).toBe("otherapp");
-    expect(plan.mounts.find((mount) => mount.type === "volume")?.store).toBe("otherapp-mongodb-data");
+    expect(plan.mounts.find((mount) => mount.type === "volume")?.store).toBe(
+      "lando-otherapp--db--mongodb-data",
+    );
   });
 
   test("respects user, database, image, port, and runtime overrides", async () => {
@@ -121,10 +164,10 @@ describe("mongodb ServiceType", () => {
       image: "mongo:8",
       port: 37017,
       user: "myuser",
-      database: "mydb",
+      creds: { database: "mydb" },
       command: ["mongod", "--auth", "--wiredTigerCacheSizeGB", "0.5"],
       entrypoint: ["docker-entrypoint.sh"],
-      workingDirectory: PortablePath.make("/data/db"),
+      working_dir: PortablePath.make("/data/db"),
     });
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "mongo:8" });
@@ -141,7 +184,7 @@ describe("mongodb ServiceType", () => {
   });
 
   test("leaves authored service dependencies for planner normalization", async () => {
-    const plan = await planMongodb({ type: "mongodb", dependsOn: ["api"] });
+    const plan = await planMongodb({ type: "mongodb", depends_on: ["api"] });
 
     expect(plan.dependsOn).toEqual([]);
   });
@@ -150,8 +193,8 @@ describe("mongodb ServiceType", () => {
     const plan = await planMongodb({ type: "mongodb" });
 
     expect(plan.healthcheck).toMatchObject({
-      kind: "command",
-      command: expect.any(Array),
+      kind: "tcp",
+      target: { port: 27017, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
@@ -218,6 +261,7 @@ describe("mongodb ServiceType", () => {
     // Then
     expect(resolution.tooling).toEqual({
       mongosh: {
+        wrapper: true,
         service: "db",
         cmd: expect.any(Array),
         env: {
@@ -293,5 +337,24 @@ describe("mongodb ServiceType", () => {
       realization: "passthrough",
     });
     expect(plan.command).toEqual(["mongod", "--auth", "--wiredTigerCacheSizeGB", "0.5"]);
+  });
+
+  test("a password-only creds block keeps the default user and database", async () => {
+    const plan = await planMongodb({ type: "mongodb", creds: { password: "hunter2" } });
+
+    expect(plan.environment).toMatchObject({
+      MONGO_INITDB_ROOT_USERNAME: "lando",
+      MONGO_INITDB_ROOT_PASSWORD: "hunter2",
+      MONGO_INITDB_DATABASE: "myapp",
+    });
+  });
+
+  test("rejects creds.rootPassword because user and password are the root account", async () => {
+    await expect(
+      resolveMongodb({ type: "mongodb", creds: { rootPassword: "root-secret" } }),
+    ).rejects.toMatchObject({
+      _tag: "ServiceTypeError",
+      issues: [expect.objectContaining({ path: ["creds", "rootPassword"] })],
+    });
   });
 });

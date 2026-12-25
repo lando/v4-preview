@@ -2,13 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { LandofileShape } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
+import { normalizeAssignments } from "../src/environment.ts";
 import { withoutHostAlias, withoutHostIpVariable } from "../src/host-reachability.ts";
 import { lowerScannerAndHome, withHomeIntent } from "../src/lower-runtime-intent.ts";
 import type { LoweringPatch, ServiceLoweringContext } from "../src/lowering-contract.ts";
-import { makeLando3ConfigTranslator } from "../src/translator.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { makeTestTranslator as makeLando3ConfigTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
+  serviceFacts: testPorts().serviceFacts,
   serviceName: "web",
   keyPath: ["services", "web"],
   fallbackSourceId: "source",
@@ -38,19 +40,19 @@ describe("scanner", () => {
     );
     // Then retries cap at 20 and one deadline covers all 21 attempts.
     expect(result.patch).toEqual({
-      scanner: { path: "/health", okCodes: [200, 301], retries: 20, timeout: 21000 },
+      scanner: { path: "/health", okCodes: [200, 301], retries: 20, timeoutMs: 21000 },
     });
     expect(summary(result.diagnostics)).toEqual([
       "dropped services.web.scanner.okCodes.2",
       "dropped services.web.scanner.okCodes.3",
       "dropped services.web.scanner.maxRedirects",
-      "rewritten services.web.scanner",
+      "needs-review services.web.scanner",
     ]);
   });
 
   test("uses the default retry budget when only a timeout is authored", () => {
     const result = lowerScannerAndHome({ scanner: { timeout: 500_000 } }, ctx);
-    expect(result.patch).toEqual({ scanner: { timeout: 600_000 } });
+    expect(result.patch).toEqual({ scanner: { timeoutMs: 600_000 } });
   });
 
   test("respells a scanner path and refuses one Lando 4 cannot hold", () => {
@@ -72,6 +74,7 @@ describe("scanner", () => {
 
   test("keeps false and drops the redundant true", () => {
     expect(lowerScannerAndHome({ scanner: false }, ctx)).toEqual({
+      claims: [["scanner"]],
       patch: { scanner: false },
       diagnostics: [],
     });
@@ -198,12 +201,29 @@ describe("host reachability", () => {
     ]);
   });
 
-  test("drops an authored LANDO_HOST_IP", () => {
+  test("drops an authored LANDO_HOST_IP at its authored key or list index", () => {
+    // Given the variable authored as a map key and as the last of duplicate list assignments
     const diagnostics: LoweringPatch["diagnostics"][number][] = [];
-    expect(withoutHostIpVariable({ LANDO_HOST_IP: "1.2.3.4" }, ctx, ["environment"], diagnostics)).toEqual(
-      {},
+    const map = { LANDO_HOST_IP: "1.2.3.4" };
+    const list = ["LANDO_HOST_IP=1.1.1.1", "KEEP=1", "LANDO_HOST_IP=1.2.3.4"];
+    // When
+    const fromMap = withoutHostIpVariable(
+      normalizeAssignments(map, { ctx, relative: ["environment"] }, "environment").entries,
+      ctx,
+      diagnostics,
     );
-    expect(summary(diagnostics)).toEqual(["rewritten services.web.environment.LANDO_HOST_IP"]);
+    const fromList = withoutHostIpVariable(
+      normalizeAssignments(list, { ctx, relative: ["overrides", "environment"] }, "environment").entries,
+      ctx,
+      diagnostics,
+    );
+    // Then
+    expect(fromMap).toEqual({});
+    expect(fromList).toEqual({ KEEP: "1" });
+    expect(summary(diagnostics)).toEqual([
+      "rewritten services.web.environment.LANDO_HOST_IP",
+      "rewritten services.web.overrides.environment.2",
+    ]);
   });
 });
 
@@ -253,7 +273,7 @@ describe("converted Landofile", () => {
           appserver: {
             type: "php:8.3",
             user: "www-data",
-            scanner: { okCodes: [401], retries: 3, timeout: 8000 },
+            scanner: { okCodes: [401], retries: 3, timeoutMs: 8000 },
             environment: { XDEBUG_MODE: "debug" },
           },
           node: { type: "node:22", scanner: false },

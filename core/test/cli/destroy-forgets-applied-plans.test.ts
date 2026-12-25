@@ -2,70 +2,60 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { DateTime, Effect, Exit } from "effect";
-
+import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
+import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore, stripHostProxyRunLando } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { layer as makeProviderLayer, persistAppliedPlan } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
+  GlobalConfig,
   ProviderId,
-  ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
+import { ConfigService, PathsService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
+import { Effect, Exit, Layer, Schema } from "effect";
+import { listServices } from "../../src/cli/commands/list.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
-
-import { readAppliedPlansFromUserData } from "../../src/cli/commands/list-discovery.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("us586-verify-lando");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "destroy-forgets-applied-plans.test",
-  runtime: 4 as const,
-};
-
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "nginx",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "nginx:alpine" },
   command: ["nginx"],
-  environment: {},
-  mounts: [],
-  endpoints: [{ _tag: "internal", port: 80, protocol: "http", name: "http" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+  endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "http" }],
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "us586-verify-lando",
   slug: "us586-verify-lando",
   root: AbsolutePath.make("/tmp/us586-verify-lando"),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const missingPodmanApi = {
   info: Effect.void,
   ping: Effect.void,
-  request: () => Effect.succeed({ status: 404, body: "" }),
+  request: (request: EngineHttpRequest) =>
+    Effect.succeed(
+      request.method === "GET" && request.path.startsWith("/containers/json?")
+        ? { status: 200, body: "[]" }
+        : { status: 404, body: "" },
+    ),
 };
 
 const withUserDataRoot = async <T>(run: (userDataRoot: string) => Promise<T>): Promise<T> => {
@@ -91,8 +81,43 @@ const liveAppliedState = (userDataRoot: string) => {
   };
 };
 
-const listedAppIds = async (userDataRoot: string): Promise<string[]> =>
-  (await readAppliedPlansFromUserData(userDataRoot)).map((entry) => entry.appId);
+const listedAppIds = async (userDataRoot: string): Promise<string[]> => {
+  const live = liveAppliedState(userDataRoot);
+  const paths = makeLandoPaths({ userDataRoot });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot });
+  const appliedPlans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+  const registry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    appliedStateInventory: () => appliedPlans.listAppliedPlans(live.appliedPlanState, live.pluginStateDir),
+    observeRuntime: Effect.succeed([
+      {
+        providerId,
+        runtimeObservation: { state: "unobserved" },
+        appliedPlans: [],
+        services: [],
+        volumes: [],
+      },
+    ]),
+  });
+  const result = await Effect.runPromise(
+    listServices({ userDataRoot }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            ConfigService,
+            ConfigService.of({
+              load: Effect.succeed(config),
+              get: (key) => Effect.succeed(config[key]),
+            }),
+          ),
+          Layer.succeed(PathsService, paths),
+          Layer.succeed(RuntimeProviderRegistry, registry),
+        ),
+      ),
+    ),
+  );
+  return result.apps.map((entry) => entry.appId);
+};
 
 const makeProvider = async (userDataRoot: string, withApi: boolean) => {
   const live = liveAppliedState(userDataRoot);
@@ -125,7 +150,10 @@ describe("provider-lando destroy vs apps:list inventory", () => {
 
       const provider = await makeProvider(userDataRoot, true);
       await Effect.runPromise(
-        provider.destroy({ app: plan.id, plan }, { volumes: false, removeState: true }),
+        provider.bringDown(
+          { app: plan.id, plan },
+          { containers: "remove", volumes: false, removeState: true },
+        ),
       );
 
       expect(await listedAppIds(userDataRoot)).toEqual([]);
@@ -139,14 +167,20 @@ describe("provider-lando destroy vs apps:list inventory", () => {
 
       const unavailableProvider = await makeProvider(userDataRoot, false);
       const exit = await Effect.runPromiseExit(
-        unavailableProvider.destroy({ app: plan.id, plan }, { volumes: false, removeState: true }),
+        unavailableProvider.bringDown(
+          { app: plan.id, plan },
+          { containers: "remove", volumes: false, removeState: true },
+        ),
       );
       expect(Exit.isFailure(exit)).toBe(true);
       expect(await listedAppIds(userDataRoot)).toEqual([String(appId)]);
 
       const recoveredProvider = await makeProvider(userDataRoot, true);
       await Effect.runPromise(
-        recoveredProvider.destroy({ app: plan.id }, { volumes: false, removeState: true }),
+        recoveredProvider.bringDown(
+          { app: plan.id },
+          { containers: "remove", volumes: false, removeState: true },
+        ),
       );
       expect(await listedAppIds(userDataRoot)).toEqual([]);
     });
@@ -157,7 +191,10 @@ describe("provider-lando destroy vs apps:list inventory", () => {
       await persistLivePlan(userDataRoot);
       const provider = await makeProvider(userDataRoot, true);
       await Effect.runPromise(
-        provider.destroy({ app: plan.id, plan }, { volumes: false, removeState: false }),
+        provider.bringDown(
+          { app: plan.id, plan },
+          { containers: "remove", volumes: false, removeState: false },
+        ),
       );
 
       expect(await listedAppIds(userDataRoot)).toEqual([String(appId)]);

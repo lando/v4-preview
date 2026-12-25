@@ -4,8 +4,11 @@ import { LogLevelSelectionError } from "@lando/sdk/errors";
 import { LOG_LEVELS } from "@lando/sdk/schema";
 
 import { extractFormatFlags } from "../../src/cli/format-flags.ts";
-import { extractLogLevelFlags, resolveLogLevel } from "../../src/cli/log-level-selection.ts";
-import { extractRendererFlag } from "../../src/cli/renderer-selection.ts";
+import {
+  extractLogLevelFlags,
+  extractRendererFlag,
+  resolveLogLevel,
+} from "../../src/cli/renderer-selection.ts";
 
 const expectLogLevelSelectionError = (run: () => unknown): LogLevelSelectionError => {
   try {
@@ -128,6 +131,12 @@ describe("extractLogLevelFlags", () => {
     expect(error.source).toBe("flag");
     expect(error.value).toBe("");
     expectRemediationListsLevels(error.remediation);
+  });
+
+  test("throws LogLevelSelectionError for an adjacent empty --log-level value", () => {
+    const error = expectLogLevelSelectionError(() => extractLogLevelFlags(["--log-level", ""]));
+    expect(error.value).toBe("");
+    expect(error.message).toContain("Unsupported log level value");
   });
 
   test("throws LogLevelSelectionError when --log-level is followed by another flag", () => {

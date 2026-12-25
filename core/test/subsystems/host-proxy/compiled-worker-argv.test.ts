@@ -15,6 +15,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       const root = await mkdtemp(join(tmpdir(), "lando-compiled-host-proxy-"));
       try {
         const proc = Bun.spawn([binary, HOST_PROXY_WORKER_COMMAND, "--app-id", "compiled-smoke"], {
+          env: { ...process.env },
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",

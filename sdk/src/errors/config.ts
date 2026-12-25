@@ -1,9 +1,30 @@
 import { Effect, Schema } from "effect";
-import { ValidationIssue } from "../schema/validation-issue";
+import { ConfigTranslateDiagnostic } from "../schema/config-translate-diagnostic";
+import { ValidationIssue, ValidationIssuePath, ValidationIssueSource } from "../schema/validation-issue";
+
+export class ConfigKeyNotFoundError extends Schema.TaggedError<ConfigKeyNotFoundError>()(
+  "ConfigKeyNotFoundError",
+  {
+    message: Schema.String,
+    key: Schema.String,
+    document: Schema.String,
+    validKeys: Schema.Array(Schema.String),
+    suggestion: Schema.optional(Schema.String),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+// Bun populates Error.line/column from the stack unless explicitly assigned.
+const configErrorCoordinate = Schema.UndefinedOr(Schema.Number).pipe(
+  Schema.withDecodingDefault(Effect.succeed(undefined)),
+  Schema.withConstructorDefault(Effect.succeed(undefined)),
+);
 
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {
   message: Schema.String,
   path: Schema.optional(Schema.String),
+  line: configErrorCoordinate,
+  column: configErrorCoordinate,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   issues: Schema.optional(Schema.Array(ValidationIssue)),
   cause: Schema.optional(Schema.Unknown),
@@ -19,6 +40,7 @@ export class ConfigTranslateError extends Schema.TaggedError<ConfigTranslateErro
   message: Schema.String,
   translator: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  diagnostics: Schema.optional(Schema.Array(ConfigTranslateDiagnostic)),
   cause: Schema.optional(Schema.Unknown),
 }) {}
 
@@ -87,8 +109,17 @@ export class ConfigExpressionError extends Schema.TaggedError<ConfigExpressionEr
   {
     message: Schema.String,
     expression: Schema.String,
-    path: Schema.String,
+    path: ValidationIssuePath,
     filePath: Schema.String,
+    missingValue: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+      description: "The missing expression reference as authored, or null when it cannot be named.",
+    }),
+    missingInput: Schema.optional(Schema.String).annotate({
+      description: "The omitted invocation input, or its scope for a computed key.",
+    }),
+    source: Schema.optional(ValidationIssueSource).annotate({
+      description: "Authored expression location, preserving literal path keys and the declaring layer.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}

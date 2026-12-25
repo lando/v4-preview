@@ -1,38 +1,39 @@
-import { CORE_VERSION } from "@lando/engine/version";
-import type { ConfigError } from "@lando/sdk/errors";
-/**
- * Safe-mode `lando doctor` entry point.
- *
- * `meta:doctor` validates global config before building the provider runtime.
- * Invalid config skips dependent sections; provider bootstrap failures become
- * self checks while independent diagnostics continue.
- *
- * The runtime is built exactly once, inside a `Scope` that stays open for the
- * runtime-dependent sections and closes with the report.
- */
-import { Context, Effect, Layer, Option, type Scope } from "effect";
-
-import { recordConfigWarning } from "@lando/engine/config/config-warnings";
+import { hostEventsShellConfigError } from "@lando/engine/config/global-config";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { RuntimeLayerFactory } from "@lando/engine/runtime/runtime-layer-factory";
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import * as LandoConfigService from "@lando/engine/services/config";
+import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
+import { CORE_VERSION } from "@lando/engine/version";
+import { ConfigError } from "@lando/sdk/errors";
+import { HostEnvironment } from "@lando/sdk/services";
 import * as StateStore from "@lando/state-store/service";
-import { type DoctorOptions, doctor } from "./doctor";
-import { interruptOnAbort } from "./doctor-abort";
-import { UNRESOLVED_CERTS_STATUS, certsDoctorStatus } from "./doctor-certs-status";
-import { filesystemWatchDoctor } from "./doctor-filesystem-watch";
+import { Context, Effect, Layer, Option, Result, Schema, type Scope } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { interruptOnAbort } from "../interrupt-on-abort";
+import type { DoctorOptions } from "./doctor";
+import type {
+  DoctorFinding,
+  DoctorReport,
+  DoctorSectionFinding,
+  DoctorSectionId,
+  DoctorSolution,
+} from "./doctor-contract";
 import { HostDnsResolver } from "./doctor-host-dns";
-import { buildHostProxyCheck } from "./doctor-host-proxy-check";
-import { appConfigForReport, collectDoctorReport, doctorDeprecations } from "./doctor-report";
-import type { DoctorReport } from "./doctor-report-contract";
-import { type DoctorSelfSolution, doctorSectionBudgetMs, isolateDoctorSection } from "./doctor-self";
-import { subsystemDoctor } from "./doctor-subsystems";
+import { collectDoctorReport } from "./doctor-report";
+import {
+  type DoctorContexts,
+  doctorSections,
+  selectedDoctorSections,
+  wantsDoctorRuntime,
+} from "./doctor-sections";
+import { doctorSectionBudgetMs, isolateDoctorSection } from "./doctor-self";
 import { resolveSecretsRedactor } from "./secrets-redactor";
 
-const BOOTSTRAP_REMEDIATION: DoctorSelfSolution = {
+const BOOTSTRAP_REMEDIATION: DoctorSolution = {
   kind: "manual",
   description:
-    "Lando could not start its provider runtime, so provider diagnostics were skipped. Validate config.yml with `lando config validate`; repair it with `lando config edit`, or check `lando plugin list` for conflicting plugins.",
+    "Lando could not start its provider runtime, so provider diagnostics were skipped. Validate config.yml with `lando config validate`; repair it with `lando config edit`, or remove a conflicting plugin with `lando plugin:remove <name>` and reinstall it with `lando plugin:add <spec>`.",
   command: "lando config validate",
 };
 
@@ -41,28 +42,60 @@ export const resilientDoctorReport = Effect.fn("Doctor.resilientReport")(
     interruptOnAbort(collectResilientDoctorReport(options), options.signal),
 );
 
+const globalConfigFinding = (
+  error: ConfigError | undefined,
+  redact: (value: string) => string,
+): DoctorFinding => {
+  if (error === undefined)
+    return { name: "global-config", status: "pass", severity: "info", context: {}, solutions: [] };
+  return {
+    name: "global-config",
+    status: "fail",
+    severity: "error",
+    context: {
+      message: redact(error.message),
+      ...(error.path === undefined ? {} : { path: redact(error.path) }),
+    },
+    solutions: [{ kind: "manual", description: redact(error.remediation), command: "lando config validate" }],
+    details: Schema.encodeSync(ConfigError)(error),
+  };
+};
+
+const withSection = (section: DoctorSectionId, finding: DoctorFinding): DoctorSectionFinding => ({
+  section,
+  ...finding,
+});
+
 const collectResilientDoctorReport = Effect.fnUntraced(function* (
   options: DoctorOptions,
 ): Effect.fn.Return<DoctorReport, never, RuntimeLayerFactory | Scope.Scope> {
-  const sourceEnv = { ...(options.env ?? process.env) };
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv });
-
-  const runtimeLayerFactory = yield* RuntimeLayerFactory;
+  const cliInvocation = yield* CliInvocation;
+  const sourceEnv = { ...(options.env ?? cliInvocation.env) };
+  const withInvocationEnv = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    const withEnv = effect.pipe(Effect.provideService(HostEnvironment, sourceEnv));
+    if (options.env === undefined) return withEnv;
+    return withEnv.pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: cliInvocation.cwd,
+        env: sourceEnv,
+        platform: process.platform,
+      }),
+    );
+  };
+  const { redactor } = yield* withInvocationEnv(resolveSecretsRedactor({ sourceEnv }));
+  const redact = redactor.redactString;
+  const budgetMs = doctorSectionBudgetMs(sourceEnv);
+  const table = doctorSections({ options, sourceEnv, budgetMs, redact });
   const captured = yield* Effect.serviceOption(LandoConfigService.GlobalConfigSources);
   const configLayer = Option.isSome(captured)
     ? LandoConfigService.layerWith(captured.value)
     : LandoConfigService.layer;
-  let configError: ConfigError | undefined;
   const config = yield* isolateDoctorSection({
     section: "global-config",
-    effect: Layer.build(configLayer).pipe(
-      Effect.tapError((error) =>
-        Effect.sync(() => {
-          configError = error;
-        }),
-      ),
-    ),
+    effect: withInvocationEnv(Effect.result(Layer.build(configLayer))),
     fallback: undefined,
+    budgetMs,
+    redact,
     solutions: [
       {
         kind: "manual",
@@ -70,113 +103,70 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
         command: "lando config validate",
       },
     ],
-    redact: (value) => redactor.redactString(value),
-    budgetMs: doctorSectionBudgetMs(sourceEnv),
   });
-  if (config.value === undefined) {
-    const filesystemWatch = yield* isolateDoctorSection({
-      section: "filesystem-watch",
-      effect: filesystemWatchDoctor(redactor.redactString, options.platform),
-      fallback: [],
-      budgetMs: doctorSectionBudgetMs(sourceEnv),
-      redact: redactor.redactString,
-    });
-    return {
-      version: CORE_VERSION,
-      globalConfig: { status: "fail", ...(configError === undefined ? {} : { error: configError }) },
-      skipped: [
-        "provider",
-        "subsystems",
-        "network-trust",
-        "certificate-authority",
-        "global-app",
-        "mcp",
-        ...(options.app ? ["app-config", "app-version-constraints"] : []),
-        ...(options.deprecations ? ["deprecations"] : []),
-      ].map((section) => ({
-        section,
-        status: "skipped" as const,
-        reason:
-          section === "subsystems"
-            ? "Config-dependent subsystem checks require a passing global-config check; filesystem-watch ran independently."
-            : "Requires the runtime built from a passing global-config check.",
-      })),
-      provider: { checks: [] },
-      subsystems: { checks: filesystemWatch.value },
-      globalApp: { checks: [] },
-      mcp: { checks: [] },
-      self: {
-        checks: [
-          ...(config.self === undefined ? [] : [config.self]),
-          ...(filesystemWatch.self === undefined ? [] : [filesystemWatch.self]),
-        ],
-      },
-    };
+  let contexts: DoctorContexts = {};
+  const initialChecks: DoctorSectionFinding[] = config.self === undefined ? [] : [config.self];
+  const configResult = config.value;
+  if (configResult !== undefined) {
+    if (Result.isFailure(configResult)) {
+      initialChecks.push(withSection("global-config", globalConfigFinding(configResult.failure, redact)));
+    } else {
+      const snapshot = Context.get(configResult.success, LandoConfigService.GlobalConfigSnapshot);
+      yield* publishCommandWarnings(yield* snapshot.takeWarnings);
+      const resolver = yield* Effect.serviceOption(HostDnsResolver);
+      const dnsLayer = Option.isSome(resolver)
+        ? Layer.succeed(HostDnsResolver, resolver.value)
+        : HostDnsResolver.layer;
+      const support = yield* Layer.build(
+        Layer.merge(StateStore.layerWith({ writer: CORE_VERSION }), dnsLayer),
+      ).pipe(Effect.provide(configResult.success));
+      const configContext = Context.merge(configResult.success, support);
+      contexts = { config: configContext };
+      const hostEventsError = hostEventsShellConfigError(
+        snapshot.config.hostEvents,
+        snapshot.paths.configFile,
+      );
+      initialChecks.push(withSection("global-config", globalConfigFinding(hostEventsError, redact)));
+      const selected = selectedDoctorSections(table, options);
+      if (selected.some(wantsDoctorRuntime)) {
+        const runtimeLayerFactory = yield* RuntimeLayerFactory;
+        const runtime = runtimeLayerFactory.make(
+          cliRuntimeOptions({ bootstrap: "provider", telemetry: false, plugins: { policy: "discovery" } }),
+          snapshot,
+        );
+        const built = yield* isolateDoctorSection({
+          section: "provider",
+          probe: "provider-bootstrap",
+          effect: withInvocationEnv(Layer.build(runtime).pipe(Effect.provide(configContext))),
+          fallback: undefined,
+          budgetMs,
+          redact,
+          solutions: [BOOTSTRAP_REMEDIATION],
+        });
+        if (built.self !== undefined) initialChecks.push(built.self);
+        if (built.value !== undefined)
+          contexts = { config: configContext, runtime: Context.merge(configContext, built.value) };
+      }
+      if (contexts.runtime === undefined && selected.some(({ id }) => id === "state-compatibility")) {
+        const factory = yield* RuntimeLayerFactory;
+        const inventory = factory.makeProviderInventory?.(
+          cliRuntimeOptions({ bootstrap: "plugins", telemetry: false, plugins: { policy: "discovery" } }),
+          snapshot,
+        );
+        if (inventory !== undefined) {
+          const built = yield* isolateDoctorSection({
+            section: "state-compatibility",
+            probe: "applied-state-inventory",
+            effect: withInvocationEnv(Layer.build(inventory).pipe(Effect.provide(configContext))),
+            fallback: undefined,
+            budgetMs,
+            redact,
+          });
+          if (built.self !== undefined) initialChecks.push(built.self);
+          if (built.value !== undefined) contexts = { config: Context.merge(configContext, built.value) };
+        }
+      }
+    }
   }
-  const snapshot = Context.get(config.value, LandoConfigService.GlobalConfigSnapshot);
-  for (const message of yield* snapshot.takeWarnings)
-    yield* recordConfigWarning({ code: "LANDO_MESSAGE_WARN", message });
-  const runtime = runtimeLayerFactory.make(
-    cliRuntimeOptions({ bootstrap: "provider", telemetry: false, plugins: { policy: "discovery" } }),
-    snapshot,
-  );
-  const built = yield* isolateDoctorSection({
-    section: "provider-bootstrap",
-    effect: Layer.build(runtime).pipe(Effect.provide(config.value)),
-    fallback: undefined,
-    budgetMs: doctorSectionBudgetMs(sourceEnv),
-    redact: (value) => redactor.redactString(value),
-    solutions: [BOOTSTRAP_REMEDIATION],
-  });
-  const context = built.value;
-  const resolver = yield* Effect.serviceOption(HostDnsResolver);
-  const dnsLayer = Option.isSome(resolver)
-    ? Layer.succeed(HostDnsResolver, resolver.value)
-    : HostDnsResolver.layer;
-  const reportContext: Context.Context<never> =
-    context ?? (yield* Layer.build(StateStore.layer).pipe(Effect.provide(config.value)));
-  const skipped =
-    context === undefined
-      ? [
-          "provider",
-          "router",
-          "ssh",
-          "healthcheck",
-          "scanner",
-          "certificate-authority",
-          "missing-app-roots",
-          "orphaned-volume-snapshots",
-          ...(options.app ? ["app-config"] : []),
-          ...(options.deprecations ? ["deprecations"] : []),
-        ].map((section) => ({
-          section,
-          status: "skipped" as const,
-          reason: "Requires the provider runtime; see the provider-bootstrap self check.",
-        }))
-      : undefined;
-
-  const report = yield* collectDoctorReport({
-    options,
-    ...(context === undefined ? {} : { appConfig: appConfigForReport().pipe(Effect.provide(context)) }),
-    certs:
-      context === undefined
-        ? Effect.succeed(UNRESOLVED_CERTS_STATUS)
-        : certsDoctorStatus(redactor.redactString).pipe(Effect.provide(context)),
-    provider:
-      context === undefined ? Effect.succeed({ checks: [] }) : doctor(options).pipe(Effect.provide(context)),
-    deprecations:
-      context === undefined
-        ? Effect.succeed({ entries: [] })
-        : doctorDeprecations().pipe(Effect.provide(context)),
-    subsystems: (subsystemOptions) =>
-      (context === undefined
-        ? buildHostProxyCheck(undefined, options.fix === true).pipe(
-            Effect.map((check) => ({ checks: [check] })),
-          )
-        : subsystemDoctor(subsystemOptions).pipe(Effect.provide(context))
-      ).pipe(Effect.provide(dnsLayer)),
-    ...(built.self === undefined ? {} : { initialSelfChecks: [built.self] }),
-    ...(skipped === undefined ? {} : { skipped }),
-  }).pipe(Effect.provide(reportContext), Effect.provide(config.value));
-  return { ...report, globalConfig: { status: "pass" } };
+  return yield* withInvocationEnv(collectDoctorReport({ options, contexts, initialChecks }));
 }, Effect.scoped);

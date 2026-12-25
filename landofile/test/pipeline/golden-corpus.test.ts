@@ -8,30 +8,10 @@ import { Effect, References, Schema } from "effect";
 import type { LandofileRuntimeInputs } from "../../src/ports.ts";
 import { loadLandofileLayers } from "../../src/service.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "../support.ts";
+import { approvedTypeScriptFixture } from "../typescript-approval-fixture.ts";
+import { Golden, goldenPath } from "./golden-corpus-expectation.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const goldenPath = join(repoRoot, "landofile/test/fixtures/golden-corpus-digests.json");
-const Valid = Schema.Struct({ digest: Schema.String });
-const Invalid = Schema.Struct({
-  invalid: Schema.Struct({ status: Schema.Literal("invalid"), tag: Schema.String }),
-});
-const Outcome = Schema.Union([Valid, Invalid]);
-const Golden = Schema.Struct({
-  fixtures: Schema.Array(
-    Schema.Union([
-      Schema.Struct({ fixture: Schema.String, ...Valid.fields }),
-      Schema.Struct({ fixture: Schema.String, ...Invalid.fields }),
-    ]),
-  ),
-  intended: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      before: Outcome,
-      after: Outcome,
-      reason: Schema.String.check(Schema.isMinLength(1)),
-    }),
-  ),
-});
 
 test("every guide app retains its encoded Landofile digest or tagged load failure", async () => {
   // Given
@@ -47,7 +27,7 @@ test("every guide app retains its encoded Landofile digest or tagged load failur
   const update = process.env.UPDATE_GOLDEN === "1";
   const golden =
     update && !(await Bun.file(goldenPath).exists())
-      ? { fixtures: [], intended: {} }
+      ? { fixtures: [] }
       : Schema.decodeUnknownSync(Golden)(await Bun.file(goldenPath).json());
   const root = await mkdtemp(join(tmpdir(), "lando-golden-corpus-"));
   try {
@@ -69,31 +49,57 @@ test("every guide app retains its encoded Landofile digest or tagged load failur
             Effect.succeed({ invalid: { status: "invalid" as const, tag: error._tag } }),
           ),
           Effect.provideService(References.TracerEnabled, false),
+          Effect.provide(approvedTypeScriptFixture(appRoot)),
         ),
       );
       fixtures.push({ fixture, ...result });
     }
-    const snapshot = fixtures.map(({ fixture, ...result }) => ({
-      fixture,
-      ...(golden.intended[fixture]?.before ?? result),
-    }));
-    if (update)
-      await Bun.write(
-        goldenPath,
-        `${JSON.stringify({ fixtures: snapshot, intended: golden.intended }, null, 2)}\n`,
-      );
-    // Then
-    const expected = update ? snapshot : golden.fixtures;
     expect(fixtures.length).toBeGreaterThan(0);
-    expect(fixtures.length).toBe(expected.length);
-    expect(fixtures.map(({ fixture }) => fixture)).toEqual(expected.map(({ fixture }) => fixture));
-    const actual = new Map(fixtures.map(({ fixture, ...result }) => [fixture, result]));
-    for (const { fixture, ...result } of expected) {
-      const intended = golden.intended[fixture];
-      if (intended !== undefined) expect(result, fixture).toEqual(intended.before);
-      expect(actual.get(fixture), fixture).toEqual(intended?.after ?? result);
-    }
-    for (const fixture of Object.keys(golden.intended)) expect(actual.has(fixture), fixture).toBe(true);
+    if (update) await Bun.write(goldenPath, `${JSON.stringify({ fixtures }, null, 2)}\n`);
+    // Then
+    const expected = update ? fixtures : golden.fixtures;
+    const recorded = new Map(expected.map(({ fixture, ...outcome }) => [fixture, outcome]));
+    const actual = new Map(fixtures.map(({ fixture, ...outcome }) => [fixture, outcome]));
+    const section = (title: string, entries: readonly string[]) =>
+      entries.length === 0 ? [] : [`${title} (${entries.length}):`, ...entries.map((entry) => `  ${entry}`)];
+    const report = [
+      ...section(
+        "Changed fixtures",
+        [...actual].flatMap(([fixture, outcome]) => {
+          const want = recorded.get(fixture);
+          if (want === undefined || canonicalJson(want) === canonicalJson(outcome)) return [];
+          return [
+            `${fixture}\n    expected: ${JSON.stringify(want)}\n    actual:   ${JSON.stringify(outcome)}`,
+          ];
+        }),
+      ),
+      ...section(
+        "Added fixtures",
+        [...actual.keys()].filter((fixture) => !recorded.has(fixture)),
+      ),
+      ...section(
+        "Removed fixtures",
+        [...recorded.keys()].filter((fixture) => !actual.has(fixture)),
+      ),
+      ...section(
+        "Duplicate fixtures",
+        expected
+          .map(({ fixture }) => fixture)
+          .filter((fixture, index, all) => all.indexOf(fixture) !== index),
+      ),
+    ];
+    const drift =
+      report.length === 0
+        ? ""
+        : [
+            "Golden corpus snapshot is out of date.",
+            "",
+            ...report,
+            "",
+            "Update it, then commit landofile/test/fixtures/golden-corpus-digests.json:",
+            "  UPDATE_GOLDEN=1 bun test landofile/test/pipeline/golden-corpus.test.ts",
+          ].join("\n");
+    expect(drift).toBe("");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

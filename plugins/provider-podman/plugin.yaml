@@ -1,7 +1,7 @@
 # @lando/provider-podman — opt-in user-installed Podman RuntimeProvider.
 
 name: "@lando/provider-podman"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Opt-in user-installed Podman RuntimeProvider implementation."
 enabled: true

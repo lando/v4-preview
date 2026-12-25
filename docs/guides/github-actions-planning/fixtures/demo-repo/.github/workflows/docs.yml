@@ -1,0 +1,9 @@
+name: Docs
+on:
+  pull_request:
+    paths: ["docs/**"]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run docs

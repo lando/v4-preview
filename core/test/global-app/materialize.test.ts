@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import {
   GlobalAppError,
   GlobalDistConflictError,
@@ -16,17 +14,34 @@ import {
   type ServiceConfig,
   ServiceName,
 } from "@lando/core/schema";
-import { GlobalAppService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
+import {
+  GlobalAppService,
+  PluginRegistry,
+  RouterService,
+  RuntimeProviderRegistry,
+  type StateStore,
+} from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
-
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { parseLandofile } from "@lando/landofile/parser";
+import { makeLandoPaths } from "@lando/paths";
+import { type FileSystem, PathsService } from "@lando/sdk/services";
+import { makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+
+import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 
 const provider = { ...TestRuntimeProvider, id: "lando" };
 
 const globalAppLayer = Layer.mergeAll(
+  BunFileSystem.layer,
+  PrivateFileAccessService.layer,
+  Layer.sync(PathsService, () => makeLandoPaths({ env: process.env })),
+  Layer.succeed(RouterService, makeTestRouterService()),
+  testStateStoreLayer,
   GlobalAppServiceLayer.layer.pipe(
     Layer.provide(Layer.mergeAll(LandoConfigService.layer, BunFileSystem.layer)),
   ),
@@ -42,12 +57,8 @@ const globalAppLayer = Layer.mergeAll(
   ),
   Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make(provider.id)]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   ),
@@ -69,10 +80,8 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
     process.env.LANDO_USER_CONF_ROOT = confRoot;
     return await run(dataRoot);
   } finally {
-    // biome-ignore lint/performance/noDelete: process.env delete preserves the originally unset state.
     if (previousData === undefined) delete process.env.LANDO_USER_DATA_ROOT;
     else process.env.LANDO_USER_DATA_ROOT = previousData;
-    // biome-ignore lint/performance/noDelete: process.env delete preserves the originally unset state.
     if (previousConf === undefined) delete process.env.LANDO_USER_CONF_ROOT;
     else process.env.LANDO_USER_CONF_ROOT = previousConf;
     await rm(dataRoot, { recursive: true, force: true });
@@ -82,7 +91,15 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-type GlobalAppHarnessServices = GlobalAppService | PluginRegistry | RuntimeProviderRegistry;
+type GlobalAppHarnessServices =
+  | GlobalAppService
+  | PluginRegistry
+  | RuntimeProviderRegistry
+  | StateStore
+  | FileSystem
+  | PathsService
+  | PrivateFileAccessService
+  | RouterService;
 
 const runWithGlobalApp = <A, E>(effect: Effect.Effect<A, E, GlobalAppHarnessServices>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provide(globalAppLayer)));
@@ -154,7 +171,7 @@ describe("GlobalAppService Landofile materialization", () => {
   test("regenerateDist emits sorted service ids and a schema-valid services block", async () => {
     await withTempRoots(async (dataRoot) => {
       const services: Record<string, ServiceConfig> = {
-        web: { type: "node", image: "node:lts", primary: true },
+        web: { type: "node", image: "node:lts" },
       };
 
       const result = await runWithGlobalApp(materializeDist(services));
@@ -166,7 +183,7 @@ describe("GlobalAppService Landofile materialization", () => {
         name: "global",
         runtime: 4,
         services: {
-          [ServiceName.make("web")]: { type: "node", image: "node:lts", primary: true },
+          [ServiceName.make("web")]: { type: "node", image: "node:lts" },
         },
       });
     });
@@ -278,8 +295,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain(`      DOUBLE_WRAPPED: '"hello"'`);
-      expect(content).toContain("      SINGLE_WRAPPED: \"'hello'\"");
       expect(parsed.services?.[ServiceName.make("web")]?.environment).toEqual({
         DOUBLE_WRAPPED: '"hello"',
         SINGLE_WRAPPED: "'hello'",
@@ -389,10 +404,6 @@ describe("GlobalAppService Landofile materialization", () => {
       const content = await readFile(join(dataRoot, "global", ".lando.dist.yml"), "utf8");
       const parsed = await parseAndValidate(content);
 
-      expect(content).toContain("      - 'type: node'");
-      expect(content).toContain("      - 'source: target'");
-      expect(content).toContain("      - 'app:'");
-      expect(content).toContain("      - 'cache:'");
       expect(parsed.services?.[ServiceName.make("web")]?.cores).toEqual(["type: node", "app:"]);
       expect(parsed.services?.[ServiceName.make("web")]?.hostnames).toEqual(["source: target", "cache:"]);
     });
@@ -492,7 +503,7 @@ describe("GlobalAppService Landofile materialization", () => {
 describe("globalInstall command operation", () => {
   test("materializes both global Landofile files", async () => {
     await withTempRoots(async (dataRoot) => {
-      const { globalInstall } = await import("@lando/engine/operations/global-install");
+      const { globalInstall } = await import("@lando/engine/global-app/catalog");
       const result = await runWithGlobalApp(globalInstall({}));
 
       expect(result).toEqual({
@@ -513,15 +524,15 @@ describe("globalInstall command operation", () => {
     });
   });
 
-  test("fails plugin-specific enablement with a tagged remediation", async () => {
+  test("rejects an unknown global contribution with a tagged remediation", async () => {
     await withTempRoots(async () => {
-      const { globalInstall } = await import("@lando/engine/operations/global-install");
-      const exit = await runWithGlobalAppExit(globalInstall({ plugin: "x" }));
+      const { globalEnable } = await import("@lando/engine/operations/global-policy");
+      const exit = await runWithGlobalAppExit(globalEnable({ selectors: ["x"] }));
       const failure = failureOf(exit);
 
       expect(failure).toBeInstanceOf(GlobalAppError);
-      expect((failure as GlobalAppError).operation).toBe("install");
-      expect((failure as GlobalAppError).remediation).toContain("lando global:install");
+      expect((failure as GlobalAppError).operation).toBe("policy");
+      expect((failure as GlobalAppError).remediation).toContain("lando global:list");
     });
   });
 });

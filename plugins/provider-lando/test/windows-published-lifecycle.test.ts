@@ -2,12 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DateTime, Effect } from "effect";
-
 import type { EngineHttpResponse, PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeRuntimeProvider, persistAppliedPlan } from "@lando/provider-lando";
+import { persistAppliedPlan, makeRuntimeProvider as rawRuntimeProvider } from "@lando/provider-lando";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
@@ -16,9 +14,14 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
+  landoServiceContainerName,
 } from "@lando/sdk/schema";
-
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { loadPublishedContainerReceipt, savePublishedContainerReceipt } from "../src/windows-nft-receipt.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const deferred = () => {
   let resolve!: () => void;
@@ -27,45 +30,24 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z"),
-  source: "windows-published-lifecycle.test",
-  runtime: 4 as const,
-};
 const providerId = ProviderId.make("lando");
 const serviceName = ServiceName.make("traefik");
 const makePlan = (id: string): AppPlan => {
   const appId = AppId.make(id);
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "proxy",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:alpine" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: id,
     slug: id,
     root: AbsolutePath.make(`/tmp/${id}`),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 describe("managed Windows published lifecycle", () => {
@@ -81,10 +63,10 @@ describe("managed Windows published lifecycle", () => {
     };
     const options = {
       podmanApi: api,
-      sanitizeAppliedPlan: (plan: AppPlan) => plan,
+      sanitizeAppliedPlan: appliedPlanRecord,
     };
     const windows = await Effect.runPromise(
-      makeRuntimeProvider({
+      rawRuntimeProvider({
         ...options,
         platform: "win32",
         providerSocketPath: "\\\\.\\pipe\\podman-lando",
@@ -102,7 +84,7 @@ describe("managed Windows published lifecycle", () => {
     );
     const global = makePlan("global");
     const blocked = await Effect.runPromise(
-      Effect.result(windows.stop({ app: global.id, service: serviceName, plan: global })),
+      Effect.result(windows.restart({ app: global.id, service: serviceName, plan: global })),
     );
     expect(blocked._tag).toBe("Failure");
     if (blocked._tag === "Failure") {
@@ -112,14 +94,17 @@ describe("managed Windows published lifecycle", () => {
 
     const observedRemoval = await Effect.runPromise(
       Effect.result(
-        windows.removeObservedService({
-          app: global.id,
-          service: serviceName,
-          providerId,
-          status: "running",
-          containerId: "exact-global-id",
-          publications: { status: "unknown" },
-        }),
+        windows.bringDownObserved(
+          {
+            app: global.id,
+            service: serviceName,
+            providerId,
+            status: "running",
+            containerId: "exact-global-id",
+            publications: { status: "unknown" },
+          },
+          "remove",
+        ),
       ),
     );
     expect(observedRemoval._tag).toBe("Failure");
@@ -129,20 +114,22 @@ describe("managed Windows published lifecycle", () => {
     );
     expect(matching._tag).toBe("Failure");
     const destroyed = await Effect.runPromise(
-      Effect.result(windows.destroy({ app: global.id, plan: global }, { volumes: false })),
+      Effect.result(
+        windows.bringDown({ app: global.id, plan: global }, { containers: "remove", volumes: false }),
+      ),
     );
     expect(destroyed._tag).toBe("Failure");
     expect(calls).toEqual([]);
 
     const other = makePlan("other");
-    await Effect.runPromise(windows.stop({ app: other.id, service: serviceName, plan: other }));
-    expect(calls).toEqual(["POST /containers/lando-other-traefik/stop"]);
+    await Effect.runPromise(windows.restart({ app: other.id, service: serviceName, plan: other }));
+    expect(calls).toContain("POST /containers/lando-other--traefik/restart");
 
     const linux = await Effect.runPromise(
       makeRuntimeProvider({ ...options, platform: "linux", providerSocketPath: "/tmp/podman.sock" }),
     );
-    await Effect.runPromise(linux.stop({ app: global.id, service: serviceName, plan: global }));
-    expect(calls.at(-1)).toBe("POST /containers/lando-global-traefik/stop");
+    await Effect.runPromise(linux.restart({ app: global.id, service: serviceName, plan: global }));
+    expect(calls).toContain("POST /containers/lando-global--traefik/restart");
   });
 
   for (const action of ["quiesce", "destroy"] as const) {
@@ -152,6 +139,7 @@ describe("managed Windows published lifecycle", () => {
       const releaseLock = deferred();
       const teardownWaiting = deferred();
       const calls: string[] = [];
+      let removed = false;
       const baseState = makePluginStateStore(
         makeTestStateStore().service,
         AbsolutePath.make(directory),
@@ -169,21 +157,44 @@ describe("managed Windows published lifecycle", () => {
         ping: Effect.void,
         request: (request) => {
           calls.push(`${request.method} ${request.path}`);
+          if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+            return Effect.succeed({
+              status: 200,
+              body: JSON.stringify(
+                Object.values(removed ? {} : newer.services).map((service) => {
+                  const name = landoServiceContainerName(newer.slug, service.name);
+                  return {
+                    Id: `${name}-id`,
+                    Names: [`/${name}`],
+                    State: "running",
+                    Labels: {
+                      "dev.lando.app": newer.id,
+                      "dev.lando.app-root": newer.root,
+                      "dev.lando.service": service.name,
+                    },
+                  };
+                }),
+              ),
+            });
+          }
           if (request.method === "GET" && request.path.startsWith("/containers/")) {
             const reference = decodeURIComponent(
               request.path.slice("/containers/".length).split("/")[0] ?? "",
             );
             const service = Object.values(newer.services).find((service) => {
-              const name = `lando-${newer.slug}-${service.name}`;
+              const name = landoServiceContainerName(newer.slug, service.name);
               return reference === name || reference === `${name}-id`;
             });
+            if (calls.includes(`DELETE /containers/${reference}?force=true&v=true`))
+              return Effect.succeed({ status: 404, body: "{}" });
+            if (reference === "a-replacement-container") return Effect.succeed({ status: 200, body: "{}" });
             return Effect.succeed(
-              service === undefined
+              service === undefined || removed
                 ? { status: 404, body: "{}" }
                 : {
                     status: 200,
                     body: JSON.stringify({
-                      Id: `lando-${newer.slug}-${service.name}-id`,
+                      Id: `${landoServiceContainerName(newer.slug, service.name)}-id`,
                       Config: {
                         Labels: {
                           "dev.lando.app": newer.id,
@@ -215,6 +226,9 @@ describe("managed Windows published lifecycle", () => {
             upgrade: Effect.void,
             teardown: Effect.void,
             matchingPublishPorts: (ports) => Effect.succeed(ports),
+            publishedRuleSnapshot: Effect.succeed({ kernelBootId: "boot", nftJson: '{"nftables":[]}' }),
+            hostPortOwners: () => Effect.succeed(new Map()),
+            deletePublishedRule: () => Effect.void,
           },
           appliedPlanState: stateStore,
           sanitizeAppliedPlan: (plan) => plan,
@@ -224,14 +238,34 @@ describe("managed Windows published lifecycle", () => {
       const extraName = ServiceName.make("metrics");
       const baseService = stale.services[serviceName];
       if (baseService === undefined) throw new Error("missing global service fixture");
-      const newer: AppPlan = {
+      const newer: AppPlan = makeAppPlanFixture({
         ...stale,
         services: {
           ...stale.services,
-          [extraName]: { ...baseService, name: extraName, primary: false },
+          [extraName]: makeServicePlanFixture({ ...baseService, name: extraName }),
         },
-      };
+        primaryService: stale.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(stateStore, stale));
+      const portReceipt = (service: string) =>
+        Effect.runPromise(loadPublishedContainerReceipt(stateStore, "global", service));
+      const savePortReceipt = (service: string, containerId: string) =>
+        Effect.runPromise(
+          savePublishedContainerReceipt(stateStore, {
+            machineCreated: "created",
+            kernelBootId: "boot",
+            networkId: "3a".repeat(32),
+            networkName: "lando-vm-generation",
+            subnet: "10.89.3.0/24",
+            containerId,
+            appId: "global",
+            serviceId: service,
+            containerAddress: "10.89.3.8",
+            rules: [],
+          }),
+        );
+      await savePortReceipt(serviceName, "lando-global--traefik-id");
+      await savePortReceipt(extraName, "a-replacement-container");
       const hold = Effect.runPromise(
         baseState.withLock(
           "windows-published-lifecycle",
@@ -248,13 +282,39 @@ describe("managed Windows published lifecycle", () => {
         const teardown =
           action === "quiesce"
             ? Effect.runPromise(quiesce({ app: stale.id, plan: stale }))
-            : Effect.runPromise(provider.destroy({ app: stale.id, plan: stale }, { volumes: false }));
+            : Effect.runPromise(
+                provider.bringDown({ app: stale.id, plan: stale }, { containers: "remove", volumes: false }),
+              );
         await teardownWaiting.promise;
         expect(calls).toEqual([]);
         await Effect.runPromise(persistAppliedPlan(stateStore, newer));
         releaseLock.resolve();
-        await teardown;
-        expect(calls).toContain("POST /containers/lando-global-metrics-id/stop");
+        const receipt = await teardown;
+        expect(receipt.shutdownObservations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ service: "metrics", containerId: "lando-global--metrics-id" }),
+          ]),
+        );
+        expect(calls).toContain("POST /containers/lando-global--metrics-id/stop");
+        // Destroy drops the port receipt of a container it removed, never one naming another container.
+        if (action === "destroy") expect(await portReceipt(serviceName)).toBeUndefined();
+        expect(await portReceipt(extraName)).toMatchObject({ containerId: "a-replacement-container" });
+        if (action === "quiesce") return;
+        // A retry that finds the containers already gone drops the receipts an earlier attempt left.
+        removed = true;
+        await Effect.runPromise(persistAppliedPlan(stateStore, newer));
+        await savePortReceipt(serviceName, "lando-global--traefik-id");
+        const retried = await Effect.runPromise(
+          provider.bringDown({ app: stale.id, plan: newer }, { containers: "remove", volumes: false }),
+        );
+        expect(retried).toMatchObject({
+          containers: expect.arrayContaining([
+            expect.objectContaining({ service: serviceName, action: "absent" }),
+            expect.objectContaining({ service: extraName, action: "absent" }),
+          ]),
+        });
+        expect(await portReceipt(serviceName)).toBeUndefined();
+        expect(await portReceipt(extraName)).toMatchObject({ containerId: "a-replacement-container" });
       } finally {
         releaseLock.resolve();
         await hold;
@@ -269,7 +329,7 @@ describe("managed Windows published lifecycle", () => {
     const restartRequestedLock = deferred();
     const matchingRequestedLock = deferred();
     const calls: string[] = [];
-    const lockCalls: Array<{ key: string; timeoutMs: number | undefined }> = [];
+    const lockCalls: Array<{ key: string; wait: string | undefined }> = [];
     const existing = new Set<string>();
     const running = new Set<string>();
     const api: PodmanApiClient = {
@@ -287,6 +347,7 @@ describe("managed Windows published lifecycle", () => {
               status: 200,
               body: JSON.stringify({ Os: "linux", Architecture: "amd64", RepoDigests: ["img@sha256:test"] }),
             };
+          if (request.method === "GET" && path.startsWith("/networks/")) return { status: 404, body: "" };
           if (
             request.method === "POST" &&
             (path === "/networks/create" || path === "/libpod/networks/create")
@@ -320,7 +381,7 @@ describe("managed Windows published lifecycle", () => {
             return { status: 201, body: "{}" };
           }
           if (request.method === "POST" && action === "start") {
-            if (name === "lando-global-traefik") {
+            if (name === "lando-global--traefik") {
               enteredGlobalStart.resolve();
               yield* Effect.promise(() => releaseGlobalStart.promise);
             }
@@ -340,6 +401,9 @@ describe("managed Windows published lifecycle", () => {
             running.delete(name);
             return { status: 204, body: "" };
           }
+          if (request.method === "GET" && path.startsWith("/containers/json?")) {
+            return { status: 200, body: "[]" };
+          }
           return { status: 500, body: `unexpected ${request.method} ${path}` };
         }),
     };
@@ -351,7 +415,7 @@ describe("managed Windows published lifecycle", () => {
     const stateStore: PluginStateStore = {
       ...baseState,
       withLock: (key, body, options) => {
-        lockCalls.push({ key, timeoutMs: options?.timeoutMs });
+        lockCalls.push({ key, wait: options?.wait });
         const lifecycleLocks = lockCalls.filter((call) => call.key === "windows-published-lifecycle").length;
         if (lifecycleLocks === 2) restartRequestedLock.resolve();
         if (lifecycleLocks === 3) matchingRequestedLock.resolve();
@@ -389,10 +453,12 @@ describe("managed Windows published lifecycle", () => {
     try {
       await restartRequestedLock.promise;
       await matchingRequestedLock.promise;
-      expect(calls.some((call) => call.endsWith("/containers/lando-global-traefik/restart"))).toBe(false);
+      expect(calls.some((call) => call.endsWith("/containers/lando-global--traefik/restart"))).toBe(false);
       expect(calls.some((call) => call === "GET /containers/router-id/json")).toBe(false);
-      await Effect.runPromise(Effect.scoped(provider.apply(other, { reconcile: true })));
-      expect(running.has("lando-other-traefik")).toBe(true);
+      const otherResult = await Effect.runPromise(Effect.scoped(provider.apply(other, { reconcile: true })));
+      // The Windows physical-plan path reports the same container outcome as any other apply.
+      expect(otherResult.services).toEqual({ traefik: { action: "created" } });
+      expect(running.has("lando-other--traefik")).toBe(true);
       expect(lockCalls.filter((call) => call.key === "windows-published-lifecycle")).toHaveLength(3);
     } finally {
       releaseGlobalStart.resolve();
@@ -401,12 +467,12 @@ describe("managed Windows published lifecycle", () => {
     await restart;
     expect(await matching).toEqual([38080]);
     expect(
-      calls.filter((call) => call.includes("lando-global-traefik") && call.endsWith("/restart")),
+      calls.filter((call) => call.includes("lando-global--traefik") && call.endsWith("/restart")),
     ).toHaveLength(1);
     expect(lockCalls.filter((call) => call.key === "windows-published-lifecycle")).toEqual([
-      { key: "windows-published-lifecycle", timeoutMs: 120_000 },
-      { key: "windows-published-lifecycle", timeoutMs: 120_000 },
-      { key: "windows-published-lifecycle", timeoutMs: 120_000 },
+      { key: "windows-published-lifecycle", wait: "operation" },
+      { key: "windows-published-lifecycle", wait: "operation" },
+      { key: "windows-published-lifecycle", wait: "operation" },
     ]);
   }, 10_000);
 });

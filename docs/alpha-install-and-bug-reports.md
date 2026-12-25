@@ -29,7 +29,7 @@ Lando's managed runtime does not require Docker or a system Podman installation.
 
 **To install:**
 
-1. Go to the [Releases page](https://github.com/AaronFeledy/core4/releases) and find the latest `v4.0.0-dev.N` prerelease. Pick the asset for your platform.
+1. Go to the [Releases page](https://github.com/lando/v4-preview/releases) and find the latest `v4.0.0-dev.N` prerelease. Pick the asset for your platform.
 2. Download that binary and `SHA256SUMS`.
 3. Verify the checksum:
 
@@ -81,7 +81,7 @@ lando setup
 
 Setup saves your choice for later commands. If you already have a saved provider or an environment override, setup keeps that selection instead of showing the provider menu. See [Switch providers](./guides/setup/provider-selection.mdx#switch-providers) when you need to change it.
 
-`lando setup --yes` consents to automatic prerequisite installation, including uidmap on Ubuntu and Debian. It does not switch providers. Alpha setup can still fail if host prerequisites or the managed runtime cannot start; follow the reported diagnosis rather than assuming setup completed.
+`lando setup --yes` consents to automatic prerequisite installation, including uidmap on Ubuntu and Debian, subordinate ID ranges, and cgroups delegation, and to trusting the local CA in the system store and installing the router's port helper. It does not switch providers or enable lingering; setup asks about lingering separately, and `--enable-linger` approves it in automation. Setup asks for administrator access through `sudo` itself, once per run; see [When setup needs administrator access](./guides/install/path-and-setup.mdx#when-setup-needs-administrator-access). Alpha setup can still fail if host prerequisites or the managed runtime cannot start; follow the reported diagnosis rather than assuming setup completed.
 
 ### Verify setup
 
@@ -95,7 +95,7 @@ Review any reported issues before starting an app. If doctor offers a fix, use `
 
 ### Fix Linux host prerequisites
 
-Use these steps only when setup identifies the corresponding missing prerequisite. They change host configuration and may need administrator privileges. After fixing the reported problem, rerun `lando setup`, then `lando doctor`.
+On Ubuntu and Debian, setup makes these changes itself after you approve them. Use these steps only when setup identifies a missing prerequisite it cannot fix, or when you declined. They change host configuration and need administrator privileges. After fixing the reported problem, rerun `lando setup`, then `lando doctor`.
 
 **uidmap (Fedora/RHEL and unrecognized distros):**
 
@@ -120,7 +120,24 @@ sudo systemctl daemon-reload
 lando setup
 ```
 
-**Missing `XDG_RUNTIME_DIR`:** log out and back in. If it is still missing, your session manager needs a distro-specific fix.
+**No systemd user manager (headless servers, SSH without a login session, CI runners):** rerun `lando setup` in a terminal and approve enabling lingering, pass `--enable-linger`, or run:
+
+```bash
+loginctl enable-linger $USER
+lando setup
+```
+
+Lingering keeps your user manager running after logout and reboot. It also creates `/run/user/<uid>`. When your session has no runtime directory, setup requires lingering: it stops with `HostChangeConsentRequiredError` (or `HostChangeDeclinedError` when you answer no) before it downloads anything, and names these options. Logging in through a session with pam_systemd, such as a desktop or SSH login, also creates the directory.
+
+**Missing private runtime directory base:** on a host without systemd, setup reports `Rootless Podman requires a private runtime directory base for your session.` The managed runtime needs `/run/user/<uid>`, or an `XDG_RUNTIME_DIR`, that is a directory you own and no other user can write to. The error's remediation lists each directory it rejected with the reason and the fix. Logging out and back in usually recreates `/run/user/<uid>`. If your session manager does not, create a directory you own and export it:
+
+```bash
+install -d -m 0700 "$HOME/.lando-runtime"
+export XDG_RUNTIME_DIR="$HOME/.lando-runtime"
+lando setup
+```
+
+Lando creates its own `lando-<id>` directory under that base; it never uses the base directly.
 
 ### Use Docker as a Linux fallback
 
@@ -137,8 +154,8 @@ Setup saves Docker as your provider. Run `lando doctor` to verify the result. Do
 Use this alternative if you are contributing or prebuilt binaries are unavailable. You need Git and the repository-supported Bun version. Run the following in your terminal:
 
 ```bash
-git clone https://github.com/AaronFeledy/core4.git
-cd core4
+git clone https://github.com/lando/v4-preview.git
+cd v4-preview
 bun install
 bun run codegen
 bun run core/bin/lando.ts setup
@@ -154,11 +171,22 @@ The in-container helper is built with Lando itself, so run setup first. You don'
 
 The following install paths are **not yet available** in Alpha:
 
-- **POSIX installer script** at `https://get.lando.dev/install.sh` (referenced in `scripts/install.sh`)
-- **PowerShell installer script** at `https://get.lando.dev/install.ps1` (referenced in `scripts/install.ps1`)
-- **Channel manifests** at `https://update.lando.dev/v4/{stable,next,dev}.json`
+- **POSIX installer script** at `https://get.lando.dev/install.sh` (referenced in `scripts/install.sh`). Do not pipe a `get.lando.dev` URL into a shell; the host is not serving v4.
+- **PowerShell installer script** at `https://get.lando.dev/install.ps1` (referenced in `scripts/install.ps1`).
+- **Channel manifests** at `https://update.lando.dev/v4/{stable,next,dev}.json`. `lando update` cannot fetch a signed channel manifest, so in-place self-update is not a usable path in Alpha; replace the binary by hand from a new dev prerelease or from source. A permission failure during update still names the path and stops without elevating.
+- **Signed artifacts.** Alpha binaries are unsigned on every platform, including Windows and macOS. GPG and cosign signatures, `SHA512SUMS`, the CycloneDX SBOM, SLSA provenance, and signed installer scripts are not published for Alpha builds; only `SHA256SUMS` is. Follow the checksum steps above instead of the signature verification the guides describe.
+- **`releases/latest`.** There is no `releases/latest` v4 binary. Do not download `https://github.com/lando/core/releases/latest/download/lando-linux-x64`; that is Lando 3, not this product. In CI, pin a specific dev prerelease tag instead of the installer.
+- **Windows setup** is still being validated in Alpha and may fail. Include `lando doctor` output when it does.
 
 These will be stood up before Beta. For now, use the GitHub prerelease or build from source paths above.
+
+## Release status
+
+Public Alpha 1 is the current milestone. Earlier internal phases are pre-alpha, and Beta follows Alpha. The `dev` channel ships unsigned `4.0.0-dev.N` artifacts. Signing, installers, and self-update are later milestones, not Alpha delivery claims. The manual signed release pipeline is a separate path.
+
+The rest of the Lando documentation describes Lando as released. Where a documented install, update, signing, or catalog feature is not available in an Alpha build, this page is the record of that gap.
+
+Compiling six binaries is not Alpha acceptance. Live `lando setup` and `lando doctor` currently run in `platform-readiness`, and the canonical Drupal and Rails journeys currently run in `drupal-journey` and `rails-journey`, on Linux x64 and Linux arm64 only. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
 ## Bug report checklist
 
@@ -177,3 +205,5 @@ Include these artifacts when available:
 - Host details: operating system, architecture, Bun version, and provider runtime details when the bug involves setup/start/stop/destroy.
 
 Do not paste secrets or credentials. Lando's own diagnostics redact secret-shaped values plus any secret value Lando resolved during that command, but shell transcripts and logs you copy from other tools or your project can still contain sensitive data.
+
+To report a security vulnerability, follow [SECURITY.md](../SECURITY.md) instead of opening a public issue.

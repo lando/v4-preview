@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option, Schema } from "effect";
-import { compileTestLandofile } from "./support/compiled-landofile.ts";
-
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
+import { makeLandoPaths } from "@lando/paths";
 import { linuxMvpCapabilities } from "@lando/provider-lando";
+import { LandofileShape, ServiceName } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { COMPOSE_FEATURE_ID, composeServiceFeature, composeServiceType } from "../src/services/compose.ts";
+import { compileTestLandofile } from "./support/compiled-landofile.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const metadata = {
@@ -46,7 +46,7 @@ describe("compose endpoint intent", () => {
     // Then
     expect(plan.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         protocol: "tcp",
         port: 8080,
         name: "web",
@@ -76,9 +76,12 @@ describe("compose endpoint intent", () => {
 
     // When
     const exit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(compileTestLandofile(landofile), linuxMvpCapabilities),
-      ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(PluginRegistryLayer.layer)),
+      planWithCapabilities(compileTestLandofile(landofile), linuxMvpCapabilities).pipe(
+        Effect.provide(
+          AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths()))),
+        ),
+        Effect.provide(PluginRegistryLayer.layer),
+      ),
     );
 
     // Then
@@ -96,7 +99,7 @@ describe("compose endpoint intent", () => {
 
     expect(plan.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         protocol: "tcp",
         port: 80,
         publication: { bindAddress: "127.0.0.1", hostPort: 38080 },
@@ -109,16 +112,16 @@ describe("compose endpoint intent", () => {
       type: "compose",
       image: "alpine:3",
       ports: ["38080:80"],
-      endpoints: [{ _tag: "internal", name: "web", protocol: "http", port: 80 }],
+      endpoints: [{ kind: "internal", name: "web", protocol: "http", port: 80 }],
     });
 
-    expect(plan.endpoints).toEqual([{ _tag: "internal", name: "web", protocol: "http", port: 80 }]);
+    expect(plan.endpoints).toEqual([{ kind: "internal", name: "web", protocol: "http", port: 80 }]);
   });
 
   test("leaves the host port unset for a container-only port", async () => {
     const plan = await planService({ type: "compose", image: "alpine:3", ports: ["8080"] });
 
-    expect(plan.endpoints).toEqual([{ _tag: "published", protocol: "tcp", port: 8080, publication: {} }]);
+    expect(plan.endpoints).toEqual([{ kind: "published", protocol: "tcp", port: 8080, publication: {} }]);
     expect(plan.endpoints[0]).not.toHaveProperty("name");
   });
 
@@ -127,7 +130,7 @@ describe("compose endpoint intent", () => {
 
     expect(plan.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         protocol: "tcp",
         port: 80,
         publication: { bindAddress: "127.0.0.1" },
@@ -140,7 +143,7 @@ describe("compose endpoint intent", () => {
 
     expect(plan.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         protocol: "tcp",
         port: 80,
         publication: { bindAddress: "::1" },

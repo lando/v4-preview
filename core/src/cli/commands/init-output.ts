@@ -1,35 +1,48 @@
+import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import { uiDocument, uiKv, uiList, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { buildAgentSkillsSection, renderAgentSkillsResult } from "./agent-skills";
+import type { InitAppResult } from "./init";
+import { renderInitReviewNext } from "./init-review";
 
-import { RedactionService } from "@lando/redaction/service";
-import { Renderer } from "@lando/sdk/services";
+export const renderInitCompletion = (
+  result: InitAppResult,
+  reviewed: boolean,
+  ctx?: RenderContext,
+): string => {
+  const safeMessages = result.messages.map((message) =>
+    message.split("\n").map(escapeDiagnosticText).join("\n"),
+  );
+  const sections = [
+    ...(safeMessages.length === 0 ? [] : [uiSection("Notes", [uiList(safeMessages, { style: "bullet" })])]),
+    ...(result.agentSkills === undefined ? [] : [buildAgentSkillsSection(result.agentSkills)]),
+  ];
+  return renderUiResult(
+    uiDocument({
+      title: `Created ${result.appName}`,
+      tone: "ok",
+      blocks: [uiKv([{ label: "directory", value: result.directory }])],
+      ...(sections.length === 0 ? {} : { sections }),
+      nextSteps: reviewed ? ["lando app:config", "lando start"] : ["lando start"],
+      footer: "ready",
+    }),
+    ctx,
+    () =>
+      [
+        reviewed
+          ? renderInitReviewNext(result.directory)
+          : `Created ${result.appName} at ${result.directory}`,
+        ...safeMessages,
+        ...(result.agentSkills === undefined ? [] : [renderAgentSkillsResult(result.agentSkills)]),
+      ].join("\n"),
+  );
+};
 
-import type { PostInitIO } from "../../recipes/post-init/runtime.ts";
-import { type ResultFormat, isEnvelopeResultFormat } from "../format-flags.ts";
-
-/** Capture the command's renderer so recipe output shares its live-region journal. */
-export const makeInitOutput = Effect.fnUntraced(function* (
-  format: ResultFormat,
-): Effect.fn.Return<PostInitIO, never, Renderer | RedactionService> {
-  const renderer = yield* Renderer;
-  const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: process.env });
-  const machineOutput = isEnvelopeResultFormat(format) || format === "ndjson";
-  return {
-    out: (line) => {
-      const text = redactor.redactString(line);
-      return Effect.runPromise(
-        renderer.id === "json"
-          ? renderer.message.info(text)
-          : machineOutput
-            ? renderer.output.stderr(`${text}\n`)
-            : renderer.output.stdout(`${text}\n`),
-      );
-    },
-    err: (line) => {
-      const text = redactor.redactString(line);
-      return Effect.runPromise(
-        renderer.id === "json" ? renderer.message.warn(text) : renderer.output.stderr(`${text}\n`),
-      );
-    },
-  };
+/** Recipe acquisition reports through plain callbacks; publish each warning in the invocation's context. */
+export const makeInitWarning = Effect.fnUntraced(function* () {
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  return (warning: LandoCommandWarning) => run(publishCommandWarnings([warning]));
 });

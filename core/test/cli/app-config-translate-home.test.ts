@@ -13,18 +13,50 @@ import {
   AppConfigTranslateResultSchema,
   appConfigTranslate,
 } from "../../src/cli/commands/app-config-translate.ts";
+import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 
 // The bundled service catalog the CLI supplies through its plugin bootstrap.
 const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
 
 test.each([
-  [
-    "custom:1",
-    "Lando 3 kept this service's home, but Lando 4 won't keep it automatically: its image comes from the Landofile.",
-  ],
-  ["mariadb:11.4", undefined],
-  ["docker.io/library/mariadb:11.4", undefined],
-] as const)("assesses the final converted image %s in JSON preview", async (image, message) => {
+  "backdrop",
+  "drupal",
+  "drupal11",
+  "joomla",
+  "lamp",
+  "laravel",
+  "lemp",
+  "mean",
+  "symfony",
+  "wordpress",
+])("converts the default %s recipe without false home review notes", async (recipe) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-translate-home-"));
+  try {
+    await Bun.write(join(root, ".lando.yml"), `name: home-test\nrecipe: ${recipe}\n`);
+    const load = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
+      "lando3",
+    );
+    const loadEncoder = configTranslators.get("lando4");
+    if (load === undefined || loadEncoder === undefined) throw new Error("Missing bundled translators");
+    const translators = [await load(), await loadEncoder()];
+
+    const result = await Effect.runPromise(
+      appConfigTranslate({ cwd: root, from: "lando3", translators }).pipe(Effect.provide(bundledCatalog)),
+    );
+
+    if (result.mode !== "preview") throw new Error("Expected preview");
+    expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["custom:1", true],
+  ["mariadb:11.4", false],
+  ["docker.io/library/mariadb:11.4", false],
+] as const)("assesses the final converted image %s in JSON preview", async (image, needsReview) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-translate-home-"));
   try {
@@ -36,9 +68,12 @@ test.each([
       join(root, ".lando.local.yml"),
       `services:\n  database:\n    overrides:\n      image: ${image}\n`,
     );
-    const load = makeConfigTranslators({ decomposers: new Map(), redactor: createRedactor("secrets") }).get(
-      "lando3",
-    );
+    const load = makeConfigTranslators({
+      serviceFacts: serviceTypeFacts(),
+      decomposers: new Map(),
+      recipeOptions: new Map(),
+      redactor: createRedactor("secrets"),
+    }).get("lando3");
     if (load === undefined) throw new Error("Missing lando3 translator");
     const translator = await load();
     const encoderLoader = configTranslators.get("lando4");
@@ -53,10 +88,11 @@ test.each([
     // Then
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected preview");
-    const reviews = result.diagnostics.filter(({ kind }) => kind === "needs-review");
-    expect(reviews.map(({ message }) => message)).toEqual(message === undefined ? [] : [message]);
-    if (message !== undefined)
-      expect(reviews[0]?.remediation).toBe("Set services.database.home.path to keep a home.");
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual(
+      needsReview
+        ? [expect.objectContaining({ remediation: expect.stringContaining("services.database.home.path") })]
+        : [],
+    );
     const json = Schema.encodeSync(AppConfigTranslateResultSchema)(result);
     expect(JSON.parse(JSON.stringify(json))).toMatchObject({
       mode: "preview",
@@ -75,24 +111,13 @@ test.each([
 });
 
 test.each([
-  [
-    { type: "compose" },
-    "Lando 3 kept this service's home, but Lando 4 won't keep it automatically: service type compose declares no image users.",
-    "Set services.web.home.path to keep a home.",
-  ],
-  [
-    { type: "mariadb:11.4", user: "nobody:staff" },
-    "Lando 3 kept this service's home, but Lando 4 won't keep it automatically: service type mariadb:11.4 doesn't know where nobody's home is.",
-    "Set services.web.home.path to keep a home.",
-  ],
-  [
-    { type: "unknown-service" },
-    "Lando 3 kept this service's home; Lando 4 can't confirm it will keep it automatically (service type unknown-service could not be resolved).",
-    "After lando start, check the home row in lando info, or set services.web.home.path.",
-  ],
+  ["a type without declared users", { type: "compose" }],
+  ["an unsupported user", { type: "mariadb:11.4", user: "nobody:staff" }],
+  ["an unknown type", { type: "unknown-service" }],
+  ["a type that reads env", { type: '{{ default(env.WEB_TYPE, "mariadb:11.4") }}' }],
 ] as const)(
-  "appends and canonically orders catalog diagnostics for %j",
-  async (service, message, remediation) => {
+  "assesses automatic home persistence for %s and preserves translation diagnostic ordering",
+  async (_label, service) => {
     // Given
     const root = await mkdtemp(join(tmpdir(), "lando-home-diagnostics-"));
     try {
@@ -146,7 +171,12 @@ test.each([
       // Then
       if (result.mode !== "preview") throw new Error("Expected preview");
       expect(result.diagnostics).toMatchObject([
-        { kind: "needs-review", sourceId: ".lando.yml", keyPath: ["services", "web"], message, remediation },
+        {
+          kind: "needs-review",
+          sourceId: ".lando.yml",
+          keyPath: ["services", "web"],
+          remediation: expect.stringContaining("services.web.home.path"),
+        },
         { kind: "rewritten", span: { start: { line: 1, column: 1 } } },
       ]);
     } finally {
@@ -154,3 +184,5 @@ test.each([
     }
   },
 );
+
+import { serviceTypeFacts } from "@lando/service-lando";

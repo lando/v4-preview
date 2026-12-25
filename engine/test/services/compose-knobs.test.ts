@@ -1,15 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime } from "effect";
-
 import {
   type ComposeKnobCapabilities,
+  type ComposeServiceKnobKey,
   type ProviderCapabilities,
-  ProviderId,
   type ServiceConfig,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import {
   collectComposeKnobs,
   findUnsupportedComposeKnob,
@@ -18,24 +16,12 @@ import {
 
 type ComposeCapabilityView = Pick<ProviderCapabilities, "composeSpec" | "composeKnobs">;
 
-const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "compose",
-  provider: ProviderId.make("test"),
-  primary: name === "web",
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00.000Z"),
-    source: "compose-knobs.test",
-    runtime: 4,
-  },
-  extensions: compose === undefined ? {} : { compose },
-});
+const servicePlan = (name: string, compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "compose",
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const capabilities = (
   composeSpec: ProviderCapabilities["composeSpec"],
@@ -98,15 +84,85 @@ describe("Compose runtime knobs", () => {
     expect(uses).toEqual([{ service: "web", key: "deploy.resources" }]);
   });
 
+  test.each<readonly [string, Record<string, unknown>, ReadonlyArray<ComposeServiceKnobKey>]>([
+    ["limits only", { limits: { cpus: 0.5 } }, ["deploy.resources"]],
+    [
+      "devices only",
+      { reservations: { devices: [{ capabilities: ["gpu"] }] } },
+      ["deploy.resources.reservations.devices"],
+    ],
+    [
+      "controls and devices",
+      { limits: { pids: 100 }, reservations: { memory: 1024, devices: [{ capabilities: ["gpu"] }] } },
+      ["deploy.resources", "deploy.resources.reservations.devices"],
+    ],
+    ["extensions only", { limits: { "x-note": 1 }, "x-team": "a" }, []],
+  ])(
+    "Given deploy resources with %s, when uses are collected, then controls and devices are separate keys",
+    (_name, resources, keys) => {
+      // Given
+      const services = { web: servicePlan("web", { deploy: { resources } }) };
+
+      // When
+      const uses = collectComposeKnobs(services);
+
+      // Then
+      expect(uses).toEqual(keys.map((key) => ({ service: "web", key })));
+    },
+  );
+
+  test("Given clones that sort before their source, when an inherited knob is unsupported, then the source is reported", () => {
+    // Given
+    const source = servicePlan("z-api", { stop_signal: "SIGINT" });
+    const clone = (name: string, provenance: Record<string, unknown>): ServicePlan => ({
+      ...servicePlan(name, { stop_signal: "SIGINT" }),
+      provenance,
+    });
+    const services = {
+      "a-worker": clone("a-worker", { derivedFrom: "z-api" }),
+      "b-companion": clone("b-companion", { clonedBy: { feature: "test", from: "z-api" } }),
+      "z-api": source,
+    };
+
+    // When
+    const unsupported = findUnsupportedComposeKnob(
+      collectComposeKnobs(services),
+      capabilities("native", { supported: [] }),
+    );
+
+    // Then
+    expect(unsupported).toEqual({ service: "z-api", key: "stop_signal" });
+  });
+
+  test("Given a derived worker that changes an inherited knob, when uses are collected, then the worker owns its value", () => {
+    // Given
+    const services = {
+      "a-worker": {
+        ...servicePlan("a-worker", { restart: "always" }),
+        provenance: { derivedFrom: "z-api" },
+      },
+      "z-api": servicePlan("z-api", { restart: "unless-stopped" }),
+    };
+
+    // When
+    const uses = collectComposeKnobs(services);
+
+    // Then
+    expect(uses).toEqual([
+      { service: "a-worker", key: "restart" },
+      { service: "z-api", key: "restart" },
+    ]);
+  });
+
   test("Given shuffled unsupported knobs, when support is checked repeatedly, then the first failure is stable", () => {
     // Given
     const alphaForward = servicePlan("alpha", {
-      pull_policy: "always",
+      platform: "linux/amd64",
       cap_drop: ["NET_ADMIN"],
     });
     const alphaReverse = servicePlan("alpha", {
       cap_drop: ["NET_ADMIN"],
-      pull_policy: "always",
+      platform: "linux/amd64",
     });
     const middle = servicePlan("middle", { devices: [{ source: "/dev/fuse" }] });
     const zeta = servicePlan("zeta", { gpus: "all", restart: "always" });
@@ -137,16 +193,20 @@ describe("Compose runtime knobs", () => {
 
   test("Given the fail-closed capability matrix, when one knob is checked, then only native exact support accepts it", () => {
     // Given
-    const uses = collectComposeKnobs({ web: servicePlan("web", { init: true }) });
+    const uses = collectComposeKnobs({ web: servicePlan("web", { read_only: true }) });
 
     // When
     const results = [
       findUnsupportedComposeKnob(uses, capabilities("native")),
-      findUnsupportedComposeKnob(uses, capabilities("portable", { supported: ["init"] })),
-      findUnsupportedComposeKnob(uses, capabilities("native", { supported: ["init"] })),
+      findUnsupportedComposeKnob(uses, capabilities("portable", { supported: ["read_only"] })),
+      findUnsupportedComposeKnob(uses, capabilities("native", { supported: ["read_only"] })),
     ];
 
     // Then
-    expect(results).toEqual([{ service: "web", key: "init" }, { service: "web", key: "init" }, undefined]);
+    expect(results).toEqual([
+      { service: "web", key: "read_only" },
+      { service: "web", key: "read_only" },
+      undefined,
+    ]);
   });
 });

@@ -3,8 +3,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { Deferred, Effect, Fiber } from "effect";
+import { StateStore } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
 
 const storeFailure = () =>
@@ -47,7 +48,7 @@ test.each(["copy", "native"] as const)(
       );
       // Then neither a completed archive nor a native ref nor a sidecar survives.
       expect(result._tag).toBe("Failure");
-      expect((await f.files()).filter((name) => /\.(json|tar)$/u.test(name))).toEqual([]);
+      expect((await f.files()).filter((name) => /\.(json|tar)\b/u.test(name))).toEqual([]);
       expect(f.artifacts.size).toBe(0);
       expect(f.removals.length).toBe(mode === "native" ? 1 : 0);
     }),
@@ -73,7 +74,7 @@ test.each(["copy", "native"] as const)("interrupted %s creation rolls back a ret
       }),
     );
     // Then the scope finalizer removes all uncommitted data.
-    expect((await f.files()).filter((name) => /\.(json|tar)$/u.test(name))).toEqual([]);
+    expect((await f.files()).filter((name) => /\.(json|tar)\b/u.test(name))).toEqual([]);
     expect(f.artifacts.size).toBe(0);
     expect(f.removals.length).toBe(mode === "native" ? 1 : 0);
   }),
@@ -95,7 +96,7 @@ test.each(["copy", "native"] as const)("%s sidecar write that fails before writi
     );
     // Then nothing is left behind: no sidecar, no archive, no provider image.
     expect(result._tag).toBe("Failure");
-    expect((await f.files()).filter((name) => /\.(json|tar)$/u.test(name))).toEqual([]);
+    expect((await f.files()).filter((name) => /\.(json|tar)\b/u.test(name))).toEqual([]);
     expect(f.artifacts.size).toBe(0);
     expect(f.removals.length).toBe(mode === "native" ? 1 : 0);
   }),
@@ -124,14 +125,14 @@ test.each(["copy", "native"] as const)("ambiguous %s sidecar write preserves its
     expect(listed).toHaveLength(1);
     expect(f.removals).toEqual([]);
     expect(f.artifacts.size).toBe(mode === "native" ? 1 : 0);
-    expect((await f.files()).filter((name) => name.endsWith(".tar")).length).toBe(mode === "copy" ? 1 : 0);
+    expect((await f.files()).filter((name) => name.includes(".tar")).length).toBe(mode === "copy" ? 1 : 0);
   }),
 );
 
 test("removal routes to recording provider A when call-time provider is B", () =>
   withCatalog(async (f) => {
     // Given a snapshot on A and an unrelated call-time provider B.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     const wrongCalls: string[] = [];
     const target = f.provider({
       id: "B",
@@ -150,9 +151,12 @@ test("removal routes to recording provider A when call-time provider is B", () =
 test("a registry returning the wrong recording provider leaves the snapshot listed", () =>
   withCatalog(async (f) => {
     // Given an A snapshot and a registry that incorrectly returns B for A.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     const wrong = f.provider({ id: "B" });
-    const registry = RuntimeProviderRegistry.of({ ...f.registry, select: () => Effect.succeed(wrong) });
+    const registry = makeTestRuntimeProviderRegistry({
+      base: f.registry,
+      select: () => Effect.succeed(wrong),
+    });
     const mover = f.mover(wrong, f.stateStore, registry);
 
     // When removal resolves a provider with the wrong identity.
@@ -167,9 +171,9 @@ test("a registry returning the wrong recording provider leaves the snapshot list
 test("missing recording provider leaves the snapshot listed", () =>
   withCatalog(async (f) => {
     // Given a snapshot recorded by A, which the registry can no longer select.
-    const handle = await runScoped(f.mover().snapshot(store));
-    const registry = RuntimeProviderRegistry.of({
-      ...f.registry,
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
+    const registry = makeTestRuntimeProviderRegistry({
+      base: f.registry,
       select: () =>
         Effect.fail(
           new ProviderUnavailableError({
@@ -195,7 +199,7 @@ test("missing recording provider leaves the snapshot listed", () =>
 test("cross-provider native restore fails before touching the target", () =>
   withCatalog(async (f) => {
     // Given an A snapshot and a B target.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     let actions = 0;
     const provider = f.provider({
       id: "B",
@@ -236,11 +240,13 @@ test.each(["native", "copy"] as const)("%s restore rejects a different target ow
         Effect.sync(() => {
           actions += 1;
         }),
-      run: () =>
-        Effect.sync(() => {
-          actions += 1;
-          return { exitCode: 0, stdout: "", stderr: "" };
-        }),
+      runStream: () =>
+        Stream.fromEffect(
+          Effect.sync(() => {
+            actions += 1;
+            return { exitCode: 0 };
+          }),
+        ),
     });
     // When restoring without optional database metadata.
     const result = await runScoped(f.mover(provider).restore(handle, store).pipe(Effect.result));

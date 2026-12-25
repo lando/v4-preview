@@ -1,0 +1,7 @@
+# lando-lint: expect-invalid a quoted string after an expression is malformed
+name: malformed-string-literal
+services:
+  app:
+    type: "node:22"
+    environment:
+      GREETING: "{{ app.name 'keep-this-private' }}"

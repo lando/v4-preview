@@ -1,12 +1,16 @@
-import { Effect, Schema } from "effect";
-
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import { PortablePath } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
-import { commandHealthcheck, rootIdentity, serviceFeatureApply } from "./_feature-helpers.ts";
-
-import { appNameFor } from "../app-name.ts";
-import { servicePortEndpoints } from "./_port-helpers.ts";
+import { Effect, Schema } from "effect";
+import { REDIS_UNUSED_CREDS, assertCredsMembersUsed, claimsCreds } from "./_creds-helpers.ts";
+import { RESERVED_LONG_PORT, type ReservedArgRule, extraArgsCommandOptions } from "./_extra-args.ts";
+import {
+  commandHealthcheck,
+  rootIdentity,
+  serviceFeatureApply,
+  serviceTypeResolve,
+} from "./_feature-helpers.ts";
+import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 
 const DEFAULT_IMAGE = "redis:7";
@@ -16,30 +20,80 @@ const DEFAULT_COMMAND = ["redis-server", "--appendonly", "yes"];
 const EPHEMERAL_COMMAND = ["redis-server", "--appendonly", "no", "--save", ""];
 const AUTH_START =
   'hash=$(printf %s "$REDISCLI_AUTH" | sha256sum); printf "user default on #%s ~* &* +@all\\n" "${hash%% *}" > /tmp/lando-redis.conf; chmod 0444 /tmp/lando-redis.conf; exec docker-entrypoint.sh redis-server /tmp/lando-redis.conf "$@"';
-const DEFAULT_PORT = 6379;
+export const REDIS_LISTENER = {
+  port: 6379,
+  daemon: "Redis",
+  when: "All Redis services",
+  launcher: { setting: (port: number) => `--port ${port}` },
+} as const;
+const selectPort = primaryPortSelector(REDIS_LISTENER);
 const DATA_TARGET = PortablePath.make("/data");
 export const REDIS_FEATURE_ID = "service-lando.redis";
 
+const redisExtraArgsRules = (service: {
+  readonly persist?: boolean | undefined;
+  readonly creds?: { readonly password?: unknown } | undefined;
+}): readonly ReservedArgRule[] => {
+  const rules: ReservedArgRule[] = [
+    RESERVED_LONG_PORT,
+    {
+      form: "long",
+      name: "appendonly",
+      remediation: "Set persist: instead of overriding appendonly in extraArgs.",
+      takesValue: true,
+    },
+  ];
+  if (service.persist === false) {
+    rules.push({
+      form: "long",
+      name: "save",
+      remediation: "Set persist: instead of overriding save in extraArgs.",
+      takesValue: true,
+    });
+  }
+  if (service.creds?.password !== undefined) {
+    rules.push(
+      {
+        form: "long",
+        name: "requirepass",
+        remediation: "Set creds.password instead of requiring a password in extraArgs.",
+        takesValue: true,
+      },
+      {
+        form: "long",
+        name: "aclfile",
+        remediation: "Lando manages Redis auth through creds.password; remove auth flags from extraArgs.",
+        takesValue: true,
+      },
+    );
+  }
+  return rules;
+};
+
 const applyRedisFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
-  const appName = appNameFor(ctx);
-  const port = service.port ?? DEFAULT_PORT;
+  const port = selectPort(service);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? DEFAULT_IMAGE });
-  if (service.password !== undefined) ctx.addEnv("REDISCLI_AUTH", service.password);
+  const password = service.creds?.password;
+  if (password !== undefined) ctx.addEnv("REDISCLI_AUTH", password);
   const command = [
     ...(service.persist === false ? EPHEMERAL_COMMAND : DEFAULT_COMMAND),
     ...(service.port === undefined ? [] : ["--port", String(port)]),
   ];
-  ctx.setCommand(
-    service.command ??
-      (service.password === undefined
-        ? command
-        : ["sh", "-ec", AUTH_START, "redis-auth", ...command.slice(1)]),
-  );
-  if (service.persist !== false)
+  if (service.command !== undefined) {
+    ctx.setCommand(service.command);
+    ctx.setListenerAuthority(launcherAuthority(REDIS_LISTENER, port));
+  } else {
+    const launcher =
+      password === undefined ? command : ["sh", "-ec", AUTH_START, "redis-auth", ...command.slice(1)];
+    ctx.setCommand(launcher, extraArgsCommandOptions(redisExtraArgsRules(service)));
+  }
+  // The image declares a VOLUME here, so without a mount the engine would still keep files on disk.
+  if (service.persist === false) ctx.addMount({ type: "tmpfs", target: DATA_TARGET, readOnly: false });
+  else
     ctx.addStorage({
-      store: `${appName}-redis-data`,
+      store: ctx.serviceStoreName("redis-data"),
       target: DATA_TARGET,
       readOnly: false,
     });
@@ -52,9 +106,13 @@ export const redisServiceFeature: ServiceFeatureDefinition = {
   id: REDIS_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
+  validateEffective: claimsCreds(REDIS_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
-      servicePortEndpoints(ctx, { port: ctx.normalizedConfig.port ?? DEFAULT_PORT, protocol: "tcp" }),
+      servicePortEndpoints(ctx, {
+        port: selectPort(ctx.normalizedConfig),
+        protocol: "tcp",
+      }),
     ),
   apply: (ctx) => {
     const startupOverride =
@@ -64,8 +122,8 @@ export const redisServiceFeature: ServiceFeatureDefinition = {
           ? "entrypoint"
           : undefined;
     const managedOption =
-      ctx.normalizedConfig.password !== undefined
-        ? "password"
+      ctx.normalizedConfig.creds?.password !== undefined
+        ? "creds.password"
         : ctx.normalizedConfig.persist !== undefined
           ? "persist"
           : undefined;
@@ -90,31 +148,39 @@ export const redisServiceType: ServiceType = {
   id: "redis",
   name: "redis",
   base: "lando",
+  plannedPort: selectPort,
   versions: VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,
-  resolve: (input) => {
-    const password = input.service.password;
-    const auth = password === undefined ? {} : { REDISCLI_AUTH: password };
-    return Effect.succeed({
-      base: "lando",
-      ...(password === undefined ? {} : { nonSqlCreds: { user: "default", password, database: "0" } }),
-      normalizedConfig: {
-        ...input.service,
-        type: "redis",
-        ...(input.service.persist === false ? { home: input.service.home ?? false } : {}),
-        ...(password === undefined ? {} : { creds: { user: "default", password, database: "0" } }),
-        environment: { ...input.service.environment, ...auth },
-      },
-      features: [{ id: REDIS_FEATURE_ID }],
-      tooling: {
-        "redis-cli": {
-          service: input.name,
-          cmd: ["redis-cli", ...(input.service.port === undefined ? [] : ["-p", String(input.service.port)])],
-          ...(password === undefined ? {} : { env: auth }),
+  resolve: (input) =>
+    serviceTypeResolve("redis", "redis service type failed to resolve", () => {
+      assertCredsMembersUsed(input.service.creds, REDIS_UNUSED_CREDS);
+      const password = input.service.creds?.password;
+      const auth = password === undefined ? {} : { REDISCLI_AUTH: password };
+      return {
+        base: "lando",
+        ...(password === undefined ? {} : { nonSqlCreds: { user: "default", password, database: "0" } }),
+        keyValueEndpoint: { scheme: "redis", port: selectPort(input.service) },
+        normalizedConfig: {
+          ...input.service,
+          type: "redis",
+          ...(input.service.persist === false ? { home: input.service.home ?? false } : {}),
+          ...(password === undefined ? {} : { creds: { user: "default", password, database: "0" } }),
+          environment: { ...input.service.environment, ...auth },
         },
-      },
-    });
-  },
+        features: [{ id: REDIS_FEATURE_ID }],
+        tooling: {
+          "redis-cli": {
+            service: input.name,
+            cmd: [
+              "redis-cli",
+              ...(input.service.port === undefined ? [] : ["-p", String(selectPort(input.service))]),
+            ],
+            wrapper: true,
+            ...(password === undefined ? {} : { env: auth }),
+          },
+        },
+      };
+    }),
 };

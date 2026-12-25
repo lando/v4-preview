@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { Context, Effect, Schema } from "effect";
-
 import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { Renderer } from "@lando/sdk/services";
+import { Context, Effect, Schema } from "effect";
+import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 
@@ -21,7 +21,7 @@ test.each(["service", "standalone"] as const)(
       id: "plain",
       capabilities: RENDERER_CAPABILITIES_NONE,
       message: { info: write, warn: write, error: write },
-      output: { stdout: write, stderr: write },
+      output: { stdout: write, stderr: write, document: () => Effect.void },
     } satisfies Context.Service.Shape<typeof Renderer>;
     const service = makeRedactionService();
     const delegated: string[] = [];
@@ -52,7 +52,7 @@ test.each(["service", "standalone"] as const)(
     } satisfies LandoCommandSpec;
     // When
     await Effect.runPromise(
-      makeEventCommandExecutor(context, [{ spec, status: { kind: "implemented" } }]).run({
+      makeEventCommandExecutor(context, [builtInEntryForSpec(spec)]).run({
         command: spec.id,
         flags: {},
         args: {},

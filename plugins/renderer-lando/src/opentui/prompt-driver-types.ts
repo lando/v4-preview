@@ -12,20 +12,42 @@ export interface PromptFooterLineLike {
   readonly render: (raw: string) => string;
 }
 
+export interface PromptStepSummaryItemLike {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface PromptStepContextLike {
+  readonly index: number;
+  readonly total: number;
+  readonly canGoBack: boolean;
+  readonly header?: string;
+  readonly summary: ReadonlyArray<PromptStepSummaryItemLike>;
+}
+
 export interface PromptDriverRequestLike {
   prompt: PromptSpecLike;
   mode: "normal" | "manual-choice" | "confirm";
   defaultRaw?: string;
+  initialRaw?: string;
   issue?: string;
   choices?: ReadonlyArray<unknown>;
+  /** 0-based indices of `choices` a select or multiselect starts on, resolved by the runtime. */
+  selected?: ReadonlyArray<number>;
   help?: string;
   footer?: ReadonlyArray<PromptFooterLineLike>;
+  omittable?: boolean;
+  step?: PromptStepContextLike;
 }
 
 export interface KeyEventLike {
   name?: string;
   sequence?: string;
   ctrl?: boolean;
+  shift?: boolean;
+  meta?: boolean;
+  /** Kitty keyboard protocol: the code point of the same physical key on the US layout. */
+  baseCode?: number;
   defaultPrevented?: boolean;
   preventDefault?(): void;
 }
@@ -48,10 +70,14 @@ export interface RenderableLike extends EventEmitterLike {
   add?(child: unknown, index?: number): unknown;
   remove?(child: unknown): unknown;
   focus?(): unknown;
+  blur?(): unknown;
   destroy?(): unknown;
+  destroyRecursively?(): unknown;
   content?: string | { readonly chunks?: ReadonlyArray<unknown> };
+  title?: string | undefined;
   width?: number | string;
   height?: number | string;
+  gap?: number | `${number}%` | null | undefined;
   flexDirection?: string | null | undefined;
   visible?: boolean;
 }
@@ -75,6 +101,7 @@ export interface SelectRenderableLike extends RenderableLike {
   options: SelectOptionLike[];
   getSelectedIndex(): number;
   setSelectedIndex?(index: number): unknown;
+  setTabWidth?(tabWidth: number): unknown;
 }
 
 export interface RendererLike {
@@ -83,9 +110,20 @@ export interface RendererLike {
   width: number;
   height: number;
   start?(): unknown;
+  addPostProcessFn?(
+    process: (
+      buffer: {
+        readonly buffers: { readonly fg: Uint16Array; readonly bg: Uint16Array };
+      },
+      deltaTime: number,
+    ) => void,
+  ): void;
   requestRender?(): unknown;
   resize?(width: number, height: number): void;
-  destroy(): unknown | Promise<unknown>;
+  /** Restores the terminal asynchronously; await `closed` before the next writer uses it. */
+  destroy(): void;
+  /** Settles after destruction writes the remaining output and restores the terminal. */
+  readonly closed: Promise<void>;
   on?(event: string, listener: EventListenerLike<ReadonlyArray<unknown>>): unknown;
   off?(event: string, listener: EventListenerLike<ReadonlyArray<unknown>>): unknown;
 }
@@ -100,6 +138,10 @@ interface ConstructorLike<Ctx, T> {
 }
 
 export interface OpenTuiModuleLike<R extends RendererLike = RendererLike> {
+  readonly RGBA: {
+    defaultForeground(): { readonly buffer: Uint16Array };
+    defaultBackground(): { readonly buffer: Uint16Array };
+  };
   createCliRenderer(config: object): Promise<R>;
   BoxRenderable: ConstructorLike<R, RenderableLike>;
   TextRenderable: ConstructorLike<R, RenderableLike>;
@@ -109,10 +151,11 @@ export interface OpenTuiModuleLike<R extends RendererLike = RendererLike> {
   TabSelectRenderable: ConstructorLike<R, SelectRenderableLike>;
   InputRenderableEvents: { ENTER: string; INPUT: string; CHANGE: string };
   SelectRenderableEvents: { ITEM_SELECTED: string; SELECTION_CHANGED: string };
-  TabSelectRenderableEvents: { ITEM_SELECTED: string };
+  TabSelectRenderableEvents: { ITEM_SELECTED: string; SELECTION_CHANGED?: string };
 }
 
 export interface OpenTuiPromptDriverDeps<R extends RendererLike = RendererLike> {
+  readonly noColor?: boolean;
   loadModule?: () => Promise<OpenTuiModuleLike<R>>;
   createRenderer?: (mod: OpenTuiModuleLike<R>) => Promise<R>;
   /** Production starts the live paint loop; test harness drives frames manually so it injects a no-op. */

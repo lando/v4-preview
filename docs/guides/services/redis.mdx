@@ -2,10 +2,12 @@
 id: redis
 provider: test
 timeout: 90000
-tags: [beta, docs, redis, service, cache]
+tags: [docs, redis, service, cache]
 ---
 
 # Add Redis
+
+To add Redis to an existing app and connect a service to it in one command, run [`lando create redis --add`](../../../templates/redis/README.mdx). This page covers the service itself.
 
 Add `type: redis` under `services` in `.lando.yml`. Lando pulls `redis:7` and listens on `6379`. The default command enables append-only persistence (`redis-server --appendonly yes`) so cached data survives a restart:
 
@@ -33,13 +35,19 @@ services:
 
 ## Connect from another service
 
-Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `password:`. From inside the app network the connection URL is:
+Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `creds.password`. Hand the consuming service the connection URL:
 
-```
-redis://cache:6379
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
+  cache:
+    type: redis
 ```
 
-That URL uses the default port. Use your authored `port:` in application connection URLs.
+That's `redis://cache:6379` here. It follows `port:` and includes `creds.password` when you set them. Add `/1` after the expression to select database 1.
 
 ## Open the client
 
@@ -57,21 +65,22 @@ lando redis-cli set hello world
 
 ## Require a password
 
-Set `password:` on Redis. Keep real credentials in an untracked local Landofile, not your repository.
+Set `creds.password` on Redis. It's the only `creds` member Redis takes, because Redis authenticates one default user and has no per-database login. Keep real credentials in an untracked local Landofile, not your repository.
 
 ```yaml
 services:
   cache:
     type: redis
-    password: lando
+    creds:
+      password: lando
     persist: true
 ```
 
-Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. Other services must supply the same password to their Redis client.
+Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. A service that reads `{{ services.cache.connectionUrl }}` gets the password in its URL.
 
 ## Discard cached data on restart
 
-`persist:` defaults to `true`. Setting it to `false` disables durable data storage, append-only files, and RDB snapshots. Don't use this for data you need to keep.
+`persist:` defaults to `true`. Setting it to `false` disables append-only files and RDB snapshots, and keeps `/data` in memory instead of a volume. Don't use this for data you need to keep.
 
 ```yaml
 services:
@@ -103,7 +112,32 @@ services:
 
 Lando passes `--port 6380` to `redis-server`, with or without persistence or password authentication. Other services connect to `cache:6380`. Redis has no daemon-native port environment variable.
 
-If you author `command:`, include `--port 6380` yourself; Lando won't append it to a command you wrote. An authored `entrypoint:` still receives Lando's `redis-server` command, port included. The managed `password:` and `persist:` options can't be combined with an authored `command:` or `entrypoint:`.
+To add daemon flags without replacing Lando's launcher, use
+[`extraArgs:`](./extra-args.mdx):
+
+```yaml
+services:
+  cache:
+    type: redis
+    port: 6380
+    extraArgs:
+      - --maxmemory
+      - 10mb
+```
+
+Lando keeps `--port`, `persist:`, and `creds.password` handling, then appends
+your list. Do not put `--port` in `extraArgs:`; set `port:` instead.
+
+If you replace the process with `command:`, use
+`[redis-server, --port, "{{ service.port }}"]`. Lando never appends the flag.
+The [port expression](../landofile/expressions.mdx#your-services-own-port)
+supplies its value. An authored `entrypoint:` still receives Lando's
+`redis-server` command, port included. The managed `creds.password` and `persist:`
+options can't be combined with an authored `command:` or `entrypoint:`.
+If startup fails with an authored command, Lando includes a hint naming
+`--port 6380`.
+
+See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for observed ports and listener troubleshooting.
 
 Apply the change with `lando rebuild`, then probe the planned port:
 

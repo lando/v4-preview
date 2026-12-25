@@ -1,22 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type {
   AppFeatureContext,
   AppFeatureServiceMutators,
   AppFeatureServiceView,
 } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID } from "../src/services/http-errors.ts";
+import { ServiceConfigIssue } from "../src/services/_feature-helpers.ts";
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
+import { LANDO_ERROR_PAGE_DIR } from "../src/services/http-errors.ts";
 import {
   NGINX_FEATURE_ID,
   nginxPhpFpmWireFeature,
   nginxServiceFeature,
   nginxServiceType,
 } from "../src/services/nginx.ts";
+import { NGINX_DEFAULT_CONF_CONTENT, NGINX_DEFAULT_CONF_PATH } from "../src/services/nginx-config.ts";
+import { uploadDirRegex } from "../src/services/upload-dirs.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
-import { expectSharedErrorPagesBuildStep } from "./support/error-pages.ts";
+import {
+  expectSharedErrorPagesInlineMounts,
+  inlineFileFrom,
+  inlineMountFrom,
+} from "./support/error-pages.ts";
 import { expectPhpFpmPathInfoWire } from "./support/php-fpm-path-info-wire.ts";
 
 const metadata = {
@@ -51,6 +58,33 @@ const composeNginxPlan = (raw: unknown, serviceName = "web"): Promise<ServicePla
 
 const planCommandText = (command: ServicePlan["command"]): string =>
   Array.isArray(command) ? command.join(" ") : typeof command === "string" ? command : "";
+
+const uploadDirGuard = (globs: readonly string[]): string =>
+  `    if ($fastcgi_script_name ~* "^/(?:${globs.map(uploadDirRegex).join("|")})/") { return 403; }`;
+
+const expectUploadDirGuard = (command: string, globs = ["sites/*/files"]): void => {
+  const deny = uploadDirGuard(globs);
+  const phpLocation = "location ~ [^/]\\.php(/|$) {";
+  expect(command).toContain(deny);
+  expect(command.split(deny)).toHaveLength(2);
+  expect(command.indexOf(deny)).toBeGreaterThan(command.indexOf(phpLocation));
+  expect(command.indexOf(deny)).toBeGreaterThan(command.indexOf("fastcgi_split_path_info"));
+  expect(command.indexOf(deny)).toBeLessThan(command.indexOf("if (!-f"));
+  const pattern = deny.split('"')[1];
+  expect(pattern).not.toContain(".*");
+  expect(pattern).not.toContain("$");
+  expect(command).not.toContain("deny all;");
+};
+
+// PHP's own ini decides request size. Front-controller uploads enter via `location /`,
+// so the directive must sit at server scope, ahead of every location.
+const expectServerScopeUnlimitedBody = (command: string): void => {
+  const directive = "\n  client_max_body_size 0;\n";
+  expect(command.split("client_max_body_size")).toHaveLength(2);
+  expect(command).toContain(directive);
+  expect(command.indexOf(directive)).toBeGreaterThan(command.indexOf("server {"));
+  expect(command.indexOf(directive)).toBeLessThan(command.indexOf("location / {"));
+};
 
 const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
   let rejected = false;
@@ -110,13 +144,14 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("error_page 404 /_lando/errors/404.html;");
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("include /etc/nginx/conf.d/*.conf;");
+    expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
+    expect(command).toContain("location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }");
     expect(command).not.toContain("fastcgi_pass");
-    expectSharedErrorPagesBuildStep(plan);
-    expect(plan.extensions["@lando/core/service-features"]).toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ command: ["rm", "-f", "/etc/nginx/conf.d/default.conf"] }),
-      ]),
-    });
+    expect(command).not.toContain("client_max_body_size");
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(plan.dependsOn).toEqual([]);
   });
 
@@ -138,9 +173,9 @@ describe("nginx ServiceType", () => {
     expect(command).toContain("listen 8080;");
     expect(command).not.toContain("listen 80;");
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8080, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 8080, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.command).toEqual(["sh", "-c", "nc -z 127.0.0.1 8080"]);
+    expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
   });
 
   test("omits the worker user directive when standalone runs as non-root", async () => {
@@ -164,16 +199,9 @@ describe("nginx ServiceType", () => {
       // Then: image startup and its stock site remain the author's responsibility.
       expect(plan[field]).toEqual(authored);
       if (field === "entrypoint") expect(plan.command).toBeUndefined();
-      expect(plan.extensions["@lando/core/service-features"]).not.toMatchObject({
-        buildSteps: expect.arrayContaining([
-          expect.objectContaining({ command: ["rm", "-f", "/etc/nginx/conf.d/default.conf"] }),
-        ]),
-      });
-      expect(plan.extensions["@lando/core/service-features"]).not.toMatchObject({
-        buildSteps: expect.arrayContaining([
-          expect.objectContaining({ id: LANDO_ERROR_PAGES_BUILD_STEP_ID }),
-        ]),
-      });
+      expect(inlineMountFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+      expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
     },
   );
 
@@ -181,7 +209,7 @@ describe("nginx ServiceType", () => {
     const plan = await composeNginxPlan({ type: "nginx" });
 
     expect(plan.type).toBe("nginx");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "nginx:1.26-alpine" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "nginx:1.30-alpine" });
     expect(plan.environment).toMatchObject({
       LANDO: "ON",
       LANDO_APP_NAME: "myapp",
@@ -199,23 +227,68 @@ describe("nginx ServiceType", () => {
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
-    expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([
+      NGINX_DEFAULT_CONF_PATH,
+      `${LANDO_ERROR_PAGE_DIR}/403.html`,
+      `${LANDO_ERROR_PAGE_DIR}/404.html`,
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
-    expect(plan.healthcheck?.command).toEqual(["sh", "-c", "nc -z 127.0.0.1 80"]);
+    expect(plan.endpoints).toEqual([
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
+    ]);
+    expect(plan.healthcheck?.kind).toBe("tcp");
+    expect(plan.healthcheck).toEqual(tcpProbe(80, 10));
+  });
+
+  test("replaces only default.conf with comment-only content and keeps authored conf.d drop-ins", async () => {
+    const dropIn = "/etc/nginx/conf.d/zz-extra.conf";
+    const plan = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./extra.conf", target: dropIn, readOnly: true }],
+    });
+
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
+    expect(
+      NGINX_DEFAULT_CONF_CONTENT.trim()
+        .split("\n")
+        .every((line) => line.startsWith("#")),
+    ).toBe(true);
+    expect(inlineMountFrom(plan, dropIn)).toBeUndefined();
+    expect(plan.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: dropIn }),
+    );
+    expect(planCommandText(plan.command)).toContain("include /etc/nginx/conf.d/*.conf;");
+  });
+
+  test("an authored mount at or above default.conf replaces Lando's default-site file", async () => {
+    const exact = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./default.conf", target: NGINX_DEFAULT_CONF_PATH, readOnly: true }],
+    });
+    expect(inlineMountFrom(exact, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+    expect(exact.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: NGINX_DEFAULT_CONF_PATH }),
+    );
+    expectSharedErrorPagesInlineMounts(exact);
+
+    const ancestor = await composeNginxPlan({
+      type: "nginx",
+      mounts: [{ source: "./conf.d", target: "/etc/nginx/conf.d", readOnly: true }],
+    });
+    expect(inlineMountFrom(ancestor, NGINX_DEFAULT_CONF_PATH)).toBeUndefined();
+    expect(ancestor.mounts).toContainEqual(
+      expect.objectContaining({ type: "bind", origin: "authored", target: "/etc/nginx/conf.d" }),
+    );
+    expectSharedErrorPagesInlineMounts(ancestor);
   });
 
   test("uses the authored service name in endpoint and lando env", async () => {
     const plan = await composeNginxPlan({ type: "nginx" }, "proxy");
 
-    expect(plan.primary).toBe(false);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "proxy", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "proxy", primary: true },
     ]);
     expect(plan.environment).toMatchObject({
       LANDO_SERVICE_NAME: "proxy",
@@ -244,9 +317,29 @@ describe("nginx PHP FastCGI preset", () => {
 
     const command = planCommandText(plan.command);
     expect(command).toContain("fastcgi_pass appserver:9000");
+    const hiddenLocation = "location ~ /\\.(?!well-known(?:/|$)) {";
+    expect(command).toContain(hiddenLocation);
+    expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~ [^/]\\.php(/|$)"));
+    expect(command.indexOf(hiddenLocation)).toBeLessThan(command.indexOf("location ~* \\.php(/|$)"));
+    expect(command).toContain("absolute_redirect off;");
+    expect(command).toContain("access_log /dev/stdout main;");
+    expect(command).toContain("error_log /dev/stderr notice;");
+    expect(command).toContain(
+      "map $http_x_forwarded_proto $lando_fastcgi_https {\n  default $https;\n  https on;\n}",
+    );
+    expect(command.indexOf("map $http_x_forwarded_proto")).toBeLessThan(command.indexOf("server {"));
+    expect(command).toContain(
+      "include /etc/nginx/fastcgi_params;\n    fastcgi_param HTTPS $lando_fastcgi_https if_not_empty;",
+    );
+    expect(command).toContain("location ~* \\.php(/|$) {\n    return 403;\n  }");
+    expect(command.indexOf("location ~* \\.php(/|$)")).toBeGreaterThan(
+      command.indexOf("fastcgi_index index.php;"),
+    );
     expect(command).toContain("root /app/web");
+    expect(command).not.toContain("location ~* ^/");
     expectPhpFpmPathInfoWire(command);
-    expectSharedErrorPagesBuildStep(plan);
+    expectSharedErrorPagesInlineMounts(plan);
+    expect(inlineFileFrom(plan, NGINX_DEFAULT_CONF_PATH)).toBe(NGINX_DEFAULT_CONF_CONTENT);
     expect(command).toContain("alias /usr/share/lando/errors/;");
     expect(command).toContain("error_page 403 /_lando/errors/403.html;");
     expect(command).toContain("error_page 404 /_lando/errors/404.html;");
@@ -254,6 +347,85 @@ describe("nginx PHP FastCGI preset", () => {
     expect(plan.dependsOn).toEqual([
       { service: ServiceName.make("appserver"), condition: "service_healthy", required: true },
     ]);
+  });
+
+  test("projects the router's public scheme and port to PHP after the stock FastCGI include", async () => {
+    const plan = await composeNginxPlan({ type: "nginx", backend: "appserver", webroot: "/app/web" });
+    const command = planCommandText(plan.command);
+
+    // The direct-request fallbacks stay nginx's own scheme and listener port.
+    expect(command).toContain(
+      ["map $http_x_forwarded_proto $lando_fastcgi_https {", "  default $https;", "  https on;", "}"].join(
+        "\n",
+      ),
+    );
+    expect(command).toContain(
+      [
+        "map $http_x_forwarded_proto $lando_fastcgi_scheme {",
+        "  default $scheme;",
+        "  http http;",
+        "  https https;",
+        "}",
+      ].join("\n"),
+    );
+    expect(command).toContain(
+      [
+        "map $http_x_forwarded_proto $lando_fastcgi_fallback_port {",
+        "  default $server_port;",
+        "  http 80;",
+        "  https 443;",
+        "}",
+      ].join("\n"),
+    );
+
+    // Only a valid decimal 1..65535 without a leading zero overrides the fallback.
+    const portMap =
+      /map \$http_x_forwarded_port \$lando_fastcgi_port \{\n {2}default \$lando_fastcgi_fallback_port;\n {2}"~([^"]+)" \$http_x_forwarded_port;\n\}/u.exec(
+        command,
+      );
+    expect(portMap).not.toBeNull();
+    const validPort = new RegExp(portMap?.[1] ?? "(?!) ", "u");
+    for (const port of ["1", "80", "443", "8080", "8443", "65535"]) {
+      expect(validPort.test(port), port).toBe(true);
+    }
+    for (const port of [
+      "",
+      "0",
+      "00",
+      "080",
+      "65536",
+      "99999",
+      "443,8443",
+      "443 8443",
+      " 443",
+      "443 ",
+      "https",
+      "-1",
+      "+443",
+    ]) {
+      expect(validPort.test(port), port).toBe(false);
+    }
+
+    // After the stock include so each assignment wins, with PATH_INFO last.
+    const include = command.indexOf("include /etc/nginx/fastcgi_params;");
+    for (const param of [
+      "fastcgi_param HTTPS $lando_fastcgi_https if_not_empty;",
+      "fastcgi_param REQUEST_SCHEME $lando_fastcgi_scheme;",
+      "fastcgi_param SERVER_PORT $lando_fastcgi_port;",
+      "fastcgi_param SERVER_NAME $host;",
+      "fastcgi_param PATH_INFO $fastcgi_path_info;",
+    ]) {
+      expect(command.indexOf(param), param).toBeGreaterThan(include);
+    }
+    expect(command.indexOf("fastcgi_param HTTPS")).toBeLessThan(
+      command.indexOf("fastcgi_param REQUEST_SCHEME"),
+    );
+    expect(command.indexOf("fastcgi_param REQUEST_SCHEME")).toBeLessThan(
+      command.indexOf("fastcgi_param SERVER_PORT"),
+    );
+    expect(command.indexOf("fastcgi_param SERVER_PORT")).toBeLessThan(
+      command.indexOf("fastcgi_param PATH_INFO"),
+    );
   });
 
   test("starts a non-root FastCGI front without writing into the image config tree", async () => {
@@ -282,6 +454,42 @@ describe("nginx PHP FastCGI preset", () => {
     expect(script).not.toContain("user nginx;");
     expect([...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1])).toEqual(["/tmp/lando-nginx.conf"]);
   });
+
+  test("leaves the request-body limit to PHP for every request the server receives", async () => {
+    // Given / When: nginx fronts a PHP-FPM backend with the generated config.
+    const plan = await composeNginxPlan({ type: "nginx", backend: "appserver", webroot: "/app/web" });
+
+    // Then: nginx imposes no body cap of its own, so a large upload reaches PHP.
+    expectServerScopeUnlimitedBody(planCommandText(plan.command));
+  });
+
+  test.each(["command", "entrypoint"] as const)(
+    "adds no request-body directive when %s is authored",
+    async (field) => {
+      // Given / When: authored startup replaces the generated FastCGI launcher.
+      const plan = await composeNginxPlan({
+        type: "nginx",
+        backend: "appserver",
+        [field]: ["nginx", "-g", "daemon off;"],
+      });
+
+      // Then: the author's nginx configuration stays untouched.
+      expect(JSON.stringify([plan.command, plan.entrypoint])).not.toContain("client_max_body_size");
+    },
+  );
+
+  test("denies PHP under authored uploadDirs inside the FastCGI location", async () => {
+    const plan = await composeNginxPlan({
+      type: "nginx",
+      backend: "appserver",
+      webroot: "/app/web",
+      uploadDirs: ["sites/*/files", "uploads"],
+    });
+
+    const command = planCommandText(plan.command);
+    expectUploadDirGuard(command, ["sites/*/files", "uploads"]);
+    expectPhpFpmPathInfoWire(command);
+  });
 });
 
 describe("nginx PHP FPM app-feature wire", () => {
@@ -298,8 +506,10 @@ describe("nginx PHP FPM app-feature wire", () => {
     setCerts: () => undefined,
     setEntrypoint: () => undefined,
     setArtifact: () => undefined,
+    setInit: () => undefined,
     setUser: () => undefined,
     setWorkingDirectory: () => undefined,
+    setDocumentRoot: () => undefined,
   } satisfies Omit<AppFeatureServiceMutators, "service" | "setCommand">;
 
   const viewOf = (input: {
@@ -311,6 +521,7 @@ describe("nginx PHP FPM app-feature wire", () => {
     readonly webroot?: string;
     readonly command?: ReadonlyArray<string>;
     readonly user?: string;
+    readonly uploadDirs?: ReadonlyArray<string>;
   }): AppFeatureServiceView => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
@@ -323,6 +534,7 @@ describe("nginx PHP FPM app-feature wire", () => {
           ...(input.webroot === undefined ? {} : { webroot: input.webroot }),
           ...(input.command === undefined ? {} : { command: input.command }),
           ...(input.user === undefined ? {} : { user: input.user, home: false }),
+          ...(input.uploadDirs === undefined ? {} : { uploadDirs: input.uploadDirs }),
         },
       },
     });
@@ -353,13 +565,14 @@ describe("nginx PHP FPM app-feature wire", () => {
       appRoot: APP_ROOT,
       config: {},
       selected: views,
-      forEachSelected: (mutate) => {
-        for (const view of views) mutate(mutatorsFor(view));
+      forEachMutable: (mutate) => {
+        for (const view of views) if (view.serviceType === "nginx") mutate(mutatorsFor(view));
       },
       select: (name) => {
         const view = views.find((candidate) => candidate.serviceName === name);
         return view === undefined ? undefined : mutatorsFor(view);
       },
+      addClonedService: () => undefined,
     };
     return { context, commands };
   };
@@ -380,8 +593,58 @@ describe("nginx PHP FPM app-feature wire", () => {
     expect(commandText(commands.get("edge"))).toContain("error_page 404 /_lando/errors/404.html;");
     expect(commandText(commands.get("edge"))).not.toContain("fastcgi_intercept_errors");
     expectPhpFpmPathInfoWire(commandText(commands.get("edge")));
+    expect(commandText(commands.get("edge"))).not.toContain("location ~* ^/");
     expect(commands.get("appserver")).toBeUndefined();
   });
+
+  test("wired FastCGI command leaves the request-body limit to PHP", async () => {
+    const { context, commands } = applyWire([
+      viewOf({ serviceName: "appserver", serviceType: "php:8.3", via: "fpm" }),
+      viewOf({ serviceName: "edge", serviceType: "nginx", backend: "appserver" }),
+    ]);
+
+    await Effect.runPromise(nginxPhpFpmWireFeature.apply(context));
+
+    expectServerScopeUnlimitedBody(commandText(commands.get("edge")));
+  });
+
+  test("wired FastCGI command denies authored uploadDirs inside the PHP location", async () => {
+    const { context, commands } = applyWire([
+      viewOf({ serviceName: "appserver", serviceType: "php:8.3", via: "fpm", port: 9070 }),
+      viewOf({
+        serviceName: "edge",
+        serviceType: "nginx",
+        backend: "appserver",
+        webroot: "web",
+        uploadDirs: ["sites/*/files"],
+      }),
+    ]);
+
+    await Effect.runPromise(nginxPhpFpmWireFeature.apply(context));
+
+    const command = commandText(commands.get("edge"));
+    expectUploadDirGuard(command);
+    expectPhpFpmPathInfoWire(command);
+  });
+
+  test.each([{ uploadDirs: undefined }, { uploadDirs: [] }])(
+    "wired FastCGI omits upload protection for %j",
+    async ({ uploadDirs }) => {
+      const { context, commands } = applyWire([
+        viewOf({ serviceName: "appserver", serviceType: "php:8.3", via: "fpm" }),
+        viewOf({
+          serviceName: "edge",
+          serviceType: "nginx",
+          backend: "appserver",
+          ...(uploadDirs === undefined ? {} : { uploadDirs }),
+        }),
+      ]);
+
+      await Effect.runPromise(nginxPhpFpmWireFeature.apply(context));
+
+      expect(commandText(commands.get("edge"))).not.toContain("if ($fastcgi_script_name ~*");
+    },
+  );
 
   test("wired FastCGI command carries PATH_INFO after fastcgi_params and 404s a missing script file", async () => {
     const { context, commands } = applyWire([
@@ -448,4 +711,68 @@ describe("nginx PHP FPM app-feature wire", () => {
     expect(commands.get("edge")).toBeUndefined();
   });
 });
+
+describe("uploadDirs glob translation", () => {
+  test("defensive interpolation validation identifies the invalid list entry", () => {
+    try {
+      ["uploads", "files; injected"].map(uploadDirRegex);
+      throw new Error("Expected unsafe interpolation rejection");
+    } catch (error) {
+      if (!(error instanceof ServiceConfigIssue)) throw error;
+      expect(error.path).toEqual(["uploadDirs", 1]);
+      expect(error.suggestion).toBeDefined();
+    }
+  });
+  test("escapes dots and limits each * to characters within one path segment", () => {
+    expect(uploadDirRegex("sites/*/files")).toBe("sites/[^/]*/files");
+    expect(uploadDirRegex("uploads")).toBe("uploads");
+    expect(uploadDirRegex("sites/default.files")).toBe("sites/default\\.files");
+  });
+
+  test.each(["uploads", "uploads-old"])("uploads* protects %s itself", (directory) => {
+    const deny = new RegExp(`^/${uploadDirRegex("uploads*")}/`, "i");
+    expect(deny.test(`/${directory}/payload.PHP/extra`)).toBe(true);
+    expect(deny.test("/uploads/other/payload.php")).toBe(true);
+    expect(deny.test("/other/uploads/payload.php")).toBe(false);
+  });
+
+  test.each([{ uploadDirs: undefined }, { uploadDirs: [] }])(
+    "omits the guard when uploadDirs is %j",
+    async ({ uploadDirs }) => {
+      const plan = await composeNginxPlan({
+        type: "nginx",
+        backend: "appserver",
+        ...(uploadDirs === undefined ? {} : { uploadDirs }),
+      });
+      expect(planCommandText(plan.command)).not.toContain("if ($fastcgi_script_name ~*");
+    },
+  );
+
+  test.each([
+    "files; } location / {",
+    "sites/**/files",
+    "files;x",
+    "files#x",
+    "files\nx",
+    "files\rx",
+    "fïles",
+    "files%x",
+    "files,x",
+    "files~x",
+    "files=x",
+    "files@x",
+    "files!x",
+    "files&x",
+    "files:x",
+    "files<x",
+    "files`x",
+    ".",
+    "a/./b",
+    "a//b",
+    "*",
+  ])("rejects %j instead of interpolating it", (path) => {
+    expect(() => uploadDirRegex(path)).toThrow(/uploadDirs path is not a safe webroot-relative directory/);
+  });
+});
+
 import { serviceAppMount } from "@lando/sdk/schema";

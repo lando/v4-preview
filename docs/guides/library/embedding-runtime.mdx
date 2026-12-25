@@ -3,7 +3,7 @@ id: embedding-runtime
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, library, embedding]
+tags: [docs, library, embedding]
 ---
 
 # Embedding the Lando runtime
@@ -23,12 +23,22 @@ construction.
 Run the following program from a project directory, with a provider already set
 up for that app. It starts the app, reads its information, then stops it.
 
+Any program that works with apps needs a runtime provider, and Lando's providers
+are bundled plugins. The `@lando/core/bundled-plugins` import makes those plugins
+available, and `policy: "bundled-only"` tells the runtime to load them.
+[Embedding defaults](./embedding-defaults.mdx#library-overrides) covers this
+default and the other overrides.
+
 ```ts
 import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 
 const program = Effect.gen(function* () {
-  const runtime = yield* openLandoRuntime({ cwd: process.cwd() });
+  const runtime = yield* openLandoRuntime({
+    cwd: process.cwd(),
+    plugins: { policy: "bundled-only" },
+  });
   const app = yield* runtime.app();
   yield* app.start();
   const info = yield* app.info();
@@ -40,13 +50,59 @@ const program = Effect.gen(function* () {
 const info = await Effect.runPromise(Effect.scoped(program));
 ```
 
-`openLandoRuntime()` acquires the runtime once in the caller's
-`Scope`; `runtime.app(selector?)` resolves a branded `App` handle whose one-shot
-methods (`info`, `exec`, `tooling`, `config.lint`) need no further services and whose
-live-resource methods (`start`, `logs`, `events.subscribe`) stay bound to the
-retained runtime scope. A no-selector `runtime.app()` resolves the project at the
-runtime's construction working directory, and the handle stays bound to that root
-even if the host later changes its process working directory.
+`openLandoRuntime()` acquires the runtime once in the caller's `Scope`.
+`runtime.app(selector?)` resolves an `App` handle that supplies the runtime's
+services to its methods. The scope you supply when calling `exec`, `tooling`,
+`logs`, `events.subscribe`, or a foreground `share` owns the resources for that
+call. Closing that scope closes the foreground share. A detached share outlives
+that scope and you can stop it with `app.shareStop()`.
+
+A no-selector `runtime.app()` resolves the project at the runtime's construction
+working directory. The handle stays bound to that root even if the host later
+changes its process working directory.
+
+To read logs from selected services, pass `services` to `app.logs()`, for
+example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName`
+from `@lando/sdk/schema`. Omit `services` to read all services. If you used the
+singular `service` option in an earlier preview, switch to `services`: the old
+option now fails rather than silently reading every service.
+
+By default `app.logs()` reads what each service has already written, one service
+after another, and ends. Pass `follow: true` to keep reading. Each line reaches
+you as the provider emits it, and lines from several services arrive interleaved.
+
+The lines are raw and can contain secrets, because Lando does not mask them here.
+Redact them before you store or display them:
+
+```ts
+import { Console, Effect, Stream } from "effect";
+import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
+
+const followLogs = Effect.gen(function* () {
+  const runtime = yield* openLandoRuntime({
+    cwd: process.cwd(),
+    plugins: { policy: "bundled-only" },
+  });
+  const app = yield* runtime.app();
+  yield* app.logs({ follow: true, tail: 20 }).pipe(
+    Stream.runForEach((chunk) => Console.log(`${chunk.service}: ${chunk.line}`)),
+  );
+});
+
+await Effect.runPromise(Effect.scoped(followLogs));
+```
+
+A follow runs until you stop it. Interrupt the fiber that reads it, or end the
+stream yourself with an operator such as `Stream.take`, and Lando closes every
+service's log stream. If your code reads slowly, Lando reads from the provider
+more slowly too instead of holding the backlog in memory.
+
+If the provider cannot read a service's optional log files, the stream skips
+them and publishes one `message.warn` event with the code
+`LANDO_LOG_SOURCES_SKIPPED`. Subscribe with `app.events.subscribe("message.warn")`
+to see it. [When a source is missing](../cli/service-logs.mdx#when-a-source-is-missing)
+covers what is skipped and what fails.
 
 `app.start()` keeps start-state resources (such as file-sync sessions) alive on a
 managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
@@ -58,16 +114,47 @@ shut down or remove the app. Use
 `app.start({ detached: true })` when you want the started resources to outlive the
 runtime scope, matching the CLI's detached semantics.
 
+The library's `app.destroy()` keeps named data volumes by default. The CLI's
+`lando destroy` deletes them unless you pass `--keep-data`.
+
 Service startup also honors each Landofile `depends_on` condition: `service_started`
-waits for the dependency to start, `service_healthy` waits for its startup check (its healthcheck, or the stronger startup probe
-its service type declares), and
+waits for the dependency to start, `service_healthy` requires enabled command readiness and waits for it, and
 `service_completed_successfully` waits for a zero exit code. An optional dependency
 declared with `required: false` does not block the remaining services when it is absent
-or fails.
+or fails. A confirmed terminal exit during a healthy dependency gate ends the wait. A required gate fails with `ServiceStartError`. Read `details.dependencyExit` for the process state, restart count, previous exit code when the watcher observed an earlier exit, and the exit code when available, or `details.dependencyUnavailable` with reason `missing`, `replaced`, or `unverified` when the runtime cannot attribute an exit.
 
-The handle retains its resolved plan and captured Landofile. `exec`, deep `info`, and handle-bound tooling reuse that object, including when `agentEnv` is omitted. A later file edit does not refresh the handle. Re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to capture edits; supply an updated object when the selector contains a Landofile shape. Ordinary CLI invocations still discover fresh configuration.
+Author `readiness` independently of native `healthcheck`. Omitted readiness keeps a type's contributed probe, otherwise falls back to effective native health. `readiness: false` blocks fallback but not process/completion supervision; `healthcheck: false` disables native monitoring without disabling explicit or contributed readiness. Disabling readiness does not relax a `service_healthy` gate.
+
+`app.info()` only observes runtime state and projects safe configuration metadata. Native `health` and lifecycle `readiness` are separate. Readiness is `disabled`, `not-configured`, or `not-observed`, not a retained proof that start passed. Native health is `unknown` when the provider's `capabilities.serviceHealth` is `none`, because nothing runs the check there. Info does not execute probes. Use the result of `app.start()` for the gate observed by that invocation; neither a running container nor native healthy state proves it.
+
+The handle retains the plan it captured and, when that plan came from a Landofile, that snapshot. To pick up external edits, re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)`. Supply an updated object when the selector contains a Landofile shape.
+
+`app.remote.add()` and `app.remote.remove()` refresh that handle's remote configuration and plan together after they write `.lando.yml`. The next `app.remote.list()` sees the edit. Remote methods, `app.pull()` and `app.push()` use that same snapshot, not later external edits. Other handles and `app.plan` keep their original snapshots. If the refresh fails, check the file and reopen the app before using remotes again.
+
+With several remotes, name one in the options. `app.pull({ remote: "dev" })` can use the only environment or a unique default. Always give push an environment, for example `app.push({ remote: "dev", env: "test" })`, even with `yes: true`. On an applied-only handle without a captured remote snapshot, pull and push read the current Landofile at the recorded root and plan that same configuration for the existing app. They refuse a different app or root before transferring data.
+
+An applied-only handle has no authored plan of its own, and each operation reads the current Landofile differently. `start`, `restart`, and `rebuild` plan the file at the recorded root before any mutation: a missing or invalid file fails with the loader's or planner's error, one that names another app fails with `AppResolveError`, and one that only selects another provider fails with `AppPlacementError`. `tooling` plans the same file for the tasks it compiles and refuses a renamed app the same way, but a provider-only change does not fail it: host-only tasks need no provider, and container steps keep the owning-engine check. `stop` and `destroy` read it for hooks and report `skipped` when it is missing or mismatched. `exec` runs the recorded plan and still loads the Landofile for its authored context; deep `info` replans it for the desired view, failing with the loader's error when the file is missing or invalid; `logs` reads the recorded applied state and does not replan. Without a handle, `exec`, `tooling`, and `logs` plan the current Landofile for containers the app already has, so a capability the provider withholds only for new containers does not fail them. Ordinary CLI invocations still discover fresh configuration.
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
+
+## Approve a destructive task or sync
+
+The library never asks on a terminal. A call that would delete or overwrite data needs your approval in its options, and without it fails with `CommandConfirmationError` before anything changes:
+
+```ts
+yield* app.tooling("wipe", { yes: true });
+yield* app.pull({ remote: "dev", yes: true });
+yield* app.push({ remote: "dev", env: "test", yes: true });
+```
+
+| Call | What approves it |
+| --- | --- |
+| `app.tooling(id)` for a task or script marked `destructive: true`, and `runTooling({ name })` from `@lando/core/cli/operations` | `yes: true`. Other tasks ignore it. |
+| `app.pull()` and `app.push()` | `yes: true`, or a yes from an `InteractionService` your host provides and reports as interactive |
+| `poweroff()` from `@lando/core/cli/operations`, when scratch apps exist | `yes: true` to delete them, or `keepScratch: true` to keep them |
+| `app.destroy()`, `app.rebuild()`, and a storage reset | Nothing. Calling the method is the request. |
+
+The error's `commandId` and `flag` name what was refused and the option that approves it, the same fields the CLI reports in [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command). Approval covers that one call. A task that the call starts through an event step still needs `flags.yes` set to `true` on that step.
 
 ## Layer-native hosts with `makeLandoRuntime`
 
@@ -79,7 +166,9 @@ idempotent, and CLI-bootstrap-equivalent; repeated runtimes stay isolated from e
 other.
 
 Pass Effect service overrides through `plugins.layers`; each layer is built once and
-its services take precedence over matching services from the generated bootstrap.
+its services take precedence over matching services from the bootstrap layer modules.
+For routed scratch apps, Lando uses your router to prepare for shared services,
+publish the scratch routes, and withdraw them on cleanup.
 Pass already-loaded plugin descriptors through `plugins.manifests` when the runtime
 must register contributions such as providers or certificate authorities without
 enabling filesystem discovery or external imports. Each resolved entry pairs one
@@ -97,7 +186,7 @@ integrations, installers, and test harness setup.
 Global config resolves once, while the runtime layer builds. The layers are the
 same as the CLI's, plus one for you: built-in defaults, then `config.yml`, then
 `config.d/*.yml`, then environment (`LANDO_CONFIG__*`, aliases, root vars), then
-the host `config` option. `config` accepts any `GlobalConfig` field, not only
+the host `config` option. Environment aliases must agree after parsing. Explicit host roots still select those roots, but full config validation rejects conflicting or invalid environment aliases. `config` accepts any `GlobalConfig` field, not only
 roots:
 
 ```ts
@@ -108,7 +197,7 @@ const runtime = makeLandoRuntime({
   config: {
     userDataRoot: "/srv/lando/data",
     router: { httpPort: 8123 },
-    appEnv: { TEAM: "platform" },
+    serviceDefaults: { environment: { TEAM: "platform" } },
   },
 });
 ```
@@ -134,11 +223,15 @@ layer build with a `ConfigError` whose `issues[]` carry `path`, `message`,
 and a suggestion naming the option to fix. The error keeps its own tag; it is not
 wrapped in `LandoRuntimeBootstrapError`.
 
-Once built, `ConfigService.load` and `ConfigService.get` never fail. They return
-the snapshot the runtime was built with, and the runtime's `StateStore`, plugin
-trust store, and HTTP egress use that snapshot's roots and environment rather
-than `process.env`. Two runtimes in one process never share a snapshot. To pick
-up a changed `config.yml` or environment, build a new runtime.
+A retained runtime keeps the global configuration it read when you built it.
+To pick up changes to `config.yml` or the configuration environment, open a new
+runtime and resolve your app handles again. Resolving a new handle in the old
+runtime does not reload global settings.
+
+`ConfigService.load` and `ConfigService.get` read that configuration without
+failing. The runtime's `StateStore`, plugin trust store, and HTTP egress use
+the same roots and environment rather than `process.env`. Two runtimes in one
+process never share a snapshot.
 
 ## Running arbitrary effects and command operations
 
@@ -159,6 +252,47 @@ await Effect.runPromise(
 );
 ```
 
+## Acquire a scratch app
+
+`runtime.scratch(input)` acquires a disposable scratch app through the retained
+runtime. A fork discovers the Landofile from the runtime's `cwd` by default.
+To [fork an app from another directory](../scratch/fork-existing-app.mdx#fork-an-app-from-another-directory),
+pass `source: { kind: "fork", path }`. Relative paths resolve against the
+runtime's `cwd`, not the process working directory.
+
+`cwdMountTarget: "/cwd"` adds one bind at that container path in the primary
+service without changing isolation, so a fork keeps its copy by default.
+`isolate: "cwd"` shares the app mount and every relative mount instead of
+copying. The two fields are independent, so set either or both. Each mounts the
+runtime's `cwd`, not `source.path`. A target that is empty, relative, or `/`
+fails with `ScratchAppError` before Lando registers a scratch.
+
+```ts
+import { Effect } from "effect";
+import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
+import { ScratchAppService } from "@lando/core/services";
+
+const program = Effect.gen(function* () {
+  const runtime = yield* openLandoRuntime({
+    cwd: "/work/my-app/src",
+    plugins: { policy: "bundled-only" },
+  });
+  const handle = yield* runtime.scratch({
+    source: { kind: "fork" },
+    detached: true,
+    cwdMountTarget: "/cwd",
+  });
+  // runtime.run provides ScratchAppService, so later calls need no extra layer.
+  yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(handle.id))));
+});
+
+await Effect.runPromise(Effect.scoped(program));
+```
+
+A routed scratch fails to start when its routes can't be published, and Lando
+cleans it up unless you pass `keepOnFailure: true`.
+
 For command-shaped dispatch, `@lando/core/cli` exposes the programmatic `runCli`
 entry point, while the lower-level Effect operations behind built-in commands remain
 available from `@lando/core/cli/operations` (for example `startApp`, `infoApp`, and
@@ -178,33 +312,30 @@ reporter? See [Observe an embedded runtime](./embedding-observability.mdx).
         code={`const [{ RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
   Promise.all([import("@lando/core/services"), import("@lando/sdk/test")]),
 );
-const appliedPlans = new Map<string, import("@lando/core/schema").AppPlan>();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
 const provider = LandoCore.RuntimeProvider.of({
   ...LandoTesting.TestRuntimeProvider,
   appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
   apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
-    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, plan))),
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
   ),
 });
 const providerLayers = [
   LandoTesting.withService(LandoCore.RuntimeProvider, provider),
-  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, {
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
     appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
-    list: Effect.succeed([]),
-    capabilities: Effect.succeed(provider.capabilities),
     select: () => Effect.succeed(provider),
     resolveAppliedPlan: (root) => Effect.sync(() => appliedPlans.get(root)),
-    resolveTeardownEvidence: (root) => Effect.sync(() => {
-      const plan = appliedPlans.get(root);
-      return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
-    }),
-  }),
+    readAppliedPlanStrict: ({ id }) =>
+      Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
+  })),
   LandoTesting.withService(RouterService, TestRouterService),
 ];
 yield* Effect.promise(() =>
   Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-app\nruntime: 4\nprovider: test\nservices:\n  cache:\n    type: redis\n    primary: true\n",
+    "name: embedded-app\nruntime: 4\nprovider: test\nprimary: cache\nservices:\n  cache:\n    type: redis\n",
   ),
 );
 const lifecycle = yield* LandoCore.openLandoRuntime({
@@ -225,8 +356,12 @@ expect(lifecycle.started.servicesStarted.map((service) => service.name)).toConta
 expect(lifecycle.stopped.servicesStopped).toContain("cache");`}
         displayCode={`import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 
-const program = openLandoRuntime({ cwd: process.cwd() }).pipe(
+const program = openLandoRuntime({
+  cwd: process.cwd(),
+  plugins: { policy: "bundled-only" },
+}).pipe(
   Effect.flatMap((runtime) => runtime.app()),
   Effect.flatMap((app) =>
     app.start().pipe(
@@ -238,6 +373,531 @@ const program = openLandoRuntime({ cwd: process.cwd() }).pipe(
 
 const info = await Effect.runPromise(Effect.scoped(program));
 console.log(info.app, info.services.map((service) => service.service));`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-runtime-cwd" render={false} reason="A fork from a nested runtime cwd refuses bad mount targets, binds the runtime cwd, and publishes and withdraws its routes through the host router override">
+    <Step name="fork-from-nested-runtime-cwd">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
+);
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
+  ),
+});
+const hostRouter = makeTestRouterService();
+let acquisitions = 0;
+let releases = 0;
+let prepared = 0;
+let setups = 0;
+const published: import("@lando/sdk/schema").AppRouteOwner[] = [];
+const routerLayer = Layer.effect(RouterService, Effect.acquireRelease(
+  Effect.sync(() => {
+    acquisitions += 1;
+    return RouterService.of({
+      ...hostRouter,
+      id: "traefik",
+      prepare: () => Effect.sync(() => { prepared += 1; }),
+      setup: (config) => hostRouter.setup(config).pipe(Effect.tap(() => Effect.sync(() => { setups += 1; }))),
+      applyRoutes: (routes, owner) => hostRouter.applyRoutes(routes, owner).pipe(
+        Effect.tap(() => Effect.sync(() => void published.push(owner))),
+      ),
+    });
+  }),
+  () => Effect.sync(() => { releases += 1; }),
+));
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+  routerLayer,
+];
+const nested = join(context.testDir, "src", "module");
+yield* Effect.promise(async () => {
+  await Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+  );
+  await Bun.write(join(nested, ".keep"), "");
+});
+expect(process.cwd()).not.toBe(nested);
+const options = {
+  cwd: nested,
+  config: {
+    defaultProviderId: "test",
+    userDataRoot: join(context.testDir, "data"),
+    userConfRoot: join(context.testDir, "config"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: providerLayers },
+} as const;
+const fork = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime(options);
+  for (const cwdMountTarget of ["", "relative", "/"]) {
+    const refused = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, detached: true, cwdMountTarget }));
+    expect(refused).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  }
+  expect(yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.list())))).toEqual([]);
+  const fork = yield* runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "cwd", cwdMountTarget: "/cwd" });
+  expect(prepared).toBe(1);
+  expect(setups).toBe(1);
+  expect(published.map((owner) => String(owner.id))).toEqual([fork.id]);
+  expect(hostRouter.routesByOwner.size).toBe(1);
+  yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(fork.id))));
+  expect(hostRouter.routesByOwner.size).toBe(0);
+  expect(acquisitions).toBe(1);
+  expect(releases).toBe(0);
+  return fork;
+}));
+expect(releases).toBe(1);
+// The applied root is canonical; only the native realpath also expands Windows 8.3 short names.
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const canonical = (path: string | undefined) => (path === undefined ? undefined : realpathSync.native(path));
+const cwdBindSource = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target === "/cwd" ? [mount.source] : []))[0];
+const bindSources = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target !== "/cwd" ? [mount.source] : []));
+// A cwd fork's resources belong to its own scratch instance, not to the source app it reads from.
+expect(String(appliedPlans.get(fork.id)?.root)).toBe(join(realpathSync.native(join(context.testDir, "data", "scratch")), fork.id, "root"));
+expect(appliedPlans.get(fork.id)?.requires?.globalServices).toEqual(["traefik"]);
+expect(canonical(cwdBindSource(fork.id))).toBe(canonical(nested));
+expect(bindSources(fork.id)).not.toContain(String(appliedPlans.get(fork.id)?.root));`}
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
+const handle = yield* runtime.scratch({ source: { kind: "fork" }, detached: true, cwdMountTarget: "/cwd" });`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-runtime-cwd-publication-failure" render={false} reason="A routed scratch whose route publication fails reports the router error and withdraws the routes it published">
+    <Step name="fail-route-publication">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService }, { makeTestRouterService }, { Layer }, { ProxyApplyError }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect"), import("@lando/sdk/errors")]),
+);
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
+  ),
+});
+const hostRouter = makeTestRouterService();
+let acquisitions = 0;
+let releases = 0;
+let prepared = 0;
+let setups = 0;
+const published: import("@lando/sdk/schema").AppRouteOwner[] = [];
+const routerLayer = Layer.effect(RouterService, Effect.acquireRelease(
+  Effect.sync(() => {
+    acquisitions += 1;
+    return RouterService.of({
+      ...hostRouter,
+      id: "traefik",
+      prepare: () => Effect.sync(() => { prepared += 1; }),
+      setup: (config) => hostRouter.setup(config).pipe(Effect.tap(() => Effect.sync(() => { setups += 1; }))),
+      applyRoutes: (routes, owner) => hostRouter.applyRoutes(routes, owner).pipe(
+        Effect.tap(() => Effect.sync(() => void published.push(owner))),
+        Effect.flatMap(() => Effect.fail(new ProxyApplyError({
+          app: owner.id,
+          proxyId: "traefik",
+          message: "Injected publication failure",
+          remediation: "Retry with a working router.",
+        }))),
+      ),
+    });
+  }),
+  () => Effect.sync(() => { releases += 1; }),
+));
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+  routerLayer,
+];
+const nested = join(context.testDir, "src", "module");
+yield* Effect.promise(async () => {
+  await Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+  );
+  await Bun.write(join(nested, ".keep"), "");
+});
+const options = {
+  cwd: nested,
+  config: {
+    defaultProviderId: "test",
+    userDataRoot: join(context.testDir, "data"),
+    userConfRoot: join(context.testDir, "config"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: providerLayers },
+} as const;
+yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime(options);
+  const failure = yield* Effect.flip(
+    runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "cwd", cwdMountTarget: "/cwd" }),
+  );
+  expect(failure).toMatchObject({ _tag: "ScratchAppError", cause: { _tag: "ProxyApplyError" } });
+  expect(prepared).toBe(1);
+  expect(setups).toBe(1);
+  expect(published).toHaveLength(1);
+  expect(hostRouter.routesByOwner.size).toBe(0);
+  expect(acquisitions).toBe(1);
+  expect(releases).toBe(0);
+}));
+expect(releases).toBe(1);`}
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
+const failure = yield* Effect.flip(runtime.scratch({ source: { kind: "fork" }, detached: true }));`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-runtime-cwd-other-sources" render={false} reason="An explicit fork path and a recipe scratch resolve against the runtime cwd, bind it at the mount target, and ignore project plugins under the bundled-only policy">
+    <Step name="fork-and-recipe-from-nested-runtime-cwd">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
+);
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
+  ),
+});
+const hostRouter = makeTestRouterService();
+let acquisitions = 0;
+let releases = 0;
+let prepared = 0;
+let setups = 0;
+const routerLayer = Layer.effect(RouterService, Effect.acquireRelease(
+  Effect.sync(() => {
+    acquisitions += 1;
+    return RouterService.of({
+      ...hostRouter,
+      id: "traefik",
+      prepare: () => Effect.sync(() => { prepared += 1; }),
+      setup: (config) => hostRouter.setup(config).pipe(Effect.tap(() => Effect.sync(() => { setups += 1; }))),
+    });
+  }),
+  () => Effect.sync(() => { releases += 1; }),
+));
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+  routerLayer,
+];
+const nested = join(context.testDir, "src", "module");
+const otherDir = join(context.testDir, "other");
+const recipeDir = join(context.testDir, "recipe");
+const pluginName = "@example/fork-local";
+const importMarker = join(context.testDir, "source-plugin-imported");
+yield* Effect.promise(async () => {
+  await Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+  );
+  await Bun.write(join(nested, ".keep"), "");
+  await Bun.write(
+    join(otherDir, ".lando.yml"),
+    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
+  );
+  await Bun.write(
+    join(recipeDir, "recipe.yml"),
+    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  primary: cache\n  services:\n    cache:\n      type: redis\n      home: false\n",
+  );
+  for (const app of [context.testDir, otherDir]) {
+    const registry = join(app, ".lando", "plugins");
+    const path = join(registry, "fork-local");
+    const manifest = { name: pluginName, version: "1.0.0", api: 4, entry: "index.ts" };
+    await Bun.write(join(path, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(join(path, "index.ts"),
+      app === otherDir ? "await Bun.write(" + JSON.stringify(importMarker) + ', "imported"); export {};' : "export {};");
+    await Bun.write(join(registry, "registry.json"),
+      JSON.stringify({ [pluginName]: { name: pluginName, version: manifest.version, path } }));
+  }
+});
+expect(process.cwd()).not.toBe(nested);
+const options = {
+  cwd: nested,
+  config: {
+    defaultProviderId: "test",
+    userDataRoot: join(context.testDir, "data"),
+    userConfRoot: join(context.testDir, "config"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: providerLayers },
+} as const;
+const [explicitFork, recipe] = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime(options);
+  const destroy = (id: string) =>
+    runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(id))));
+  const explicitFork = yield* runtime.scratch({
+    source: { kind: "fork", path: "../../other" },
+    detached: true,
+    cwdMountTarget: "/cwd",
+  });
+  expect(explicitFork.id).toMatch(/^scratch-other-app-/);
+  yield* destroy(explicitFork.id);
+
+  const recipe = yield* runtime.scratch({
+    source: { kind: "recipe", ref: recipeDir },
+    detached: true,
+    yes: true,
+    nonInteractive: true,
+    cwdMountTarget: "/cwd",
+  });
+  yield* destroy(recipe.id);
+  // Neither source enables the router, so neither scratch prepares it.
+  expect(prepared).toBe(0);
+  expect(setups).toBe(0);
+  expect(acquisitions).toBe(1);
+  expect(releases).toBe(0);
+  return [explicitFork, recipe] as const;
+}));
+expect(releases).toBe(1);
+// The applied root is canonical; only the native realpath also expands Windows 8.3 short names.
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const canonical = (path: string | undefined) => (path === undefined ? undefined : realpathSync.native(path));
+const cwdBindSource = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target === "/cwd" ? [mount.source] : []))[0];
+const bindSources = (id: string) =>
+  Object.values(appliedPlans.get(id)?.services ?? {})
+    .flatMap((service) => service.mounts)
+    .flatMap((mount) => (mount.type === "bind" && mount.target !== "/cwd" ? [mount.source] : []));
+expect(canonical(cwdBindSource(explicitFork.id))).toBe(canonical(nested));
+expect(bindSources(explicitFork.id)).toContain(String(appliedPlans.get(explicitFork.id)?.root));
+expect(canonical(cwdBindSource(recipe.id))).toBe(canonical(nested));
+expect(yield* Effect.promise(() => Bun.file(importMarker).exists())).toBe(false);`}
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "bundled-only" } });
+const handle = yield* runtime.scratch({ source: { kind: "fork", path: "../../other" }, detached: true, cwdMountTarget: "/cwd" });`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-runtime-cwd-bootstrap" render={false} reason="A scratch bootstrap runtime built from a nested cwd provides the scratch service and publishes and withdraws fork routes through the host router override">
+    <Step name="fork-through-scratch-bootstrap">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }, { Layer }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("effect")]),
+);
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
+  ),
+});
+const hostRouter = makeTestRouterService();
+let acquisitions = 0;
+let releases = 0;
+let prepared = 0;
+let setups = 0;
+const published: import("@lando/sdk/schema").AppRouteOwner[] = [];
+const routerLayer = Layer.effect(RouterService, Effect.acquireRelease(
+  Effect.sync(() => {
+    acquisitions += 1;
+    return RouterService.of({
+      ...hostRouter,
+      id: "traefik",
+      prepare: () => Effect.sync(() => { prepared += 1; }),
+      setup: (config) => hostRouter.setup(config).pipe(Effect.tap(() => Effect.sync(() => { setups += 1; }))),
+      applyRoutes: (routes, owner) => hostRouter.applyRoutes(routes, owner).pipe(
+        Effect.tap(() => Effect.sync(() => void published.push(owner))),
+      ),
+    });
+  }),
+  () => Effect.sync(() => { releases += 1; }),
+));
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+  routerLayer,
+];
+const nested = join(context.testDir, "src", "module");
+yield* Effect.promise(async () => {
+  await Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+  );
+  await Bun.write(join(nested, ".keep"), "");
+});
+expect(process.cwd()).not.toBe(nested);
+const options = {
+  cwd: nested,
+  config: {
+    defaultProviderId: "test",
+    userDataRoot: join(context.testDir, "data"),
+    userConfRoot: join(context.testDir, "config"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: providerLayers },
+} as const;
+const scratchLayer = LandoCore.makeLandoRuntime({ ...options, bootstrap: "scratch" });
+yield* Effect.scoped(Effect.gen(function* () {
+  const scratchOption = yield* Effect.serviceOption(ScratchAppService);
+  if (scratchOption._tag === "None") return yield* Effect.die("Scratch bootstrap did not provide ScratchAppService");
+  const scratch = scratchOption.value;
+  const handle = yield* scratch.acquire({ source: { kind: "fork" }, detached: true, isolate: "cwd" });
+  expect(prepared).toBe(1);
+  expect(setups).toBe(1);
+  expect(published.map((owner) => String(owner.id))).toEqual([handle.id]);
+  yield* scratch.destroy(handle.id);
+  expect(hostRouter.routesByOwner.size).toBe(0);
+  expect(acquisitions).toBe(1);
+  expect(releases).toBe(0);
+}).pipe(Effect.provide(scratchLayer)));
+expect(releases).toBe(1);`}
+        displayCode={`const scratchLayer = makeLandoRuntime({ cwd: "/work/my-app/src", bootstrap: "scratch", plugins: { policy: "bundled-only" } });
+const handle = yield* ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.acquire({ source: { kind: "fork" }, detached: true })));`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="scratch-runtime-cwd-plugin-selection" render={false} reason="A discovery-policy runtime refuses to fork an app whose project plugin selection differs from its own, before selecting a provider or importing the source plugin">
+    <Step name="fork-across-plugin-selections">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService, ScratchAppService }, { makeTestRouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test")]),
+);
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appliedPlans = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.id, appliedPlanRecord(plan)))),
+  ),
+});
+let selections = 0;
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (root) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === root)),
+    select: () => Effect.sync(() => {
+      selections += 1;
+      return provider;
+    }),
+    resolveAppliedPlan: (root) => Effect.sync(() => [...appliedPlans.values()].findLast((plan) => plan.root === root)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => appliedPlans.get(id)),
+  })),
+  LandoTesting.withService(RouterService, RouterService.of({ ...makeTestRouterService(), id: "traefik" })),
+];
+const nested = join(context.testDir, "src", "module");
+const otherDir = join(context.testDir, "other");
+const pluginName = "@example/fork-local";
+const importMarker = join(context.testDir, "source-plugin-imported");
+yield* Effect.promise(async () => {
+  await Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+  );
+  await Bun.write(join(nested, ".keep"), "");
+  await Bun.write(
+    join(otherDir, ".lando.yml"),
+    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
+  );
+  for (const app of [context.testDir, otherDir]) {
+    const registry = join(app, ".lando", "plugins");
+    const path = join(registry, "fork-local");
+    const manifest = { name: pluginName, version: "1.0.0", api: 4, entry: "index.ts" };
+    await Bun.write(join(path, "package.json"), JSON.stringify({ landoPlugin: manifest }));
+    await Bun.write(join(path, "index.ts"),
+      app === otherDir ? "await Bun.write(" + JSON.stringify(importMarker) + ', "imported"); export {};' : "export {};");
+    await Bun.write(join(registry, "registry.json"),
+      JSON.stringify({ [pluginName]: { name: pluginName, version: manifest.version, path } }));
+  }
+});
+expect(process.cwd()).not.toBe(nested);
+const options = {
+  cwd: nested,
+  config: {
+    defaultProviderId: "test",
+    userDataRoot: join(context.testDir, "data"),
+    userConfRoot: join(context.testDir, "config"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "discovery", discovery: { system: false, user: false }, layers: providerLayers },
+} as const;
+// The applied root is canonical; only the native realpath also expands Windows 8.3 short names.
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime(options);
+  const manifests = yield* runtime.run(LandoCore.PluginRegistry.pipe(Effect.flatMap((registry) => registry.list)));
+  expect(manifests.map(({ name }) => String(name))).toContain(pluginName);
+  const before = selections;
+  const failure = yield* Effect.flip(runtime.scratch({
+    source: { kind: "fork", path: "../../other" },
+    detached: true,
+  }));
+  expect(failure).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  // The selected source is canonical, but the retained caller cwd keeps its original spelling.
+  expect(failure.message).toContain(" at " + realpathSync.native(otherDir) + " from " + nested + ":");
+  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando", "plugins", "registry.json"), "{}"));
+  const stale = yield* Effect.flip(runtime.scratch({ source: { kind: "fork", path: "." }, detached: true, isolate: "cwd" }));
+  expect(stale).toMatchObject({ _tag: "ScratchAppError", operation: "acquire" });
+  expect(selections).toBe(before);
+  expect(yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.list())))).toEqual([]);
+}));
+yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    ...options,
+    plugins: { ...options.plugins, disable: [pluginName] },
+  });
+  const handle = yield* runtime.scratch({ source: { kind: "fork", path: "../../other" }, detached: true });
+  expect(handle.id).toMatch(/^scratch-other-app-/);
+  yield* runtime.run(ScratchAppService.pipe(Effect.flatMap((scratch) => scratch.destroy(handle.id))));
+}));
+expect(yield* Effect.promise(() => Bun.file(importMarker).exists())).toBe(false);`}
+        displayCode={`const runtime = yield* openLandoRuntime({ cwd: "/work/my-app/src", plugins: { policy: "discovery" } });
+const failure = yield* Effect.flip(runtime.scratch({ source: { kind: "fork", path: "../../other" }, detached: true }));`}
       />
     </Step>
   </Scenario>
@@ -358,6 +1018,211 @@ const failure = await Effect.runPromise(
 );
 console.log(failure._tag, failure.issues?.[0]?.source, failure.issues?.[0]?.suggestion);`}
       />
+    </Step>
+  </Scenario>
+  <Scenario id="applied-handle-desired-intent" render={false} reason="An applied-only handle replans the Landofile for start, tooling, and identity checks, and refuses a renamed app">
+    <Step name="applied-handle-intent">
+      <Run runtime="library" displayCode="" code={`const [{ AbsolutePath }, { RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/schema"), import("@lando/core/services"), import("@lando/sdk/test")]),
+);
+const { appliedPlanRecord, ProviderId } = yield* Effect.promise(() => import("@lando/core/schema"));
+const { mkdir, readFile, rename, symlink } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = join(context.testDir, "applied-handle-intent");
+yield* Effect.promise(() => mkdir(root, { recursive: true }));
+const marker = join(root, "marker");
+const markerPath = marker.split(String.fromCharCode(92)).join("/");
+const file = join(root, ".lando.yml");
+const newline = String.fromCharCode(10);
+const yaml = (name: string, task: string, provider: string) =>
+  [
+    "name: " + name,
+    "runtime: 4",
+    "provider: " + provider,
+    "services:",
+    "  web:",
+    "    image: alpine",
+    "tooling:",
+    "  mark:",
+    '    service: ":host"',
+    "    cmd: echo " + task + " >> " + markerPath,
+    "events:",
+    "  pre-start:",
+    '    - service: ":host"',
+    "      cmd: echo started >> " + markerPath,
+  ].join(newline);
+const appliedPlans = new Map();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
+  ),
+});
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (appRoot) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === appRoot)),
+    select: () => Effect.succeed(provider),
+    resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
+    list: Effect.succeed([ProviderId.make("test")]),
+  })),
+  LandoTesting.withService(RouterService, TestRouterService),
+];
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "old-task", "test")));
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: root,
+  plugins: { policy: "bundled-only", layers: providerLayers },
+});
+const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
+const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
+const approveFixture = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
+  const loaded = yield* (yield* LandofileService).discover;
+  yield* admitProjectHostCode(loaded);
+})));
+yield* approveFixture;
+const started = yield* (yield* runtime.app()).start();
+expect(started.servicesStarted.map((service) => service.name)).toEqual(["web"]);
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("started" + newline);
+yield* (yield* runtime.app()).stop();
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const fallback = yield* runtime.app({ root: AbsolutePath.make(root) });
+const applied = yield* fallback.plan;
+expect("events" in applied).toBe(false);
+yield* Effect.promise(() => rename(file + ".saved", file));
+const restarted = yield* fallback.start();
+expect(restarted.servicesStarted.map((service) => service.name)).toEqual(["web"]);
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("started" + newline + "started" + newline);
+yield* (yield* runtime.app()).stop();
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const missing = yield* runtime.app({ root: AbsolutePath.make(root) });
+const missingFailure = yield* Effect.flip(missing.start());
+expect(missingFailure._tag).toBe("LandofileNotFoundError");
+const renamed = yield* runtime.app({ root: AbsolutePath.make(root) });
+const renamedPlan = yield* renamed.plan;
+expect("events" in renamedPlan).toBe(false);
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent-renamed", "old-task", "test")));
+const identityFailure = yield* Effect.flip(renamed.start());
+expect(identityFailure._tag).toBe("AppResolveError");
+if (identityFailure._tag === "AppResolveError") expect(identityFailure.reason).toBe("mismatch");
+yield* Effect.promise(() => rename(file, file + ".saved"));
+const toolingHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "test")));
+yield* approveFixture;
+yield* toolingHandle.tooling("mark", {});
+const toolingMarker = yield* Effect.promise(() => readFile(marker, "utf8"));
+expect(toolingMarker.split(newline).filter((line) => line.length > 0)).toEqual([
+  "started",
+  "started",
+  "new-task",
+]);
+yield* Effect.promise(() => rename(file, file + ".renamed"));
+const renamedToolingHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent-other", "other-task", "test")));
+const toolingRefusal = yield* Effect.flip(renamedToolingHandle.tooling("mark", {}));
+expect(toolingRefusal._tag).toBe("AppResolveError");
+yield* Effect.promise(() => rename(file, file + ".other"));
+const providerHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "docker")));
+const placementFailure = yield* Effect.flip(providerHandle.start());
+expect(placementFailure._tag).toBe("AppPlacementError");
+yield* Effect.promise(() => rename(file, file + ".provider"));
+yield* Effect.promise(() => Bun.write(file, yaml("applied-intent", "new-task", "test")));
+yield* Effect.promise(() => rename(file, file + ".root"));
+const rootHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+const other = join(context.testDir, "applied-handle-other");
+yield* Effect.promise(() => mkdir(other, { recursive: true }));
+yield* Effect.promise(() => Bun.write(join(other, ".lando.yml"), yaml("applied-intent", "other-task", "test")));
+yield* Effect.promise(() => rename(root, root + "-moved"));
+yield* Effect.promise(() => symlink(other, root, process.platform === "win32" ? "junction" : "dir"));
+const rootFailure = yield* Effect.flip(rootHandle.start());
+expect(rootFailure._tag).toBe("AppResolveError");
+if (rootFailure._tag === "AppResolveError") expect(rootFailure.detail).toBe("canonical-root");`} />
+    </Step>
+  </Scenario>
+  <Scenario id="applied-handle-stop-hooks" render={false} reason="Stop runs the tooling its current Landofile declares and reports a mismatched Landofile as skipped, never ran">
+    <Step name="applied-handle-stop">
+      <Run runtime="library" displayCode="" code={`const [{ AbsolutePath }, { RouterService }, { TestRouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/schema"), import("@lando/core/services"), import("@lando/sdk/test")]),
+);
+const { appliedPlanRecord, ProviderId } = yield* Effect.promise(() => import("@lando/core/schema"));
+const { mkdir, readFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = join(context.testDir, "applied-handle-stop");
+yield* Effect.promise(() => mkdir(root, { recursive: true }));
+const marker = join(root, "marker");
+const markerPath = marker.split(String.fromCharCode(92)).join("/");
+const file = join(root, ".lando.yml");
+const newline = String.fromCharCode(10);
+const yaml = (provider: string, task: string) =>
+  [
+    "name: applied-stop-hooks",
+    "runtime: 4",
+    "provider: " + provider,
+    "services:",
+    "  web:",
+    "    image: alpine",
+    "tooling:",
+    "  mark:",
+    '    service: ":host"',
+    "    cmd: echo " + task + " >> " + markerPath,
+    "events:",
+    "  pre-stop:",
+    "    - task: mark",
+    "  post-stop:",
+    '    - service: ":host"',
+    "      cmd: echo post >> " + markerPath,
+  ].join(newline);
+const appliedPlans = new Map();
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  appliedPlans: Effect.sync(() => [...appliedPlans.values()]),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => appliedPlans.set(plan.root, appliedPlanRecord(plan)))),
+  ),
+});
+const providerLayers = [
+  LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+  LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+    appliedPlansFor: (appRoot) => Effect.sync(() => [...appliedPlans.values()].filter((plan) => plan.root === appRoot)),
+    select: (target) => Effect.succeed({
+      ...provider,
+      id: typeof target === "string" ? target : target?.provider ?? provider.id,
+    }),
+    resolveAppliedPlan: (appRoot) => Effect.sync(() => appliedPlans.get(appRoot)),
+    readAppliedPlanStrict: ({ id }) => Effect.sync(() => [...appliedPlans.values()].find((plan) => plan.id === id)),
+    list: Effect.succeed([ProviderId.make("test")]),
+  })),
+  LandoTesting.withService(RouterService, TestRouterService),
+];
+yield* Effect.promise(() => Bun.write(file, yaml("test", "old")));
+yield* Effect.promise(() => Bun.write(marker, ""));
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: root,
+  plugins: { policy: "bundled-only", layers: providerLayers },
+});
+const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
+const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
+const approveFixtureEvents = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
+  const loaded = yield* (yield* LandofileService).discover;
+  yield* admitProjectHostCode(loaded);
+})));
+yield* approveFixtureEvents;
+yield* (yield* runtime.app()).start();
+yield* Effect.promise(() => Bun.write(file, yaml("test", "new")));
+yield* approveFixtureEvents;
+const stopped = yield* (yield* runtime.app()).stop();
+expect(stopped.outcome).toBe("stopped");
+expect(stopped.landofileEvents).toEqual({ status: "ran" });
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("new" + newline + "post" + newline);
+yield* (yield* runtime.app()).start();
+yield* Effect.promise(() => Bun.write(file, yaml("docker", "new")));
+const mismatchedHandle = yield* runtime.app({ root: AbsolutePath.make(root) });
+const mismatched = yield* mismatchedHandle.stop();
+expect(mismatched.outcome).toBe("stopped");
+expect(mismatched.landofileEvents && mismatched.landofileEvents.status).toBe("skipped");
+expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("new" + newline + "post" + newline);`} />
     </Step>
   </Scenario>
 </Guide>

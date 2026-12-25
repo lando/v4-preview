@@ -1,14 +1,14 @@
 import { join } from "node:path";
-import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
-
+import { makeLandoPaths } from "@lando/core/paths";
 import {
   AbsolutePath,
   type AppPlan,
+  type AppliedAppPlan,
   PluginManifest,
   PortablePath,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   type AppPlanner,
@@ -34,6 +34,11 @@ import * as EnvironmentValueResolverLayer from "@lando/engine/services/environme
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { RedactionService } from "@lando/redaction/service";
+import type { ServiceRuntimeInfo } from "@lando/sdk/services";
+import { PathsService } from "@lando/sdk/services";
+import { makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
 import { testStateStoreLayer } from "./landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "./legacy-service-type.ts";
@@ -51,8 +56,10 @@ export interface Harness {
     | FileSystem
     | GlobalAppService
     | PluginRegistry
+    | PathsService
+    | PrivateFileAccessService
     | RuntimeProviderRegistry,
-    import("@lando/sdk/errors").ConfigError
+    import("@lando/sdk/errors").ConfigError | import("@lando/sdk/errors").PluginManifestError
   >;
   readonly applyCalls: Array<{
     readonly plan: AppPlan;
@@ -68,19 +75,11 @@ export interface Harness {
 const providerId = ProviderId.make("docker");
 const fakeServiceType = makeLegacyServiceTypeFake({
   id: "lando",
-  toServicePlan: ({
-    name,
-    service,
-    appRoot,
-    provider = ProviderId.make("lando"),
-    primary = false,
-    metadata,
-  }) =>
-    Schema.decodeUnknownSync(ServicePlan)({
+  toServicePlan: ({ name, service, appRoot, provider = ProviderId.make("lando"), metadata }) =>
+    makeServicePlanFixture({
       name: ServiceName.make(name),
       type: "lando",
       provider,
-      primary,
       artifact: { kind: "ref", ref: "lando-global-service:test" },
       environment: service.environment ?? {},
       workingDirectory: PortablePath.make("/app"),
@@ -97,13 +96,9 @@ const fakeServiceType = makeLegacyServiceTypeFake({
         },
       ],
       endpoints: [
-        { _tag: "published", protocol: "http", port: 8080, name: "http", publication: { hostPort: 8080 } },
+        { kind: "published", protocol: "http", port: 8080, name: "http", publication: { hostPort: 8080 } },
       ],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
+      metadata: { ...metadata, resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt) },
     }),
 });
 
@@ -131,10 +126,17 @@ export const makeHarness = async (
   const events: Harness["events"] = [];
   const operations: Harness["operations"] = [];
   const selectedProviders: string[] = [];
+  const observed = new Map<string, ServiceRuntimeInfo>();
+  let recordedPlan: AppliedAppPlan | undefined;
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: String(providerId),
     capabilities: { ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true },
+    appliedPlans: Effect.sync(() => (recordedPlan === undefined ? [] : [recordedPlan])),
+    list: (filter) =>
+      Effect.sync(() =>
+        [...observed.values()].filter((service) => filter.app === undefined || service.app === filter.app),
+      ),
     apply: (plan, options) =>
       Effect.gen(function* () {
         operations.push("apply");
@@ -150,21 +152,39 @@ export const makeHarness = async (
           ),
         );
         applyCalls.push({ plan, options, environments });
+        recordedPlan = appliedPlanRecord(options.recordedPlan ?? plan);
+        for (const service of Object.values(plan.services)) {
+          observed.set(String(service.name), {
+            app: plan.id,
+            appRoot: plan.root,
+            service: service.name,
+            providerId: plan.provider,
+            containerId: `fixture-${service.name}-${applyCalls.length}`,
+            labels: {
+              "dev.lando.app": plan.id,
+              "dev.lando.app-root": plan.root,
+              ...(plan.identity?.dataRoot === undefined
+                ? {}
+                : { "dev.lando.data-root": plan.identity.dataRoot }),
+              "dev.lando.service": service.name,
+            },
+            status: "running" as const,
+            lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
+            publications: {
+              status: "present",
+              bindings: [{ port: 8080, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8080 }],
+            },
+          });
+        }
         return { changed: true };
       }),
     inspect: (target) => {
       inspectCalls.push({ target });
-      return Effect.succeed({
-        app: target.app,
-        service: target.service,
-        providerId,
-        status: "running",
-        state: "running",
-        lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
-        publications: {
-          status: "present",
-          bindings: [{ port: 8080, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8080 }],
-        },
+      return Effect.suspend(() => {
+        const service = observed.get(String(target.service));
+        return service === undefined
+          ? Effect.die(`Fixture inspected unapplied service ${target.service}`)
+          : Effect.succeed(service);
       });
     },
   };
@@ -174,11 +194,23 @@ export const makeHarness = async (
     loadServiceType: () => Effect.succeed(fakeServiceType),
     loadServiceFeature: (id: string) =>
       id === fakeServiceType.testFeature.id
-        ? Effect.succeed(fakeServiceType.testFeature)
+        ? Effect.succeed({ definition: fakeServiceType.testFeature, pluginId: "test" })
         : Effect.die(`unexpected service feature ${id}`),
     loadAppFeature: () => Effect.die("not used"),
   });
   const layer = Layer.mergeAll(
+    PrivateFileAccessService.layer,
+    Layer.succeed(
+      PathsService,
+      makeLandoPaths({
+        userDataRoot: dataRoot,
+        userCacheRoot: join(dataRoot, "cache"),
+        userConfRoot: process.env.LANDO_USER_CONF_ROOT ?? join(dataRoot, "conf"),
+        systemPluginRoot: join(dataRoot, "sys"),
+        env: {},
+        platform: "linux",
+      }),
+    ),
     testStateStoreLayer,
     LandoConfigService.layer,
     AppCacheService.layer,
@@ -196,6 +228,7 @@ export const makeHarness = async (
         subscribe: () => Stream.empty,
         subscribeQueue: Queue.unbounded<LandoEvent>(),
         waitFor: () => Effect.never,
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.never,
         query: () => Effect.succeed([]),
       }),
@@ -203,12 +236,19 @@ export const makeHarness = async (
     Layer.succeed(PluginRegistry, pluginRegistry),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
+        readAppliedPlanStrict: ({ id, provider }) =>
+          Effect.sync(() =>
+            recordedPlan?.id === id && recordedPlan.provider === provider ? recordedPlan : undefined,
+          ),
+        appliedState: (root) =>
+          Effect.sync(() =>
+            recordedPlan?.root === root
+              ? { kind: "applied" as const, plan: recordedPlan, provider }
+              : { kind: "absent" as const },
+          ),
+        appliedPlansFor: (root) => Effect.sync(() => (recordedPlan?.root === root ? [recordedPlan] : [])),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (plan) =>
           Effect.sync(() => {
             selectedProviders.push(typeof plan === "object" ? String(plan.provider) : (plan ?? "default"));
@@ -231,7 +271,7 @@ export const makeHarness = async (
         build: (plan) =>
           Effect.sync(() => {
             operations.push("build");
-            return plan;
+            return { plan, artifacts: new Map() };
           }),
         buildApp: () => Effect.void,
       }),
@@ -242,6 +282,17 @@ export const makeHarness = async (
           Layer.succeed(PluginRegistry, pluginRegistry),
           AppCacheService.layer,
           LandoConfigService.layer,
+          Layer.succeed(
+            PathsService,
+            makeLandoPaths({
+              userDataRoot: dataRoot,
+              userCacheRoot: join(dataRoot, "cache"),
+              userConfRoot: process.env.LANDO_USER_CONF_ROOT ?? join(dataRoot, "conf"),
+              systemPluginRoot: join(dataRoot, "sys"),
+              env: {},
+              platform: "linux",
+            }),
+          ),
         ),
       ),
     ),

@@ -2,17 +2,21 @@
  * Core download body: cache, offline, stream, verify, and lifecycle events.
  */
 import { join } from "node:path";
-
+import { createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
+import { DownloadOfflineError } from "@lando/sdk/errors";
+import type { DownloadRequest, DownloadResult, DownloaderCapabilities } from "@lando/sdk/schema";
+import type { DownloaderShape } from "@lando/sdk/services";
+import { OnlineAcquisition } from "@lando/sdk/services";
+import { CurrentTaskDetail } from "@lando/sdk/task-progress";
+import {
+  collectVerifiedStream,
+  mapVerifiedStreamFailures,
+  persistVerifiedStream,
+} from "@lando/sdk/verified-stream";
 import { Clock, DateTime, Effect, type Exit, Ref, Stream } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
-
-import { DownloadOfflineError } from "@lando/sdk/errors";
-import { DownloadProgressEvent, PostDownloadEvent, PreDownloadEvent } from "@lando/sdk/events";
-import type { DownloadRequest, DownloadResult, DownloaderCapabilities } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
-import type { DownloaderShape, LandoEvent } from "@lando/sdk/services";
-import { collectVerifiedStream, persistVerifiedStream } from "@lando/sdk/verified-stream";
 
 import { tryCacheHit } from "./downloader-cache.ts";
 import {
@@ -21,11 +25,14 @@ import {
   mapVerifiedError,
   statusError,
 } from "./downloader-errors.ts";
+import { makeDownloadEventBuilders } from "./downloader-event-builders.ts";
 import {
   type DownloaderEvents,
   failureDetailFromExitCause,
   noopDownloaderEvents,
 } from "./downloader-events.ts";
+import { fetchFailure } from "./downloader-failure.ts";
+import { runWithTransientRetry } from "./downloader-retry.ts";
 import { urlOrigin, validateDestinationFilename, validateSource } from "./downloader-validate.ts";
 import { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
 
@@ -37,27 +44,20 @@ const CAPABILITIES: DownloaderCapabilities = {
   mirror: false,
 };
 
+const HEADER_TIMEOUT = "120 seconds";
+const IDLE_TIMEOUT = "60 seconds";
+
 /** Build the fiber-local egress policy for one download request. */
 const requestPolicyFor = (request: DownloadRequest): RequestPolicyShape => ({
   onBehalfOf: "downloader",
+  // Own 120s/60s stall deadlines below; plain-client defaults must not preempt them.
+  headersTimeoutMs: false,
+  bodyIdleTimeoutMs: false,
   ...(request.callerId === undefined ? {} : { callerId: request.callerId }),
   ...(request.redactionTokens === undefined ? {} : { redactionTokens: request.redactionTokens }),
   ...(request.allowFileSource === undefined ? {} : { allowFileSource: request.allowFileSource }),
   ...(request.offline === undefined ? {} : { offline: request.offline }),
 });
-
-interface PostEventInput {
-  readonly origin: string;
-  readonly callerId: string | undefined;
-  readonly outcome: "success" | "failure";
-  readonly fromCache: boolean;
-  readonly bytesDownloaded: number | undefined;
-  readonly sha256: string | undefined;
-  readonly durationMs: number;
-  readonly failureDetail: string | undefined;
-  readonly redact: (text: string) => string;
-  readonly timestamp: DateTime.Utc;
-}
 
 /**
  * Build a `Downloader` service over a resolved Effect `HttpClient` and event
@@ -72,47 +72,32 @@ export const makeDownloaderService = (
   capabilities: CAPABILITIES,
   download: Effect.fn("Downloader.download")(function* (request: DownloadRequest) {
     const origin = urlOrigin(request.url);
-    const tokenRedact = createRedactor("secrets", { values: request.redactionTokens ?? [] }).redactString;
+    const tokenRedactor = createStandaloneRedactor("secrets", {
+      authoritativeTokens: request.redactionTokens,
+    });
+    const tokenRedact = tokenRedactor.redactString;
     const redact = (text: string): string => tokenRedact(events.redactText(text));
     const callerId = request.callerId;
     const policy = requestPolicyFor(request);
 
-    const preEvent = (timestamp: DateTime.Utc): LandoEvent =>
-      PreDownloadEvent.make({
-        eventName: "pre-download" as const,
-        urlOrigin: origin,
-        ...(callerId === undefined ? {} : { callerId: redact(callerId) }),
-        ...(request.expectedSizeBytes === undefined ? {} : { expectedSizeBytes: request.expectedSizeBytes }),
-        timestamp,
-      });
-
-    const progressEvent = (bytesDownloaded: number, timestamp: DateTime.Utc): LandoEvent =>
-      DownloadProgressEvent.make({
-        eventName: "download-progress" as const,
-        urlOrigin: origin,
-        ...(callerId === undefined ? {} : { callerId: redact(callerId) }),
-        bytesDownloaded,
-        ...(request.expectedSizeBytes === undefined ? {} : { totalBytes: request.expectedSizeBytes }),
-        timestamp,
-      });
-
-    const postEvent = (input: PostEventInput): LandoEvent =>
-      PostDownloadEvent.make({
-        eventName: "post-download" as const,
-        urlOrigin: input.origin,
-        ...(input.callerId === undefined ? {} : { callerId: input.redact(input.callerId) }),
-        ...(input.bytesDownloaded === undefined ? {} : { bytesDownloaded: input.bytesDownloaded }),
-        fromCache: input.fromCache,
-        ...(input.sha256 === undefined ? {} : { sha256: input.sha256 }),
-        durationMs: input.durationMs,
-        outcome: input.outcome,
-        ...(input.failureDetail === undefined ? {} : { failureDetail: input.redact(input.failureDetail) }),
-        timestamp: input.timestamp,
-      });
+    const filename = request.destination.kind === "file" ? request.destination.filename : undefined;
+    const source = {
+      origin: redact(origin),
+      filename: filename === undefined ? undefined : redact(filename),
+    };
+    const network = !request.url.startsWith("file:");
+    const enabled = (yield* OnlineAcquisition) && network;
+    const build = makeDownloadEventBuilders({
+      origin,
+      callerId,
+      expectedSizeBytes: request.expectedSizeBytes,
+      filename,
+      redact,
+    });
 
     const startedAt = yield* Clock.currentTimeMillis;
     const progress = yield* Ref.make(0);
-    yield* events.publish(preEvent(yield* DateTime.now));
+    const attempts = yield* Ref.make(0);
 
     const tapProgress = <E, R>(body: Stream.Stream<Uint8Array, E, R>): Stream.Stream<Uint8Array, E, R> =>
       body.pipe(
@@ -120,7 +105,7 @@ export const makeDownloaderService = (
           Ref.updateAndGet(progress, (total) => total + chunk.length).pipe(
             Effect.flatMap((total) =>
               DateTime.now.pipe(
-                Effect.flatMap((timestamp) => events.publish(progressEvent(total, timestamp))),
+                Effect.flatMap((timestamp) => events.publish(build.progress(total, timestamp))),
               ),
             ),
           ),
@@ -128,16 +113,54 @@ export const makeDownloaderService = (
       );
 
     const fetchBody = Effect.fnUntraced(function* () {
-      const response = yield* http.get(request.url).pipe(
-        Effect.provideService(RequestPolicy, policy),
-        Effect.mapError((error: HttpClientError.HttpClientError) => mapHttpClientError(error, origin)),
-      );
-      const httpError = statusError(response.status, origin);
+      const headers = http
+        .get(
+          request.url,
+          request.headers === undefined
+            ? undefined
+            : {
+                headers: Object.fromEntries(request.headers.map(({ name, value }) => [name, value])),
+              },
+        )
+        .pipe(
+          Effect.provideService(RequestPolicy, policy),
+          mapFailures((error: HttpClientError.HttpClientError) =>
+            mapHttpClientError(error, source, tokenRedactor),
+          ),
+        );
+      const response = yield* network
+        ? headers.pipe(
+            Effect.timeoutOrElse({
+              duration: HEADER_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  fetchFailure(source, {
+                    reason: "timeout",
+                    detail: "the server sent no response for 120 seconds",
+                  }),
+                ),
+            }),
+          )
+        : headers;
+      const httpError = statusError(response.status, source);
       if (httpError !== undefined) return yield* Effect.fail(httpError);
-      return tapProgress(
-        response.stream.pipe(
-          Stream.mapError((error: HttpClientError.HttpClientError) => mapHttpClientError(error, origin)),
+      const body = response.stream.pipe(
+        mapStreamFailures((error: HttpClientError.HttpClientError) =>
+          mapHttpClientError(error, source, tokenRedactor),
         ),
+      );
+      return tapProgress(
+        network
+          ? body.pipe(
+              Stream.timeoutOrElse({
+                duration: IDLE_TIMEOUT,
+                orElse: () =>
+                  Stream.fail(
+                    fetchFailure(source, { reason: "timeout", detail: "no data arrived for 60 seconds" }),
+                  ),
+              }),
+            )
+          : body,
       );
     });
 
@@ -151,6 +174,63 @@ export const makeDownloaderService = (
         }),
       );
 
+    const retryNotice = Effect.fnUntraced(function* (
+      reason: string,
+      nextAttempt: number,
+      maxAttempts: number,
+    ) {
+      const sink = yield* CurrentTaskDetail;
+      const timestamp = yield* DateTime.now;
+      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp });
+      yield* sink === undefined ? events.publish(notice) : sink(notice.body);
+    });
+
+    // One complete attempt: a fresh GET, verification, and atomic write, with
+    // its response, temp file, and handle released when the attempt ends.
+    const transfer = (destinationPath: string | undefined) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Ref.set(progress, 0);
+          const body = yield* fetchBody();
+          if (destinationPath === undefined) {
+            const result = yield* collectVerifiedStream({
+              body,
+              expectedSha256: request.expectedSha256,
+              expectedSizeBytes: request.expectedSizeBytes,
+            });
+            return {
+              url: request.url,
+              kind: "memory",
+              sha256: result.sha256,
+              sizeBytes: result.sizeBytes,
+              fromCache: false,
+            } satisfies DownloadResult;
+          }
+          const result = yield* persistVerifiedStream({
+            body,
+            destinationPath,
+            expectedSha256: request.expectedSha256,
+            expectedSizeBytes: request.expectedSizeBytes,
+          });
+          return {
+            url: request.url,
+            kind: "file",
+            path: destinationPath,
+            sha256: result.sha256,
+            sizeBytes: result.sizeBytes,
+            fromCache: false,
+          } satisfies DownloadResult;
+        }),
+      ).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, origin)));
+
+    const fetchWithRetry = (destinationPath: string | undefined) =>
+      runWithTransientRetry({
+        enabled,
+        attempts,
+        attempt: transfer(destinationPath),
+        onRetry: retryNotice,
+      });
+
     const core = Effect.gen(function* () {
       const sourceError = validateSource(request);
       if (sourceError !== undefined) return yield* Effect.fail(sourceError);
@@ -163,79 +243,56 @@ export const makeDownloaderService = (
         const cached = yield* tryCacheHit(request, destinationPath);
         if (cached !== undefined) return cached;
         if (request.offline === true) return yield* offlineMiss();
-
-        const body = yield* fetchBody();
-        const result = yield* persistVerifiedStream({
-          body,
-          destinationPath,
-          expectedSha256: request.expectedSha256,
-          expectedSizeBytes: request.expectedSizeBytes,
-        });
-        return {
-          url: request.url,
-          kind: "file",
-          path: destinationPath,
-          sha256: result.sha256,
-          sizeBytes: result.sizeBytes,
-          fromCache: false,
-        } satisfies DownloadResult;
+        return yield* fetchWithRetry(destinationPath);
       }
 
       if (request.offline === true) return yield* offlineMiss();
-      const body = yield* fetchBody();
-      const result = yield* collectVerifiedStream({
-        body,
-        expectedSha256: request.expectedSha256,
-        expectedSizeBytes: request.expectedSizeBytes,
-      });
-      return {
-        url: request.url,
-        kind: "memory",
-        sha256: result.sha256,
-        sizeBytes: result.sizeBytes,
-        fromCache: false,
-      } satisfies DownloadResult;
-    }).pipe(Effect.catchTag("VerifiedStreamError", (error) => Effect.fail(mapVerifiedError(error, origin))));
+      return yield* fetchWithRetry(undefined);
+    });
 
     const publishPost = Effect.fnUntraced(function* (exit: Exit.Exit<DownloadResult, DownloadError>) {
       const bodyBytes = yield* Ref.get(progress);
+      const attemptCount = yield* Ref.get(attempts);
       const endedAt = yield* Clock.currentTimeMillis;
       const durationMs = endedAt - startedAt;
       const timestamp = yield* DateTime.now;
       if (exit._tag === "Success") {
         const value = exit.value;
         yield* events.publish(
-          postEvent({
-            origin,
-            callerId,
+          build.post({
             outcome: "success",
             fromCache: value.fromCache,
             bytesDownloaded: value.fromCache ? 0 : value.sizeBytes,
             sha256: value.sha256,
             durationMs,
             failureDetail: undefined,
-            redact,
+            attempts: attemptCount,
             timestamp,
           }),
         );
         return;
       }
       yield* events.publish(
-        postEvent({
-          origin,
-          callerId,
+        build.post({
           outcome: "failure",
           fromCache: false,
           bytesDownloaded: bodyBytes > 0 ? bodyBytes : undefined,
           sha256: undefined,
           durationMs,
           failureDetail: failureDetailFromExitCause(exit.cause),
-          redact,
+          attempts: attemptCount,
           timestamp,
         }),
       );
     });
 
-    return yield* core.pipe(Effect.onExit(publishPost));
+    // Pre-download publishes uninterruptibly, so once it is out the paired
+    // post-download always follows, including on interruption.
+    const preTimestamp = yield* DateTime.now;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      events
+        .publish(build.pre(preTimestamp))
+        .pipe(Effect.andThen(restore(core).pipe(Effect.onExit(publishPost)))),
+    );
   }),
 });

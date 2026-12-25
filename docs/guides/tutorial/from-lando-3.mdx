@@ -2,7 +2,7 @@
 id: from-lando-3
 provider: test
 timeout: 60000
-tags: [beta, docs, tutorial, lando3]
+tags: [docs, tutorial, lando3]
 ---
 
 # Run Lando 4 next to Lando 3
@@ -19,7 +19,7 @@ The installer refuses to replace an executable without a matching Lando 4 instal
 
 ## Put lando on PATH
 
-Download the platform-qualified binary from a `v4.0.0-dev.N` prerelease. Release assets still start with `lando-` (`lando-linux-x64`, `lando-darwin-arm64`, `lando-windows-x64.exe`). The asset name does not pick the installed name. Save the file as `lando` (`lando.exe` on Windows) and put it on PATH. For Linux x64, run the following from the download directory; replace the asset name on other Linux or macOS architectures. On Windows, use the [PowerShell installation instructions](../install/path-and-setup.mdx) instead. These commands preserve an existing executable in a unique backup before installing:
+The [POSIX](../install/posix-installer.mdx) and [Windows](../install/windows-installer.mdx) installers put `lando` on PATH for you. To install by hand, download the platform-qualified binary from a [GitHub release](../install/github-releases.mdx). Release assets start with `lando-` (`lando-linux-x64`, `lando-darwin-arm64`, `lando-windows-x64.exe`). The asset name does not pick the installed name. Save the file as `lando` (`lando.exe` on Windows) and put it on PATH. For Linux x64, run the following from the download directory; replace the asset name on other Linux or macOS architectures. On Windows, use the [PowerShell installation instructions](../install/path-and-setup.mdx) instead. These commands preserve an existing executable in a unique backup before installing:
 
 ```sh
 (
@@ -48,18 +48,16 @@ If default setup fails and you have working system Docker, run `lando setup --pr
 
 ## lando shellenv
 
-`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the verified install record for installer-managed copies. Without a record, a compiled manual install uses its current executable directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3.
+`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the verified install record for installer-managed copies. Without a record, a compiled manual install uses its current executable directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3. The snippet also registers [Tab completion](../cli/shell-completion.mdx) for bash, zsh, fish, and PowerShell. Completion asks the `lando` on PATH for its script, so in a terminal where that's still Lando 3 it turns itself off.
 
 ```sh
 lando shellenv
 lando shellenv --shell=powershell
 ```
 
-Append the output to `~/.bashrc`, `~/.zshrc`, or your PowerShell profile, then open a new shell.
+Without `--shell`, the snippet uses the syntax of your `$SHELL`: POSIX for bash, zsh, and ksh, and its own for fish and for csh and tcsh. Append the output to that shell's startup file or your PowerShell profile, then open a new shell. In a terminal on Linux or macOS, `lando setup` adds the same block for you, writing the profile as your user (never as root). It uses `LANDO_SHELL_PROFILE` when set, otherwise the startup file of your `$SHELL`, and stops with the path when it cannot write that file. [Keep lando on PATH in new terminals](../install/path-and-setup.mdx#keep-lando-on-path-in-new-terminals) lists the file for each shell.
 
 ## Update lando
-
-The update hosts are not serving v4 artifacts yet. For current Alpha installs, download and verify a new GitHub prerelease and follow the manual installation steps above. The update flow below describes installer-managed copies once the signed update manifests are available.
 
 `lando update` replaces the binary Lando 4 installed, and nothing else.
 
@@ -70,7 +68,7 @@ lando update
 
 Both read the signed release manifest from the update server before they look at your disk, so neither one runs offline.
 
-Lando 4 writes an install record when it installs itself. Update reads that record to find the executable, confirms the file on disk still matches the record byte for byte, and only then stages, verifies, and swaps the new binary. Only a recorded executable with the Lando command name is a target; sharing the name does not prove ownership. Earlier prereleases recorded `lando4` or `lando4.exe`, and those recorded copies remain manageable.
+Lando 4 writes an install record when it installs itself. Update reads that record to find the executable, confirms the file on disk still matches the record byte for byte, and only then stages, verifies, and swaps the new binary. Only a recorded executable with the Lando command name is a target; sharing the name does not prove ownership. A record that names `lando4` or `lando4.exe`, the command name earlier development builds installed, remains manageable.
 
 If the record is missing, points somewhere else, or no longer matches the file, update refuses and tells you to rerun the installer. It does not guess, and it never adopts a binary it did not install. Installed Lando 4 some other way, such as through a package manager? Update it the same way you installed it.
 
@@ -91,7 +89,7 @@ A binary Lando 4 did not install is never removed, even if it sits in Lando 4's 
 
 Unlike the default keep-data uninstall, `--purge` also stops and removes containers carrying Lando ownership labels, including `com.lando.app` on Lando 3 leftovers. Do not use purge while you need those containers. Review the purge plan and back up the data first.
 
-Add `--purge` to also remove Lando 4's data, cache, and config roots, and to strip the `# >>> LANDO4 shellenv >>>` block from the profiles Lando 4 wrote to. That deletes Lando 4 app state, so check the dry run first. A Lando 3 `# >>> LANDO shellenv >>>` block is a foreign PATH entry and survives, as does every line you added yourself.
+Add `--purge` to also remove Lando 4's data, cache, and config roots, and to strip the `# >>> LANDO4 shellenv >>>` block this install wrote to your profile. A `LANDO4` block that names a different data root belongs to another Lando 4 install and stays. That deletes Lando 4 app state, so check the dry run first. A Lando 3 `# >>> LANDO shellenv >>>` block is a foreign PATH entry and survives, as does every line you added yourself.
 
 Uninstall is safe to run twice. The second run finds nothing left and removes nothing.
 
@@ -106,14 +104,14 @@ Doctor adds two read-only Lando 3 checks. Neither changes anything.
 - `lando3-leftovers` runs when you are inside an app on the `docker` or `podman` provider. It looks for volumes named after the app's Lando 3 project (`<project>_...`) and containers labeled with the app's root. A hit is a warning that names what it found. Back up or confirm any data you need, then invoke the saved Lando 3 executable with `destroy` to remove those resources. Outside an app, and on the default `lando` provider where Lando 3 never ran, the check says it skipped. Lando 3's old proxy is not this check. If that proxy still holds port 80 or 443, the existing preferred-port check names it.
 - `lando3-shadow` looks on `PATH` for a `lando` executable other than the running `lando`. It never runs or opens that file, and it does not say what that file is. A different resolved path is information: check which version your shell finds, and use the saved Lando 3 executable path for its commands. If the running path cannot be resolved, the check stays unverified instead of calling the other file a shadow.
 
-Add `--format=json` when a script or an agent reads the result. Each check reports a `runtimeStatus` such as `skipped`, `none-found`, `lando3-resources-found`, or `potential-shadow`.
+Add `--format=json` when a script or an agent reads the result. Both checks are in `result.checks` with `section` set to `provider` and `contributor` set to the id of the plugin contribution that supplied them. Each check reports a `runtimeStatus` such as `skipped`, `none-found`, `lando3-resources-found`, or `potential-shadow`.
 
 <Guide>
   <Scenario id="shellenv-prints-lando-path" render>
     <Step name="shellenv">
       <Run command="lando shellenv" expectExit={0} />
       <Verify command="lando shellenv" expect={{ stdout: { regex: "LANDO_USER_DATA_ROOT.+" } }} />
-      <Verify command="lando shellenv" expect={{ stdout: { regex: "PATH" } }} />
+      <Verify command="lando shellenv" expect={{ stdout: { regex: "PATH|path" } }} />
       <Verify command="lando shellenv" expect={{ stdout: { regex: "bin" } }} />
     </Step>
     <Step name="shellenv-powershell">
@@ -132,9 +130,12 @@ Add `--format=json` when a script or an agent reads the result. Each check repor
   </Scenario>
   <Scenario id="doctor-reports-lando3-checks" render>
     <Step name="doctor">
-      <Run command="lando doctor --format=json" />
-      <Verify command="lando doctor --format=json" expect={{ stdout: { regex: "lando3-leftovers" } }} />
-      <Verify command="lando doctor --format=json" expect={{ stdout: { regex: "lando3-shadow" } }} />
+      <Run runtime="library" displayCode="lando doctor --format=json" code={`const run = yield* context.runCli(["doctor", "--format=json"]);
+const report = JSON.parse(run.stdout);
+expect(report.result.checks).toEqual(expect.arrayContaining([
+  expect.objectContaining({ section: "provider", name: "lando3-leftovers", contributor: expect.any(String), runtimeStatus: expect.any(String) }),
+  expect.objectContaining({ section: "provider", name: "lando3-shadow", contributor: expect.any(String), runtimeStatus: expect.any(String) }),
+]));`} />
     </Step>
   </Scenario>
 </Guide>
@@ -175,7 +176,7 @@ Or write a [Landofile](../landofile/your-landofile.mdx) by hand. Bundled recipe 
 | `lando shellenv` | Nothing. It prints a profile snippet | Your profiles and `PATH` until you paste it |
 | `lando update` | The recorded Lando 4 binary, the install record, and a backup beside it | Any executable the record doesn't match |
 | `lando uninstall --yes` | Entries in the install record | Unrecorded executables, `~/.lando`, and Lando 3 containers and volumes |
-| `lando uninstall --purge --yes` | The above, labeled Lando containers including Lando 3 leftovers, Lando 4's data, cache, and config roots, and the `LANDO4` shellenv block | The Lando 3 `LANDO` shellenv block and every line you wrote |
+| `lando uninstall --purge --yes` | The above, labeled Lando containers including Lando 3 leftovers, the images this install built, Lando 4's data, cache, and config roots, and this install's `LANDO4` shellenv block | The Lando 3 `LANDO` shellenv block, `LANDO4` blocks for other data roots, and every line you wrote |
 | `lando doctor` | Nothing. The shadow check never runs or opens another executable | Everything |
 | `lando app:config:translate --from lando3 --write` | Landofile layers in that app, each replaced file kept as `<file>.bak.<sha256>` | Lando 3 containers, volumes, and `~/.lando` |
 
@@ -183,4 +184,4 @@ Or write a [Landofile](../landofile/your-landofile.mdx) by hand. Bundled recipe 
 
 - Two apps with the same name, one on each version, do not know about each other. Stop the Lando 3 one before starting the Lando 4 one if they share a port.
 - `lando poweroff` powers off Lando 4. Use your saved Lando 3 executable path to power off its apps.
-- Alpha install details and where to file bugs: [Alpha install and bug reports](../../alpha-install-and-bug-reports.md).
+- Where to file bugs and what to attach: [Alpha install and bug reports](../../alpha-install-and-bug-reports.md#bug-report-checklist).

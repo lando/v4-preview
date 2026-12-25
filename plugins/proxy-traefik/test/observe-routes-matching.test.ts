@@ -1,16 +1,27 @@
 import { expect, test } from "bun:test";
-import { AppId, type RoutePlan } from "@lando/sdk/schema";
+import type { RoutePlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { app, liveGraph, makeObserveFixture, route } from "./observe-routes-fixture.ts";
+import {
+  app,
+  demoNs7,
+  demoRouterHttp,
+  demoService,
+  liveGraph,
+  makeObserveFixture,
+  route,
+} from "./observe-routes-fixture.ts";
+import { routeOwner } from "./route-owner-fixture.ts";
 
 test.each([
   { rule: 'Host("other.example.test") && PathPrefix("/api")' },
   { rule: 'Host("demo.example.test") && PathPrefix("/wrong")' },
   { rule: 'Host("demo.example.test")' },
   { priority: 1 },
-  { service: "route-demo-7@docker" },
-  { entryPoints: ["websecure"] },
+  { service: `${demoNs7}@docker` },
+  { entryPoints: ["web"] },
+  { entryPoints: ["websecure", "websecure-published"] },
   { using: [] },
+  { using: ["web"], status: "warning", error: ['entryPoint "web-published" doesn\'t exist'] },
   { tls: {} },
   { status: "disabled" },
   { status: "warning" },
@@ -20,9 +31,7 @@ test.each([
   const graph = liveGraph();
   const fixture = makeObserveFixture({
     ...graph,
-    routers: {
-      "route-demo-7-http@file": { ...graph.routers["route-demo-7-http@file"], ...patch },
-    },
+    routers: { [demoRouterHttp]: { ...graph.routers[demoRouterHttp], ...patch } },
   });
   const evidence = await Effect.runPromise(
     fixture.service.observeRoutes(app, [{ ...route, scheme: "http" }]),
@@ -31,13 +40,13 @@ test.each([
   expect(fixture.mutations).toEqual([]);
 });
 
-test.each(["route-other-7-http@file", "route-demo-7-http@docker", "route-demo-evil-http@file"])(
+test.each(["route-other-7-http@file", `${demoNs7}-http@docker`, "route-demo-evil-http@file"])(
   "does not trust an unowned router %s",
   async (name) => {
     const graph = liveGraph();
     const fixture = makeObserveFixture({
       ...graph,
-      routers: { [name]: graph.routers["route-demo-7-http@file"] },
+      routers: { [name]: graph.routers[demoRouterHttp] },
     });
     const evidence = await Effect.runPromise(
       fixture.service.observeRoutes(app, [{ ...route, scheme: "http" }]),
@@ -48,7 +57,7 @@ test.each(["route-other-7-http@file", "route-demo-7-http@docker", "route-demo-ev
 
 test("does not confuse app IDs sharing a prefix", async () => {
   const fixture = makeObserveFixture();
-  const evidence = await Effect.runPromise(fixture.service.observeRoutes(AppId.make("dem"), [route]));
+  const evidence = await Effect.runPromise(fixture.service.observeRoutes(routeOwner("dem"), [route]));
   expect(evidence.observation).toEqual({ status: "missing" });
 });
 
@@ -63,9 +72,7 @@ test.each([
   const graph = liveGraph();
   const fixture = makeObserveFixture({
     ...graph,
-    services: {
-      "route-demo-7@file": { ...graph.services["route-demo-7@file"], ...patch },
-    },
+    services: { [demoService]: { ...graph.services[demoService], ...patch } },
   });
   const evidence = await Effect.runPromise(fixture.service.observeRoutes(app, [route]));
   expect(evidence.observation).toEqual({ status: "missing" });
@@ -73,28 +80,28 @@ test.each([
 
 const middlewareCases = [
   {
-    filter: { type: "stripPrefix", prefix: "/api" },
+    filter: { kind: "stripPrefix", prefix: "/api" },
     config: { stripPrefix: { prefixes: ["/api"], forceSlash: true } },
   },
-  { filter: { type: "addPrefix", prefix: "/v2" }, config: { addPrefix: { prefix: "/v2" } } },
+  { filter: { kind: "addPrefix", prefix: "/v2" }, config: { addPrefix: { prefix: "/v2" } } },
   {
-    filter: { type: "requestHeader", header: "X-App", value: "yes" },
+    filter: { kind: "requestHeader", header: "X-App", value: "yes" },
     config: { headers: { customRequestHeaders: { "X-App": "yes" } } },
   },
   {
-    filter: { type: "responseHeader", header: "X-App", value: "yes" },
+    filter: { kind: "responseHeader", header: "X-App", value: "yes" },
     config: { headers: { customResponseHeaders: { "X-App": "yes" } } },
   },
   {
-    filter: { type: "redirect", to: "/new" },
+    filter: { kind: "redirect", to: "/new" },
     config: { redirectRegex: { regex: "^.*$", replacement: "/new" } },
   },
   {
-    filter: { type: "redirect", to: "/new", permanent: false },
+    filter: { kind: "redirect", to: "/new", permanent: false },
     config: { redirectRegex: { regex: "^.*$", replacement: "/new" } },
   },
   {
-    filter: { type: "redirect", to: "/new", permanent: true },
+    filter: { kind: "redirect", to: "/new", permanent: true },
     config: { redirectRegex: { regex: "^.*$", replacement: "/new", permanent: true } },
   },
 ] satisfies ReadonlyArray<{
@@ -106,14 +113,12 @@ test.each(middlewareCases)(
   "matches effective middleware with provider defaults (%j)",
   async ({ filter, config }) => {
     const graph = liveGraph();
-    const middleware = `route-demo-7-f0-${filter.type}`;
+    const middleware = `${demoNs7}-f0-${filter.kind}`;
     const fixture = makeObserveFixture({
       ...graph,
-      routers: {
-        "route-demo-7-http@file": { ...graph.routers["route-demo-7-http@file"], middlewares: [middleware] },
-      },
+      routers: { [demoRouterHttp]: { ...graph.routers[demoRouterHttp], middlewares: [middleware] } },
       middlewares: {
-        [`${middleware}@file`]: { ...config, status: "enabled", usedBy: ["route-demo-7-http@file"] },
+        [`${middleware}@file`]: { ...config, status: "enabled", usedBy: [demoRouterHttp] },
       },
     });
     const requested: RoutePlan = { ...route, scheme: "http", filters: [filter] };
@@ -133,16 +138,16 @@ test.each([
   const fixture = makeObserveFixture({
     ...graph,
     routers: {
-      "route-demo-7-http@file": {
-        ...graph.routers["route-demo-7-http@file"],
-        middlewares: ["route-demo-7-f0-addPrefix@file"],
+      [demoRouterHttp]: {
+        ...graph.routers[demoRouterHttp],
+        middlewares: [`${demoNs7}-f0-addPrefix@file`],
       },
     },
-    middlewares: { "route-demo-7-f0-addPrefix@file": middlewareConfig },
+    middlewares: { [`${demoNs7}-f0-addPrefix@file`]: middlewareConfig },
   });
   const evidence = await Effect.runPromise(
     fixture.service.observeRoutes(app, [
-      { ...route, scheme: "http", filters: [{ type: "addPrefix", prefix: "/v2" }] },
+      { ...route, scheme: "http", filters: [{ kind: "addPrefix", prefix: "/v2" }] },
     ]),
   );
   expect(evidence.observation).toEqual({ status: "missing" });
@@ -153,7 +158,14 @@ test("matches IPv6 backend authorities without discarding the requested path", a
   const fixture = makeObserveFixture({
     ...graph,
     services: {
-      "route-demo-7@file": { status: "enabled", loadBalancer: { servers: [{ url: "http://[::1]:8080" }] } },
+      [demoService]: {
+        status: "enabled",
+        loadBalancer: {
+          servers: [{ url: "http://[::1]:8080" }],
+          passHostHeader: true,
+          responseForwarding: { flushInterval: "100ms" },
+        },
+      },
     },
   });
   const requested = { ...route, backend: { ...route.backend, host: "::1" } };

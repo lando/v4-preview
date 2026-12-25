@@ -1,0 +1,12 @@
+name: php-custom-build
+primary: app
+services:
+  app:
+    type: php:8.3
+    via: fpm
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+  edge:
+    type: nginx
+    backend: app

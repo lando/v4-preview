@@ -1,52 +1,28 @@
 import { expect, test } from "bun:test";
 import { type DockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  ProviderId,
-  ServiceName,
-  type ServicePlan,
-} from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const name = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-27T00:00:00Z"),
-  source: "test",
-  runtime: 4,
-} as const;
-const service = {
+const service = makeServicePlanFixture({
   name,
   type: "lando",
   provider: providerId,
-  primary: true,
-  environment: {},
-  mounts: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata,
   endpoints: [
-    { _tag: "published", protocol: "https", port: 443, name: "websecure", publication: {} },
-    { _tag: "published", protocol: "tcp", port: 6379, name: "redis", publication: {} },
+    { kind: "published", protocol: "https", port: 443, name: "websecure", publication: {} },
+    { kind: "published", protocol: "tcp", port: 6379, name: "redis", publication: {} },
   ],
-} as const satisfies ServicePlan;
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("endpoint-test"),
   name: "endpoint-test",
   slug: "endpoint-test",
   root: AbsolutePath.make("/tmp/endpoint-test"),
   provider: providerId,
   services: { [name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata,
-};
+});
 const inspectBody = JSON.stringify({
   State: { Running: true },
   NetworkSettings: {
@@ -63,7 +39,9 @@ test("Docker inspect reports actual transport without planned HTTP metadata", as
     info: Effect.succeed({}),
     request: () => Effect.succeed({ status: 200, body: inspectBody }),
   };
-  const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+  );
   // When
   const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   // Then
@@ -87,7 +65,7 @@ test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP"
           ? JSON.stringify([
               {
                 Id: "test-container",
-                Names: ["/lando-endpoint-test-web"],
+                Names: ["/lando-endpoint-test--web"],
                 State: "running",
                 Labels: { "dev.lando.app": plan.id, "dev.lando.service": name },
               },
@@ -95,9 +73,11 @@ test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP"
           : inspectBody,
       }),
   };
-  const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+  );
   // When
-  const result = await Effect.runPromise(provider.list({ app: plan.id }));
+  const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
   // Then
   expect(result.map((runtime) => runtime.publications)).toEqual([
     {
@@ -106,6 +86,45 @@ test("Docker list leaves planless TCP bindings as TCP rather than guessing HTTP"
         { port: 443, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 8443 },
         { port: 6379, transport: "tcp", bindAddress: "127.0.0.1", hostPort: 16379 },
       ],
+    },
+  ]);
+});
+
+test("Docker list keeps the reporting provider id and the raw provider label", async () => {
+  // Given a container whose own provider label claims another provider.
+  const api: DockerApiClient = {
+    info: Effect.succeed({}),
+    request: (input) =>
+      Effect.succeed({
+        status: 200,
+        body: input.path.startsWith("/containers/json")
+          ? JSON.stringify([
+              {
+                Id: "claimed-by-podman",
+                Names: ["/lando-endpoint-test--web"],
+                State: "running",
+                Labels: {
+                  "dev.lando.app": plan.id,
+                  "dev.lando.app-root": plan.root,
+                  "dev.lando.service": name,
+                  "dev.lando.provider": "podman",
+                },
+              },
+            ])
+          : inspectBody,
+      }),
+  };
+  const provider = await Effect.runPromise(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+  );
+  // When
+  const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  // Then the reporting provider stays docker; the raw label survives for the ownership predicate.
+  expect(result).toMatchObject([
+    {
+      providerId: "docker",
+      containerId: "claimed-by-podman",
+      labels: expect.objectContaining({ "dev.lando.provider": "podman" }),
     },
   ]);
 });
@@ -122,7 +141,9 @@ test.each([
       info: Effect.succeed({}),
       request: () => Effect.succeed({ status, body }),
     };
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+    );
     // When
     const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
     // Then
@@ -144,11 +165,13 @@ test.each(["paused", "restarting"])(
           body: JSON.stringify({ ...body, State: { Running: true, Status: state } }),
         }),
     };
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+    );
     // When
     const result = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
     // Then
-    expect(result.state).toBe(state);
+    expect(result.status).toBe(state);
     expect(result.health).toBeUndefined();
     expect(result.publications.status).toBe("present");
   },
@@ -185,12 +208,14 @@ test.each([
             : { status, body },
         ),
     };
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
+    );
     // When
-    const result = await Effect.runPromise(provider.list({ app: plan.id }));
+    const result = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
     // Then
     expect(result.map((runtime) => runtime.publications)).toEqual([observation]);
-    expect(result[0]?.state).toBe("paused");
+    expect(result[0]?.status).toBe("paused");
     expect(JSON.stringify(result)).not.toContain("list-inspect-canary");
   },
 );

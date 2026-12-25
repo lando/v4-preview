@@ -4,13 +4,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { type LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, CacheService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { CacheService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { plugin as serviceLando } from "@lando/service-lando";
 import { Effect, Layer } from "effect";
 import * as AppCacheService from "../../../src/cache/service.ts";
 import * as PluginRegistryLayer from "../../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../../src/services/planner.ts";
+import { pathsServiceLayer } from "../../paths-service.ts";
 
 // Given: identical authored mounts and cache location across both plans.
 const appName = process.argv[2];
@@ -47,7 +48,11 @@ const cacheLayer = Layer.effect(
 ).pipe(Layer.provide(AppCacheService.layer));
 const plannerLayer = AppPlannerLayer.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(cacheLayer, PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando])),
+    Layer.mergeAll(
+      cacheLayer,
+      PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando]),
+      pathsServiceLayer(),
+    ),
   ),
 );
 // When
@@ -56,9 +61,7 @@ const next = await Effect.runPromise(
     appRoot,
     file: join(appRoot, ".lando.yml"),
   }).pipe(
-    Effect.flatMap((compiled) =>
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(compiled, TestRuntimeProvider.capabilities)),
-    ),
+    Effect.flatMap((compiled) => planWithCapabilities(compiled, TestRuntimeProvider.capabilities)),
     Effect.provide(plannerLayer),
   ),
 );

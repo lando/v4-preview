@@ -1,10 +1,8 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, test } from "bun:test";
-
-import { makePromiseInteractionPrompter } from "../../src/interaction/prompter.ts";
 import { withInteractionServiceOverride } from "../../src/interaction/testing-override.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
@@ -30,14 +28,10 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
       const interaction = makeTestInteractionService({
         answers: { name: "lib-app", php: "8.3" },
       });
-      const prompter = makePromiseInteractionPrompter(interaction.service);
-
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "lamp",
-        interaction: prompter,
-        postInitIO: { out: () => {}, err: () => {} },
+        interaction: interaction.service,
       });
 
       expect(result.appName).toBe("lib-app");
@@ -56,9 +50,7 @@ describe("embedding host drives apps:init non-interactively with TestInteraction
       const result = await withInteractionServiceOverride(interaction.service, () =>
         initApp({
           cwd: dir,
-          full: false,
           recipe: "lamp",
-          postInitIO: { out: () => {}, err: () => {} },
         }),
       );
 

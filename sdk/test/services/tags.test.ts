@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-
-import { Context, DateTime, Effect, Stream } from "effect";
-
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-
+import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -22,6 +18,8 @@ import {
   RuntimeProviderRegistry,
   ShellRunner,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Context, Effect, Stream } from "effect";
 
 const EXPECTED_TAGS = [
   { tag: Logger, key: "@lando/core/Logger", methods: ["debug", "info", "warn", "error"] },
@@ -85,6 +83,7 @@ const EXPECTED_TAGS = [
       "read",
       "readText",
       "write",
+      "append",
       "writeAtomic",
       "exists",
       "stat",
@@ -97,7 +96,11 @@ const EXPECTED_TAGS = [
     ],
   },
   { tag: ProcessRunner, key: "@lando/core/ProcessRunner", methods: ["run", "stream"] },
-  { tag: PrivilegeService, key: "@lando/core/PrivilegeService", methods: ["elevate"] },
+  {
+    tag: PrivilegeService,
+    key: "@lando/core/PrivilegeService",
+    methods: ["credentialStatus", "openSession", "elevate"],
+  },
   {
     tag: ShellRunner,
     key: "@lando/core/ShellRunner",
@@ -105,11 +108,12 @@ const EXPECTED_TAGS = [
   },
 ] as const;
 
-type FailureOf<T> = T extends Effect.Effect<unknown, infer E, unknown>
-  ? E
-  : T extends Stream.Stream<unknown, infer E, unknown>
+type FailureOf<T> =
+  T extends Effect.Effect<unknown, infer E, unknown>
     ? E
-    : never;
+    : T extends Stream.Stream<unknown, infer E, unknown>
+      ? E
+      : never;
 
 type TaggedFailure<E> = [E] extends [never] ? never : E extends { readonly _tag: string } ? true : never;
 
@@ -167,6 +171,7 @@ describe("Effect service tags", () => {
         "read",
         "readText",
         "write",
+        "append",
         "writeAtomic",
         "exists",
         "stat",
@@ -178,7 +183,7 @@ describe("Effect service tags", () => {
         "writeFile",
       ],
       ["run", "stream"],
-      ["elevate"],
+      ["credentialStatus", "openSession", "elevate"],
       ["exec", "run", "runScript", "interactive"],
     ];
 
@@ -199,6 +204,7 @@ describe("Effect service tags", () => {
       subscribe: (_name: string) => Stream.empty,
       subscribeQueue: Effect.never as Context.Service.Shape<typeof EventService>["subscribeQueue"],
       waitFor: () => Effect.never,
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.never,
       query: () => Effect.succeed([]),
     };
@@ -227,6 +233,7 @@ describe("Effect service tags", () => {
       read: (_path: string) => Stream.empty,
       readText: (_path: string) => Effect.succeed(""),
       write: (_path: string, _content: string | Uint8Array) => Effect.void,
+      append: (_path: string, _content: string | Uint8Array) => Effect.void,
       writeAtomic: (_path: string, _content: string | Uint8Array) => Effect.void,
       exists: (_path: string) => Effect.succeed(false),
       stat: (_path: string) => Effect.succeed({ size: 0, mtimeMs: 0, isFile: true, isDirectory: false }),
@@ -240,27 +247,11 @@ describe("Effect service tags", () => {
     };
 
     const buildOrchestrator: Context.Service.Shape<typeof BuildOrchestrator> = {
-      build: (plan) => Effect.succeed(plan),
+      build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
       buildApp: () => Effect.void,
     };
 
-    const appPlan: AppPlan = {
-      id: AppId.make("myapp"),
-      name: "My App",
-      slug: "myapp",
-      root: AbsolutePath.make("/srv/apps/myapp"),
-      provider: ProviderId.make("test"),
-      services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-        source: "tags.test",
-        runtime: 4,
-      },
-      extensions: {},
-    };
+    const appPlan: AppPlan = makeAppPlanFixture({ root: AbsolutePath.make("/srv/apps/myapp"), services: {} });
 
     expect(Effect.isEffect(logger.info("ready"))).toBe(true);
     expect(Effect.isEffect(eventService.publish({ _tag: "test-event" }))).toBe(true);

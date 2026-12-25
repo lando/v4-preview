@@ -1,0 +1,20 @@
+name: prisma-demo
+primary: web
+services:
+  web:
+    type: "node:24"
+    port: 3000
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/ready
+      intervalSeconds: 2
+      timeoutSeconds: 10
+      retries: 60
+    environment:
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
+    depends_on:
+      database:
+        condition: service_healthy
+  database:
+    type: "postgres:18"

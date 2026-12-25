@@ -2,7 +2,7 @@
 id: node-theme-assets
 provider: test
 timeout: 90000
-tags: [beta, docs, node, php, tooling, drupal, wordpress]
+tags: [docs, node, php, tooling, drupal, wordpress]
 ---
 
 # Compile PHP theme assets with Node
@@ -20,7 +20,6 @@ existing tooling:
 services:
   node:
     type: "node:22"
-    primary: false
     endpoints: []
 tooling:
   npm:
@@ -68,7 +67,6 @@ these paths, and the verification path, if your webroot or app mount differs.
     <Step name="confirm-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"primary\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"endpoints\":\\s*\\[\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"dir\":\\s*\"/app/web/themes/contrib/bootstrap5\"" } }} />
@@ -89,8 +87,8 @@ these paths, and the verification path, if your webroot or app mount differs.
 ## Keep Node available for tooling
 
 `type: "node:22"` selects the moving Node 22 image channel, not an exact patch
-release. `primary: false` keeps Node from becoming the primary service;
-leave `primary: true` on the PHP `appserver`. `endpoints: []` removes Node's
+release. The recipe sets `primary: appserver`, so the PHP service stays
+the default for commands like `lando ssh`. `endpoints: []` removes Node's
 default internal HTTP endpoint. Do not add Node routes or published ports
 for a service that is only there to run npm.
 
@@ -101,9 +99,11 @@ skips `dir:`.
 
 ## Point tooling at the theme
 
-Node does not register `lando npm` or `lando npx` by itself. Author the tasks
-and set `dir:` to the theme path inside the container. `/app` is the
-bind-mounted app root.
+The Node service adds `lando npm` and `lando npx` by itself, but those start
+in the directory that matches where you ran them. Author the two tasks so they
+always run in the theme, and set `dir:` to the theme path inside the
+container. `/app` is the bind-mounted app root. Your entries replace the ones
+Lando adds.
 
 A task `dir` supplies the working directory for the command. Use the absolute
 container path shown here; Lando can also remap absolute host paths beneath a
@@ -235,34 +235,35 @@ instructions for existing imports.
 
 ## Infer Node from the theme package
 
-`packageRoot` changes only where Lando reads `.nvmrc` and `package.json` for
-version inference. It does not change mounts or the container working
-directory. You still need tooling `dir:` so `lando npm` runs in the theme.
+`packageRoot` selects which `package.json` Lando reads. With bare `type: node`,
+Lando also infers the Node version from `.nvmrc` and `engines.node` in that
+directory. The app mount target and the container working directory stay the
+same, so you still need tooling `dir:` so `lando npm` runs in the theme. The
+theme's `node_modules` becomes a volume that belongs to the `node` service, so
+installed packages stay out of your project directory.
 
-Use it only with bare `type: node`, and only when that directory already
-exists:
+Use bare `type: node` when the theme should choose the Node version. The
+directory must already exist:
 
 ```yaml
 services:
   node:
     type: node
     packageRoot: web/themes/contrib/bootstrap5
-    primary: false
     endpoints: []
 ```
 
 Pin `type: "node:22"` when the theme is not on disk yet, or when the Landofile
-should own the version. Combining `packageRoot` with `type: "node:22"` fails
-at plan time.
+should own the version.
 
-Service `workingDirectory` sets the container process cwd. It does not set
+Service `working_dir` sets the container process cwd. It does not set
 the theme directory for `lando npm` when Lando maps your shell's current
 directory through the app mount. Set tooling `dir:` explicitly instead.
 
 Lando reads `.nvmrc` first and checks it against `package.json` `engines.node`
 when present. An exact `.nvmrc` value of `22.11.0` with `engines.node: ">=22"`
-selects `node:22.11.0`. Without `.nvmrc`, that engine range selects `node:24`,
-Lando's preferred LTS major, rather than the newest matching Node major.
+selects `node:22.11.0`. Without `.nvmrc`, that engine range selects `node:26`,
+the current Node LTS major.
 
   <Scenario id="infer-from-theme" render>
     <Step name="scaffold-infer">
@@ -285,15 +286,70 @@ Lando's preferred LTS major, rather than the newest matching Node major.
     </Step>
   </Scenario>
 
-  <Scenario id="rejects-package-root-on-pin" render={false} reason="Plan-time tagged failure when packageRoot is set on type node:22">
-    <Step name="scaffold-invalid">
+## Keep a pinned version and use the theme's package manager
+
+`packageRoot` also works with an explicit type. The Landofile keeps the Node
+version, and the theme's `package.json` supplies the package manager:
+
+```yaml
+services:
+  node:
+    type: "node:22"
+    packageRoot: web/themes/contrib/bootstrap5
+    endpoints: []
+```
+
+Declare the exact Yarn or pnpm release in the theme's `package.json`:
+
+```json
+{
+  "name": "bootstrap5",
+  "private": true,
+  "packageManager": "pnpm@9.15.0"
+}
+```
+
+Lando installs pnpm 9.15.0 into the `node` image when it builds the service.
+The service stays on Node 22 even if the theme's `.nvmrc` or `engines.node`
+names another version, because project files never change an explicit type.
+Lando reads the theme's `package.json` first, then the one at the app root.
+
+Check the plan without starting anything. The `node` entry under
+`result.services` reports the resolved type:
+
+```sh
+lando app:cache:refresh --format=json
+```
+
+Because the theme declares pnpm, the `node` service adds `lando pnpm` and
+`lando pnpx` instead of `lando npm` and `lando npx`. After `lando start`, run
+them from the theme directory on your host:
+
+```sh
+cd web/themes/contrib/bootstrap5
+lando pnpm install
+```
+
+To run pnpm in the theme from anywhere in the app, add a `pnpm` tooling entry
+with `service: node`, `cmd: [pnpm]`, `wrapper: true`, and
+`dir: /app/web/themes/contrib/bootstrap5`.
+
+  <Scenario id="pinned-package-root" render>
+    <Step name="scaffold-pinned">
       <UseFixture name="php-theme-package-root-pinned" />
     </Step>
-    <Step name="reject">
-      <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "packageRoot only with bare type: node" }} />
+    <Step name="confirm-conflicting-hints">
+      <Verify file="php-theme-package-root-pinned/web/themes/contrib/bootstrap5/.nvmrc" expect={{ regex: "^24\\s*$" }} />
+      <Verify file="php-theme-package-root-pinned/web/themes/contrib/bootstrap5/package.json" expect={{ regex: "\"node\":\\s*\">=26\"" }} />
+      <Verify file="php-theme-package-root-pinned/web/themes/contrib/bootstrap5/package.json" expect={{ regex: "\"packageManager\":\\s*\"pnpm@9[.]15[.]0\"" }} />
     </Step>
-    <Step name="cleanup-invalid">
+    <Step name="plan-pinned">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"node\",\\s*\"type\":\\s*\"node:22\"" } }} />
+      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"node\"[\\s\\S]*\"program\":\\s*\"pnpm\"" } }} />
+    </Step>
+    <Step name="cleanup-pinned">
       <Cleanup />
     </Step>
   </Scenario>
@@ -301,7 +357,7 @@ Lando's preferred LTS major, rather than the newest matching Node major.
 
 ## Next
 
-- [Add Node.js](./node.mdx) for version inference, `globals`, and `packageRoot`
+- [Add Node.js](./node.mdx) for version inference, package managers, `globals`, and `packageRoot`
 - [Set tooling defaults and command aliases](../tooling/defaults-and-aliases.mdx)
 - [Run the Drupal recipe](../recipes/drupal-workflow.mdx)
 - [Run the WordPress recipe](../recipes/wordpress-workflow.mdx)

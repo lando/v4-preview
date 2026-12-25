@@ -1,26 +1,16 @@
-import type { AppId } from "@lando/sdk/schema";
 import {
   AbsolutePath,
+  type AppId,
   type FileSyncPlan,
+  type FileSyncPolicyReason,
+  type FileSyncServicePolicy,
   ServiceName,
   type ServicePlan,
+  clonedServiceParent,
   plannedFileSyncSessions,
+  serviceAppMount,
 } from "@lando/sdk/schema";
-
-import { type ContributionRef, contributionId } from "./service-types.ts";
-
-export const DEFAULT_APP_MOUNT_EXCLUDES = ["node_modules", "vendor", "tmp"] as const;
-
-export const mergeDefaultExcludes = (servicePlan: ServicePlan): ServicePlan => {
-  return {
-    ...servicePlan,
-    mounts: servicePlan.mounts.map((mount) =>
-      mount.type === "bind" && mount.role === "app"
-        ? { ...mount, excludes: [...new Set([...DEFAULT_APP_MOUNT_EXCLUDES, ...(mount.excludes ?? [])])] }
-        : mount,
-    ),
-  };
-};
+import { recordFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 
 export const collectFileSyncEntries = (params: {
   readonly appId: ReturnType<typeof AppId.make>;
@@ -48,20 +38,37 @@ export const collectFileSyncEntries = (params: {
   );
 };
 
-export const resolveFileSyncEngineId = (
-  manifests: ReadonlyArray<{
-    readonly contributes?:
-      | { readonly fileSyncEngines?: ReadonlyArray<ContributionRef> | undefined }
-      | undefined;
-  }>,
-): string | undefined => {
-  for (const manifest of manifests) {
-    const ids = (manifest.contributes?.fileSyncEngines ?? []).map(contributionId);
-    if (ids.includes("mutagen")) return "mutagen";
+const generatedJobReason = (mode: FileSyncServicePolicy["mode"]): FileSyncPolicyReason => {
+  switch (mode) {
+    case "absent":
+      return "absent-app-mount";
+    case "ordinary":
+      return "generated-job";
+    case "accelerated":
+      return "unknown";
+    default:
+      return mode satisfies never;
   }
-  for (const manifest of manifests) {
-    const entry = (manifest.contributes?.fileSyncEngines ?? [])[0];
-    if (entry !== undefined) return contributionId(entry);
+};
+
+/**
+ * The app's recorded file-sync policy. A generated job (a dependency-environment or
+ * `build.prepare` job) records the policy of the service it was cloned from for the app mount
+ * the job actually has: the same realization keeps that service's reason, and a job that binds
+ * the project directly beside an accelerated service records `generated-job`.
+ */
+export const plannedFileSyncPolicy = (
+  input: Parameters<typeof recordFileSyncPolicy>[0] & { readonly jobs: Iterable<ServicePlan> },
+) => {
+  const services = { ...input.services };
+  for (const job of input.jobs) {
+    const parent = clonedServiceParent(job);
+    const policy = parent === undefined ? undefined : input.services[parent];
+    if (policy === undefined) continue;
+    const mount = serviceAppMount(job);
+    const mode =
+      mount === undefined ? "absent" : mount.realization === "accelerated" ? "accelerated" : "ordinary";
+    services[job.name] = mode === policy.mode ? policy : { mode, reason: generatedJobReason(mode) };
   }
-  return undefined;
+  return recordFileSyncPolicy({ ...input, services });
 };

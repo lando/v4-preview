@@ -2,7 +2,7 @@
 id: app-name-edge-cases
 provider: test
 timeout: 90000
-tags: [beta, docs, landofile, naming]
+tags: [docs, landofile, naming]
 ---
 
 # Name an app
@@ -10,6 +10,9 @@ tags: [beta, docs, landofile, naming]
 Choose a lowercase kebab-case name such as `my-app` when running `lando init`. Spaces and uppercase letters fail validation. For a hand-authored app, set `name:` in `.lando.yml`, then run `lando app:config --format=json` from that directory to read the name back.
 
 A hand-authored Landofile can still use a display name that `init` would reject. Lando keeps that display name and derives a safe runtime slug for networks, hostnames, aliases, caches, and provider labels.
+
+The interactive name prompt shows the machine name as you type. It does not guess
+a URL before you finish choosing the recipe options.
 
 <Guide>
   <Scenario id="init-validates-app-names" render>
@@ -37,7 +40,66 @@ A hand-authored Landofile can still use a display name that `init` would reject.
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="reserved-app-names" render>
+    <Step name="init-refuses-a-scratch-id">
+      <Run command="lando init --recipe node-api --name scratch-old-facade --yes --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+    </Step>
+    <Hidden reason="The reserved name global is refused the same way at init.">
+      <Step name="init-refuses-global">
+        <Run command="lando init --recipe node-api --name global --yes --format=json" expectExit={1} />
+        <Verify errorTag="AppIdReservedError" expect={{ regex: "reserved for the global Lando app" }} />
+      </Step>
+    </Hidden>
+    <Step name="landofile-refuses-a-scratch-id">
+      <UseFixture name="scratch-id-name" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+      <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggested\":\\s*\"old-facade\"" } }} />
+    </Step>
+  </Scenario>
 </Guide>
+
+## Avoid reserved names
+
+Two kinds of names belong to Lando, and an app that uses one fails with `AppIdReservedError`:
+
+- `global`, and `global-` followed by 16 hex digits, belong to the [global app](../global/install-and-bundled-services.mdx).
+- `scratch-<name>-<6 hex digits>` is how Lando names [scratch apps](../scratch/fork-existing-app.mdx). An app with the same name would share their containers and volumes.
+
+Lando checks the machine name, so `Scratch Old Facade` is refused too: it becomes `scratch-old-facade`, and `facade` happens to be six hex digits. The error suggests a name you can use, here `old-facade`. Other names that start with `scratch-`, such as `scratch-pad`, are fine.
+
+`lando init`, `lando create`, and changes made with `lando app:config` refuse a reserved name before writing anything, and `lando app:config:lint` reports one that is already in a Landofile. To rename an app that has one, set the suggested name:
+
+```sh
+lando app:config set name old-facade
+```
+
+## Read the initialization summary
+
+Run `lando init` interactively to choose a recipe and answer its questions. Before
+writing, Lando summarizes the destination, files, services, and configured URL
+candidates from those completed answers. A normal initialization then continues
+without another approval prompt.
+
+URL candidates describe the authored configuration, not a running app. They use
+your configured `proxy.defaultDomain` and preferred router ports. Recipe-authored
+routes can use a hostname such as `my-app.lndo.test` without a service prefix.
+If routing is disabled or a URL cannot be determined yet, the summary explains
+that instead of inventing a hostname. After initialization, run `lando start` and
+`lando info` from the created directory for the actual published URLs.
+
+If any scaffold file already exists, Lando keeps the existing files and skips the
+whole auxiliary scaffold set. The summary
+explains that reduced result and asks whether to create only the Landofile. The
+default is No; declining leaves the destination unchanged. An existing Landofile
+is an error, not an overwrite choice.
+
+`--yes`, `--no-interactive`, machine output, and invocations that need no human
+answers skip this interactive summary. Their normal validation and file-conflict
+rules still apply. Use `--format=json` when a script needs the prepared output
+inventory and publication receipt.
 
 ## Read the planner naming rules
 
@@ -45,8 +107,31 @@ The planner keeps the Landofile `name` as the user-facing display name. It deriv
 
 Runtime slugs are capped at 57 characters. The `lando-` prefix consumes six characters, so a per-app network name stays within the DNS limit of 63 characters. For example, `c,o,m,m,a` becomes `c-o-m-m-a`, `bad name!` becomes `bad-name`, and `UPPER` becomes `upper`.
 
-Default routes use `<service>.<slug>.<domain>`, where `<domain>` is `proxy.defaultDomain` from global config (`lndo.site` unless you change it). Shared-network aliases use `<service>.<slug>.internal`. The original display name never reaches those DNS surfaces.
+Use dot-separated labels for service keys, with at most 63 characters per label and 253 overall. Labels can contain letters, digits, underscores, and hyphens, but cannot start or end with a hyphen. Your editor can flag an invalid key as you type. `lando app:config:lint` also checks that `<service>.<slug>.internal` fits within 253 characters. Both diagnostics point to `services.<name>`. Shorten the service key, or shorten the app name if only the full internal name is too long.
+
+Default routes use `<service-part>.<slug>.<domain>`, where `<domain>` is `proxy.defaultDomain` from global config (`lndo.site` unless you change it). Lando lowercases the key for the route. If it contains underscores, Lando makes a single web hostname label from it. For example, `pma_theme` in app `Demo` gets `pma-theme.demo.lndo.site`. The key peers use on the app network is still `pma_theme`.
+
+This changes only the generated route. Authored routes, including recipe routes, keep their configured hostnames. Shared-network aliases still use `<service>.<slug>.internal`.
 
 Set `proxy.defaultDomain` to a plain DNS domain like `lndo.test`, without a scheme, port, path, or wildcard. `lando config set` rejects other values with an issue naming `proxy.defaultDomain`. See [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
 
 A 100-character lowercase name is preserved in `lando app:config`, but its runtime slug is the first 57 characters. The network and route stay valid instead of producing an overlong label.
+
+## Change an app's name
+
+In the same app folder, edit `name:` in `.lando.yml` (or `.lando.local.yml`), then start the app:
+
+```sh
+lando start
+lando info
+```
+
+Your data comes along. Lando replaces the old name's containers and networks, and the renamed app keeps this folder's volumes, home stores, default database names, and generated passwords. Those keep the **data name**: the name this folder's data was first created under. `lando info` shows it as `Data name` (`dataName` in JSON) when it differs from the app name, and services you add later use it too. Container names, hostnames, URLs, and `LANDO_APP_NAME` follow the new name.
+
+A whole-app `lando restart` or `lando rebuild` also handles the rename. If you select services with `--service`, first run `lando start` for the whole app. Changing providers still requires explicit teardown on the previous provider. If an accelerated start was interrupted, finish that start with the recorded app name and settings before renaming; the error identifies the app to restore.
+
+Renaming doesn't free the original name for another folder. A second app folder whose name matches this folder's data name is refused when it starts, because its volumes would collide with this folder's data; give it a different name.
+
+To keep this folder's data volumes and data name during teardown, use `lando destroy --keep-data`. To start over, back up any data you need first. Plain `lando destroy` deletes the volumes and forgets the data name, so the next `lando start` uses the current name.
+
+`lando info` lists URLs built from the new name, like `web.new-name.lndo.site`. Routes and certificates belong to the app folder, not the name, so `lando start` replaces the folder's earlier routes and hostnames built from the old name stop routing; you don't restart the proxy after a rename. Hostnames you authored without the app name keep routing because they're still in your Landofile. Earlier development builds named route files after the app instead. Lando automatically removes files it recognizes as that generated output on the next routed app start, or when you run `lando setup`; files it cannot identify stay in place. If `lando doctor` reports `legacy-route-files`, see [Read the legacy route files check](../global/doctor-walkthrough.mdx#read-the-legacy-route-files-check).

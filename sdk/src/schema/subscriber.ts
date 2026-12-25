@@ -1,12 +1,12 @@
-import { Effect } from "effect";
 import { Schema } from "effect";
+import { withDefaultKey } from "./default-key.ts";
 
 // ====
 // Subscriber manifest / selector contracts for plugin event handlers.
 
 /**
- * Bounded subscriber selector: exact event name, or the one closed family
- * cli-command-terminal (expands to every canonical command's run/error pair).
+ * Bounded subscriber selector: exact event name, or the named terminal family
+ * cli-command-terminal (matches canonical command run/error events at dispatch).
  * No regex, wildcard, or partial match.
  */
 export const SubscriberSelector = Schema.Union([
@@ -18,7 +18,7 @@ export const SubscriberSelector = Schema.Union([
   Schema.Struct({
     family: Schema.Literal("cli-command-terminal").annotate({
       description:
-        "Precomputed family: cli-<canonical-id>-run and cli-<canonical-id>-error for every command.",
+        "Terminal family: cli-<canonical-id>-run and cli-<canonical-id>-error, matched at dispatch.",
     }),
   }),
 ]);
@@ -33,7 +33,8 @@ export type PublishedGlobalConfigKey = typeof PublishedGlobalConfigKey.Type;
 
 /**
  * Plugin subscribers entry. Shape/syntax validated at manifest read;
- * selector semantics (event membership / family expansion) run after registration.
+ * static selector membership is validated at registration; deferred app targets
+ * are checked when an authoritative app-command catalog is supplied.
  * Plugin priority is restricted to the default band (100..999); omitted → 500.
  */
 export const SubscriberManifestEntry = Schema.Struct({
@@ -52,14 +53,16 @@ export const SubscriberManifestEntry = Schema.Struct({
     Schema.check(Schema.isInt()),
     Schema.check(Schema.isGreaterThanOrEqualTo(100)),
     Schema.check(Schema.isLessThanOrEqualTo(999)),
-  )
-    .pipe(Schema.withDecodingDefaultKey(Effect.sync(() => 500)))
-    .annotate({
+  ).pipe(
+    withDefaultKey(500, {
       description: "Priority in the plugin default band 100..999 (default 500).",
     }),
-  abortOnError: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => false))).annotate({
-    description: "When true, subscriber errors at post-* events abort the step (default false).",
-  }),
+  ),
+  abortOnError: Schema.Boolean.pipe(
+    withDefaultKey(false, {
+      description: "When true, subscriber errors at post-* events abort the step (default false).",
+    }),
+  ),
   configKey: Schema.optionalKey(PublishedGlobalConfigKey).annotate({
     description: "Optional published global-config key projected as the factory's second argument.",
   }),

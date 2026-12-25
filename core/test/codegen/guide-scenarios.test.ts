@@ -1,8 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 import { GuideFrontmatterValidationError, GuideHiddenScenarioReasonError } from "@lando/core/errors";
 import {
@@ -10,9 +9,10 @@ import {
   buildGuideScenarioTests,
   discoverGuideMdxFiles,
   emitGuideScenarioTests,
+  emitPublicTranscripts,
   parseGuideScenarioAst,
   publicTranscriptVariantSuffix,
-  resolveHostGuidePlatform,
+  resolveGuideHost,
   variantsOf,
 } from "../../../scripts/build-guide-scenarios.ts";
 import { encodeVariantPair, encodeVariantString, variantFileSuffix } from "../../src/docs/variant.ts";
@@ -49,20 +49,44 @@ const withGuideScenarioPlatform = async <T>(
 };
 
 describe("build-guide-scenarios MDX walker", () => {
-  test("discovers docs guides and recipe README MDX files deterministically", async () => {
+  test("discovers guides and catalog README MDX files deterministically", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-guide-walker-"));
     try {
       await mkdir(join(root, "docs/guides/nested"), { recursive: true });
       await mkdir(join(root, "recipes/sample"), { recursive: true });
+      await mkdir(join(root, "templates/example/nested"), { recursive: true });
       await Bun.write(join(root, "docs/guides/b.mdx"), "---\nid: b\n---\n\n<Guide />\n");
       await Bun.write(join(root, "docs/guides/nested/a.mdx"), "---\nid: a\n---\n\n<Guide />\n");
       await Bun.write(join(root, "recipes/sample/README.mdx"), "---\nid: sample\n---\n\n<Guide />\n");
+      await Bun.write(join(root, "templates/example/README.mdx"), "---\nid: example\n---\n\n<Guide />\n");
+      await Bun.write(join(root, "templates/example/nested/README.mdx"), "Not a guide");
+      await Bun.write(join(root, "templates/example/notes.mdx"), "Not a guide");
 
       expect(await discoverGuideMdxFiles(root)).toEqual([
         "docs/guides/b.mdx",
         "docs/guides/nested/a.mdx",
         "recipes/sample/README.mdx",
+        "templates/example/README.mdx",
       ]);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  test("compiles a template README and rejects a guide ID shared with a recipe", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-template-guide-"));
+    try {
+      const source = await fixture("happy-path/node-postgres.mdx");
+      await Bun.write(join(root, "templates/example/README.mdx"), source);
+      const asts = await buildGuideScenarioAst(root);
+      expect(asts.map((guide) => [guide.sourcePath, guide.scenarios[0]?.id])).toEqual([
+        ["templates/example/README.mdx", "start-app"],
+      ]);
+
+      await Bun.write(join(root, "recipes/example/README.mdx"), source);
+      await expect(buildGuideScenarioAst(root, { onlyGuides: ["not-this-guide"] })).rejects.toThrow(
+        'Guide id "node-postgres" is used by both recipes/example/README.mdx and templates/example/README.mdx.',
+      );
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -121,8 +145,8 @@ describe("build-guide-scenarios MDX walker", () => {
 
     const multi = first[1];
     expect(multi?.scenarios.map((scenario) => [scenario.id, scenario.render])).toEqual([
-      ["hidden-regression", false],
       ["reader-path", true],
+      ["hidden-regression", false],
     ]);
   });
 
@@ -192,14 +216,16 @@ describe("build-guide-scenarios MDX walker", () => {
       expect(firstContent).toContain("}, 60000);");
       expect(firstContent).toContain("// @display: appName = Node/Postgres");
       expect(firstContent).toContain(
-        'context.vars.set("appName", { value: "node-postgres", display: "Node/Postgres" });',
+        'context.vars.set("appName", { value: "version", display: "Node/Postgres" });',
       );
-      expect(firstContent).toContain(
-        'yield* Effect.addFinalizer(() => context.transcript.append({ kind: "cleanup", command: [], exit: 0 }));',
-      );
+      // The cleanup step's commands register up front and run on every exit;
+      // the authored position only records where its transcript belongs.
+      expect(firstContent).toMatch(/const cleanup1 = yield\* context\.deferCleanup\(\[[\s\S]*\], false\);/);
+      expect(firstContent).toContain("    cleanup1();");
       expect(firstContent).toContain('yield* context.fixtures.use("basic-app");');
-      expect(firstContent).toContain('context.runCli("version", {');
-      expect(firstContent).toContain('context.events.find((event) => event._tag === "post-start")');
+      expect(firstContent).toContain('context.runCli(["version"], {');
+      expect(firstContent).toContain("lastEvents = lastRun.events;");
+      expect(firstContent).toContain('lastEvents.filter((event) => event._tag === "post-start")');
       expect(firstContent).toContain('yield* context.transcript.append({ kind: "verify", target: "event"');
 
       const hiddenContent = await Bun.file(
@@ -208,12 +234,12 @@ describe("build-guide-scenarios MDX walker", () => {
       expect(hiddenContent).toStartWith(
         "// @generated\n// @source: docs/guides/multi-scenario/multi.mdx:13\n// @scenario: hidden-regression\n// @render: false\n// @variant:",
       );
-      expect(hiddenContent).toContain('const verifyRun = yield* context.runCli("status");');
+      expect(hiddenContent).toContain('lastEvents.filter((event) => event._tag === "post-init")');
       const readerContent = await Bun.file(
         join(root, "test/scenarios/generated/guides/multi-guide/reader-path.test.ts"),
       ).text();
       expect(readerContent).not.toContain("// @render: false");
-      expect(readerContent).toContain("const failureForErrorTag = lastFailure ?? lastRun;");
+      expect(readerContent).toContain("const actual = errorTagFromRun(lastRun);");
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -279,7 +305,7 @@ describe("build-guide-scenarios MDX walker", () => {
     }
   });
 
-  test("e2e tests carry the frontmatter timeout and force skip for skipped variants", async () => {
+  test("e2e tests use the scenario or guide timeout for both Bun and the cleanup deadline", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-guide-e2e-skip-"));
     try {
       await mkdir(join(root, "docs/guides"), { recursive: true });
@@ -303,6 +329,11 @@ describe("build-guide-scenarios MDX walker", () => {
           '    <Step name="version">',
           '      <Run command="version" />',
           "    </Step>",
+          '    <Step name="cleanup"><Cleanup /></Step>',
+          "  </Scenario>",
+          '  <Scenario id="slow-path" timeout={900000}>',
+          '    <Step name="version"><Run command="version" /></Step>',
+          '    <Step name="cleanup"><Cleanup /></Step>',
           "  </Scenario>",
           "</Guide>",
           "",
@@ -314,12 +345,17 @@ describe("build-guide-scenarios MDX walker", () => {
       const dir = join(root, "test/scenarios/generated/guides/e2e-variant");
       const skipped = await Bun.file(join(dir, "provider-path.default=alpha.test.ts")).text();
       const gated = await Bun.file(join(dir, "provider-path.default=beta.test.ts")).text();
+      const overridden = await Bun.file(join(dir, "slow-path.default=beta.test.ts")).text();
 
       expect(skipped).toContain("test.skip(");
       expect(skipped).not.toContain("e2eGateEnabled ? test : test.skip");
       expect(gated).toContain("(e2eGateEnabled ? test : test.skip)");
-      expect(skipped).toContain("}, 120000);");
-      expect(gated).toContain("}, 120000);");
+      // Bun's limit adds the 10 seconds a failed scenario may spend reading its service logs.
+      expect(skipped).toContain("}, 130000);");
+      expect(gated).toContain("}, 130000);");
+      expect(gated).toContain("}, 90000);");
+      expect(overridden).toContain("}, 910000);");
+      expect(overridden).toContain("}, 780000);");
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -366,16 +402,35 @@ describe("build-guide-scenarios MDX walker", () => {
     }
   });
 
-  test("resolves the guide scenario host platform from override, WSL env, and process platform", () => {
-    expect(resolveHostGuidePlatform({ LANDO_GUIDE_SCENARIO_PLATFORM: "darwin" })).toBe("darwin");
-    expect(
-      resolveHostGuidePlatform({ LANDO_GUIDE_SCENARIO_PLATFORM: "wsl", WSL_DISTRO_NAME: "Ubuntu" }),
-    ).toBe("wsl");
-    expect(resolveHostGuidePlatform({ WSL_DISTRO_NAME: "Ubuntu" }, "linux")).toBe("wsl");
-    expect(resolveHostGuidePlatform({ WSL_INTEROP: "/run/WSL/1_interop" }, "linux")).toBe("wsl");
-    expect(resolveHostGuidePlatform({}, "win32")).toBe("win32");
-    expect(resolveHostGuidePlatform({}, "darwin")).toBe("darwin");
-    expect(resolveHostGuidePlatform({}, "freebsd")).toBe("linux");
+  test("resolves the guide host from the override, WSL env, and process", () => {
+    const override = (value: string) =>
+      resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: value, WSL_DISTRO_NAME: "Ubuntu" }, "linux", "arm64");
+    expect(override("darwin")).toEqual({ platform: "darwin", arch: "arm64" });
+    expect(override("wsl")).toEqual({ platform: "wsl", arch: "arm64" });
+    expect(override("linux-x64")).toEqual({ platform: "linux", arch: "x64" });
+    expect(resolveGuideHost({ WSL_DISTRO_NAME: "Ubuntu" }, "linux", "x64")).toEqual({
+      platform: "wsl",
+      arch: "x64",
+    });
+    expect(resolveGuideHost({ WSL_INTEROP: "/run/WSL/1_interop" }, "linux", "x64").platform).toBe("wsl");
+    expect(resolveGuideHost({}, "win32", "x64")).toEqual({ platform: "win32", arch: "x64" });
+    expect(resolveGuideHost({}, "darwin", "arm64")).toEqual({ platform: "darwin", arch: "arm64" });
+    expect(resolveGuideHost({}, "freebsd", "x64").platform).toBe("linux");
+  });
+
+  test.each(["freebsd", "linux-riscv64", "linux-", "linux-x64-musl", "windows-x64"])(
+    "rejects the guide host override %s",
+    (value) => {
+      expect(() => resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: value }, "linux", "x64")).toThrow(value);
+    },
+  );
+
+  test("rejects a host architecture guides cannot name unless the override supplies one", () => {
+    expect(() => resolveGuideHost({}, "linux", "riscv64")).toThrow("riscv64");
+    expect(resolveGuideHost({ LANDO_GUIDE_SCENARIO_PLATFORM: "linux-x64" }, "linux", "riscv64")).toEqual({
+      platform: "linux",
+      arch: "x64",
+    });
   });
 
   test("emits platform-excluded scenario tests as skipped with a visible reason", async () => {
@@ -399,7 +454,7 @@ describe("build-guide-scenarios MDX walker", () => {
         "",
       ].join("\n");
 
-      await withGuideScenarioPlatform("win32", async () => {
+      await withGuideScenarioPlatform("win32-x64", async () => {
         const asts = [parseGuideScenarioAst("docs/guides/platform-guide.mdx", content)];
         await emitGuideScenarioTests(asts, root);
       });
@@ -409,7 +464,7 @@ describe("build-guide-scenarios MDX walker", () => {
       ).text();
       expect(generated).toContain("// @platforms: linux,darwin");
       expect(generated).toContain(
-        'test.skip("platform-guide:main (skipped on win32: requires platform [linux,darwin])"',
+        'test.skip("platform-guide:main (skipped on win32-x64: requires platform [linux,darwin])"',
       );
       expect(generated).not.toContain("(e2eGateEnabled ? test : test.skip)");
     } finally {
@@ -501,7 +556,7 @@ describe("build-guide-scenarios MDX walker", () => {
       const linuxGuide = makeGuide("wsl-linux-guide", "[darwin, linux, win32]");
       const windowsGuide = makeGuide("wsl-windows-guide", "[win32]");
 
-      await withGuideScenarioPlatform("wsl", async () => {
+      await withGuideScenarioPlatform("wsl-x64", async () => {
         await emitGuideScenarioTests(
           [
             parseGuideScenarioAst("docs/guides/wsl-linux-guide.mdx", linuxGuide),
@@ -521,14 +576,14 @@ describe("build-guide-scenarios MDX walker", () => {
       expect(linuxGenerated).toContain('test("wsl-linux-guide:main"');
       expect(linuxGenerated).not.toContain("skipped on wsl");
       expect(windowsGenerated).toContain(
-        'test.skip("wsl-windows-guide:main (skipped on wsl: requires platform [win32])"',
+        'test.skip("wsl-windows-guide:main (skipped on wsl-x64: requires platform [win32])"',
       );
     } finally {
       await rm(root, { force: true, recursive: true });
     }
   });
 
-  test("variant platforms override guide platforms for generation-time platform skips", async () => {
+  test("platform skips and headers use variant platforms before scenario platforms before guide platforms", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-guide-platform-variant-"));
     try {
       await mkdir(join(root, "docs/guides"), { recursive: true });
@@ -544,16 +599,19 @@ describe("build-guide-scenarios MDX walker", () => {
         "---",
         "",
         "<Guide>",
-        '  <Scenario id="main">',
+        '  <Scenario id="main" platforms={["darwin"]}>',
         '    <Step name="run">',
         '      <Run command="version" />',
         "    </Step>",
+        "  </Scenario>",
+        '  <Scenario id="inherited">',
+        '    <Step name="run"><Run command="version" /></Step>',
         "  </Scenario>",
         "</Guide>",
         "",
       ].join("\n");
 
-      await withGuideScenarioPlatform("win32", async () => {
+      await withGuideScenarioPlatform("win32-x64", async () => {
         const asts = [parseGuideScenarioAst("docs/guides/variant-platform-guide.mdx", content)];
         await emitGuideScenarioTests(asts, root);
       });
@@ -564,12 +622,61 @@ describe("build-guide-scenarios MDX walker", () => {
       const beta = await Bun.file(
         join(root, "test/scenarios/generated/guides/variant-platform-guide/main.default=beta.test.ts"),
       ).text();
+      const inherited = await Bun.file(
+        join(root, "test/scenarios/generated/guides/variant-platform-guide/inherited.default=alpha.test.ts"),
+      ).text();
       expect(alpha).toContain(
-        'test.skip("variant-platform-guide:main (default=alpha) (skipped on win32: requires platform [linux])"',
+        'test.skip("variant-platform-guide:main (default=alpha) (skipped on win32-x64: requires platform [darwin])"',
       );
-      expect(alpha).toContain("// @platforms: linux");
+      expect(alpha).toContain("// @platforms: darwin");
       expect(beta).toContain('test("variant-platform-guide:main (default=beta)"');
       expect(beta).toContain("// @platforms: win32");
+      expect(inherited).toContain("// @platforms: linux");
+      expect(inherited).toContain('test.skip("variant-platform-guide:inherited (default=alpha)');
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  test("skip headers use variant skip before scenario skip before guide skip and omit public transcripts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-guide-skip-precedence-"));
+    try {
+      const baseSource = await fixture("multi-scenario/multi.mdx");
+      const source = baseSource
+        .replace(
+          "id: multi-guide",
+          [
+            "id: multi-guide",
+            "skip:",
+            "  reason: guide skip",
+            "tabs: [alpha, beta]",
+            "variants:",
+            "  beta:",
+            "    skip:",
+            "      reason: variant skip",
+          ].join("\n"),
+        )
+        .replace('id="reader-path"', 'id="reader-path" skip={{ reason: "scenario skip" }}');
+      const ast = parseGuideScenarioAst("docs/guides/multi.mdx", source);
+      await emitGuideScenarioTests([ast], root);
+
+      const dir = join(root, "test/scenarios/generated/guides/multi-guide");
+      for (const [scenario, cell, reason] of [
+        ["reader-path", "alpha", "scenario skip"],
+        ["reader-path", "beta", "variant skip"],
+        ["hidden-regression", "alpha", "guide skip"],
+      ]) {
+        const text = await Bun.file(join(dir, `${scenario}.default=${cell}.test.ts`)).text();
+        expect(text).toContain(`// @variant-skip: ${reason}\n`);
+        expect(text).toContain(`test.skip("multi-guide:${scenario} (default=${cell})"`);
+      }
+      const unskipped = parseGuideScenarioAst(
+        "docs/guides/unskipped.mdx",
+        baseSource.replace("id: multi-guide", "id: unskipped-guide"),
+      );
+      expect(await emitPublicTranscripts([ast, unskipped], root)).toEqual([
+        "dist/transcripts/public/guides/unskipped-guide/reader-path.json",
+      ]);
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -821,12 +928,8 @@ describe("build-guide-scenarios MDX walker", () => {
       const written = await buildGuideScenarioTests(root);
       expect(written).toEqual(["test/scenarios/generated/guides/hidden-cleanup-guide/seeded.test.ts"]);
       const generated = await Bun.file(join(root, written[0] ?? "")).text();
-      expect(generated).toContain(
-        'yield* Effect.addFinalizer(() => context.hidden(context.transcript.append({ kind: "cleanup", command: [], exit: 0 })));',
-      );
-      expect(generated).toContain(
-        'yield* Effect.addFinalizer(() => context.transcript.append({ kind: "cleanup", command: [], exit: 0 }));',
-      );
+      expect(generated).toMatch(/const cleanup0 = yield\* context\.deferCleanup\(\[[\s\S]*?\], true\);/);
+      expect(generated).toMatch(/const cleanup1 = yield\* context\.deferCleanup\(\[[\s\S]*?\], false\);/);
 
       const proc = Bun.spawnSync({
         cmd: [process.execPath, "test", join(root, written[0] ?? "")],
@@ -867,6 +970,46 @@ describe("build-guide-scenarios MDX walker", () => {
 
       const written = await buildGuideScenarioTests(root);
       expect(written).toEqual(["test/scenarios/generated/guides/smoke-guide/version-check.test.ts"]);
+      const proc = Bun.spawnSync({
+        cmd: [process.execPath, "test", join(root, written[0] ?? "")],
+        cwd: repoRoot,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(proc.exitCode, `${proc.stdout.toString()}\n${proc.stderr.toString()}`).toBe(0);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  test("generated Run and Verify commands receive step env", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-guide-env-"));
+    try {
+      await mkdir(join(root, "docs/guides"), { recursive: true });
+      await Bun.write(
+        join(root, "docs/guides/env.mdx"),
+        [
+          "---",
+          "id: env-guide",
+          "provider: test",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="router-port" render={false} reason="Step env reaches the command">',
+          '    <Step name="run">',
+          '      <Run command="lando config get router.httpPort --format=json" env={{ LANDO_ROUTER_HTTP_PORT: "not-a-port" }} expectExit={1} />',
+          '      <Verify command="lando config get router.httpPort --format=json" env={{ LANDO_ROUTER_HTTP_PORT: "8123" }} expect={{ stdout: { regex: "\\"value\\":8123" } }} />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+
+      await linkNodeModules(root);
+
+      const written = await buildGuideScenarioTests(root);
+      expect(written).toEqual(["test/scenarios/generated/guides/env-guide/router-port.test.ts"]);
       const proc = Bun.spawnSync({
         cmd: [process.execPath, "test", join(root, written[0] ?? "")],
         cwd: repoRoot,

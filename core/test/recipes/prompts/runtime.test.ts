@@ -2,11 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Schema } from "effect";
-
 import { RecipeMissingAnswerError, RecipePromptValidationError } from "@lando/sdk/errors";
 import { RecipePrompt } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import {
   type EditorRunner,
@@ -288,7 +286,7 @@ describe("collectPrompts — secret", () => {
           name: "db_password",
           type: "secret",
           message: "Database password",
-          disposition: { kind: "init-only", sink: { kind: "stdin" } },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
         }),
       ],
       io,
@@ -308,7 +306,7 @@ describe("collectPrompts — secret", () => {
           name: "db_password",
           type: "secret",
           message: "Database password",
-          disposition: { kind: "init-only", sink: { kind: "stdin" } },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
           validate: { pattern: "^.{8,}$", message: "must be at least 8 characters" },
         }),
       ],
@@ -329,7 +327,7 @@ describe("collectPrompts — secret", () => {
           name: "db_password",
           type: "secret",
           message: "Database password",
-          disposition: { kind: "init-only", sink: { kind: "stdin" } },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
         }),
       ],
       nonInteractive: true,
@@ -972,6 +970,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2.7.7" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     await expect(promise).rejects.toBeInstanceOf(RecipePromptValidationError);
     const error = await promise.catch((cause: unknown) => cause);
@@ -987,6 +986,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.4", composer: "2.7.7" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2.7.7");
   });
@@ -996,8 +996,18 @@ describe("collectPrompts — PHP Composer compatibility", () => {
       prompts: phpComposerPrompts,
       answers: { php: "8.5", composer: "2" },
       nonInteractive: true,
+      phpComposerCompat: true,
     });
     expect(answers.composer).toBe("2");
+  });
+
+  test("without the recipe opt-in, PHP 8.5 leaves Composer 2.7.7 selectable", async () => {
+    const answers = await collectPrompts({
+      prompts: phpComposerPrompts,
+      answers: { php: "8.5", composer: "2.7.7" },
+      nonInteractive: true,
+    });
+    expect(answers).toEqual({ php: "8.5", composer: "2.7.7" });
   });
 
   test("interactive: PHP 8.5 hides Composer 2.7.7 from choices", async () => {
@@ -1005,6 +1015,7 @@ describe("collectPrompts — PHP Composer compatibility", () => {
     const answers = await collectPrompts({
       prompts: phpComposerPrompts,
       io,
+      phpComposerCompat: true,
     });
     expect(answers.php).toBe("8.5");
     expect(answers.composer).toBe("2");

@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { encodeCommandResult } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { createRedactor } from "@lando/sdk/secrets";
+import { Effect, Schema } from "effect";
 import { requestContainerBuild } from "../src/image-build-http.ts";
 
 test.each(["error", "errorDetail"] as const)(
@@ -94,38 +93,52 @@ test.each(["error", "errorDetail"] as const)("projects a redacted daemon %s fram
   expect(output).toContain("[redacted]");
   expect(output).not.toContain("hunter2");
   expect(failure.message).not.toContain("hunter2");
-  expect(failure.remediation).toContain("lando-web");
+  expect(failure.remediation).toBe("Check the failing build step, correct it, and rebuild.");
 });
 
-test("redacts before bounding a long daemon diagnostic", async () => {
-  // Given: the exact secret straddles the diagnostic limit.
-  const secret = "sensitive-build-argument";
-  const request = () =>
-    Effect.succeed({
-      status: 200,
-      body: JSON.stringify({ error: `${"x".repeat(4080)}${secret}${"y".repeat(5000)}` }),
+test.each(["error", "errorDetail"] as const)(
+  "preserves the redacted cause of a long daemon %s frame",
+  async (field) => {
+    const secret = "sensitive-build-argument";
+    const reason = "committing container: storage device is full";
+    // The registered value straddles the retained prefix boundary before redaction.
+    const step = "RUN write server.xml ".padEnd(1010, "x");
+    const diagnostic = `${step}${secret}: ${"x".repeat(6200)}: password=hunter2 ${reason}`;
+    const frame = field === "error" ? { error: diagnostic } : { errorDetail: { message: diagnostic } };
+    const request = () =>
+      Effect.succeed({
+        status: 200,
+        body: JSON.stringify(frame),
+      });
+
+    // When
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        requestContainerBuild({
+          request,
+          options: { providerId: "podman", api: { request }, sourceEnv: {} },
+          path: "/build",
+          tag: "lando-web",
+          stdin: (async function* () {})(),
+          secretValues: [secret],
+        }),
+      ),
+    );
+
+    // Then
+    expect(failure).toMatchObject({
+      _tag: "ArtifactBuildError",
+      details: { tag: "lando-web", message: expect.stringContaining(reason) },
     });
-
-  // When
-  const failure = await Effect.runPromise(
-    Effect.flip(
-      requestContainerBuild({
-        request,
-        options: { providerId: "podman", api: { request }, sourceEnv: {} },
-        path: "/build",
-        tag: "lando-web",
-        stdin: (async function* () {})(),
-        secretValues: [secret],
-      }),
-    ),
-  );
-
-  // Then
-  expect(failure.message).toContain("[redacted]");
-  expect(failure.message).not.toContain("sensitive-build");
-  expect(failure.message.length).toBeLessThanOrEqual(4200);
-  expect(failure.message).toEndWith("…");
-});
+    expect(failure.message).toContain("RUN write server.xml");
+    expect(failure.message).toContain("[redacted]");
+    expect(failure.message).toContain("…");
+    expect(failure.message).toEndWith(reason);
+    expect(failure.message.length).toBeLessThanOrEqual(4096 + "Container image build failed: ".length);
+    expect(JSON.stringify(failure)).not.toContain(secret.slice(0, 14));
+    expect(JSON.stringify(failure)).not.toContain("hunter2");
+  },
+);
 
 test.each([
   ["shared", "shared-private-suffix"],

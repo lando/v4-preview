@@ -1,5 +1,12 @@
-import { expressionInterpolationsTouchOnlyScopes, parseExpressionEither } from "@lando/sdk/expressions";
-import { composeServiceDispositions, composeTopLevelDispositions, isPlainRecord } from "@lando/sdk/landofile";
+import {
+  VARIANT_EXCLUDED_FIELDS,
+  composeServiceDispositions,
+  composeTopLevelDispositions,
+  inertLandofilePath,
+  isLandofileOverride,
+  isPlainRecord,
+  landofilePolicyPath,
+} from "@lando/sdk/landofile";
 import {
   COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
   COMPOSE_TOP_LEVEL_KEYS,
@@ -10,7 +17,11 @@ import {
   formatValidationIssuePath,
   schemaIssueLeaves,
 } from "@lando/sdk/schema";
-import { Result, type SchemaIssue } from "effect";
+import { yamlMappingKeyText } from "@lando/sdk/yaml";
+import type { SchemaIssue } from "effect";
+import { bareShellParameterSuggestion, hostEnvMember } from "./host-env-suggestions.ts";
+import { deferredTemplateCause, planTimeTemplateSuggestion } from "./plan-time-template-issues.ts";
+import { exactSecretReferenceId } from "./secret-reference.ts";
 
 const SERVICE_KEYS = [...Object.keys(ServiceConfig.fields), "working_dir", "env_file", "depends_on"];
 const MISPLACED_COMPOSE_SURFACE_REMEDIATION = {
@@ -22,27 +33,118 @@ const MISPLACED_COMPOSE_SURFACE_REMEDIATION = {
 const isMisplacedComposeSurfaceKey = (
   key: string,
 ): key is keyof typeof MISPLACED_COMPOSE_SURFACE_REMEDIATION =>
-  Object.prototype.hasOwnProperty.call(MISPLACED_COMPOSE_SURFACE_REMEDIATION, key);
+  Object.hasOwn(MISPLACED_COMPOSE_SURFACE_REMEDIATION, key);
 
 export const valueAtPath = (value: unknown, path: ValidationIssuePath): unknown => {
-  let current = value;
+  const unwrap = (entry: unknown): unknown => (isLandofileOverride(entry) ? unwrap(entry.value) : entry);
+  let current = unwrap(value);
   for (const key of path) {
-    if (Array.isArray(current) && typeof key === "number") current = current[key];
-    else if (isPlainRecord(current)) current = current[String(key)];
+    if (Array.isArray(current) && typeof key === "number") current = unwrap(current[key]);
+    else if (isPlainRecord(current)) current = unwrap(current[String(key)]);
     else return undefined;
   }
   return current;
 };
 
-const plannerScopeSuggestion = (value: unknown, path: ValidationIssuePath): string | undefined => {
-  const site = valueAtPath(value, path);
-  if (typeof site !== "string" || !site.includes("{{")) return undefined;
-  const parsed = parseExpressionEither(site, { filePath: "<landofile>", bareShellParameters: "preserve" });
-  return Result.isSuccess(parsed) &&
-    !expressionInterpolationsTouchOnlyScopes(parsed.success, ["recipe", "env"])
-    ? "This value uses plan-time scopes (app, proxy, services), which resolve to text after validation. Use a literal or a recipe/env expression here."
-    : undefined;
+// A value under an inert field is data, so no expression-based repair applies to it.
+const expressionSiteValue = (value: unknown, path: ValidationIssuePath): unknown =>
+  inertLandofilePath(path) ? undefined : valueAtPath(value, path);
+
+// Text an expression produced is data too: only a value its author wrote as it stands gets the
+// literal-text repair.
+const literalSiteValue = (
+  value: unknown,
+  path: ValidationIssuePath,
+  authoredValueAt: AuthoredValueAt | undefined,
+): unknown => {
+  const effective = expressionSiteValue(value, path);
+  return authoredValueAt === undefined || authoredValueAt(path) === effective ? effective : undefined;
 };
+
+const DATABASE_SERVICE_TYPES = ["mysql", "mariadb", "postgres", "mongodb", "mssql"];
+
+/**
+ * Where a service type reads what people write as a service-level `database` or `password`.
+ * A type that reads neither gets no pointer, and the suggestion never repeats the authored value.
+ */
+const SERVICE_KEY_HOMES: Readonly<
+  Record<
+    string,
+    { readonly byType: ReadonlyArray<readonly [string, ReadonlyArray<string>]>; readonly anyType: string }
+  >
+> = {
+  database: {
+    byType: [
+      ["creds.database", DATABASE_SERVICE_TYPES],
+      ["bucket", ["minio"]],
+    ],
+    anyType: "Database services read creds.database, and MinIO reads bucket.",
+  },
+  password: {
+    byType: [["creds.password", [...DATABASE_SERVICE_TYPES, "redis", "phpmyadmin"]]],
+    anyType: "Services that take a password read creds.password.",
+  },
+};
+
+const unwrapOverride = (node: unknown): unknown => (isLandofileOverride(node) ? node.value : node);
+
+const serviceKeyHomeSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
+  const homes = path.length === 3 && path[0] === "services" ? SERVICE_KEY_HOMES[String(path[2])] : undefined;
+  if (homes === undefined) return undefined;
+  const key = String(path[2]);
+  const services = unwrapOverride(valueAtPath(parsed, ["services"]));
+  const service = isPlainRecord(services) ? unwrapOverride(services[String(path[1])]) : undefined;
+  const type = isPlainRecord(service) ? unwrapOverride(service.type) : undefined;
+  // A layer may set the key without the type; say where each kind of service reads it.
+  if (typeof type !== "string") return `"${key}" is not a service-level key. ${homes.anyType}`;
+  const typeId = type.split(":", 1)[0] ?? type;
+  const home = homes.byType.find(([, types]) => types.includes(typeId));
+  return home === undefined ? undefined : `Use ${home[0]} instead: "${key}" is not a service-level key.`;
+};
+
+// `services.<name>.build.<app|prepare>.sources` or `services.<name>.build.<app|prepare>.<index>.sources`.
+const isAppStepSources = (path: ValidationIssuePath): boolean =>
+  path[0] === "services" &&
+  path[2] === "build" &&
+  (path[3] === "app" || path[3] === "prepare") &&
+  path.at(-1) === "sources" &&
+  (path.length === 5 || (path.length === 6 && typeof path[4] === "number"));
+
+const APP_STEP_SOURCES_SUGGESTION =
+  "Move sources to a build.artifact step, which copies the repository into the image. A build.app step runs in the started container with your SSH agent, so it can run git clone itself.";
+
+const INLINE_MOUNT_KEY_SUGGESTIONS: Readonly<Record<string, string>> = {
+  source:
+    "Remove source: an inline mount takes its text from content. To mount a host file, use type: bind without content.",
+  readOnly: "Remove readOnly: an inline mount is always read-only.",
+  createHostPath: "Remove createHostPath: an inline mount has no host path to create.",
+  excludes: "Remove excludes: an inline mount is a single file with no paths beneath it.",
+  includes: "Remove includes: an inline mount is a single file with no paths beneath it.",
+};
+
+/** A key that belongs to another kind of mount, at `services.<name>.mounts.<index>.<key>`. */
+const mountKeySuggestion = (authored: ValidationIssuePath, parsed: unknown): string | undefined => {
+  const path = landofilePolicyPath(authored);
+  if (path.length !== 5 || path[0] !== "services" || path[2] !== "mounts") return undefined;
+  const key = String(path[4]);
+  const mount = valueAtPath(parsed, authored.slice(0, -1));
+  if (!isPlainRecord(mount)) return undefined;
+  if (mount.type === "inline")
+    return Object.hasOwn(INLINE_MOUNT_KEY_SUGGESTIONS, key) ? INLINE_MOUNT_KEY_SUGGESTIONS[key] : undefined;
+  if (key === "content")
+    return mount.source === undefined
+      ? "Set type: inline to write this text to a read-only file at target."
+      : "Remove content to mount source, or set type: inline and remove source to write this text to a read-only file.";
+  if (key === "mode")
+    return "Remove mode: only a mount with type: inline sets it. A bind mount keeps the permissions of the host file.";
+  return undefined;
+};
+
+const isServiceArtifactKey = (path: ValidationIssuePath): boolean =>
+  path.length === 3 && path[0] === "services" && path[2] === "artifact";
+
+const SERVICE_ARTIFACT_SUGGESTION =
+  'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.';
 
 const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
   if (issue.path[0] === "services" && issue.path.length > 2) {
@@ -81,13 +183,74 @@ const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
   }
 };
 
-const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | undefined => {
+const reasonSuggestion = (
+  issue: SchemaIssueLeaf,
+  path: ValidationIssuePath,
+  parsed: unknown,
+): string | undefined => {
+  const key = path.at(-1);
+  switch (issue.reason) {
+    case "environment.bare-entry": {
+      const entry = valueAtPath(parsed, path);
+      if (typeof entry !== "string" || entry === "" || exactSecretReferenceId(entry) !== undefined) {
+        return "Write KEY=value with an explicit name and value.";
+      }
+      const host = hostEnvMember(entry);
+      return host === undefined
+        ? `Write ${JSON.stringify(`${entry}=`)} with an explicit value after =.`
+        : `Write ${JSON.stringify(`${entry}=${host}`)} to read the host value, or supply a literal value after =.`;
+    }
+    case "environment.empty-name":
+    case "environment.reserved-name":
+      return typeof key === "number"
+        ? "Choose a name and write KEY=value."
+        : "Choose a name and write KEY: value.";
+    case "environment.equals-in-name":
+      return "Rename the key without =. A value may contain =, as in KEY: a=b.";
+    case "environment.null-value": {
+      if (typeof key !== "string") return undefined;
+      const host = hostEnvMember(key);
+      return `Write ${yamlMappingKeyText(key, "")}: "" for a literal empty value.${host === undefined ? "" : ` Use ${host} to read the host value.`}`;
+    }
+    case "key.renamed":
+      return issue.suggestion;
+    case "build.unsupported-key":
+      return "Remove the unsupported build key.";
+    case "build.dockerfile-conflict":
+      return "Keep exactly one of dockerfile and dockerfile_inline.";
+    case "build.empty":
+      return "Add an image-build key such as context. Only remove build or use build scripts alone if type or image defines the service.";
+    case "build.git-locator":
+      return "Write the repository's plain HTTPS or SSH clone URL, or its absolute path on your machine.";
+    case "build.git-credentials":
+      return "Remove the credentials from the locator, including a user@ part such as the one Bitbucket or Azure DevOps clone URLs carry, and let host Git sign in: use an SSH URL with your key loaded in your SSH agent, or store HTTPS credentials in your Git credential helper.";
+    case "build.git-relative-path":
+      return "Use the repository's absolute path on your machine, or a remote URL.";
+    default:
+      return undefined;
+  }
+};
+
+/** The authored value behind an effective path, when the caller can trace it to its source. */
+type AuthoredValueAt = (path: ValidationIssuePath) => unknown;
+
+const suggestionForLeaf = (
+  issue: SchemaIssueLeaf,
+  parsed: unknown,
+  authoredValueAt: AuthoredValueAt | undefined,
+): string | undefined => {
   const path = issue.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
+  const repair = reasonSuggestion(issue, path, parsed);
+  if (repair !== undefined) return repair;
   const formatted = formatValidationIssuePath(path);
   const key = issue.path.at(-1);
   switch (issue._tag) {
     case "Unexpected":
       return (
+        (isAppStepSources(path) ? APP_STEP_SOURCES_SUGGESTION : undefined) ??
+        (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
+        serviceKeyHomeSuggestion(path, parsed) ??
+        mountKeySuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??
         `Remove the unknown key${key === undefined ? "" : ` "${String(key)}"`}; it is not part of the canonical Landofile schema.`
@@ -96,7 +259,12 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
       return `Add the required "${key === undefined ? formatted : String(key)}" field.`;
     case "Type":
       return (
-        plannerScopeSuggestion(parsed, path) ??
+        issue.suggestion ??
+        bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
+        planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??
+        (issue.reason === "image.invalid-reference"
+          ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
+          : undefined) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
           : undefined) ??
@@ -107,18 +275,57 @@ const suggestionForLeaf = (issue: SchemaIssueLeaf, parsed: unknown): string | un
   }
 };
 
+export const forbiddenVariantKey = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number]) => {
+  const message = `A variant cannot declare ${key}.`;
+  switch (key) {
+    case "variants":
+      return { message, suggestion: "Add a separate entry to the top-level variants list." };
+    case "include":
+    case "includes":
+    case "toolingIncludes":
+      return {
+        message,
+        suggestion: "Declare the include at the top level and put when on the include entry.",
+      };
+    case "name":
+    case "runtime":
+    case "lando":
+    case "recipe":
+      return { message, suggestion: `Declare ${key} at the top level of a root Landofile instead.` };
+    default:
+      return key satisfies never;
+  }
+};
+
+export const excludedVariantField = (path: readonly PropertyKey[]) =>
+  path.length === 4 && path[0] === "variants" && typeof path[1] === "number" && path[2] === "config"
+    ? VARIANT_EXCLUDED_FIELDS.find((key) => key === path[3])
+    : undefined;
+
 export const landofileIssuesFromSchema = (
   issue: SchemaIssue.Issue,
   parsed: unknown,
+  options: { readonly authoredValueAt?: AuthoredValueAt } = {},
 ): readonly ValidationIssue[] =>
   schemaIssueLeaves(issue, [], {
     extraAllowedKeys: (path) => (path[0] === "services" && path.length >= 3 ? SERVICE_KEYS : []),
     input: parsed,
   }).map((leaf) => {
-    const suggestion = suggestionForLeaf(leaf, parsed);
+    const path = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
+    const excluded = excludedVariantField(path);
+    if (excluded !== undefined) return { path, ...forbiddenVariantKey(excluded) };
+    const deferred = deferredTemplateCause(leaf, expressionSiteValue(parsed, path));
+    const suggestion = deferred?.suggestion ?? suggestionForLeaf(leaf, parsed, options.authoredValueAt);
+    const key = path.at(-1);
+    const message =
+      typeof key === "string" && leaf.reason === "environment.null-value"
+        ? `For environment key ${JSON.stringify(key)}, supply a concrete value; use an empty string for an empty value.`
+        : (deferred?.message ?? leaf.message);
     return {
-      path: leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment))),
-      message: leaf.message,
+      path,
+      message,
+      ...(leaf.kind === undefined ? {} : { kind: leaf.kind }),
+      ...(leaf.reason === undefined ? {} : { reason: leaf.reason }),
       ...(suggestion === undefined ? {} : { suggestion }),
     };
   });

@@ -3,13 +3,11 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
-
+import { InteractionRequiredError } from "@lando/sdk/errors";
+import type { PromptBatchOptions, PromptSpec } from "@lando/sdk/schema";
+import type { ConfirmSpec, InteractionServiceShape, PromptAnswers, SelectSpec } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import type { PromptBatchOptions, PromptSpec } from "@lando/sdk/schema";
-import type { ConfirmSpec, PromptAnswers, SelectSpec } from "@lando/sdk/services";
-
-import type { InteractionPrompter } from "../../src/interaction/prompter.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { getRecipeCatalog } from "../../src/recipes/catalog.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
@@ -29,45 +27,47 @@ const capturingWritable = () => {
 };
 
 // Forcing mode:"interactive" lets scripted stdin drive the real line engine without a real tty.ReadStream.
-const serviceBackedPrompter = (
+const serviceBackedInteraction = (
   stdin: NodeJS.ReadableStream,
   stdout: NodeJS.WritableStream,
   stderr: NodeJS.WritableStream,
-): InteractionPrompter => {
+): InteractionServiceShape => {
   const service = makeInteractionService({ stdin, stdout, stderr });
   return {
+    ...service,
+    isInteractive: Effect.succeed(true),
     promptAll: (specs: ReadonlyArray<PromptSpec>, options?: PromptBatchOptions) =>
-      Effect.runPromise(
-        Effect.scoped(
-          options === undefined
-            ? service.promptAll(specs, { mode: "interactive" })
-            : service.promptAll(specs, { ...options, mode: "interactive" }),
-        ),
-      ),
-    confirm: (spec: ConfirmSpec) =>
-      Effect.runPromise(Effect.scoped(service.confirm({ ...spec, mode: "interactive" }))),
+      options === undefined
+        ? service.promptAll(specs, { mode: "interactive" })
+        : service.promptAll(specs, { ...options, mode: "interactive" }),
+    confirm: (spec: ConfirmSpec) => service.confirm({ ...spec, mode: "interactive" }),
     select: <A extends string | number | boolean>(spec: SelectSpec<A>) =>
-      Effect.runPromise(Effect.scoped(service.select({ ...spec, mode: "interactive" }))),
+      service.select({ ...spec, mode: "interactive" }),
   };
 };
 
-const fakePrompter = (answersByName: Readonly<Record<string, string>>) => {
+const fakeInteraction = (answersByName: Readonly<Record<string, string>>) => {
   const calls: Array<{ specs: ReadonlyArray<PromptSpec>; options?: PromptBatchOptions }> = [];
-  const prompter: InteractionPrompter = {
-    promptAll: async (specs, options) => {
-      if (options === undefined) calls.push({ specs });
-      else calls.push({ specs, options });
-      const out: Record<string, string> = {};
-      for (const spec of specs) {
-        const explicit = options?.answers?.[spec.name];
-        out[spec.name] = explicit ?? answersByName[spec.name] ?? String(spec.default ?? "");
-      }
-      return out as PromptAnswers;
-    },
-    confirm: async () => true,
-    select: async <A extends string | number | boolean>() => "" as A,
+  const interaction: InteractionServiceShape = {
+    id: "test-recipe-selection",
+    isInteractive: Effect.succeed(true),
+    prompt: () => Effect.die("Unexpected prompt"),
+    promptAll: (specs, options) =>
+      Effect.sync(() => {
+        if (options === undefined) calls.push({ specs });
+        else calls.push({ specs, options });
+        const out: Record<string, string> = {};
+        for (const spec of specs) {
+          const explicit = options?.answers?.[spec.name];
+          out[spec.name] = explicit ?? answersByName[spec.name] ?? String(spec.default ?? "");
+        }
+        return out as PromptAnswers;
+      }),
+    confirm: () => Effect.succeed(true),
+    select: <A extends string | number | boolean>() => Effect.succeed("" as A),
+    secret: () => Effect.die("Unexpected secret"),
   };
-  return { prompter, calls };
+  return { interaction, calls };
 };
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -171,16 +171,14 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
     await withTempCwd(async (dir) => {
       const stdout = capturingWritable();
       const stderr = capturingWritable();
-      const interaction = serviceBackedPrompter(
+      const interaction = serviceBackedInteraction(
         scriptedStdin(["totally-bogus", "empty", "valid-app"]),
         stdout.stream,
         stderr.stream,
       );
       const result = await initApp({
         cwd: dir,
-        full: false,
         interaction,
-        postInitIO: { out: () => {}, err: () => {} },
       });
       expect(result.appName).toBe("valid-app");
       expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
@@ -191,42 +189,42 @@ describe("lando init — interactive recipe selection (US-031 AC1)", () => {
     });
   });
 
+  test("service-backed prompter: input that ends at the recipe picker names the recipe choice once", async () => {
+    await withTempCwd(async (dir) => {
+      const stderr = capturingWritable();
+      const interaction = serviceBackedInteraction(
+        scriptedStdin([]),
+        capturingWritable().stream,
+        stderr.stream,
+      );
+
+      const failure = await initApp({ cwd: dir, interaction }).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+
+      expect(failure).toBeInstanceOf(InteractionRequiredError);
+      expect(failure).toMatchObject({
+        message: "No recipe was chosen before input ended.",
+        promptName: "recipe",
+      });
+      expect(String((failure as InteractionRequiredError).remediation)).toContain("--recipe <id>");
+      expect(stderr.text().split("Pick a recipe").length - 1).toBe(1);
+      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(false);
+    });
+  }, 5_000);
+
   test("fake prompter: explicit --recipe bypasses the recipe-selection prompt", async () => {
     await withTempCwd(async (dir) => {
-      const { prompter, calls } = fakePrompter({ name: "bypass-app" });
+      const { interaction, calls } = fakeInteraction({ name: "bypass-app" });
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "empty",
-        interaction: prompter,
-        postInitIO: { out: () => {}, err: () => {} },
+        interaction,
       });
       expect(result.appName).toBe("bypass-app");
       const promptedNames = calls.flatMap((call) => call.specs.map((spec) => spec.name));
       expect(promptedNames).not.toContain("__recipe__");
-    });
-  });
-
-  test("custom interaction receives the init choicesRunner override", async () => {
-    await withTempCwd(async (dir) => {
-      const choicesRunner = async () => ({ exitCode: 0, stdout: "from-runner\n", stderr: "" });
-      const { prompter, calls } = fakePrompter({ name: "runner-app" });
-      const result = await initApp({
-        cwd: dir,
-        full: false,
-        recipe: "empty",
-        interaction: prompter,
-        choicesRunner,
-        postInitIO: { out: () => {}, err: () => {} },
-      });
-
-      expect(result.appName).toBe("runner-app");
-      expect(
-        calls.some(
-          (call) =>
-            (call.options as { choicesRunner?: unknown } | undefined)?.choicesRunner === choicesRunner,
-        ),
-      ).toBe(true);
     });
   });
 });
@@ -247,15 +245,28 @@ describe("lando init — non-interactive recipe selection (US-031 AC2)", () => {
     });
   });
 
-  test("subprocess: --no-interactive without --recipe defaults to node-postgres", async () => {
+  test("rejects the retired --full flag before writing", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await runCli(["init", "--full", "--no-interactive", "--format=json"], dir);
+      expect(result.exitCode).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        error: { _tag: "UnknownCliFlagError", flag: "--full" },
+      });
+      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(false);
+    });
+  });
+
+  test("subprocess: --no-interactive without --recipe defaults to empty", async () => {
     await withTempCwd(async (dir) => {
       const result = await runCli(["init", "--no-interactive", "--answer=name=default-ci"], dir);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).not.toContain("Pick a recipe");
       expect(result.stderr).not.toContain("Pick a recipe");
       expect(result.stdout).toContain("Created default-ci at");
-      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
-      expect(await Bun.file(join(dir, "server.js")).exists()).toBe(true);
+      expect(await Bun.file(join(dir, ".lando.yml")).text()).toContain("  id: empty\n");
+      expect(await Bun.file(join(dir, "server.js")).exists()).toBe(false);
+      expect(await Bun.file(join(dir, "package.json")).exists()).toBe(false);
     });
   });
 
@@ -266,7 +277,7 @@ describe("lando init — non-interactive recipe selection (US-031 AC2)", () => {
       expect(result.stdout).not.toContain("Pick a recipe");
       expect(result.stderr).not.toContain("Pick a recipe");
       expect(result.stdout).toContain("Created yes-app at");
-      expect(await Bun.file(join(dir, ".lando.yml")).exists()).toBe(true);
+      expect(await Bun.file(join(dir, ".lando.yml")).text()).toContain("  id: empty\n");
     });
   });
 });

@@ -2,51 +2,71 @@
 id: authoring-new-plugin
 provider: test
 platforms: [darwin, linux, win32, wsl]
-timeout: 60000
-tags: [beta, docs, plugins, authoring]
+timeout: 120000
+tags: [docs, plugins, authoring]
 ---
 
 # Scaffold a plugin
 
-Run `lando meta:plugin:new` to create a plugin checkout. From the directory that
-will contain it, use the example below to create `./demo` with the package name
-`@acme/lando-plugin-demo` and contribution namespace `acme`. Choose an empty or
-new destination; Lando rejects a non-empty directory and does not overwrite it.
+Run [`lando create plugin`](../../../templates/plugin/README.mdx) on your host
+to create a standalone TypeScript plugin. From an empty directory, use `.` to
+create the project in place. This example names the package
+`@acme/lando-plugin-demo` and sets its contribution namespace to `acme`.
 
 ```sh
-lando meta:plugin:new @acme/lando-plugin-demo ./demo \
-  --template bare --cspace acme \
-  --description Demo-plugin --no-interactive
+lando create plugin . --package=@acme/lando-plugin-demo \
+  --cspace=acme --description=Demo-plugin --yes
+lando meta:plugin:test
 ```
 
-For a non-interactive run, supply every required value as shown above.
-`--no-interactive` does not choose a package name for you. After the command
-succeeds, check `demo/package.json` and `demo/src/index.ts` before adapting the
-plugin. The template is built into the CLI, not read from files on disk.
+The tests check the plugin manifest and the greeting in `src/service.ts`.
+Lando prepares the project files and the local authoring kit together. You
+can build the plugin immediately, without an install step.
 
-## Pick a template
+To create a subdirectory, replace `.` with a new or empty directory name.
+If the destination contains files, Lando stops and leaves them in place.
+Add `--dry-run` to preview the files before you create the project.
 
-`--template` is one of: `service-type`, `provider`, `tooling-engine`, `template-engine`, `route-filter`, `config-translator`, `recipe`, `bare`.
+## Pick a variant
 
-`service-type`, `provider`, and `template-engine` seed `contributes` with a `<cspace>-example` id. The rest stay bare.
+Use `--variant` to choose `service-type`, `provider`, `tooling-engine`, `template-engine`,
+`route-filter`, `config-translator`, `recipe`, or `bare` (the default).
+
+The `service-type`, `provider`, and `template-engine` variants declare an example
+contribution in the manifest. With `--cspace=acme`, its ID is `acme-example`.
+The other variants leave `contributes` empty.
 
 ## What lands
 
 | Path | Why it is there |
 | --- | --- |
-| `package.json` | `landoPlugin.api: 4`, `requires["@lando/core"]: "^4.0.0"`, scripts for `meta:plugin:test` / `build` / `link` |
+| `package.json` | `landoPlugin.api: 4`, `version: 0.1.0`, `requires["@lando/core"]: "^4.0.0"`, scripts for `typecheck` / `meta:plugin:test` / `build` / `link` |
 | `plugin.yaml` | Same manifest, YAML form |
 | `src/config.ts` | Effect Schema options (`enabled` defaults true) |
 | `src/service.ts` | `Greeter` service with a static Effect layer and a traced method |
 | `src/index.ts` | Decoded `PluginManifest`, config, and `definePlugin` wired to the service layer |
 | `test/plugin.test.ts` | Manifest assertions and a greeting executed through Effect |
-| `tsconfig.json`, `README.md` | Strict TypeScript and a one-page README |
+| `tsconfig.json`, `README.md` | Strict TypeScript for source and tests, plus a one-page README |
+| `.gitignore` | Keeps installed dependencies, build output, and local build state out of version control |
+| `vendor/lando-sdk-<digest>.tgz` | The SDK archive pinned by content and kept with your project |
+| `node_modules/` | The SDK, Effect, Bun declarations, and TypeScript the project checks and builds with |
 
-The default destination, if you omit it, is the package basename with a leading `lando-plugin-` stripped to `plugin-`.
+If a build reports a malformed receipt or one from another checkout, see
+[how to recover without losing build state](./test-and-build-plugin.mdx#build).
+
+The scaffold writes the authoring kit as ordinary local `node_modules`. Its
+`devDependencies` entry for `@lando/sdk` is a relative `file:` reference to a
+vendored archive. Keep that archive with the project so TypeScript and the generated tests resolve the same SDK that
+Lando itself runs. The dependency versions come from the Lando build that
+scaffolded the project, including the transitive declarations and compiler
+support packages. Those exact development pins also keep a normal package
+manager install on the same versions.
 
 ## Adapt the service
 
-You get the same small service in every template. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods. When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` to the module, so the installed copy shares Lando's service tags and schemas; a local install of those two packages is for editor types only, while every other dependency must ship in the plugin's `node_modules`.
+You get the same small service in every variant. Replace its greeting with your plugin's behavior. Keep the `Context.Service` class, static `layer`, and `Greeter.of` construction. Use `Effect.fn` for traced service methods.
+
+When Lando loads your plugin, it supplies its own `@lando/sdk` and `effect` so your plugin shares Lando's service tags and schemas. Other runtime dependencies must ship in the plugin's `node_modules`. The scaffold already provides compatible SDK, Effect, Bun, and TypeScript versions for development. Run `lando bun run typecheck` to check source and tests with the local compiler, then `lando meta:plugin:test` and `lando meta:plugin:build` to run the tests and emit declarations. See [Test and build a plugin](./test-and-build-plugin.mdx).
 
 ```ts
 import { Context, Effect, Layer } from "effect";
@@ -64,7 +84,116 @@ export class Greeter extends Context.Service<Greeter, {
 }
 ```
 
-Your package name prefixes the service id. `src/index.ts` exports `plugin = definePlugin({ name: PLUGIN_NAME, manifest, layer: services })`, where `services` is `Greeter.layer`. The generated test provides that layer before calling `greet`. Your package pins Effect 4 and uses TypeScript 5.9 or newer.
+Your package name prefixes the service id. `src/index.ts` exports `plugin = definePlugin({ name: PLUGIN_NAME, manifest, layer: services })`, where `services` is `Greeter.layer`. The generated test provides that layer before calling `greet`. Your package pins Effect 4 and TypeScript 7.
+
+## Use `dataName` for persisted defaults
+
+`ServiceTypeInput` and `ServiceFeatureContext` carry both `appName` and optional
+`dataName`. `appName` is the current Landofile name. `dataName` is the name this
+folder's persisted data was first created under. When `dataName` is absent, it
+matches `appName`.
+
+Derive databases, generated passwords, bucket names, and other values that live
+inside named volumes from `dataName` (or fall back to `appName` when it is
+absent). Use `appName` for runtime identity that should follow a rename:
+container-facing labels you surface only in the current process, diagnostics that
+name the running app, and similar non-persisted strings.
+
+`ServiceFeatureContext.serviceStoreName(role)` already names a store from the
+folder's data identity. Do not rebuild that name from the current `appName`, or a
+rename will point a new empty volume at services that still hold data under the
+old name.
+
+## Supply the service image
+
+If your plugin contributes a service type, its `resolve` method chooses the base,
+normalized configuration, and features. Every planned service needs an artifact:
+the container image reference or build definition that Lando can pull or build.
+You can let the app author supply `image:` or a Compose `build:` block. Core turns
+those into an artifact even when your type requests no artifact-setting feature.
+A versioned type's published image tag works the same way.
+
+To supply an image from your plugin, request a feature whose `apply` callback calls
+`ctx.setArtifact({ kind: "ref", ref: "nginx:alpine" })`. A feature's artifact wins
+over the `image:` fallback; an authored Compose `build:` replaces it. Lando
+`build.artifact` scripts only add steps and still need a base image or build.
+
+If none of these supplies an artifact, planning fails before provider work with
+`LandofileValidationError` at `services.<name>.type`. The message names the service,
+type, and contributing plugin when known. Set `image:` or Compose `build:` in the
+Landofile, or fix your type's requested features, then rerun `lando start`.
+
+### Contribute a service feature
+
+An app-local, linked, or installed plugin can contribute a service feature. In
+the plugin manifest, add the service type and feature IDs to `contributes`:
+
+```json
+{
+  "serviceTypes": ["acme-example"],
+  "serviceFeatures": ["acme.env"]
+}
+```
+
+Export the feature in a named `serviceFeatures` map from your plugin's entry
+module. Use the same ID in the manifest, map key, and definition:
+
+```ts
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { Effect } from "effect";
+
+const feature: ServiceFeatureDefinition = {
+  id: "acme.env",
+  priority: 100,
+  apply: (ctx) => Effect.sync(() => ctx.addEnv("ACME_MODE", "demo")),
+};
+
+export const serviceFeatures = new Map([[feature.id, feature]]);
+```
+
+If your entry module calls `definePlugin`, pass it the same `serviceFeatures`
+map.
+
+In your service type's `resolve` method, request `{ id: "acme.env" }` in the
+returned `features` array. Keep any existing features your type uses. For example,
+the `lando` base can use `service-lando.lando` to supply the service's authored
+image before `lando start`.
+
+From an app that uses `type: acme-example`, run `lando info --create-config` and
+look for `ACME_MODE` in the service's environment. If Lando reports a missing
+or invalid contribution, check the manifest declaration and the matching map
+entry in the plugin named by the error.
+
+### Limit a project-user default to your launcher
+
+If your launcher uses an account from a known image, declare the account in the
+service type's `identity` and set `projectUserDefault.launcherImage` to the same
+stock ref your feature supplies:
+
+```ts
+const stockImage = "example/my-server:1";
+const identity = {
+  defaultUser: "root",
+  homes: { root: "/root" },
+  projectUser: { name: "worker", uid: 1001, gid: 1001 },
+  projectUserDefault: { launcherImage: stockImage },
+} as const;
+```
+
+Use `identity` on the service type. In the feature's `apply` callback, set the
+artifact and opt in when writing the command:
+
+```ts
+ctx.setArtifact({ kind: "ref", ref: stockImage });
+ctx.setCommand(["my-server", "--foreground"], { projectUser: true });
+```
+
+The final artifact must match the stock ref, and the last `setCommand` call
+across service and app features must opt in. A later call without the option
+relinquishes the default even if it writes identical arguments. Keep the image
+entrypoint. An authored command or a replacement entrypoint prevents the default.
+See [project-user mapping](../services/file-ownership.mdx) for provider and
+process-user requirements.
 
 ## Declare a feature's endpoints
 
@@ -74,6 +203,55 @@ or building a plan. Keep the callback deterministic and resource-free. It receiv
 immutable service facts and the original decoded feature configuration, before
 planning substitutes certificate or SSH delivery configuration.
 
+Use an optional `validateEffective` callback for cross-field checks and explicit
+service-field support. Lando calls it once for each prepared feature occurrence
+after inheritance, before endpoint declaration and app-plan cache lookup. It
+receives the same immutable facts and original decoded feature configuration as
+declaration, not an application draft. Do not run `apply`, inspect images, resolve
+secrets, or acquire filesystem, network, or provider resources to validate.
+
+On success, return a `ServiceFeatureValidationResult` with `handledServiceFields`
+for the fields the feature actually consumes: `webroot`, `consolePort`,
+`uploadDirs`, `bucket`, `creds`, or `ini`. A property with the same name in feature configuration is not a
+support declaration. Claim `webroot` only when this feature really uses the root
+for server configuration or supported context; conditional mount-dependent
+features must not claim it when that context is absent.
+
+Reject expected invalid input through `ServiceFeatureError.issues`. Paths are
+relative to the service configuration, such as `["port"]`; include a useful
+`suggestion`. Core prefixes the service path and preserves structured findings
+for lint and machine output. Do not encode a path into prose or report an
+internal feature-config field as an authored Landofile field unless they really
+correspond. Validation still runs when the author supplies `endpoints: []`.
+
+For configuration that works but probably isn't what the author meant, return
+`warnings` beside `handledServiceFields`. Give each one a service-relative `path`,
+a `message`, and a `suggestion`, plus a stable `reason` if scripts should tell
+your warnings apart:
+
+```ts
+validateEffective: (ctx) =>
+  Effect.succeed({
+    handledServiceFields: [],
+    warnings:
+      ctx.normalizedConfig.environment?.ACME_DEBUG === "1"
+        ? [
+            {
+              reason: "acme.debug",
+              path: ["environment", "ACME_DEBUG"],
+              message: "ACME_DEBUG=1 turns off the server's response cache.",
+              suggestion: "Remove ACME_DEBUG unless you are debugging the cache.",
+            },
+          ]
+        : [],
+  }),
+```
+
+`lando app:config:lint` and `lando doctor --app` report each one as a warning under
+the [`service.settings`](../../reference/config-lint-rules.mdx#service-settings) rule.
+Warnings leave lint valid, never stop a plan, and don't appear in `lando start`. Use
+`ServiceFeatureError` for anything that must stop the app from starting.
+
 ```ts
 import { Effect } from "effect";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
@@ -82,7 +260,7 @@ export const webFeature: ServiceFeatureDefinition = {
   id: "acme.web",
   priority: 600,
   declareEndpoints: () => Effect.succeed([
-    { _tag: "internal", name: "browser", protocol: "http", port: 8080 },
+    "browser=http:8080",
   ]),
   apply: (ctx) => Effect.sync(() => {
     ctx.setCommand(["my-server", "--port", "8080"]);
@@ -90,25 +268,91 @@ export const webFeature: ServiceFeatureDefinition = {
 };
 ```
 
+Return a plain shorthand string when the listener needs only a protocol and
+port, or an optional alias (`http:8080`, `browser=http:8080`). Use a `kind`
+object when you need publication, a Unix socket, `primary`, `appProtocol`, or a
+plugin-only startup `scan` on HTTP or HTTPS:
+
+```ts
+declareEndpoints: () => Effect.succeed([
+  {
+    kind: "internal",
+    name: "browser",
+    protocol: "http",
+    port: 8080,
+    primary: true,
+    scan: { path: "/health", okCodes: [200] },
+  },
+]),
+```
+
 For an app feature, return endpoint lists keyed by selected service name. The same
 `activatedBy` and `selectors` logic chooses services for declarations and application.
 Declaration contexts have no mutation methods; application contexts cannot add endpoints.
+
+If an app feature needs a fact established by a service type, return it in
+`ServiceTypeResolution.metadata`. Both declaration and application expose
+that record as the optional, read-only `AppFeatureServiceView.resolutionMetadata`.
+Use a namespaced key owned by your plugin and validate its value before relying
+on it. These are service-type-produced facts, not authored `x-*` fields,
+provider observations, or the final artifact after mutable feature application.
+Keep private implementation keys private rather than making them Landofile
+options. A missing fact is not permission to reconstruct it from a later image
+reference that may have changed.
 
 ```ts
 import { Effect } from "effect";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 
+export const dbWire: AppFeatureDefinition = {
+  id: "acme.db-wire",
+  priority: 100,
+  activatedBy: { services: { type: "acme-admin" } },
+  mutates: { types: ["acme-admin"] },
+  apply: (ctx) => Effect.sync(() => {
+    const databases = ctx.selected.filter((service) => service.connection !== undefined);
+    ctx.forEachMutable((service) => {
+      service.addEnv("ACME_DATABASES", databases.map((db) => db.serviceName).join(","));
+    });
+  }),
+};
+```
+
+An app feature's `selectors` choose the services it may read. Leave `selectors`
+out to read every service, for example to discover database services by their
+connection facts. When `apply` writes fewer services than it reads, declare the
+written subset as `mutates` with the same selector clauses, and loop them with
+`ctx.forEachMutable`. `ctx.selected` holds the read-only views for every
+selected service, while `ctx.forEachMutable` visits only the services `apply`
+may write (the `mutates` set, or the whole selection when `mutates` is omitted)
+in service order. `ctx.select(name)` looks up any selected service and refuses
+writes outside `mutates`.
+
+Planning checks the declaration. A write to a selected service outside `mutates`
+fails with a typed error naming the feature and service, and `mutates` matching
+a service your `selectors` did not select fails as a selector error. Leave
+`mutates` out when `apply` may write every selected service. A feature that
+only reads selected services (and queues clones from them) declares the
+read-only spelling `mutates: {}`. Cycle detection
+follows declared writes, so two features that each read the whole app but write
+only their own service plan together; two features that declare writes to each
+other's trigger services still fail as a mutation cycle. Endpoint declarations
+and `addClonedService` requests are not writes to a selected draft, so `mutates`
+does not bound them. A clone's parent service must be selected, but it does not
+need to be in `mutates`.
+
+```ts
 export const adminListeners: AppFeatureDefinition = {
   id: "acme.admin-listeners",
   priority: 700,
   selectors: { names: ["web"] },
   declareEndpoints: (ctx) => Effect.succeed(Object.fromEntries(
     ctx.selected.map((service) => [service.serviceName, [
-      { _tag: "internal", name: "admin", protocol: "http", port: 9000 },
+      "admin=http:9000",
     ]]),
   )),
   apply: (ctx) => Effect.sync(() => {
-    ctx.forEachSelected((service) => service.addEnv("ADMIN_PORT", "9000"));
+    ctx.forEachMutable((service) => service.addEnv("ADMIN_PORT", "9000"));
   }),
 };
 ```
@@ -116,6 +360,77 @@ export const adminListeners: AppFeatureDefinition = {
 Declarations compose in stable feature-priority order, service features before app
 features. Authored `endpoints:` overrides the contributions, including an empty
 list. `ports:` adds publication facets without turning a TCP-only listener into HTTP.
+
+`declareEndpoints` returns the same encoded endpoint wire form Landofiles use:
+shorthand strings and `kind: internal` / `kind: published` objects. Core decodes
+the whole callback result once during feature preparation. Plugin declarations
+can add optional `scan` on HTTP or HTTPS network objects for startup URL
+defaults; Landofile `endpoints:` still rejects `scan`. A bad declaration fails
+with the feature's tagged error, naming the plugin, feature, service,
+declaration index, and a safe field path, never the raw payload. See [Write
+routes as shorthand strings and add
+filters](../proxy/route-shorthand.mdx#choose-a-catalog-services-endpoints) for
+the authoring grammar shared with `.lando.yml`.
+
+## Render a settings file
+
+To let app authors set your service's configuration directives in the Landofile, render a flat map of them into a file and mount that file. `@lando/sdk/settings` does the rendering, and an `inline` mount delivers the result without an image rebuild.
+
+First pick the Landofile key. You have two choices, because a plugin can't register a new top-level service key:
+
+- Claim `ini`, the settings key the SDK defines, when your service reads INI files. Authors write `ini:` as they do on PHP services, and your feature reads it from `ctx.normalizedConfig.ini`. Return `ini` in `handledServiceFields` from `validateEffective`. If no feature on the service claims a non-empty `ini`, Lando refuses the Landofile with `Service <name> sets ini, but its type does not render INI settings.`
+- Use an extension key such as `x-acme-settings` for any other format. Lando keeps `x-*` keys and never interprets them, so `ctx.normalizedConfig["x-acme-settings"]` is `unknown`: decode and validate it in your feature before you render it.
+
+This feature claims `ini` and writes it for a PHP image:
+
+```ts
+import { ServiceFeatureError } from "@lando/sdk/errors";
+import { PortablePath } from "@lando/sdk/schema";
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { type SettingsEntries, phpIniDialect, renderSettings } from "@lando/sdk/settings";
+import { Effect } from "effect";
+
+const FEATURE = "acme.php-settings";
+const TARGET = PortablePath.make("/usr/local/etc/php/conf.d/zzz-acme.ini");
+const HEADER = "Written from ini: in the Landofile.\nChange it there, then run lando restart.";
+
+const render = (entries: SettingsEntries): Effect.Effect<string, ServiceFeatureError> => {
+  const rendered = renderSettings(phpIniDialect, { header: HEADER, entries });
+  return rendered._tag === "Rendered"
+    ? Effect.succeed(rendered.text)
+    : Effect.fail(
+        new ServiceFeatureError({
+          feature: FEATURE,
+          message: rendered.issues[0].message,
+          remediation: "Fix the listed ini settings, then run the command again.",
+          issues: rendered.issues.map((issue) => ({ ...issue, path: ["ini", ...issue.path] })),
+        }),
+      );
+};
+
+export const settingsFeature: ServiceFeatureDefinition = {
+  id: FEATURE,
+  priority: 600,
+  validateEffective: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(Effect.as({ handledServiceFields: ["ini" as const] })),
+  apply: (ctx) =>
+    render(ctx.normalizedConfig.ini ?? {}).pipe(
+      Effect.map((content) =>
+        ctx.addMount({ type: "inline", target: TARGET, content, mode: 0o444, readOnly: true }),
+      ),
+    ),
+};
+```
+
+`renderSettings(dialect, { header, entries })` validates and renders in one pass. It returns `{ _tag: "Rendered", text }`, or `{ _tag: "Invalid", issues }` with every problem and its path inside the map, never a partial file. Keys come out sorted and the same input always gives the same bytes. Keep `header` constant: it becomes the comment at the top of the file, so an app name or a timestamp there would change the file on every plan.
+
+Render in `validateEffective` as well as `apply`, as above. Lint and planning then report a bad value at `services.<name>.ini.<key>` before anything starts. Prefix each issue path with your key, because issue paths are relative to the service.
+
+`phpIniDialect` writes php.ini syntax: booleans as `On` and `Off`, text quoted so PHP can't read it as a constant, and a list only for `extension` and `zend_extension`. For another `key = value` format, pass your own `SettingsDialect`: it decides how a key and a value are spelled, and `renderSettings` still owns ordering, list expansion, and refusing control characters.
+
+An `inline` mount takes a `target` path, UTF-8 `content` of at most 64 KiB, a `mode` with no write bits (`0o400` to `0o555`), and `readOnly: true`. Lando mounts a private read-only copy of the content, and a content change replaces the service's container on the next `lando restart` without rebuilding its image. Only features can add one. Authored `mounts:` has no inline form.
+
+Lando keeps the content of an inline mount out of events, logs, and command output, and reports its size and digest instead.
 
 ## Renderer plugins
 
@@ -129,16 +444,800 @@ contributes:
 
 That key is `contributes.renderers`. Core still owns plain, JSON, and verbose fallbacks.
 
+## Certificate authority plugins
+
+`@lando/ca-mkcert` is the bundled example. Declare yours under
+`contributes.certificateAuthorities` and implement the five members of
+`CertificateAuthority` from `@lando/sdk/services`:
+
+| Member | What it does |
+| --- | --- |
+| `id` | The id from your manifest. |
+| `setup(options)` | Installs what you need, creates your root, and trusts it on the host. After it succeeds, `root` must work. Honor `skipTrustInstall` by writing to no trust store. Return `{ trustStores }`: one `TrustStoreChange` row per host trust store you manage, with its `state` after setup and `changed` when this run added your root. `lando setup` prints the rows and turns every store that still doesn't trust your root into a warning; setup fails only when you return a `CaError`. |
+| `trustStores` | Yields the same rows as `TrustStoreStatus`, without `changed`. Read only: inspect, never install or prompt. Report a store you can't inspect as `unknown` instead of failing; fail with a `CaError` only when you have no root. `lando doctor` warns about every row that isn't `trusted`. Return an empty list if you manage no stores. |
+| `root` | Yields `{ certificate, trusted }`: the PEM of the root that signs your leaves, and whether the host's system trust store already contains it. Keep it cheap, because every HTTPS start reads it. Fail with a `CaError` and a remediation when setup hasn't run or there is no root yet. |
+| `issueCert(spec)` | Issues a leaf for `spec.cn` and `spec.sans` and returns PEM values: `{ certificate, privateKey, root: { certificate } }`, with `privateKey` wrapped in `Redacted`. |
+
+Return values, not file paths, and keep no copy of what you issue. Lando and the
+router store their own copies and decide when to ask again, so `issueCert` issues
+fresh material on every call and doesn't need to remember earlier requests. If
+your tool has to write files, use a private temporary directory and remove it
+when issuance completes, fails, or is interrupted.
+
+Keep `root` and `issueCert` in agreement. Lando checks every pair you return
+against the root that came with it, and refuses to use one that doesn't cover the
+requested names, doesn't match its key, is outside its validity window, or isn't
+signed by that root. On later starts it checks the stored pair against `root`, so
+an authority that reports one root and signs with another gets asked for a new
+certificate on every start.
+
+Run `runCaContract` from `@lando/sdk/test` against your authority in your own
+tests. It checks setup and `trustStores` rows, `root`, the shape of what `issueCert` returns, and that
+the issued pair verifies against both the root it came with and `root` read
+afterwards. To make the same judgment yourself, call `certificatePairIsCurrent`
+from `@lando/sdk/certificates` with the requested names, the current root, and
+`LEAF_RENEWAL_MARGIN_MS` as `renewalMarginMs`. That constant is the shared 30-day
+policy for service and router leaves; the verifier caps it at one third of the
+leaf's lifetime.
+
+A plugin that stores certificates, such as a router, doesn't need to repeat that
+logic. Call `prepareCertificatePair` from the same module with the authority, the
+names you need, the root you read for this apply, and the pair you stored, if
+any:
+
+```ts
+import { prepareCertificatePair } from "@lando/sdk/certificates";
+
+const prepared = yield* prepareCertificatePair(authority, {
+  spec, // CertificateSpec: the cn and sans the leaf must cover
+  root, // PEM of the authority's current root
+  ...(existing === undefined ? {} : { existing }), // privateKey is wrapped in Redacted
+  subject: "service web", // names the leaf in a failure message
+});
+```
+
+`authority` needs only `id` and `issueCert`. The result is
+`{ source, certificate, privateKey, root }`. `source` is `"reused"` when your
+stored pair is still current under `root` and the 30-day margin, and `"issued"`
+after one `issueCert` call whose result passed the same check against the root
+that came with it. An unusable issuance fails with `CaError`. The helper reads and
+writes no files and keeps no cache: you store the pair, and `privateKey` stays
+`Redacted` so it can't leak into logs or JSON.
+
+The Traefik router reads `root` once per HTTPS route apply, including warm
+reuse, so keep that read free of setup and issuance work. It repairs its saved
+issuer independently of valid leaves and reloads served-pair replacements
+itself. After publishing, it confirms that the certificate it serves is current
+under your root before the start succeeds, so material the router can't serve
+fails the start instead of reaching a browser. HTTP-only publication and
+withdrawal need no authority. These are apply-time checks, not background
+renewal.
+
+For tests that only need certificate-shaped
+input, `@lando/sdk/test` exports `TEST_CERTIFICATES`, a set of throwaway PEM
+fixtures you must never trust, and `makeTestCertificateAuthority`, which returns
+one fixed leaf whatever names you request.
+
+## Declare a router's shared services
+
+Declare your router under `contributes.routerServices`. If it needs services in
+the global app, list their contribution ids in `requires.globalServices`. The
+router id and its service ids can differ. For example, this entry declares a
+router named `acme-router` that needs a global service named `acme-gateway`:
+
+```yaml
+contributes:
+  routerServices:
+    - id: acme-router
+      module: ./src/router.ts
+      requires:
+        globalServices:
+          - acme-gateway
+      defaultFor:
+        platform:
+          - linux
+```
+
+Contribute `acme-gateway` under `globalServices` too, or depend on a plugin that
+contributes it. Omit `requires` or use an empty `globalServices` list when the
+router works without the global app. The bundled Traefik router declares
+`requires.globalServices: [traefik]`.
+
+Users select an installed router with `defaultRouterService` in `config.yml`.
+Without that choice, Lando selects one matching `defaultFor.platform` for the
+host family, then a sole installed router. When no router can be chosen, the
+plan records none and Lando keeps working without one: `lando info`, `lando
+logs`, `lando exec`, `lando stop`, `lando destroy`, and apps with no routes all
+run. Only work that needs the router fails, and it fails before Lando changes
+anything. `lando start`, `lando restart`, and `lando rebuild` on an app with
+routes report why no router was selected and how to fix it before running hooks,
+building images, or stopping a service, so a running app stays running. The same
+goes for `lando global:start`, `global:restart`, and `global:rebuild` when the
+global services they start have routes. The router step of `lando setup` reports
+the same reason.
+A `defaultRouterService` that names an uninstalled router reads `Router
+service <id> is not installed` when other routers are installed; with none
+installed Lando says no router is selected, and an ambiguous choice says so.
+For a mistyped id, set `defaultRouterService` to an installed router id or
+remove the setting, then re-run the command.
+
+Teardown still cleans up routes. With no router selected, `lando stop` on an
+idle runtime, `lando destroy`, `lando poweroff`, and `lando global:stop` or
+`global:destroy` ask every installed router to remove the routes, so your
+router's `removeRoutes` can run even when it isn't the selected one. Lando
+builds your router for that only when a withdrawal runs, never at startup, so
+it must be able to remove routes while its proxy is stopped. If every installed
+router removes them, teardown finishes without a warning. Otherwise the routes
+step reads `Routes not withdrawn`, Lando warns and carries on: the warning says
+`no router is available` when none is installed, or `an installed router could
+not remove them` with that router's error and fix.
+Planning reads these manifest declarations without constructing your router or
+running its module.
+
+Lando records the selection in the app plan and invalidates cached plans when
+it changes. At start, Lando ensures the selected router's declared services
+alongside any services required by app features. Disabled routing and apps
+without routes add no router requirements; feature requirements still apply.
+Check the planned `router.id` and `requires.globalServices` when testing your
+plugin, including a start with only its declared global services available.
+
+## Contribute commands
+
+Describe each command under `contributes.commands` in the manifest. Every entry
+is an object with an `id` and a `summary`; `hidden`, `aliases`, `topLevelAlias`,
+`mcpAllowed`, `destructive`, and `deprecated` are optional. The bundled `@lando/sql` plugin is
+the shape to copy. This entry also gives `db:export` the shortcut `db:dump`:
+
+```yaml
+contributes:
+  commands:
+    - id: db:export
+      summary: Export a database dump from a service.
+      aliases: [db:dump]
+```
+
+Lando reads help, routing, aliases, and MCP eligibility from this manifest
+without running any plugin code, so the summary you write here is the one
+`lando help` shows. The command module may omit its own `summary`; if it sets
+one, it must match the manifest or the command fails validation when it runs.
+`aliases` take the colon form. `topLevelAlias: true` also registers the id
+without its first namespace segment (`db:export` as `export`); give it a token or
+a list of tokens to choose the bare names yourself. An alias that collides with
+a built-in command, a core help topic, a reserved word, or the current app's
+tooling is dropped while the id keeps working, and `lando help --format=json`
+reports the conflict in `result.pluginMetadata.diagnostics`.
+
+Then give `definePlugin` a `commands` map from the same ids to lazy loaders
+that resolve an `ExecutableCommandSpec` from `@lando/sdk/plugins`:
+
+```ts
+export const plugin = definePlugin({
+  name: manifest.name,
+  manifest,
+  commands: new Map([
+    ["db:export", () => import("./commands/export.ts").then((module) => module.spec)],
+  ]),
+});
+```
+
+Once the plugin is installed or linked, its commands appear in `lando help --all`
+next to the built-ins, `lando help <namespace>` (here, `lando help db`) lists
+them under the manifest `description`, and the root `lando --help` adds that
+topic to its MORE section. In `lando help --format=json`, each plugin row carries
+`source: "plugin"` plus the `plugin` name and its `provenance`. Listing never
+loads a command's module. Lando loads it when someone runs the command or asks
+for its `--help`, so a module that fails to load still appears in listings; the
+load error surfaces at that point, naming the problem.
+
+`lando plugin:add` and `lando meta:plugin:link` also load each command module
+once, in a separate process, to record the flags and arguments it declares.
+[Tab completion](../cli/shell-completion.mdx) reads that record, so your flags
+and their `options` complete without running your code again. Don't rely on
+side effects at module load. If the module throws, prints, or hangs there, the
+add or link still succeeds with the same output, and Lando records the inputs
+the next time the command or its `--help` runs.
+
+`lando <command> --help` and `lando help <command> --format=json` both list the
+flags and positional arguments the module declares. JSON help puts them under
+`result.target.input`, with each input's type, description, choices, and whether
+it's required.
+
+### Ask before a command deletes something
+
+If a command can delete or overwrite data someone would miss, even
+conditionally (a prune mode, an import into a non-empty target, overwriting an
+existing file), say so with `destructive` on its manifest entry. Lando then asks
+for you, on the command line, from an event step, and over MCP. You don't write
+a prompt or declare a `yes` flag: Lando adds `--yes`/`-y` to the command. The
+scaffolded `plugin.yaml` ends with a commented example entry that sets the key.
+
+```json
+{
+  "landoPlugin": {
+    "contributes": {
+      "commands": [
+        { "id": "cache:wipe", "summary": "Delete the whole build cache.", "destructive": true },
+        { "id": "cache:prune", "summary": "Delete stale build cache entries.", "destructive": "when-needed" },
+        { "id": "cache:purge", "summary": "Report or delete every cache.", "destructive": { "acknowledgeWith": "force" } },
+        { "id": "cache:clear", "summary": "Clear the in-memory index.", "destructive": false }
+      ]
+    }
+  }
+}
+```
+
+| Value | What Lando does |
+| --- | --- |
+| `true` | Asks before every run. `run` starts only after a yes or `--yes`. |
+| `"when-needed"` | Starts `run` and gives it the `CommandConfirmation` service. The command asks once it knows what it will delete. |
+| `{ "acknowledgeWith": "<flag>" }` | Never asks. Your command declares that boolean flag and must delete or overwrite nothing without it. |
+| `false` | Nothing. It records that you reviewed the command and it isn't destructive. |
+
+Use `"when-needed"` when a run often has nothing to delete, or when the
+question should name what is lost. Read `CommandConfirmation` from
+`@lando/sdk/services` and call `require` after you find what to delete and
+before you delete it:
+
+```ts
+import { CommandConfirmation } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+
+export const spec = {
+  id: "cache:prune",
+  namespace: "cache",
+  bootstrap: "app",
+  resultSchema: Schema.String,
+  flags: { preview: { type: "boolean", description: "List stale entries without deleting them." } },
+  run: Effect.fn("Cache.prune")(function* (input: { flags: { preview?: boolean } }) {
+    const stale = ["a1", "b2"];
+    if (input.flags.preview === true) return `stale: ${stale.join(", ")}`;
+    const confirmation = yield* CommandConfirmation;
+    yield* confirmation.require({
+      message: `Delete ${stale.length} stale cache entries? The next build recreates them.`,
+      steps: stale.map((id) => `Delete cache entry ${id}.`),
+    });
+    return `pruned ${stale.length}`;
+  }),
+};
+```
+
+`require` succeeds only when the change is approved: `--yes` was passed, or the
+person at the terminal or the MCP client said yes. Otherwise it fails with
+`CommandConfirmationError`; let that failure end `run`. `message` is the
+question, so name what is lost. `steps` is optional. It lists what the command
+would do, and the error carries it to a caller who couldn't be asked. Here
+`lando cache:prune --preview` never asks, and `lando cache:prune --format=json`
+fails with those two steps in `error.steps`.
+
+Your command still receives `input.flags.yes` as the caller sent it, but don't
+branch on it: `require` already accounts for it. A command that calls `require`
+without a `destructive` entry in the manifest fails with a message naming the
+line to add.
+
+The manifest is the only place for this key. A command module that sets
+`destructive` fails to load with `PluginDescriptorMismatchError`, and the
+remediation shows the manifest line. Lando doesn't infer anything from the
+command id or from a `yes` flag, so a command without the key runs unasked.
+
+A destructive command stays out of the MCP default tools, and its manifest
+entry can't set `mcpAllowed`. When someone allows a command from your plugin
+explicitly, [MCP asks before every call](../agent-native/mcp.mdx#confirm-changes-to-an-app),
+whatever value you chose, because Lando can't check that an installed plugin
+calls `require`.
+
+`lando meta:plugin:build`, `lando meta:plugin:test`, and `lando meta:plugin:publish` warn when a command's
+id ends in a verb such as `remove`, `prune`, `reset`, or `delete` and its entry
+has no `destructive` key. The warning has code
+`LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED` and never fails the build. Set
+the key to make it go away, `false` included.
+
+### Use a flag name Lando also has
+
+After your command's name, a flag you declare is yours, even when Lando has a
+flag with the same spelling. Say `db:export` declares a boolean `verbose` flag:
+
+| Someone runs | `input.flags.verbose` | Lando's log output |
+| --- | --- | --- |
+| `lando db:export --verbose` | `true` | Normal |
+| `lando --verbose db:export` | unset | Verbose |
+
+A flag that takes a value also owns the next word, so
+`lando db:export --renderer fancy` hands `fancy` to your `renderer` flag.
+`lando db:export --help` ends with a line that names the flags your command
+took over, and JSON help lists them under `result.target.landoFlags.commandOwned`.
+
+Two names stay Lando's on every plugin command: `--format` and `--json` (with
+its short form `-j`) always choose how Lando encodes the result. You can declare
+`format` to describe it or `json` as a boolean, and read them from
+`input.flags`, but you can't give them another meaning. A `json` flag that
+takes a value, or a boolean `format` flag, could never receive input, so the
+plugin fails to load with `PluginLoadError` and the message names the flag to
+rename.
+
+### Hand the rest of the line to another program
+
+A command that runs another program, the way `lando exec` does, can take
+everything after its own flags as that program's command line. Set
+`strict: false` and declare a `command` argument:
+
+```ts
+strict: false,
+flags: {
+  target: { type: "string", description: "Where to run the command." },
+},
+args: {
+  command: { type: "string", multiple: true, description: "Command and its arguments." },
+},
+```
+
+The tail starts at the first word that isn't one of your flags, or right after
+`--`. Every token from there on arrives in `input.args.command` unchanged,
+including `--help`, `--format`, and a repeat of one of your own flags. With the
+spec above in a command named `fixture:run`:
+
+| Someone runs | `input.flags.target` | `input.args.command` |
+| --- | --- | --- |
+| `lando fixture:run --target=web ls --format=json --help` | `web` | `ls`, `--format=json`, `--help` |
+| `lando fixture:run --target web -- --help` | `web` | `--help` |
+
+`lando fixture:run --help` shows your command's help because nothing comes
+before it. An unknown flag in front of the tail, such as
+`lando fixture:run --bogus ls`, fails with `UnknownCliFlagError` before your
+code runs. Lando's own flags, such as `--format` and `--verbose`, go before the
+command name: `lando --format=json fixture:run ls --help` returns the result
+envelope and still hands `ls --help` to your command.
+
+### Accept `-` for stdin or stdout
+
+A command that moves a data payload, like a dump, can let users pass `-` to use
+their shell's stdin or stdout. Declare it on the positional argument:
+
+```ts
+args: {
+  file: { type: "string", description: "Destination dump file.", stdio: "stdout" },
+},
+```
+
+When someone runs the command with `-` for that argument, the CLI hands your
+`run` a byte stream in `input.stdio`: `input.stdio.stdout` writes bytes to stdout
+exactly as given, and `input.stdio.stdin` is a stream you can read once. Write
+nothing else to stdout. Lando refuses `-` before your code runs when that stream
+is a terminal, and with `--format=json` it writes the result envelope to stderr
+so stdout stays yours. MCP rejects `-` for the argument, and event invocations
+get no stream, so when `input.stdio` lacks the stream you asked for, fail with
+`CommandStdioError` (reason `unavailable`) and suggest a file path. Help appends
+"Use - to write to stdout." (or "read from stdin") to the argument's
+description, so leave it out of your own. Each stream can be claimed by one
+argument, which can't be `multiple`.
+
+### Print output while `run` works
+
+Get `Renderer` from `@lando/sdk/services` in your command's `run`. Write
+strings or `Uint8Array` chunks to `output.stdout` or `output.stderr` for
+payload, and use `message.info` for a status update:
+
+```ts
+import { Renderer } from "@lando/sdk/services";
+
+run: Effect.fn("Export.run")(function* () {
+  const { output, message } = yield* Renderer;
+  yield* message.info("Export started.");
+  yield* output.stdout("id,name\n");
+  yield* output.stdout(new TextEncoder().encode("42,example\n"));
+}),
+```
+
+On a terminal, Lando preserves strings and bytes apart from masking registered
+secrets. It can combine adjacent writes of the same type to the same stream.
+Values from `sensitive: true` or secret-named flags and arguments are registered
+automatically. Lando masks them even when a value spans writes to stdout
+and stderr, regardless of where those streams go. As with `lando exec`, payload
+such as `password=example` stays unchanged if the value isn't registered.
+Use `message.*` or `output.document` for text that needs full secret masking.
+On the terminal, those messages and documents keep their place between payload
+writes. If your command prompts for an answer, Lando holds concurrent run output
+until the prompt closes.
+
+With `--format=json` or `--format=yaml`, stdout stays one result document.
+Lando collects masked payload and documents into the envelope's
+`output: { chunks: [{ _tag, chunk }], truncated }`. Use `--jq .output` to
+select that field. With `streamingMode: "live"`, JSON and NDJSON instead send
+`stdout` and `stderr` frames before the `result` frame. Messages stay on stderr.
+Don't depend on a document appearing between two payload chunks or frames:
+Lando can hold payload while checking for a secret split across writes.
+
+### Stream a process's output while it runs
+
+A command that runs a long process, such as a scheduled job or a database
+client, should show that process's output as it arrives. Set
+`streamingMode: "live"` on the spec and send the output to `StreamFrameSink`
+from `@lando/sdk/services`. When `run` drains a provider exec stream,
+`collectExecStream` does the sending for you. This is the core of the bundled
+`schedule:run`:
+
+```ts
+import { StreamFrameSink, collectExecStream } from "@lando/sdk/services";
+
+export const spec = {
+  id: "schedule:run",
+  namespace: "schedule",
+  bootstrap: "app",
+  streamingMode: "live",
+  resultSchema: ScheduleRunResult,
+  run: Effect.fn("Schedule.run")(function* (input) {
+    // Resolve the job, its provider, and the exec target first.
+    const sink = yield* Effect.serviceOption(StreamFrameSink);
+    const output = yield* collectExecStream(provider.execStream(target, { command }), sink);
+    return { service: job.service, name: job.name, ...output };
+  }),
+} as const satisfies ExecutableCommandSpec<ScheduleRunResult>;
+```
+
+With the declaration, Lando gives `run` a sink whenever someone watches the
+output. A terminal shows each chunk as the process writes it. `--format=json`
+and `--format=ndjson` write one JSON frame per line, `stdout` and `stderr`
+frames for the output and a single `result` frame last, and `--help` lists
+`ndjson` among the `--format` values. An MCP call gets the same chunks as
+progress notifications before its result, and a Landofile event that runs the
+command streams it too.
+
+The sink is optional, so read it with `Effect.serviceOption`. `--format=yaml`
+has none, because it prints one document after the command ends, and code that
+calls your `run` directly may provide none either. `collectExecStream` follows
+the same rule as Lando's own `exec`: with a sink it sends every chunk and
+returns no `stdout` or `stderr`, and without one it collects both for your
+result. Declare those result fields optional. To send output yourself, emit raw
+chunks such as `sink.emit({ _tag: "stderr", kind: "bytes", chunk, service })`.
+The sink masks registered secrets and encodes the frames, so don't redact or
+JSON-encode the chunks first.
+
+A command without `streamingMode` gets no sink from the CLI and refuses
+`--format=ndjson` with `RendererSelectionError`, naming the formats it does
+support. Any other value fails to load with `PluginDescriptorMismatchError`.
+
+### Run until stopped
+
+Some commands have no natural end. A log follower or a watcher keeps going
+until someone tells it to stop. Read `CommandStop` from `@lando/sdk/services`
+and race the open-ended work against `stop.requested` with `raceJoined` from
+`@lando/sdk/command-result`, then return your normal result:
+
+```ts
+import { raceJoined } from "@lando/sdk/command-result";
+import { CommandStop } from "@lando/sdk/services";
+
+run: Effect.fn("Queue.watch")(function* () {
+  const stop = yield* CommandStop;
+  yield* raceJoined(watchQueue, stop.requested);
+  return { watched: true };
+}),
+```
+
+`raceJoined` waits for `watchQueue` to finish its cleanup before your command
+returns, and fails the command if that cleanup fails. `Effect.raceFirst` would
+drop such a failure, so don't use it here.
+
+An MCP client asks for the stop when it closes stdin, so the call ends with
+your result instead of holding the session open. A Landofile event step that
+runs your command gets the stop of the command that triggered it. At a
+terminal there is no stop: `stop.requested` never completes, and Ctrl+C cancels
+the command, which returns no result. Commands that end on their own can ignore
+`CommandStop`.
+
+### Warn without failing the command
+
+When a command finishes its work but the user should know about a problem, such
+as a quota that is nearly used, publish a `message.warn` event instead of
+failing. Read `EventService` from `@lando/sdk/services` and publish a
+`MessageWarnEvent` from `@lando/sdk/events`:
+
+```ts
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { EventService } from "@lando/sdk/services";
+import { DateTime, Effect } from "effect";
+
+run: Effect.fn("Quota.check")(function* () {
+  const events = yield* EventService;
+  yield* events.publish(
+    MessageWarnEvent.make({
+      body: "Quota is nearly used.",
+      code: "ACME_QUOTA_LOW",
+      remediation: "Run `lando quota:raise`.",
+      context: { used: "95" },
+      timestamp: yield* DateTime.now,
+    }),
+  );
+  return "checked";
+}),
+```
+
+`body` says what happened. The other three fields are optional: `remediation`
+says what to do about it, `code` names the condition for scripts, and `context`
+identifies what the warning is about. Start your code with your plugin's name
+in upper snake case, as in `ACME_QUOTA_LOW` for `acme`. Lando reserves `LANDO_`
+for its own codes.
+
+A person at a terminal sees one notice on stderr, the body followed by the
+remediation. `--format=json` and `--format=yaml` list the warning in the
+envelope's `warnings` array:
+
+```json
+{
+  "code": "ACME_QUOTA_LOW",
+  "message": "Quota is nearly used.",
+  "remediation": "Run `lando quota:raise`.",
+  "context": { "used": "95" }
+}
+```
+
+Lando reports each warning once per command, so you don't need to track whether
+you've already published it. Two warnings are the same when they share a `code`
+and `context`. Without `context`, they are the same when the `code`, `body`,
+and `remediation` all match. To report one condition for two services, give
+each warning its own `context`, such as `{ service: "db" }` and
+`{ service: "cache" }`.
+
+A few rules keep warnings useful to scripts:
+
+- Give every warning a script might act on a `code`. Start it with your
+  plugin's name, as in `ACME_QUOTA_LOW`, and leave the `LANDO_` prefix to Lando.
+  Scripts match on the code, so don't rename it once it ships. A warning
+  without a `code` is reported as `LANDO_MESSAGE_WARN`.
+- `context` values are strings. Convert numbers and booleans yourself. Any
+  other value fails validation.
+- Lando masks registered secrets in the warning before it prints or returns
+  it. A `context` key is a field name such as `service` or `path`, so never
+  build one from a value that could be secret.
+- One command reports at most 100 warnings and 64 KiB of them as JSON, and
+  counts the rest in a single `LANDO_WARNINGS_OMITTED` warning, which takes one
+  of those 100 entries.
+
 ## Verify
 
-Check your generated service and package before you start replacing the example.
+Check the generated service, the local authoring kit, and the full authoring loop
+before you start replacing the example.
 
 <Guide>
   <Scenario id="scaffold-bare" render>
+    <Hidden reason="The scenario runner stores host data alongside the empty plugin directory">
+      <Step name="empty-working-directory">
+        <UseFixture name="demo" />
+        <Run command={`lando bun -e 'await Bun.file(".gitkeep").delete()'`} />
+      </Step>
+    </Hidden>
     <Step name="scaffold">
-      <Run command="lando meta:plugin:new @acme/lando-plugin-demo ./demo --template bare --cspace acme --description Demo-plugin --no-interactive --format=json" />
+      <Run command="lando create plugin . --package=@acme/lando-plugin-demo --cspace=acme --description=Demo-plugin --yes --format=json" />
       <Verify file="demo/src/service.ts" expect={{ regex: "extends Context\\.Service<[\\s\\S]*@acme/lando-plugin-demo/Greeter[\\s\\S]*static readonly layer = Layer\\.effect\\([\\s\\S]*Greeter\\.of\\([\\s\\S]*Effect\\.fn\\(\"Greeter\\.greet\"\\)" }} />
-      <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"[\\s\\S]*\"effect\":\\s*\"4\\.0\\.0\"[\\s\\S]*\"typescript\":\\s*\"\\^5\\.9\\.0\"" }} />
+      <Verify file="demo/package.json" expect={{ regex: "\"name\":\\s*\"@acme/lando-plugin-demo\"" }} />
+      <Verify file="demo/package.json" expect={{ regex: "\"effect\":\\s*\"\\d+\\.\\d+\\.\\d+\"" }} />
+      <Verify file="demo/package.json" expect={{ regex: "\"@lando/sdk\":\\s*\"file:\\./vendor/lando-sdk-[a-f0-9]{64}\\.tgz\"" }} />
+      <Verify file="demo/tsconfig.json" expect={{ regex: "\"types\":\\s*\\[\\s*\"bun\"\\s*\\][\\s\\S]*\"include\":\\s*\\[\\s*\"\\./src/\\*\\*/\\*\\.ts\",\\s*\"\\./test/\\*\\*/\\*\\.ts\"\\s*\\]" }} />
+      <Verify file="demo/.gitignore" expect={{ regex: "node_modules" }} />
+      <Verify file="demo/node_modules/@lando/sdk/package.json" expect={{ regex: "\"name\":\\s*\"@lando/sdk\"" }} />
+    </Step>
+    <Step name="typecheck">
+      <Run command="lando bun run typecheck" />
+    </Step>
+    <Step name="test">
+      <Run command="lando meta:plugin:test --format=json" />
+    </Step>
+    <Step name="build">
+      <Run command="lando meta:plugin:build --format=json" />
+      <Verify file="demo/dist/index.js" expect={{ regex: "export" }} />
+      <Verify file="demo/dist/index.d.ts" expect={{ regex: "export" }} />
+    </Step>
+    <Step name="publish-dry-run">
+      <Run command="lando meta:plugin:publish --dry-run --format=json" />
+    </Step>
+    <Hidden reason="A manifest command with a destructive verb and no destructive key draws a warning that never fails the build">
+      <Step name="warn-about-undeclared-destructive-command">
+        <Run command={`lando bun -e 'const file = Bun.file("package.json"); const pkg = await file.json(); pkg.landoPlugin.contributes = { ...pkg.landoPlugin.contributes, commands: [{ id: "acme:prune", summary: "Prune things." }] }; await Bun.write("package.json", JSON.stringify(pkg, null, 2));'`} />
+        <Verify command="lando meta:plugin:build --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED\"[\\s\\S]*\"commandId\":\\s*\"acme:prune\"" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+  <Scenario id="command-stop" render={false} reason="A plugin command that runs until stopped returns its result when an MCP client closes stdin">
+    <Step name="stop-on-mcp-eof">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-watch";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: watch-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:watch", summary: "Watch until stopped" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:watch", async () => (await import("./watch.ts")).spec]]);');
+yield* write(join(plugin, "watch.ts"), [
+  'import { raceJoined } from "@lando/sdk/command-result";',
+  'import { CommandStop } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:watch", namespace: "fixture", bootstrap: "app", resultSchema: Schema.Struct({ watched: Schema.Boolean }), run: Effect.fn("Queue.watch")(function* () {',
+  '  const stop = yield* CommandStop;',
+  '  yield* raceJoined(Effect.never, stop.requested);',
+  '  return { watched: true };',
+  '}) };',
+].join("\n"));
+const child = yield* context.startCli("lando mcp --allow fixture:watch", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write([
+  '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}',
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+  '{"jsonrpc":"2.0","id":"watch","method":"tools/call","params":{"name":"fixture:watch","arguments":{}}}',
+  "",
+].join("\n"));
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);
+const frames = result.stdout.trimEnd().split("\n").map((line) => decode(line));
+expect(frames.find((frame) => frame.id === "watch")).toMatchObject({
+  result: { isError: false, structuredContent: { ok: true, command: "fixture:watch", result: { watched: true } } },
+});`} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-warning" render={false} reason="A plugin command's coded and uncoded warnings reach the JSON envelope once each">
+    <Step name="read-command-warnings">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-quota";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: quota-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:warn", summary: "Warn without failing" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:warn", async () => (await import("./warn.ts")).spec]]);');
+yield* write(join(plugin, "warn.ts"), [
+  'import { MessageWarnEvent } from "@lando/sdk/events";',
+  'import { EventService } from "@lando/sdk/services";',
+  'import { DateTime, Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:warn", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: Effect.fn("Quota.check")(function* () {',
+  '  const events = yield* EventService;',
+  '  for (const _ of [1, 2]) yield* events.publish(MessageWarnEvent.make({ body: "Quota is nearly used.", code: "ACME_QUOTA_LOW", remediation: "Run \`lando quota:raise\`.", context: { used: "95" }, timestamp: yield* DateTime.now }));',
+  '  yield* events.publish(MessageWarnEvent.make({ body: "Free-form notice.", timestamp: yield* DateTime.now }));',
+  '  return "checked";',
+  '}) };',
+].join("\n"));
+const run = yield* context.runCli("lando fixture:warn --format=json");
+expect(run.exitCode, run.stderr).toBe(0);
+expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, result: "checked" });
+expect(JSON.parse(run.stdout).warnings).toEqual([
+  { code: "ACME_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
+  { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
+]);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-confirmation" render={false} reason="Each manifest destructive value gets its consent from Lando: a refusal with steps, --yes, a preview that never asks, and an acknowledgement flag">
+    <Step name="declare-destructive-commands">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-cache";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: cache-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [
+    { id: "cache:wipe", summary: "Delete the whole build cache.", destructive: true },
+    { id: "cache:prune", summary: "Delete stale build cache entries.", destructive: "when-needed" },
+    { id: "cache:purge", summary: "Report or delete every cache.", destructive: { acknowledgeWith: "force" } },
+    { id: "cache:clear", summary: "Clear the in-memory index.", destructive: false },
+    { id: "cache:drop", summary: "Drop the cache." },
+  ] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map(["wipe", "prune", "purge", "clear", "drop"].map((key) => ["cache:" + key, async () => (await import("./commands.ts"))[key]]));');
+yield* write(join(plugin, "commands.ts"), [
+  'import { CommandConfirmation } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'const base = { namespace: "cache", bootstrap: "app", resultSchema: Schema.String };',
+  'export const wipe = { ...base, id: "cache:wipe", run: () => Effect.succeed("wiped") };',
+  'export const prune = { ...base, id: "cache:prune",',
+  '  flags: { preview: { type: "boolean", description: "List stale entries without deleting them." } },',
+  '  run: Effect.fn("Cache.prune")(function* (input) {',
+  '    const stale = ["a1", "b2"];',
+  '    if (input.flags.preview === true) return "stale: " + stale.join(", ");',
+  '    const confirmation = yield* CommandConfirmation;',
+  '    yield* confirmation.require({ message: "Delete " + stale.length + " stale cache entries? The next build recreates them.", steps: stale.map((id) => "Delete cache entry " + id + ".") });',
+  '    return "pruned " + stale.length;',
+  '  }) };',
+  'export const purge = { ...base, id: "cache:purge", flags: { force: { type: "boolean", description: "Delete instead of reporting." } },',
+  '  run: (input) => Effect.succeed(input.flags.force === true ? "purged" : "would purge") };',
+  'export const clear = { ...base, id: "cache:clear", run: () => Effect.succeed("cleared") };',
+  'export const drop = { ...base, id: "cache:drop", destructive: true, run: () => Effect.succeed("dropped") };',
+].join("\n"));
+const lando = (args: string) => context.runCli("lando " + args + " --format=json").pipe(Effect.map((run) => ({ exitCode: run.exitCode, body: JSON.parse(run.stdout) })));
+
+const refusedWipe = yield* lando("cache:wipe");
+expect(refusedWipe.exitCode).toBe(1);
+expect(refusedWipe.body.error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "cache:wipe", flag: "yes" });
+expect((yield* lando("cache:wipe --yes")).body).toMatchObject({ ok: true, result: "wiped" });
+expect((yield* lando("cache:wipe -y")).body).toMatchObject({ ok: true, result: "wiped" });
+
+expect((yield* lando("cache:prune --preview")).body).toMatchObject({ ok: true, result: "stale: a1, b2" });
+const refusedPrune = yield* lando("cache:prune");
+expect(refusedPrune.exitCode).toBe(1);
+expect(refusedPrune.body.error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "cache:prune", flag: "yes", steps: ["Delete cache entry a1.", "Delete cache entry b2."] });
+expect((yield* lando("cache:prune --yes")).body).toMatchObject({ ok: true, result: "pruned 2" });
+
+expect((yield* lando("cache:purge")).body).toMatchObject({ ok: true, result: "would purge" });
+expect((yield* lando("cache:purge --force")).body).toMatchObject({ ok: true, result: "purged" });
+expect((yield* lando("cache:clear")).body).toMatchObject({ ok: true, result: "cleared" });
+
+const misplaced = yield* lando("cache:drop --yes");
+expect(misplaced.exitCode).toBe(1);
+expect(misplaced.body.error._tag).toBe("PluginDescriptorMismatchError");
+expect(misplaced.body.error.remediation).toContain('"destructive": true');
+
+const target = (id: string) => lando("help " + id).pipe(Effect.map((help) => help.body.result.target));
+expect(yield* target("cache:wipe")).toMatchObject({ destructive: true, confirmation: { asks: "always", flag: "yes" } });
+expect(yield* target("cache:prune")).toMatchObject({ destructive: true, confirmation: { asks: "when-needed", flag: "yes" } });
+expect(yield* target("cache:purge")).toMatchObject({ destructive: true, confirmation: { asks: "never", flag: "force" } });
+expect((yield* target("cache:clear")).destructive).toBe(false);
+expect((yield* target("cache:prune")).input.flags.map((flag: { name: string }) => flag.name)).toEqual(["preview", "yes"]);
+const help = yield* context.runCli("lando cache:prune --help");
+expect(help.stdout).toContain("Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.");`} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-run-output" render={false} reason="Check split secret masking in plain output and machine result envelopes">
+    <Step name="read-run-output-by-format">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const { CommandResultEnvelope } = yield* Effect.promise(() => import("@lando/sdk/schema"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-output";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: output-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:output", summary: "Write command output" }] },
+} }));
+yield* write(join(plugin, "index.ts"), [
+  'import { Renderer } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'const spec = { id: "fixture:output", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String,',
+  '  flags: { sample: { type: "string", required: true, sensitive: true } },',
+  '  run: ({ flags }) => Effect.gen(function* () {',
+  '    const { output, message } = yield* Renderer;',
+  '    yield* output.stdout("sample " + flags.sample.slice(0, 8));',
+  '    yield* output.stdout(new TextEncoder().encode(flags.sample.slice(8) + "\\n"));',
+  '    yield* output.stdout("cross " + flags.sample.slice(0, 8));',
+  '    yield* output.stderr(flags.sample.slice(8) + " done\\n");',
+  '    yield* output.stdout("password=example-unregistered\\n");',
+  '    yield* message.info("status password=example-message");',
+  '    return "done";',
+  '  }),',
+  '};',
+  'export const commands = new Map([[spec.id, async () => spec]]);',
+].join("\n"));
+const left = "cross842";
+const right = "channelCanary5936";
+const secret = left + right;
+const command = "lando fixture:output --sample=" + secret;
+const plain = yield* context.runCli(command + " --renderer=plain");
+expect(plain.exitCode, plain.stderr).toBe(0);
+expect(plain.stdout).toContain("sample [redacted]\ncross [redacted]password=example-unregistered\n");
+expect(plain.stdout).not.toContain(secret);
+const decode = Schema.decodeUnknownSync(CommandResultEnvelope);
+for (const format of ["json", "yaml"] as const) {
+  const run = yield* context.runCli(command + " --format=" + format);
+  expect(run.exitCode, run.stderr).toBe(0);
+  const envelope = decode(format === "json" ? JSON.parse(run.stdout) : Bun.YAML.parse(run.stdout));
+  expect(envelope).toMatchObject({ ok: true, result: "done", output: { truncated: false } });
+  const stdout = envelope.output?.chunks.filter(({ _tag }) => _tag === "stdout").map(({ chunk }) => chunk).join("");
+  expect(stdout).toContain("sample [redacted]\n");
+  expect(stdout).toContain("cross [redacted]");
+  expect(run.stdout).not.toContain(secret);
+  expect(run.stdout).not.toContain(left);
+  expect(run.stdout).not.toContain(right);
+  expect(run.stdout).not.toContain("status password=");
+  expect(run.stderr).toContain("status password=[redacted]");
+}`} />
     </Step>
   </Scenario>
 </Guide>

@@ -1,7 +1,22 @@
-import { stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
-import { RecipeManifestNotFoundError } from "@lando/sdk/errors";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
+import { RecipeManifestNotFoundError, RecipeManifestValidationError } from "@lando/sdk/errors";
+import { validationIssue } from "@lando/sdk/schema";
+import type { RecipeTransportEvidence } from "./resolved-source-types";
+import type { ResolvedRecipe } from "./source";
+
+export const recipeTransportEvidence = (resolved: ResolvedRecipe): RecipeTransportEvidence | undefined =>
+  resolved.transport ??
+  (resolved.commitSha !== undefined
+    ? { kind: "git", commit: resolved.commitSha }
+    : resolved.sha256 !== undefined
+      ? { kind: "archive", digest: resolved.sha256 }
+      : undefined);
+
+export const recipePathEscapes = (candidate: string, root: string): boolean => {
+  const local = relative(root, candidate);
+  return isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`);
+};
 
 type RecipePathFailure<Kind extends "subpath-invalid" | "subpath-missing"> = (input: {
   readonly message: string;
@@ -9,6 +24,8 @@ type RecipePathFailure<Kind extends "subpath-invalid" | "subpath-missing"> = (in
   readonly kind: Kind;
   readonly remediation: string;
 }) => never;
+
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u;
 
 export const normalizeRecipeSubpath = (
   subpath: string | undefined,
@@ -21,7 +38,7 @@ export const normalizeRecipeSubpath = (
 ): string | undefined => {
   if (subpath === undefined || subpath.trim() === "" || subpath === ".") return undefined;
   const slashPath = subpath.replace(/\\/gu, "/");
-  if (isAbsolute(subpath) || slashPath.startsWith("/")) {
+  if (slashPath.startsWith("/") || WINDOWS_DRIVE_PREFIX.test(slashPath)) {
     fail({
       message: `${wording.label} recipe --path must be relative and stay inside the ${wording.container}: ${subpath}`,
       source: subpath,
@@ -29,8 +46,13 @@ export const normalizeRecipeSubpath = (
       remediation: `Pass a relative path inside the ${wording.noun}, such as --path=packages/foo.`,
     });
   }
-  const normalized = relative(".", resolve(".", slashPath));
-  if (normalized === "" || normalized === ".." || normalized.startsWith("../") || isAbsolute(normalized)) {
+  const normalized = posix.normalize(slashPath).replace(/\/$/u, "");
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    WINDOWS_DRIVE_PREFIX.test(normalized)
+  ) {
     fail({
       message: `${wording.label} recipe --path escapes the ${wording.container}: ${subpath}`,
       source: subpath,
@@ -38,12 +60,7 @@ export const normalizeRecipeSubpath = (
       remediation: `Pass a relative path inside the ${wording.noun}, such as --path=packages/foo.`,
     });
   }
-  return normalized;
-};
-
-export const recipeUserDataRoot = async (override: string | undefined): Promise<string> => {
-  if (override !== undefined) return override;
-  return makeLandoPaths().roots.userDataRoot;
+  return normalized.replaceAll("/", sep);
 };
 
 export const recipeFileExists = async (path: string): Promise<boolean> =>
@@ -66,6 +83,13 @@ export const resolveRecipeManifest = async (input: {
   const { publishedDir, safeSubpath, sourceKind, source, fail } = input;
   const recipeRoot = safeSubpath === undefined ? publishedDir : join(publishedDir, safeSubpath);
   const manifestPath = join(recipeRoot, "recipe.yml");
+  if (await recipeFileExists(join(recipeRoot, "recipe.ts"))) {
+    throw new RecipeManifestValidationError({
+      message: "Remote recipes must ship recipe.yml without a recipe.ts.",
+      source: recipeRoot,
+      issues: [validationIssue([], "Remove recipe.ts and publish exactly one declarative recipe.yml.")],
+    });
+  }
   if (!(await recipeFileExists(manifestPath))) {
     if (safeSubpath !== undefined) {
       fail({
@@ -80,5 +104,18 @@ export const resolveRecipeManifest = async (input: {
       source: manifestPath,
     });
   }
-  return { recipeRoot, manifestPath, manifestYaml: await Bun.file(manifestPath).text() };
+  const local = relative(await realpath(publishedDir), await realpath(manifestPath));
+  if (isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`)) {
+    fail({
+      message: `Recipe manifest escapes the published acquisition root: ${manifestPath}.`,
+      source,
+      kind: "subpath-missing",
+      remediation: "Publish recipe.yml inside the acquired tree without an escaping symlink.",
+    });
+  }
+  return {
+    recipeRoot: await realpath(recipeRoot),
+    manifestPath: await realpath(manifestPath),
+    manifestYaml: await Bun.file(manifestPath).text(),
+  };
 };

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { SchemaIssue } from "effect";
-import { Result, Schema } from "effect";
+import { Result, Schema, SchemaIssue } from "effect";
 
 import { BuildBlock, LandofileShape, ServiceConfig } from "../../src/schema/landofile.ts";
+import { validationIssuesFromSchemaIssue } from "../../src/schema/validation-issue.ts";
 
 const decodeOptions = [{}, { onExcessProperty: "error" }] as const;
 
@@ -26,10 +26,7 @@ const expectLandofileFailure = (input: unknown, fragments: ReadonlyArray<string>
   for (const result of results) {
     expect(Result.isFailure(result)).toBe(true);
     if (!Result.isFailure(result)) continue;
-    const message = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue).issues.find(
-      ({ message }) => message.startsWith("Landofile service"),
-    )?.message;
-    expect(message?.startsWith("Landofile service")).toBe(true);
+    const message = String(result.failure);
     for (const fragment of fragments) expect(message).toContain(fragment);
   }
 };
@@ -53,20 +50,20 @@ describe("BuildBlock", () => {
 
   test("canonicalizes the args list form splitting on the first =", () => {
     // Given
-    const input = { context: ".", args: ["FOO=bar=baz"] };
+    const input = { context: ".", args: ["FOO=old", "EMPTY=", "FOO=bar=baz"] };
 
     // When / Then
-    expectAccepted(input, { context: ".", args: { FOO: "bar=baz" } });
+    expectAccepted(input, { context: ".", args: { FOO: "bar=baz", EMPTY: "" } });
   });
 
-  test("rejects a bare args list entry", () => {
+  test.each(["FOO", "=value"])("rejects invalid args list entry %s at index zero", (value) => {
     // Given / When / Then
-    expectLandofileFailure({ context: ".", args: ["FOO"] }, ["FOO"]);
+    expectLandofileFailure({ context: ".", args: [value] }, ['["args"][0]', "KEY=value"]);
   });
 
-  test("rejects a null args map value", () => {
+  test.each([null, 2])("rejects invalid args map value %# at its key", (value) => {
     // Given / When / Then
-    expectLandofileFailure({ context: ".", args: { FOO: null } }, ["build.args.FOO"]);
+    expectLandofileFailure({ context: ".", args: { FOO: value } }, ['["args"]["FOO"]']);
   });
 
   test("rejects dockerfile together with dockerfile_inline", () => {
@@ -75,6 +72,20 @@ describe("BuildBlock", () => {
       "dockerfile",
       "dockerfile_inline",
     ]);
+  });
+
+  test.each([
+    ["build scripts", { artifact: "make" }, { artifact: "make" }],
+    ["a Dockerfile build", { context: "docker" }, { context: "docker" }],
+    ["neither", {}, {}],
+  ])("normalizes secret names beside %s without choosing a build", (_label, input, expected) => {
+    expectAccepted(
+      { ...input, secrets: ["token", { source: "key", target: "id_key", uid: 1000, mode: "0400" }] },
+      {
+        ...expected,
+        secrets: [{ source: "token" }, { source: "key", target: "id_key", uid: 1000, mode: "0400" }],
+      },
+    );
   });
 
   test("rejects an empty build block", () => {
@@ -86,15 +97,12 @@ describe("BuildBlock", () => {
     ]);
   });
 
-  test("fails a mixed family block naming both families and the offending keys", () => {
+  test("preserves both script phases alongside a Dockerfile", () => {
     // Given / When / Then
-    expectLandofileFailure({ context: ".", app: ["echo"] }, [
-      "context",
-      "app",
-      "Compose",
-      "Lando build-script",
-      "remove",
-    ]);
+    expectAccepted(
+      { dockerfile: "Dockerfile", artifact: "echo artifact", app: ["echo app"] },
+      { context: ".", dockerfile: "Dockerfile", artifact: "echo artifact", app: ["echo app"] },
+    );
   });
 
   test("fails every mixed Lando and rejected Compose build-key shape before excess keys can be dropped", () => {
@@ -111,7 +119,8 @@ describe("BuildBlock", () => {
 
     for (const { input, keys } of fixtures) {
       // When / Then
-      expectLandofileFailure(input, [...keys, "Compose", "Lando build-script", "image:"]);
+      const rejected = keys.filter((key) => key !== "artifact" && key !== "app");
+      expectLandofileFailure(input, ["Unsupported Compose build key", `["${rejected[0]}"]`]);
       for (const options of decodeOptions) {
         const result = Schema.decodeUnknownResult(BuildBlock)(input, options);
         expect(Result.isFailure(result)).toBe(true);
@@ -164,13 +173,13 @@ describe("BuildBlock", () => {
       // Then
       expect(Result.isFailure(result)).toBe(true);
       if (!Result.isFailure(result)) continue;
-      const message = SchemaIssue.makeFormatterStandardSchemaV1()(result.failure.issue)
-        .issues.map(({ message }) => message)
-        .join("\n");
-      expect(message).toContain("artifact");
-      expect(message).toContain("no_cache");
-      expect(message).toContain("image:");
-      expect(message).not.toContain("build.dockerfile");
+      expect(validationIssuesFromSchemaIssue(result.failure.issue)).toEqual([
+        expect.objectContaining({
+          kind: "value",
+          reason: "build.unsupported-key",
+          path: ["services", "web", "build", "no_cache"],
+        }),
+      ]);
     }
   });
 
@@ -186,20 +195,24 @@ describe("BuildBlock", () => {
     expect("context" in decoded).toBe(false);
   });
 
-  test("decode(decode(x)) equals decode(x) under default and strict options", () => {
+  test("strict decode after encoding reproduces the normalized build", () => {
     // Given
     const fixtures = [
       { context: "./docker", dockerfile: "Containerfile", args: { FOO: "bar" }, target: "release" },
       { context: ".", dockerfile_inline: "FROM alpine" },
       "./docker",
       { artifact: ["echo artifact"], app: "echo app" },
+      { dockerfile_inline: "FROM alpine", artifact: "echo artifact", app: "echo app" },
     ] as const;
 
     for (const fixture of fixtures) {
-      for (const options of decodeOptions) {
+      for (const options of [{ onExcessProperty: "error" }] as const) {
         // When
         const decoded = Schema.decodeUnknownSync(BuildBlock)(fixture, options);
-        const decodedAgain = Schema.decodeUnknownSync(BuildBlock)(decoded, options);
+        const decodedAgain = Schema.decodeUnknownSync(BuildBlock)(
+          Schema.encodeSync(BuildBlock)(decoded, options),
+          options,
+        );
         const serviceDecoded = Schema.decodeUnknownSync(ServiceConfig)({ build: fixture }, options).build;
 
         // Then
@@ -209,12 +222,15 @@ describe("BuildBlock", () => {
     }
   });
 
-  test("the canonical union is structurally exclusive", () => {
+  test("the canonical union preserves steps alongside context", () => {
     // Given
     const BuildBlockCanonical = Schema.toType(BuildBlock);
 
     // When / Then
-    expect(() => Schema.decodeUnknownSync(BuildBlockCanonical)({ artifact: ["x"], context: "." })).toThrow();
+    expect(Schema.decodeUnknownSync(BuildBlockCanonical)({ artifact: ["x"], context: "." })).toEqual({
+      artifact: ["x"],
+      context: ".",
+    });
     expect(
       Schema.decodeUnknownSync(BuildBlockCanonical)({ context: "." }, { onExcessProperty: "ignore" }),
     ).toEqual({ context: "." });

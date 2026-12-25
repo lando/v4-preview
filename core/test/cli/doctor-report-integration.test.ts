@@ -3,9 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { type Context, Effect, Layer, Schema } from "effect";
-
 import {
   ConfigService,
   PathsService,
@@ -14,25 +11,31 @@ import {
   SshService,
 } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
+import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, GlobalConfig, ProviderId, type ProxyConfig } from "@lando/sdk/schema";
-import { makeTestCertificateAuthority, makeTestRouterService, makeTestSshService } from "@lando/sdk/test";
+import {
+  makeTestCertificateAuthority,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+  makeTestSshService,
+} from "@lando/sdk/test";
+import { type Context, Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
-import { makeLandoRuntime } from "../../src/runtime/layer";
-
-import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
-import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { certsSubsystemCheck } from "../../src/cli/commands/doctor-certs-status";
 import {
   DoctorReportSchema,
   collectDoctorReport,
-  doctorReport,
   renderDoctorReport,
-  renderDoctorReportAsNdjson,
 } from "../../src/cli/commands/doctor-report.ts";
+import { independentSection } from "../../src/cli/commands/doctor-sections";
 import { subsystemDoctor } from "../../src/cli/commands/doctor-subsystems.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { makeLandoRuntime } from "../../src/runtime/layer";
 import { CORE_VERSION } from "../../src/version.ts";
+import { collectRuntimeDoctor as doctorReport, renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 import { DefaultSubsystemDoctorLayer } from "./doctor-subsystem-fixture.ts";
 
 const makeConfig = (input: unknown = {}): GlobalConfig => Schema.decodeUnknownSync(GlobalConfig)(input);
@@ -46,14 +49,10 @@ const configService = (
     get: (key) => Effect.succeed(fallback[key]),
   });
 
-const registryService: Context.Service.Shape<typeof RuntimeProviderRegistry> = RuntimeProviderRegistry.of({
-  resolveAppliedPlan: () => Effect.succeed(undefined),
-  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-  appliedPlansFor: () => Effect.succeed([]),
-  list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-  capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-  select: () => Effect.succeed(TestRuntimeProvider),
-});
+const registryService: Context.Service.Shape<typeof RuntimeProviderRegistry> =
+  makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
+  });
 
 const runtimeLayer = (config: GlobalConfig) =>
   Layer.mergeAll(
@@ -82,20 +81,18 @@ describe("combined doctor certificate and network-trust wiring", () => {
     );
 
     // Then
-    expect(report.subsystems.checks.map((check) => check.name)).toEqual([
-      "router",
-      "ssh",
-      "host-proxy",
-      "network-trust",
-      "legacy-snapshot-catalogs",
-      "filesystem-watch",
-    ]);
-    expect(report.skipped).toContainEqual({
-      section: "certs",
-      status: "skipped",
-      reason: expect.any(String),
+    expect(
+      report.checks.filter((check) => check.section === "subsystems").map((check) => check.name),
+    ).toEqual(["router", "ssh", "host-dns"]);
+    expect(
+      report.checks.find((check) => check.section === "certificate-authority" && check.name === "certs"),
+    ).toMatchObject({
+      name: "certs",
+      status: "pass",
+      context: { subsystemId: "mkcert-selected", ready: "true", certsTrusted: "true" },
     });
-    expect(report.subsystems.checks[3]).toMatchObject({
+    expect(report.skipped.some((entry) => entry.check === "certs")).toBe(false);
+    expect(report.checks.find((check) => check.section === "network-trust")).toMatchObject({
       name: "network-trust",
       status: "pass",
       severity: "info",
@@ -111,22 +108,30 @@ describe("combined doctor certificate and network-trust wiring", () => {
     const report = await Effect.runPromise(
       collectDoctorReport({
         options: {},
-        provider: Effect.succeed({ checks: [] }),
-        deprecations: Effect.succeed({ entries: [] }),
-        certs: Effect.succeed({ _tag: "selected", id: "injected-ca" }),
-        subsystems: (options) => subsystemDoctor(options).pipe(Effect.provide(DefaultSubsystemDoctorLayer)),
+        contexts: {},
+        table: [
+          independentSection({
+            id: "certificate-authority",
+            run: certsSubsystemCheck(
+              { _tag: "selected", id: "injected-ca", trusted: true, trustStores: [] },
+              false,
+            ).pipe(Effect.map((check) => ({ checks: check === undefined ? [] : [check] }))),
+          }),
+        ],
       }).pipe(Effect.provide(Layer.succeed(ConfigService, configService(Effect.succeed(config), config)))),
     );
 
     // Then
     expect(report.version).toBe(CORE_VERSION);
     expect(renderDoctorReport(report)).toContain(`version: ${CORE_VERSION}`);
-    expect(report.subsystems.checks.find((check) => check.name === "certs")).toBeUndefined();
-    expect(report.skipped).toContainEqual({
-      section: "certs",
-      status: "skipped",
-      reason: expect.any(String),
+    expect(
+      report.checks.find((check) => check.section === "certificate-authority" && check.name === "certs"),
+    ).toMatchObject({
+      name: "certs",
+      status: "pass",
+      context: { subsystemId: "injected-ca", ready: "true", certsTrusted: "true" },
     });
+    expect(report.skipped.some((entry) => entry.check === "certs")).toBe(false);
   });
 
   test("DoctorReportSchema requires version", () => {
@@ -153,7 +158,7 @@ describe("combined doctor certificate and network-trust wiring", () => {
     );
 
     // Then
-    const networkTrust = report.subsystems.checks.find((check) => check.name === "network-trust");
+    const networkTrust = report.checks.find((check) => check.section === "network-trust");
     expect(networkTrust).toMatchObject({
       name: "network-trust",
       status: "warn",
@@ -176,9 +181,7 @@ describe("combined doctor certificate and network-trust wiring", () => {
     const parsed = Schema.decodeUnknownSync(Schema.Struct({ result: DoctorReportSchema }))(
       Bun.YAML.parse(io.stdout()),
     );
-    expect(parsed.result.subsystems.checks.find((check) => check.name === "network-trust")).toEqual(
-      networkTrust,
-    );
+    expect(parsed.result.checks.find((check) => check.section === "network-trust")).toEqual(networkTrust);
     for (const output of [renderDoctorReport(report), io.stdout(), renderDoctorReportAsNdjson(report)]) {
       expect(output).toContain(redactedPath);
       expect(output).not.toContain(secret);
@@ -200,17 +203,18 @@ describe("combined doctor certificate and network-trust wiring", () => {
     const report = await Effect.runPromise(resilientDoctorReport().pipe(Effect.provide(layer)));
 
     // Then
-    expect(report.subsystems.checks.some((check) => check.name === "filesystem-watch")).toBe(true);
+    expect(report.checks.some((check) => check.section === "filesystem-watch")).toBe(true);
     expect(report.skipped?.map((entry) => entry.section)).toContain("network-trust");
-    expect(report.self?.checks).toContainEqual(
-      expect.objectContaining({ section: "global-config", reason: "failure" }),
-    );
+    expect(report.checks.find((check) => check.section === "global-config")).toMatchObject({
+      status: "fail",
+      details: { _tag: "ConfigError" },
+    });
   });
 });
 
 const mentionsUnavailableStub = (value: unknown): boolean => {
   const dump = JSON.stringify(value);
-  return dump.includes("full implementation is not available yet") || dump.includes("not available yet");
+  return dump.includes("CertificateAuthority requires @lando/ca-mkcert");
 };
 
 describe("runtime-wired subsystem doctor", () => {
@@ -241,12 +245,16 @@ describe("runtime-wired subsystem doctor", () => {
         ),
         Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            ...registryService,
-            capabilities: Effect.succeed({
-              ...TestRuntimeProvider.capabilities,
-              agentSocket: { delivery: "bind-directory" as const },
-            }),
+          makeTestRuntimeProviderRegistry({
+            base: registryService,
+            select: (target) =>
+              Effect.map(registryService.select(target), (provider) => ({
+                ...provider,
+                capabilities: {
+                  ...provider.capabilities,
+                  agentSocket: { delivery: "bind-directory" as const },
+                },
+              })),
           }),
         ),
       );
@@ -255,16 +263,21 @@ describe("runtime-wired subsystem doctor", () => {
       const report = await Effect.runPromise(
         collectDoctorReport({
           options: {},
-          provider: Effect.succeed({ checks: [] }),
-          deprecations: Effect.succeed({ entries: [] }),
-          subsystems: (options) =>
-            subsystemDoctor(options).pipe(Effect.provide(wired), Effect.provide(DefaultSubsystemDoctorLayer)),
+          contexts: {},
+          table: [
+            independentSection({
+              id: "subsystems",
+              run: subsystemDoctor().pipe(Effect.provide(wired), Effect.provide(DefaultSubsystemDoctorLayer)),
+            }),
+          ],
         }).pipe(Effect.provide(Layer.succeed(ConfigService, configService(Effect.succeed(config), config)))),
       );
 
       // Then
-      const proxyCheck = report.subsystems.checks.find((check) => check.name === "router");
-      const sshCheck = report.subsystems.checks.find((check) => check.name === "ssh");
+      const proxyCheck = report.checks.find(
+        (check) => check.section === "subsystems" && check.name === "router",
+      );
+      const sshCheck = report.checks.find((check) => check.section === "subsystems" && check.name === "ssh");
       expect(proxyCheck).toMatchObject({
         status: "pass",
         context: { subsystemId: "traefik", ready: "true", state: "running" },
@@ -273,7 +286,7 @@ describe("runtime-wired subsystem doctor", () => {
         status: "pass",
         context: { subsystemId: "sidecar", ready: "true" },
       });
-      expect(mentionsUnavailableStub(report.subsystems)).toBe(false);
+      expect(mentionsUnavailableStub(report)).toBe(false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
@@ -304,15 +317,23 @@ describe("runtime-wired subsystem doctor", () => {
     const report = await Effect.runPromise(
       collectDoctorReport({
         options: { fix: true },
-        provider: Effect.succeed({ checks: [] }),
-        deprecations: Effect.succeed({ entries: [] }),
-        subsystems: (options) =>
-          subsystemDoctor(options).pipe(Effect.provide(wired), Effect.provide(DefaultSubsystemDoctorLayer)),
+        contexts: {},
+        table: [
+          independentSection({
+            id: "subsystems",
+            run: subsystemDoctor({ fix: true }).pipe(
+              Effect.provide(wired),
+              Effect.provide(DefaultSubsystemDoctorLayer),
+            ),
+          }),
+        ],
       }).pipe(Effect.provide(Layer.succeed(ConfigService, configService(Effect.succeed(config), config)))),
     );
 
     // Then
-    const proxyCheck = report.subsystems.checks.find((check) => check.name === "router");
+    const proxyCheck = report.checks.find(
+      (check) => check.section === "subsystems" && check.name === "router",
+    );
     expect(setupCalls).toBe(1);
     expect(proxyCheck).toMatchObject({
       status: "pass",
@@ -320,6 +341,6 @@ describe("runtime-wired subsystem doctor", () => {
     });
     expect(proxyCheck?.context.state).not.toBe("stopped");
     expect(proxyCheck?.context.fixError).toBeUndefined();
-    expect(mentionsUnavailableStub(report.subsystems)).toBe(false);
+    expect(mentionsUnavailableStub(report)).toBe(false);
   });
 });

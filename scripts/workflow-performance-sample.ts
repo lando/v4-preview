@@ -1,19 +1,20 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { managedPodmanSocketUrl } from "@lando/container-runtime/podman/managed-invocation";
+import type { FileSyncStatus } from "../core/src/cli/commands/setup/setup-inputs.ts";
+import { fileSyncStatusLine } from "../core/src/cli/commands/setup/setup-summary.ts";
 import { cleanupWorkflowPerformanceSample } from "./workflow-performance-cleanup.ts";
-import { recordPerformanceIsolation } from "./workflow-performance-isolation.ts";
-import { imagesFor, landofileFor } from "./workflow-performance-sample-config.ts";
-import { acquirePerformanceStores } from "./workflow-performance-stores.ts";
-
-import type { FileSyncStatus } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
-import { fileSyncStatusLine } from "../core/src/cli/command-specs/meta/setup-summary.ts";
 import type {
   WorkflowPerformanceCommand,
   WorkflowPerformanceCommandResult,
 } from "./workflow-performance-command.ts";
-import { workflowPerformanceDeadlineRunner } from "./workflow-performance-command.ts";
+import {
+  DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS,
+  workflowPerformanceDeadlineRunner,
+} from "./workflow-performance-command.ts";
 import { setupFileSyncStatusFromStdout } from "./workflow-performance-diagnostic.ts";
 import { withPodmanServiceEvidence } from "./workflow-performance-failure-evidence.ts";
+import { recordPerformanceIsolation } from "./workflow-performance-isolation.ts";
 import {
   buildMeasuredCommands,
   performanceCommand,
@@ -24,6 +25,8 @@ import {
 import type { WorkflowPerformanceLanePlan } from "./workflow-performance-plan.ts";
 import type { WorkflowPerformanceSample } from "./workflow-performance-report.ts";
 import { boundedPerformanceEvidence } from "./workflow-performance-report.ts";
+import { globalServicesFor, imagesFor, landofileFor } from "./workflow-performance-sample-config.ts";
+import { acquirePerformanceStores } from "./workflow-performance-stores.ts";
 
 type PreparedSample = {
   readonly stagedFixture?: WorkflowPerformanceSample["stagedFixture"];
@@ -144,11 +147,29 @@ const prepareSample = async (
   const podman = join(dataRoot, "runtime/bin/podman");
   for (const image of imagesFor(lane.id)) {
     const pulled = await runCommand(
-      performanceCommand("prepare:pre-pull", [podman, "--url", `unix://${socket}`, "pull", image], cwd, env),
+      performanceCommand(
+        "prepare:pre-pull",
+        [podman, "--url", managedPodmanSocketUrl(socket), "pull", image],
+        cwd,
+        env,
+      ),
     );
     if (pulled.exitCode !== 0) return { appRoot, env, failure: pulled, fileSyncStatus };
   }
-  if (lane.id === "warm-stop-start" || lane.id === "unchanged-rebuild" || lane.fixtureFamily !== undefined) {
+  const globalServices = globalServicesFor(lane.id);
+  if (globalServices.length > 0) {
+    const started = await runCommand(
+      performanceCommand(
+        "prepare:global",
+        [binary, "meta:global:start", ...globalServices.flatMap((service) => ["--service", service])],
+        cwd,
+        env,
+      ),
+    );
+    if (started.exitCode !== 0)
+      return { appRoot, env, failure: await withPodmanServiceEvidence(started), fileSyncStatus };
+  }
+  if (lane.preparation.includes("prepare-running-app") || lane.fixtureFamily !== undefined) {
     const started = await runCommand(performanceCommand("prepare:start", [binary, "start"], appRoot, env));
     if (started.exitCode !== 0)
       return {
@@ -169,7 +190,7 @@ const prepareSample = async (
         ),
         performanceCommand(
           "prepare:snapshot",
-          [binary, "db:snapshot", "--service", "database", "--label", "workflow-perf-prepared", "--yes"],
+          [binary, "db:snapshot", "--service", "database", "--label", "workflow-perf-prepared"],
           appRoot,
           env,
         ),
@@ -197,7 +218,12 @@ export const runWorkflowPerformanceSample = async (
     runtimeRoot: stores.runtimeRoot,
   };
   await recordPerformanceIsolation("before-prepare", isolationRoots);
-  const runCommand = workflowPerformanceDeadlineRunner(input);
+  const runCommand = workflowPerformanceDeadlineRunner({
+    ...input,
+    ...(input.lane.id === "drupal-journey" && input.sampleTimeoutMs === undefined
+      ? { sampleTimeoutMs: DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS }
+      : {}),
+  });
   let acquired: PreparedSample | undefined;
   let prepared: PreparedSample;
   try {
@@ -264,13 +290,16 @@ export const runWorkflowPerformanceSample = async (
     appRoot: prepared.appRoot,
     results: measured,
   });
+  const globalServices = globalServicesFor(input.lane.id);
   const sample: WorkflowPerformanceSample = {
     ...(acquired?.stagedFixture === undefined ? {} : { stagedFixture: acquired.stagedFixture }),
     index: input.index,
     key: input.key,
     outcome:
       steps.length === commands.length && steps.every((step) => step.exitCode === 0) ? "passed" : "failed",
-    resetCondition: "fresh Lando config, data, cache, app, and owned volume identities; images pre-pulled",
+    resetCondition: `fresh Lando config, data, cache, app, and owned volume identities; images pre-pulled${
+      globalServices.length === 0 ? "" : `; global ${globalServices.join(", ")} started`
+    }`,
     steps,
   };
   const cleanupFailures = await cleanupWorkflowPerformanceSample(

@@ -1,19 +1,14 @@
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
+import { isPlaceholderCoreVersion } from "@lando/engine/version";
 import { UpdateManifestSchema } from "@lando/sdk/schema";
+import { Schema } from "effect";
 import { buildUpdateManifest, updateChannelForReleaseVersion } from "../../../scripts/build-update-manifest";
-import { checkDeprecationReleaseGate } from "../../../scripts/check-deprecations";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms";
-import {
-  isPlaceholderCoreVersion,
-  resolveCompiledBinaryVersion,
-} from "../../../scripts/compiled-binary-version.ts";
+import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
 import { releasePackageNames } from "../../../scripts/prepare-npm-dev-packages";
 import {
   RELEASE_STAGES,
@@ -22,11 +17,11 @@ import {
   runRelease,
 } from "../../../scripts/release";
 import { generateReleaseSboms } from "../../../scripts/release-sbom";
+import { kitAssetNames } from "../../src/plugins/authoring-kit/catalog.ts";
+import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
 
 type ReleaseStage = (typeof RELEASE_STAGES)[number];
-
-const passingDeprecationGate = async () => ({ ok: true as const, offenders: [] });
 
 const passingManifestGate = async () => ({ ok: true as const, violations: [] });
 
@@ -48,6 +43,12 @@ const withReleaseFixtureRoot = async (run: (root: string) => Promise<void>): Pro
 const writeFixtureFile = async (root: string, path: string, content: string): Promise<void> => {
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), content, "utf8");
+};
+
+// These stage tests mock compilation. The SBOM acceptance test uses a real executable.
+const writeSbomBinaryFixture = async (root: string) => {
+  const kit = await loadWorkspaceAuthoringKit({ target: "linux-x64" });
+  await writeFixtureFile(root, "dist/lando-linux-x64", kitAssetNames(kit.descriptor.digest).archive);
 };
 
 const writeInstallerPublishFixtureFiles = async (root: string): Promise<void> => {
@@ -91,9 +92,9 @@ describe("release orchestrator", () => {
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-token",
     ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.githubusercontent.com/request",
     GITHUB_REF: "refs/tags/v4.0.0-beta.1",
-    GITHUB_REPOSITORY: "AaronFeledy/core4",
+    GITHUB_REPOSITORY: "lando/v4-preview",
     GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
-    GITHUB_WORKFLOW_REF: "AaronFeledy/core4/.github/workflows/release.yml@refs/tags/v4.0.0-beta.1",
+    GITHUB_WORKFLOW_REF: "lando/v4-preview/.github/workflows/release.yml@refs/tags/v4.0.0-beta.1",
   };
   const windowsSigningEnv = {
     LANDO_RELEASE_WINDOWS_CERTIFICATE: "certs/windows-release.pfx",
@@ -112,7 +113,6 @@ describe("release orchestrator", () => {
     };
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       env: localRehearsalEnv,
@@ -149,6 +149,26 @@ describe("release orchestrator", () => {
       "14-publish",
     ]);
     expect(observed).toEqual(RELEASE_STAGES.map((stage) => stage.id));
+  });
+
+  test("the typecheck stage runs tsc, not the everyday bun check", async () => {
+    const commands: ReadonlyArray<string>[] = [];
+    await releaseStage("3-typecheck").run({
+      target: "all",
+      env: {},
+      localRehearsal: false,
+      runner: {
+        spawn: async ({ cmd }) => {
+          commands.push(cmd);
+        },
+        shell: async () => {
+          throw new Error("unexpected shell command");
+        },
+      },
+      logger: () => {},
+      now: () => 0,
+    });
+    expect(commands).toEqual([["bun", "run", "typecheck:tsc"]]);
   });
 
   test.each([undefined, ""])(
@@ -221,7 +241,6 @@ describe("release orchestrator", () => {
     const release = runRelease({
       throughStage: "2-container-helper",
       env: {},
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       runner: {
         spawn: async ({ stageId }) => {
@@ -248,7 +267,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "all",
         env: localRehearsalEnv,
@@ -286,7 +304,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: async () => ({
           ok: false,
           violations: [{ key: "linux-x64", message: "sizeBytes must be a positive integer, got 0" }],
@@ -317,7 +334,6 @@ describe("release orchestrator", () => {
     const observed: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       // Intentionally no manifestGate override: exercise the real default gate.
       target: "all",
       throughStage: "3-typecheck",
@@ -342,7 +358,6 @@ describe("release orchestrator", () => {
     const shellStages: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "12-manifest",
@@ -385,7 +400,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "6-schema-artifacts",
@@ -412,7 +426,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "6-schema-artifacts",
@@ -437,7 +450,6 @@ describe("release orchestrator", () => {
 
     // When
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       throughStage: "8-compile",
@@ -462,7 +474,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       env: localRehearsalEnv,
@@ -517,7 +528,7 @@ describe("release orchestrator", () => {
           released: "2026-06-17T12:00:00.000Z",
           minimum: "4.0.0-alpha.1",
           distDir: "dist",
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           allowMissingBinaries: true,
         });
         const decoded = Schema.decodeUnknownSync(UpdateManifestSchema)(manifest, {
@@ -533,17 +544,17 @@ describe("release orchestrator", () => {
             .sort(),
         );
         expect(decoded.binaries["linux-x64"]).toEqual({
-          url: "https://github.com/AaronFeledy/core4/releases/download/v4.0.0-next.2/lando-linux-x64",
+          url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/lando-linux-x64",
           sha256: sha256Text("linux-x64 artifact"),
           size: "linux-x64 artifact".length,
         });
         expect(decoded.binaries["windows-x64"].sha256).toBe("0".repeat(64));
         expect(decoded.binaries["windows-x64"].size).toBe(0);
         expect(decoded.checksums).toEqual({
-          url: "https://github.com/AaronFeledy/core4/releases/download/v4.0.0-next.2/SHA256SUMS",
-          signature: "https://github.com/AaronFeledy/core4/releases/download/v4.0.0-next.2/SHA256SUMS.sig",
+          url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS",
+          signature: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS.sig",
         });
-        expect(decoded.notes).toBe("https://github.com/AaronFeledy/core4/releases/tag/v4.0.0-next.2");
+        expect(decoded.notes).toBe("https://github.com/lando/v4-preview/releases/tag/v4.0.0-next.2");
       });
     });
   });
@@ -599,7 +610,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "all",
       env: localRehearsalEnv,
@@ -645,7 +655,6 @@ describe("release orchestrator", () => {
   test("non-local release fails closed for missing platform signing credentials", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -673,7 +682,6 @@ describe("release orchestrator", () => {
     const windowsCommands: Array<ReadonlyArray<string>> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -688,7 +696,6 @@ describe("release orchestrator", () => {
     });
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -711,7 +718,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "10-sign",
@@ -762,7 +768,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -813,7 +818,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -843,7 +847,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "11-notarize",
@@ -875,7 +878,6 @@ describe("release orchestrator", () => {
   test("wraps macOS signing command failures in tagged release errors", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -899,7 +901,6 @@ describe("release orchestrator", () => {
   test("non-local release fails closed when provenance credentials are missing", async () => {
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "13-provenance-sbom",
@@ -928,7 +929,6 @@ describe("release orchestrator", () => {
     ]) {
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -952,7 +952,6 @@ describe("release orchestrator", () => {
       const shellStages: Array<{ stageId: string; script: string }> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "12-manifest",
@@ -988,7 +987,6 @@ describe("release orchestrator", () => {
       const shellStages: Array<{ stageId: string; script: string }> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "12-manifest",
@@ -1091,7 +1089,6 @@ describe("release orchestrator", () => {
       const provenanceCommands: Array<ReadonlyArray<string>> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "all",
         throughStage: "13-provenance-sbom",
@@ -1131,7 +1128,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1152,7 +1149,6 @@ describe("release orchestrator", () => {
       const spawnStages: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1185,7 +1181,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1226,7 +1221,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1249,7 +1244,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1272,7 +1267,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1295,7 +1290,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1318,7 +1313,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1341,7 +1336,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1365,7 +1360,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1400,7 +1394,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1439,7 +1432,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1474,7 +1466,7 @@ describe("release orchestrator", () => {
       });
       expect(mismatchedVerifyCommand).toContain("--certificate-identity-regexp");
       expect(mismatchedVerifyCommand).toContain(
-        "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+        "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
       );
       expect(mismatchedVerifyCommand).toContain("--certificate-oidc-issuer");
       expect(mismatchedVerifyCommand).toContain("https://token.actions.githubusercontent.com");
@@ -1485,7 +1477,6 @@ describe("release orchestrator", () => {
       const releaseNoteScripts: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "13-provenance-sbom",
@@ -1523,7 +1514,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1546,7 +1537,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1572,7 +1563,6 @@ describe("release orchestrator", () => {
 
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "13-provenance-sbom",
@@ -1651,7 +1641,7 @@ describe("release orchestrator", () => {
           "scripts/install/trust/lando-release-cosign.pub",
           "fixture cosign root\n",
         );
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
         await withFixtureCwd(root, async () => {
@@ -1698,7 +1688,7 @@ describe("release orchestrator", () => {
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
         await writeFixtureFile(root, "dist/lando-linux-arm64", "linux-arm64 artifact");
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-0.0.0.tgz", "library archive");
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
@@ -1749,7 +1739,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/lando-library-4.0.0-beta.1.tgz", "library archive");
         await writeFixtureFile(root, "dist/release-artifacts.json", '{"schemaVersion":1,"artifacts":{}}');
 
@@ -1790,10 +1780,10 @@ describe("release orchestrator", () => {
           { name: "lando-linux-x64", digest: { sha256: binaryEntry.sha256 } },
         ]);
         expect(provenance.predicate.runDetails.builder.id).toBe(
-          "https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/v4.0.0-beta.1",
+          "https://github.com/lando/v4-preview/.github/workflows/release.yml@refs/tags/v4.0.0-beta.1",
         );
         expect(provenance.predicate.buildDefinition.resolvedDependencies[0].uri).toBe(
-          "git+https://github.com/AaronFeledy/core4@refs/tags/v4.0.0-beta.1",
+          "git+https://github.com/lando/v4-preview@refs/tags/v4.0.0-beta.1",
         );
         expect(provenance.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit).toBe(
           "0123456789abcdef0123456789abcdef01234567",
@@ -1820,7 +1810,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1843,7 +1833,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -1860,7 +1850,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(
           root,
           "dist/release-artifacts.json",
@@ -1897,7 +1887,7 @@ describe("release orchestrator", () => {
 
     test("SBOM generation can complete manifest entries created before stage 12", async () => {
       await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(
           root,
           "dist/release-artifacts.json",
@@ -1929,7 +1919,7 @@ describe("release orchestrator", () => {
 
       await withReleaseFixtureRoot(async (root) => {
         await writeInstallerPublishFixtureFiles(root);
-        await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+        await writeSbomBinaryFixture(root);
         await writeFixtureFile(root, "dist/orphan-sbom.cdx.json", sbom);
         await writeFixtureFile(
           root,
@@ -1977,7 +1967,6 @@ describe("release orchestrator", () => {
       const logs: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "12-manifest",
@@ -2024,7 +2013,7 @@ describe("release orchestrator", () => {
           "cosign",
           "verify-blob",
           "--certificate-identity-regexp",
-          "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$",
+          "^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$",
           "--certificate-oidc-issuer",
           "https://token.actions.githubusercontent.com",
           "--signature",
@@ -2043,7 +2032,6 @@ describe("release orchestrator", () => {
       const signedBinaries: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2068,7 +2056,6 @@ describe("release orchestrator", () => {
       const signedBinaries: Array<string> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2093,7 +2080,6 @@ describe("release orchestrator", () => {
       const signingCommands: Array<ReadonlyArray<string>> = [];
 
       await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "10-sign",
@@ -2136,7 +2122,6 @@ describe("release orchestrator", () => {
     test("maps signtool and cosign failures to the signing stage", async () => {
       await expect(
         runRelease({
-          deprecationGate: passingDeprecationGate,
           manifestGate: passingManifestGate,
           target: "binary",
           throughStage: "10-sign",
@@ -2187,7 +2172,6 @@ describe("release orchestrator", () => {
 
     await expect(
       runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "library",
         throughStage: "14-publish",
@@ -2210,7 +2194,6 @@ describe("release orchestrator", () => {
     ).toBe(false);
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "14-publish",
@@ -2229,7 +2212,6 @@ describe("release orchestrator", () => {
     );
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "library",
       throughStage: "14-publish",
@@ -2597,7 +2579,6 @@ describe("release orchestrator", () => {
 
       // When: the orchestrator reaches Windows compilation.
       const failure = await runRelease({
-        deprecationGate: passingDeprecationGate,
         manifestGate: passingManifestGate,
         target: "binary",
         throughStage: "8-compile",
@@ -2685,7 +2666,7 @@ describe("release orchestrator", () => {
       now: () => 0,
     });
 
-    // Then: dependency installation, compilation, and sanitization run normally.
+    // Then: dependency installation and compilation run normally.
     expect(commands).toEqual([
       ["bun", "install", "--frozen-lockfile", "--os=*", "--cpu=*"],
       ["bun", "run", "check:compiled-binary-notices"],
@@ -2700,7 +2681,6 @@ describe("release orchestrator", () => {
         "--minify",
         "--sourcemap=external",
       ],
-      ["bun", "run", "scripts/sanitize-compiled-binary.ts", "./dist/lando-linux-x64"],
     ]);
   });
 
@@ -2709,7 +2689,6 @@ describe("release orchestrator", () => {
     const logs: Array<string> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2733,7 +2712,7 @@ describe("release orchestrator", () => {
       "6-schema-artifacts",
       "8-compile",
     ]);
-    expect(spawnStages.at(-2)?.cmd).toEqual([
+    expect(spawnStages.at(-1)?.cmd).toEqual([
       "bun",
       "run",
       "scripts/build-compiled-binary.ts",
@@ -2744,12 +2723,6 @@ describe("release orchestrator", () => {
       "--minify",
       "--sourcemap=external",
     ]);
-    expect(spawnStages.at(-1)?.cmd).toEqual([
-      "bun",
-      "run",
-      "scripts/sanitize-compiled-binary.ts",
-      "./dist/lando-windows-x64.exe",
-    ]);
     expect(spawnStages.some(({ cmd }) => cmd.includes("linux-x64"))).toBe(false);
     expect(logs.some((line) => line.includes("10-sign"))).toBe(false);
   });
@@ -2759,7 +2732,6 @@ describe("release orchestrator", () => {
     let now = 0;
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2780,21 +2752,18 @@ describe("release orchestrator", () => {
     expect(compileCommands.map(({ cmd }) => cmd)).toEqual([
       ["bun", "install", "--frozen-lockfile", "--os=*", "--cpu=*"],
       ["bun", "run", "check:compiled-binary-notices"],
-      ...CI_PLATFORMS.flatMap((platform) => {
+      ...CI_PLATFORMS.map((platform) => {
         const outfile = `./dist/lando-${platform.id}${platform.id.startsWith("windows-") ? ".exe" : ""}`;
         return [
-          [
-            "bun",
-            "run",
-            "scripts/build-compiled-binary.ts",
-            "--target",
-            platform.bunTarget,
-            "--outfile",
-            outfile,
-            "--minify",
-            "--sourcemap=external",
-          ],
-          ["bun", "run", "scripts/sanitize-compiled-binary.ts", outfile],
+          "bun",
+          "run",
+          "scripts/build-compiled-binary.ts",
+          "--target",
+          platform.bunTarget,
+          "--outfile",
+          outfile,
+          "--minify",
+          "--sourcemap=external",
         ];
       }),
     ]);
@@ -2812,7 +2781,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2840,7 +2808,6 @@ describe("release orchestrator", () => {
     const spawnStages: Array<{ stageId: string; cmd: ReadonlyArray<string> }> = [];
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2872,7 +2839,6 @@ describe("release orchestrator", () => {
   test("compile stage reports duration and fails the linux-x64 cold-build budget", async () => {
     let now = 0;
     const failure = await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "8-compile",
@@ -2910,7 +2876,6 @@ describe("release orchestrator", () => {
     let now = 0;
 
     await runRelease({
-      deprecationGate: passingDeprecationGate,
       manifestGate: passingManifestGate,
       target: "binary",
       throughStage: "11-notarize",
@@ -2933,149 +2898,5 @@ describe("release orchestrator", () => {
     expect(compileDurationIndex).toBeGreaterThanOrEqual(0);
     expect(signingSkipIndex).toBeGreaterThan(compileDurationIndex);
     expect(notarizeSkipIndex).toBeGreaterThan(compileDurationIndex);
-  });
-
-  describe("deprecation gate", () => {
-    test("runs the deprecation gate after codegen and before type-check", async () => {
-      const events: Array<string> = [];
-
-      await runRelease({
-        target: "all",
-        env: localRehearsalEnv,
-        deprecationGate: async () => {
-          events.push("deprecation-gate");
-          return { ok: true, offenders: [] };
-        },
-        runner: {
-          spawn: async ({ stageId }) => {
-            events.push(stageId);
-          },
-          shell: async ({ stageId }) => {
-            events.push(stageId);
-          },
-        },
-        logger: () => {},
-      });
-
-      const codegenIndex = events.indexOf("1-codegen");
-      const gateIndex = events.indexOf("deprecation-gate");
-      const helperIndex = events.indexOf("2-container-helper");
-      const typecheckIndex = events.indexOf("3-typecheck");
-      expect(codegenIndex).toBeGreaterThanOrEqual(0);
-      expect(gateIndex).toBe(codegenIndex + 1);
-      expect(helperIndex).toBe(gateIndex + 1);
-      expect(typecheckIndex).toBe(helperIndex + 1);
-    });
-
-    test("blocks the release when a deprecation removeIn has arrived (synthetic fixture)", async () => {
-      await withReleaseFixtureRoot(async (root) => {
-        await writeFixtureFile(
-          root,
-          "sdk/src/public.ts",
-          `
-            import { Effect } from "effect";
-            import { markDeprecated } from "@lando/sdk/services";
-            const staleNotice = { since: "4.1.0", removeIn: "5.0.0", note: "Use newApi instead." };
-            /** @deprecated Deprecated since 4.1.0; remove in 5.0.0. Use newApi instead. */
-            export const staleApi = markDeprecated(staleNotice, "staleApi", () => Effect.succeed("ok"));
-          `,
-        );
-
-        const failure = await runRelease({
-          target: "all",
-          throughStage: "3-typecheck",
-          env: {},
-          deprecationGate: ({ env }) =>
-            checkDeprecationReleaseGate({
-              root,
-              targetRelease: "5.0.0",
-              releasedOrPending: ["4.1.0", "4.2.0", "5.0.0", "5.1.0"],
-              env,
-            }),
-          runner: {
-            spawn: async () => {},
-            shell: async () => {},
-          },
-          logger: () => {},
-        }).then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-
-        expect(failure).toMatchObject({ _tag: "ReleaseStageError", stageId: "deprecation-gate" });
-        const cause = (failure as { cause: Error }).cause;
-        expect(cause).toBeInstanceOf(Error);
-        const message = cause.message;
-        expect(message).toContain("staleApi");
-        expect(message).toContain("sdk/src/public.ts");
-        expect(message).toContain("removeIn=5.0.0");
-        expect(message).toContain("Remove staleApi before releasing 5.0.0");
-      });
-    });
-
-    test("formats each blocked surface with file, removeIn, and the removal action", async () => {
-      const failure = await runRelease({
-        target: "all",
-        throughStage: "3-typecheck",
-        env: {},
-        deprecationGate: async () => ({
-          ok: false,
-          offenders: [
-            {
-              file: "/tmp/example/sdk/src/public.ts",
-              line: 7,
-              exportName: "staleApi",
-              reason: "DeprecationStaleError: surface is still present at removeIn 5.0.0",
-              removeIn: "5.0.0",
-              expectedAction: "Remove staleApi before releasing 5.0.0; its removeIn (5.0.0) has arrived.",
-            },
-          ],
-        }),
-        runner: {
-          spawn: async () => {},
-          shell: async () => {},
-        },
-        logger: () => {},
-      }).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-
-      expect(failure).toMatchObject({
-        _tag: "ReleaseStageError",
-        stageId: "deprecation-gate",
-        artifactFamily: "binary+library",
-        commandSummary: "bun run scripts/check-deprecations.ts",
-      });
-      const message = (failure as { cause: Error }).cause.message;
-      expect(message).toContain("staleApi");
-      expect(message).toContain("public.ts:7");
-      expect(message).toContain("removeIn=5.0.0");
-      expect(message).toContain("Remove staleApi before releasing 5.0.0; its removeIn (5.0.0) has arrived.");
-    });
-
-    test("runs the same deprecation gate in local rehearsal and CI release mode", async () => {
-      const calls: Array<boolean> = [];
-      const recordingGate = (localRehearsal: boolean) => async () => {
-        calls.push(localRehearsal);
-        return { ok: true as const, offenders: [] };
-      };
-
-      for (const local of [true, false]) {
-        await runRelease({
-          target: "all",
-          throughStage: "3-typecheck",
-          env: local ? { LOCAL_REHEARSAL: "1" } : {},
-          deprecationGate: recordingGate(local),
-          runner: {
-            spawn: async () => {},
-            shell: async () => {},
-          },
-          logger: () => {},
-        });
-      }
-
-      expect(calls).toEqual([true, false]);
-    });
   });
 });

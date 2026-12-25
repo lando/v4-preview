@@ -1,23 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest, type RecipeOptionValue } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { sveltekitDecomposer } from "../../src/recipes/builtin/sveltekit/decomposer.ts";
-import { sveltekitRecipeSource, sveltekitRecipeYaml } from "../../src/recipes/builtin/sveltekit/manifest.ts";
-import {
-  SVELTEKIT_CONTENT_DIGEST,
-  sveltekitDefaults,
-  sveltekitProducer,
-  sveltekitSnapshot,
-} from "../../src/recipes/builtin/sveltekit/snapshot.ts";
-import { parseRecipeYaml } from "../../src/recipes/manifest/parser.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: sveltekitDecomposer,
+  defaults: sveltekitDefaults,
+  producer: sveltekitProducer,
+  snapshot: sveltekitSnapshot,
+  contentDigest: SVELTEKIT_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("sveltekit");
 
 const defaults = { ...sveltekitDefaults };
 const alternatives = { node: "22", adapter: "auto", database: "postgres" };
@@ -28,16 +25,10 @@ const decomposer = sveltekitDecomposer({ redactor: createStandaloneRedactor("sec
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: sveltekitProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(
-  Effect.runSync(parseRecipeYaml({ source: sveltekitRecipeSource, content: sveltekitRecipeYaml })),
-);
 
 describe("sveltekit decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -68,19 +59,25 @@ describe("sveltekit decomposition", () => {
           type: "node:{{ recipe.node }}",
           port: 5173,
           environment: { SVELTEKIT_ADAPTER: "{{ recipe.adapter }}" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
       },
       tooling: {
         svelte: {
           service: "web",
           description: "Run the Svelte CLI inside the web service.",
-          cmds: ["npx svelte-kit"],
+          cmd: [":node-local", "svelte-kit"],
+          wrapper: true,
         },
-        npm: { service: "web", description: "Run npm inside the web service.", cmds: ["npm"] },
+        dev: {
+          service: "web",
+          description: "Run the Vite dev server on the address Lando publishes.",
+          cmd: [":node-local", "vite", "dev", "--host", "0.0.0.0", "--port", "5173", "--strictPort"],
+          wrapper: true,
+        },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -93,10 +90,10 @@ describe("sveltekit decomposition", () => {
     )(authoringOf(withDatabase));
     expect(Object.keys(authoring.services)).toEqual(["web", "database"]);
     expect<unknown>(authoring.services.database).toEqual({ type: "{{ recipe.database }}" });
-    const web = Schema.decodeUnknownSync(Schema.Struct({ dependsOn: Schema.optionalKey(Schema.Unknown) }))(
+    const web = Schema.decodeUnknownSync(Schema.Struct({ depends_on: Schema.optionalKey(Schema.Unknown) }))(
       authoring.services.web,
     );
-    expect<unknown>(web.dependsOn).toEqual(["database"]);
+    expect<unknown>(web.depends_on).toEqual(["database"]);
   });
 
   test("preserves authoring data when only Node and adapter tokens vary", () => {
@@ -105,7 +102,7 @@ describe("sveltekit decomposition", () => {
 
   test("tolerates the app-name answer the translator forwards alongside declared options", () => {
     const result = decompose({ ...defaults, name: "probe" });
-    expect(result.provenance.options).toEqual({ ...defaults, name: "probe" });
+    expect(result.provenance.options).toEqual(defaults);
     expect(authoringOf({ ...defaults, name: "probe" })).toEqual(authoringOf(defaults));
   });
 
@@ -127,31 +124,21 @@ describe("sveltekit decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+    expect(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(
-      SVELTEKIT_CONTENT_DIGEST,
-    );
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(SVELTEKIT_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(sveltekitSnapshot);
-    expect(sveltekitSnapshot.identity.contentDigest).toBe(
-      "sha256:f8a23c071d0f1b1528573a6514c9927ab5f2a64a286be3d5a7e58f9c5bfec469",
-    );
+    expect(sveltekitSnapshot.identity.contentDigest).toBe(SVELTEKIT_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives, withDatabase])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(sveltekitSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(sveltekitSnapshot, options, decompose(options)),
   );
 });

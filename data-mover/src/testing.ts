@@ -1,13 +1,21 @@
-import { Effect, Stream } from "effect";
-
-import { SnapshotNotFoundError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppIdentity, type DataTransferSpec, planAppIdentity } from "@lando/sdk/schema";
+import { DataTransferError, SnapshotNotFoundError } from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  type AppIdentity,
+  type DataEndpoint,
+  type DataTransferSpec,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { DataMover, type DataMoverShape } from "@lando/sdk/services";
+import { collectVerifiedStream, mapVerifiedStreamFailures } from "@lando/sdk/verified-stream";
+import { Effect, Stream } from "effect";
+import { singleDelivery } from "./single-delivery.ts";
 
 export interface TestDataMoverHandle {
   readonly service: DataMoverShape;
   readonly transfers: () => Effect.Effect<ReadonlyArray<DataTransferSpec>>;
   readonly streams: () => Effect.Effect<ReadonlyArray<DataTransferSpec>>;
+  readonly reads: () => Effect.Effect<ReadonlyArray<DataEndpoint>>;
 }
 
 export const makeTestDataMover = (
@@ -15,6 +23,7 @@ export const makeTestDataMover = (
 ): TestDataMoverHandle => {
   const transfers: DataTransferSpec[] = [];
   const streams: DataTransferSpec[] = [];
+  const reads: DataEndpoint[] = [];
 
   const service = DataMover.of({
     transfer: (spec) =>
@@ -22,13 +31,38 @@ export const makeTestDataMover = (
         transfers.push(spec);
         return { accelerated: false, sizeBytes: 0 };
       }),
-    transferStream: (spec) =>
+    prepareServiceTransfer: ({ body, ...spec }) =>
+      collectVerifiedStream({ body }).pipe(
+        mapVerifiedStreamFailures(
+          (error) =>
+            new DataTransferError({
+              message: error.message,
+              operation: "stage",
+              cause: error,
+              remediation: error.remediation,
+            }),
+        ),
+        Effect.flatMap(({ sizeBytes, sha256 }) =>
+          singleDelivery(
+            Effect.sync(() => {
+              transfers.push(spec);
+              return { accelerated: true, sizeBytes, digest: sha256 };
+            }),
+          ).pipe(Effect.map((deliver) => ({ sizeBytes, digest: sha256, deliver }))),
+        ),
+      ),
+    transferWithProgress: (spec) =>
       Stream.suspend(() => {
         streams.push(spec);
         return Stream.make(
           { phase: "started" as const, transferredBytes: 0 },
           { phase: "completed" as const, transferredBytes: 0 },
         );
+      }),
+    read: (from) =>
+      Stream.suspend(() => {
+        reads.push(from);
+        return Stream.empty;
       }),
     snapshot: (store) => Effect.succeed({ id: `test-${store.store}`, store, ownerKey: owner.ownerKey }),
     restore: () => Effect.void,
@@ -51,6 +85,7 @@ export const makeTestDataMover = (
     service,
     transfers: () => Effect.succeed([...transfers]),
     streams: () => Effect.succeed([...streams]),
+    reads: () => Effect.succeed([...reads]),
   };
 };
 

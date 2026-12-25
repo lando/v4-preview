@@ -1,29 +1,69 @@
-import { Result } from "effect";
-
 import { SqlServiceAmbiguousError, SqlServiceNotFoundError } from "@lando/sdk/errors";
-import type { DatabaseConnection } from "@lando/sdk/schema";
+import {
+  type DatabaseConnection,
+  type ServicePlan,
+  canonicalSqlitePath,
+  clonedServiceParent,
+} from "@lando/sdk/schema";
+import { Result } from "effect";
 
 import { type SqlFamily, familyFromServiceType } from "./families.ts";
 
-export type SqlTarget = {
+export type SqlServerTarget = {
+  readonly kind: "server";
   readonly name: string;
   readonly type: string;
   readonly family: SqlFamily;
 };
 
+export type SqlFileTarget = {
+  readonly kind: "file";
+  readonly name: string;
+  readonly type: string;
+  readonly family: "sqlite";
+  readonly path: string;
+};
+
+export type SqlTarget = SqlServerTarget | SqlFileTarget;
+
 export type SqlTargetPlan = {
   readonly services: Readonly<
-    Record<string, { readonly name: string; readonly type: string; readonly connection?: DatabaseConnection }>
+    Record<
+      string,
+      {
+        readonly name: string;
+        readonly type: string;
+        readonly family?: SqlFamily;
+        readonly connection?: DatabaseConnection;
+        readonly sqlite?: { readonly path: string };
+        readonly provenance?: ServicePlan["provenance"];
+      }
+    >
   >;
 };
 
-const NOT_FOUND_REMEDIATION = "Add a mysql, mariadb, postgres, mongodb, or mssql service.";
+export const NOT_FOUND_REMEDIATION = "Add a mysql, mariadb, postgres, mongodb, mssql, or sqlite service.";
 
 export const sqlCandidates = (plan: SqlTargetPlan): ReadonlyArray<SqlTarget> =>
   Object.values(plan.services)
-    .flatMap((service) => {
-      const family = service.connection?.family ?? familyFromServiceType(service.type);
-      return family === undefined ? [] : [{ name: service.name, type: service.type, family }];
+    .flatMap((service): ReadonlyArray<SqlTarget> => {
+      // A cloned sidecar shares its parent's credentials; it is never a second
+      // database a user can choose between.
+      if (clonedServiceParent(service) !== undefined) return [];
+      const family = service.family ?? service.connection?.family ?? familyFromServiceType(service.type);
+      const server: ReadonlyArray<SqlTarget> =
+        family === undefined ? [] : [{ kind: "server", name: service.name, type: service.type, family }];
+      if (service.sqlite === undefined) return server;
+      return [
+        ...server,
+        {
+          kind: "file",
+          name: service.name,
+          type: service.type,
+          family: "sqlite",
+          path: canonicalSqlitePath(service.sqlite.path),
+        },
+      ];
     })
     .toSorted((left, right) => left.name.localeCompare(right.name));
 
@@ -49,8 +89,10 @@ export const resolveSqlTarget = (
   if (candidates.length === 0) return notFound(available, requested);
 
   if (requested !== undefined) {
-    const match = candidates.find((candidate) => candidate.name === requested);
-    return match === undefined ? notFound(available, requested) : Result.succeed(match);
+    const matches = candidates.filter((candidate) => candidate.name === requested);
+    const [match] = matches;
+    if (match === undefined) return notFound(available, requested);
+    if (matches.length === 1) return Result.succeed(match);
   }
 
   const [only] = candidates;

@@ -1,21 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Fiber, Layer, Queue, Schema, Stdio, Stream } from "effect";
-
-import { NotImplementedError } from "@lando/sdk/errors";
-import type { McpServeOptions } from "@lando/sdk/schema";
-import { EventService, type EventServiceShape, type LandoEvent } from "@lando/sdk/services";
-
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
-import { makeStdioClient } from "@lando/mcp/testing";
+import { makeStdioClient, testAppGenerations } from "@lando/mcp/testing";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { NotImplementedError } from "@lando/sdk/errors";
+import type { McpServeOptions } from "@lando/sdk/schema";
+import {
+  EventService,
+  type EventServiceShape,
+  HostEnvironment,
+  type LandoEvent,
+  RuntimeCwd,
+  StreamFrameSink,
+} from "@lando/sdk/services";
+import { Effect, Fiber, Layer, Queue, Schema, Stdio, Stream } from "effect";
 import { runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
-import { versionSpec } from "../../src/cli/command-specs/meta/version.ts";
-import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { versionSpec as typedVersionSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
+import { EmptyResultSchema, type LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { serviceLayer as mcpServiceLayer } from "../../src/mcp-command-executor.ts";
+
+const versionSpec: LandoCommandSpec = typedVersionSpec;
 
 const spec = (
   id: string,
@@ -55,6 +61,7 @@ const recordingEventLayer = (events: LandoEvent[]) => {
       return yield* Queue.unbounded<LandoEvent>();
     }),
     waitFor: () => Effect.never,
+    subscribeWithHistory: () => Effect.never,
     waitForAny: () => Effect.never,
     query: () => Effect.succeed([]),
   });
@@ -90,12 +97,15 @@ const dispatchAndCollectReplies = Effect.fnUntraced(
 describe("McpService.catalog", () => {
   test("lists the effective allowlist as tools", async () => {
     const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
       commandEntries: [
-        { spec: spec("app:info", () => Effect.succeed({})) },
-        { spec: spec("app:destroy", () => Effect.succeed({})) },
+        { kind: "command" as const, spec: spec("app:info", () => Effect.succeed({})) },
+        { kind: "command" as const, spec: spec("app:destroy", () => Effect.succeed({})) },
       ],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
     const catalog = await Effect.runPromise(
       Effect.gen(function* () {
@@ -108,10 +118,18 @@ describe("McpService.catalog", () => {
 
   test("lists tooling entries only when tooling is enabled and not denied", async () => {
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: spec("app:info", () => Effect.succeed({})) }],
-      toolingEntries: [{ spec: spec("app:php", () => Effect.succeed({})) } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: spec("app:info", () => Effect.succeed({})) }],
+      toolingEntries: [
+        {
+          kind: "tooling" as const,
+          spec: spec("app:php", () => Effect.succeed({})),
+        } satisfies McpCommandEntry,
+      ],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const catalog = await Effect.runPromise(
@@ -132,9 +150,12 @@ describe("McpService.serve", () => {
     const eventLayer = recordingEventLayer(events);
     const runtimeLayer = Layer.mergeAll(eventLayer, redactionLayer());
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: versionSpec }],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: versionSpec }],
       defaultAllowlist: [versionSpec.id],
-      runtimeLayer,
+      apps: testAppGenerations(runtimeLayer),
     };
     const layer = Layer.mergeAll(eventLayer, redactionLayer(), serviceLayer(config));
 
@@ -200,9 +221,12 @@ describe("McpService.serve", () => {
       ),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: failing }],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: failing }],
       defaultAllowlist: [failing.id],
-      runtimeLayer,
+      apps: testAppGenerations(runtimeLayer),
     };
     const layer = Layer.mergeAll(eventLayer, redactionLayer(), serviceLayer(config));
 
@@ -250,10 +274,18 @@ describe("McpService.serve", () => {
 
   test("dispatches tooling entries when tooling is enabled", async () => {
     const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
       commandEntries: [],
-      toolingEntries: [{ spec: spec("app:php", () => Effect.succeed({})) } satisfies McpCommandEntry],
+      toolingEntries: [
+        {
+          kind: "tooling" as const,
+          spec: spec("app:php", () => Effect.succeed({})),
+        } satisfies McpCommandEntry,
+      ],
       defaultAllowlist: [],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const replies = await Effect.runPromise(
@@ -267,12 +299,61 @@ describe("McpService.serve", () => {
     expect(replies[0]).toMatchObject({ ok: true });
   });
 
+  test("a built-in keeps its id from a same-id tooling task, as in CLI dispatch", async () => {
+    const ran: string[] = [];
+    const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [
+        {
+          kind: "command" as const,
+          spec: spec("app:info", () =>
+            Effect.sync(() => {
+              ran.push("built-in");
+              return {};
+            }),
+          ),
+        },
+      ],
+      toolingEntries: [
+        {
+          kind: "tooling" as const,
+          spec: spec("app:info", () =>
+            Effect.sync(() => {
+              ran.push("tooling");
+              return {};
+            }),
+          ),
+        },
+      ],
+      defaultAllowlist: ["app:info"],
+      apps: testAppGenerations(),
+    };
+
+    const replies = await Effect.runPromise(
+      dispatchAndCollectReplies({
+        config,
+        options: { transport: "stdio", tooling: true },
+        toolId: "app:info",
+      }),
+    );
+
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ ok: true });
+    expect(ran).toEqual(["built-in"]);
+  });
+
   test("rejects a denied tooling entry when tooling is enabled", async () => {
     let executed = false;
     const config: McpRuntimeConfigShape = {
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
       commandEntries: [],
       toolingEntries: [
         {
+          kind: "tooling" as const,
           spec: spec("app:php", () =>
             Effect.sync(() => {
               executed = true;
@@ -282,7 +363,7 @@ describe("McpService.serve", () => {
         },
       ],
       defaultAllowlist: [],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const replies = await Effect.runPromise(
@@ -307,9 +388,12 @@ describe("McpService.serve", () => {
       }),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: streaming } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: streaming } satisfies McpCommandEntry],
       defaultAllowlist: ["app:logs"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const program = Effect.gen(function* () {
@@ -346,9 +430,12 @@ describe("McpService.serve", () => {
       }),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: streaming } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: streaming } satisfies McpCommandEntry],
       defaultAllowlist: ["app:logs"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     // When
@@ -383,9 +470,12 @@ describe("McpService.serve", () => {
       }),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: streaming } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: streaming } satisfies McpCommandEntry],
       defaultAllowlist: ["app:logs"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     // When
@@ -415,9 +505,12 @@ describe("McpService.serve", () => {
       { resultSchema: Schema.Struct({ chunks: Schema.Array(Schema.Number) }) },
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: command } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: command } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     // When
@@ -441,7 +534,10 @@ describe("McpService.serve", () => {
 
     // Then
     expect(replies).toHaveLength(2);
-    expect(replies[0]).toMatchObject({ ok: false, error: { _tag: "McpTransportError" } });
+    expect(replies[0]).toMatchObject({
+      ok: true,
+      result: { ok: false, envelope: { error: { _tag: "McpTransportError" } } },
+    });
     expect(replies[1]).toMatchObject({ ok: true, result: { envelope: { result: { chunks: [1] } } } });
   });
 
@@ -451,9 +547,12 @@ describe("McpService.serve", () => {
       resultSchema: Schema.Struct({ note: Schema.String }),
     });
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: command } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: command } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     // When
@@ -468,7 +567,10 @@ describe("McpService.serve", () => {
 
     // Then
     expect(replies).toHaveLength(1);
-    expect(replies[0]).toMatchObject({ ok: false, error: { _tag: "McpTransportError" } });
+    expect(replies[0]).toMatchObject({
+      ok: true,
+      result: { ok: false, envelope: { error: { _tag: "McpTransportError" } } },
+    });
   });
 
   test("rejects exotic result hooks without executing them", async () => {
@@ -491,9 +593,12 @@ describe("McpService.serve", () => {
       { resultSchema: Schema.Unknown },
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: command } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: command } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     // When
@@ -502,7 +607,10 @@ describe("McpService.serve", () => {
     );
 
     // Then
-    expect(replies[0]).toMatchObject({ ok: false, error: { _tag: "McpTransportError" } });
+    expect(replies[0]).toMatchObject({
+      ok: true,
+      result: { ok: false, envelope: { error: { _tag: "McpTransportError" } } },
+    });
     expect(getterCalls).toBe(0);
     expect(toJsonCalls).toBe(0);
   });
@@ -510,9 +618,12 @@ describe("McpService.serve", () => {
   test("returns a failure envelope when a command dies", async () => {
     const dying = spec("app:info", () => Effect.die(new Error("boom")));
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: dying } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: dying } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const replies = await Effect.runPromise(
@@ -522,12 +633,19 @@ describe("McpService.serve", () => {
     expect(replies[0]).toMatchObject({ ok: true, result: { ok: false } });
   });
 
-  test("resolves command runtime cwd from per-call appPath", async () => {
-    const command = spec("app:info", () => RuntimeCwd.pipe(Effect.map((cwd) => ({ cwd }))));
+  test("resolves command runtime cwd from per-call appPath and captures session environment", async () => {
+    const command = spec("app:info", () =>
+      Effect.gen(function* () {
+        return { cwd: yield* RuntimeCwd, marker: (yield* HostEnvironment)?.LANDO_PATH_PROBE };
+      }),
+    );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: command } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env, LANDO_PATH_PROBE: "captured" },
+      commandEntries: [{ kind: "command" as const, spec: command } satisfies McpCommandEntry],
       defaultAllowlist: ["app:info"],
-      runtimeLayer: Layer.succeed(RuntimeCwd, "/session-root"),
+      apps: testAppGenerations(Layer.succeed(RuntimeCwd, "/session-root")),
     };
 
     const program = Effect.gen(function* () {
@@ -548,7 +666,7 @@ describe("McpService.serve", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({
       ok: true,
-      result: { envelope: { ok: true, result: { cwd: "/per-call-root" } } },
+      result: { envelope: { ok: true, result: { cwd: "/per-call-root", marker: "captured" } } },
     });
   });
 
@@ -569,9 +687,12 @@ describe("McpService.serve", () => {
       }),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: blocking } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: blocking } satisfies McpCommandEntry],
       defaultAllowlist: ["app:exec"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const program = Effect.gen(function* () {
@@ -598,7 +719,7 @@ describe("McpService.serve", () => {
     expect(outcome.replies).toBe(5);
   });
 
-  test("interrupts and finalizes in-flight calls when the transport closes", async () => {
+  test("interrupts and finalizes in-flight calls when the session is terminated", async () => {
     let finalized = false;
     const hanging = spec("app:exec", () =>
       Effect.never.pipe(
@@ -610,9 +731,12 @@ describe("McpService.serve", () => {
       ),
     );
     const config: McpRuntimeConfigShape = {
-      commandEntries: [{ spec: hanging } satisfies McpCommandEntry],
+      builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+      cwd: process.cwd(),
+      env: { ...process.env },
+      commandEntries: [{ kind: "command" as const, spec: hanging } satisfies McpCommandEntry],
       defaultAllowlist: ["app:exec"],
-      runtimeLayer: Layer.empty,
+      apps: testAppGenerations(),
     };
 
     const program = Effect.gen(function* () {
@@ -623,8 +747,8 @@ describe("McpService.serve", () => {
         .pipe(Effect.provideService(Stdio.Stdio, inmem.stdio), Effect.forkScoped);
       yield* inmem.push({ toolId: "app:exec" });
       yield* Effect.sleep("50 millis");
-      yield* inmem.close;
-      yield* Fiber.join(fiber);
+      // Stdin EOF would drain the call; terminating the session abandons it.
+      yield* Fiber.interrupt(fiber);
     }).pipe(Effect.scoped, Effect.provide(serviceLayer(config)));
 
     await Effect.runPromise(program);

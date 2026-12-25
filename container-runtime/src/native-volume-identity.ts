@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { Effect, Schema } from "effect";
-import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
-
 import { VolumeOperationError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppId, type PortablePath, VolumeIdentity } from "@lando/sdk/schema";
 import type { ExecResult, ProviderError } from "@lando/sdk/services";
-
+import { Effect, Schema } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
+import { dockerEngineIdentity } from "./engine-identity.ts";
+import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 import { VOLUME_WITNESS_MOUNT, volumeWitnessCommand } from "./volume-witness-helper.ts";
 
 export const NativeVolumeSchema = Schema.Struct({
@@ -43,11 +42,6 @@ export interface VolumeObservationProvider {
   ) => Effect.Effect<ExecResult, ProviderError>;
 }
 
-export interface NativeVolumeIdentityResolution {
-  readonly creationGeneration?: string;
-  readonly identity?: typeof VolumeIdentity.Type;
-}
-
 type WitnessTarget =
   | { readonly _tag: "mounted"; readonly target: MountedVolumeTarget }
   | { readonly _tag: "named" };
@@ -74,7 +68,8 @@ export const volumeObservationFailure = (
 
 export const volumeCoordinationKey = Effect.fnUntraced(
   function* (provider: VolumeObservationProvider, name: string) {
-    if (provider.endpointNamespace) return JSON.stringify([`endpoint:${provider.endpointNamespace}`, name]);
+    if (provider.endpointNamespace !== undefined)
+      return JSON.stringify([`endpoint:${provider.endpointNamespace}`, name]);
     const request = provider.api.request;
     if (request) {
       const info = yield* request({ method: "GET", path: "/info" });
@@ -82,10 +77,10 @@ export const volumeCoordinationKey = Effect.fnUntraced(
         return yield* Effect.fail(
           volumeObservationFailure(provider.providerId, "observeVolume", { status: info.status }),
         );
-      const daemon = yield* Schema.decodeUnknownEffect(
-        Schema.fromJsonString(Schema.Struct({ ID: Schema.optionalKey(Schema.NonEmptyString) })),
-      )(info.body);
-      if (daemon.ID) return JSON.stringify([daemon.ID, name]);
+      const daemon = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(info.body);
+      // Podman's compatibility ID changes on every request; the engine fingerprint does not.
+      const engine = dockerEngineIdentity(daemon, "");
+      if (engine !== undefined) return JSON.stringify([engine.fingerprint, name]);
     }
     return undefined;
   },

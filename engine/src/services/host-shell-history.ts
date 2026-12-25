@@ -1,12 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { Effect, Schema } from "effect";
-
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
+import { Effect, Schema } from "effect";
+import { CORE_VERSION } from "../version.ts";
 
 export const DEFAULT_SHELL_HISTORY_LIMIT = 1000;
 
@@ -17,7 +16,7 @@ const HistorySchema = Schema.Array(Schema.String);
 const ensureHistoryRoot = (path: string): Effect.Effect<void, StateStoreError> =>
   Effect.tryPromise({
     try: async () => {
-      await mkdir(dirname(path), { recursive: true });
+      await mkdir(dirname(path), { recursive: true, mode: 0o755 });
     },
     catch: (cause) =>
       new StateStoreError({
@@ -32,7 +31,7 @@ const ensureHistoryRoot = (path: string): Effect.Effect<void, StateStoreError> =
 const historyBucket = (path: string, limit: number, privateFileAccess: PrivateFileAccess) =>
   ensureHistoryRoot(path).pipe(
     Effect.flatMap(() =>
-      makeStateStore({ privateFileAccess }).open({
+      makeStateStore({ privateFileAccess, writer: CORE_VERSION }).open({
         root: { path: AbsolutePath.make(dirname(path)) },
         key: basename(path),
         schema: HistorySchema,

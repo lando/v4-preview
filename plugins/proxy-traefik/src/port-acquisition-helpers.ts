@@ -1,10 +1,7 @@
-import { Effect } from "effect";
-
 import { RouterPortPinMismatch } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
-import { type OccupiedPortHolderFields, fieldsFromPortHolder } from "./occupied-port-warning.ts";
-import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
 import {
   type AcquisitionFingerprint,
   type BindOutcome,
@@ -17,13 +14,13 @@ import {
   DESIRED_HTTP_PORT,
   LOOPBACK_HOST,
   classifyAcquisition,
-  isOurLoopbackForwarder,
   probeBind,
-  probeTcpOpen,
   uniquePorts,
 } from "./port-acquisition.ts";
-import { identifyAnyPortHolder, systemdUnitForPid } from "./preferred-host-ports-linux.ts";
-import type { TraefikProxyDependencies } from "./proxy-types.ts";
+import { type HolderLookup, holderOfFailedBind } from "./port-acquisition-holders.ts";
+import { ownedRouterPorts } from "./port-acquisition-ownership.ts";
+import { systemProcWalk } from "./proc-walk.ts";
+import type { TraefikProxyDependencies, TraefikStateObservation } from "./proxy-types.ts";
 import { normalizeRouterBindAddress } from "./router-bind-address.ts";
 
 export type ResolvedTryLists = {
@@ -38,8 +35,8 @@ export type ProbedAcquisition = {
   readonly https: ClassifyAcquisitionInput["https"];
   readonly httpBinds: Readonly<Record<number, BindOutcome>>;
   readonly httpsBinds: Readonly<Record<number, BindOutcome>>;
-  readonly httpHolders?: Readonly<Record<number, string>>;
-  readonly httpsHolders?: Readonly<Record<number, string>>;
+  /** Ports whose host bind succeeded but the Windows provider guest reports occupied. */
+  readonly guestOccupied?: ReadonlyArray<number>;
 };
 
 export type PersistedPair = {
@@ -50,18 +47,6 @@ export type PersistedPair = {
   readonly bindHttpPort?: number;
   readonly bindHttpsPort?: number;
 };
-
-const holderFieldsFor = (
-  port: number,
-  bind: BindOutcome,
-): Effect.Effect<OccupiedPortHolderFields | undefined> =>
-  bind.kind === "success"
-    ? Effect.succeed(undefined)
-    : Effect.promise(async () => {
-        const found = await identifyAnyPortHolder(port);
-        if (found === undefined) return undefined;
-        return fieldsFromPortHolder(found, await systemdUnitForPid(found.pid));
-      });
 
 export const fingerprintsEqual = (left: AcquisitionFingerprint, right: AcquisitionFingerprint): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
@@ -188,80 +173,91 @@ const completeOverrideBinds = (input: {
   return completed;
 };
 
-export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
+type CandidateBinds = Pick<ProbedAcquisition, "httpBinds" | "httpsBinds" | "guestOccupied">;
+
+/**
+ * Bind-probes the candidates, or only those in `only`. A partial probe's bind maps hold just the
+ * ports it probed, so it can answer questions about those ports but never choose a candidate.
+ */
+export const probeCandidates = Effect.fn("TraefikRouter.probeCandidates")(function* (
   dependencies: TraefikProxyDependencies,
   lists: ResolvedTryLists,
-): Effect.fn.Return<ProbedAcquisition, unknown> {
+  only?: ReadonlySet<number>,
+): Effect.fn.Return<CandidateBinds, unknown> {
+  const within = (ports: readonly number[]) =>
+    only === undefined ? ports : ports.filter((port) => only.has(port));
+  const httpPorts = within(uniquePorts(lists.httpTryList, DEFAULT_BACKEND_HTTP_TRY_LIST));
+  const httpsPorts = within(uniquePorts(lists.httpsTryList, DEFAULT_BACKEND_HTTPS_TRY_LIST));
   const override = dependencies.socketProxy?.classifyOverride;
   if (override !== undefined) {
     return {
-      http: override.http,
-      https: override.https,
       httpBinds: completeOverrideBinds({
-        tryList: uniquePorts(lists.httpTryList, DEFAULT_BACKEND_HTTP_TRY_LIST),
+        tryList: httpPorts,
         preferred: lists.httpTryList[0] ?? DESIRED_HTTP_PORT,
         scheme: override.http,
         binds: override.httpBinds,
       }),
       httpsBinds: completeOverrideBinds({
-        tryList: uniquePorts(lists.httpsTryList, DEFAULT_BACKEND_HTTPS_TRY_LIST),
+        tryList: httpsPorts,
         preferred: lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT,
         scheme: override.https,
         binds: override.httpsBinds,
       }),
     };
   }
+  yield* Effect.annotateCurrentSpan({
+    bindAddress: lists.bindAddress,
+    ports: httpPorts.length + httpsPorts.length,
+  });
   const probe = dependencies.probeBind ?? probeBind;
-  const httpBinds = {
-    ...(yield* probeTryList(
-      lists.bindAddress,
-      uniquePorts(lists.httpTryList, DEFAULT_BACKEND_HTTP_TRY_LIST),
-      probe,
-    )),
-  };
-  const httpsBinds = {
-    ...(yield* probeTryList(
-      lists.bindAddress,
-      uniquePorts(lists.httpsTryList, DEFAULT_BACKEND_HTTPS_TRY_LIST),
-      probe,
-    )),
-  };
+  const httpBinds = { ...(yield* probeTryList(lists.bindAddress, httpPorts, probe)) };
+  const httpsBinds = { ...(yield* probeTryList(lists.bindAddress, httpsPorts, probe)) };
   const guestOccupied = new Set(
     dependencies.paths.platform === "win32"
-      ? yield* dependencies.globalApp.occupiedPublishPorts?.(
-          uniquePorts(
-            uniquePorts(lists.httpTryList, DEFAULT_BACKEND_HTTP_TRY_LIST),
-            uniquePorts(lists.httpsTryList, DEFAULT_BACKEND_HTTPS_TRY_LIST),
-          ),
-        ) ?? Effect.succeed([])
+      ? yield* dependencies.globalApp.occupiedPublishPorts?.(uniquePorts(httpPorts, httpsPorts)) ??
+          Effect.succeed([])
       : [],
   );
   const guestOwned = yield* ownedRouterPorts(dependencies, [...guestOccupied]);
+  const guestRefused: Array<number> = [];
   for (const port of guestOccupied) {
     if (guestOwned.has(port)) continue;
-    if (httpBinds[port]?.kind === "success") httpBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
-    if (httpsBinds[port]?.kind === "success") httpsBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+    let overridden = false;
+    if (httpBinds[port]?.kind === "success") {
+      httpBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+      overridden = true;
+    }
+    if (httpsBinds[port]?.kind === "success") {
+      httpsBinds[port] = { kind: "EADDRINUSE", code: "EADDRINUSE" };
+      overridden = true;
+    }
+    if (overridden) guestRefused.push(port);
   }
+  return {
+    httpBinds,
+    httpsBinds,
+    ...(guestRefused.length === 0 ? {} : { guestOccupied: guestRefused }),
+  };
+});
+
+/** Probes the candidates (see `probeCandidates`, which `only` restricts) and the preferred ports' holders. */
+export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
+  dependencies: TraefikProxyDependencies,
+  lists: ResolvedTryLists,
+  options: { readonly holders: HolderLookup; readonly only?: ReadonlySet<number> },
+): Effect.fn.Return<ProbedAcquisition, unknown> {
+  const { httpBinds, httpsBinds, guestOccupied } = yield* probeCandidates(dependencies, lists, options.only);
+  const override = dependencies.socketProxy?.classifyOverride;
+  if (override !== undefined) return { http: override.http, https: override.https, httpBinds, httpsBinds };
   const preferredHttp = lists.httpTryList[0] ?? DESIRED_HTTP_PORT;
   const preferredHttps = lists.httpsTryList[0] ?? DESIRED_HTTPS_PORT;
   const httpBind = httpBinds[preferredHttp] ?? { kind: "other-error" as const };
   const httpsBind = httpsBinds[preferredHttps] ?? { kind: "other-error" as const };
-  const httpHolder = yield* holderFieldsFor(preferredHttp, httpBind);
-  const httpsHolder = yield* holderFieldsFor(preferredHttps, httpsBind);
-  const httpHolders: Record<number, string> = {};
-  const httpsHolders: Record<number, string> = {};
-  for (const port of DEFAULT_BACKEND_HTTP_TRY_LIST) {
-    const bind = httpBinds[port];
-    if (bind === undefined) continue;
-    const fields = yield* holderFieldsFor(port, bind);
-    if (fields !== undefined) httpHolders[port] = fields.holder;
-  }
-  for (const port of DEFAULT_BACKEND_HTTPS_TRY_LIST) {
-    const bind = httpsBinds[port];
-    if (bind === undefined) continue;
-    const fields = yield* holderFieldsFor(port, bind);
-    if (fields !== undefined) httpsHolders[port] = fields.holder;
-  }
+  const walk = dependencies.procWalk ?? systemProcWalk;
+  const holderOf = (port: number, bind: BindOutcome) =>
+    holderOfFailedBind(walk, options.holders, { address: lists.bindAddress, port, bind });
+  const httpHolder = yield* holderOf(preferredHttp, httpBind);
+  const httpsHolder = yield* holderOf(preferredHttps, httpsBind);
   return {
     http: {
       bind: httpBind,
@@ -275,30 +271,17 @@ export const probeCurrent = Effect.fn("TraefikRouter.probeCurrent")(function* (
     },
     httpBinds,
     httpsBinds,
-    ...(Object.keys(httpHolders).length > 0 ? { httpHolders } : {}),
-    ...(Object.keys(httpsHolders).length > 0 ? { httpsHolders } : {}),
+    ...(guestOccupied === undefined ? {} : { guestOccupied }),
   };
 });
 
-const stillOwnPort = (input: {
-  readonly bind: BindOutcome | undefined;
-  readonly holder: string | undefined;
-  readonly helperTcpOpen: boolean;
-}): boolean => {
-  if (input.bind?.kind !== "EADDRINUSE") return false;
-  if (input.holder !== undefined && isOurLoopbackForwarder(input.holder)) return true;
-  return input.helperTcpOpen;
+const publicPortStillOwned = (
+  bind: BindOutcome | undefined,
+  owned: ReadonlySet<number>,
+  port: number,
+): boolean => {
+  return bind?.kind === "EADDRINUSE" && owned.has(port);
 };
-
-const overrideOwned = (scheme: ClassifyAcquisitionInput["http"], bind: BindOutcome | undefined): boolean =>
-  stillOwnPort({
-    bind,
-    holder: scheme.holder,
-    helperTcpOpen:
-      scheme.forward.kind === "success" && scheme.holder !== undefined
-        ? isOurLoopbackForwarder(scheme.holder)
-        : false,
-  });
 
 export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(function* (
   dependencies: TraefikProxyDependencies,
@@ -306,12 +289,12 @@ export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(fu
   probed: ProbedAcquisition,
   bindAddress: string,
 ) {
-  const override = dependencies.socketProxy?.classifyOverride;
-  if (override !== undefined) {
-    return (
-      overrideOwned(override.http, probed.httpBinds[previous.httpPort]) &&
-      overrideOwned(override.https, probed.httpsBinds[previous.httpsPort])
-    );
+  if (previous.socketsActive) {
+    const { bindHttpPort, bindHttpsPort } = previous;
+    if (bindHttpPort === undefined || bindHttpsPort === undefined) return false;
+    // The provider owns the backend hops, not the systemd listeners on the public ports.
+    const owned = yield* ownedRouterPorts(dependencies, [bindHttpPort, bindHttpsPort]);
+    return owned.has(bindHttpPort) && owned.has(bindHttpsPort);
   }
   if (dependencies.paths.platform === "win32" && dependencies.globalApp.ownedPublishPorts !== undefined) {
     const owned = new Set(
@@ -322,53 +305,47 @@ export const stillOwnPersisted = Effect.fn("TraefikRouter.stillOwnPersisted")(fu
     );
     return owned.has(previous.httpPort) && owned.has(previous.httpsPort);
   }
+  // Reuse the candidate probe; a port it skipped is probed now.
   const probe = dependencies.probeBind ?? probeBind;
-  const httpBind = yield* probe(bindAddress, previous.httpPort);
-  const httpsBind = yield* probe(bindAddress, previous.httpsPort);
-  const httpFields = yield* holderFieldsFor(previous.httpPort, httpBind);
-  const httpsFields = yield* holderFieldsFor(previous.httpsPort, httpsBind);
-  const httpHolder = httpFields?.holder;
-  const httpsHolder = httpsFields?.holder;
-  const helperOpen = previous.helperInstalled || previous.socketsActive;
-  const publicOwned =
-    stillOwnPort({
-      bind: httpBind,
-      holder: httpHolder,
-      helperTcpOpen: helperOpen && (yield* probeTcpOpen(bindAddress, previous.httpPort)),
-    }) &&
-    stillOwnPort({
-      bind: httpsBind,
-      holder: httpsHolder,
-      helperTcpOpen: helperOpen && (yield* probeTcpOpen(bindAddress, previous.httpsPort)),
-    });
-  if (!publicOwned) return false;
-  for (const hop of [previous.bindHttpPort, previous.bindHttpsPort]) {
-    if (hop === undefined) continue;
-    const hopBind = yield* probe(bindAddress, hop);
-    const hopFields = yield* holderFieldsFor(hop, hopBind);
-    const hopHolder = hopFields?.holder;
-    if (hopBind.kind === "success") continue;
-    if (!stillOwnPort({ bind: hopBind, holder: hopHolder, helperTcpOpen: false })) {
-      return false;
-    }
-  }
-  return true;
+  const bindOf = (binds: Readonly<Record<number, BindOutcome>>, port: number) => {
+    const known = binds[port];
+    return known === undefined ? probe(bindAddress, port) : Effect.succeed(known);
+  };
+  const httpBind = yield* bindOf(probed.httpBinds, previous.httpPort);
+  const httpsBind = yield* bindOf(probed.httpsBinds, previous.httpsPort);
+  const occupied = [
+    ...(httpBind.kind === "EADDRINUSE" ? [previous.httpPort] : []),
+    ...(httpsBind.kind === "EADDRINUSE" ? [previous.httpsPort] : []),
+  ];
+  const owned = yield* ownedRouterPorts(dependencies, occupied);
+  return (
+    publicPortStillOwned(httpBind, owned, previous.httpPort) &&
+    publicPortStillOwned(httpsBind, owned, previous.httpsPort)
+  );
 });
 
 export const pinMismatch = (
   previous: PersistedPair,
   pin: NonNullable<TraefikProxyDependencies["routerPin"]>,
-): RouterPortPinMismatch =>
-  new RouterPortPinMismatch({
-    message: "Landofile router pin does not match the persisted host-router pair.",
+  observation: Exclude<TraefikStateObservation, "stopped">,
+): RouterPortPinMismatch => {
+  const provider = typeof observation === "object" ? observation.providerId : undefined;
+  return new RouterPortPinMismatch({
+    message:
+      observation === "running"
+        ? "Landofile router pin does not match the persisted host-router pair."
+        : `Lando could not confirm that Traefik is stopped${provider === undefined ? "" : ` on provider ${provider}`}, so it cannot change the saved router ports.`,
     proxyId: "traefik",
     runningHttp: previous.httpPort,
     runningHttps: previous.httpsPort,
     ...(pin.httpPort === undefined ? {} : { requestedHttp: pin.httpPort }),
     ...(pin.httpsPort === undefined ? {} : { requestedHttps: pin.httpsPort }),
     remediation:
-      "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup.",
+      observation === "running"
+        ? "Align router.httpPort/httpsPort with the running pair, or set those ports in config.yml and run lando setup."
+        : `Make sure ${provider === undefined ? "the provider that runs Traefik" : `provider ${provider}`} is installed and reachable. To stay on that provider, run \`lando global:stop --service=traefik\` and retry. To switch, stop apps that depend on the old provider's global services, then run \`lando setup --provider=<new-provider>\` to retire its global app.`,
   });
+};
 
 export const pinDiffers = (
   previous: PersistedPair,

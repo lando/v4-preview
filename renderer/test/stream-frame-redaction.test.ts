@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
 import { REDACTED } from "@lando/sdk/secrets";
+import { StreamFrameSink } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
 
 const secret = "s3cret-exec-pipe-value";
 const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x80, 0xfe, 0x7f, 0x00]);
@@ -211,5 +212,369 @@ describe("stream frame redaction", () => {
 
     // Then
     expect(io.stdoutBytes()).toEqual(input);
+  });
+});
+
+describe("time-bounded followed-log holds", () => {
+  const serviceLayer = (values: readonly string[]) =>
+    Layer.effect(
+      RedactionService,
+      Effect.gen(function* () {
+        const service = makeRedactionService();
+        if (values.length > 0) yield* service.registerValues([...values]);
+        return service;
+      }),
+    );
+
+  const runTimed = <A, E>(
+    format: "text" | "json",
+    io: ReturnType<typeof createBufferedRendererIO>,
+    values: readonly string[],
+    effect: Effect.Effect<A, E, StreamFrameSink>,
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(effect).pipe(
+        Effect.provide(
+          RendererOutput.layerStreamFrameSink(format).pipe(
+            Layer.provide(
+              Layer.merge(
+                format === "json"
+                  ? RendererRuntime.layerJsonService(io)
+                  : RendererRuntime.layerPlainService(io),
+                serviceLayer(values),
+              ),
+            ),
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+  test("holds a split quoted text record until the deadline and emits one masked line", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "text",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stderr",
+          chunk: 'password="first',
+          service: "app",
+          source: "logs",
+        });
+        yield* TestClock.adjust(499);
+        expect(io.stderr()).toBe("");
+        yield* TestClock.adjust(1);
+        expect(io.stderr()).toBe("app stderr [logs]: password=[redacted]\n");
+        yield* TestClock.adjust(5_000);
+      }),
+    );
+    // Then no later clock advance changes the line.
+    expect(io.stderr()).toBe("app stderr [logs]: password=[redacted]\n");
+  });
+
+  const at = (second: number) => `2026-05-15T09:30:0${second}.250Z`;
+  const stamped = (chunk: string, second: number) =>
+    ({ kind: "record", _tag: "stdout", chunk, service: "app", timestamp: Date.parse(at(second)) }) as const;
+
+  test("text prints a record's timestamp between its label and the line", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When one record carries a timestamp and the next does not.
+    await runTimed(
+      "text",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped("ready", 0));
+        yield* sink.emit({ kind: "record", _tag: "stdout", chunk: "bare", service: "app" });
+      }),
+    );
+    // Then
+    expect(io.stdout()).toBe(`app stdout: ${at(0)} ready\napp stdout: bare\n`);
+  });
+
+  test("JSON frames never carry a record's timestamp", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "json",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped("ready", 0));
+      }),
+    );
+    // Then
+    expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+      { _tag: "stdout", chunk: "ready\n", service: "app" },
+    ]);
+  });
+
+  test("a masked value takes its first record's timestamp and later lines keep their own", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When a quoted value stays open past the deadline, then closes two records later.
+    await runTimed(
+      "text",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit(stamped('password="first', 0));
+        yield* TestClock.adjust(500);
+        expect(io.stdout()).toBe(`app stdout: ${at(0)} password=[redacted]\n`);
+        yield* sink.emit(stamped("still inside the value", 1));
+        yield* sink.emit(stamped('last"', 2));
+        yield* sink.emit(stamped("after", 3));
+      }),
+    );
+    // Then the records the value absorbed print nothing and give up their timestamps.
+    expect(io.stdout()).toBe(`app stdout: ${at(0)} password=[redacted]\napp stdout: ${at(3)} after\n`);
+  });
+
+  test("a line whose timestamp is no valid instant prints without one", () => {
+    expect(RendererOutput.labeledOutputLine({ _tag: "stderr", service: "app" }, "ready", Number.NaN)).toBe(
+      "app stderr: ready",
+    );
+  });
+
+  test("holds a split quoted JSON record until the deadline and emits one masked frame", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "json",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stderr",
+          chunk: 'password="first',
+          service: "app",
+          source: "logs",
+        });
+        yield* TestClock.adjust(499);
+        expect(io.stdout()).toBe("");
+        yield* TestClock.adjust(1);
+        expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+          { _tag: "stderr", chunk: "password=[redacted]\n", service: "app", source: "logs" },
+        ]);
+        yield* TestClock.adjust(5_000);
+      }),
+    );
+    // Then later clock advances add nothing.
+    expect(io.stdoutLines()).toHaveLength(1);
+  });
+
+  test("completes two JSON records inside the window as one masked frame", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "json",
+      io,
+      [],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ kind: "record", _tag: "stdout", chunk: 'password="a', service: "app" });
+        yield* TestClock.adjust(499);
+        yield* sink.emit({ kind: "record", _tag: "stdout", chunk: 'b"', service: "app" });
+        expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+          { _tag: "stdout", chunk: "password=[redacted]\n", service: "app" },
+        ]);
+      }),
+    );
+    // Then the completed value is one frame, not a per-record split.
+    expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+      { _tag: "stdout", chunk: "password=[redacted]\n", service: "app" },
+    ]);
+  });
+
+  test("masks a registered multi-line value across records", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stderr",
+          chunk: "before left",
+          service: "app",
+          source: "logs",
+        });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stderr",
+          chunk: "right after",
+          service: "app",
+          source: "logs",
+        });
+      }),
+    );
+    // Then the value is one masked line, never split across records.
+    expect(io.stderr()).toBe("app stderr [logs]: before [redacted] after\n");
+  });
+
+  test("expires a withheld registered-value prefix and releases its line once", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When a registered value's prefix is withheld by the value layer.
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stderr",
+          chunk: "before left",
+          service: "app",
+          source: "logs",
+        });
+        yield* TestClock.adjust(499);
+        expect(io.stderr()).toBe("");
+        yield* TestClock.adjust(1);
+        expect(io.stderr()).toBe("app stderr [logs]: before [redacted]\n");
+      }),
+    );
+    // Then the expired prefix is committed masked as one line.
+    expect(io.stderr()).toBe("app stderr [logs]: before [redacted]\n");
+  });
+
+  test("keeps source timestamps after a multiline value merges delayed records", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["alpha123\nbeta123", "gamma123\ndelta123"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        for (const [index, chunk] of ["alpha123", "beta123 gamma123", "not-delta", "after"].entries()) {
+          yield* sink.emit({
+            kind: "record",
+            _tag: "stdout",
+            service: "app",
+            chunk,
+            timestamp: index * 1000,
+          });
+        }
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: 1970-01-01T00:00:00.000Z [redacted] gamma123\n" +
+        "app stdout: 1970-01-01T00:00:02.000Z not-delta\n" +
+        "app stdout: 1970-01-01T00:00:03.000Z after\n",
+    );
+  });
+
+  test("does not borrow a timestamp from an absorbed record when the first has none", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ kind: "record", _tag: "stdout", service: "app", chunk: "before left" });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "right after",
+          timestamp: 1000,
+        });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "later",
+          timestamp: 2000,
+        });
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: before [redacted] after\napp stdout: 1970-01-01T00:00:02.000Z later\n",
+    );
+  });
+
+  test("keeps timestamps through a registered value's expiry and continuation", async () => {
+    const io = createBufferedRendererIO();
+    await runTimed(
+      "text",
+      io,
+      ["left\nright"],
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "before left",
+          timestamp: 0,
+        });
+        yield* TestClock.adjust(500);
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "right after",
+          timestamp: 1000,
+        });
+        yield* sink.emit({
+          kind: "record",
+          _tag: "stdout",
+          service: "app",
+          chunk: "later",
+          timestamp: 2000,
+        });
+      }),
+    );
+    expect(io.stdout()).toBe(
+      "app stdout: 1970-01-01T00:00:00.000Z before [redacted]\n" +
+        "app stdout: 1970-01-01T00:00:01.000Z  after\n" +
+        "app stdout: 1970-01-01T00:00:02.000Z later\n",
+    );
+  });
+
+  test("finish flushes a held record and later clock advances write nothing", async () => {
+    // Given
+    const io = createBufferedRendererIO();
+    // When
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const owner = yield* RendererOutput.makeStreamFrameSink("json");
+        yield* owner.sink.emit({ kind: "record", _tag: "stdout", chunk: 'password="first' });
+        yield* owner.finish();
+        expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+          { _tag: "stdout", chunk: "password=[redacted]\n" },
+        ]);
+        yield* TestClock.adjust(5_000);
+        yield* owner.finish();
+      }).pipe(
+        Effect.provide(Layer.merge(RendererRuntime.layerJsonService(io), redaction)),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+    // Then the one held frame was flushed before the later advances.
+    expect(io.stdoutLines().map((line) => JSON.parse(line))).toEqual([
+      { _tag: "stdout", chunk: "password=[redacted]\n" },
+    ]);
   });
 });

@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
+import { StreamFrameSink, createCollectingStreamFrameSink } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { StreamFrameSink, createCollectingStreamFrameSink } from "../../src/operations/stream-frame-sink.ts";
 import { withToolingOutput } from "../../src/operations/tooling-output.ts";
 
 for (const live of [false, true]) {
+  test(`tooling distinguishes captured empty output from live delivery: live=${live}`, async () => {
+    // Given
+    const operation = withToolingOutput(Effect.succeed({ stdout: "", stderr: "", exitCode: 0 }));
+    // When
+    const result = await Effect.runPromise(
+      live ? operation.pipe(Effect.provideService(StreamFrameSink, { emit: () => Effect.void })) : operation,
+    );
+    // Then
+    expect(result).toEqual(live ? { exitCode: 0 } : { exitCode: 0, stdout: "", stderr: "" });
+  });
   for (const streamed of ["stdout", "stderr", "both", "neither"] as const) {
     test(`tooling output owns each channel independently: live=${live}, streamed=${streamed}`, async () => {
       // Given
@@ -29,7 +39,7 @@ for (const live of [false, true]) {
         stdout: streamed === "stdout" || streamed === "both" ? "streamed-stdout" : "returned-stdout",
         stderr: streamed === "stderr" || streamed === "both" ? "streamed-stderr" : "returned-stderr",
       };
-      expect(result).toEqual({ ...(live ? { stdout: "", stderr: "" } : expected), exitCode: 7 });
+      expect(result).toEqual({ ...(live ? {} : expected), exitCode: 7 });
       expect(delivered.result()).toEqual(live ? expected : { stdout: "", stderr: "" });
     });
   }

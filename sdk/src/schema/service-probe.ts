@@ -1,4 +1,5 @@
 import { Result, Schema } from "effect";
+import { HealthcheckTargetUnsupportedError } from "../errors/healthcheck.ts";
 import { LandofileValidationError } from "../errors/landofile.ts";
 import {
   type AppPlan,
@@ -7,9 +8,12 @@ import {
   landoServiceNetworkAliases,
   landoSharedNetworkName,
 } from "./app-plan.ts";
-import { logicalEndpointIdentity } from "./endpoint-selection.ts";
+import type { HealthcheckInput } from "./compose-healthcheck.ts";
 import type { EndpointRef } from "./endpoint.ts";
+import { logicalEndpointIdentity } from "./endpoint-selection.ts";
+import type { HealthcheckPlan } from "./healthcheck-plan.ts";
 import { ServiceConfig } from "./landofile.ts";
+import type { ServiceName } from "./primitives.ts";
 
 const decodeHostAliases = Schema.decodeUnknownResult(
   Schema.Struct({ extra_hosts: ServiceConfig.fields.extra_hosts }),
@@ -19,11 +23,69 @@ const decodeHostAliases = Schema.decodeUnknownResult(
 export const effectiveReadiness = (service: Pick<ServicePlan, "readiness" | "healthcheck">) =>
   service.readiness ?? service.healthcheck;
 
-/** Resolve only declared listeners on managed DNS, never interface addresses or loopback. */
+export const probeTargetError = (
+  probe: HealthcheckPlan,
+  service: ServiceName,
+  role: "healthcheck" | "readiness",
+): HealthcheckTargetUnsupportedError | undefined => {
+  const nativeUnsupported =
+    role === "healthcheck" && (probe.executionTarget === "host" || probe.user !== undefined);
+  const hostUnsupported =
+    probe.executionTarget === "host" &&
+    (probe.user !== undefined ||
+      probe.target !== undefined ||
+      (probe.kind !== "none" && (probe.kind !== "command" || probe.command === undefined)));
+  if (!nativeUnsupported && !hostUnsupported) return undefined;
+  const hostNetworkProbe =
+    probe.executionTarget === "host" && (probe.kind === "http" || probe.kind === "tcp");
+  return new HealthcheckTargetUnsupportedError({
+    service: String(service),
+    target: probe.executionTarget ?? "service",
+    probeRole: role,
+    message: hostNetworkProbe
+      ? "HTTP and TCP probes run inside the service container, not on the CLI host."
+      : nativeUnsupported
+        ? "Native healthcheck cannot select a host target or an explicit user."
+        : "Host readiness requires its own command without a container user or listener.",
+    remediation: hostNetworkProbe
+      ? "Omit target: host to probe inside the service, or use a command probe under readiness for host execution."
+      : "Use readiness for host execution or an explicit container user. Host readiness requires its own command, application root, and host runner, with no user or listener target.",
+  });
+};
+
+export const authoredProbeTargetError = (
+  authored: HealthcheckInput,
+  service: ServiceName,
+  role: "healthcheck" | "readiness",
+) => {
+  if (authored === false) return undefined;
+  const { target, ...probe } = authored;
+  return probeTargetError(
+    {
+      ...probe,
+      kind: probe.kind ?? "command",
+      intervalSeconds: probe.intervalSeconds ?? 10,
+      timeoutSeconds: probe.timeoutSeconds ?? 5,
+      retries: probe.retries ?? 5,
+      ...(target === undefined ? {} : { executionTarget: target }),
+    },
+    service,
+    role,
+  );
+};
+
+/**
+ * Resolve a declared listener on managed DNS, never an interface address or loopback.
+ *
+ * `requireDeclared` keeps authoring honest about which listeners exist. A contributed
+ * probe relaxes it: an `endpoints:` list replaces exposure and routing declarations, so a
+ * service the author hid still listens on its own port, and health must keep dialling it.
+ */
 export const serviceListenerTarget = (
   plan: Pick<AppPlan, "slug" | "networking">,
   service: Pick<ServicePlan, "name" | "endpoints"> & Partial<Pick<ServicePlan, "hostAliases" | "extensions">>,
   endpoint: EndpointRef,
+  options: { readonly requireDeclared?: boolean } = {},
 ) => {
   const privateNetwork = landoAppNetworkName(plan);
   const network = privateNetwork ?? landoSharedNetworkName(plan);
@@ -42,7 +104,7 @@ export const serviceListenerTarget = (
         issues: [],
       }),
     );
-  if (!declared) return refuse("the listener is not declared");
+  if (!declared && options.requireDeclared !== false) return refuse("the listener is not declared");
   if (network === undefined || host === undefined) return refuse("no managed network realizes the listener");
   if (
     /^(?:localhost6?(?:\.localdomain6?)?\.?|ip6-localhost\.?|ip6-loopback\.?|::1|(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){0,3})$/iu.test(

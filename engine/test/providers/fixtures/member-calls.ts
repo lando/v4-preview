@@ -1,6 +1,6 @@
 import { PortablePath, ProviderId, type VolumeSnapshotRef } from "@lando/sdk/schema";
-import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
-import { type Effect, type Scope, Stream } from "effect";
+import type { HostChangeApplyError, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect, type Scope, Stream } from "effect";
 import type { ProviderErrorMember } from "../../../src/providers/output-policy.ts";
 import { plan, target } from "./error-registry.ts";
 
@@ -21,14 +21,26 @@ const snapshot: VolumeSnapshotRef = {
   format: "native",
 };
 const destination = PortablePath.make("/data");
-type Invoke = (provider: RuntimeProviderShape) => Effect.Effect<unknown, ProviderError, Scope.Scope>;
+type Invoke = (
+  provider: RuntimeProviderShape,
+) => Effect.Effect<unknown, ProviderError | HostChangeApplyError, Scope.Scope>;
 
 export const memberCalls = {
   isAvailable: (p) => p.isAvailable,
   appliedPlans: (p) => required(p.appliedPlans),
   cleanupOwnedResources: (p) => required(p.cleanupOwnedResources)(plan.root, { volumes: false }),
-  planSetup: (p) => p.planSetup({ force: false }),
-  setup: (p) => p.setup({ providerId: plan.provider, changes: [] }, { force: false }),
+  listDataRootResources: (p) => required(p.listDataRootResources),
+  removeDataRootResource: (p) =>
+    required(p.removeDataRootResource)(
+      { kind: "container", id: "contract", name: "contract", dataRoot: plan.root },
+      Effect.succeed(false),
+    ),
+  inspectReclaimableStorage: (p) =>
+    required(p.inspectReclaimableStorage)({ detail: "summary", sizes: false }),
+  removeReclaimableStorage: (p) =>
+    required(p.removeReclaimableStorage)([], { fingerprint: "test", endpoint: "unix:///test.sock" }),
+  planHostChanges: (p) => required(p.planHostChanges)({ force: false }),
+  setup: (p) => p.setup({ force: false }),
   ensureReady: (p) => required(p.ensureReady),
   getStatus: (p) => p.getStatus,
   getVersions: (p) => p.getVersions,
@@ -49,34 +61,45 @@ export const memberCalls = {
       upstream: { _tag: "unix", path: plan.root },
       socketName: "agent",
     }),
-  buildArtifact: (p) => p.buildArtifact({ app: plan.id, service: target.service, plan, buildKey: "key" }),
+  buildArtifact: (p) =>
+    p.buildArtifact({
+      app: plan.id,
+      service: target.service,
+      plan,
+      buildKey: "key",
+      ref: "built",
+      labels: { "dev.lando.test": "member-calls" },
+    }),
   pullArtifact: (p) => p.pullArtifact({ ref: "image" }),
   removeArtifact: (p) => p.removeArtifact(artifact),
+  listArtifacts: (p) => p.listArtifacts({ labels: {} }),
   inspectAppliedFileSync: (p) => required(p.inspectAppliedFileSync)(plan),
   prepareFileSyncTargets: (p) => required(p.prepareFileSyncTargets)(plan),
   quiesceRetainedFileSync: (p) => required(p.quiesceRetainedFileSync)(plan),
   disposeFileSyncTargets: (p) => required(p.disposeFileSyncTargets)(plan),
+  previewApply: (p) => required(p.previewApply)(plan, { reconcile: false }),
   apply: (p) => p.apply(plan, { reconcile: true }),
-  start: (p) => p.start(target),
-  stop: (p) => p.stop(target),
   restart: (p) => p.restart(target),
+  reconcileAppNetworks: (p) => required(p.reconcileAppNetworks)(target, [plan], ["site.lndo.site"]),
   resume: (p) => required(p.resume)(target, identity),
   suspend: (p) => required(p.suspend)(target, identity),
   waitForExit: (p) => p.waitForExit(target),
-  destroy: (p) => p.destroy(target, { volumes: false }),
-  removeObservedService: (p) =>
-    p.removeObservedService({
-      ...target,
-      providerId: plan.provider,
-      status: "running",
-      publications: { status: "unknown" },
-    }),
+  bringDown: (p) => p.bringDown(target, { containers: "remove", volumes: false }),
+  bringDownObserved: (p) =>
+    p.bringDownObserved(
+      { ...target, providerId: plan.provider, status: "running", publications: { status: "unknown" } },
+      "remove",
+    ),
   quiesceForFileSync: (p) => required(p.quiesceForFileSync)(target),
-  readAppEnvironment: (p) => p.readAppEnvironment(target, {}),
+  readContainerSecrets: (p) => p.readContainerSecrets(target, { services: [] }),
   exec: (p) => p.exec(target, command),
   execStream: (p) => Stream.runCollect(p.execStream(target, command)),
   run: (p) => p.run(run),
   runStream: (p) => Stream.runCollect(p.runStream(run)),
+  runEphemeralService: (p) =>
+    Stream.runCollect(required(p.runEphemeralService)({ ...target, plan }, command)),
+  exportVolume: (p) => Stream.runCollect(p.exportVolume(volume)),
+  importVolume: (p) => p.importVolume({ target: volume, archive: Stream.empty, beforeCommit: Effect.void }),
   logs: (p) => Stream.runCollect(p.logs(target, { follow: false })),
   inspect: (p) => p.inspect(target),
   list: (p) => p.list({}),
@@ -86,8 +109,12 @@ export const memberCalls = {
   restoreVolume: (p) => p.restoreVolume({ snapshot, target: volume, expectedTargetGeneration: "generation" }),
   listVolumes: (p) => p.listVolumes({}),
   locateVolume: (p) => p.locateVolume(volume),
+  volumeHolders: (p) => p.volumeHolders(volume),
+  adoptDataRoot: (p) => required(p.adoptDataRoot)(plan, () => Effect.succeed(undefined)),
   inspectResourceNames: (p) => required(p.inspectResourceNames)({ kind: "volume", limit: 1 }),
   observeVolume: (p) => required(p.observeVolume)(target, destination),
+  observeBoundVolume: (p) =>
+    required(p.observeBoundVolume)({ ...target, expectedContainerId: "native-id" }, destination),
   adoptVolume: (p) => required(p.adoptVolume)(target, destination),
   removeVolume: (p) => p.removeVolume(volume, "generation"),
   copyToService: (p) => p.copyToService(target, { sourcePath: plan.root, targetPath: destination }),

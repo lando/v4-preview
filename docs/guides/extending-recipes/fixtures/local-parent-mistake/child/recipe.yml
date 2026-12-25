@@ -1,0 +1,6 @@
+id: child
+title: Child
+description: Inherits the parent's mistake.
+version: 0.1.0
+extends: ../parent
+config:

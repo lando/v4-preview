@@ -1,11 +1,9 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import type { LandoEvent } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 
@@ -33,21 +31,6 @@ const collector = () => {
   return { events, publish };
 };
 
-const bufferedPostInitIO = () => {
-  const lines: string[] = [];
-  return {
-    io: {
-      out: (line: string) => {
-        lines.push(line);
-      },
-      err: (line: string) => {
-        lines.push(line);
-      },
-    },
-    lines,
-  };
-};
-
 describe("lando init: task tree progress", () => {
   test("closes the tree as failed when opt-in agent skill installation fails", async () => {
     await withTempCwd(async (dir) => {
@@ -62,9 +45,7 @@ describe("lando init: task tree progress", () => {
           cwd: dir,
           recipe: "toolbox",
           name: "skills-fail",
-          full: false,
           nonInteractive: true,
-          runPostInit: false,
           agentSkills: true,
           events: { publish: sink.publish },
         }),
@@ -94,9 +75,7 @@ describe("lando init: task tree progress", () => {
         cwd: dir,
         recipe: "toolbox",
         name: "skills-on",
-        full: false,
         nonInteractive: true,
-        runPostInit: false,
         agentSkills: true,
         events: { publish: sink.publish },
       });
@@ -111,17 +90,15 @@ describe("lando init: task tree progress", () => {
     });
   });
 
-  test("publishes tree.start → render → postinit → tree.complete around the recipe", async () => {
+  test("publishes one render task and returns next steps", async () => {
     await withTempCwd(async (dir) => {
       const sink = collector();
-      const postInitBuffer = bufferedPostInitIO();
       const result = await initApp({
         cwd: dir,
-        full: true,
+        recipe: "node-postgres",
         name: "mvp",
         nonInteractive: true,
         events: { publish: sink.publish },
-        postInitIO: postInitBuffer.io,
       });
 
       expect(result.appName).toBe("mvp");
@@ -132,7 +109,7 @@ describe("lando init: task tree progress", () => {
       const treeStart = sink.events[0];
       expect(treeStart?._tag).toBe("task.tree.start");
       if (treeStart?._tag === "task.tree.start") {
-        expect(treeStart.children).toContain("render");
+        expect(treeStart.children).toContainEqual(expect.objectContaining({ id: "render" }));
       }
 
       const renderStart = sink.events.find(
@@ -147,31 +124,8 @@ describe("lando init: task tree progress", () => {
         expect(renderComplete.summary).toBe("Rendered 3 files");
       }
 
-      const hasPostInit = result.postInit.executed.length > 0;
-      if (hasPostInit) {
-        const postinitStart = sink.events.find(
-          (event) => event._tag === "task.start" && event.taskId === "postinit",
-        );
-        const postinitComplete = sink.events.find(
-          (event) => event._tag === "task.complete" && event.taskId === "postinit",
-        );
-        expect(postinitStart).toBeDefined();
-        expect(postinitComplete).toBeDefined();
-        if (postinitComplete?._tag === "task.complete") {
-          expect(postinitComplete.summary).toBe("Ran 1 action");
-        }
-        if (treeStart?._tag === "task.tree.start") {
-          expect(treeStart.children).toContain("postinit");
-        }
-        const renderCompleteIdx = sink.events.findIndex(
-          (event) => event._tag === "task.complete" && event.taskId === "render",
-        );
-        const postinitStartIdx = sink.events.findIndex(
-          (event) => event._tag === "task.start" && event.taskId === "postinit",
-        );
-        expect(postinitStartIdx).toBeGreaterThan(renderCompleteIdx);
-      }
-
+      expect(result.messages).toHaveLength(1);
+      expect(sink.events.filter((event) => event._tag === "task.start")).toHaveLength(1);
       const treeComplete = sink.events[sink.events.length - 1];
       if (treeComplete?._tag === "task.tree.complete") {
         expect(treeComplete.failed).toBe(0);
@@ -180,27 +134,25 @@ describe("lando init: task tree progress", () => {
     });
   });
 
-  test("uses singular file and action counts for a one-file recipe", async () => {
+  test("uses singular file count for a one-file recipe", async () => {
     await withTempCwd(async (dir) => {
       const sink = collector();
       await initApp({
         cwd: dir,
         recipe: "toolbox",
-        full: false,
         name: "toolbox-app",
         nonInteractive: true,
         events: { publish: sink.publish },
-        postInitIO: bufferedPostInitIO().io,
       });
       const summaries = sink.events
         .filter((event) => event._tag === "task.complete")
         .map((event) => event.summary);
       expect(summaries).toContain("Rendered 1 file");
-      expect(summaries).toContain("Ran 1 action");
+      expect(summaries).toEqual(["Rendered 1 file"]);
     });
   });
 
-  test("publishes task.fail on the render task when the Landofile dest already exists", async () => {
+  test("rejects an occupied Landofile before starting publication progress", async () => {
     await withTempCwd(async (dir) => {
       await mkdir(join(dir, "occupied"), { recursive: true });
       await Bun.write(join(dir, "occupied", ".lando.yml"), "name: occupied\n");
@@ -210,7 +162,6 @@ describe("lando init: task tree progress", () => {
       try {
         await initApp({
           cwd: dir,
-          full: true,
           name: "occupied",
           nonInteractive: true,
           events: { publish: sink.publish },
@@ -220,26 +171,11 @@ describe("lando init: task tree progress", () => {
       }
       expect(caught).toBeDefined();
 
-      const tags = sink.events.map((event) => event._tag);
-      expect(tags[0]).toBe("task.tree.start");
-      expect(tags).toContain("task.start");
-      expect(tags).toContain("task.fail");
-      expect(tags[tags.length - 1]).toBe("task.tree.complete");
-
-      const renderStartIdx = sink.events.findIndex(
-        (event) => event._tag === "task.start" && event.taskId === "render",
-      );
-      const renderFailIdx = sink.events.findIndex(
-        (event) => event._tag === "task.fail" && event.taskId === "render",
-      );
-      expect(renderStartIdx).toBeGreaterThan(0);
-      expect(renderFailIdx).toBeGreaterThan(renderStartIdx);
-
-      const treeComplete = sink.events[sink.events.length - 1];
-      if (treeComplete?._tag === "task.tree.complete") {
-        expect(treeComplete.failed).toBe(1);
-        expect(treeComplete.succeeded).toBe(0);
-      }
+      expect(caught).toMatchObject({
+        _tag: "InitTargetExistsError",
+        path: join(dir, "occupied", ".lando.yml"),
+      });
+      expect(sink.events).toEqual([]);
     });
   });
 });

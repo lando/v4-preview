@@ -1,53 +1,81 @@
+import { resolve } from "node:path";
+import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
-
+import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
+import { BuildSourceStore } from "@lando/engine/services/build-source-store";
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
-import { BUILT_IN_COMMAND_IDS } from "../cli/generated/command-ids";
-import { resolveContainerHelper } from "../container-helper/assets";
-import { defaultGitRecipeCloner, publish } from "../recipes/git-source";
-import {
-  DEFAULT_NPM_REGISTRY_URL,
-  defaultNpmRegistryClient,
-  makeNpmRecipeSourcePort,
-} from "../recipes/npm-source";
-import {
-  defaultTarballRecipeExtractor,
-  defaultTarballRecipeFetcher,
-  makeTarballRecipeFetcher,
-} from "../recipes/tarball-source";
+import { service as processRunner } from "@lando/engine/services/process-runner";
+import { makeGitTransport } from "@lando/git/transport";
+import { defaultSystemCaPems } from "@lando/http-client/network-trust";
+import { StateStore } from "@lando/sdk/services";
+import { makeSourceStore } from "@lando/source-acquisition";
+import { Context, Effect, Layer } from "effect";
+import { BUILT_IN_COMMAND_FACTS } from "../cli/built-in-command-facts";
+import { BUILT_IN_EVENT_COMMANDS } from "../cli/built-in-event-commands";
+import { makeArchiveTransport } from "../recipes/archive-transport";
+import { defaultNpmRegistryClient } from "../recipes/npm-registry-client";
+import { npmRegistryConfigSnapshot } from "../recipes/npm-registry-config";
+import { retainedSourceTransports } from "../recipes/runtime-sources";
+
+export const buildSourceStoreLayer = Layer.effect(
+  BuildSourceStore,
+  Effect.gen(function* () {
+    const stateStore = yield* StateStore;
+    const session = Effect.gen(function* () {
+      const { transports } = yield* retainedSourceTransports();
+      return yield* makeSourceStore({ stateStore, transports }).session;
+    });
+    const retained = yield* Effect.context<never>();
+    return BuildSourceStore.of({
+      session: session.pipe(Effect.updateContext((invocation) => Context.merge(retained, invocation))),
+    });
+  }),
+);
 
 export const baseEngineCompositionInputs: EngineCompositionInputs = {
   bundledPluginModules: [],
-  builtInCommandIds: BUILT_IN_COMMAND_IDS,
-  landofileSourcePorts: (client, downloader) => ({
-    npmRecipeSource: makeNpmRecipeSourcePort(
-      defaultNpmRegistryClient(DEFAULT_NPM_REGISTRY_URL, (url, options) =>
-        httpJsonFetch(url, options, client),
-      ),
-    ),
-    tarball: {
-      fetch: makeTarballRecipeFetcher(downloader).fetch,
-      extract: defaultTarballRecipeExtractor.extract,
-    },
-  }),
+  builtInCommands: BUILT_IN_COMMAND_FACTS,
+  builtInEventCommands: BUILT_IN_EVENT_COMMANDS,
+  landofileSourcePorts: (client, downloader, runtime) => {
+    const archive = makeArchiveTransport(downloader, runtime?.requestContext);
+    const npmClient = defaultNpmRegistryClient({
+      fetchJson: (url, options) => httpJsonFetch(url, options, client),
+      snapshot: npmRegistryConfigSnapshot(runtime?.registerSecrets, runtime?.readPolicy),
+      archive,
+    });
+    const gitOptions = {
+      systemCaPems: defaultSystemCaPems,
+      http: makeSourceGitHttp(client, runtime?.requestContext),
+      ...(runtime?.resolveNetworkTrust === undefined ? {} : { trust: runtime.resolveNetworkTrust }),
+    };
+    return {
+      sources: {
+        git: makeGitTransport(runtime?.processRunner ?? processRunner, gitOptions),
+        npmRegistry: npmClient,
+        archive,
+      },
+    };
+  },
   landofileRuntimeInputs: {
     ports: {
       resolveUserCacheRoot,
       resolveUserIncludesDir,
-      npmRecipeSource: makeNpmRecipeSourcePort(),
-      git: defaultGitRecipeCloner,
-      tarball: {
-        fetch: defaultTarballRecipeFetcher.fetch,
-        extract: defaultTarballRecipeExtractor.extract,
+      sources: {
+        git: makeGitTransport(processRunner, {
+          systemCaPems: defaultSystemCaPems,
+          http: makeSourceGitHttp(),
+        }),
+        npmRegistry: defaultNpmRegistryClient(),
+        archive: makeArchiveTransport(),
       },
-      publication: { publish },
     },
     templates: { modules: [] },
   },
   hostProxyWorkerEntry: () => ({
     execPath: process.execPath,
     entryPath: process.argv[1],
-    bunSourceEntryPath: new URL("../../bin/lando.ts", import.meta.url).pathname,
+    bunSourceEntryPath: resolve(import.meta.dir, "../../bin/lando.ts"),
   }),
   resolveContainerHelper,
 };

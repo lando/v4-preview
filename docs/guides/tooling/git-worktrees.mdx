@@ -2,7 +2,7 @@
 id: git-worktrees
 provider: test
 timeout: 60000
-tags: [beta, docs, tooling, git, database]
+tags: [docs, tooling, git, database]
 ---
 
 # Run a git worktree as its own Lando app
@@ -13,10 +13,10 @@ The commands below use `shop` as the main checkout and `shop-feature` as the wor
 
 ```yaml
 name: shop
+primary: web
 services:
   web:
     type: php:8.4
-    primary: true
     environment:
       DB_HOST: database
       DB_NAME: "{{ services.database.creds.database }}"
@@ -41,7 +41,7 @@ git worktree add ../shop-feature -b feature
 cd ../shop-feature
 ```
 
-The worktree has the same `.lando.yml`, so it also claims `name: shop`. Start it like that and Lando stops with a `VolumeOperationError` that says the two apps share an app name. Two checkouts don't get to fight over one database.
+The worktree has the same `.lando.yml`, so it also claims `name: shop`. Start it like that and Lando stops with a `VolumeOperationError`: the main checkout's folder already owns the volumes for that name. Two checkouts don't get to fight over one database.
 
 ## Rename the worktree in `.lando.local.yml`
 
@@ -51,7 +51,7 @@ Save this as `.lando.local.yml` in the worktree. The committed Landofile stays u
 name: shop-feature
 ```
 
-The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. In a worktree, `.git` is a one-line file that points at the main checkout's `.git` directory; on Linux, Lando mounts that directory into the container at the same path, so `git` works at `/app` like it does in the main checkout. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx#git).
+The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
 
 Check the layer took:
 
@@ -70,7 +70,7 @@ lando info
 
 The worktree serves at `web.shop-feature.lndo.site` while the main checkout keeps `web.shop.lndo.site`. Both run at the same time. Open the URLs `lando info` prints.
 
-The database name defaults to the app name, so the worktree's database is `shop-feature`. `DB_NAME` comes from the resolved credentials, so it follows along:
+The database name defaults to the folder's data name, which starts as the app name, so this new worktree's database is `shop-feature`. Later renames keep that database name. `DB_NAME` comes from the resolved credentials:
 
 ```sh
 lando exec web -- printenv DB_NAME
@@ -113,7 +113,7 @@ lando db:snapshots
 lando db:restore before-migration --yes
 ```
 
-`db:restore` takes a label or the id `db:snapshots` prints first in each entry. Both resolve only within this app, owner, and database store. Reused a label in that scope? Restore fails with `SnapshotAmbiguousError` and lists the matching ids, newest first. Pass one of those.
+`db:restore` takes a label or the id `db:snapshots` prints first in each entry. Both resolve only within this app, owner, and database store. An exact id wins; a label reused in that scope restores the newest snapshot that carries it. To restore an older one, pass its id from `db:snapshots`.
 
 Snapshots belong to the source volume's verified owner root, not its app name. Each checkout has its own owner-keyed catalog, and `db:snapshots` shows that owner. To see what the main checkout has saved, list its snapshots from the worktree:
 
@@ -125,7 +125,7 @@ For snapshots, `--from-app` only matches checkouts of the same Git repository. T
 
 ## Remove the worktree
 
-Destroy the app before you delete its folder. `--volumes` deletes the worktree's database; drop it to keep the data. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
+Destroy the app before you delete its folder. **This deletes the worktree's database by default.** To keep it, replace `--volumes` with `--keep-data`. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
 
 ```sh
 lando destroy -y --volumes
@@ -133,11 +133,23 @@ cd ../shop
 git worktree remove ../shop-feature
 ```
 
-Deleted the folder first? `lando doctor` reports `missing-app-root` for it and prints the cleanup command with the old path:
+Deleted the folder first? `lando doctor` reports `missing-app-root`. Inspect every
+missing app root, then clean them up with one confirmation. If Lando reports that
+it cannot remove a provider's file-sync copies yet, use `lando apps:gc --prune`
+without `--volumes`; the copies, their ownership journals, and data volumes stay.
+Otherwise, **`--volumes` deletes
+their databases and retained file-sync copies of app files**; drop it to keep
+that data:
 
 ```sh
-lando destroy --root /path/to/shop-feature -y --volumes
+lando apps:gc
+lando apps:gc --prune --volumes
+lando doctor
 ```
+
+Add `--purge-caches` to delete cache volumes and built images too. Lando reports and keeps shared caches still in use. Without this flag,
+Lando keeps the newest image it built for each service for up to seven days. For only this worktree, use
+`lando destroy --root /path/to/shop-feature --volumes` instead.
 
 <Guide>
   <Scenario id="worktree-layer" render>

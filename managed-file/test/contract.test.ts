@@ -1,19 +1,17 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-
-import { Effect } from "effect";
-
-import type { AbsolutePath } from "@lando/sdk/schema";
+import { isErrnoCode } from "@lando/sdk/errors";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { createSecretRedactor } from "@lando/sdk/secrets";
 import type { LandoEvent } from "@lando/sdk/services";
 import { type ManagedFileContractHarness, runManagedFileContract } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 import { makeDiskBackend, makeManagedFileService } from "../src/service.ts";
 import { makeTestManagedFileStore } from "../src/testing.ts";
-import { ownerOnlyFileAccess } from "./transaction-fixture.ts";
+import { ownerOnlyFileAccess } from "./batch-fixture.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
 
@@ -23,7 +21,7 @@ describe("ManagedFileService contract suite", () => {
     const harness: ManagedFileContractHarness = {
       name: "TestManagedFileStore",
       service: store.service,
-      base: store.base as AbsolutePath,
+      base: AbsolutePath.make(store.base),
       read: (path) => Effect.sync(() => store.read(path)),
       seed: (path, content) => Effect.sync(() => store.seed(path, content)),
       events: () => Effect.sync(() => store.events()),
@@ -34,8 +32,7 @@ describe("ManagedFileService contract suite", () => {
   });
 
   test("the disk-backed live ManagedFileService satisfies the contract", async () => {
-    const base = (await realpath(await mkdtemp(join(tmpdir(), "lando-mfc-base-")))) as AbsolutePath;
-    const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-mfc-data-")));
+    const base = AbsolutePath.make(await realpath(await mkdtemp(join(tmpdir(), "lando-mfc-base-"))));
     const captured: Array<LandoEvent> = [];
     const { redact } = createSecretRedactor([]);
 
@@ -43,7 +40,6 @@ describe("ManagedFileService contract suite", () => {
       const service = await run(
         makeDiskBackend({
           defaultBase: () => base,
-          ledgerRoot: () => dataRoot,
           privateFileAccess: ownerOnlyFileAccess,
         }).pipe(
           Effect.flatMap((backend) =>
@@ -62,9 +58,10 @@ describe("ManagedFileService contract suite", () => {
         read: (path) =>
           Effect.promise(async () => {
             try {
-              return (await readFile(join(base, path), "utf8")) as string;
-            } catch {
-              return null;
+              return await readFile(join(base, path), "utf8");
+            } catch (cause) {
+              if (isErrnoCode(cause, "ENOENT")) return null;
+              throw cause;
             }
           }),
         seed: (path, content) =>
@@ -79,7 +76,6 @@ describe("ManagedFileService contract suite", () => {
       expect(result).toBeUndefined();
     } finally {
       await rm(base, { recursive: true, force: true });
-      await rm(dataRoot, { recursive: true, force: true });
     }
   });
 });

@@ -4,6 +4,7 @@ import { makeStdioClient } from "@lando/mcp/testing";
 import { Deferred, Effect, Exit, Fiber, Layer, Stdio, Stream } from "effect";
 import { forEach as forEachChunk } from "effect/Sink";
 import { TestClock } from "effect/testing";
+import { testAppGenerations } from "../src/testing.ts";
 import { serverLayer } from "./server";
 
 for (const shutdown of ["EOF", "interrupt"] as const) {
@@ -48,11 +49,13 @@ for (const shutdown of ["EOF", "interrupt"] as const) {
             const service = yield* McpService.pipe(
               Effect.provide(
                 serverLayer({
-                  runtimeLayer: Layer.effectDiscard(
-                    Effect.addFinalizer(() =>
-                      Effect.sync(() => {
-                        order.push("runtime-finalizer");
-                      }),
+                  apps: testAppGenerations(
+                    Layer.effectDiscard(
+                      Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                          order.push("runtime-finalizer");
+                        }),
+                      ),
                     ),
                   ),
                 }),
@@ -86,12 +89,20 @@ for (const shutdown of ["EOF", "interrupt"] as const) {
           }),
         ).pipe(Effect.provide(TestClock.layer())),
       );
-      expect(order).toEqual(["write-cleanup", "runtime-finalizer"]);
-      expect(calls).toBe(1);
+      // EOF drains: once the admitted write completes, the queued reply follows it. A write that
+      // misses its deadline fails the session, during a drain as at any other time.
+      const drained = shutdown === "EOF" && finish === "complete";
+      expect(order).toEqual([...(drained ? ["write-cleanup"] : []), "write-cleanup", "runtime-finalizer"]);
+      expect(calls).toBe(drained ? 2 : 1);
       expect(observed.text).toBe(finish === "complete" ? observed.frame : observed.frame.slice(0, 5));
       if (finish === "complete")
-        expect(JSON.parse(observed.text)).toMatchObject({ id: "admitted", result: {} });
-      expect(Exit.isSuccess(observed.exit)).toBe(shutdown === "EOF");
+        expect(
+          observed.text
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line)),
+        ).toMatchObject([{ id: "admitted", result: {} }, ...(drained ? [{ id: "queued", result: {} }] : [])]);
+      expect(Exit.isSuccess(observed.exit)).toBe(drained);
     });
   }
 }

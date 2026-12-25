@@ -1,14 +1,19 @@
-import { SchemaIssue } from "effect";
-import { Effect, SchemaTransformation } from "effect";
-import { Schema } from "effect";
+import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
+import { integerTextCheck } from "./compose-knob-scalars.ts";
 import { layerMerge } from "./layer-merge.ts";
 
 const ExtensionFields = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown);
 
 export const ComposeDevice = Schema.Struct({
-  source: Schema.String,
-  target: Schema.optionalKey(Schema.String),
-  permissions: Schema.optionalKey(Schema.String),
+  source: Schema.String.annotate({
+    description: "Host device path to map into the container.",
+  }),
+  target: Schema.optionalKey(Schema.String).annotate({
+    description: "In-container device path; defaults to the host source path when omitted.",
+  }),
+  permissions: Schema.optionalKey(Schema.String).annotate({
+    description: 'Device access permissions using only "r", "w", and "m".',
+  }),
 }).pipe((self) => Schema.StructWithRest(self, [ExtensionFields]));
 export type ComposeDevice = typeof ComposeDevice.Type;
 
@@ -74,13 +79,19 @@ export const ComposeDevicesField = layerMerge(Schema.Array(ComposeDeviceEntryFie
   description:
     "Device mappings as source:target[:permissions] strings or long source, target, and permissions objects; canonicalized to a list of long objects.",
 });
-export type ComposeDevices = typeof ComposeDevicesField.Type;
 
-const UlimitValue = Schema.Union([Schema.Int, Schema.String]);
+const UlimitValue = Schema.Union([
+  Schema.Int,
+  Schema.String.check(integerTextCheck("an integer limit such as 1024 or -1")),
+]);
 
 export const ComposeUlimit = Schema.Struct({
-  soft: UlimitValue,
-  hard: UlimitValue,
+  soft: UlimitValue.annotate({
+    description: "Soft process resource limit; -1 means unlimited where the runtime allows it.",
+  }),
+  hard: UlimitValue.annotate({
+    description: "Hard process resource limit; -1 means unlimited where the runtime allows it.",
+  }),
 }).pipe((self) => Schema.StructWithRest(self, [ExtensionFields]));
 export type ComposeUlimit = typeof ComposeUlimit.Type;
 
@@ -103,6 +114,5 @@ const UlimitName = Schema.String.pipe(
 
 export const ComposeUlimitsField = Schema.Record(UlimitName, ComposeUlimitEntryField).annotate({
   description:
-    "Process limits as integer or string scalars, or explicit soft and hard objects; canonicalized to a map of soft and hard limit objects.",
+    "Process limits as integers or integer strings, or explicit soft and hard objects; canonicalized to a map of soft and hard limit objects.",
 });
-export type ComposeUlimits = typeof ComposeUlimitsField.Type;

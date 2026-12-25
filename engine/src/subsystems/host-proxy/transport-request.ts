@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 
-import type { HostProxyAuthenticationError } from "@lando/sdk/errors";
+import { type HostProxyAuthenticationError, errnoCode } from "@lando/sdk/errors";
 
 import type { HandlerOptions } from "./transport-handler-options.ts";
 import { HOST_PROXY_MAX_FRAME_BYTES, authError } from "./transport-protocol.ts";
@@ -18,70 +18,55 @@ export const headerValue = (request: IncomingMessage, name: string): string => {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 };
 
+type RequestBody =
+  | { readonly outcome: "complete"; readonly text: string }
+  /** The peer went away before it sent the whole body. */
+  | { readonly outcome: "cancelled" }
+  /** Lando refused the body (too slow or too large), or its framing was malformed. */
+  | { readonly outcome: "invalid" };
+
+/** Socket error codes that mean the peer went away, not that it sent bad framing. */
+const HANGUP_CODES: ReadonlySet<string | undefined> = new Set(["HPE_INVALID_EOF_STATE", "ECONNRESET"]);
+
 export const bodyText = (
   request: IncomingMessage,
   timeoutMs: number,
   maxBytes = HOST_PROXY_MAX_FRAME_BYTES,
-): Promise<string> =>
-  new Promise((resolveText, reject) => {
+): Promise<RequestBody> =>
+  new Promise((resolve) => {
     let body = "";
-    let settled = false;
-    let draining = false;
     let bytes = 0;
+    let socketErrorCode: string | undefined;
     const socket = request.socket;
-    const timeout = setTimeout(() => {
-      // Bun 1.4 IncomingMessage/socket destroy does not close the client while a
-      // large Content-Length is still pending. Reject and let the handler write
-      // Connection: close so the peer is released.
-      rejectOnce(new Error("Host-proxy request body timed out."));
-    }, timeoutMs);
-    const cleanup = (): void => {
+    const settle = (result: RequestBody): void => {
       clearTimeout(timeout);
       request.off("data", onData);
-      request.off("end", resolveOnce);
-      request.off("close", rejectClosed);
-      if (!draining) request.off("error", rejectOnce);
-      socket?.off("close", rejectClosed);
-      socket?.off("error", rejectSocket);
-    };
-    const rejectOnce = (cause: Error): void => {
-      if (settled) return;
-      settled = true;
-      draining = true;
-      body = "";
-      cleanup();
-      reject(cause);
-    };
-    const resolveOnce = (): void => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolveText(body);
-    };
-    const rejectClosed = (): void => {
-      if (!settled) rejectOnce(new Error("Host-proxy request closed before a complete body."));
-      cleanup();
+      request.off("end", onEnd);
+      request.off("close", onClose);
+      socket.off("error", onSocketError);
+      resolve(result);
     };
     const onData = (chunk: string): void => {
-      if (draining) return;
-      if (settled) return;
       bytes += Buffer.byteLength(chunk);
-      if (bytes > maxBytes) {
-        rejectOnce(new Error("Host-proxy request exceeded maximum frame size."));
-        return;
-      }
-      body += chunk;
+      if (bytes > maxBytes) settle({ outcome: "invalid" });
+      else body += chunk;
     };
-    const rejectSocket = (cause: Error): void => {
-      rejectOnce(cause instanceof Error ? cause : new Error(String(cause)));
+    const onEnd = (): void => settle({ outcome: "complete", text: body });
+    const onSocketError = (cause: Error): void => {
+      socketErrorCode = errnoCode(cause);
     };
+    // A malformed body also aborts the request, so only the socket error tells it from a hangup.
+    // The request closes after that error is known, whatever order the other events arrive in.
+    const onClose = (): void =>
+      settle({ outcome: HANGUP_CODES.has(socketErrorCode) ? "cancelled" : "invalid" });
+    // Settle without destroying the socket: the caller still gets a 400 and `Connection: close`
+    // instead of a connection reset.
+    const timeout = setTimeout(() => settle({ outcome: "invalid" }), timeoutMs);
     request.setEncoding("utf8");
     request.on("data", onData);
-    request.on("error", rejectOnce);
-    request.on("end", resolveOnce);
-    request.on("close", rejectClosed);
-    socket?.on("close", rejectClosed);
-    socket?.on("error", rejectSocket);
+    request.on("end", onEnd);
+    request.on("close", onClose);
+    socket.on("error", onSocketError);
   });
 
 export const messageHeaders = (
@@ -96,7 +81,7 @@ export const messageHeaders = (
     appId: headerValue(request, "x-lando-host-proxy-app"),
     token: authorization.startsWith(bearerPrefix) ? authorization.slice(bearerPrefix.length) : "",
     callerService: headerValue(request, "x-lando-host-proxy-caller") || options.callerService,
-    depth: Number.isFinite(depth) ? depth : 0,
+    depth,
   };
 };
 

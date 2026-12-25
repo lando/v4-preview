@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, DateTime, Effect, Exit, Option, Stream } from "effect";
-
 import {
   type DockerApiClient,
   type DockerHttpRequest,
@@ -18,47 +15,30 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { type LogChunk, RuntimeProvider } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, DateTime, Effect, Exit, Option, Stream } from "effect";
 
 const appId = AppId.make("myapp");
 const serviceName = ServiceName.make("web");
 const providerId = ProviderId.make("docker");
 const textEncoder = new TextEncoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-21T00:00:00Z"),
-  source: "docker-logs.test",
-  runtime: 4 as const,
-};
 
-const makeService = (): ServicePlan => ({
-  name: serviceName,
-  type: "node",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "-e", "console.log('ready')"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const makeService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: serviceName,
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "-e", "console.log('ready')"],
+  });
 
-const makePlan = (): AppPlan => ({
-  id: appId,
-  name: "My App",
-  slug: "myapp",
-  root: AbsolutePath.make("/tmp/lando-docker-logs-app"),
-  provider: providerId,
-  services: { [serviceName]: makeService() },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: appId,
+    root: AbsolutePath.make("/tmp/lando-docker-logs-app"),
+    provider: providerId,
+    services: { [serviceName]: makeService() },
+  });
 
 const rawConsole = (line: string): Uint8Array => textEncoder.encode(`2026-05-17T12:00:00.000Z ${line}\n`);
 
@@ -125,7 +105,7 @@ describe("provider-docker logs", () => {
   test.each([true, false])("reassembles multiplexed lines and flushes EOF with plan=%s", async (withPlan) => {
     const fake = makeFakeApi({
       containers: [
-        { name: "lando-myapp-web", labels: { "dev.lando.app": appId, "dev.lando.service": serviceName } },
+        { name: "lando-myapp--web", labels: { "dev.lando.app": appId, "dev.lando.service": serviceName } },
       ],
       logFrames: [
         consoleFrame(1, "2026-05-17T12:00:00.000Z is"),
@@ -134,7 +114,9 @@ describe("provider-docker logs", () => {
         consoleFrame(2, "2026-05-17T12:00:03.000Z part\n"),
       ],
     });
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: fake.api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: fake.api }),
+    );
     const logs = await collectLogs(
       provider.logs(
         { app: appId, service: serviceName, ...(withPlan ? { plan: makePlan() } : {}) },
@@ -154,7 +136,9 @@ describe("provider-docker logs", () => {
   test("streams Docker Engine logs when the app plan is passed in the target", async () => {
     const fake = makeFakeApi();
     const provider = await Effect.runPromise(
-      RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", dockerApi: fake.api }))),
+      RuntimeProvider.pipe(
+        Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerApi: fake.api })),
+      ),
     );
     const plan = makePlan();
 
@@ -174,7 +158,7 @@ describe("provider-docker logs", () => {
       },
     ]);
     expect(fake.calls.find((call) => call.path.includes("/logs?"))?.path).toBe(
-      "/containers/lando-myapp-web/logs?stdout=true&stderr=true&follow=false&timestamps=true&tail=20&since=1778371200",
+      "/containers/lando-myapp--web/logs?stdout=true&stderr=true&follow=false&timestamps=true&tail=20&since=1778371200",
     );
     expect(fake.calls.some((call) => call.path.startsWith("/containers/json?"))).toBe(false);
     expect(provider.capabilities.serviceLogs).toBe(true);
@@ -184,13 +168,15 @@ describe("provider-docker logs", () => {
     const fake = makeFakeApi({
       containers: [
         {
-          name: "lando-myapp-web",
+          name: "lando-myapp--web",
           labels: { "dev.lando.app": appId, "dev.lando.service": serviceName },
         },
       ],
       logLine: "discovered",
     });
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: fake.api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: fake.api }),
+    );
 
     const logs = await collectLogs(
       provider.logs({ app: appId, service: serviceName }, { follow: false, tail: 20 }),
@@ -198,15 +184,18 @@ describe("provider-docker logs", () => {
 
     expect(logs.map((chunk) => chunk.line)).toEqual(["discovered"]);
     expect(fake.calls.some((call) => call.path.startsWith("/containers/json?"))).toBe(true);
+    // The discovered container is addressed by its id, never by a name another container may reuse.
     expect(fake.calls.find((call) => call.path.includes("/logs?"))?.path).toContain(
-      "/containers/lando-myapp-web/logs?",
+      "/containers/lando-myapp--web-id/logs?",
     );
     expect(fake.calls.find((call) => call.path.includes("/logs?"))?.path).toContain("tail=20");
   });
 
   test("does not report unimplemented logs when the container is missing", async () => {
     const fake = makeFakeApi();
-    const provider = await Effect.runPromise(makeRuntimeProvider({ platform: "linux", dockerApi: fake.api }));
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: fake.api }),
+    );
 
     const exit = await Effect.runPromiseExit(
       Stream.runCollect(provider.logs({ app: appId, service: serviceName }, { follow: false })),
@@ -216,8 +205,8 @@ describe("provider-docker logs", () => {
     if (Exit.isFailure(exit)) {
       const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
       expect(error).toBeInstanceOf(ProviderUnavailableError);
+      expect(error).toMatchObject({ providerId: "docker", operation: "logs" });
       expect(error?.message).not.toContain("does not implement");
-      expect(error?.message).toContain("Container for app");
     }
   });
 });

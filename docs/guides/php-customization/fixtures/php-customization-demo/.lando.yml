@@ -1,5 +1,5 @@
 name: php-customization-demo
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true

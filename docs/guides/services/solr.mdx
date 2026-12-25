@@ -2,7 +2,7 @@
 id: solr
 provider: test
 timeout: 90000
-tags: [beta, docs, solr, service]
+tags: [docs, solr, service]
 ---
 
 # Add Solr
@@ -64,7 +64,7 @@ services.search.cores[0]: "../escape" is not a usable Solr core directory name. 
 
 The image ships `/var/solr` owned by `solr` (uid `8983`), so `user: solr`, `user: "8983"`, `user: root`, and no `user:` at all just work. Nothing changes for those.
 
-For any other user, Lando prepares the tree in the image before the volume exists: one root build step creates `/var/solr` and chowns it to your user. A container runtime seeds a fresh named volume from the image directory at that path, ownership included, so your user owns the data tree from the first start.
+For any other user, Lando initializes the fresh `/var/solr` volume for your planned user before starting the container, preserving the files the Solr image copies into the volume. No derived image build is needed, so stock Solr runs its published image directly.
 
 ```yaml
 services:
@@ -76,7 +76,7 @@ services:
 
 Two things to know:
 
-- It only applies to a **new** volume. A volume created by an earlier start keeps the ownership it already has. Purging that volume deletes its Solr data. Back up anything you need before using `lando destroy` with volume purge to create a fresh volume with the new ownership.
+- It only applies to a **new** volume. A volume created by an earlier start keeps the ownership it already has. Purging that volume deletes its Solr data. Back up anything you need before using `lando destroy` to create a fresh volume with the new ownership.
 - Lando has to know your user exists in the image. A numeric uid always works, because a uid can always be given ownership, even when you supply your own `image:` or `build:`. A name the `solr` type doesn't declare (`solr` and `root` are the only two) is refused. A named `user:` on a service that supplies its own `image:` or `build:` is refused too, because that image is no longer the one the type described. The refusal is a `DataTreeOwnershipCapabilityError` that names the service, the data tree (`/var/solr`), and the Landofile option to change. Fix it with a numeric uid, or use `root`.
 
 ## Hit the admin API
@@ -112,7 +112,97 @@ Lando identifies that directory by its contents, not by where it sits. Move the 
 
 The copy runs as the planned `user:`, so the same ownership rule as [precreating cores](#run-solr-as-another-user) applies: your user has to own `/var/solr`, and Lando arranges that for a numeric uid on a fresh volume. The overlay side has its own requirement. The host directory is bind-mounted read-only, and a non-root user still has to be able to read it. A `0700` directory on the host is not readable by uid `10001` inside the container, and the copy fails. `0755` works.
 
-If you also set `command:` on the service, yours wins. Your command owns core creation, config copying, and Solr's startup mode.
+If you also set `command:` on the service, yours wins. Your command owns core
+creation, config copying, Solr's listen port, and startup mode. Lando never
+appends `-p` or other flags to a command you wrote. Use
+`[solr-foreground, -p, "{{ service.port }}"]` to pass the
+[planned port](../landofile/expressions.mdx#your-services-own-port).
+An authored `entrypoint:`
+still receives Lando's Solr command, port included.
+
+## Change the port
+
+Set `port:` to move the HTTP listener, healthcheck, and endpoint together:
+
+```yaml
+services:
+  search:
+    type: solr
+    port: 8984
+```
+
+Lando starts Solr with `-p 8984`, including when it precreates cores. Other
+services connect to `search:8984`.
+If startup fails with an authored command, Lando includes a hint naming
+`-p 8984`.
+
+Apply the change with `lando rebuild`, then check the admin API on the planned
+port:
+
+```sh
+lando exec search -- curl -sf http://localhost:8984/solr/admin/info/system
+```
+
+  <Scenario id="custom-port" render={false} reason="Plan a non-default Solr listen port">
+    <Step name="plan-port">
+      <UseFixture name="solr-port" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8984" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Keep the stop listener valid
+
+Solr also opens a loopback-only Jetty stop listener. Its default port is
+`7983`, derived from the HTTP port minus `1000`. Moving `port:` also moves
+that listener, so `7983` is not a fixed reservation for HTTP.
+
+With Lando's launcher, `port:` must be above `1000` unless you set a valid
+`STOP_PORT`. A primary port below `1000` disables Jetty's stop monitor; at
+exactly `1000`, Jetty chooses an ephemeral stop port. HTTP can still start in
+both cases, but Solr's stop client rejects the nonpositive configured port,
+so graceful shutdown is unreliable. Lando rejects this configuration during
+planning at `services.<name>.port` rather than selecting a stop port for you.
+
+If you need a low HTTP port, set `STOP_PORT` to a distinct integer from `1`
+to `65535`:
+
+```yaml
+services:
+  search:
+    type: solr
+    port: 1000
+    environment:
+      STOP_PORT: "18000"
+```
+
+This fixes the stop-port derivation; it does not grant permission to bind a
+privileged HTTP port. The stop listener cannot share the HTTP port. An authored
+`command:` owns its own stop-listener configuration, so these launcher checks
+do not apply to it.
+
+Validate with `lando app:cache:refresh --format=json` before start.
+
+  <Scenario id="reject-invalid-derived-stop" render={false} reason="Reject a nonpositive derived Solr stop port">
+    <Step name="reject-stop">
+      <UseFixture name="solr-invalid-stop" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" />
+      <Verify command="lando app:cache:refresh --format=json" expectExit={1} expect={{ stdout: { regex: "STOP_PORT" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="explicit-stop-port" render={false} reason="Allow a low HTTP port with an explicit valid stop listener">
+    <Step name="plan-stop">
+      <UseFixture name="solr-explicit-stop" />
+      <Run command="lando app:cache:refresh --format=json" />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for observed ports and listener troubleshooting.
 
 ## Pin a version
 
@@ -125,7 +215,7 @@ services:
     image: solr:9.6
 ```
 
-Because you supply the image, Lando plans no home store for the service. See [home and host mounts](../home-and-host/) if you want to keep one with `home.path`.
+Because you supply the image, Lando plans no home store for the service. See [home and host mounts](./home-and-host.mdx) if you want to keep one with `home.path`.
 
 For Solr 10 with standalone cores, declare the cores directly:
 
@@ -146,6 +236,6 @@ lando exec search -- curl -sf 'http://localhost:8983/solr/admin/cores?action=STA
 
 The response's `status` object should contain `default` and `products`, with an empty `initFailures` object. No custom startup command is needed. `config.dir` works with this configuration too.
 
-Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](../solr10/).
+Without a `cores:` list, Lando keeps the image's default startup mode. Solr 10 starts in SolrCloud mode; use collections rather than standalone cores in that mode. See [Add Solr 10](./solr10.mdx).
 
 </Guide>

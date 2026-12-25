@@ -1,8 +1,7 @@
 import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
-
-import { Effect, Schema, type Scope } from "effect";
-
+import { dirname, join, win32 } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ToolExtractError, ToolInstallPathError, ToolManifestError } from "@lando/sdk/errors";
 import { ToolManifest, type ToolManifest as ToolManifestType } from "@lando/sdk/schema";
 import { type Downloader, ProcessRunner } from "@lando/sdk/services";
@@ -15,6 +14,7 @@ import {
   resolveHostKey,
   toolVersionMarkerPath,
 } from "@lando/sdk/tool-provisioning";
+import { Effect, Schema, type Scope } from "effect";
 
 import manifestData from "../docker-cli-versions.json" with { type: "json" };
 
@@ -22,7 +22,6 @@ const TOOL_ID = "mutagen-docker-cli" as const;
 const INSTALL_NAME = "mutagen-docker/docker.exe" as const;
 
 export const DOCKER_CLI_TOOL_MANIFEST = Schema.decodeUnknownSync(ToolManifest)(manifestData);
-export const DOCKER_CLI_TOOL_VERSION = DOCKER_CLI_TOOL_MANIFEST.toolVersion;
 export const DOCKER_CLI_EXECUTABLE_SHA256 =
   "ae4b16d8f152c03db73a9c9e33f89874ec640bfe2128dbd776a172059c94280d";
 export const DOCKER_CLI_EXECUTABLE_SIZE_BYTES = 42072064;
@@ -48,11 +47,6 @@ export const dockerCliConfigDir = (binDir: string): string => join(binDir, "muta
 export const dockerCliInstalledVersionPath = (binDir: string): string =>
   toolVersionMarkerPath(binDir, TOOL_ID);
 
-const isContained = (root: string, target: string): boolean => {
-  const rel = relative(root, target);
-  return rel.length === 0 || (!rel.startsWith("..") && !isAbsolute(rel));
-};
-
 const isRegularUnlinkedFile = async (path: string, sizeBytes?: number): Promise<boolean> => {
   try {
     const info = await lstat(path);
@@ -65,7 +59,7 @@ const isRegularUnlinkedFile = async (path: string, sizeBytes?: number): Promise<
 const isContainedInstallParent = async (binDir: string, installPath: string): Promise<boolean> => {
   try {
     const [root, parent] = await Promise.all([realpath(binDir), realpath(dirname(installPath))]);
-    return isContained(root, parent);
+    return isPathWithin(root, parent);
   } catch {
     return false;
   }
@@ -77,7 +71,7 @@ const isEmptyPrivateConfigDir = async (binDir: string): Promise<boolean> => {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink()) return false;
     const [root, actual, entries] = await Promise.all([realpath(binDir), realpath(path), readdir(path)]);
-    return isContained(root, actual) && entries.length === 0;
+    return isPathWithin(root, actual) && entries.length === 0;
   } catch {
     return false;
   }
@@ -92,6 +86,10 @@ const configPathError = (cause: unknown): ToolInstallPathError =>
     cause,
   });
 
+// Git Bash puts its own `whoami`, which rejects `/user`, ahead of the Windows one on PATH.
+const windowsSystemCommand = (name: string): string =>
+  win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", `${name}.exe`);
+
 const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDir")(function* (
   binDir: string,
   platform: string,
@@ -100,14 +98,14 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
   yield* Effect.tryPromise({
     try: async () => {
       const parent = dirname(path);
-      await mkdir(binDir, { recursive: true });
+      await mkdir(binDir, { recursive: true, mode: 0o755 });
       await mkdir(parent, { recursive: true, mode: 0o700 });
       const parentInfo = await lstat(parent);
       if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) {
         throw new Error("Docker CLI install parent is not a real directory.");
       }
       const [root, actualParent] = await Promise.all([realpath(binDir), realpath(parent)]);
-      if (!isContained(root, actualParent)) {
+      if (!isPathWithin(root, actualParent)) {
         throw new Error("Docker CLI install parent escapes the private bin directory.");
       }
       await mkdir(path, { recursive: true, mode: 0o700 });
@@ -116,23 +114,23 @@ const ensurePrivateConfigDir = Effect.fn("MutagenDockerCli.ensurePrivateConfigDi
         throw new Error("Docker CLI config is not a real directory.");
       }
       const [actual, entries] = await Promise.all([realpath(path), readdir(path)]);
-      if (!isContained(root, actual)) throw new Error("Docker CLI config escapes the private bin directory.");
+      if (!isPathWithin(root, actual))
+        throw new Error("Docker CLI config escapes the private bin directory.");
       if (entries.length !== 0) throw new Error("Docker CLI config directory is not empty.");
     },
     catch: configPathError,
   });
 
-  // Simulated win32 provision tests run on Unix; only the real Windows host
-  // needs an explicit DACL because Windows ignores POSIX directory modes.
-  if (platform === "win32" && process.platform === "win32") {
+  // Windows ignores POSIX directory modes, so the directory needs an explicit DACL.
+  if (platform === "win32") {
     const runner = yield* ProcessRunner;
     const runHidden = Effect.fn("DockerCliProvision.runHidden")(function* (
       cmd: string,
       args: readonly string[],
     ) {
       const result = yield* runner
-        .run({ cmd, args, timeoutMs: 15000, windowsHide: true })
-        .pipe(Effect.mapError(configPathError));
+        .run({ cmd: windowsSystemCommand(cmd), args, timeoutMs: 15000, windowsHide: true })
+        .pipe(mapFailures(configPathError));
       if (result.exitCode !== 0) {
         return yield* Effect.fail(
           configPathError(new Error(`ACL command failed with exit code ${result.exitCode}.`)),

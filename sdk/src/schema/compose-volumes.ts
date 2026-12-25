@@ -1,6 +1,4 @@
-import { SchemaIssue, SchemaTransformation } from "effect";
-import { Effect } from "effect";
-import { Schema } from "effect";
+import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { layerMerge } from "./layer-merge.ts";
 
 const DRIVE_LETTER_PATH = /^[A-Za-z]:[\\/]/;
@@ -9,58 +7,81 @@ const ComposeVolumeType = Schema.Literals(["bind", "volume", "tmpfs"]);
 const Forbidden = Schema.optionalKey(Schema.Never);
 
 const ComposeVolumeTmpfs = Schema.Struct({
-  size: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
-  mode: Schema.optionalKey(Schema.Number),
+  size: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])).annotate({
+    description: "tmpfs size limit as integer bytes or a Compose byte-size string.",
+  }),
+  mode: Schema.optionalKey(Schema.Number).annotate({
+    description: "Optional octal file mode applied to the tmpfs mount.",
+  }),
 });
 
 const ComposeVolumeOptions = Schema.Struct({
-  subpath: Schema.optionalKey(Schema.String),
+  subpath: Schema.optionalKey(Schema.String).annotate({
+    description: "Subdirectory within a named volume to mount instead of the volume root.",
+  }),
   nocopy: Forbidden,
   labels: Forbidden,
 });
 
 const ComposeVolumeBind = Schema.Struct({
-  create_host_path: Schema.optionalKey(Schema.Boolean),
+  create_host_path: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "When true, create the host path if it is missing before binding.",
+  }),
   propagation: Forbidden,
   recursive: Forbidden,
   selinux: Forbidden,
 });
 
 const ComposeVolumeLongInput = Schema.Struct({
-  type: Schema.optionalKey(ComposeVolumeType),
-  source: Schema.optionalKey(Schema.String),
-  target: Schema.String,
-  read_only: Schema.optionalKey(Schema.Boolean),
-  volume: Schema.optionalKey(ComposeVolumeOptions),
-  bind: Schema.optionalKey(ComposeVolumeBind),
-  tmpfs: Schema.optionalKey(ComposeVolumeTmpfs),
-  readOnly: Forbidden,
-  subpath: Forbidden,
-  createHostPath: Forbidden,
+  type: Schema.optionalKey(ComposeVolumeType).annotate({
+    description: 'Volume kind: "bind", "volume", or "tmpfs"; inferred from source when omitted.',
+  }),
+  source: Schema.optionalKey(Schema.String).annotate({
+    description: "Host path or named volume that backs the mount; forbidden for tmpfs.",
+  }),
+  target: Schema.String.annotate({
+    description: "Absolute in-container path where the volume is mounted.",
+  }),
+  read_only: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "When true, the volume is mounted read-only inside the container.",
+  }),
+  volume: Schema.optionalKey(ComposeVolumeOptions).annotate({
+    description: "Named-volume options such as subpath; only valid when type is volume.",
+  }),
+  bind: Schema.optionalKey(ComposeVolumeBind).annotate({
+    description: "Bind-mount options such as create_host_path; only valid when type is bind.",
+  }),
+  tmpfs: Schema.optionalKey(ComposeVolumeTmpfs).annotate({
+    description: "tmpfs options such as size and mode; only valid when type is tmpfs.",
+  }),
   consistency: Forbidden,
   image: Forbidden,
 });
 
 const ComposeVolumeEntry = Schema.Struct({
-  type: ComposeVolumeType,
-  source: Schema.optionalKey(Schema.String),
-  target: Schema.String,
-  readOnly: Schema.Boolean,
-  subpath: Schema.optionalKey(Schema.String),
-  createHostPath: Schema.optionalKey(Schema.Boolean),
-  tmpfs: Schema.optionalKey(ComposeVolumeTmpfs),
+  type: ComposeVolumeType.annotate({
+    description: 'Volume kind: "bind", "volume", or "tmpfs".',
+  }),
+  source: Schema.optionalKey(Schema.String).annotate({
+    description: "Host path or named volume that backs the mount; omitted for tmpfs and anonymous volumes.",
+  }),
+  target: Schema.String.annotate({
+    description: "Absolute in-container path where the volume is mounted.",
+  }),
+  readOnly: Schema.Boolean.annotate({
+    description: "When true, the volume is mounted read-only inside the container.",
+  }),
+  subpath: Schema.optionalKey(Schema.String).annotate({
+    description: "Subdirectory within a named volume to mount instead of the volume root.",
+  }),
+  createHostPath: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "When true, create the host path if it is missing before binding.",
+  }),
+  tmpfs: Schema.optionalKey(ComposeVolumeTmpfs).annotate({
+    description: "tmpfs options such as size and mode when type is tmpfs.",
+  }),
 });
 export type ComposeVolumeEntry = typeof ComposeVolumeEntry.Type;
-
-const ComposeVolumeCanonicalInput = ComposeVolumeEntry.pipe(
-  Schema.fieldsAssign({
-    read_only: Forbidden,
-    volume: Forbidden,
-    bind: Forbidden,
-    consistency: Forbidden,
-    image: Forbidden,
-  }),
-);
 
 const isPathLikeSource = (source: string): boolean =>
   source.startsWith(".") ||
@@ -137,18 +158,16 @@ export const parseShortVolume = (spec: string): ComposeVolumeEntry => {
   return { type: "volume", source, target, readOnly };
 };
 
-const decodeLongVolume = (
-  input: typeof ComposeVolumeLongInput.Type | typeof ComposeVolumeCanonicalInput.Type,
-): ComposeVolumeEntry => {
+const decodeLongVolume = (input: typeof ComposeVolumeLongInput.Type): ComposeVolumeEntry => {
   const type =
     input.type ?? (input.source !== undefined && isPathLikeSource(input.source) ? "bind" : "volume");
-  const createHostPath = input.createHostPath ?? input.bind?.create_host_path;
-  const subpath = input.subpath ?? input.volume?.subpath;
+  const createHostPath = input.bind?.create_host_path;
+  const subpath = input.volume?.subpath;
   return {
     type,
     ...(input.source === undefined ? {} : { source: input.source }),
     target: input.target,
-    readOnly: input.readOnly ?? input.read_only ?? false,
+    readOnly: input.read_only ?? false,
     ...(subpath === undefined ? {} : { subpath }),
     ...(type === "bind"
       ? { createHostPath: createHostPath ?? true }
@@ -159,16 +178,13 @@ const decodeLongVolume = (
   };
 };
 
-const longVolumeFailure = (
-  input: typeof ComposeVolumeLongInput.Type | typeof ComposeVolumeCanonicalInput.Type,
-): string | undefined => {
+const longVolumeFailure = (input: typeof ComposeVolumeLongInput.Type): string | undefined => {
   const type =
     input.type ?? (input.source !== undefined && isPathLikeSource(input.source) ? "bind" : "volume");
   switch (type) {
     case "bind":
       if (input.source === undefined) return 'Compose volume type "bind" requires source.';
       if (input.volume !== undefined) return 'Compose volume type "bind" must not define volume options.';
-      if (input.subpath !== undefined) return 'Compose volume type "bind" must not define volume subpath.';
       if (input.tmpfs !== undefined) return 'Compose volume type "bind" must not define tmpfs options.';
       return undefined;
     case "volume":
@@ -176,17 +192,12 @@ const longVolumeFailure = (
         return 'Compose volume type "volume" must not define a path-like source.';
       }
       if (input.bind !== undefined) return 'Compose volume type "volume" must not define bind options.';
-      if (input.createHostPath !== undefined)
-        return 'Compose volume type "volume" must not define bind path creation.';
       if (input.tmpfs !== undefined) return 'Compose volume type "volume" must not define tmpfs options.';
       return undefined;
     case "tmpfs":
       if (input.source !== undefined) return 'Compose volume type "tmpfs" must not define source.';
       if (input.bind !== undefined) return 'Compose volume type "tmpfs" must not define bind options.';
-      if (input.createHostPath !== undefined)
-        return 'Compose volume type "tmpfs" must not define bind path creation.';
       if (input.volume !== undefined) return 'Compose volume type "tmpfs" must not define volume options.';
-      if (input.subpath !== undefined) return 'Compose volume type "tmpfs" must not define volume subpath.';
       return undefined;
   }
 };
@@ -205,8 +216,11 @@ const encodeLongVolume = (entry: ComposeVolumeEntry): typeof ComposeVolumeLongIn
   ...(entry.tmpfs === undefined ? {} : { tmpfs: entry.tmpfs }),
 });
 
+const COMPOSE_VOLUMES_DESCRIPTION =
+  'Compose volumes as short strings ("./src:/app", "named:/data:ro", "/data") or long objects; host paths, named and anonymous volumes, and tmpfs normalize into the service mount list.';
+
 export const ComposeVolumesField = Schema.Array(
-  Schema.Union([Schema.String, ComposeVolumeLongInput, ComposeVolumeCanonicalInput]).pipe(
+  Schema.Union([Schema.String, ComposeVolumeLongInput]).pipe(
     Schema.decodeTo(
       ComposeVolumeEntry,
       SchemaTransformation.transformEffect({
@@ -231,4 +245,8 @@ export const ComposeVolumesField = Schema.Array(
       }),
     ),
   ),
-).pipe((schema) => layerMerge(schema, { kind: "replace" }));
+)
+  .pipe((schema) => layerMerge(schema, { kind: "replace" }))
+  .annotate({
+    description: COMPOSE_VOLUMES_DESCRIPTION,
+  });

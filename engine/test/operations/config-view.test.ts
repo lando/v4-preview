@@ -64,27 +64,26 @@ test("unset preserves YAML parser detail instead of wrapping ConfigError twice",
 });
 
 for (const [key, value] of [
-  ["appEnv", { TEAM: "platform", MODE: "development" }],
-  ["appLabels", { team: "platform", cost: "sandbox" }],
+  ["serviceDefaults.environment", { TEAM: "platform", MODE: "development" }],
+  ["serviceDefaults.labels", { team: "platform", cost: "sandbox" }],
 ] as const) {
   test(`get returns ${key} when set persisted a map`, async () => {
-    // Given
     await run({ subcommand: "set", key, value: JSON.stringify(value), type: "json" });
-    // When
     const result = await run({ subcommand: "get", key });
-    // Then
     expect(result.value).toEqual(value);
-    expect(Schema.encodeSync(ConfigResultSchema)(result).value).toEqual(value);
+    const encoded = Schema.encodeSync(ConfigResultSchema)(result);
+    expect("value" in encoded ? encoded.value : undefined).toEqual(value);
   });
   test(`view preserves encoded ${key} when set persisted a map`, async () => {
-    // Given
     const written = await run({ subcommand: "set", key, value: JSON.stringify(value), type: "json" });
-    // When
     const result = await run({});
-    // Then
-    expect(result.config?.[key]).toEqual(value);
-    expect(Schema.encodeSync(ConfigResultSchema)(result).config).toMatchObject({ [key]: value });
-    expect(Schema.encodeSync(ConfigResultSchema)(written).value).toEqual(value);
+    const field = key === "serviceDefaults.environment" ? "environment" : "labels";
+    expect(result.config?.serviceDefaults?.[field]).toEqual(value);
+    expect(Schema.encodeSync(ConfigResultSchema)(result)).toMatchObject({
+      config: { serviceDefaults: { [field]: value } },
+    });
+    const encoded = Schema.encodeSync(ConfigResultSchema)(written);
+    expect("value" in encoded ? encoded.value : undefined).toEqual(value);
   });
 }
 
@@ -92,13 +91,16 @@ test("view excludes persisted internal bookkeeping when loading effective config
   // Given: unknown bookkeeping must not become a public setting.
   await writeFile(
     join(root, "config.yml"),
-    "setup:\n  completed: true\ntelemetry:\n  enabled: false\nappEnv:\n  TEAM: platform\n",
+    "setup:\n  completed: true\ntelemetry:\n  enabled: false\nserviceDefaults:\n  environment:\n    TEAM: platform\n",
   );
   // When
   const result = await run({});
   // Then
   expect(result.config).not.toHaveProperty("setup");
-  expect(result.config).toMatchObject({ telemetry: { enabled: false }, appEnv: { TEAM: "platform" } });
+  expect(result.config).toMatchObject({
+    telemetry: { enabled: false },
+    serviceDefaults: { environment: { TEAM: "platform" } },
+  });
 });
 
 test("view includes hostEvents written in config.yml", async () => {
@@ -112,16 +114,68 @@ test("view includes hostEvents written in config.yml", async () => {
   });
 });
 
-test("get preserves roots and telemetry when an adjacent scalar write is applied", async () => {
+test("get projects telemetry without the full config tree", async () => {
   // Given
   await run({ subcommand: "set", key: "telemetry.enabled", value: "false", type: "boolean" });
   // When
   const result = await run({ subcommand: "get", key: "telemetry.enabled" });
   // Then
   expect(result.value).toBe(false);
-  expect(result.config).toMatchObject({
-    userConfRoot: root,
-    userDataRoot: join(root, "data"),
-    userCacheRoot: join(root, "cache"),
+  expect(Schema.encodeSync(ConfigResultSchema)(result)).toEqual({
+    subcommand: "get",
+    key: "telemetry.enabled",
+    value: false,
+    format: "table",
+  });
+});
+
+test.each(["raw", "resolved"] as const)(
+  "%s selectors omit the full tree even for a missing key",
+  async (source) => {
+    await writeFile(join(root, "config.yml"), "telemetry:\n  enabled: false\n");
+    for (const selector of [
+      { subcommand: "get", key: "nope.nope" },
+      { subcommand: "view", path: "nope.nope" },
+    ] as const) {
+      const result = await run({ ...selector, source, format: "json" });
+      expect(result).toEqual({ subcommand: selector.subcommand, key: "nope.nope", format: "json" });
+      expect(Schema.encodeSync(ConfigResultSchema)(result)).toEqual(result);
+    }
+  },
+);
+
+test("the result schema rejects projections carrying full trees and incomplete views", () => {
+  for (const result of [
+    { subcommand: "get", key: "telemetry", raw: {}, format: "json" },
+    { subcommand: "view", key: "telemetry", config: {}, format: "json" },
+    { format: "json" },
+  ])
+    expect(Schema.is(ConfigResultSchema)(result)).toBe(false);
+});
+
+test("raw get selects a config.yml list entry by a field and refuses a field two entries share", async () => {
+  await writeFile(
+    join(root, "config.yml"),
+    "jobs:\n  - name: a\n    every: 1h\n  - name: b\n    every: 2h\n  - name: b\n    every: 3h\n",
+  );
+  expect(await run({ subcommand: "get", source: "raw", key: "jobs[name=a].every" })).toMatchObject({
+    key: "jobs[name=a].every",
+    value: "1h",
+  });
+  expect(await run({ subcommand: "get", source: "raw", key: "jobs[name=c]" })).toEqual({
+    subcommand: "get",
+    key: "jobs[name=c]",
+    format: "table",
+  });
+  const ambiguous = await Effect.runPromise(
+    Effect.result(
+      config({ subcommand: "get", source: "raw", key: "jobs[name=b]" }).pipe(
+        Effect.provide(LandoConfigService.layer),
+      ),
+    ),
+  );
+  expect(ambiguous._tag === "Failure" && ambiguous.failure).toMatchObject({
+    _tag: "LandofileWriteValidationError",
+    issues: [{ path: ["jobs"], reason: "ambiguous-selector" }],
   });
 });

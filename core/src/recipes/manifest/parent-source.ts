@@ -1,6 +1,4 @@
-import { gitCloneUrl, splitSourceRef } from "@lando/landofile/git-ref";
-import { Effect } from "effect";
-
+import { tryPromiseSettled } from "@lando/sdk/abortable-promise";
 import {
   RecipeExtendsError,
   RecipeManifestNotFoundError,
@@ -8,24 +6,34 @@ import {
   RecipeSourceError,
   causeMessage,
 } from "@lando/sdk/errors";
-
-import { type GitRecipeCloner, resolveGitRecipeSource } from "../git-source";
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import type { SourceSession } from "@lando/source-acquisition";
+import { Effect } from "effect";
+import { isGitRecipeRef, parseGitRecipeLocator, resolveGitRecipeSource } from "../git-source";
 import { resolveNpmRecipeSource } from "../npm-source";
 import { resolveRegistryRecipeSource } from "../registry-source";
+import type { RecipeTransportEvidence } from "../resolved-source-types";
+import type { ResolvedRecipe } from "../source";
+import { recipeTransportEvidence } from "../source-support";
 import { parseRecipeYaml } from "./parser";
 
 export interface RemoteParentContext {
-  readonly onWarn?: (message: string) => void | Promise<void>;
-  readonly userDataRoot?: string;
-  readonly gitRecipeCloner?: GitRecipeCloner;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
+  readonly sources: SourceSession;
+  readonly signal?: AbortSignal;
+  readonly registryUrl?: string;
 }
 
 export interface RawRemoteParent {
   readonly source: string;
   readonly parsed: unknown;
+  readonly acquisitionRoot?: string;
+  readonly content: string;
+  readonly evaluation: "declarative";
+  readonly transport?: RecipeTransportEvidence;
 }
 
-type RemoteScheme = "git" | "github" | "npm" | "registry";
+type RemoteScheme = "git" | "npm" | "registry";
 
 type RemoteParentError = RecipeExtendsError | RecipeSourceError | RecipeManifestParseError;
 
@@ -44,31 +52,11 @@ const notFound = (ref: string): RecipeManifestNotFoundError =>
     source: ref,
   });
 
-const detectRemoteScheme = (ref: string): RemoteScheme | undefined => {
-  if (ref.startsWith("github:")) return "github";
-  if (ref.startsWith("git+") || ref.startsWith("git@") || ref.startsWith("git://")) return "git";
+export const detectRemoteScheme = (ref: string): RemoteScheme | undefined => {
   if (ref.startsWith("npm:")) return "npm";
   if (ref.startsWith("registry:")) return "registry";
+  if (isGitRecipeRef(ref)) return "git";
   return undefined;
-};
-
-const parseGithubRef = (
-  ref: string,
-): { readonly url: string; readonly path?: string; readonly ref?: string } => {
-  const split = splitSourceRef(ref);
-  const parts = split.value
-    .slice("github:".length)
-    .split("/")
-    .filter((part) => part !== "");
-  const owner = parts[0];
-  const repo = parts[1];
-  if (owner === undefined || repo === undefined) throw notFound(ref);
-  const path = parts.length > 2 ? parts.slice(2).join("/") : undefined;
-  return {
-    url: `https://github.com/${owner}/${repo}.git`,
-    ...(split.ref === undefined ? {} : { ref: split.ref }),
-    ...(path === undefined ? {} : { path }),
-  };
 };
 
 const parseNpmRef = (ref: string): { readonly package: string; readonly path?: string } => {
@@ -107,48 +95,34 @@ const parseRegistryId = (ref: string): string => {
   return id;
 };
 
-const gitOptions = (url: string, path: string | undefined, ctx: RemoteParentContext) => ({
-  url,
-  ...(path === undefined ? {} : { path }),
-  ...(ctx.userDataRoot === undefined ? {} : { userDataRoot: ctx.userDataRoot }),
-  ...(ctx.gitRecipeCloner === undefined ? {} : { gitRecipeCloner: ctx.gitRecipeCloner }),
-  ...(ctx.onWarn === undefined ? {} : { onWarn: ctx.onWarn }),
-});
-
-const resolveRemote = async (
-  ref: string,
-  ctx: RemoteParentContext,
-): Promise<{ readonly source: string; readonly manifestYaml: string }> => {
+const resolveRemote = async (ref: string, ctx: RemoteParentContext): Promise<ResolvedRecipe> => {
   const scheme = detectRemoteScheme(ref);
   if (scheme === undefined) throw notFound(ref);
   switch (scheme) {
-    case "github": {
-      const parsed = parseGithubRef(ref);
-      return resolveGitRecipeSource({
-        ...gitOptions(parsed.url, parsed.path, ctx),
-        ...(parsed.ref === undefined ? {} : { ref: parsed.ref }),
-      });
-    }
     case "git": {
-      const parsed = splitSourceRef(ref);
       return resolveGitRecipeSource({
-        ...gitOptions(gitCloneUrl(parsed.value), undefined, ctx),
-        ...(parsed.ref === undefined ? {} : { ref: parsed.ref }),
+        ...parseGitRecipeLocator(ref),
+        sources: ctx.sources,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(ctx.onWarn === undefined ? {} : { onWarn: ctx.onWarn }),
       });
     }
     case "npm": {
       const parsed = parseNpmRef(ref);
       return resolveNpmRecipeSource({
         package: parsed.package,
+        sources: ctx.sources,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
         ...(parsed.path === undefined ? {} : { path: parsed.path }),
-        ...(ctx.userDataRoot === undefined ? {} : { userDataRoot: ctx.userDataRoot }),
       });
     }
     case "registry":
       return resolveRegistryRecipeSource({
         id: parseRegistryId(ref),
-        ...(ctx.userDataRoot === undefined ? {} : { userDataRoot: ctx.userDataRoot }),
-        ...(ctx.gitRecipeCloner === undefined ? {} : { gitRecipeCloner: ctx.gitRecipeCloner }),
+        sources: ctx.sources,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(ctx.registryUrl === undefined ? {} : { registryUrl: ctx.registryUrl }),
+        ...(ctx.onWarn === undefined ? {} : { onWarn: ctx.onWarn }),
       });
     default: {
       const _exhaustive: never = scheme;
@@ -174,12 +148,22 @@ export const readRemoteParent = Effect.fn("RecipeManifest.readRemoteParent")(fun
   ctx: RemoteParentContext,
   chain: ReadonlyArray<string>,
 ): Effect.fn.Return<RawRemoteParent, RemoteParentError> {
-  const resolved = yield* Effect.tryPromise({
-    try: () => resolveRemote(ref, ctx),
+  // Join the aborted acquisition so its staging cleanup finishes before the session lease closes.
+  const resolved = yield* tryPromiseSettled({
+    try: (signal) =>
+      resolveRemote(ref, {
+        ...ctx,
+        signal: ctx.signal === undefined ? signal : AbortSignal.any([ctx.signal, signal]),
+      }),
     catch: (cause) => mapRemoteError(cause, ref, chain),
   });
+  const transport = recipeTransportEvidence(resolved);
   return {
     source: resolved.source,
     parsed: yield* parseRecipeYaml({ source: resolved.source, content: resolved.manifestYaml }),
+    content: resolved.manifestYaml,
+    evaluation: "declarative",
+    ...(transport === undefined ? {} : { transport }),
+    ...(resolved.acquisitionRoot === undefined ? {} : { acquisitionRoot: resolved.acquisitionRoot }),
   };
 });

@@ -1,343 +1,346 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
-import { writeStdioLine } from "@lando/renderer/io";
-import { Effect, Layer, Result, Schema } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
-
-import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
-import type { LogLevel } from "@lando/sdk/schema";
-import type {
-  AppPlanSanitizer,
-  AppPlanner,
-  BuildOrchestrator,
-  CacheService,
-  CommandRegistry,
-  ConfigService,
-  ConfigTranslatorRegistry,
-  ContainerHelperAssets,
-  DataMover,
-  Downloader,
-  EnvironmentValueResolver,
-  EventService,
-  FileSyncEngine,
-  FileSystem,
-  GlobalAppService,
-  InteractionService,
-  LandofileService,
-  Logger,
-  ManagedFileService,
-  ManagedFileTransactionGuard,
-  PathsService,
-  PluginRegistry,
-  PluginTrustStore,
-  PrivilegeService,
-  ProcessRunner,
-  Renderer,
-  RouterService,
-  RuntimeProvider,
-  RuntimeProviderRegistry,
-  ScratchAppService,
-  SecretStore,
-  ShellRunner,
-  StateStore,
-  Telemetry,
-  ToolingEngine,
-} from "@lando/sdk/services";
-
+import { normalize } from "node:path";
 import { bundledPluginModules } from "@lando/engine/composition";
-import type { LoggerMode } from "@lando/engine/logging/service";
-import type { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
-import type { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import type { BootstrapLevel } from "@lando/engine/runtime/bootstrap";
+import type { BootstrapLayerInputs } from "@lando/engine/runtime/bootstrap-layer-support";
 import {
   type BootstrapLifecycleTracker,
   makeBootstrapLifecycleTracker,
 } from "@lando/engine/runtime/bootstrap-lifecycle";
-import { RuntimeCwd } from "@lando/engine/runtime/cwd";
-import type { HostMaintenanceRegistry } from "@lando/engine/runtime/host-maintenance";
+import { disablePluginsFromColdConfig, normalizeDisablePlugins } from "@lando/engine/runtime/cli-options";
 import { installSignalHandlers } from "@lando/engine/runtime/interrupt";
-import type {
-  RuntimeLayer as EngineRuntimeLayer,
-  RuntimeLayerFactory,
-} from "@lando/engine/runtime/runtime-layer-factory";
+import type { RuntimeLayer } from "@lando/engine/runtime/runtime-layer-factory";
 import {
   LandoRuntimeOptions,
-  type LibraryRendererMode,
   type NormalizedPluginPolicy,
   bootstrapError,
   collectEmbeddingPluginLayers,
   normalizeLibraryRendererMode,
   normalizePluginPolicy,
   resolveRuntimeLogging,
-  rootOverridesFromConfig,
+  runtimeConfigInputs,
 } from "@lando/engine/runtime/runtime-options";
-import type { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
-import type { GlobalConfigSnapshot, GlobalConfigSources } from "@lando/engine/services/config";
-import type { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
-import type { EventDeliveryMetrics } from "@lando/engine/services/event-service";
-import type { ManagedFileServiceFactory } from "@lando/managed-file/service";
-import type { RedactionService } from "@lando/redaction/service";
-import { InteractionService as InteractionServiceTag } from "@lando/sdk/services";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { GlobalConfigSnapshot } from "@lando/engine/services/config";
+import { acquireColdConfig } from "@lando/paths";
+import { resolveHostPath } from "@lando/paths/host-directory";
+import { type ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import {
+  HostEnvironment,
+  InteractionService as InteractionServiceTag,
+  type PluginRegistry,
+  RuntimeCwd,
+  type RuntimeProviderRegistry,
+} from "@lando/sdk/services";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 
-import type { BuiltInCommandCatalog } from "../cli/built-in-command-catalog-service";
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../interaction/service";
-import { makeGeneratedBootstrapLayer, mergeRuntimeWithHostLayers } from "./generated/layers/index";
+import { getInteractionServiceOverride } from "../interaction/testing-override";
+import {
+  makeGenerationAppBootstrapLayer,
+  makeGenerationHostBootstrapLayer,
+  makeGenerationPluginsBootstrapLayer,
+} from "./layers/generation";
+import {
+  type BootstrapServicesByLevel,
+  type GuaranteedBootstrapServices,
+  makeBootstrapLayer,
+  mergeRuntimeWithHostLayers,
+} from "./layers/index";
+import {
+  type MinimalBootstrapServices,
+  MinimalRuntimeContext,
+  hostShellProcessOverride,
+} from "./layers/minimal";
 import "./engine-composition";
+import {
+  CliInvocation,
+  type CliInvocationContext,
+  processInvocationContext,
+  processInvocationDefaults,
+} from "./invocation-context";
 
 export { LandoRuntimeOptions } from "@lando/engine/runtime/runtime-options";
 
-type RuntimeProviderRegistryLayer = Layer.Layer<RuntimeProviderRegistry, never, never>;
+type HostLayer = ReturnType<typeof makeGenerationHostBootstrapLayer>;
+type GenerationLayer = ReturnType<typeof makeGenerationAppBootstrapLayer>;
+type HostPluginsLayer = ReturnType<typeof makeGenerationPluginsBootstrapLayer>;
+export type GenerationHostServices = Layer.Success<HostLayer>;
+export type AppGenerationServices = Layer.Success<GenerationLayer>;
+export type HostPluginsServices = Layer.Success<HostPluginsLayer>;
+export type AppRuntimeServices = BootstrapServicesByLevel["app"];
 
-const runtimeProviderRegistryOverrideStorage = new AsyncLocalStorage<RuntimeProviderRegistryLayer>();
+type RuntimeLayerError<TBootstrap extends BootstrapLevel> = TBootstrap extends "none"
+  ? never
+  : ConfigError | LandoRuntimeBootstrapError;
 
-export const getRuntimeProviderRegistryOverride = (): RuntimeProviderRegistryLayer | undefined =>
-  runtimeProviderRegistryOverrideStorage.getStore();
+export interface LandoGenerationRuntime {
+  readonly host: HostLayer;
+  readonly generation: (input: {
+    readonly cwd: string;
+    readonly host: Context.Context<MinimalBootstrapServices>;
+  }) => GenerationLayer;
+  /** The plugins tier without app plugin discovery, for commands that never use an app's plugins. */
+  readonly hostPlugins: (input: {
+    readonly host: Context.Context<MinimalBootstrapServices>;
+  }) => HostPluginsLayer;
+  readonly pluginPolicy: NormalizedPluginPolicy;
+}
 
-export const withRuntimeProviderRegistryOverride = <A>(
-  layer: RuntimeProviderRegistryLayer,
-  thunk: () => Promise<A>,
-): Promise<A> => runtimeProviderRegistryOverrideStorage.run(layer, thunk);
+// The retained session acquires its own host config, shared across app generations.
+export const makeLandoGenerationRuntime = (
+  options: LandoRuntimeOptions,
+  { coldConfig: _entryConfig, ...invocation }: CliInvocationContext = processInvocationContext(),
+): Result.Result<LandoGenerationRuntime, LandoRuntimeBootstrapError> =>
+  Result.map(prepareRuntime({ ...options, bootstrap: "app" }, undefined, invocation), (prepared) => ({
+    host: makeGenerationHostBootstrapLayer(prepared.inputs, interactionServiceFor(prepared.options)),
+    generation: ({ cwd, host }) =>
+      makeGenerationAppBootstrapLayer({
+        ...prepared.inputs,
+        cwd,
+        lifecycle: makeBootstrapLifecycleTracker(),
+        minimalContext: host,
+      }),
+    hostPlugins: ({ host }) =>
+      makeGenerationPluginsBootstrapLayer({
+        ...prepared.inputs,
+        pluginDiscovery: { ...prepared.inputs.pluginDiscovery, app: false },
+        lifecycle: makeBootstrapLifecycleTracker(),
+        minimalContext: host,
+      }),
+    pluginPolicy: prepared.pluginPolicy,
+  }));
 
-type NoneRuntimeServices = RuntimeLayerFactory | GlobalConfigSources;
-type MinimalRuntimeServices =
-  | GlobalConfigSnapshot
-  | NoneRuntimeServices
-  | Logger
-  | Renderer
-  | Telemetry
-  | ConfigService
-  | EventService
-  | EventDeliveryMetrics
-  | PathsService
-  | FileSystem
-  | CacheService
-  | ManagedFileService
-  | ManagedFileServiceFactory
-  | ManagedFileTransactionGuard
-  | InteractionService
-  | PluginTrustStore
-  | PrivilegeService
-  | ProcessRunner
-  | PrivateFileAccessService
-  | RedactionService
-  | SecretStore
-  | EnvironmentValueResolver
-  | StateStore
-  | HttpClient.HttpClient
-  | Downloader
-  | HostMaintenanceRegistry;
-type PluginRuntimeServices =
-  | MinimalRuntimeServices
-  | PluginRegistry
-  | ConfigTranslatorRegistry
-  | PluginContributionGraph
-  | BuiltInCommandCatalog;
-type CommandRuntimeServices = PluginRuntimeServices | LandofileService | CommandRegistry;
-type ToolingRuntimeServices = CommandRuntimeServices;
-type ProviderRuntimeServices =
-  | CommandRuntimeServices
-  | RuntimeProvider
-  | RuntimeProviderRegistry
-  | CertificateAuthorityResolver
-  | DataMover
-  | AppPlanSanitizer
-  | ContainerHelperAssets
-  | GlobalAppService;
-type GlobalRuntimeServices = ProviderRuntimeServices | AppPlanner | BuildOrchestrator | RouterService;
-type ScratchRuntimeServices =
-  | ProviderRuntimeServices
-  | LandofileService
-  | AppPlanner
-  | BuildOrchestrator
-  | RouterService
-  | ScratchResourceScanner
-  | ScratchAppService;
-export type AppRuntimeServices =
-  | ProviderRuntimeServices
-  | BuildOrchestrator
-  | LandofileService
-  | CommandRegistry
-  | AppPlanner
-  | EventService
-  | ToolingEngine
-  | ShellRunner
-  | FileSyncEngine
-  | RouterService
-  | RuntimeCwd
-  | EventCommandExecutor;
-type RuntimeLayer =
-  | Layer.Layer<never>
-  | Layer.Layer<never, LandoRuntimeBootstrapError>
-  | Layer.Layer<NoneRuntimeServices>
-  | Layer.Layer<MinimalRuntimeServices>
-  | Layer.Layer<MinimalRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<PluginRuntimeServices>
-  | Layer.Layer<PluginRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<CommandRuntimeServices>
-  | Layer.Layer<CommandRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<ProviderRuntimeServices>
-  | Layer.Layer<ProviderRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<GlobalRuntimeServices>
-  | Layer.Layer<GlobalRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<ScratchRuntimeServices>
-  | Layer.Layer<ScratchRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<AppRuntimeServices>
-  | Layer.Layer<AppRuntimeServices, ConfigError | LandoRuntimeBootstrapError>
-  | Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
+export interface PreparedRuntime {
+  readonly options: LandoRuntimeOptions;
+  readonly bootstrap: BootstrapLevel;
+  readonly capturedCwd: string;
+  readonly pluginPolicy: NormalizedPluginPolicy;
+  readonly lifecycle: BootstrapLifecycleTracker;
+  readonly embeddingLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>>;
+  readonly inputs: BootstrapLayerInputs;
+}
 
-const runtimeLayerFor = (
-  bootstrap: BootstrapLevel,
-  loggerMode: LoggerMode,
-  logLevel: LogLevel | undefined,
-  structured: boolean,
-  rendererMode: LibraryRendererMode,
-  telemetryEnabled: boolean,
-  pluginPolicy: NormalizedPluginPolicy,
-  lifecycle: BootstrapLifecycleTracker,
-  pluginLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>>,
-  cwd: string,
-  configInputs: GlobalConfigSources["Service"],
-): RuntimeLayer =>
-  makeGeneratedBootstrapLayer(bootstrap, {
-    runtimeLayerFactory: { make: makeLandoRuntime },
+/** Decode runtime options into the bootstrap layer inputs shared by every runtime factory. */
+export const prepareRuntime = (
+  options: unknown,
+  snapshot: GlobalConfigSnapshot["Service"] | undefined,
+  invocation: CliInvocationContext,
+  hostEnv = invocation.env,
+): Result.Result<PreparedRuntime, LandoRuntimeBootstrapError> => {
+  const decoded = Schema.decodeUnknownResult(LandoRuntimeOptions)(options);
+
+  if (Result.isFailure(decoded)) {
+    return Result.fail(bootstrapError("Invalid Lando runtime options.", decoded.failure));
+  }
+
+  const requested = runtimeConfigInputs(decoded.success, { ...invocation.env }, invocation.coldConfig);
+  let configInputs: BootstrapLayerInputs["configInputs"] =
+    snapshot === undefined
+      ? requested
+      : {
+          ...snapshot.inputs,
+          ...requested,
+          host: requested.host ?? snapshot.inputs.host,
+          sources: decoded.success.configSources === undefined ? snapshot.inputs.sources : requested.sources,
+          ...(requested.host === undefined ? {} : { rootOverrides: {} }),
+          coldConfig: snapshot.coldConfig,
+          snapshot,
+        };
+  // Global `disablePlugins` joins the policy before bootstrap, from the one
+  // config acquisition this runtime makes: the snapshot's decoded config when
+  // pinned, otherwise the cold acquisition whose handle configInputs carries
+  // so the config service reuses it instead of reading sources again. An
+  // unreadable config disables nothing here; bootstrap reports the error.
+  let configDisables: readonly string[] = [];
+  if (snapshot !== undefined) {
+    configDisables = normalizeDisablePlugins(snapshot.config.disablePlugins ?? []);
+  } else {
+    try {
+      const cold = acquireColdConfig(configInputs);
+      configInputs = { ...configInputs, coldConfig: cold.coldConfig };
+      configDisables = disablePluginsFromColdConfig(cold);
+    } catch {
+      configDisables = [];
+    }
+  }
+  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins, configDisables);
+  if (pluginPolicy.discovery.bundled && bundledPluginModules().length === 0) {
+    return Result.fail(
+      new LandoRuntimeBootstrapError({
+        message:
+          "Bundled plugin discovery requires importing @lando/core/bundled-plugins before constructing the runtime.",
+        stage: "plugins",
+        remediation:
+          "Import `@lando/core/bundled-plugins` before constructing the runtime (or use the CLI entrypoint that loads bundled plugins).",
+      }),
+    );
+  }
+  const capturedCwd = normalize(
+    resolveHostPath({
+      requestedCwd: decoded.success.cwd ?? invocation.cwd,
+      baseCwd: invocation.cwd,
+      env: hostEnv,
+      platform: process.platform,
+    }),
+  );
+  const lifecycle = makeBootstrapLifecycleTracker();
+  const hostLayersResult = collectEmbeddingPluginLayers([
+    ...pluginPolicy.layers,
+    ...(invocation.serviceLayers ?? []),
+  ]);
+
+  if (Result.isFailure(hostLayersResult)) {
+    return Result.fail(hostLayersResult.failure);
+  }
+  const logging = resolveRuntimeLogging(decoded.success);
+  return Result.succeed({
+    options: decoded.success,
+    bootstrap: decoded.success.bootstrap ?? "app",
+    capturedCwd,
+    pluginPolicy,
     lifecycle,
-    loggerMode,
-    logLevel,
-    structured,
-    writeDiagnosticLine: (line) => writeStdioLine("stderr", line),
-    stderrIsTTY: process.stderr.isTTY === true,
-    rendererMode,
-    telemetryEnabled,
-    pluginDiscovery: pluginPolicy.discovery,
-    pluginLayers,
-    pluginManifests: pluginPolicy.manifests,
-    externalImports: pluginPolicy.externalImports,
-    cwd,
-    configInputs,
-  }) as RuntimeLayer;
+    embeddingLayers: hostLayersResult.success,
+    inputs: {
+      runtimeLayerFactory: { make: makeLandoRuntime, makeProviderInventory },
+      lifecycle,
+      loggerMode: logging.loggerMode,
+      logLevel: logging.logLevel,
+      structured: logging.structured,
+      writeDiagnosticLine: (line) => {
+        invocation.io.writeStderr(`${line}\n`);
+      },
+      stderrIsTTY: invocation.io.isTTY === true,
+      rendererMode: normalizeLibraryRendererMode(
+        decoded.success.renderer ?? decoded.success.config?.renderer,
+      ),
+      telemetryEnabled: decoded.success.telemetry ?? decoded.success.config?.telemetry?.enabled ?? false,
+      pluginDiscovery: pluginPolicy.discovery,
+      pluginLayers: hostLayersResult.success,
+      ...(invocation.providerRegistry === undefined
+        ? {}
+        : { runtimeProviderRegistry: invocation.providerRegistry }),
+      pluginManifests: pluginPolicy.manifests,
+      externalImports: pluginPolicy.externalImports,
+      cwd: capturedCwd,
+      ...(decoded.success.projectHostApproval === undefined
+        ? {}
+        : { projectHostApproval: decoded.success.projectHostApproval }),
+      ...(invocation.reserveProjectApprovalPrompt === undefined
+        ? {}
+        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
+      ...(invocation.explicitlyTrustedProjectRoot === undefined
+        ? {}
+        : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.trustScratchFork === undefined ? {} : { trustScratchFork: invocation.trustScratchFork }),
+      ...(invocation.projectApprovalRootPin === undefined
+        ? {}
+        : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
+      ...(invocation.observeProjectApprovalWrite === undefined
+        ? {}
+        : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
+      configInputs,
+    },
+  });
+};
+
+export const interactionServiceFor = (options: LandoRuntimeOptions) =>
+  Layer.succeed(
+    InteractionServiceTag,
+    getInteractionServiceOverride() ??
+      makeInteractionService({
+        defaultMode: options.interaction ?? "non-interactive",
+        resolveDriver: makeDefaultResolveInteractionDriver(),
+      }),
+  );
 
 const signalHandlersLayer = Layer.effectDiscard(
   Effect.withFiber((fiber) => installSignalHandlers({ fiber })),
 );
 
-type LandoRuntimeOptionsFor<TBootstrap extends BootstrapLevel> = LandoRuntimeOptions & {
-  readonly bootstrap: TBootstrap;
-};
+type SelectedBootstrap<Options extends LandoRuntimeOptions> = Options extends unknown
+  ? "bootstrap" extends keyof Options
+    ? Exclude<Options["bootstrap"], undefined> | (undefined extends Options["bootstrap"] ? "app" : never)
+    : "app"
+  : never;
 
-export function makeLandoRuntime(options: LandoRuntimeOptionsFor<"none">): Layer.Layer<NoneRuntimeServices>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"minimal">,
-): Layer.Layer<MinimalRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"plugins">,
-): Layer.Layer<PluginRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"commands">,
-): Layer.Layer<CommandRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"tooling">,
-): Layer.Layer<ToolingRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"provider">,
+type BootstrapRuntimeLayer<Level extends BootstrapLevel> = Layer.Layer<
+  GuaranteedBootstrapServices<Level>,
+  RuntimeLayerError<Level>
+>;
+
+export function makeLandoRuntime<Options extends LandoRuntimeOptions>(
+  options: Options,
   snapshot?: GlobalConfigSnapshot["Service"],
-): Layer.Layer<ProviderRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"global">,
-): Layer.Layer<GlobalRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"scratch">,
-): Layer.Layer<ScratchRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(
-  options: LandoRuntimeOptionsFor<"app">,
-): Layer.Layer<AppRuntimeServices, ConfigError | LandoRuntimeBootstrapError>;
-export function makeLandoRuntime(options: LandoRuntimeOptions): EngineRuntimeLayer;
+): BootstrapRuntimeLayer<SelectedBootstrap<NoInfer<Options>>>;
 export function makeLandoRuntime(options: unknown): RuntimeLayer;
 export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapshot["Service"]): RuntimeLayer {
-  const decoded = Schema.decodeUnknownResult(LandoRuntimeOptions)(options);
-
-  if (Result.isFailure(decoded)) {
-    return Layer.effectDiscard(
-      Effect.fail(bootstrapError("Invalid Lando runtime options.", decoded.failure)),
-    );
-  }
-
-  const pluginPolicy = normalizePluginPolicy(decoded.success.plugins);
-  if (pluginPolicy.discovery.bundled && bundledPluginModules().length === 0) {
-    return Layer.effectDiscard(
-      Effect.fail(
-        new LandoRuntimeBootstrapError({
-          message:
-            "Bundled plugin discovery requires importing @lando/core/bundled-plugins before constructing the runtime.",
-          stage: "plugins",
-          remediation:
-            "Import `@lando/core/bundled-plugins` before constructing the runtime (or use the CLI entrypoint that loads bundled plugins).",
-        }),
-      ),
-    );
-  }
-  const capturedCwd = decoded.success.cwd ?? process.cwd();
-  const lifecycle = makeBootstrapLifecycleTracker();
-  const runtimeProviderRegistryOverride = getRuntimeProviderRegistryOverride();
-  const hostLayersResult = collectEmbeddingPluginLayers(
-    runtimeProviderRegistryOverride === undefined
-      ? pluginPolicy.layers
-      : [...pluginPolicy.layers, runtimeProviderRegistryOverride],
-  );
-
-  if (Result.isFailure(hostLayersResult)) {
-    return Layer.effectDiscard(Effect.fail(hostLayersResult.failure));
-  }
-  const bootstrap = decoded.success.bootstrap ?? "app";
-  const logging = resolveRuntimeLogging(decoded.success);
-  const baseLayer = runtimeLayerFor(
-    bootstrap,
-    logging.loggerMode,
-    logging.logLevel,
-    logging.structured,
-    normalizeLibraryRendererMode(decoded.success.renderer ?? decoded.success.config?.renderer),
-    decoded.success.telemetry ?? decoded.success.config?.telemetry?.enabled ?? false,
-    pluginPolicy,
-    lifecycle,
-    hostLayersResult.success,
-    capturedCwd,
-    {
-      env: { ...process.env },
-      host: decoded.success.config,
-      sources: {
-        user: decoded.success.configSources?.user ?? true,
-        env: decoded.success.configSources?.env ?? true,
-      },
-      rootOverrides: rootOverridesFromConfig(decoded.success.config),
-      ...(snapshot === undefined ? {} : { ...snapshot.inputs, snapshot }),
-    },
-  );
-
-  // Library mode defaults prompts to non-interactive; the option overrides the
-  // bootstrap default mode and is itself overridden by an explicit host
-  // InteractionService in plugins.layers (merged last, so it wins).
-  const interactionMode = decoded.success.interaction ?? "non-interactive";
-  const interactionOverride = Layer.succeed(
-    InteractionServiceTag,
-    makeInteractionService({
-      defaultMode: interactionMode,
-      resolveDriver: makeDefaultResolveInteractionDriver(),
+  const host = processInvocationContext();
+  return Layer.unwrap(
+    Effect.gen(function* () {
+      const invocation = yield* CliInvocation;
+      const captured = invocation === processInvocationDefaults ? host : invocation;
+      const hostEnv = (yield* HostEnvironment) ?? captured.env;
+      return buildLandoRuntime(options, snapshot, captured, hostEnv);
     }),
-  ) as unknown as Layer.Layer<unknown, unknown, unknown>;
+  );
+}
 
-  const baseHostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> = [
-    Layer.succeed(RuntimeCwd, capturedCwd) as unknown as Layer.Layer<unknown, unknown, unknown>,
-    interactionOverride,
-    ...(bootstrap === "none" || bootstrap === "minimal" ? hostLayersResult.success : []),
+const makeProviderInventory = (
+  options: LandoRuntimeOptions,
+  snapshot?: GlobalConfigSnapshot["Service"],
+): Layer.Layer<RuntimeProviderRegistry | PluginRegistry, unknown> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      if (bundledPluginModules().length === 0) {
+        yield* Effect.promise(() => import("./bundled-plugins.ts"));
+      }
+      const invocation = yield* CliInvocation;
+      const effectiveInvocation =
+        invocation === processInvocationDefaults ? processInvocationContext() : invocation;
+      const prepared = prepareRuntime(
+        options,
+        snapshot,
+        effectiveInvocation,
+        (yield* HostEnvironment) ?? effectiveInvocation.env,
+      );
+      if (Result.isFailure(prepared)) return yield* Effect.fail(prepared.failure);
+      const configInputs = prepared.success.inputs.configInputs;
+      const inherited = snapshot && Option.getOrUndefined(yield* Effect.serviceOption(MinimalRuntimeContext));
+      const acquisition = inherited && acquireColdConfig(configInputs);
+      const minimalContext =
+        inherited && Context.get(inherited, GlobalConfigSnapshot).coldConfig === acquisition?.coldConfig
+          ? inherited
+          : undefined;
+      const { makeProviderInventoryLayer } = yield* Effect.promise(() => import("./layers/provider.ts"));
+      return makeProviderInventoryLayer({
+        ...prepared.success.inputs,
+        ...(acquisition && { configInputs: { ...configInputs, coldConfig: acquisition.coldConfig } }),
+        ...(minimalContext === undefined ? {} : { minimalContext }),
+      });
+    }),
+  );
+
+function buildLandoRuntime(
+  options: unknown,
+  snapshot: GlobalConfigSnapshot["Service"] | undefined,
+  invocation: CliInvocationContext,
+  hostEnv: Readonly<Record<string, string | undefined>>,
+): RuntimeLayer {
+  const prepared = prepareRuntime(options, snapshot, invocation, hostEnv);
+  if (Result.isFailure(prepared)) return Layer.effectDiscard(Effect.fail(prepared.failure));
+  const { options: decoded, bootstrap, capturedCwd, lifecycle, embeddingLayers, inputs } = prepared.success;
+  const baseLayer = makeBootstrapLayer(bootstrap, inputs);
+
+  const baseHostLayers: ReadonlyArray<Layer.Layer<never, unknown, unknown>> = [
+    Layer.succeed(RuntimeCwd, capturedCwd),
+    Layer.succeed(HostEnvironment, hostEnv),
+    interactionServiceFor(decoded),
+    ...(bootstrap === "none" || bootstrap === "minimal" ? embeddingLayers : []),
+    ...(bootstrap === "minimal" || bootstrap === "app" || bootstrap === "scratch"
+      ? [hostShellProcessOverride]
+      : []),
   ];
-  const hostLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>> =
-    decoded.success.installSignalHandlers === true
-      ? [...baseHostLayers, signalHandlersLayer as unknown as Layer.Layer<unknown, unknown, unknown>]
-      : baseHostLayers;
-  return mergeRuntimeWithHostLayers(
-    baseLayer as unknown as Layer.Layer<unknown, unknown, unknown>,
-    hostLayers,
-    bootstrap,
-    lifecycle,
-  ) as RuntimeLayer;
+  const hostLayers =
+    decoded.installSignalHandlers === true ? [...baseHostLayers, signalHandlersLayer] : baseHostLayers;
+  // The assembled graph includes dynamically supplied host layers.
+  return mergeRuntimeWithHostLayers(baseLayer, hostLayers, bootstrap, lifecycle) as RuntimeLayer;
 }

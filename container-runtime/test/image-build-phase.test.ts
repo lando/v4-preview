@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import {
   AbsolutePath,
@@ -10,15 +8,12 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("phase-build-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-24T00:00:00Z"),
-  source: "image-build-phase.test.ts",
-  runtime: 4 as const,
-};
 
 const collect = async (input: AsyncIterable<Uint8Array> | undefined): Promise<string> => {
   if (input === undefined) return "";
@@ -29,19 +24,11 @@ const collect = async (input: AsyncIterable<Uint8Array> | undefined): Promise<st
 
 test("derived Dockerfiles contain only build-phase steps", async () => {
   // Given
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "php:8.2",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "php:8.2-apache-bookworm" },
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: [
@@ -50,20 +37,15 @@ test("derived Dockerfiles contain only build-phase steps", async () => {
         ],
       },
     },
-  };
-  const plan: AppPlan = {
+  });
+  const plan: AppPlan = makeAppPlanFixture({
     id: appId,
     name: "Phase Build App",
     slug: "phase-build-app",
     root: AbsolutePath.make("/tmp/phase-build-app"),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const dockerfiles: string[] = [];
   const api = {
     request: (request: ContainerBuildHttpRequest) =>
@@ -76,7 +58,14 @@ test("derived Dockerfiles contain only build-phase steps", async () => {
   // When
   await Effect.runPromise(
     buildContainerArtifact(
-      { app: appId, service: serviceName, plan, buildKey: "phase-key" },
+      {
+        app: appId,
+        service: serviceName,
+        plan,
+        buildKey: "phase-key",
+        ref: "lando-build-test-phase",
+        labels: { "dev.lando.test": "phase" },
+      },
       { providerId, api, sourceEnv: {} },
     ),
   );

@@ -23,12 +23,17 @@
   .lando-inline,
   .lando-inspect {
     margin-block: 1rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .lando-run pre,
   .lando-inline pre,
-  .lando-inspect pre {
+  .lando-inspect pre,
+  .lando-verify pre {
     margin-block: 0;
+    max-inline-size: 100%;
+    overflow-x: auto;
   }
 
   .lando-verify,
@@ -39,6 +44,14 @@
     gap: 0.35rem;
     margin-block: 0.75rem;
     color: var(--sl-color-gray-2);
+    overflow-wrap: anywhere;
+  }
+
+  /* Verify's paragraph, command and output figure are flex items. Their
+     contents must shrink before the inner code block can scroll. */
+  .lando-verify > * {
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 
   .lando-inspect figcaption {

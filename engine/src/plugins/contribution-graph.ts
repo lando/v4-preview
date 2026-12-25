@@ -1,6 +1,9 @@
-import { Context, Effect, Layer, Option, Result, Schema, Scope } from "effect";
-
-import { LandoRuntimeBootstrapError, PluginDescriptorMismatchError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import {
+  LandoRuntimeBootstrapError,
+  PluginDescriptorMismatchError,
+  PluginLoadError,
+} from "@lando/sdk/errors";
 import type {
   CertificateAuthorityContributionLayer,
   ExecutableCommandLoader,
@@ -11,22 +14,36 @@ import {
   PluginManifest,
   type ResolvedPluginInput,
 } from "@lando/sdk/schema";
-import { CertificateAuthority, Logger, PathsService } from "@lando/sdk/services";
+import { CertificateAuthority, PathsService } from "@lando/sdk/services";
+import { Context, Effect, Layer, Option, Result, Schema, Scope } from "effect";
 
-import { findAppRoot } from "@lando/landofile/discovery";
 import { bundledPluginModules } from "../composition.ts";
-import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
+import { AppPluginRoot, resolveAtPinnedApp } from "./app-plugin-root.ts";
+import { resolveGraphCommands } from "./command-contributions.ts";
+import type { PluginImplementation } from "./implementation-identity.ts";
+import { loadInstalledPluginImplementation } from "./installed-plugin-loader.ts";
+
+export { pluginCommandCandidates } from "./command-contributions.ts";
+
 import {
-  type DiscoveredPlugin,
-  discoverInstalledPlugins,
-  systemPluginsFromModules,
-} from "./plugin-discovery.ts";
+  PluginManifestResolution,
+  resolvePluginManifests,
+  samePluginSelection,
+} from "./manifest-resolution.ts";
+import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
+import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
+import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
+import type { PluginPackageRoot } from "./plugin-package-root.ts";
+import { pluginSelectionDirectories } from "./selection.ts";
 
 export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "explicit";
 
 export interface LoadedPluginContribution extends DiscoveredPlugin {
   readonly source: PluginContributionSource;
   readonly entry?: LandoPluginModule;
+  readonly packageRoot?: PluginPackageRoot;
+  readonly implementation?: PluginImplementation;
+  readonly implementationStable?: boolean;
 }
 
 export type CertificateAuthorityAcquisition =
@@ -47,15 +64,47 @@ export interface GraphCommandCandidate {
   readonly pluginName: string;
   readonly source: PluginContributionSource;
   readonly load: ExecutableCommandLoader;
+  readonly descriptor: import("@lando/sdk/schema").CommandContribution;
+  /** After `load`: the installed files its code came from, or undefined when none or they changed while loading. */
+  readonly loadedImplementation?: () => Promise<PluginImplementation | undefined>;
 }
 
 export interface PluginContributionGraphShape {
+  readonly diagnostics?: readonly ManifestDiagnostic[];
   readonly plugins: ReadonlyArray<LoadedPluginContribution>;
   readonly globalPlugins: ReadonlyArray<LoadedPluginContribution>;
   readonly certificateAuthorities: ReadonlyArray<GraphCertificateAuthorityCandidate>;
   readonly commands: ReadonlyArray<GraphCommandCandidate>;
   readonly hostContext: Context.Context<never>;
+  /** Present only for runtime graphs with app-local discovery enabled. Never imports candidate plugins. */
+  readonly matchesAppPluginSelection?: (appRoot: string) => Effect.Effect<boolean>;
 }
+
+/**
+ * Implementation coordinates of the plugins this graph imported, for keying persisted plans, and
+ * whether a plan built from them may be cached: a plugin that failed to load or whose code changed
+ * while it loaded makes the loaded implementation unknowable.
+ */
+export const loadedPluginImplementations = (graph: PluginContributionGraphShape | undefined) => {
+  const plugins = graph === undefined ? [] : [...graph.plugins, ...graph.globalPlugins];
+  return {
+    coordinates: plugins.flatMap(({ manifest, source, implementation }) =>
+      implementation === undefined
+        ? []
+        : [
+            {
+              name: String(manifest.name),
+              source,
+              realpath: implementation.realpath,
+              identity: implementation.identity,
+            },
+          ],
+    ),
+    cacheable: plugins.every(
+      (plugin) => plugin.loadFailure === undefined && plugin.implementationStable !== false,
+    ),
+  };
+};
 
 export class PluginContributionGraph extends Context.Service<
   PluginContributionGraph,
@@ -69,14 +118,13 @@ export class PluginContributionGraph extends Context.Service<
       this,
       Effect.gen(function* () {
         const paths = yield* PathsService;
-        const loggerOption = yield* Effect.serviceOption(Logger);
-        const logger = Option.getOrUndefined(loggerOption);
+        const resolutionOption = yield* Effect.serviceOption(PluginManifestResolution);
         const scope = yield* Scope.Scope;
         let rawContext = Context.empty();
         const rawCandidates: GraphCertificateAuthorityCandidate[] = [];
         for (const [index, layer] of policy.layers.entries()) {
           const context = yield* Layer.buildWithScope(layer, scope).pipe(
-            Effect.mapError((cause) => bootstrapFailure(`Failed to build plugins.layers[${index}].`, cause)),
+            mapFailures((cause) => bootstrapFailure(`Failed to build plugins.layers[${index}].`, cause)),
           );
           const authority = Context.getOption(context, CertificateAuthority);
           if (Option.isSome(authority)) {
@@ -93,47 +141,116 @@ export class PluginContributionGraph extends Context.Service<
         const bundled = policy.discovery.bundled
           ? systemPluginsFromModules(modules).map((plugin, index) => ({
               ...plugin,
-              entry: modules[index],
+              ...(modules[index] === undefined ? {} : { entry: modules[index] }),
             }))
           : [];
-        const external = policy.externalImports;
-        const system =
-          external && policy.discovery.system
-            ? yield* discoverInstalledPlugins("system", paths.systemPluginsDir, logger)
-            : [];
-        const user =
-          external && policy.discovery.user
-            ? yield* discoverInstalledPlugins("user", paths.pluginsDir, logger)
-            : [];
-        const appRoot = external && policy.discovery.app ? yield* findAppRoot(policy.cwd) : undefined;
-        const app =
-          appRoot === undefined
-            ? []
-            : yield* discoverInstalledPlugins("app", `${appRoot}/.lando/plugins`, logger);
-        const explicit = yield* Effect.forEach(policy.manifests, (input) =>
-          Result.match(validateResolvedPlugin(input), {
-            onFailure: (cause) => Effect.fail(bootstrapFailure(cause.message, cause)),
-            onSuccess: Effect.succeed,
-          }),
+        const validationDiagnostics: ManifestDiagnostic[] = [];
+        const explicit = policy.manifests.map(
+          (input): LoadedPluginContribution =>
+            Result.match(validateResolvedPlugin(input), {
+              onFailure: (cause) => {
+                validationDiagnostics.push({
+                  _tag: cause._tag,
+                  message: cause.message,
+                  remediation: cause.remediation,
+                  loser: { pluginName: String(input.manifest.name), source: "explicit" },
+                });
+                return { manifest: input.manifest, source: "explicit" };
+              },
+              onSuccess: (plugin) => plugin,
+            }),
         );
-        const globalPlugins = mergeLoadedPluginSources(
-          [bundled, system, user, explicit],
-          policy.discovery.disable,
+        const suppliedResolution = Option.isSome(resolutionOption)
+          ? resolutionOption
+          : Context.getOption(rawContext, PluginManifestResolution);
+        const appScope = Context.getOption(rawContext, AppPluginRoot);
+        const discoverAppPlugins = policy.externalImports && policy.discovery.app;
+        const resolveSelection = ({
+          appRoot,
+          cwd,
+        }: {
+          readonly appRoot?: string | undefined;
+          readonly cwd?: string;
+        }) =>
+          resolvePluginManifests({
+            bundled,
+            explicit,
+            directories: pluginSelectionDirectories(policy, paths, appRoot),
+            ...(cwd === undefined ? {} : { cwd }),
+            disable: policy.discovery.disable,
+          });
+        const resolveAt = (cwd: string) => resolveSelection(discoverAppPlugins ? { cwd } : {});
+        const selected = Option.isSome(appScope)
+          ? yield* resolveAtPinnedApp(appScope.value, (appRoot) => resolveSelection({ appRoot }))
+          : Option.isSome(suppliedResolution)
+            ? suppliedResolution.value
+            : yield* resolveAt(policy.cwd);
+        const diagnostics = [...validationDiagnostics, ...selected.diagnostics].slice(0, 100);
+        const loadedPlugins = yield* Effect.forEach(
+          [
+            ...selected.plugins,
+            ...selected.globalPlugins.filter((plugin) => !selected.plugins.includes(plugin)),
+          ],
+          (plugin) => {
+            const loaded = [...explicit, ...bundled].find(
+              (entry) => entry.source === plugin.source && entry.manifest.name === plugin.manifest.name,
+            );
+            if (loaded !== undefined) return Effect.succeed({ ...loaded, manifest: plugin.manifest });
+            const packageRoot = plugin.packageRoot;
+            if (packageRoot === undefined) return Effect.succeed(plugin);
+            return Effect.tryPromise({
+              try: async (): Promise<LoadedPluginContribution> => {
+                const imported = await loadInstalledPluginImplementation(packageRoot, plugin.manifest);
+                return {
+                  ...plugin,
+                  implementation: imported.implementation,
+                  implementationStable: imported.stable,
+                  ...(imported.value === undefined ? {} : { module: imported.value }),
+                };
+              },
+              catch: (cause) =>
+                cause instanceof PluginLoadError
+                  ? cause
+                  : new PluginLoadError({
+                      message: `Failed to load plugin ${String(plugin.manifest.name)}: ${String(cause)}`,
+                      pluginName: String(plugin.manifest.name),
+                      remediation: "Repair the plugin entry.",
+                    }),
+            }).pipe(
+              Effect.catch((loadFailure) => {
+                diagnostics.push({
+                  _tag: loadFailure._tag,
+                  message: loadFailure.message,
+                  remediation: loadFailure.remediation,
+                  loser: { pluginName: String(plugin.manifest.name), source: plugin.source },
+                });
+                return Effect.succeed({ ...plugin, loadFailure });
+              }),
+            );
+          },
         );
-        const merged = mergeLoadedPluginSources(
-          [bundled, system, user, app, explicit],
-          policy.discovery.disable,
+        const merged = loadedPlugins.filter((plugin) =>
+          selected.plugins.some((entry) => entry.manifest === plugin.manifest),
         );
-        const commands = yield* Result.match(pluginCommandCandidates(merged), {
-          onFailure: (cause) => Effect.fail(bootstrapFailure(cause.message, cause)),
-          onSuccess: Effect.succeed,
-        });
+        const globalPlugins = loadedPlugins.filter((plugin) =>
+          selected.globalPlugins.some((entry) => entry.manifest === plugin.manifest),
+        );
+        const resolvedCommands = resolveGraphCommands(merged, selected.commands);
         const graph: PluginContributionGraphShape = {
           plugins: merged,
           globalPlugins,
-          certificateAuthorities: [...rawCandidates, ...manifestCandidates(merged)],
-          commands,
+          certificateAuthorities: [...rawCandidates, ...pluginCertificateAuthorities(merged)],
+          commands: resolvedCommands.commands,
+          diagnostics: [...diagnostics, ...resolvedCommands.diagnostics].slice(0, 100),
           hostContext: rawContext,
+          ...(discoverAppPlugins
+            ? {
+                matchesAppPluginSelection: (appRoot) =>
+                  resolveSelection({ appRoot }).pipe(
+                    Effect.map((candidate) => samePluginSelection(selected.plugins, candidate.plugins)),
+                  ),
+              }
+            : {}),
         };
         return PluginContributionGraph.of(graph);
       }),
@@ -146,8 +263,17 @@ export class PluginContributionGraph extends Context.Service<
     );
 }
 
+/** Command ids the installed plugins register, or undefined where no plugins are loaded. */
+export const installedPluginCommands = Effect.map(
+  Effect.serviceOption(PluginContributionGraph),
+  Option.match({
+    onNone: (): ReadonlySet<string> | undefined => undefined,
+    onSome: ({ commands }) => new Set(commands.map(({ id }) => id)),
+  }),
+);
+
 export interface PluginContributionGraphPolicy<R = unknown> {
-  readonly layers: ReadonlyArray<Layer.Layer<unknown, unknown, R>>;
+  readonly layers: ReadonlyArray<Layer.Layer<never, unknown, R>>;
   readonly manifests: ReadonlyArray<ResolvedPluginInput>;
   readonly discovery: {
     readonly bundled: boolean;
@@ -164,12 +290,7 @@ export const mergeLoadedPluginSources = (
   sources: ReadonlyArray<ReadonlyArray<LoadedPluginContribution>>,
   disable: ReadonlyArray<string>,
 ): ReadonlyArray<LoadedPluginContribution> => {
-  const merged = new Map<string, LoadedPluginContribution>();
-  for (const source of sources) {
-    for (const plugin of source) merged.set(plugin.manifest.name, plugin);
-  }
-  const disabled = new Set(disable);
-  return [...merged.values()].filter((plugin) => !disabled.has(plugin.manifest.name));
+  return selectPluginManifests(sources, disable).plugins;
 };
 
 const validateResolvedPlugin = (
@@ -216,7 +337,18 @@ const validateResolvedPlugin = (
   }));
 };
 
-const manifestCandidates = (
+/**
+ * The authorities every app on the host shares: the host-injected ones, then those the global
+ * selection's plugins contribute, never the winners an app's own plugins displace.
+ */
+export const globalCertificateAuthorities = (
+  graph: Pick<PluginContributionGraphShape, "certificateAuthorities" | "globalPlugins">,
+): ReadonlyArray<GraphCertificateAuthorityCandidate> => [
+  ...graph.certificateAuthorities.filter(({ acquisition }) => acquisition.kind === "service"),
+  ...pluginCertificateAuthorities(graph.globalPlugins),
+];
+
+export const pluginCertificateAuthorities = (
   plugins: ReadonlyArray<LoadedPluginContribution>,
 ): ReadonlyArray<GraphCertificateAuthorityCandidate> =>
   plugins.flatMap((plugin) =>
@@ -233,66 +365,6 @@ const manifestCandidates = (
       };
     }),
   );
-
-const commandLoaders = (plugin: LoadedPluginContribution): ReadonlyMap<string, ExecutableCommandLoader> => {
-  const direct = plugin.entry?.commands ?? plugin.module?.commands;
-  if (direct instanceof Map) return direct;
-  const nested = plugin.module !== undefined && "plugin" in plugin.module ? plugin.module.plugin : undefined;
-  if (
-    typeof nested === "object" &&
-    nested !== null &&
-    "commands" in nested &&
-    nested.commands instanceof Map
-  ) {
-    return nested.commands;
-  }
-  return new Map();
-};
-
-export const pluginCommandCandidates = (
-  plugins: ReadonlyArray<LoadedPluginContribution>,
-): Result.Result<ReadonlyArray<GraphCommandCandidate>, PluginDescriptorMismatchError> => {
-  const candidates: GraphCommandCandidate[] = [];
-  const owners = new Map<string, string>();
-  for (const plugin of plugins) {
-    const declared = (plugin.manifest.contributes?.commands ?? []).map((value) =>
-      typeof value === "string" ? value : value.id,
-    );
-    const loaders = commandLoaders(plugin);
-    const provided = [...loaders.keys()];
-    const declaredIds = new Set(declared);
-    if (provided.some((id) => !declaredIds.has(id))) {
-      return Result.fail(
-        new PluginDescriptorMismatchError({
-          pluginName: String(plugin.manifest.name),
-          kind: "commands",
-          declared,
-          provided,
-          message: `Plugin ${String(plugin.manifest.name)} manifest and descriptor disagree for commands.`,
-          remediation: `Align ${String(plugin.manifest.name)}'s manifest command ids with its executable command loaders.`,
-        }),
-      );
-    }
-    for (const [id, load] of loaders) {
-      const owner = owners.get(id);
-      if (owner !== undefined) {
-        return Result.fail(
-          new PluginDescriptorMismatchError({
-            pluginName: String(plugin.manifest.name),
-            kind: "commands",
-            declared: [id],
-            provided: [id],
-            message: `Plugin ${String(plugin.manifest.name)} duplicates command id ${id} from ${owner}.`,
-            remediation: `Rename or remove the duplicate command ${id}.`,
-          }),
-        );
-      }
-      owners.set(id, String(plugin.manifest.name));
-      candidates.push({ id, pluginName: String(plugin.manifest.name), source: plugin.source, load });
-    }
-  }
-  return Result.succeed(candidates);
-};
 
 const bootstrapFailure = (message: string, cause: unknown) =>
   new LandoRuntimeBootstrapError({

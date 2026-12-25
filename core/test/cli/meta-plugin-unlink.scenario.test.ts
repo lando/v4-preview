@@ -1,12 +1,10 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
-import { pluginCommandCachePath } from "@lando/engine/cache/paths";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { ConfigService } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 import { pluginLink } from "../../src/cli/commands/plugin-link.ts";
 import {
   type PluginUnlinkOptions,
@@ -63,7 +61,11 @@ const makePluginRoot = async (name: string, dir = name.split("/").pop() ?? "plug
 const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, "utf8")) as T;
 
 const runPluginLink = (options: { cwd: string; cacheRoot?: string }) =>
-  Effect.runPromise(pluginLink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
+  Effect.runPromise(
+    pluginLink(options).pipe(
+      Effect.provide(Layer.merge(fakeConfigService(userDataRoot), processRunnerLayer)),
+    ),
+  );
 
 const runPluginUnlink = (options: PluginUnlinkOptions) =>
   Effect.runPromise(pluginUnlink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
@@ -92,9 +94,9 @@ describe("meta:plugin:unlink command", () => {
     const registryEntry = join(pluginsRoot, "@acme/lando-plugin-unlink");
     expect((await lstat(registryEntry)).isSymbolicLink()).toBe(true);
 
-    const cachePath = pluginCommandCachePath(cacheRoot);
-    await mkdir(cacheRoot, { recursive: true });
-    await writeFile(cachePath, "stale cache");
+    const toolingCacheDir = join(cacheRoot, "apps", "tooling-unlinkfixture");
+    await mkdir(toolingCacheDir, { recursive: true });
+    await writeFile(join(toolingCacheDir, "commands.bin"), "stale tooling cache");
 
     const result = await runPluginUnlink({ name: "@acme/lando-plugin-unlink", cacheRoot });
 
@@ -107,14 +109,13 @@ describe("meta:plugin:unlink command", () => {
     expect(await lexists(registryEntry)).toBe(false);
     const registry = await readJson<Record<string, unknown>>(join(pluginsRoot, "registry.json"));
     expect(registry["@acme/lando-plugin-unlink"]).toBeUndefined();
-    const linkedState = await readJson<Record<string, unknown>>(join(pluginsRoot, ".lando-linked.json"));
-    expect(linkedState["@acme/lando-plugin-unlink"]).toBeUndefined();
-    expect(await exists(cachePath)).toBe(false);
+    expect(await exists(join(pluginsRoot, ".lando-linked.json"))).toBe(false);
+    expect(await exists(toolingCacheDir)).toBe(false);
     expect(await readFile(sourceSentinel, "utf8")).toBe("unchanged");
     expect(await readFile(join(pluginRoot, "package.json"), "utf8")).toContain("@acme/lando-plugin-unlink");
   });
 
-  test("restores the prior registry copy atomically when the lockfile recorded one", async () => {
+  test("ignores a stray restore record and leaves its bytes alone", async () => {
     const pluginRoot = await makePluginRoot("@acme/lando-plugin-restore", "restore");
     const pluginsRoot = join(userDataRoot, "plugins");
     const registryEntry = join(pluginsRoot, "@acme/lando-plugin-restore");
@@ -160,22 +161,21 @@ describe("meta:plugin:unlink command", () => {
       )}\n`,
     );
 
+    const strayBytes = await readFile(join(pluginsRoot, ".lando-linked.json"), "utf8");
     const result = await runPluginUnlink({ name: "@acme/lando-plugin-restore", cacheRoot });
 
     expect(result).toEqual({
       pluginName: "@acme/lando-plugin-restore",
       registryEntry,
-      action: "restored",
-      restoredPath: priorCopyPath,
+      action: "removed",
     });
-    expect(renderPluginUnlinkResult(result)).toContain("result: restored");
+    expect(renderPluginUnlinkResult(result)).toContain("result: removed");
     expect(await lexists(registryEntry)).toBe(false);
     const registry = await readJson<Record<string, typeof previousRegistry>>(
       join(pluginsRoot, "registry.json"),
     );
-    expect(registry["@acme/lando-plugin-restore"]).toEqual(previousRegistry);
-    const linkedState = await readJson<Record<string, unknown>>(join(pluginsRoot, ".lando-linked.json"));
-    expect(linkedState["@acme/lando-plugin-restore"]).toBeUndefined();
+    expect(registry["@acme/lando-plugin-restore"]).toBeUndefined();
+    expect(await readFile(join(pluginsRoot, ".lando-linked.json"), "utf8")).toBe(strayBytes);
     expect(await readFile(join(pluginRoot, "package.json"), "utf8")).toContain("@acme/lando-plugin-restore");
   });
 
@@ -190,7 +190,6 @@ describe("meta:plugin:unlink command", () => {
       expect(cause).toContain("PluginUnlinkNotLinkedError");
     }
     expect(await exists(pluginsRoot)).toBe(false);
-    expect(await exists(pluginCommandCachePath(cacheRoot))).toBe(false);
   });
 
   test("refuses a name that escapes the plugins root without mutating the filesystem", async () => {
@@ -202,7 +201,6 @@ describe("meta:plugin:unlink command", () => {
       expect(cause).toContain("outside");
     }
     expect(await exists(join(userDataRoot, "escape"))).toBe(false);
-    expect(await exists(pluginCommandCachePath(cacheRoot))).toBe(false);
   });
 
   test("refuses to remove a real installed directory that is not a linked symlink", async () => {

@@ -1,8 +1,7 @@
 ---
 id: mongodb
 provider: test
-timeout: 300000
-tags: [beta, docs, mongodb, service]
+tags: [docs, mongodb, service]
 ---
 
 # Add MongoDB
@@ -16,15 +15,14 @@ services:
     type: mongodb
 ```
 
-Set `creds:` when you want explicit values. The default root username and password are both `lando`, set through `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD`. The default database is the app name.
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. `creds.user` and `creds.password` are the root account, so MongoDB takes no `creds.rootPassword`. The default root username and password are both `lando`, set through `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD`. The default database is the folder's data name (the name this folder's data was first created under). When that name is `admin`, `config`, or `local`, the default gets a `_db` suffix, such as `admin_db`, because those are MongoDB's own databases.
 
 ```yaml
 services:
   db:
     type: mongodb
     creds:
-      user: lando
-      password: lando
+      database: catalog
 ```
 
 Check the resolved Landofile before starting the app:
@@ -40,6 +38,20 @@ lando app:config --format=json
     </Step>
     <Step name="inspect">
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db\"[\\s\\S]*\"type\":\\s*\"mongodb\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MongoDB system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mongodb-demo" />
+      <Run command="lando app:config:set name admin" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"admin_db\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -66,23 +78,23 @@ lando start
 lando mongosh --eval "db.notes.findOne({_id: 'guide'}).value"
 ```
 
-  <Scenario id="fresh-default-port" layer="e2e" render>
+  <Scenario id="fresh-default-port" layer="e2e" timeout={300000} render>
     <Step name="start">
       <UseFixture name="mongodb-e2e-default" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true[\\s\\S]*\"state\":\"ready\"" } }} />
     </Step>
     <Step name="write">
-      <Verify command="lando mongosh --eval db.notes.insertOne({_id:'guide',value:'persisted'})" expect={{ stdout: { regex: "acknowledged:\\s*true" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.insertOne({_id: 'guide', value: 'persisted'})"`} expect={{ stdout: { regex: "acknowledged:\\s*true" } }} />
     </Step>
     <Step name="read">
-      <Verify command="lando mongosh --eval db.notes.findOne({_id:'guide'}).value" expect={{ stdout: { regex: "persisted" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'guide'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
     </Step>
     <Step name="stop-and-start">
       <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"command\":\"app:stop\",\"ok\":true" } }} />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true[\\s\\S]*\"state\":\"ready\"" } }} />
     </Step>
     <Step name="read-persisted">
-      <Verify command="lando mongosh --eval db.notes.findOne({_id:'guide'}).value" expect={{ stdout: { regex: "persisted" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'guide'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -97,9 +109,25 @@ The official image runs a temporary, loopback-only `mongod` while it creates the
 - A plain TCP dial of the planned port. Until that succeeds, Lando does not launch `mongosh` at all.
 - A credential-free MongoDB protocol `ping` with a bounded connection timeout. Only this step marks the service `ready`.
 
-After start, the service's ongoing healthcheck is the TCP dial alone, repeated on the usual interval. It starts no MongoDB shell and leaves no shell-state files behind. The protocol ping runs at startup, restart, and rebuild, not every few seconds for the life of the container.
+After start, the service's ongoing healthcheck is the TCP dial alone, repeated on the healthcheck interval wherever the provider [runs native checks](./wait-for-your-app.mdx#inspect-configuration-without-claiming-readiness). It starts no MongoDB shell and leaves no shell-state files behind. The protocol ping runs at startup, restart, and rebuild, not every few seconds for the life of the container.
 
-`ready` means the final server is accepting connections. It does not prove that the credentials in your Landofile match the users stored on the volume; the probe never authenticates. See [Recover when credentials don't match](#recover-when-credentials-dont-match) for that case.
+`ready` means the final server is accepting connections. It does not prove that the credentials in your Landofile match the users stored on the volume. The probe never authenticates. See [Recover when credentials don't match](#recover-when-credentials-dont-match).
+
+## Connect from another service
+
+Other services use the service name as the hostname. Hand them the connection URL:
+
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      MONGO_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mongodb
+```
+
+With the `creds.database` above, that's `mongodb://lando:lando@db:27017/catalog?authSource=admin`. MongoDB stores the user in its `admin` database, so clients need `authSource=admin`. To add options, append them with `&`: `{{ services.db.connectionUrl }}&appName=web`.
 
 ## Check database access
 
@@ -138,11 +166,30 @@ This allows other services to connect over the app network, and it is what the d
 
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
 
-If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append `--config` to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
+To add daemon flags without replacing Lando's launcher, use
+[`extraArgs:`](./extra-args.mdx):
+
+```yaml
+services:
+  db:
+    type: mongodb
+    extraArgs:
+      - --wiredTigerCacheSizeGB
+      - "0.5"
+```
+
+Lando keeps the planned port and any `config.server` flag, then appends your
+list. Do not put `--port`, `--config`, `-f`, or bind-IP flags in `extraArgs:`;
+set `port:` or `config.server` instead. Images other than the official `mongo` one
+and Compose builds reject the key.
+
+If you also set `command:` or `entrypoint:` on the service, yours wins. Lando
+never appends `--config` to a command you wrote yourself, so pass it in your
+own command if you still want the file loaded.
 
 ### Loopback-only or TLS-only servers
 
-The default checks use a plain, credential-free, non-TLS connection to the service's app-network address. They do not change your server's binding or TLS settings. If your config requires loopback-only clients or TLS, write a `healthcheck:` that matches the server you configured. An authored `healthcheck:` replaces both of Lando's checks, startup and ongoing, so make it one your server can pass:
+The default checks use a plain, credential-free, non-TLS connection to the service's app-network address. They do not change your server's binding or TLS settings. If your config requires loopback-only clients or TLS, write `readiness:` for the startup protocol check and choose native `healthcheck:` separately. Changing native health alone preserves MongoDB's stronger contributed readiness. This example replaces readiness and disables native monitoring, so it does not run an incompatible default TCP check:
 
 ```yaml
 services:
@@ -155,7 +202,8 @@ services:
         source: ./config/ca.pem
         target: /etc/lando/ca.pem
         readOnly: true
-    healthcheck:
+    healthcheck: false
+    readiness:
       - mongosh
       - --quiet
       - --norc
@@ -169,7 +217,7 @@ services:
 
 The service name `db` resolves inside its own container on the app network; use yours. The CA has to be the one your `mongod.conf` serves, and its certificate has to name the host the probe dials. For a loopback-only server, dial `127.0.0.1` instead of the service name and drop the TLS flags. A loopback probe can be answered by the image's first-boot initialization server a few seconds before the final server is up; that is the trade-off of binding loopback only.
 
-`healthcheck: false` turns off both checks. Start then waits only for the container to be running, and the first client call after start may race first-boot initialization on a fresh volume.
+`healthcheck: false` turns off native monitoring only; MongoDB's contributed readiness still runs unless you author `readiness:`. `readiness: false` turns off the startup command gate and blocks fallback without changing native health. With readiness disabled, process supervision continues, but the first client call may race fresh-volume initialization. A `service_healthy` dependency cannot use disabled readiness. Validate changes with `lando app:cache:refresh --format=json`, then use `lando start` and the authenticated ping above to verify the server and your credentials separately.
 
 ## Change the port
 
@@ -186,7 +234,13 @@ Lando starts `mongod` with `--port 27018`, including when `config.server` is mou
 
 With `config.server` and no `port:`, Lando pins the default `27017` on its command line. With neither, Lando leaves the image's default command alone.
 
-If you author `command:` or `entrypoint:`, you own the daemon's flags. Include `--port 27018` in your own launcher; Lando won't append it for you.
+If you author `command:` or `entrypoint:`, include `--port "{{ service.port }}"`
+in the launcher. Lando never appends the flag; the
+[port expression](../landofile/expressions.mdx#your-services-own-port) supplies its value. When
+startup fails with this override, Lando includes a hint naming `--port 27018`.
+Check that your process binds the planned port.
+
+See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for observed ports and listener troubleshooting.
 
 Apply the change with `lando rebuild` on an existing app, or `lando start` on a fresh one. Then ask the server which port it parsed from its command line:
 
@@ -196,26 +250,26 @@ lando mongosh --eval "db.serverCmdLineOpts().parsed.net.port"
 
 That prints `27018`, through a client that found the server on the planned port without any extra flags.
 
-  <Scenario id="fresh-custom-port" layer="e2e" render>
+  <Scenario id="fresh-custom-port" layer="e2e" timeout={300000} render>
     <Step name="start">
       <UseFixture name="mongodb-e2e-port" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true[\\s\\S]*\"state\":\"ready\"" } }} />
     </Step>
     <Step name="write">
-      <Verify command="lando mongosh --eval db.notes.insertOne({_id:'guide',value:'persisted'})" expect={{ stdout: { regex: "acknowledged:\\s*true" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.insertOne({_id: 'guide', value: 'persisted'})"`} expect={{ stdout: { regex: "acknowledged:\\s*true" } }} />
     </Step>
     <Step name="read">
-      <Verify command="lando mongosh --eval db.notes.findOne({_id:'guide'}).value" expect={{ stdout: { regex: "persisted" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'guide'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
     </Step>
     <Step name="listener">
-      <Verify command="lando mongosh --eval db.serverCmdLineOpts().parsed.net.port" expect={{ stdout: { regex: "\\b27018\\b" } }} />
+      <Verify command={`lando mongosh --eval "db.serverCmdLineOpts().parsed.net.port"`} expect={{ stdout: { regex: "\\b27018\\b" } }} />
     </Step>
     <Step name="stop-and-start">
       <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"command\":\"app:stop\",\"ok\":true" } }} />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true[\\s\\S]*\"state\":\"ready\"" } }} />
     </Step>
     <Step name="read-persisted">
-      <Verify command="lando mongosh --eval db.notes.findOne({_id:'guide'}).value" expect={{ stdout: { regex: "persisted" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'guide'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -225,39 +279,11 @@ That prints `27018`, through a client that found the server on the planned port 
 
 ## Recover when credentials don't match
 
-`creds:` and `MONGO_INITDB_ROOT_*` seed a fresh volume. The image ignores them once `/data/db` holds data, so changing `creds:` on an existing app rewrites what Lando's clients send, not the users MongoDB already stores. Start still reports `ready`, because readiness checks the listener, not your login. The first authenticated call is where you find out:
+After editing `creds`, run `lando start`. Lando applies the settings to the catalog server without dropping or renaming existing users or databases. For these updates, Lando uses its own root user, `lando_admin` in the `admin` database, restricted to connections with both client and server at `127.0.0.1`. Its password is derived from a private key and the volume identity. Changing only `creds.database` doesn't create a database. MongoDB creates it on the first write.
 
-```sh
-lando mongosh --eval "db.runCommand('ping')"
-```
+If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. Use `--admin-user` if you need to supply a different existing administrator login.
 
-An `Authentication failed` response from this client comes with Mongo-specific recovery text. Other failing scripts exit non-zero without it; a bad query is not an auth problem.
-
-Fix it without losing data, in this order:
-
-1. Put `creds:` back to the values the volume was created with, then run `lando start` so the clients pick them up.
-2. If you want the new credentials to stick, log in with the old ones and change the password inside MongoDB. `-p` with no value prompts, so the password stays out of your shell history and the container's argv:
-
-   ```sh
-   lando exec db -- mongosh -u <old-user> -p --authenticationDatabase admin
-   ```
-
-   Then, in that shell:
-
-   ```js
-   db.getSiblingDB('admin').changeUserPassword('<old-user>', '<new-password>')
-   ```
-
-   Set `creds:` to the new values and run `lando start` again.
-
-3. Only when the data is disposable, start over. This deletes the database:
-
-   ```sh
-   lando destroy -y --volumes
-   lando start
-   ```
-
-Lando never picks option 3 for you.
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root credentials instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
 
 ## Pin a version
 
@@ -276,5 +302,46 @@ services:
     type: mongodb
     image: mongo:8
 ```
+
+## Change versions
+
+Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked. Its `logTail` keeps MongoDB's fatal `Wrong mongod version` line, even though the server logs dozens of shutdown lines after it, and marks the lines it left out with `[lando omitted N lines]`.
+
+Restore `mongo:7`, start it again, and set FCV to `7.0` from the app directory:
+
+```sh
+lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true })'
+```
+
+Set `image: mongo:8.0` and run `lando start`. Confirm that your app can read its data before setting FCV to `8.0`:
+
+```sh
+lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'
+```
+
+To upgrade to a later 8.x release, use [MongoDB's upgrade instructions](https://www.mongodb.com/docs/manual/release-notes/) to step through the required versions and FCV changes. Don't use the floating `mongo:8` tag for this upgrade.
+
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render>
+    <Hidden reason="Start the stock MongoDB 7 service">
+      <Step name="seed">
+        <UseFixture name="mongodb-e2e-default" />
+        <Run command="lando start" />
+      </Step>
+    </Hidden>
+    <Step name="refusal">
+      <Run command="lando app:config:set services.db.image mongo:8.3" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceNotReadyError")(?=.*"direction":"incompatible")(?=.*"evidence":"server")(?=.*setFeatureCompatibilityVersion)(?=.*Wrong mongod version)(?=.*lando omitted \\d+ lines)' } }} />
+    </Step>
+    <Step name="upgrade-to-8">
+      <Run command="lando app:config:set services.db.image mongo:7" />
+      <Run command="lando start" />
+      <Run command={`lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true })'`} />
+      <Run command="lando app:config:set services.db.image mongo:8.0" />
+      <Run command="lando start" />
+      <Run command={`lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'`} />
+      <Verify command={`lando mongosh --quiet --eval 'db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })'`} expect={{ stdout: { regex: "version: '8[.]0'" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
 
 </Guide>

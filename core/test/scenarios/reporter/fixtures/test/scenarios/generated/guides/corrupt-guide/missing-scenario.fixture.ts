@@ -1,11 +1,10 @@
 // @generated
 // @source: docs/guides/corrupt-guide.mdx:7
 // @variant:
-
+// @guide: corrupt-guide
 import { test } from "bun:test";
-import { Cause, Effect, Exit } from "effect";
-
 import { withScenarioContext } from "@lando/core/testing";
+import { Cause, Effect, Exit } from "effect";
 
 test("corrupt-guide:unknown", async () => {
   const exit = await Effect.runPromiseExit(

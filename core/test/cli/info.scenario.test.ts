@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { DateTime, Effect, Layer, Schema, Stream } from "effect";
-
+import { join } from "node:path";
 import { buildInfoSummary, infoApp, renderInfoAppResult } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
@@ -27,52 +25,35 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
-import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
-
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
+import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { DateTime, Effect, Layer, Schema, Stream, Struct } from "effect";
 import { agentEnvConfigServiceLayer, emptyConfigServiceLayer } from "./agent-env-test-config.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
 const capabilities: ProviderCapabilities = {
-  artifactBuild: false,
-  artifactPull: false,
-  buildSecrets: false,
-  buildSsh: false,
-  multiServiceApply: true,
-  serviceExec: true,
-  serviceLogs: true,
-  serviceLogSources: true,
-  serviceHealth: "lando",
-  hostReachability: "emulated",
-  sharedCrossAppNetwork: true,
-  persistentStorage: true,
-  bindMounts: true,
-  bindMountPerformance: "native",
-  copyMounts: true,
-  copyOnWriteAppRoot: false,
+  ...Struct.omit(TestRuntimeProvider.capabilities, [
+    "composeKnobs",
+    "composeServiceFields",
+    "authoredNetworks",
+    "composeProjectFields",
+  ]),
   volumeSnapshot: "none",
   serviceFileCopy: "none",
   artifactExport: false,
   artifactImport: false,
   ephemeralMounts: false,
-  hostPortPublish: "proxy",
-  routeProvider: false,
-  tlsCertificates: "lando",
-  rootless: true,
-  privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
-  providerExtensions: [],
 };
 
 const metadata = {
@@ -81,108 +62,114 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node:lts" : name,
-  provider: providerId,
-  primary: name === "node",
-  artifact: {
-    kind: "ref",
-    ref:
+const servicePlan = (name: "node" | "postgres" | "memcached" | "valkey"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node:lts" : name,
+    provider: providerId,
+    artifact: {
+      kind: "ref",
+      ref:
+        name === "node"
+          ? "node:22-alpine"
+          : name === "postgres"
+            ? "postgres:16-alpine"
+            : name === "memcached"
+              ? "memcached:1.6"
+              : "valkey/valkey:8",
+    },
+    command:
       name === "node"
-        ? "node:22-alpine"
+        ? ["node", "server.js"]
         : name === "postgres"
-          ? "postgres:16-alpine"
+          ? ["postgres"]
           : name === "memcached"
-            ? "memcached:1.6"
-            : "valkey/valkey:8",
-  },
-  command:
-    name === "node"
-      ? ["node", "server.js"]
-      : name === "postgres"
-        ? ["postgres"]
-        : name === "memcached"
-          ? ["memcached"]
-          : ["valkey-server"],
-  environment:
-    name === "postgres" ? { POSTGRES_USER: "lando", POSTGRES_DB: "appdb", POSTGRES_PASSWORD: "secret" } : {},
-  ...(name === "postgres"
-    ? {
-        connection: {
-          family: "postgres",
-          port: PortNumber.make(5432),
-          creds: { user: "lando", database: "appdb", password: { _tag: "SecretRef", reference: "POSTGRES" } },
-        },
-      }
-    : {}),
-  mounts:
-    name === "postgres"
-      ? [
-          {
-            type: "volume",
-            store: "test_info_postgres_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
+            ? ["memcached"]
+            : ["valkey-server"],
+    environment:
+      name === "postgres"
+        ? { POSTGRES_USER: "lando", POSTGRES_DB: "appdb", POSTGRES_PASSWORD: "secret" }
+        : {},
+    ...(name === "postgres"
+      ? {
+          connection: {
+            family: "postgres",
+            port: PortNumber.make(5432),
+            creds: {
+              user: "lando",
+              database: "appdb",
+              password: { _tag: "SecretRef", reference: "POSTGRES" },
+            },
           },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            _tag: "published",
-            port: 3000,
-            protocol: "http",
-            name: "http",
-            publication: { hostPort: 3000 },
-          },
-        ]
-      : name === "postgres"
+        }
+      : {}),
+    mounts:
+      name === "postgres"
         ? [
             {
-              _tag: "published",
-              port: 5432,
-              protocol: "tcp",
-              name: "database",
-              publication: { hostPort: 5432 },
+              type: "volume",
+              store: "test_info_postgres_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
             },
           ]
-        : name === "memcached"
+        : [],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 3000,
+              protocol: "http",
+              name: "http",
+              publication: { hostPort: 3000 },
+            },
+          ]
+        : name === "postgres"
           ? [
               {
-                _tag: "published",
-                port: 11211,
+                kind: "published",
+                port: 5432,
                 protocol: "tcp",
-                name: "cache",
-                publication: { hostPort: 11211 },
+                name: "database",
+                publication: { hostPort: 5432 },
               },
             ]
-          : [
-              {
-                _tag: "published",
-                port: 6379,
-                protocol: "tcp",
-                name: "valkey",
-                publication: { hostPort: 6379 },
-              },
-            ],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("postgres"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+          : name === "memcached"
+            ? [
+                {
+                  kind: "published",
+                  port: 11211,
+                  protocol: "tcp",
+                  name: "cache",
+                  publication: { hostPort: 11211 },
+                },
+              ]
+            : [
+                {
+                  kind: "published",
+                  port: 6379,
+                  protocol: "tcp",
+                  name: "valkey",
+                  publication: { hostPort: 6379 },
+                },
+              ],
+    routes: [],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("postgres"), condition: "service_started", required: true }]
+        : [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const node = servicePlan("node");
 const postgres = servicePlan("postgres");
 const memcached = servicePlan("memcached");
 const valkey = servicePlan("valkey");
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-info"),
   name: "test-info",
   slug: "test-info",
@@ -194,12 +181,9 @@ const plan: AppPlan = {
     [memcached.name]: memcached,
     [valkey.name]: valkey,
   },
-  routes: [],
   stores: [{ name: "test_info_postgres_data", kind: "data", scope: "app" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-info-scenario-")));
@@ -210,22 +194,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeInfoLayer = (
   state: "running" | "stopped",
@@ -253,9 +223,8 @@ const makeInfoLayer = (
     platform: "linux",
     capabilities: providerCapabilities,
     isAvailable: Effect.succeed(true),
-    planSetup: () => Effect.succeed({ providerId, changes: [] }),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () =>
       Effect.fail(
@@ -275,15 +244,15 @@ const makeInfoLayer = (
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: () => Effect.succeed({ kind: "destroyed" as const }),
-    removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    bringDown: () =>
+      Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+    bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -296,15 +265,14 @@ const makeInfoLayer = (
           app: plannedApp.id,
           service: target.service,
           providerId,
-          status: state,
-          state,
+          status: state === "running" ? ("running" as const) : ("exited" as const),
           ...(options?.mounts === undefined ? {} : { mounts: options.mounts }),
           publications: {
             status: "present",
             bindings:
               state === "running"
                 ? (plannedApp.services[target.service]?.endpoints ?? []).flatMap((endpoint) =>
-                    endpoint._tag === "published" && endpoint.publication.hostPort !== undefined
+                    endpoint.kind === "published" && endpoint.publication.hostPort !== undefined
                       ? [
                           {
                             port: endpoint.port,
@@ -324,10 +292,13 @@ const makeInfoLayer = (
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     locateVolume: () => Effect.die("not used"),
+    volumeHolders: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Stream.die("not used"),
+    exportVolume: () => Stream.empty,
+    importVolume: () => Effect.void,
     exportArtifact: () => Stream.die("not used"),
     importArtifact: () => Effect.die("not used"),
   };
@@ -348,12 +319,8 @@ const makeInfoLayer = (
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plannedApp)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(providerCapabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -364,7 +331,8 @@ const makeInfoLayer = (
         capabilities: { wildcardHostnames: true, tls: true, pathPrefixes: true },
         setup: () => Effect.void,
         revalidateStartup: Effect.void,
-        applyRoutes: (routes, app) => Effect.succeed({ app, appliedRoutes: routes, authorities: [] }),
+        applyRoutes: (routes, owner) =>
+          Effect.succeed({ app: owner.id, appliedRoutes: routes, authorities: [] }),
         removeRoutes: () => Effect.void,
         observeRoutes: (_app, routes) =>
           Effect.succeed({
@@ -543,14 +511,14 @@ describe("lando info", () => {
 
   test("keeps routed host URLs and app-network addresses in separate lists", async () => {
     // Given
-    const routedPlan: AppPlan = {
+    const routedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [node.name]: {
+        [node.name]: makeServicePlanFixture({
           ...node,
-          endpoints: [{ _tag: "internal", port: 3000, protocol: "http", name: "http" }],
-        },
+          endpoints: [{ kind: "internal", port: 3000, protocol: "http", name: "http" }],
+        }),
       },
       routes: [
         {
@@ -561,8 +529,17 @@ describe("lando info", () => {
           endpoint: 3000,
           backend: { service: node.name, protocol: "http", port: 3000 },
         },
+        {
+          hostname: "*.node.test-info.lndo.site",
+          priority: 2,
+          scheme: "https",
+          service: node.name,
+          endpoint: 3000,
+          backend: { service: node.name, protocol: "http", port: 3000 },
+        },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
 
     // When
     const result = await Effect.runPromise(
@@ -570,7 +547,10 @@ describe("lando info", () => {
         Effect.provide(
           makeInfoLayer("running", {
             plannedApp: routedPlan,
-            proxyAuthorities: [{ scheme: "https", hostname: "node.test-info.lndo.site", port: 7443 }],
+            proxyAuthorities: [
+              { scheme: "https", hostname: "node.test-info.lndo.site", port: 7443 },
+              { scheme: "https", hostname: "*.node.test-info.lndo.site", port: 443 },
+            ],
           }),
         ),
       ),
@@ -579,8 +559,15 @@ describe("lando info", () => {
     // Then the unpublished listener never becomes a bogus host URL: it is reported
     // only as the address other services dial on the app network.
     const nodeInfo = result.services.find((service) => service.service === "node");
-    expect(nodeInfo?.connections.filter((connection) => connection.scope === "host")).toMatchObject([
-      { source: "route", binding: "assigned", state: "active", url: "https://node.test-info.lndo.site:7443" },
+    expect(nodeInfo?.connections.filter((connection) => connection.scope === "host")).toEqual([]);
+    expect(nodeInfo?.routes).toMatchObject([
+      {
+        hostMatch: "exact",
+        binding: "assigned",
+        state: "active",
+        url: "https://node.test-info.lndo.site:7443",
+      },
+      { host: "*.node.test-info.lndo.site", hostMatch: "pattern", binding: "assigned", state: "active" },
     ]);
     expect(nodeInfo?.connections.filter((connection) => connection.scope === "app")).toMatchObject([
       { source: "listener", binding: "assigned", state: "active", url: "http://node:3000" },
@@ -588,11 +575,23 @@ describe("lando info", () => {
     const output = renderInfoAppResult(result);
     expect(output).not.toContain("localhost:3000");
     expect(output).toContain("node\trunning\thttps://node.test-info.lndo.site:7443\thttp://node:3000");
+    const lines = output.split("\n");
+    expect(lines[1]).toBe("service\tstate\tHost\tApp Network");
+    const row = lines.indexOf("node\trunning\thttps://node.test-info.lndo.site:7443\thttp://node:3000");
+    expect(row).toBeGreaterThan(1);
+    expect(lines[row + 1]).toBe("node\troute-pattern\t*.node.test-info.lndo.site [https pattern]");
   });
 
   test("prints a visible host-proxy unavailable notice from the plan extension", async () => {
-    const plannedApp: AppPlan = {
+    const plannedApp: AppPlan = makeAppPlanFixture({
       ...plan,
+      services: {
+        ...plan.services,
+        [node.name]: makeServicePlanFixture({
+          ...node,
+          extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
+        }),
+      },
       extensions: {
         ...plan.extensions,
         "@lando/core/host-proxy": {
@@ -602,7 +601,8 @@ describe("lando info", () => {
           },
         },
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     const result = await Effect.runPromise(
       infoApp().pipe(
@@ -764,10 +764,18 @@ describe("lando info --deep — agent-context env audit", () => {
 });
 
 describe("lando info — resolved log sources", () => {
-  const makeLogSourceLayer = (logSources: ReadonlyArray<LogSourceShape>, serviceLogSources: boolean) => {
-    const svc: ServicePlan = { ...postgres, logSources };
-    const logPlan: AppPlan = { ...plan, services: { [svc.name]: svc } };
-    const caps: ProviderCapabilities = { ...capabilities, serviceLogSources };
+  const makeLogSourceLayer = (
+    logSources: ReadonlyArray<LogSourceShape>,
+    serviceLogSources: boolean,
+    serviceLogs = true,
+  ) => {
+    const svc: ServicePlan = makeServicePlanFixture({ ...postgres, logSources });
+    const logPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [svc.name]: svc },
+      primaryService: plan.primaryService,
+    });
+    const caps: ProviderCapabilities = { ...capabilities, serviceLogSources, serviceLogs };
     const provider: RuntimeProviderShape = {
       id: "lando",
       displayName: "Lando Runtime Provider",
@@ -775,9 +783,8 @@ describe("lando info — resolved log sources", () => {
       platform: "linux",
       capabilities: caps,
       isAvailable: Effect.succeed(true),
-      planSetup: () => Effect.succeed({ providerId, changes: [] }),
       setup: () => Effect.void,
-      getStatus: Effect.succeed({ running: true }),
+      getStatus: Effect.succeed({ state: "running" as const }),
       getVersions: Effect.succeed({ provider: "0.0.0" }),
       buildArtifact: () =>
         Effect.fail(
@@ -797,15 +804,16 @@ describe("lando info — resolved log sources", () => {
             remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
           }),
         ),
-      removeArtifact: () => Effect.void,
+      removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+      listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: false }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: () => Effect.succeed({ kind: "destroyed" as const }),
-      removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
-      readAppEnvironment: () => Effect.succeed([]),
+      bringDown: () =>
+        Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+      bringDownObserved: (observed) =>
+        Effect.succeed({ service: observed.service, action: "absent" as const }),
+      readContainerSecrets: () => Effect.succeed([]),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
       run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -816,8 +824,7 @@ describe("lando info — resolved log sources", () => {
           app: logPlan.id,
           service: target.service,
           providerId,
-          status: "running",
-          state: "running" as const,
+          status: "running" as const,
           publications: { status: "present", bindings: [] },
         }),
       list: () => Effect.succeed([]),
@@ -825,10 +832,13 @@ describe("lando info — resolved log sources", () => {
       removeVolumeSnapshot: () => Effect.die("not used"),
       restoreVolume: () => Effect.die("not used"),
       locateVolume: () => Effect.die("not used"),
+      volumeHolders: () => Effect.die("not used"),
       listVolumes: () => Effect.succeed([]),
-      removeVolume: () => Effect.void,
+      removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
       copyToService: () => Effect.die("not used"),
       copyFromService: () => Stream.die("not used"),
+      exportVolume: () => Stream.empty,
+      importVolume: () => Effect.void,
       exportArtifact: () => Stream.die("not used"),
       importArtifact: () => Effect.die("not used"),
     };
@@ -842,12 +852,8 @@ describe("lando info — resolved log sources", () => {
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(logPlan)) })),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          appliedPlansFor: () => Effect.succeed([]),
-          resolveAppliedPlan: () => Effect.succeed(undefined),
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(caps),
           select: () => Effect.succeed(provider),
         }),
       ),
@@ -862,6 +868,38 @@ describe("lando info — resolved log sources", () => {
     stream: "stderr",
     strategy: "follow",
   });
+  test.each([false, true])(
+    "reports pathless console aliases using serviceLogs=%s, not file capability",
+    async (serviceLogs) => {
+      // Given a native alias and a provider with the opposite file capability.
+      const source = Schema.decodeUnknownSync(LogSource)({
+        id: "error",
+        strategy: "console",
+        stream: "stderr",
+      });
+      // When projecting info through the operation.
+      const result = await Effect.runPromise(
+        infoApp().pipe(Effect.provide(makeLogSourceLayer([source], !serviceLogs, serviceLogs))),
+      );
+      // Then JSON stays pathless and presentation names the actual pipe.
+      const log = result.services[0]?.logSources?.[0];
+      expect(log).toMatchObject({
+        id: "error",
+        strategy: "console",
+        stream: "stderr",
+        availability: serviceLogs ? "available" : "unavailable",
+      });
+      expect(log).not.toHaveProperty("path");
+      expect(renderInfoAppResult(result)).toContain(
+        `log-source\terror\tconsole/stderr\tconsole\t${serviceLogs ? "available" : "unavailable"}`,
+      );
+      expect(
+        sectionRows(docSections(buildInfoSummary(result))[0])[0]?.fields?.find(
+          (field) => field.label === "log sources",
+        )?.value,
+      ).toContain("error (console/stderr)");
+    },
+  );
   const redirectSource = Schema.decodeUnknownSync(LogSource)({
     id: "access",
     path: "/var/log/apache/access.log",
@@ -891,8 +929,9 @@ describe("lando info — resolved log sources", () => {
     const rendered = renderInfoAppResult(result);
     expect(rendered).toContain("`lando logs`");
     expect(
-      buildInfoSummary(result).sections[0]?.rows[0]?.fields?.find((field) => field.label === "log details")
-        ?.value,
+      sectionRows(docSections(buildInfoSummary(result))[0])[0]?.fields?.find(
+        (field) => field.label === "log details",
+      )?.value,
     ).toContain("`lando logs`");
   });
 
@@ -904,4 +943,6 @@ describe("lando info — resolved log sources", () => {
     expect(svc?.logSources?.[0]?.availability).toBe("redirected-to-console");
   });
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";

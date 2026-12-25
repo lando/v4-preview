@@ -2,11 +2,10 @@
 // @source: docs/guides/source-map-guide.mdx:7
 // @scenario: runs
 // @variant:
-
+// @guide: source-map-guide
 import { test } from "bun:test";
-import { Cause, Effect, Exit } from "effect";
-
 import { withScenarioContext } from "@lando/core/testing";
+import { Cause, Effect, Exit } from "effect";
 
 test("source-map-guide:runs", async () => {
   const exit = await Effect.runPromiseExit(

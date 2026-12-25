@@ -3,21 +3,22 @@
  * Deterministic unit-test sharding for CI.
  *
  * Default (no args): print the shard commands CI should run, one per line.
- * `--run <i>/<n>`: execute shard `i` of `n` via `bun --no-orphans test --shard`.
- * Do not pass `--update-timings` with `--run`: a single shard would overwrite
- * the committed full timings file. Refresh with `update-test-timings.ts`.
+ * `--run <i>/<n>`: execute shard `i` of `n` via `bun --no-orphans test`.
+ * Refresh the full timings file with `update-test-timings.ts`.
  *
- * The collector excludes integration tests except the three fake-client provider contract suites, plus suites owned by dedicated jobs and the nightly tier.
- *
- * Balance comes from `bun test --shard --timings=.bun-test-timings.json`.
+ * The ownership inventory supplies the same unit file set to local and CI runs.
  */
-import { resolve } from "node:path";
-import { Glob } from "bun";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { withLiveTestAdmission } from "./test-live-environment.ts";
+import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
+import { testTempDirectory, withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
+import { testResultsFlags } from "./test-results.ts";
+import { UNIT_SHARD_COUNT } from "./test-selections.ts";
+import { TEST_TIMINGS_FILE, parseTestTimings, planTimedShards } from "./test-timing-data.ts";
+import { runMeasuredUnitShard } from "./unit-shard-timings.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-
-export const UNIT_SHARD_COUNT = 3;
-export const TEST_TIMINGS_FILE = ".bun-test-timings.json";
 
 export const unitShardCommands = (): ReadonlyArray<string> =>
   Array.from(
@@ -25,77 +26,78 @@ export const unitShardCommands = (): ReadonlyArray<string> =>
     (_, index) => `bun run test:unit:shard ${index + 1}/${UNIT_SHARD_COUNT}`,
   );
 
-const INCLUDE_GLOBS: ReadonlyArray<string> = [
-  "core/test/**/*.test.ts",
-  "data-mover/test/**/*.test.ts",
-  "telemetry/test/**/*.test.ts",
-  "renderer/test/**/*.test.ts",
-  "mcp/test/**/*.test.ts",
-  "engine/test/**/*.test.ts",
-  "container-runtime/test/**/*.test.ts",
-  "http-client/test/**/*.test.ts",
-  "landofile/test/**/*.test.ts",
-  "managed-file/test/**/*.test.ts",
-  "paths/test/**/*.test.ts",
-  "state-store/test/**/*.test.ts",
-  "redaction/test/**/*.test.ts",
-  "sdk/test/**/*.test.ts",
-  "plugins/*/test/**/*.test.ts",
-  "docs/test/**/*.test.ts",
-];
+export const isShardedUnitTest = isUnitTest;
 
-const INTEGRATION_SUFFIX = ".integration.test.ts";
+export const collectShardedTestFiles = async (root: string = REPO_ROOT): Promise<ReadonlyArray<string>> =>
+  (await collectTestInventory({ root }))
+    .filter((entry) => entry.owners.includes("unit"))
+    .map((entry) => entry.path);
 
-// These suites use fake clients and need PR coverage without a live provider.
-export const FAKE_CLIENT_PROVIDER_TESTS: ReadonlyArray<string> = [
-  "plugins/provider-lando/test/contract.integration.test.ts",
-  "plugins/provider-docker/test/contract.integration.test.ts",
-  "plugins/provider-podman/test/contract.integration.test.ts",
-];
-
-const COVERED_BY_DEDICATED_CI_JOBS: ReadonlyArray<string> = [
-  "core/test/library/",
-  "sdk/test/library/",
-  "core/test/recipes/",
-  "core/test/cli/init.canonical-recipes.test.ts",
-];
-
-export const NIGHTLY_TIER_TESTS: ReadonlyArray<string> = [
-  "core/test/scripts/codegen-ci.test.ts",
-  "core/test/build/linux-acceptance-criteria-10-14.test.ts",
-];
-
-/**
- * `--parallel` implies `--isolate` unless `--no-isolate`. This suite shares
- * bunfig.toml preload and Effect layers. Bun 1.4 `--parallel --no-isolate`
- * was tried on shard 1/3 (2026-08-21) and rejected: compiled-binary tests
- * flake when workers share the same outfile. Attempt 1 failed
- * `bug-report` compiled $bunfs smoke and the compiled Linux x64 version/help
- * fast path. Attempt 2 failed compiled app-command aliases and
- * `apps:list --path` on the compiled binary. Serial shard 1 passed
- * (2828 pass / 0 fail).
- */
-// CI matrix runners can spend more than Bun's default 5s in a subprocess-based test.
-const SHARD_RUNTIME_FLAGS: ReadonlyArray<string> = ["--timeout=20000"];
-
-export const isShardedUnitTest = (path: string): boolean =>
-  (!path.endsWith(INTEGRATION_SUFFIX) || FAKE_CLIENT_PROVIDER_TESTS.includes(path)) &&
-  !NIGHTLY_TIER_TESTS.includes(path) &&
-  !COVERED_BY_DEDICATED_CI_JOBS.some((prefix) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix,
-  );
-
-export const collectShardedTestFiles = async (): Promise<ReadonlyArray<string>> => {
-  const files: string[] = [];
-  for (const pattern of INCLUDE_GLOBS) {
-    for await (const match of new Glob(pattern).scan({ cwd: REPO_ROOT })) {
-      const path = match.replaceAll("\\", "/");
-      if (isShardedUnitTest(path)) {
-        files.push(path);
-      }
-    }
+export const spawnWithSignals = async (
+  command: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Promise<number> => {
+  const child = Bun.spawn([...command], { cwd, env, stdout: "inherit", stderr: "inherit" });
+  const cancel = (): void => child.kill();
+  process.once("SIGINT", cancel);
+  process.once("SIGTERM", cancel);
+  try {
+    return await child.exited;
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
   }
-  return files.sort();
+};
+
+/** The list and runner-owned roots both live until Bun exits. */
+export const runUnitTestFiles = async (
+  files: readonly string[],
+  {
+    cwd = REPO_ROOT,
+    env = process.env,
+    timingsPath,
+    resultsOwner,
+  }: {
+    readonly cwd?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly timingsPath?: string | undefined;
+    readonly resultsOwner?: string;
+  } = {},
+): Promise<number> => {
+  if (files.length === 0) throw new Error("unit selection resolved to zero test files");
+  const multiline = files.find((path) => /[\r\n]/u.test(path));
+  if (multiline !== undefined)
+    throw new Error(`test path contains a line break: ${JSON.stringify(multiline)}`);
+  // Bun can silently skip a missing path, including one removed after collection.
+  const exists = await Promise.all(files.map((path) => Bun.file(resolve(cwd, path)).exists()));
+  const missing = files[exists.indexOf(false)];
+  if (missing !== undefined) throw new Error(`selected test file is missing: ${missing}`);
+
+  return withRunnerOwnedTestRoots(
+    { env: withLiveTestAdmission(env, false), live: false },
+    async (runnerEnv) => {
+      const directory = await mkdtemp(resolve(testTempDirectory(runnerEnv), "lando-unit-test-files-"));
+      try {
+        const list = join(directory, "files.txt");
+        await Bun.write(list, `${files.map((path) => `./${path}`).join("\n")}\n`);
+        // Stay serial: Bun 1.4 shard trials with --parallel --no-isolate raced on compiled outfiles.
+        const command = [
+          process.execPath,
+          "--no-orphans",
+          "test",
+          // CI matrix runners can spend more than Bun's default 5s in a subprocess-based test.
+          "--timeout=20000",
+          `--files-from=${list}`,
+          ...(timingsPath === undefined ? [] : [`--timings=${timingsPath}`, "--update-timings"]),
+          ...(resultsOwner === undefined ? [] : testResultsFlags(resultsOwner, env)),
+        ];
+        return await spawnWithSignals(command, runnerEnv, cwd);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 };
 
 const parseShardSpec = (spec: string): { readonly index: number; readonly count: number } => {
@@ -111,39 +113,51 @@ const parseShardSpec = (spec: string): { readonly index: number; readonly count:
   return { index, count };
 };
 
-export const shardedUnitTestCommand = (
+export const selectUnitShard = (
+  files: readonly string[],
   spec: string,
-  options: { readonly updateTimings?: boolean } = {},
-): ReadonlyArray<string> => {
+  timings: ReadonlyMap<string, number>,
+): readonly string[] => {
   const { index, count } = parseShardSpec(spec);
-  return [
-    process.execPath,
-    "--no-orphans",
-    "test",
-    ...SHARD_RUNTIME_FLAGS,
-    `--shard=${index}/${count}`,
-    `--timings=${TEST_TIMINGS_FILE}`,
-    ...(options.updateTimings === true ? ["--update-timings"] : []),
-  ];
+  const selected = planTimedShards(files, count, timings)[index - 1];
+  if (selected === undefined) throw new RangeError(`shard index ${index} is not in the plan`);
+  return selected.files;
 };
 
-const runShard = async (spec: string, options: { readonly updateTimings: boolean }): Promise<never> => {
+const runShard = async (spec: string): Promise<void> => {
   const files = await collectShardedTestFiles();
-  if (files.length === 0) {
-    throw new Error(`shard ${spec} resolved to zero test files`);
+  const baseline = parseTestTimings(
+    await Bun.file(resolve(REPO_ROOT, TEST_TIMINGS_FILE)).json(),
+    TEST_TIMINGS_FILE,
+  );
+  const selected = selectUnitShard(files, spec, baseline);
+  console.error(`[test-shards] shard ${spec}: ${selected.length}/${files.length} files`);
+  const path = process.env.LANDO_TEST_SHARD_TIMINGS;
+  const revision = process.env.GITHUB_SHA;
+  if (process.platform === "linux" && path && revision) {
+    process.exitCode = await runMeasuredUnitShard(
+      (timingsPath) => runUnitTestFiles(selected, { timingsPath, resultsOwner: "unit" }),
+      baseline,
+      { path, revision, runner: process.env.RUNNER_NAME ?? "unknown" },
+    );
+    return;
   }
-  console.error(`[test-shards] shard ${spec}: ${files.length} collected files`);
-  const proc = Bun.spawn({
-    cmd: [...shardedUnitTestCommand(spec, options), ...files],
-    cwd: REPO_ROOT,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  process.exit(await proc.exited);
+  process.exitCode = await runUnitTestFiles(selected, { resultsOwner: "unit" });
 };
 
 const main = async (): Promise<void> => {
   const args = process.argv.slice(2);
+  if (args[0] === "--local" || args[0] === "--list") {
+    if (args.length !== 1) throw new Error(`${args[0]} accepts no additional arguments`);
+    const files = await collectShardedTestFiles();
+    if (files.length === 0) throw new Error("unit selection resolved to zero test files");
+    if (args[0] === "--list") {
+      for (const file of files) console.log(file);
+      return;
+    }
+    process.exitCode = await runUnitTestFiles(files, { resultsOwner: "unit" });
+    return;
+  }
   if (args[0] === "--run") {
     const rest = args.slice(1);
     const updateTimings = rest.includes("--update-timings");
@@ -152,15 +166,13 @@ const main = async (): Promise<void> => {
       throw new Error(`--run requires a shard spec, e.g. --run 1/${UNIT_SHARD_COUNT}`);
     }
     if (updateTimings) {
-      throw new Error(
-        "--update-timings on one shard would overwrite the committed full timings file; use bun run scripts/update-test-timings.ts",
-      );
+      throw new Error("to refresh the full timings file, use bun run scripts/update-test-timings.ts");
     }
     const unknown = rest.filter((arg) => arg !== spec && arg !== "--update-timings");
     if (unknown.length > 0) {
       throw new Error(`unknown arguments: ${unknown.join(" ")}`);
     }
-    await runShard(spec, { updateTimings });
+    await runShard(spec);
     return;
   }
   if (args.length > 0) {

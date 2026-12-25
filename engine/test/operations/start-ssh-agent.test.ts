@@ -1,64 +1,41 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { SshAgentTransportError } from "@lando/sdk/errors";
+import type { MessageWarnEvent } from "@lando/sdk/events";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService, SshService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import * as operation from "../../src/operations/start-ssh-agent.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import * as relayWorker from "../../src/subsystems/ssh-agent/detached-worker.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/app/demo") };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make(app.id),
   name: app.id,
   slug: app.id,
   root: app.root,
   provider: ProviderId.make("lando"),
   services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
+    [ServiceName.make("web")]: makeServicePlanFixture({
       type: "lando",
       provider: ProviderId.make("lando"),
-      primary: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
       extensions: { "@lando/core/ssh-agent": { mode: "sidecar" } },
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const capabilities = {
   ...TestRuntimeProvider.capabilities,
   agentSocket: { delivery: "bind-directory" as const },
 };
-const run = <A, E>(
-  effect: Effect.Effect<
-    A,
-    E,
-    EventService | PathsService | import("@lando/state-store/private-file-access").PrivateFileAccessService
-  >,
-) =>
+const run = <A, E>(effect: Effect.Effect<A, E, EventService | PathsService | PrivateFileAccessService>) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(LandoEventService.layer),
@@ -126,7 +103,7 @@ for (const [label, caps, reason] of [
 ] as const) {
   test(`sidecar mode with ${label} starts without the overlay and warns`, async () => {
     // Given
-    const warnings: string[] = [];
+    const warnings: MessageWarnEvent[] = [];
     // When
     const result = await run(
       Effect.gen(function* () {
@@ -138,14 +115,19 @@ for (const [label, caps, reason] of [
           { mode: "sidecar" },
           { use: Effect.succeed },
         );
-        warnings.push(...(yield* events.query("message.warn")).map((event) => event.body));
+        warnings.push(...(yield* events.query("message.warn")));
         return result;
       }),
     );
     // Then
     expect(result.services[ServiceName.make("web")]?.mounts).toEqual([]);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(reason);
+    expect(warnings[0]).toMatchObject({
+      code: "LANDO_SSH_AGENT_UNAVAILABLE",
+      context: { phase: "start", error: "SshAgentUnavailableError", reason },
+      remediation: expect.any(String),
+    });
+    expect(warnings[0]?.body).toContain(reason);
   });
 }
 
@@ -191,6 +173,54 @@ test("dangling SSH_AUTH_SOCK with a live 1Password agent publishes an info note"
   }
 });
 
+test("a Windows provider hint cannot change host agent discovery or relay filesystem paths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ssh-agent-host-paths-"));
+  const socketPath = join(root, "agent.sock");
+  const server = createServer((socket) =>
+    socket.once("data", () => socket.end(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]))),
+  );
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+  const spawn = spyOn(relayWorker, "startDetachedAgentRelayWorker").mockReturnValue(
+    Effect.succeed({
+      appId: app.id,
+      sessionId: "host-paths",
+      kind: "ssh",
+      socketName: "agent.sock",
+      mount: { _tag: "bind-directory", directory: AbsolutePath.make(root) },
+      close: async () => undefined,
+      closed: Promise.resolve(),
+    }),
+  );
+  try {
+    const paths = makeLandoPaths({ userDataRoot: root, platform: "linux" });
+    const result = await run(
+      operation
+        .startSshAgentSession(
+          plan,
+          app,
+          capabilities,
+          { mode: "host" },
+          {
+            platform: "win32",
+            env: { SSH_AUTH_SOCK: socketPath },
+            home: root,
+          },
+        )
+        .pipe(Effect.provideService(PathsService, paths)),
+    );
+    expect(result?.sessionId).toBe("host-paths");
+    expect(spawn.mock.calls[0]?.[0]).toMatchObject({
+      upstream: { _tag: "unix", path: socketPath },
+      delivery: "bind-directory",
+      paths: { ...paths.roots, platform: "linux" },
+    });
+  } finally {
+    spawn.mockRestore();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("host mode with no agent fails host-agent-not-found and never spawns a worker", async () => {
   // Given / When
   const result = await run(
@@ -224,7 +254,7 @@ test("sidecar mode uses SshService.getAgentSocket as upstream", async () => {
   const requested: string[] = [];
   try {
     // When
-    const upstream = await Effect.runPromise(
+    const upstream = await run(
       operation
         .resolveSshAgentUpstream({ appId: plan.id, intent: { mode: "sidecar" }, platform: "linux" })
         .pipe(
@@ -236,7 +266,6 @@ test("sidecar mode uses SshService.getAgentSocket as upstream", async () => {
               return Effect.succeed({ appId, socketPath });
             },
           }),
-          Effect.provide(LandoEventService.layer),
         ),
     );
     // Then

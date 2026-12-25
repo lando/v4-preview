@@ -1,9 +1,10 @@
 import type { EngineHttpRequest, PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
-import { removeObservedContainer } from "@lando/container-runtime/service-lifecycle";
+import { bringDownObservedContainer } from "@lando/container-runtime/service-lifecycle";
 import { sameRealpath } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ProviderError, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
@@ -20,7 +21,7 @@ export interface RetainedWindowsSyncTarget {
 const context = {
   providerId: "lando",
   remediation:
-    "Inspect the retained app's containers and sync volumes, restore their ownership records, and retry destroy.",
+    "Inspect the retained app's containers and sync volumes, restore their ownership records, then run the same command again.",
 } as const;
 const failure = (message: string, cause?: unknown) =>
   new ProviderUnavailableError({
@@ -56,7 +57,7 @@ const decode = <A, I>(schema: Schema.Codec<A, I>, body: string) =>
 export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesceRetainedWindowsSyncWriters")(
   function* (
     api: Api,
-    plan: AppPlan,
+    plan: AppPlanBase,
     targets: ReadonlyArray<RetainedWindowsSyncTarget>,
   ): Effect.fn.Return<void, ProviderError> {
     const ctx = { ...context, env: { ...process.env } };
@@ -83,7 +84,7 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
       return yield* Effect.fail(failure("The managed Podman API cannot inspect retained app writers."));
     const read = (input: EngineHttpRequest) =>
       request(input).pipe(
-        Effect.mapError((cause) => failure("Podman could not inspect retained app writers.", cause)),
+        mapFailures((cause) => failure("Podman could not inspect retained app writers.", cause)),
       );
     const inspect = (id: string) =>
       read({ method: "GET", path: `/containers/${encodeURIComponent(id)}/json` }).pipe(
@@ -159,7 +160,7 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
             appRoot: AbsolutePath.make(root),
             service: ServiceName.make(service),
             containerId: container.Id,
-            status: "stopped",
+            status: "unknown",
             publications: { status: "unknown" },
             labels,
           });
@@ -169,7 +170,7 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
     });
     const writers = yield* inventory;
     for (const writer of writers) {
-      yield* removeObservedContainer(writer, { api, ctx });
+      yield* bringDownObservedContainer(writer, "remove", { api, ctx, dataRoot: plan.identity?.dataRoot });
     }
     const remaining = yield* inventory;
     if (remaining.length !== 0)

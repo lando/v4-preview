@@ -1,36 +1,46 @@
-import { DateTime, Effect, Ref, Schema } from "effect";
-
-import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { HostProxyTransportUnavailableError, causeMessage } from "@lando/sdk/errors";
-import { AppPlan, type AppRef } from "@lando/sdk/schema";
-
+import { dirname } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures } from "@lando/sdk/command-result";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import { HostProxyTransportUnavailableError, causeMessage } from "@lando/sdk/errors";
+import { AppPlanBase, type AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import { DateTime, Effect, Schema } from "effect";
 import { hostProxyWorkerEntry } from "../../composition.ts";
+import { acquireWorker, terminateWorker, workerSessionLifetime } from "../detached-worker/lifecycle.ts";
 import { DetachedWorkerLogError } from "../detached-worker/log.ts";
 import {
   DetachedWorkerExitedBeforeReadyError,
   DetachedWorkerStartupError,
 } from "../detached-worker/process.ts";
-import type { HostProxyShimTarget } from "./transport-shim.ts";
+import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
+import { hostProxyContainerGeneration, resetHostProxyRunDirectory } from "./run-directory.ts";
 import type { HostProxyRunLandoSession, HostProxyTransportKind } from "./transport.ts";
-import { type HostProxyWorkerSpawner, defaultSpawnWorker, hostProxyWorkerArgv } from "./worker-process.ts";
+import { checkHostProxySocketPath, sessionPaths } from "./transport-session.ts";
+import type { HostProxyShimTarget } from "./transport-shim.ts";
+import {
+  type HostProxyWorkerSpawner,
+  defaultSpawnWorker,
+  hostProxyExecutableIdentity,
+  hostProxyWorkerArgv,
+} from "./worker-process.ts";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "./worker-records.ts";
 import { registerHostProxyCredentials, reuseHostProxyWorker } from "./worker-reuse.ts";
 import { hostProxyEligibleServices } from "./worker-service-plan.ts";
 import {
+  readWorkerRecord,
   removeOwnedHostProxyWorkerState,
   replaceExistingHostProxyWorker,
   withWorkerRecordLock,
   workerStatePath,
-  writeWorkerRecord,
 } from "./worker-state.ts";
+import { publishWorkerRecord } from "./worker-state-file.ts";
 
 export interface DetachedHostProxyWorkerOptions {
   readonly app: AppRef;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly paths?: RootOverrides;
   readonly shimArtifactPath: string;
   /** Content digest of the helper, so a rebuilt helper at the same path replaces the worker. */
@@ -59,16 +69,26 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", redactorOptions)
       : createStandaloneRedactor("secrets", redactorOptions);
+  const landoPaths = makeLandoPaths(options.paths);
+  const workerPaths = { ...landoPaths.roots, platform: landoPaths.platform };
+  // The worker would refuse this path only after the old worker is gone and behind a masked
+  // bootstrap failure; refusing it here keeps the running worker and the actionable reason.
+  yield* checkHostProxySocketPath(
+    sessionPaths({
+      app: options.app,
+      paths: workerPaths,
+      ...(options.hostGatewayName === undefined ? {} : { hostGatewayName: options.hostGatewayName }),
+    }),
+  );
   return yield* withWorkerRecordLock(
     options.app,
     options.paths,
-    Effect.gen(function* () {
-      const landoPaths = makeLandoPaths(options.paths);
+    Effect.fnUntraced(function* (claim) {
       const publish = options.publish ?? (() => Effect.void);
       const input = {
         app: { kind: options.app.kind, id: options.app.id, root: options.app.root },
-        plan: Schema.encodeUnknownSync(AppPlan)(options.plan),
-        paths: { ...landoPaths.roots, platform: landoPaths.platform },
+        plan: Schema.encodeUnknownSync(AppPlanBase)(options.plan),
+        paths: workerPaths,
         shimArtifactPath: options.shimArtifactPath,
         ...(options.shimTarget === undefined ? {} : { shimTarget: options.shimTarget }),
         ...(options.hostGatewayName === undefined ? {} : { hostGatewayName: options.hostGatewayName }),
@@ -80,31 +100,32 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
           ...(options.shimDigest === undefined ? {} : { shimDigest: options.shimDigest }),
           providerId: options.plan.provider,
           workerEntry: hostProxyWorkerEntry(),
+          executableIdentity: yield* Effect.tryPromise(() =>
+            hostProxyExecutableIdentity(hostProxyWorkerEntry()),
+          ),
         }),
       );
-      const reused = yield* reuseHostProxyWorker(options, configDigest);
-      if (reused !== undefined) return yield* publish(reused).pipe(Effect.as(reused));
-      const keepWorker = yield* Ref.make(false);
-      return yield* Effect.acquireUseRelease(
-        Effect.gen(function* () {
-          yield* replaceExistingHostProxyWorker(options.app, {
-            ...(options.paths === undefined ? {} : { paths: options.paths }),
-            ...(options.terminateProcess === undefined ? {} : { terminateProcess: options.terminateProcess }),
-            privateFileAccess: options.privateFileAccess,
-          });
-          const spawnWorker = options.spawnWorker ?? defaultSpawnWorker;
-          return yield* Effect.tryPromise({
-            try: async () =>
-              spawnWorker({
-                redactor,
-                argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: options.app.id }),
-                logsDir: makeLandoPaths(options.paths).logsDir,
-                privateFileAccess: options.privateFileAccess,
-              }),
-            catch: (cause) => cause,
-          });
+      const session = yield* acquireWorker({
+        claim,
+        reuse: reuseHostProxyWorker(options, configDigest),
+        publish,
+        replace: replaceExistingHostProxyWorker(claim, options.app, {
+          ...(options.paths === undefined ? {} : { paths: options.paths }),
+          ...(options.terminateProcess === undefined ? {} : { terminateProcess: options.terminateProcess }),
+          privateFileAccess: options.privateFileAccess,
+        }).pipe(Effect.uninterruptible),
+        spawn: Effect.tryPromise({
+          try: async () =>
+            (options.spawnWorker ?? defaultSpawnWorker)({
+              redactor,
+              argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: options.app.id }),
+              app: options.app,
+              logsDir: makeLandoPaths(options.paths).logsDir,
+              privateFileAccess: options.privateFileAccess,
+            }),
+          catch: (cause) => cause,
         }),
-        (worker) =>
+        prepare: (worker) =>
           Effect.tryPromise({
             try: async () => {
               await worker.writeStdin(`${JSON.stringify({ ...input, configDigest })}\n`);
@@ -124,15 +145,10 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                 yield* registerHostProxyCredentials(ready);
                 const transport: HostProxyTransportKind =
                   ready.transport ??
-                  (makeLandoPaths(options.paths).platform === "win32" ? "tcp-host-gateway" : "unix-socket");
+                  (options.hostGatewayName === undefined ? "unix-socket" : "tcp-host-gateway");
                 const probeServices = hostProxyEligibleServices(options.plan).map((service) =>
                   String(service.name),
                 );
-                let terminatePromise: Promise<void> | undefined;
-                let resolveClosed: () => void = () => undefined;
-                const closed = new Promise<void>((resolveClosedPromise) => {
-                  resolveClosed = resolveClosedPromise;
-                });
                 const session: HostProxyRunLandoSession & { readonly reused: false } = {
                   appId: ready.appId,
                   sessionId: ready.sessionId,
@@ -144,16 +160,35 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                   shimPath: ready.shimPath,
                   transport,
                   reused: false,
-                  close: () => {
-                    terminatePromise ??= worker.terminate().finally(resolveClosed);
-                    return terminatePromise;
-                  },
-                  closed,
+                  ...workerSessionLifetime(() =>
+                    Effect.runPromise(
+                      withWorkerRecordLock(
+                        options.app,
+                        options.paths,
+                        Effect.fnUntraced(function* (closing) {
+                          const current = yield* readWorkerRecord(options.app, options.paths);
+                          if (current?.sessionId !== ready.sessionId || current.pid !== worker.pid) return;
+                          yield* terminateWorker({
+                            claim: closing,
+                            owned: isOwnerOnlyRecordFile(closing.path, options.privateFileAccess),
+                            shutdown: Effect.promise(() => worker.terminate()),
+                            // Closing a session leaves its containers running; they keep the
+                            // container-facing directory.
+                            remove: Effect.promise(() =>
+                              resetHostProxyRunDirectory(dirname(closing.path), options.privateFileAccess),
+                            ),
+                          });
+                        }),
+                        options.privateFileAccess,
+                      ),
+                    ),
+                  ),
                 };
-                return yield* Effect.uninterruptible(
-                  writeWorkerRecord(
-                    options.app,
-                    options.paths,
+                const startedAt = DateTime.formatIso(yield* DateTime.now);
+                return {
+                  session,
+                  persist: publishWorkerRecord(
+                    claim,
                     {
                       appId: options.app.id,
                       appRoot: options.app.root,
@@ -169,19 +204,15 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                       configDigest,
                       sessionId: ready.sessionId,
                       token: ready.token,
-                      startedAt: DateTime.formatIso(yield* DateTime.now),
+                      startedAt,
                       controlToken: ready.controlToken,
                     },
                     options.privateFileAccess,
-                  ).pipe(
-                    Effect.andThen(Ref.set(keepWorker, true)),
-                    Effect.andThen(publish(session)),
-                    Effect.as(session),
                   ),
-                );
+                };
               }),
             ),
-            Effect.mapError((cause) =>
+            mapFailures((cause) =>
               cause instanceof HostProxyTransportUnavailableError
                 ? cause
                 : new HostProxyTransportUnavailableError({
@@ -191,11 +222,20 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                   }),
             ),
           ),
-        (worker) =>
-          Ref.get(keepWorker).pipe(
-            Effect.flatMap((keep) => (keep ? Effect.void : Effect.promise(() => worker.terminate()))),
-          ),
-      );
+      });
+      // Containers bind the container-facing directory itself, so its generation, not its path,
+      // decides whether they still reach this session.
+      const runDir = dirname(claim.path);
+      const containerGeneration = yield* Effect.tryPromise({
+        try: () => hostProxyContainerGeneration(runDir),
+        catch: () =>
+          new HostProxyTransportUnavailableError({
+            message: "Cannot read the generation of the host-proxy container directory.",
+            socketPath: runDir,
+            remediation: "Start the app again so Lando can recreate its host-proxy session.",
+          }),
+      });
+      return { ...session, containerGeneration };
     }),
     options.privateFileAccess,
   ).pipe(

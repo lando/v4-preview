@@ -1,0 +1,10 @@
+# Sign in to the Statamic control panel the way the login form does.
+# Usage: sh cp-login.sh.txt <email> <password>
+set -eu
+jar=$(mktemp)
+before=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost/cp/dashboard)
+token=$(curl -fsS -c "$jar" -b "$jar" http://localhost/cp/auth/login | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
+curl -fsS -c "$jar" -b "$jar" -o /dev/null --data-urlencode "_token=$token" --data-urlencode "email=$1" --data-urlencode "password=$2" http://localhost/cp/auth/login
+after=$(curl -sS -b "$jar" -o /dev/null -w '%{http_code}' http://localhost/cp/dashboard)
+rm -f "$jar"
+echo "signed-out=$before signed-in=$after"

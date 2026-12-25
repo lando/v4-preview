@@ -1,8 +1,8 @@
 name: secret-stores-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       DB_PASSWORD: '${secret:DB_PASSWORD}'
       STRIPE_KEY: '${secret:op://Dev Vault/Stripe/credential}'

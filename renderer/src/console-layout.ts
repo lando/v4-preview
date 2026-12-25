@@ -9,25 +9,15 @@
  * result summaries that are rendered once with no cursor accounting.
  */
 
+import type { UiTone } from "@lando/sdk/ui";
+import { type TerminalPalette, csi } from "./palette.ts";
+
 const ESC = String.fromCharCode(27);
 const ansiPattern = new RegExp(`${ESC}\\[[0-9;]*[A-Za-z]`, "g");
 const osc8Pattern = new RegExp(`${ESC}\\]8;.*?(?:${ESC}\\\\|\\x07)`, "g");
 
 /** Strip CSI/SGR and OSC 8 sequences so width math sees only visible glyphs. */
 export const stripAnsi = (text: string): string => text.replace(osc8Pattern, "").replace(ansiPattern, "");
-
-const csi = {
-  reset: `${ESC}[0m`,
-  bold: `${ESC}[1m`,
-  dim: `${ESC}[2m`,
-  dimReset: `${ESC}[22m`,
-  cyan: `${ESC}[36m`,
-  pink: `${ESC}[95m`,
-  green: `${ESC}[32m`,
-  amber: `${ESC}[33m`,
-  red: `${ESC}[31m`,
-  defaultFg: `${ESC}[39m`,
-} as const;
 
 export const hasC0OrDel = (value: string): boolean => {
   for (const ch of value) {
@@ -36,6 +26,17 @@ export const hasC0OrDel = (value: string): boolean => {
   }
   return false;
 };
+
+/**
+ * Show terminal controls in untrusted text as `\uXXXX` so a value cannot move the cursor,
+ * recolor, or hide output. Tabs and line breaks stay: layout splits lines on `\n` and `\r`.
+ */
+export const escapeTerminalControls = (text: string): string =>
+  text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: match terminal controls intentionally.
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu,
+    (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 const isSafeHref = (href: string): boolean =>
   href.length > 0 &&
@@ -53,17 +54,6 @@ export const hyperlink = (text: string, href: string): string => {
   if (!isSafeHref(href)) return text;
   const terminator = `${ESC}\\`;
   return `${ESC}]8;;${href}${terminator}${text}${ESC}]8;;${terminator}`;
-};
-
-/** True when stdout can take OSC 8: a TTY, an env snapshot is present, TERM is not dumb, and NO_COLOR is unset. */
-export const shouldEmitHyperlinks = (input: {
-  readonly isTTY: boolean;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-}): boolean => {
-  if (!input.isTTY || input.env === undefined) return false;
-  const noColor = input.env.NO_COLOR;
-  if (noColor !== undefined && noColor !== "") return false;
-  return input.env.TERM !== "dumb";
 };
 
 const isHttpUrl = (url: string): boolean => url.startsWith("https://") || url.startsWith("http://");
@@ -123,9 +113,21 @@ const isUrlTokenBoundary = (ch: string | undefined): boolean => {
   );
 };
 
-const isWholeEndpointTokenAt = (text: string, index: number, url: string): boolean => {
+const isWholeEndpointTokenAt = (
+  text: string,
+  index: number,
+  url: string,
+  prevVisible: string | undefined,
+): boolean => {
   if (!text.startsWith(url, index)) return false;
-  return isUrlTokenBoundary(text[index - 1]) && isUrlTokenBoundary(text[index + url.length]);
+  if (!isUrlTokenBoundary(prevVisible)) return false;
+  let right = index + url.length;
+  while (true) {
+    const csiEnd = skipCsiAt(text, right);
+    if (csiEnd === undefined) break;
+    right = csiEnd;
+  }
+  return isUrlTokenBoundary(text[right]);
 };
 
 /** Wrap whitespace only; ESC starts CSI and must be consumed as a whole sequence. */
@@ -134,7 +136,7 @@ const isWrapSoft = (ch: string | undefined): boolean => {
   return code !== undefined && code !== 0x1b && (code <= 0x20 || code === 0x7f);
 };
 
-/** Box-drawing glyphs `formatSummary` paints around each wrapped field segment. */
+/** Rail/frame glyphs between wrapped field segments. */
 const FRAME_GLYPHS = new Set(["│", "╭", "╮", "├", "┤", "╰", "╯", "─"]);
 
 /** End index of a CSI/SGR sequence starting at `start`, or undefined if none. */
@@ -194,7 +196,7 @@ const matchesWrappedSuffix = (text: string, start: number, suffix: string): bool
     taken += 1;
   }
   let next = index;
-  for (;;) {
+  while (true) {
     const csiEnd = skipCsiAt(text, next);
     if (csiEnd === undefined) break;
     next = csiEnd;
@@ -236,20 +238,31 @@ export const linkKnownHttpUrls = (text: string, urls: ReadonlyArray<string>): st
   if (candidates.length === 0) return text;
   let out = "";
   let index = 0;
+  let prevVisible: string | undefined;
   while (index < text.length) {
     const oscEnd = skipOsc8(text, index);
     if (oscEnd !== undefined) {
       out += text.slice(index, oscEnd);
       index = oscEnd;
+      prevVisible = undefined;
       continue;
     }
-    const match = candidates.find((url) => isWholeEndpointTokenAt(text, index, url));
+    const csiEnd = skipCsiAt(text, index);
+    if (csiEnd !== undefined) {
+      out += text.slice(index, csiEnd);
+      index = csiEnd;
+      continue;
+    }
+    const match = candidates.find((url) => isWholeEndpointTokenAt(text, index, url, prevVisible));
     if (match !== undefined && !isWrappedPrefixOfCandidate(text, index, match, candidates)) {
       out += hyperlink(match, match);
       index += match.length;
+      prevVisible = match.at(-1);
       continue;
     }
-    out += text[index];
+    const ch = text[index] ?? "";
+    out += ch;
+    prevVisible = ch;
     index += 1;
   }
   return out;
@@ -373,67 +386,14 @@ export const resolveSummaryWidth = (columns: number | undefined): number =>
     columns !== undefined && Number.isFinite(columns) && columns > 0 ? columns : DEFAULT_SUMMARY_WIDTH,
   );
 
-/** Minimum width below which box framing is skipped to stay readable. */
-export const MIN_BOX_WIDTH = 16 as const;
-
-const capLine = (left: string, title: string, right: string, width: number): string => {
-  const innerBudget = Math.max(1, width - displayWidth(left) - displayWidth(right) - 2);
-  const fitted = truncateToWidth(title, innerBudget);
-  const prefix = `${left} ${fitted} `;
-  const fill = width - displayWidth(prefix) - displayWidth(right);
-  return `${prefix}${repeat("─", fill)}${right}`;
+const TONE_COLOR: Record<UiTone, keyof TerminalPalette> = {
+  ok: "green",
+  warn: "amber",
+  error: "red",
+  info: "cyan",
+  pending: "amber",
+  skipped: "dim",
 };
-
-/** Top frame line: `╭─ TITLE ──────╮`. */
-export const boxTop = (title: string, width: number): string => capLine("╭─", title, "╮", width);
-
-/** Bottom frame line: `╰─ TITLE ──────╯`, with optionally styled content. */
-export const boxBottom = (title: string, width: number, style?: (content: string) => string): string => {
-  const innerBudget = Math.max(1, width - displayWidth("╰─") - displayWidth("╯") - 2);
-  const fitted = truncateToWidth(title, innerBudget);
-  const content = style === undefined ? ` ${fitted} ` : style(` ${fitted} `);
-  const fill = width - displayWidth(`╰─ ${fitted} `) - displayWidth("╯");
-  return `${csi.pink}╰─${csi.reset}${content}${csi.pink}${repeat("─", fill)}╯${csi.reset}`;
-};
-
-/** Mid-frame separator: `├─ TITLE ──────┤`. */
-export const boxSeparator = (title: string, width: number): string => capLine("├─", title, "┤", width);
-
-/** Body line: `│ text<padding> │`, with pink borders and optionally styled content. */
-export const boxBody = (text: string, width: number, style?: (content: string) => string): string => {
-  const innerWidth = Math.max(1, width - 4);
-  const fitted = truncateToWidth(text, innerWidth);
-  const padding = repeat(" ", innerWidth - displayWidth(fitted));
-  const content = style === undefined ? fitted : style(fitted);
-  return `${csi.pink}│${csi.reset} ${content}${padding} ${csi.pink}│${csi.reset}`;
-};
-
-export type SummaryTone = "ok" | "warn" | "error" | "info" | "pending" | "skipped";
-
-const TONE_CHIP_TEXT: Record<SummaryTone, string> = {
-  ok: "OK",
-  warn: "WARN",
-  error: "FAIL",
-  info: "INFO",
-  pending: "WAIT",
-  skipped: "SKIP",
-};
-
-const TONE_COLOR: Record<SummaryTone, string> = {
-  ok: csi.green,
-  warn: csi.amber,
-  error: csi.red,
-  info: csi.cyan,
-  pending: csi.amber,
-  skipped: csi.dim,
-};
-
-/**
- * Status chip whose readable text carries the tone. The chip is plain text;
- * color is applied to the whole line (see {@link paintTone}) so status is never
- * color-only and truncation never clips an escape sequence mid-line.
- */
-export const toneChip = (tone: SummaryTone): string => `[${TONE_CHIP_TEXT[tone]}]`;
 
 /** Prefix for a suggested-fix line under a summary row. */
 export const REMEDY_ARROW = "↳ ";
@@ -469,6 +429,25 @@ const wrapFieldValueToWidth = (value: string, width: number): ReadonlyArray<stri
   }
   lines.push(remaining);
   return lines;
+};
+
+/**
+ * Wrap a single verbatim line to `width` columns without collapsing leading
+ * indentation, returning `[line]` unchanged when it already fits. Normalizes
+ * tabs to two spaces so width measurement matches terminal cell expansion and
+ * drops spurious leading blank chunks when indentation exceeds `width`.
+ */
+export const wrapVerbatimToWidth = (line: string, width: number): ReadonlyArray<string> => {
+  const normalized = line.includes("\t") ? line.replace(/\t/gu, "  ") : line;
+  const budget = Math.max(1, width);
+  if (displayWidth(normalized) <= budget) return [normalized];
+  const segments = wrapFieldValueToWidth(normalized, budget);
+  const trimmed = segments.map((segment, index) =>
+    index < segments.length - 1 ? segment.trimEnd() : segment,
+  );
+  if (normalized.trim().length === 0) return trimmed;
+  const firstNonEmpty = trimmed.findIndex((segment) => segment.length > 0);
+  return firstNonEmpty <= 0 ? trimmed : trimmed.slice(firstNonEmpty);
 };
 
 /** Each embedded line break in a field value starts a new physical row. */
@@ -525,21 +504,15 @@ export const wrapFieldToWidth = (
   ];
 };
 
-/** ANSI accents for the framed surfaces, mirroring the task-tree cockpit palette. */
-export const styleBoxTop = (line: string): string => `${csi.bold}${csi.pink}${line}${csi.reset}`;
-export const styleBoxBottom = (line: string): string => `${csi.cyan}${line}${csi.reset}`;
-export const styleBoxFooter = (line: string): string =>
-  `${csi.dim}${csi.pink}${line}${csi.dimReset}${csi.reset}`;
-export const styleBoxSeparator = (line: string): string => `${csi.pink}${line}${csi.reset}`;
 export const dimText = (text: string): string => `${csi.dim}${text}${csi.dimReset}${csi.reset}`;
 
-/** Color a whole line by tone; skipped/pending read dim so the chip text leads. */
-export const paintTone = (tone: SummaryTone, line: string): string => {
-  const color = TONE_COLOR[tone];
+/** Color a whole line by tone; skipped/pending read dim so the glyph leads. */
+export const paintTone = (tone: UiTone, line: string, csi: TerminalPalette): string => {
+  const color = csi[TONE_COLOR[tone]];
   return color === csi.dim ? `${csi.dim}${line}${csi.dimReset}${csi.reset}` : `${color}${line}${csi.reset}`;
 };
 
-const TONE_GLYPH: Record<SummaryTone, string> = {
+const TONE_GLYPH: Record<UiTone, string> = {
   ok: "✓",
   warn: "!",
   error: "✗",
@@ -553,35 +526,47 @@ const TONE_GLYPH: Record<SummaryTone, string> = {
  * because `⚠` renders with emoji presentation in most terminal fonts and
  * spills past its one measured cell.
  */
-export const toneGlyph = (tone: SummaryTone): string => TONE_GLYPH[tone];
+export const toneGlyph = (tone: UiTone): string => TONE_GLYPH[tone];
 
 /** Pink rail/frame chrome shared with the task tree (`╭─`, `│`, `├─`, `╰─`). */
-export const paintRail = (text: string): string => `${csi.pink}${text}${csi.reset}`;
+export const paintRail = (text: string, csi: TerminalPalette): string => `${csi.pink}${text}${csi.reset}`;
 
 /** Bold text in the tone color, for a summary title. */
-export const paintToneBold = (tone: SummaryTone, text: string): string =>
-  `${csi.bold}${TONE_COLOR[tone]}${text}${csi.reset}`;
+export const paintToneBold = (tone: UiTone, text: string, csi: TerminalPalette): string =>
+  `${csi.bold}${csi[TONE_COLOR[tone]]}${text}${csi.reset}`;
 
 /** Cyan text, the palette color for commands. */
-export const cyanText = (text: string): string => `${csi.cyan}${text}${csi.defaultFg}`;
+export const cyanText = (text: string, csi: TerminalPalette): string =>
+  csi.cyan === "" ? text : `${csi.cyan}${text}${csi.defaultFg}`;
+
+/** Foreground escape to restore after an inline cyan span inside toned text. */
+export const toneForeground = (tone: UiTone, csi: TerminalPalette): string => {
+  const color = csi[TONE_COLOR[tone]];
+  return color === csi.dim ? csi.defaultFg : color;
+};
 
 /**
  * Paint backtick-quoted spans cyan across already-wrapped lines. A span that
  * wraps stays painted on its continuation line; backticks stay visible so the
  * text still reads as code without color.
  */
-export const paintCodeSpans = (lines: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const paintCodeSpans = (
+  lines: ReadonlyArray<string>,
+  csi: TerminalPalette,
+  restoreFg = csi.defaultFg,
+): ReadonlyArray<string> => {
+  if (csi.cyan === "") return lines;
   let inCode = false;
   return lines.map((line) => {
     let out = inCode ? csi.cyan : "";
     for (const ch of line) {
       if (ch === "`") {
-        out += inCode ? `${ch}${csi.defaultFg}` : `${csi.cyan}${ch}`;
+        out += inCode ? `${ch}${restoreFg}` : `${csi.cyan}${ch}`;
         inCode = !inCode;
       } else {
         out += ch;
       }
     }
-    return inCode ? `${out}${csi.defaultFg}` : out;
+    return inCode ? `${out}${restoreFg}` : out;
   });
 };

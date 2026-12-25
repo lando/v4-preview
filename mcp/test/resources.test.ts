@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { McpTransportError } from "@lando/sdk/errors";
+import { ConfigError, McpTransportError } from "@lando/sdk/errors";
 import { JSON_SCHEMA_NAMES, getJsonSchema } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { serverLayer, startServer } from "./server";
@@ -28,7 +28,9 @@ test("lists resources and the public schema template", async () => {
     ).pipe(Effect.provide(layer)),
   );
   expect(observed.list).toMatchObject({
-    result: { resources: uris.map((uri) => ({ uri, mimeType: "application/json" })) },
+    result: {
+      resources: [...uris, "lando://diagnostics"].map((uri) => ({ uri, mimeType: "application/json" })),
+    },
   });
   expect(observed.templates).toMatchObject({
     result: { resourceTemplates: [{ uriTemplate: "lando://schemas/{name}", mimeType: "application/json" }] },
@@ -127,6 +129,60 @@ test("resource failures preserve redacted tagged error data", async () => {
   });
 });
 
+test("resource failures keep structured validation issues readable under secret-named keys", async () => {
+  const response = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* startServer();
+        return yield* client.request("resources/read", { uri: "lando://app/config" });
+      }),
+    ).pipe(
+      Effect.provide(
+        serverLayer(
+          {
+            resources: [
+              {
+                uri: "lando://app/config",
+                name: "Config",
+                description: "Config",
+                resultSchema: Schema.Unknown,
+                read: Effect.fail(
+                  new ConfigError({
+                    message: "Invalid config file /app/config.yml: 1 validation issue.",
+                    remediation: "Fix each listed value.",
+                    issues: [
+                      {
+                        path: ["serviceDefaults", "environment", "API_TOKEN"],
+                        message: `Expected a string, got ${secret}.`,
+                        suggestion: "Quote the value.",
+                      },
+                    ],
+                  }),
+                ),
+              },
+            ],
+          },
+          [secret],
+        ),
+      ),
+    ),
+  );
+  expect(response).toMatchObject({
+    error: {
+      data: {
+        _tag: "ConfigError",
+        issues: [
+          {
+            path: ["serviceDefaults", "environment", "API_TOKEN"],
+            message: "Expected a string, got [redacted].",
+            suggestion: "Quote the value.",
+          },
+        ],
+      },
+    },
+  });
+});
+
 test("each resource read releases its request scope before returning", async () => {
   let finalized = 0;
   const observed = await Effect.runPromise(
@@ -160,4 +216,47 @@ test("each resource read releases its request scope before returning", async () 
   );
   expect(observed).toEqual({ first: 1, second: 2 });
   expect(finalized).toBe(2);
+});
+
+test("keeps a published default credential on a resource while masking a registered secret", async () => {
+  // Given: an info-shaped resource with the public default password and a registered private value.
+  const privateValue = "resource-private-value";
+  const payload = {
+    creds: { user: "lando", password: "lando", database: "app" },
+    note: privateValue,
+  };
+  const response = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* startServer();
+        return yield* client.request("resources/read", { uri: "lando://app/info" });
+      }),
+    ).pipe(
+      Effect.provide(
+        serverLayer(
+          {
+            resources: [
+              {
+                uri: "lando://app/info",
+                name: "App information",
+                description: "App information",
+                resultSchema: Schema.Unknown,
+                read: Effect.succeed(payload),
+              },
+            ],
+          },
+          [privateValue],
+        ),
+      ),
+    ),
+  );
+  const result = Schema.decodeUnknownSync(
+    Schema.Struct({ contents: Schema.Array(Schema.Struct({ text: Schema.String })) }),
+  )(response.result);
+  // Then: the published default stays readable and the registered bytes do not.
+  expect(JSON.parse(result.contents[0]?.text ?? "null")).toEqual({
+    creds: { user: "lando", password: "lando", database: "app" },
+    note: "[redacted]",
+  });
+  expect(JSON.stringify(response)).not.toContain(privateValue);
 });

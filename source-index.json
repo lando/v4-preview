@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "name": "static-site",
+      "kind": "template",
+      "summary": "Static website",
+      "locator": {
+        "kind": "git",
+        "url": "https://github.com/lando/v4-preview.git",
+        "commit": "66c35e69b0aff502c7d8a05afc8d1c4feb278f50",
+        "subdir": "starters/static-site"
+      },
+      "runnableDigest": "dc6843346cfb77fe677e19af55e1384e51213cdb930703eb44c429ccaa6b7e9b"
+    }
+  ]
+}

@@ -1,16 +1,21 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { ConfigService, PluginTrustStore } from "@lando/sdk/services";
+import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Effect, Layer } from "effect";
 import { makePluginUpdateRunner } from "../../src/cli/commands/update-plugins.ts";
-import type { NpmPackument, NpmRegistryClient } from "../../src/recipes/npm-source.ts";
-import type { TarballRecipeFetcher } from "../../src/recipes/tarball-source.ts";
+import {
+  pluginCommandInputsKey,
+  readStoredPluginCommandInputs,
+} from "../../src/cli/plugin-command-inputs-file.ts";
+import { runPluginCommandInputsWorker } from "../../src/cli/plugin-command-inputs-worker.ts";
+import { commandModule } from "./fixtures/plugin-inputs-fixture.ts";
 
 let root: string;
 let pluginsRoot: string;
@@ -26,6 +31,7 @@ const pluginManifest = (name: string, version: string, postinstall = false): str
       api: 4,
       entry: "index.js",
       requires: { "@lando/core": "^4.0.0" },
+      contributes: { commands: [{ id: "php:check", summary: "Check PHP." }] },
     },
   });
 
@@ -36,7 +42,10 @@ const makeTarball = async (name: string, version: string, postinstall = false): 
   try {
     await mkdir(pkg, { recursive: true });
     await writeFile(join(pkg, "package.json"), pluginManifest(name, version, postinstall));
-    await writeFile(join(pkg, "index.js"), "export {};\n");
+    await writeFile(
+      join(pkg, "index.js"),
+      commandModule({ "php:check": `args: { file: { type: "string" } },` }),
+    );
     const proc = Bun.spawn({
       cmd: ["tar", "-czf", archive, "-C", stage, "package"],
       stdout: "pipe",
@@ -51,7 +60,8 @@ const makeTarball = async (name: string, version: string, postinstall = false): 
 };
 
 const layerFor = (trustStore: typeof PluginTrustStore.Service) =>
-  Layer.merge(
+  Layer.mergeAll(
+    BunProcessRunner.layer,
     Layer.succeed(
       ConfigService,
       ConfigService.of({
@@ -61,6 +71,7 @@ const layerFor = (trustStore: typeof PluginTrustStore.Service) =>
       } as never),
     ),
     Layer.succeed(PluginTrustStore, trustStore),
+    makeTestStateStore().layer,
   );
 
 const packumentFor = (
@@ -106,16 +117,17 @@ describe("registry plugin update adapter", () => {
     await Effect.runPromise(trustStore.trustPlugin(name));
     const bytes = await makeTarball(name, "1.1.0");
     const tarballCalls: string[] = [];
-    const registryClient: NpmRegistryClient = { fetchPackument: async () => packumentFor(name, bytes) };
-    const fetcher: TarballRecipeFetcher = {
-      fetch: async (url) => {
-        tarballCalls.push(url);
+    const registryClient: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => packumentFor(name, bytes),
+      tarball: async (input) => {
+        tarballCalls.push(input.dist.tarball);
         return bytes;
       },
     };
     const before = await readFile(join(pluginsRoot, "registry.json"), "utf8");
     const runner = await Effect.runPromise(
-      makePluginUpdateRunner({ pluginsRoot, registryClient, fetcher }).pipe(
+      makePluginUpdateRunner({ stateStore: makeTestStateStore().service, pluginsRoot, registryClient }).pipe(
         Effect.provide(layerFor(trustStore)),
       ),
     );
@@ -129,12 +141,20 @@ describe("registry plugin update adapter", () => {
     expect(await readFile(join(pluginsRoot, "registry.json"), "utf8")).toBe(before);
   });
 
-  test("applies an integrity-verified update and preserves the floating selector and prior version", async () => {
+  test("an integrity-verified update preserves the selector and prior package but replaces its command inputs", async () => {
     const name = "@lando/plugin-php";
+    const cacheRoot = join(root, "cache");
     const currentPath = join(pluginsRoot, name, "1.0.0");
     await mkdir(currentPath, { recursive: true });
     await writeFile(join(currentPath, "package.json"), pluginManifest(name, "1.0.0"));
-    await writeFile(join(currentPath, "index.js"), "export {};\n");
+    await writeFile(join(currentPath, "index.js"), commandModule({ "php:check": "" }));
+    await runPluginCommandInputsWorker(currentPath, cacheRoot);
+    const oldFile = join(
+      cacheRoot,
+      "plugin-command-inputs",
+      pluginCommandInputsKey(await realpath(currentPath)),
+    );
+    expect(await Bun.file(oldFile).exists()).toBe(true);
     await writeFile(
       join(pluginsRoot, "registry.json"),
       `${JSON.stringify({ [name]: { name, version: "1.0.0", path: currentPath, requestedSelector: "latest" } })}\n`,
@@ -142,12 +162,18 @@ describe("registry plugin update adapter", () => {
     const trustStore = makePluginTrustStore(join(root, "trust.yml"));
     await Effect.runPromise(trustStore.trustPlugin(name));
     const bytes = await makeTarball(name, "1.1.0");
-    const registryClient: NpmRegistryClient = { fetchPackument: async () => packumentFor(name, bytes) };
-    const fetcher: TarballRecipeFetcher = { fetch: async () => bytes };
+    const registryClient: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => packumentFor(name, bytes),
+      tarball: async () => bytes,
+    };
     const runner = await Effect.runPromise(
-      makePluginUpdateRunner({ pluginsRoot, registryClient, fetcher }).pipe(
-        Effect.provide(layerFor(trustStore)),
-      ),
+      makePluginUpdateRunner({
+        stateStore: makeTestStateStore().service,
+        pluginsRoot,
+        cacheRoot,
+        registryClient,
+      }).pipe(Effect.provide(layerFor(trustStore))),
     );
 
     const result = await Effect.runPromise(
@@ -158,6 +184,11 @@ describe("registry plugin update adapter", () => {
     expect(result.updatedPlugins).toEqual([name]);
     expect(registry[name]).toMatchObject({ version: "1.1.0", requestedSelector: "latest" });
     expect(await readFile(join(currentPath, "package.json"), "utf8")).toContain("1.0.0");
+    const newRoot = await realpath(registry[name].path);
+    expect((await readStoredPluginCommandInputs(cacheRoot, newRoot))?.commands["php:check"]).toMatchObject({
+      args: { file: { type: "string" } },
+    });
+    expect(await Bun.file(oldFile).exists()).toBe(false);
   });
 
   test("blocks a combined core update when a required plugin update fails", async () => {
@@ -174,14 +205,15 @@ describe("registry plugin update adapter", () => {
     const trustStore = makePluginTrustStore(join(root, "trust.yml"));
     await Effect.runPromise(trustStore.trustPlugin(name));
     const bytes = await makeTarball(name, "1.1.0");
-    const registryClient: NpmRegistryClient = {
-      fetchPackument: async () => packumentFor(name, bytes, { "@lando/core": ">=4 <6" }),
-    };
-    const fetcher: TarballRecipeFetcher = {
-      fetch: () => Promise.reject(new Error("fixture download failure")),
+    const registryClient: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => packumentFor(name, bytes, { "@lando/core": ">=4 <6" }),
+      tarball: async () => {
+        throw new Error("fixture download failure");
+      },
     };
     const runner = await Effect.runPromise(
-      makePluginUpdateRunner({ pluginsRoot, registryClient, fetcher }).pipe(
+      makePluginUpdateRunner({ stateStore: makeTestStateStore().service, pluginsRoot, registryClient }).pipe(
         Effect.provide(layerFor(trustStore)),
       ),
     );
@@ -215,9 +247,10 @@ describe("registry plugin update adapter", () => {
     const trustStore = makePluginTrustStore(join(root, "trust.yml"));
     await Effect.runPromise(trustStore.trustPlugin(name));
     const bytes = await makeTarball(name, "1.1.0");
-    const registryClient: NpmRegistryClient = { fetchPackument: async () => packumentFor(name, bytes) };
-    const fetcher: TarballRecipeFetcher = {
-      fetch: async () => {
+    const registryClient: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => packumentFor(name, bytes),
+      tarball: async () => {
         await writeFile(
           join(pluginsRoot, "registry.json"),
           `${JSON.stringify({ [name]: { name, version: "1.0.1", path: driftedPath, requestedSelector: "latest" } })}\n`,
@@ -226,7 +259,7 @@ describe("registry plugin update adapter", () => {
       },
     };
     const runner = await Effect.runPromise(
-      makePluginUpdateRunner({ pluginsRoot, registryClient, fetcher }).pipe(
+      makePluginUpdateRunner({ stateStore: makeTestStateStore().service, pluginsRoot, registryClient }).pipe(
         Effect.provide(layerFor(trustStore)),
       ),
     );
@@ -260,16 +293,20 @@ describe("registry plugin update adapter", () => {
       const trustStore = makePluginTrustStore(join(root, "trust.yml"));
       await Effect.runPromise(trustStore.trustPlugin(name));
       const bytes = await makeTarball(name, "1.1.0", postinstall);
-      const registryClient: NpmRegistryClient = {
-        fetchPackument: async () => {
+      const registryClient: NpmRegistryTransport = {
+        registryFor: () => "https://registry.example/",
+        packument: async () => {
           await Effect.runPromise(trustStore.untrustPlugin(name));
           return packumentFor(name, bytes);
         },
+        tarball: async () => bytes,
       };
       const runner = await Effect.runPromise(
-        makePluginUpdateRunner({ pluginsRoot, registryClient, fetcher: { fetch: async () => bytes } }).pipe(
-          Effect.provide(layerFor(trustStore)),
-        ),
+        makePluginUpdateRunner({
+          stateStore: makeTestStateStore().service,
+          pluginsRoot,
+          registryClient,
+        }).pipe(Effect.provide(layerFor(trustStore))),
       );
 
       // When
@@ -305,18 +342,18 @@ describe("registry plugin update adapter", () => {
     await Effect.runPromise(trustStore.trustPlugin(name));
     const bytes = await makeTarball(name, "1.1.0");
     const tarballCalls: string[] = [];
-    const registryClient: NpmRegistryClient = { fetchPackument: async () => packumentFor(name, bytes) };
+    const registryClient: NpmRegistryTransport = {
+      registryFor: () => "https://registry.example/",
+      packument: async () => packumentFor(name, bytes),
+      tarball: async (input) => {
+        tarballCalls.push(input.dist.tarball);
+        return bytes;
+      },
+    };
     const runner = await Effect.runPromise(
-      makePluginUpdateRunner({
-        pluginsRoot,
-        registryClient,
-        fetcher: {
-          fetch: async (url) => {
-            tarballCalls.push(url);
-            return bytes;
-          },
-        },
-      }).pipe(Effect.provide(layerFor(trustStore))),
+      makePluginUpdateRunner({ stateStore: makeTestStateStore().service, pluginsRoot, registryClient }).pipe(
+        Effect.provide(layerFor(trustStore)),
+      ),
     );
 
     // When

@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
+import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import {
+  type LiveDataRoot,
+  allocateFreePort,
+  withLiveDataRoot,
+} from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
 import { TRAEFIK_DYNAMIC_CONFIG_DIR, TRAEFIK_IMAGE, renderTraefikDynamicConfig } from "@lando/proxy-traefik";
 import {
-  AbsolutePath,
   AppId,
   type CurrentExecutableAppPlan,
   PortNumber,
@@ -13,12 +18,16 @@ import {
   type RoutePlan,
   ServiceName,
   type ServicePlan,
+  appIdentityKey,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { NGINX_DEFAULT_IMAGE } from "@lando/service-lando/services/default-images";
+import { DateTime, Effect } from "effect";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 
 const providerId = ProviderId.make("lando");
-const TRAEFIK_WEB_PORT = 38082;
-const BACKEND_PORT = 31083;
+const TRAEFIK_WEB_PORT = await allocateFreePort();
+const BACKEND_PORT = await allocateFreePort();
 const SLUG = `route-filters-${crypto.randomUUID().slice(0, 8)}`;
 const FILTERED_HOSTNAME = `filtered.${SLUG}.lndo.site`;
 const RAW_HOSTNAME = `raw.${SLUG}.lndo.site`;
@@ -31,6 +40,7 @@ const metadata = {
 };
 
 const appPlan = (
+  root: LiveDataRoot,
   slug: string,
   service: ServicePlan,
   planRoutes: ReadonlyArray<RoutePlan>,
@@ -39,7 +49,9 @@ const appPlan = (
     id: AppId.make(slug),
     name: slug,
     slug,
-    root: AbsolutePath.make(`/tmp/lando-${slug}`),
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [service.name]),
     provider: providerId,
     services: { [service.name]: service },
     routes: planRoutes,
@@ -63,8 +75,8 @@ const routes: ReadonlyArray<RoutePlan> = [
     service: backend.service,
     pathPrefix: "/api",
     filters: [
-      { type: "stripPrefix", prefix: "/api" },
-      { type: "responseHeader", header: "X-Lando-Route", value: "filtered" },
+      { kind: "stripPrefix", prefix: "/api" },
+      { kind: "responseHeader", header: "X-Lando-Route", value: "filtered" },
     ],
     backend,
   },
@@ -94,35 +106,30 @@ const nginxStartScript = [
   "exec nginx -g 'daemon off;'",
 ].join("\n");
 
-const nginxService: ServicePlan = {
+const nginxService: ServicePlan = makeServicePlanFixture({
   name: backend.service,
   type: "compose",
   provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "nginx:1.27" },
+  artifact: { kind: "ref", ref: NGINX_DEFAULT_IMAGE },
   command: ["sh", "-c", nginxStartScript],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
-      _tag: "published",
+      kind: "published",
       port: BACKEND_PORT,
       protocol: "http",
       name: "web",
       publication: { hostPort: BACKEND_PORT },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const traefikStartScript = [
   `mkdir -p ${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
   `cat > ${TRAEFIK_DYNAMIC_CONFIG_DIR}/route-filters.yml <<'LANDO_TRAEFIK_ROUTES'`,
-  renderTraefikDynamicConfig(routes, AppId.make(SLUG)).trimEnd(),
+  renderTraefikDynamicConfig(routes, {
+    id: AppId.make(SLUG),
+    ownerKey: appIdentityKey("owner", SLUG),
+  }).trimEnd(),
   "LANDO_TRAEFIK_ROUTES",
   [
     "exec traefik",
@@ -131,35 +138,29 @@ const traefikStartScript = [
     "--api.insecure=true",
     `--entrypoints.web.address=:${TRAEFIK_WEB_PORT}`,
     "--entrypoints.traefik.address=:8080",
+    "--entrypoints.web-published.address=127.0.0.1:8081",
+    "--entrypoints.websecure-published.address=127.0.0.1:8082",
     `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
     "--providers.file.watch=true",
   ].join(" "),
 ].join("\n");
 
-const traefikService: ServicePlan = {
+const traefikService: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("traefik"),
   type: "compose",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: TRAEFIK_IMAGE },
   command: ["sh", "-c", traefikStartScript],
-  environment: {},
-  mounts: [],
   endpoints: [
     {
-      _tag: "published",
+      kind: "published",
       port: TRAEFIK_WEB_PORT,
       protocol: "http",
       name: "web",
       publication: { hostPort: TRAEFIK_WEB_PORT },
     },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const fetchThroughTraefik = async (hostname: string, timeoutMs: number): Promise<Response> => {
   const deadline = Date.now() + timeoutMs;
@@ -191,15 +192,16 @@ describe("route filters — live integration", () => {
       const socketPath = resolveLiveProviderSocket()?.socketPath ?? "";
       expect(socketPath).toBeTruthy();
       const api = makePodmanApiClient(socketPath);
-      const backendPlan = appPlan(SLUG, nginxService, routes);
-      const proxyPlan = appPlan(`${SLUG}-proxy`, traefikService, []);
+      const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+      await withLiveDataRoot({ api, prefix: "lando-route-filters-live-" }, async (root) => {
+        const backendPlan = appPlan(root, SLUG, nginxService, routes);
+        const proxyPlan = appPlan(root, `${SLUG}-proxy`, traefikService, []);
 
-      await Effect.runPromise(Effect.result(bringDown(proxyPlan, { api })));
-      await Effect.runPromise(Effect.result(bringDown(backendPlan, { api })));
-      try {
-        const backendApplied = await Effect.runPromise(bringUp(backendPlan, { api }));
+        await Effect.runPromise(acquirePlanImages(backendPlan, api));
+        const backendApplied = await Effect.runPromise(bringUp(backendPlan, { api, ...helperOptions }));
         expect(backendApplied.changed).toBe(true);
-        const traefikApplied = await Effect.runPromise(bringUp(proxyPlan, { api }));
+        await Effect.runPromise(acquirePlanImages(proxyPlan, api));
+        const traefikApplied = await Effect.runPromise(bringUp(proxyPlan, { api, ...helperOptions }));
         expect(traefikApplied.changed).toBe(true);
 
         // When: the same path is requested through each Host-selected route.
@@ -213,10 +215,13 @@ describe("route filters — live integration", () => {
         expect(raw.status).toBe(404);
         expect(await raw.text()).toContain("nginx");
         expect(raw.headers.get("x-lando-route")).toBeNull();
-      } finally {
-        await Effect.runPromise(Effect.result(bringDown(proxyPlan, { api })));
-        await Effect.runPromise(Effect.result(bringDown(backendPlan, { api })));
-      }
+        await Effect.runPromise(
+          bringDown(proxyPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+        await Effect.runPromise(
+          bringDown(backendPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     240_000,
   );

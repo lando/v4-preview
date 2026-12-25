@@ -2,11 +2,10 @@
 // @source: docs/guides/second-guide.mdx:7
 // @scenario: verifies
 // @variant:
-
+// @guide: second-guide
 import { test } from "bun:test";
-import { Cause, Effect, Exit } from "effect";
-
 import { withScenarioContext } from "@lando/core/testing";
+import { Cause, Effect, Exit } from "effect";
 
 test("second-guide:verifies", async () => {
   const exit = await Effect.runPromiseExit(

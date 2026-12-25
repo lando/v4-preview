@@ -1,44 +1,48 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-
-import { Result, Schema } from "effect";
-
-import { importAuthorModule } from "@lando/landofile/author-modules";
 import { PluginLoadError } from "@lando/sdk/errors";
 import { PluginManifest } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
+import { importPluginModule, loadPluginModules } from "./module-cache.ts";
 
 import {
-  packageRootPath,
+  pinPluginPackageRoot,
   pluginLoadError,
   pluginManifestError,
   resolvePluginModulePath,
 } from "./plugin-module-path.ts";
+import { type PluginPackageRoot, pluginManifestCandidate } from "./plugin-package-root.ts";
 
 export interface ExternalPluginModule {
   readonly [key: string]: unknown;
 }
 
-const loadExternalPluginEntry = async (
-  packageRoot: string,
+export const loadInstalledPluginImplementation = async (
+  root: PluginPackageRoot | string,
   manifest: PluginManifest,
-): Promise<ExternalPluginModule | undefined> => {
-  if (manifest.entry === undefined) return undefined;
-  const entryPath = await resolvePluginModulePath(packageRoot, String(manifest.name), manifest.entry);
+) => {
   try {
-    return (await importAuthorModule(pathToFileURL(entryPath).href)) as ExternalPluginModule;
+    const packageRoot = typeof root === "string" ? await pinPluginPackageRoot(root) : root;
+    return await loadPluginModules(packageRoot.canonical, async () => {
+      if (manifest.entry === undefined) return undefined;
+      const entryPath = await resolvePluginModulePath(packageRoot, String(manifest.name), manifest.entry);
+      const module = await importPluginModule(entryPath);
+      if (typeof module !== "object" || module === null) return undefined;
+      return Object.fromEntries(Object.entries(module));
+    });
   } catch (cause) {
     throw pluginLoadError(
       String(manifest.name),
-      `Failed to import plugin entry ${manifest.entry}`,
+      `Failed to import plugin ${String(manifest.name)} entry ${manifest.entry}`,
       cause,
-      `Repair the ${String(manifest.entry)} entry for plugin ${String(manifest.name)}, or reinstall the plugin.`,
+      `Repair ${join(typeof root === "string" ? root : root.authored, manifest.entry ?? "package.json")} for plugin ${String(manifest.name)}.`,
     );
   }
 };
 
 const normalizeExternalContributionModules = async (
-  packageRoot: string,
+  packageRoot: PluginPackageRoot,
   manifest: PluginManifest,
 ): Promise<PluginManifest> => {
   const globalServices = manifest.contributes?.globalServices;
@@ -46,6 +50,7 @@ const normalizeExternalContributionModules = async (
   const httpClients = manifest.contributes?.httpClients;
   const interactionServices = manifest.contributes?.interactionServices;
   const certificateAuthorities = manifest.contributes?.certificateAuthorities;
+  const fileSyncEngines = manifest.contributes?.fileSyncEngines;
   const routerServices = manifest.contributes?.routerServices;
   const secretStores = manifest.contributes?.secretStores;
   const remoteSources = manifest.contributes?.remoteSources;
@@ -59,6 +64,7 @@ const normalizeExternalContributionModules = async (
     httpClients === undefined &&
     interactionServices === undefined &&
     certificateAuthorities === undefined &&
+    fileSyncEngines === undefined &&
     routerServices === undefined &&
     secretStores === undefined &&
     remoteSources === undefined &&
@@ -163,6 +169,19 @@ const normalizeExternalContributionModules = async (
             module: await normalizeManifestModulePath(contribution.module, "certificateAuthorities"),
           })),
         );
+  const normalizedFileSyncEngines =
+    fileSyncEngines === undefined
+      ? undefined
+      : await Promise.all(
+          fileSyncEngines.map(async (contribution) =>
+            contribution.module === undefined
+              ? contribution
+              : {
+                  ...contribution,
+                  module: await normalizeManifestModulePath(contribution.module, "fileSyncEngines"),
+                },
+          ),
+        );
   const normalizedRouterServices =
     routerServices === undefined
       ? undefined
@@ -232,6 +251,7 @@ const normalizeExternalContributionModules = async (
     ...(normalizedSubscribers === undefined ? {} : { subscribers: normalizedSubscribers }),
     contributes: {
       ...manifest.contributes,
+      ...(normalizedFileSyncEngines === undefined ? {} : { fileSyncEngines: normalizedFileSyncEngines }),
       ...(normalizedGlobalServices === undefined ? {} : { globalServices: normalizedGlobalServices }),
       ...(normalizedDownloaders === undefined ? {} : { downloaders: normalizedDownloaders }),
       ...(normalizedHttpClients === undefined ? {} : { httpClients: normalizedHttpClients }),
@@ -251,9 +271,11 @@ const normalizeExternalContributionModules = async (
   };
 };
 
-export const loadInstalledPluginManifest = async (packageRootInput: string): Promise<PluginManifest> => {
-  const packageRoot = packageRootPath(packageRootInput);
-  const packageJsonPath = join(packageRoot, "package.json");
+export const loadInstalledPluginManifest = async (
+  root: string | PluginPackageRoot,
+): Promise<PluginManifest> => {
+  const packageRoot = typeof root === "string" ? await pinPluginPackageRoot(root) : root;
+  const packageJsonPath = join(packageRoot.canonical, "package.json");
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(packageJsonPath, "utf8"));
@@ -264,7 +286,7 @@ export const loadInstalledPluginManifest = async (packageRootInput: string): Pro
       `Make ${packageJsonPath} readable and fix its JSON syntax.`,
     );
   }
-  const candidate = (parsed as { landoPlugin?: unknown }).landoPlugin ?? parsed;
+  const candidate = pluginManifestCandidate(parsed);
   const decoded = Schema.decodeUnknownResult(PluginManifest)(candidate, { onExcessProperty: "error" });
   if (Result.isFailure(decoded)) {
     throw pluginManifestError(
@@ -279,8 +301,8 @@ export const loadInstalledPluginManifest = async (packageRootInput: string): Pro
 export const loadInstalledPlugin = async (
   packageRootInput: string,
 ): Promise<{ readonly manifest: PluginManifest; readonly module?: ExternalPluginModule }> => {
-  const packageRoot = packageRootPath(packageRootInput);
+  const packageRoot = await pinPluginPackageRoot(packageRootInput);
   const manifest = await loadInstalledPluginManifest(packageRoot);
-  const module = await loadExternalPluginEntry(packageRoot, manifest);
+  const { value: module } = await loadInstalledPluginImplementation(packageRoot, manifest);
   return { manifest, ...(module === undefined ? {} : { module }) };
 };

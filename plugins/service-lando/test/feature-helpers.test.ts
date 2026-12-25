@@ -1,17 +1,16 @@
 import { expect, test } from "bun:test";
-import { Effect, Result } from "effect";
-
 import { ServiceFeatureError, ServiceTypeError } from "@lando/sdk/errors";
+import { Effect, Result } from "effect";
 
 import {
   ServiceConfigIssue,
   addEnvRecord,
   commandHealthcheck,
-  loopbackTcpHealthcheck,
   rootIdentity,
   serviceFeatureApply,
   serviceTypeResolve,
 } from "../src/services/_feature-helpers.ts";
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { recordFeatureContext } from "./support/record-feature-context.ts";
 
 test.each([undefined, "Set port: 5433 instead."])(
@@ -49,9 +48,13 @@ test.each([undefined, "Set port: 5433 instead."])(
     if (Result.isFailure(applied)) {
       expect(applied.failure).toBeInstanceOf(ServiceFeatureError);
       expect(applied.failure.cause).toBe(cause);
-      expect(applied.failure.message).toBe(
-        `services.${ctx.serviceName}.environment.PGPORT: PGPORT disagrees with port.${suggestion ? ` ${suggestion}` : ""}`,
-      );
+      expect(applied.failure.issues).toEqual([
+        {
+          path: ["environment", "PGPORT"],
+          message: "PGPORT disagrees with port.",
+          ...(suggestion === undefined ? {} : { suggestion }),
+        },
+      ]);
     }
   },
 );
@@ -176,22 +179,21 @@ test("resolve preserves the returned object", () => {
 });
 
 test.each([10, 20, 30])(
-  "TCP healthcheck preserves the literal and key order at %i seconds",
+  "TCP healthcheck preserves the target and timing at %d seconds",
   (startPeriodSeconds) => {
     // Given
     const expected = {
-      kind: "command" as const,
-      command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"],
+      kind: "tcp" as const,
+      target: { port: 8080, transport: "tcp" as const, names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
       startPeriodSeconds,
     };
     // When
-    const result = loopbackTcpHealthcheck(8080, startPeriodSeconds);
+    const result = tcpProbe(8080, startPeriodSeconds);
     // Then
     expect(result).toEqual(expected);
-    expect(JSON.stringify(result)).toBe(JSON.stringify(expected));
   },
 );
 

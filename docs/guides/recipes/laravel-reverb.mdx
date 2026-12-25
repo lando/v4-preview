@@ -2,14 +2,14 @@
 id: laravel-reverb
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, laravel, php, reverb, websockets, node]
+tags: [docs, recipes, laravel, php, reverb, websockets, node]
 ---
 
 # Run Laravel Reverb websockets behind the Lando proxy
 
 Run Reverb on its own service and route WebSockets through Lando's proxy. The browser uses `wss://ws.reverb-demo.lndo.site`; Laravel publishes to `http://reverb:8080` on the app network.
 
-This builds on [Run the Laravel recipe](../laravel-workflow/). The app name below is `reverb-demo`.
+This builds on [Run the Laravel recipe](./laravel-workflow.mdx). The app name below is `reverb-demo`.
 
 ## Scaffold Laravel
 
@@ -18,44 +18,51 @@ lando init --recipe laravel --name=reverb-demo --yes --answer=worker=true
 cd reverb-demo
 ```
 
-`--answer=worker=true` adds a queue `worker` service and shares `vendor/` between `appserver` and `worker`, so both boot against the same Composer install. Before the first start, open `.lando.yml` and change the `command` and `dependsOn` of `worker`:
-
-```yaml
-worker:
-  command: php artisan queue:listen
-  dependsOn:
-    database:
-      condition: service_healthy
-```
-
-From the app directory on your host, start the app and install Laravel. The `chmod` command below makes cache and log directories writable for local development only; do not use it as a production permissions policy:
+`--answer=worker=true` adds a queue `worker` service. It mounts the same project directory as `appserver`, so both boot against the same Composer install. Before the first start, give both services the app's URL, and make the worker reload your code for each job:
 
 ```sh
-lando start
-lando composer create-project laravel/laravel tmp-app --prefer-dist --no-interaction
-lando exec appserver -- sh -c 'cp -a tmp-app/. . && rm -r tmp-app'
-lando composer install --no-interaction
-chmod -R a+rwX storage bootstrap/cache
+lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'
+lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'
+lando app:config:set services.worker.command "php artisan queue:listen"
 ```
 
-`create-project` needs an empty directory, hence `tmp-app`. Apache runs as `www-data`; the permission change lets it write Laravel's cache and logs.
+Then make the worker wait until MariaDB is healthy. The recipe sets the worker's `depends_on` in a `variants:` entry, so this command adds one at the end of the list, where it wins:
 
-## Point Laravel at MariaDB
+```sh
+lando app:config:set 'variants[+]' '
+when: "{{ recipe.worker }}"
+config:
+  services:
+    worker:
+      depends_on:
+        database:
+          condition: service_healthy
+' --type yaml
+```
 
-Set these in `.env`:
+`{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container.
+
+From the app directory on your host, install Laravel, then start the app:
+
+```sh
+lando create-project laravel/laravel
+lando artisan --version
+lando start
+```
+
+The app is stopped when `lando create-project` runs, so Lando starts `appserver` and `database`, which it depends on, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
+
+`lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there: starting `appserver` for the command wrote it. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
+
+## Send Laravel's log to Lando
+
+Change this line in `.env`:
 
 ```dotenv
-APP_URL=https://reverb-demo.lndo.site
 LOG_CHANNEL=stderr
-DB_CONNECTION=mariadb
-DB_HOST=database
-DB_PORT=3306
-DB_DATABASE=reverb-demo
-DB_USERNAME=lando
-DB_PASSWORD=lando
 ```
 
-Use `database`, not `127.0.0.1`. `LOG_CHANNEL=stderr` sends Laravel's log to `lando logs`. Keep `QUEUE_CONNECTION=database`, `CACHE_STORE=database`, and `SESSION_DRIVER=database` in `.env`, then create the tables:
+`LOG_CHANNEL=stderr` sends Laravel's log to `lando logs`. Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Keep `QUEUE_CONNECTION=database`, `CACHE_STORE=database`, and `SESSION_DRIVER=database` in `.env`. Those tables live in MariaDB, and `create-project` already created them. Confirm there's nothing left to migrate:
 
 ```sh
 lando artisan migrate --no-interaction
@@ -67,72 +74,63 @@ lando artisan migrate --no-interaction
 lando artisan install:broadcasting --reverb --without-node --no-interaction
 ```
 
-That requires `laravel/reverb`, sets `BROADCAST_CONNECTION=reverb`, writes `REVERB_APP_ID`, `REVERB_APP_KEY`, and `REVERB_APP_SECRET` into `.env`, and adds `resources/js/echo.js`. `--without-node` skips the npm step. `appserver` has no Node; the recipe already provides a separate `node` service for npm. Keep that service when adding Reverb below.
+That requires `laravel/reverb`, sets `BROADCAST_CONNECTION=reverb`, writes the `REVERB_*` and `VITE_REVERB_*` lines into `.env`, and adds `resources/js/echo.js`. `--without-node` skips the npm step. `appserver` has no Node; the recipe already provides a separate `node` service for npm. Keep that service when adding Reverb below.
 
-Now set the hosts. Reverb has two audiences, and they reach it by different names:
+Now set the host. Reverb has two audiences, and they reach it by different names:
+
+| Variables | Read by | Reaches Reverb at |
+| --- | --- | --- |
+| `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME` | Laravel publishing events from `appserver` and `worker` | `http://reverb:8080`, the service key on the app network |
+| `VITE_REVERB_HOST`, `VITE_REVERB_PORT`, `VITE_REVERB_SCHEME` | Echo in the browser | `wss://ws.reverb-demo.lndo.site`, through the proxy |
+
+Laravel's side lives in `.env`. `install:broadcasting` writes `REVERB_HOST="localhost"`, and inside a container `localhost` is the container itself, not Reverb. Change that one line and keep the port and scheme the installer wrote:
 
 ```dotenv
 REVERB_HOST=reverb
 REVERB_PORT=8080
 REVERB_SCHEME=http
-
-VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
-VITE_REVERB_HOST=ws.reverb-demo.lndo.site
-VITE_REVERB_PORT=443
-VITE_REVERB_SCHEME=https
 ```
 
-| Variables | Read by | Reaches Reverb at |
-| --- | --- | --- |
-| `REVERB_*` | Laravel publishing events from `appserver` and `worker` | `http://reverb:8080`, the service key on the app network |
-| `VITE_REVERB_*` | Echo in the browser | `wss://ws.reverb-demo.lndo.site`, through the proxy |
-
-`install:broadcasting` writes `REVERB_HOST="localhost"`. Replace it. Inside a container `localhost` is the container itself, not Reverb. If `lando info` prints `:8443` on your URLs because something else owns 443, set `VITE_REVERB_PORT=8443`.
+The browser's side needs no edit. Leave the `VITE_REVERB_*` lines in `.env` and leave `resources/js/echo.js` as the installer wrote them. That file already reads `VITE_REVERB_HOST`, `VITE_REVERB_PORT`, and `VITE_REVERB_SCHEME`, and Lando sets those three on `node` in the next section.
 
 ## Add Reverb and Node
 
-Add `reverb` under `services:` in `.lando.yml` and merge the shown settings into the existing `node` service. Do not add a second `node` key:
+Add the `reverb` service:
 
-```yaml
-services:
-  reverb:
-    type: "php:{{ recipe.php }}"
-    port: 8080
-    command: php artisan reverb:start --host=0.0.0.0 --port=8080
-    appMount:
-      target: /app
-      includes:
-        - vendor
-    dependsOn:
-      database:
-        condition: service_healthy
-    routes:
-      - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
-    scanner:
-      path: /up
-  node:
-    type: "node:22"
-    endpoints: []
+```sh
+lando app:config:set services.reverb '
+type: "php:{{ recipe.php }}"
+port: 8080
+command: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"
+depends_on:
+  database:
+    condition: service_healthy
+routes:
+  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
+scanner:
+  path: /up
+' --type yaml
 ```
 
-Then point the recipe's `npm` tooling at `node`:
+Give the recipe's `node` service the address browsers use:
 
-```yaml
-tooling:
-  npm:
-    cmds:
-      - npm
-    description: "Run npm inside the node service."
-    service: node
+```sh
+lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'
+lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'
+lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'
 ```
+
+The three expressions read the route the router publishes for `reverb`: its hostname, the router port a browser dials (`443`, or a fallback such as `8443`), and `https`. See [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url).
+
+Vite exposes `VITE_*` variables from the container's environment to the bundle, and it prefers them over `.env`. So the `.env` lines that point `VITE_REVERB_HOST` at `${REVERB_HOST}` lose to the values on `node`, and the browser gets the proxy address instead of `reverb:8080`.
 
 ```sh
 lando start
 ```
 
-This starts the new services and brings the worker back up after installing Laravel. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs.
+This starts `reverb` and applies the new settings to `node`. The worker is already running. `queue:listen` reloads code for each job. Stock PHP includes the `pcntl` extension it needs. Both commands receive [the stop signal](../services/stop-cleanly.mdx#how-lando-delivers-the-signal).
 
-`port: 8080` routes to Reverb, not Apache. The scanner probes `/up` because Reverb returns 404 at `/`. `includes: [vendor]` exposes the same Composer dependencies to all three PHP services; otherwise each has a separate vendor volume. Node serves nothing, so it has no endpoints.
+`port: 8080` routes to Reverb, not Apache. The [port expression](../landofile/expressions.mdx#your-services-own-port) passes that port to Reverb. The scanner probes `/up` because Reverb returns 404 at `/`. All three PHP services read the same `vendor` through the app mount. Node serves nothing, so it has no endpoints.
 
 Both PHP processes wait for a healthy database because the queue and Reverb's restart cache use MariaDB here. The health gate prevents a cold-start connection race, but doesn't create the tables: run the migration before this start.
 
@@ -143,23 +141,31 @@ lando npm install --save-dev laravel-echo pusher-js
 lando npm run build
 ```
 
-Vite bakes the `VITE_REVERB_*` values into the bundle at build time. Change one, run `lando npm run build` again.
+Vite bakes `VITE_REVERB_HOST`, `VITE_REVERB_PORT`, `VITE_REVERB_SCHEME`, and `VITE_REVERB_APP_KEY` into the bundle at build time. The first three come from `node`'s environment and the key comes from `.env`. When the router moves to another port, the next `lando start` gives `node` the new port, but the built bundle still holds the old one. Run `lando npm run build` again after `lando info` shows a different port. Check the values the next build will use:
+
+```sh
+lando exec node -- printenv VITE_REVERB_HOST VITE_REVERB_PORT VITE_REVERB_SCHEME
+```
+
+That prints `ws.reverb-demo.lndo.site`, the router port, and `https` on three lines.
 
 ## Check the websocket path
 
+Use Reverb's full HTTPS URL from `lando info`, including any port, for both checks:
+
 ```sh
-lando info
-curl https://ws.reverb-demo.lndo.site/up
+REVERB_URL=$(lando info --jq '.result.services[] | select(.service == "reverb") | .url')
+curl "$REVERB_URL/up"
 ```
 
-`lando info` lists `https://ws.reverb-demo.lndo.site` for `reverb`, and `/up` answers `{"health":"OK"}`. Now do the upgrade a browser does, through the proxy:
+The `/up` endpoint answers `{"health":"OK"}`. Now do the upgrade a browser does, through the proxy:
 
 ```sh
 KEY=$(grep '^REVERB_APP_KEY=' .env | cut -d= -f2)
 curl -i -N --http1.1 --max-time 3 \
   -H "Connection: Upgrade" -H "Upgrade: websocket" \
   -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
-  "https://ws.reverb-demo.lndo.site/app/$KEY?protocol=7"
+  "$REVERB_URL/app/$KEY?protocol=7"
 ```
 
 You want `HTTP/1.1 101 Switching Protocols`, an `X-Powered-By: Laravel Reverb` header, and a text frame whose `event` is `pusher:connection_established`. curl then sits on the open socket until `--max-time` hangs up with exit code 28. A websocket that refuses to close is the feature, not the bug.
@@ -247,34 +253,48 @@ If nothing arrives within 60 seconds, the script exits 1. Check `lando logs -s w
 
 | You see | Fix |
 | --- | --- |
-| `Failed opening required '/app/vendor/autoload.php'` from `worker` or `reverb` | That service lacks `includes: [vendor]`. Add it and run `lando start`. |
-| `tempnam(): file created in the system's temporary directory` on the app URL | Run `chmod -R a+rwX storage bootstrap/cache`. |
-| Selected `lando restart -s` refuses after a `command:` change | That restart stays in place. Run `lando start`, or `lando rebuild -s <service>` for a forced refresh. |
+| `Failed opening required '/app/vendor/autoload.php'` from `worker` or `reverb` | Composer dependencies aren't installed. Run `lando composer install`. |
+| `tempnam(): file created in the system's temporary directory` on the app URL | Check which directory Laravel cannot write and the service's project-user status. See [Who owns your app files](../services/file-ownership.mdx). |
 
 ## Tear down
 
-This removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`; those flags delete data.
+Use `--keep-data` to remove containers and networks without deleting the app's named data volumes.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 <Guide>
   <Scenario id="reader-path" render>
-    <Step name="scaffold">
-      <UseFixture name="laravel-reverb" />
-    </Step>
+    <Hidden reason="The reader already ran init and the edits above">
+      <Step name="scaffold">
+        <Run command="lando init . --recipe laravel --name=laravel-reverb --yes --answer=worker=true" />
+        <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:work\n" }} />
+      </Step>
+      <Step name="set-commands">
+        <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
+        <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
+        <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
+        <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
+        <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+        <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
+        <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
+        <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />
+      </Step>
+    </Hidden>
     <Step name="check-config">
-      <Run command="lando app:config:lint" />
+      <Run command="lando app:config:lint --format=json" />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan reverb:start --host=0\\.0\\.0\\.0 --port=8080\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan reverb:start --host=0\\.0\\.0\\.0 --port=\\{\\{ service\\.port \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8080" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"ws\\." } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"/up\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"php artisan queue:listen\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"includes\":\\s*\\[\\s*\"vendor\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"condition\":\\s*\"service_healthy\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"node\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.worker.depends_on.database.condition'" expect={{ stdout: "service_healthy\n" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_HOST\":\\s*\"\\{\\{ services\\.reverb\\.hostname \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_PORT\":\\s*\"\\{\\{ services\\.reverb\\.publicPort \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_SCHEME\":\\s*\"\\{\\{ services\\.reverb\\.scheme \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -285,9 +305,42 @@ lando destroy -y
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+  <Scenario id="runtime-reverb-url" layer="e2e" timeout={900000} render={false} reason="Check that the Node container receives the published Reverb host, port, and scheme, and that the built Echo bundle uses them instead of the .env values">
+    <Step name="install-reverb">
+      <Run command="lando init . --recipe laravel --name=laravel-reverb --yes --answer=worker=true" />
+      <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
+      <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
+      <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
+      <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
+      <Run command={`lando create-project laravel/laravel "^13"`} />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
+      <Run command="lando exec appserver -- php artisan migrate --no-interaction" />
+      <Run command="lando exec appserver -- php artisan install:broadcasting --reverb --without-node --no-interaction" />
+      <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+      <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
+      <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
+      <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />
+    </Step>
+    <Step name="check-reverb-url">
+      <Run command="lando start --format=json" />
+      <Verify command={`lando exec worker -- sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\\000" " " < "$f"; echo; done | grep -x "php artisan queue:listen "'`} expect={{ stdout: { regex: "php artisan queue:listen" } }} />
+      <Verify command="lando exec node -- printenv VITE_REVERB_HOST VITE_REVERB_PORT VITE_REVERB_SCHEME" expect={{ stdout: { regex: "^ws\\.laravel-reverb\\.lndo\\.site\\r?\\n[0-9]+\\r?\\nhttps\\s*$" } }} />
+    </Step>
+    <Step name="check-built-bundle">
+      <Run command="lando npm install --save-dev laravel-echo pusher-js" />
+      <Run command="lando npm run build" />
+      <Verify command={`lando exec node -- sh -c 'test -n "$VITE_REVERB_HOST" && test -n "$VITE_REVERB_PORT" && f=$(grep -lE -- "wsHost: ?.$VITE_REVERB_HOST[^.a-z0-9-]" public/build/assets/*.js) && grep -Eq -- "wsPort: ?[^0-9]?$VITE_REVERB_PORT[^0-9]" $f && grep -Eq -- "wssPort: ?[^0-9]?$VITE_REVERB_PORT[^0-9]" $f && ! grep -Eq -- "wsHost: ?.(localhost|reverb)[^.a-z0-9-]" $f && echo reverb-bundle-ok'`} expect={{ stdout: { regex: "reverb-bundle-ok" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes --format=json" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Next
 
-- [Run the Laravel recipe](../laravel-workflow/)
-- [Turn the router off and tune the post-start URL scanner](../../services/router-and-scanner/)
+- [Run the Laravel recipe](./laravel-workflow.mdx)
+- [Turn the router off and tune the post-start URL scanner](../services/router-and-scanner.mdx)

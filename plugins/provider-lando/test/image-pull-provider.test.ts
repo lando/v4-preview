@@ -1,8 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { DateTime, Effect, Stream } from "effect";
-
 import { libpodPullDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
@@ -10,6 +6,8 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { buildImagePullRequest } from "@lando/container-runtime/image-pull";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makePodmanApiClient } from "@lando/provider-lando";
 import type { ImagePullProgressEvent } from "@lando/sdk/events";
 import {
@@ -21,6 +19,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { type EventService, RuntimeProvider } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 import { liveIntegrationEligibility, liveIntegrationTestName } from "./live-integration.ts";
 import { makeProviderLayer } from "./provider-fixture.ts";
 
@@ -83,6 +83,42 @@ describe("provider pullArtifact", () => {
       ]);
     },
   );
+
+  test("forwards the requested platform on an artifact pull", async () => {
+    // Given
+    const ref = "docker.io/library/alpine:3.20";
+    const requests: EngineHttpRequest[] = [];
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+            podmanApi: {
+              info: Effect.succeed({ host: { arch: "x64" } }),
+              ping: Effect.void,
+              request: (request) => {
+                requests.push(request);
+                return Effect.succeed({ status: 200, body: JSON.stringify({ RepoDigests: [] }) });
+              },
+              stream: (request) => {
+                requests.push(request);
+                return Stream.empty;
+              },
+            },
+          }),
+        ),
+      ),
+    );
+
+    // When
+    await Effect.runPromise(provider.pullArtifact({ ref, policy: "always", platform: "linux/arm64" }));
+
+    // Then
+    expect(requests).toContainEqual(
+      buildImagePullRequest(ref, libpodPullDialect, { platform: "linux/arm64" }),
+    );
+  });
 
   test("reuses a present local image when policy is missing without a registry pull", async () => {
     // Given
@@ -153,7 +189,8 @@ describe("provider pullArtifact", () => {
   });
 
   test("provider pullArtifact redacts registry credentials from progress events", async () => {
-    const reference = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
+    const reference = "registry.internal/team/img:1.0";
+    const credentialUrl = "https://user:s3cr3tPass@registry.internal/team/img:1.0";
     const events: ImagePullProgressEvent[] = [];
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
@@ -164,7 +201,7 @@ describe("provider pullArtifact", () => {
             podmanApi: {
               info: Effect.succeed({ host: { arch: "x64" } }),
               ping: Effect.succeed(undefined),
-              stream: () => Stream.fromIterable([bytes(`{"stream":"Trying to pull ${reference}..."}\n`)]),
+              stream: () => Stream.fromIterable([bytes(`{"stream":"Trying to pull ${credentialUrl}..."}\n`)]),
               request: () => Effect.succeed({ status: 200, body: "{}" }),
             },
             eventService: {
@@ -224,44 +261,28 @@ describe("provider pullArtifact", () => {
 
 const applyProviderId = ProviderId.make("lando");
 const applyAppId = AppId.make("mailpit-app");
-const applyMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "provider-lando/image-pull-provider.test.ts",
-  runtime: 4 as const,
-};
 const applyRef = "axllent/mailpit:v1.30.1";
 
-const makeApplyService = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("mailpit"),
-  type: "test",
-  provider: applyProviderId,
-  primary: true,
-  artifact: { kind: "ref", ref: applyRef },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata: applyMetadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+const makeApplyService = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("mailpit"),
+    type: "test",
+    provider: applyProviderId,
+    artifact: { kind: "ref", ref: applyRef },
+    extensions: compose === undefined ? {} : { compose },
+  });
 
-const makeApplyPlan = (service: ServicePlan): AppPlan => ({
-  valueModel: 1,
-  id: applyAppId,
-  name: "Mailpit App",
-  slug: "mailpit-app",
-  root: AbsolutePath.make("/tmp/mailpit-app"),
-  provider: applyProviderId,
-  services: { [service.name]: service },
-  routes: [],
-  networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata: applyMetadata,
-  extensions: {},
-});
+const makeApplyPlan = (service: ServicePlan): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: applyAppId,
+    name: "Mailpit App",
+    slug: "mailpit-app",
+    root: AbsolutePath.make("/tmp/mailpit-app"),
+    provider: applyProviderId,
+    services: { [service.name]: service },
+    networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
+    primaryService: undefined,
+  });
 
 const makeApplyApi = (inspectStatus = 404) => {
   const requests: string[] = [];
@@ -273,6 +294,7 @@ const makeApplyApi = (inspectStatus = 404) => {
     request: (request: EngineHttpRequest) => {
       requests.push(`${request.method} ${request.path}`);
       const response = ((): EngineHttpResponse => {
+        if (request.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
         if (request.method === "GET" && request.path.startsWith("/networks/"))
           return { status: 404, body: "" };
         if (request.path === "/networks/create" || request.path === "/libpod/networks/create")

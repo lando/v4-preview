@@ -1,12 +1,11 @@
+import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
-import { describe, expect, test } from "bun:test";
-
+import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-path-output.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
-
-const cliEntry = resolve(import.meta.dirname, "../../..", "core/bin/lando.ts");
+import { COMMON_COMMAND_IDS, commonRows, rootHelpPage } from "../../src/cli/cold-help.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const EXPECTED_COMMON_PRIMARIES = [
   "start",
@@ -15,6 +14,7 @@ const EXPECTED_COMMON_PRIMARIES = [
   "rebuild",
   "destroy",
   "info",
+  "check",
   "logs",
   "exec",
   "ssh",
@@ -33,7 +33,9 @@ const sectionLines = (help: string, heading: string, nextHeadings: readonly stri
     .filter((index) => index > start)
     .toSorted((left, right) => left - right)[0];
   expect(end).toBeGreaterThan(start);
-  return lines.slice(start + 1, end).filter((line) => line.trim() !== "");
+  const section = lines.slice(start + 1, end);
+  const blank = section.findIndex((line) => line.trim() === "");
+  return blank === -1 ? section : section.slice(0, blank);
 };
 
 const primaryOf = (line: string): string => {
@@ -42,20 +44,8 @@ const primaryOf = (line: string): string => {
   return match?.[1] ?? "";
 };
 
-const runCli = async (argv: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...argv],
-    cwd: resolve(import.meta.dirname, "../../.."),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runCli = (argv: ReadonlyArray<string>): Promise<RunResult> =>
+  runSource({ root: resolve(import.meta.dirname, "../../..") }, argv);
 
 describe("COMMON help rows", () => {
   test("Given the command catalog, when commonRows is built, then everyday commands appear in display order", () => {
@@ -66,26 +56,26 @@ describe("COMMON help rows", () => {
     expect(rows.map((row) => row.canonicalId)).toEqual([...COMMON_COMMAND_IDS]);
     expect(rows.map((row) => row.primary)).toEqual([...EXPECTED_COMMON_PRIMARIES]);
     expect(rows[0]?.summary).toBe("Start the current Lando app.");
-    expect(rows[9]?.summary).toBe("Generate a new Lando app.");
-    expect(rows[12]?.summary).toBe(
+    expect(rows[10]?.summary).toBe("Generate a new Lando app.");
+    expect(rows[13]?.summary).toBe(
       "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     );
   });
 
-  test("Given the generated manifest, when COMMON ids are read, then each command is present and visible", () => {
+  test("Given pure command metadata, when COMMON ids are read, then each command is present and visible", () => {
     // Given / When / Then
     for (const id of COMMON_COMMAND_IDS) {
-      const entry = COMMAND_REGISTRY_MANIFEST.commands[id];
+      const entry = BUILT_IN_COMMAND_META_BY_ID[id];
       expect(entry).toBeDefined();
-      expect(entry.hidden).toBe(false);
+      expect(entry?.hidden === true).toBe(false);
     }
   });
 
-  test("Given live command specs, when helpGroup common is declared, then it matches COMMON_COMMAND_IDS", () => {
+  test("Given live command metadata, when helpGroup common is declared, then it matches COMMON_COMMAND_IDS", () => {
     // Given
     const tagged = builtInCommandEntries
-      .filter((entry) => entry.spec.helpGroup === "common")
-      .map((entry) => entry.spec.id)
+      .filter((entry) => entry.meta.helpGroup === "common")
+      .map((entry) => entry.id)
       .toSorted();
 
     // When / Then
@@ -94,13 +84,13 @@ describe("COMMON help rows", () => {
 
   test("Given unstyled root help, when COMMON is rendered, then each everyday command is a row before MORE", () => {
     // Given / When
-    const help = renderColdRootHelp(undefined, { style: false });
+    const help = renderHelpPage(rootHelpPage(), { styled: false });
     const rows = sectionLines(help, "COMMON", ["THIS APP", "MORE"]);
 
     // Then
     expect(rows.map(primaryOf)).toEqual([...EXPECTED_COMMON_PRIMARIES]);
     expect(rows[0]).toContain("Start the current Lando app.");
-    expect(rows.some((row) => row.includes("meta:plugin:login"))).toBe(false);
+    expect(rows.some((row) => row.includes("meta:events:follow"))).toBe(false);
   });
 
   test("Given the CLI, when --help is requested, then COMMON lists the everyday commands", async () => {

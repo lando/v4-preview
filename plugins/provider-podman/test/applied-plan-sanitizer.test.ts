@@ -6,17 +6,19 @@ import { join } from "node:path";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
+import { networkOwnershipLabels } from "@lando/container-runtime/native-ownership";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import * as AppPlanSanitizerLayer from "@lando/engine/subsystems/host-proxy/plan-sanitizer-live";
 import { hostProxyRunLandoFeature } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { withSshAgentOverlay } from "@lando/engine/subsystems/ssh-agent/overlay";
 import { SSH_AGENT_PLAN_EXTENSION_KEY } from "@lando/engine/subsystems/ssh/intent";
-import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podman";
+import { withSshAgentOverlay } from "@lando/engine/subsystems/ssh-agent/overlay";
+import type { PodmanApiClient } from "@lando/provider-podman";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppliedAppPlan,
   GPG_AGENT_SOCKET_NAME,
   PortNumber,
   PortablePath,
@@ -26,27 +28,22 @@ import {
   appIdentityKey,
 } from "@lando/sdk/schema";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { DateTime, Effect } from "effect";
-
-import { loadAppliedPlan } from "../src/applied-state.ts";
+import { Effect } from "effect";
+import { loadAppliedPlanStrict } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("overlay-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-25T00:00:00Z"),
-  source: "provider-podman applied-plan sanitizer",
-  runtime: 4 as const,
-};
 const temporaryDirectories: string[] = [];
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "lando",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   environment: { KEEP_ME: "yes" },
   connection: {
@@ -54,14 +51,8 @@ const service: ServicePlan = {
     port: PortNumber.make(3306),
     creds: { user: "user", database: "app", password: { _tag: "SecretRef", reference: "DB_PASSWORD" } },
   },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
   extensions: { [SSH_AGENT_PLAN_EXTENSION_KEY]: { mode: "host" } },
-};
+});
 
 const toolingSite = {
   id: "tooling-site",
@@ -81,7 +72,7 @@ const toolingSite = {
   expression: "{{ vars.value }}",
   captures: {},
 };
-const basePlan: AppPlan = {
+const basePlan: AppliedAppPlan = makeAppliedAppPlanFixture({
   valueModel: 1,
   id: appId,
   name: "Overlay App",
@@ -93,10 +84,6 @@ const basePlan: AppPlan = {
   },
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
   extensions: {
     "@lando/core/effective-tooling": {
       tasks: {
@@ -106,7 +93,7 @@ const basePlan: AppPlan = {
     },
     "@lando/core/invocation-authority": { sites: [toolingSite] },
   },
-};
+});
 
 const overlaidPlan = (): AppPlan => {
   const ssh = Effect.runSync(
@@ -116,7 +103,7 @@ const overlaidPlan = (): AppPlan => {
       mount: { _tag: "volume", volume: "ssh-agent" },
     }),
   );
-  return {
+  return makeAppPlanFixture({
     ...ssh,
     events: { "pre-stop": [{ step: "stale-hook", source: "project", sourceIndex: 0, status: "active" }] },
     extensions: {
@@ -142,6 +129,9 @@ const overlaidPlan = (): AppPlan => {
           socketPath: "/tmp/host-proxy.sock",
           url: "http://127.0.0.1:9",
         }).apply({
+          addExtension: (name, value) => {
+            extensions[name] = value;
+          },
           addEnv: (name, value) => {
             environment[name] = value;
           },
@@ -161,7 +151,8 @@ const overlaidPlan = (): AppPlan => {
         return [planned.name, { ...planned, environment, mounts, extensions }];
       }),
     ),
-  };
+    primaryService: ssh.primaryService,
+  });
 };
 
 const makePodmanApi = (): PodmanApiClient => {
@@ -169,13 +160,25 @@ const makePodmanApi = (): PodmanApiClient => {
   const running = new Set<string>();
   const request = (input: EngineHttpRequest) =>
     Effect.sync(() => {
+      if (input.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
       if (input.method === "GET" && input.path.includes("/images/") && input.path.endsWith("/json")) {
         return {
           status: 200,
           body: JSON.stringify({ Os: "linux", Architecture: "amd64", RepoDigests: ["img@sha256:test"] }),
         };
       }
-      if (input.method === "GET" && input.path.startsWith("/networks/")) return { status: 200, body: "{}" };
+      if (input.method === "GET" && input.path.startsWith("/networks/")) {
+        const name = decodeURIComponent(input.path.slice("/networks/".length));
+        return {
+          status: 200,
+          body: JSON.stringify({
+            Id: `owned-${name}`,
+            Name: name,
+            Driver: "bridge",
+            Labels: networkOwnershipLabels(basePlan),
+          }),
+        };
+      }
       const container = input.path.match(/^\/containers\/([^/?]+)(?:\/json|\/start)?$/u)?.[1];
       if (input.method === "GET" && input.path.endsWith("/json") && container !== undefined) {
         return containers.has(decodeURIComponent(container))
@@ -233,11 +236,14 @@ test("an overlaid plan applied through provider-podman is persisted without the 
   await Effect.runPromise(Effect.scoped(provider.apply(overlaid, { reconcile: true })));
 
   // Then
-  const persisted = await Effect.runPromise(loadAppliedPlan(state, appId));
+  const persisted = await Effect.runPromise(loadAppliedPlanStrict(state, appId));
   expect(overlaid.services[serviceName]?.environment.SSH_AUTH_SOCK).toBe("/run/lando/ssh-agent/agent.sock");
-  expect(overlaid.services[serviceName]?.environment.LANDO_HOST_PROXY_TOKEN).toBe("proxy-token");
+  expect(overlaid.services[serviceName]?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
+  expect(overlaid.services[serviceName]?.mounts).toContainEqual(
+    expect.objectContaining({ source: "/tmp/container", target: "/run/lando/host-proxy", readOnly: true }),
+  );
   expect(overlaid.services[serviceName]?.environment.GNUPGHOME).toBe("/tmp/lando-gnupg");
-  expect(persisted).toEqual(basePlan);
+  expect<AppliedAppPlan | undefined>(persisted).toEqual(basePlan);
 });
 
 test.each(["per-app", "record", "memory"] as const)(
@@ -263,7 +269,7 @@ test.each(["per-app", "record", "memory"] as const)(
             persist: () => Effect.void,
             remove: () => Effect.void,
           });
-          yield* cache.rememberPlan(desired, true);
+          yield* cache.rememberPlan(desired, { complete: true });
           return yield* cache.resolvePlan(desired.id);
         }
         const store =
@@ -271,10 +277,10 @@ test.each(["per-app", "record", "memory"] as const)(
             ? makeAppliedPlanStore({ providerId: "lando", layout })
             : makeAppliedPlanStore({ providerId: "podman", layout });
         yield* store.persistAppliedPlan(state, desired);
-        return yield* store.loadAppliedPlan(state, desired.id);
+        return yield* store.loadAppliedPlanStrict(state, desired.id);
       }).pipe(Effect.provide(AppPlanSanitizerLayer.layer)),
     );
-    expect(projected).toEqual(basePlan);
+    expect<AppliedAppPlan | undefined>(projected).toEqual(basePlan);
     expect(desired.events?.["pre-stop"]).toHaveLength(1);
     expect(desired.extensions["@lando/core/invocation-authority"]).toMatchObject({
       sites: expect.arrayContaining([

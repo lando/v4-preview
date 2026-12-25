@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { ServiceConfig } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 const decodeService = Schema.decodeUnknownSync(ServiceConfig);
 
@@ -131,6 +130,17 @@ describe("ServiceConfig Compose preserved fields", () => {
       expect(second).toEqual(first);
     },
   );
+
+  test("a secret grant takes its owner as a number or numeric text", () => {
+    const decoded = decodeService({
+      image: "nginx:alpine",
+      secrets: [{ source: "key", target: "/etc/key", uid: 33, gid: "33", mode: "0400" }],
+    });
+
+    expect(decoded.secrets).toEqual([
+      { source: "key", target: "/etc/key", uid: 33, gid: "33", mode: "0400" },
+    ]);
+  });
 
   test("Given ServiceConfig fields, when enumerated, then named fields remain inspectable without an x-* pseudo-field", () => {
     // Given / When

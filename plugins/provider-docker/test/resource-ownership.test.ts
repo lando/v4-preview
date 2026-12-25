@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
+import { inventoryResources, makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
 import { makeRuntimeProvider } from "@lando/provider-docker";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { AppId, landoAppNetworkName, landoNetworkingPlan } from "@lando/sdk/schema";
@@ -20,9 +21,57 @@ test("ownership survives repeated attempts and renamed app identities without st
     const inventory = await Effect.runPromise(store.load(root));
     // Then
     expect(inventory?.appIds).toEqual([plan.id, renamed.id]);
-    expect(inventory?.resources).toHaveLength(4);
+    expect(inventoryResources(inventory)).toHaveLength(4);
     expect(await readFile(path, "utf8")).not.toContain("never-persist-this");
     expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+});
+
+test("scratch network proof survives store round trip and replaces an exact old four-label hint", async () => {
+  await withInventory(async ({ store, plan, root, path }) => {
+    const scratch = { ...plan, extensions: { "@lando/core/scratch": { id: plan.id } } };
+    await Effect.runPromise(store.prepare(plan));
+    const old = inventoryResources(await Effect.runPromise(store.load(root))).find(
+      (item) => item.kind === "network",
+    );
+    expect(old?.kind === "network" && old.scratchId).toBeUndefined();
+    await Effect.runPromise(store.prepare(scratch, plan));
+    const resources = inventoryResources(await Effect.runPromise(store.load(root)));
+    expect(resources).toHaveLength(1);
+    expect(resources?.[0]).toMatchObject({ kind: "network", scratchId: plan.id });
+    expect(resources?.[0]?.identityDigest).not.toBe(old?.identityDigest);
+    await Effect.runPromise(store.prepare(scratch, plan));
+    expect(inventoryResources(await Effect.runPromise(store.load(root)))).toHaveLength(1);
+    const raw = await readFile(path, "utf8");
+    expect(raw).toContain(`"scratchId": "${plan.id}"`);
+    await writeFile(path, raw.replace(`"scratchId": "${plan.id}"`, '"scratchId": "foreign"'));
+    expect(Result.isFailure(await Effect.runPromise(store.load(root).pipe(Effect.result)))).toBe(true);
+    const envelope = JSON.parse(raw) as {
+      data: { groups: Array<{ resources: Array<Record<string, unknown>> }> };
+    };
+    const entry = envelope.data.groups[0]?.resources[0];
+    if (entry === undefined) throw new TypeError("missing scratch network identity");
+    entry.scratchId = "foreign";
+    const { identityDigest: _digest, ...identity } = entry;
+    entry.identityDigest = sha256Hex(canonicalJson(identity));
+    await writeFile(path, JSON.stringify(envelope));
+    expect(Result.isFailure(await Effect.runPromise(store.load(root).pipe(Effect.result)))).toBe(true);
+  });
+});
+
+test("ordinary final plan cannot downgrade persisted scratch network proof", async () => {
+  await withInventory(async ({ store, plan, root }) => {
+    const scratch = { ...plan, extensions: { "@lando/core/scratch": { id: plan.id } } };
+    await Effect.runPromise(store.prepare(scratch));
+    const ordinaryWithVolume = {
+      ...plan,
+      stores: [{ name: "data", kind: "data" as const, scope: "app" as const }],
+    };
+    const result = await Effect.runPromise(store.prepare(ordinaryWithVolume, scratch).pipe(Effect.result));
+    expect(Result.isFailure(result)).toBe(true);
+    const resources = inventoryResources(await Effect.runPromise(store.load(root)));
+    expect(resources).toHaveLength(1);
+    expect(resources?.[0]).toMatchObject({ kind: "network", scratchId: plan.id });
   });
 });
 
@@ -36,7 +85,7 @@ for (const damage of ["corrupt", "version", "digest", "root", "provider"] as con
         damage === "corrupt"
           ? "{"
           : damage === "version"
-            ? raw.replace(/"version":\s*1/u, '"version":99')
+            ? raw.replace(/"version":\s*\d+/u, '"version":99')
             : damage === "digest"
               ? raw.replace(/"identityDigest":\s*"/u, '"identityDigest":"bad')
               : damage === "provider"
@@ -60,7 +109,11 @@ test("removes a private network by fresh native identity and retires its hint", 
     // When
     const result = await Effect.runPromise(cleanup(root, { volumes: false }));
     // Then
-    expect(result).toEqual({ servicesRemoved: [], networksRemoved: 1, volumesRemoved: 0 });
+    expect(result).toEqual({
+      servicesRemoved: [],
+      networksRemoved: 1,
+      volumesRemoved: { data: 0, cache: 0 },
+    });
     expect(calls.filter((call) => call.method === "DELETE").map((call) => call.path)).toEqual([
       "/networks/network-owned",
     ]);
@@ -77,7 +130,11 @@ test("retires all absent hints while reporting no physical change", async () => 
     // When
     const result = await Effect.runPromise(cleanup(root, { volumes: true }));
     // Then
-    expect(result).toEqual({ servicesRemoved: [], networksRemoved: 0, volumesRemoved: 0 });
+    expect(result).toEqual({
+      servicesRemoved: [],
+      networksRemoved: 0,
+      volumesRemoved: { data: 0, cache: 0 },
+    });
     expect(await Effect.runPromise(store.summary(root))).toBeUndefined();
   });
 });
@@ -91,10 +148,10 @@ test("retains data volume hints unless policy selects their removal", async () =
     // When
     const result = await Effect.runPromise(cleanup(root, { volumes: false }));
     // Then
-    expect(result.volumesRemoved).toBe(0);
-    expect((await Effect.runPromise(store.load(root)))?.resources.map((resource) => resource.kind)).toEqual([
-      "volume",
-    ]);
+    expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+    expect(
+      inventoryResources(await Effect.runPromise(store.load(root))).map((resource) => resource.kind),
+    ).toEqual(["volume"]);
   });
 });
 
@@ -111,7 +168,11 @@ for (const legacy of [{ Labels: {} }, { Labels: null }, {}]) {
       // When
       const result = await Effect.runPromise(cleanup(root, { volumes: false }));
       // Then
-      expect(result).toEqual({ servicesRemoved: [], networksRemoved: 1, volumesRemoved: 0 });
+      expect(result).toEqual({
+        servicesRemoved: [],
+        networksRemoved: 1,
+        volumesRemoved: { data: 0, cache: 0 },
+      });
       expect(calls.filter((call) => call.method === "DELETE").map((call) => call.path)).toEqual([
         "/networks/legacy-network",
       ]);
@@ -183,9 +244,9 @@ test("keeps incomplete hints on partial cleanup and resumes after a retry", asyn
     const failed = await Effect.runPromise(cleanup(root, { volumes: false }).pipe(Effect.result));
     // Then
     expect(Result.isFailure(failed)).toBe(true);
-    expect((await Effect.runPromise(store.load(root)))?.resources.map((resource) => resource.kind)).toEqual([
-      "network",
-    ]);
+    expect(
+      inventoryResources(await Effect.runPromise(store.load(root))).map((resource) => resource.kind),
+    ).toEqual(["network"]);
     setDeleteStatus(204);
     expect((await Effect.runPromise(cleanup(root, { volumes: false }))).networksRemoved).toBe(1);
   });
@@ -203,6 +264,14 @@ const failingWrites = (state: PluginStateStore): PluginStateStore => ({
               reason: "io",
               operation: "modify",
               remediation: "Injected modify failure for resource-ownership fixture.",
+            }),
+          ),
+        mutate: () =>
+          Effect.fail(
+            new StateStoreError({
+              reason: "io",
+              operation: "mutate",
+              remediation: "Injected mutate failure for resource-ownership fixture.",
             }),
           ),
       })),
@@ -238,6 +307,7 @@ test("mutating apply without a durable store fails before action", async () => {
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
+        env: {},
         dockerApi: {
           info: Effect.succeed({}),
           request: (request) =>
@@ -264,6 +334,7 @@ test("durable inventory write failure prevents any app resource mutation", async
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
+        env: {},
         appliedPlanState: failingWrites(state),
         dockerApi: {
           info: Effect.succeed({}),
@@ -290,7 +361,7 @@ test("propagates retirement failure and retains the hint for verified-absence re
   await withInventory(async ({ state, store, plan, root }) => {
     // Given
     await Effect.runPromise(store.prepare(plan));
-    const resource = (await Effect.runPromise(store.load(root)))?.resources[0];
+    const resource = inventoryResources(await Effect.runPromise(store.load(root)))[0];
     if (resource === undefined) throw new TypeError("missing network fixture");
     const broken = makeResourceOwnershipStore("docker", failingWrites(state));
     // When

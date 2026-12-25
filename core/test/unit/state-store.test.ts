@@ -8,15 +8,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Cause, Effect, Exit, Schema } from "effect";
-
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, type AbsolutePath as AbsolutePathType } from "@lando/sdk/schema";
-import { type StateBucketSpec, StateStore } from "@lando/sdk/services";
-
+import { type DurableStateBucketSpec, StateStore } from "@lando/sdk/services";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { makeStateStore } from "@lando/state-store/service";
+import { Cause, Effect, Exit, Schema } from "effect";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 
@@ -51,7 +48,9 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const jsonSpec = (overrides: Partial<StateBucketSpec<Doc, Doc>> = {}): StateBucketSpec<Doc, Doc> => ({
+const jsonSpec = (
+  overrides: Partial<DurableStateBucketSpec<Doc, Doc>> = {},
+): DurableStateBucketSpec<Doc, Doc> => ({
   root: { path: dir },
   key: "doc.json",
   schema: Doc,
@@ -212,6 +211,13 @@ describe("StateStore — corruption handling", () => {
 });
 
 describe("StateStore — version mismatch", () => {
+  for (const version of [0, 1.5, 0x100000000]) {
+    test(`open rejects an unsupported envelope version declaration (${version})`, async () => {
+      const error = await failure(store.open(jsonSpec({ version, codec: "binary" })));
+      expect(error).toMatchObject({ reason: "version", operation: "open" });
+    });
+  }
+
   test('onVersionMismatch "discard" returns the default for an older on-disk version', async () => {
     await writeFile(join(dir, "doc.json"), JSON.stringify({ version: 1, data: { count: 1, label: "old" } }));
     const value = await run(
@@ -260,6 +266,8 @@ describe("StateStore — version mismatch", () => {
       }),
     );
     expect(error.reason).toBe("version");
+    expect(error.storedVersion).toBe(1);
+    expect(error.supportedVersion).toBe(2);
   });
 });
 
@@ -282,7 +290,7 @@ describe("StateStore — custom raw codec", () => {
   const Line = Schema.Struct({ value: Schema.String });
   type Line = typeof Line.Type;
 
-  const customSpec = (): StateBucketSpec<Line, Line> => ({
+  const customSpec = (): DurableStateBucketSpec<Line, Line> => ({
     root: { path: dir },
     key: "raw.txt",
     schema: Line,

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { Effect } from "effect";
-import { makeSetupReadinessRecorder } from "../../src/cli/command-specs/meta/setup-steps.ts";
+import { makeSetupReadinessRecorder } from "../../src/cli/commands/setup/setup-steps.ts";
 import {
   readSetupReadiness,
   setupReadinessPath,
@@ -32,7 +32,7 @@ test("readiness persists only masked diagnostics after late runtime registration
     const persisted = await readFile(setupReadinessPath(root), "utf8");
     expect(persisted).not.toContain(canary);
     expect(JSON.parse(persisted)).toMatchObject({
-      status: "failed",
+      status: "in-progress",
       runtimeService,
       steps: [{ id: "provider", status: "failed", evidence: "provider setup failed: failed [redacted]" }],
     });
@@ -50,12 +50,13 @@ test("readiness read applies late runtime registrations to previously persisted 
   const canary = "opaque-readiness-history-value";
   try {
     await Effect.runPromise(
-      writeSetupReadiness(
-        root,
-        "podman",
-        [{ id: "provider", status: "failed", evidence: `failed ${canary}`, remediation: `retry ${canary}` }],
-        { running: true, socketPath: `/socket/${canary}`, runtimeVersion: canary },
-      ),
+      writeSetupReadiness(root, "podman", {
+        status: "failed",
+        steps: [
+          { id: "provider", status: "failed", evidence: `failed ${canary}`, remediation: `retry ${canary}` },
+        ],
+        runtimeService: { running: true, socketPath: `/socket/${canary}`, runtimeVersion: canary },
+      }),
     );
     Effect.runSync(owner.service.registerValues([canary]));
     // When
@@ -76,3 +77,24 @@ test("readiness read applies late runtime registrations to previously persisted 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "writing readiness creates a fresh root without group or other write under a permissive umask",
+  async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "lando-readiness-mode-"));
+    const dataParent = join(scratch, "data");
+    const root = join(dataParent, "fresh");
+    const previousUmask = process.umask(0o002);
+    try {
+      await Effect.runPromise(writeSetupReadiness(root, "podman", { status: "ready", steps: [] }));
+      for (const directory of [dataParent, root, join(root, "setup")]) {
+        const info = await stat(directory);
+        expect(info.isDirectory()).toBe(true);
+        expect(info.mode & 0o022).toBe(0);
+      }
+    } finally {
+      process.umask(previousUmask);
+      await rm(scratch, { recursive: true, force: true });
+    }
+  },
+);

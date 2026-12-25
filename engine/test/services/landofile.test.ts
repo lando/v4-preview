@@ -2,10 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import { findAppRoot, findLandofilePath } from "@lando/landofile/discovery";
-import { getVersionConstraintEntries } from "@lando/landofile/version-constraint";
+import { provenanceOf } from "@lando/landofile/provenance";
 import {
   LandofileFormConflictError,
   LandofileNotFoundError,
@@ -13,9 +11,10 @@ import {
   LandofileValidationError,
   NotImplementedError,
 } from "@lando/sdk/errors";
-import { PortablePath, ServiceName } from "@lando/sdk/schema";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { PortablePath, ServiceName, formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
+import { Cause, Effect, Exit } from "effect";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import * as TestLandofileServiceLayer from "./landofile-layer.ts";
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -28,6 +27,14 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
     await rm(dir, { recursive: true, force: true });
   }
 };
+
+const discoverCarrier = (root: string) =>
+  Effect.runPromise(
+    Effect.flatMap(LandofileService, (landofileService) => landofileService.discover).pipe(
+      Effect.provide(TestLandofileServiceLayer.layer),
+      Effect.provide(approvedTypeScriptFixture(root)),
+    ),
+  );
 
 const discover = () =>
   Effect.runPromise(
@@ -61,15 +68,15 @@ describe("LandofileService layer", () => {
           join(dir, file),
           file.endsWith(".ts")
             ? `export default { name: "layer-${order}", lando: ">=${order}.0.0" };\n`
-            : `name: layer-${order}\nlando: \">=${order}.0.0\"\n`,
+            : `name: layer-${order}\nlando: ">=${order}.0.0"\n`,
         );
       }
       process.chdir(dir);
 
-      const resolved = await discover();
+      const resolved = await discoverCarrier(dir);
 
-      expect(resolved.name).toBe("layer-5");
-      expect(getVersionConstraintEntries(resolved, "fallback")).toEqual([
+      expect(resolved.document.name).toBe("layer-5");
+      expect(provenanceOf(resolved)?.versionConstraints).toEqual([
         { range: ">=0.0.0", source: join(dir, files[0]), layer: "base", order: 0 },
         { range: ">=1.0.0", source: join(dir, files[1]), layer: "dist", order: 1 },
         { range: ">=2.0.0", source: join(dir, files[2]), layer: "upstream", order: 2 },
@@ -98,10 +105,10 @@ describe("LandofileService layer", () => {
           "  type: node:22",
           "  environment:",
           "    MODE: shared",
+          "primary: web",
           "services:",
           "  web:",
           "    <<: *service-defaults",
-          "    primary: true",
         ].join("\n"),
       );
       process.chdir(dir);
@@ -109,11 +116,11 @@ describe("LandofileService layer", () => {
       const resolved = await discover();
 
       expect(resolved).toMatchObject({
+        primary: "web",
         services: {
           web: {
             type: "node:22",
             environment: { MODE: "shared" },
-            primary: true,
           },
         },
       });
@@ -146,9 +153,9 @@ describe("LandofileService layer", () => {
       await writeFile(join(dir, ".lando.yml"), "name: canonical\n");
       process.chdir(dir);
 
-      const resolved = await discover();
+      const resolved = await discoverCarrier(dir);
 
-      expect(getVersionConstraintEntries(resolved, "fallback")).toEqual([
+      expect(provenanceOf(resolved)?.versionConstraints).toEqual([
         { range: ">=4.2", source: fragmentPath, layer: "local", order: 4 },
         { range: "<5", source: join(dir, ".lando.local.yml"), layer: "local", order: 4 },
       ]);
@@ -206,7 +213,7 @@ describe("LandofileService layer", () => {
           "    volumes:",
           "      - ./src:/app",
           "    command: npm start",
-          "    dependsOn:",
+          "    depends_on:",
           "      - db",
           "  db:",
           "    image: postgres:16",
@@ -229,7 +236,7 @@ describe("LandofileService layer", () => {
         { type: "bind", source: "./src", target: "/app", readOnly: false, createHostPath: true },
       ]);
       expect(web?.command).toBe("npm start");
-      expect(web?.dependsOn).toEqual([{ service: "db" }]);
+      expect(web?.depends_on).toEqual([{ service: "db" }]);
       expect(db?.image).toBe("postgres:16");
       expect(db?.environment).toEqual({ POSTGRES_PASSWORD: "lando" });
     });
@@ -626,7 +633,7 @@ describe("LandofileService layer — reserved section rejection (US-014)", () =>
         {
           path: ["services", "web", "environment", "APP_HOST"],
           source: expect.objectContaining({ path: ["services", "web", "environment", "APP_HOST"] }),
-          message: expect.stringContaining('Unsupported shell parameter operator ".HOST"'),
+          message: expect.stringContaining('Unsupported shell parameter operator "."'),
         },
       ],
     });
@@ -709,9 +716,13 @@ describe("LandofileService layer — reserved section rejection (US-014)", () =>
   });
 
   test.each([
-    ["scalar", ["env_file: ./.env.local"], ["./.env.local"]],
-    ["list", ["env_file:", "  - ./.env", "  - ./.env.local"], ["./.env", "./.env.local"]],
-  ] as const)("accepts top-level env_file from %s input", async (_form, envFileLines, expected) => {
+    ["scalar", ["serviceDefaults:", "  env_file: ./.env.local"], ["./.env.local"]],
+    [
+      "list",
+      ["serviceDefaults:", "  env_file:", "    - ./.env", "    - ./.env.local"],
+      ["./.env", "./.env.local"],
+    ],
+  ] as const)("accepts serviceDefaults.env_file from %s input", async (_form, envFileLines, expected) => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
@@ -722,7 +733,7 @@ describe("LandofileService layer — reserved section rejection (US-014)", () =>
       const exit = await discoverExit();
       expect(Exit.isSuccess(exit)).toBe(true);
       if (Exit.isSuccess(exit)) {
-        expect(exit.value.env_file).toEqual(expected);
+        expect(exit.value.serviceDefaults?.env_file).toEqual(expected);
       }
     });
   });
@@ -788,12 +799,9 @@ describe("LandofileService layer — tooling: parsing (US-017)", () => {
           "      MODE: dev",
           "      COUNT: 3",
           "      DEBUG: true",
-          "      ENV:",
-          "        default: development",
+          "      ENV: development",
           "      SHA:",
           "        sh: git rev-parse HEAD",
-          "      TAG:",
-          "        prompt: Enter the release tag",
           "",
         ].join("\n"),
       );
@@ -812,9 +820,8 @@ describe("LandofileService layer — tooling: parsing (US-017)", () => {
       expect(t?.vars?.MODE).toBe("dev");
       expect(t?.vars?.COUNT).toBe(3);
       expect(t?.vars?.DEBUG).toBe(true);
-      expect(t?.vars?.ENV).toEqual({ default: "development" });
+      expect(t?.vars?.ENV).toBe("development");
       expect(t?.vars?.SHA).toEqual({ sh: "git rev-parse HEAD" });
-      expect(t?.vars?.TAG).toEqual({ prompt: "Enter the release tag" });
     });
   });
 });
@@ -824,7 +831,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
     expect(error).toBeInstanceOf(NotImplementedError);
     if (!(error instanceof NotImplementedError)) return;
     expect(error._tag).toBe("NotImplementedError");
-    expect(error.remediation).toContain("not supported yet");
+    expect(error.remediation).toContain("not supported");
   };
 
   const assertRejectsLandofile = async (content: ReadonlyArray<string>): Promise<void> => {
@@ -928,7 +935,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
           "commandAliases:",
           "  enabled: true",
           "  disabled:",
-          "    - stop",
+          "    - version",
           "  custom:",
           "    hi: app:greet",
           "",
@@ -942,7 +949,7 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
       // Then
       expect(landofile.commandAliases).toEqual({
         enabled: true,
-        disabled: ["stop"],
+        disabled: ["version"],
         custom: { hi: "app:greet" },
       });
     });

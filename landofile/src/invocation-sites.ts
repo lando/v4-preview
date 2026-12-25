@@ -3,27 +3,13 @@ import {
   type ExpressionContext,
   ExpressionTemplate,
   evaluateTemplateEither,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileSourceValue, ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { templateSource } from "./expression-source.ts";
-import { captureTemplate } from "./invocation-captures.ts";
-
-export const INVOCATION_SCOPES = ["event", "vars", "item", "key"] as const;
-
-/** Only executable declaration positions can retain invocation-time expressions. */
-export const executableExpressionPath = (path: readonly (string | number)[]): boolean => {
-  const [root, name, field] = path;
-  if (root === "events") return typeof name === "string" && typeof field === "number";
-  if (root === "toolingIncludes" || root === "includes") return field === "vars";
-  if (root !== "tooling" && root !== "toolingDefaults") return false;
-  const key = root === "tooling" ? field : name;
-  return (
-    key === undefined || ["cmd", "cmds", "service", "dir", "user", "env", "vars", "if"].includes(String(key))
-  );
-};
+import { authoredCapturePath, captureTemplate } from "./invocation-captures.ts";
 
 export const InvocationSite = Schema.Struct({
   ...ParsedPendingSite.fields,
@@ -66,7 +52,7 @@ export const compileInvocationSites = (
           ? cause
           : new ConfigExpressionError({
               message: "Invalid static invocation capture.",
-              path: site.path.join("."),
+              path: site.path,
               expression: siteExpression(site, document),
               filePath: "file" in site.source ? site.source.file : "<invocation>",
               remediation: "Use a valid bounded static value or binding reference.",
@@ -74,24 +60,36 @@ export const compileInvocationSites = (
     }),
   );
 
-/** Explicit authored boundary for standalone/host programs, never for compiled values. */
-export const authoredInvocationSites = (value: unknown, file: string): InvocationProgram => {
+/**
+ * Explicit authored boundary for standalone/host programs, never for compiled values. `pathPrefix`
+ * places `value` in its document, so site and source paths name the authored location.
+ */
+export const authoredInvocationSites = (
+  value: unknown,
+  file: string,
+  options: { readonly layer?: "base" | "config-file"; readonly pathPrefix?: readonly string[] } = {},
+): InvocationProgram => {
   const sites: ParsedPendingSite[] = [];
+  const layer = options.layer ?? "base";
+  const prefix = options.pathPrefix ?? [];
   const visit = (entry: unknown, path: readonly (string | number)[]): void => {
     if (typeof entry === "string") {
-      const template = parseExpressionEither(entry, { filePath: file, bareShellParameters: "preserve" });
+      const template = parseLandofileValueEither(entry, { filePath: file });
       if (Result.isFailure(template)) throw template.failure;
       {
-        const source = { file, layer: "base" as const, path };
+        const source = { file, layer, path };
         sites.push({ id: JSON.stringify(source), path, source, template: template.success });
       }
-    } else if (Array.isArray(entry)) entry.forEach((child, index) => visit(child, [...path, index]));
+    } else if (Array.isArray(entry))
+      entry.forEach((child, index) => {
+        visit(child, [...path, index]);
+      });
     else if (isPlainRecord(entry))
       for (const [key, child] of Object.entries(entry)) visit(child, [...path, key]);
   };
-  visit(value, []);
+  visit(value, prefix);
   return sites.map((site) =>
-    InvocationSite.make({ ...site, expression: siteExpression(site, value), captures: {} }),
+    InvocationSite.make({ ...site, expression: siteExpression(site, value, prefix.length), captures: {} }),
   );
 };
 
@@ -103,16 +101,19 @@ export const evaluateInvocationSite = (site: InvocationSite, context: Expression
       services: { ...context.services, __invocationCaptures: site.captures },
     },
     {
-      path: site.source.path.join("."),
+      path: site.source.path,
       filePath: "file" in site.source ? site.source.file : "<invocation>",
       expression: site.expression,
       budget: { maxSteps: 1024, maxDepth: 32, maxOutputBytes: 65536, maxCollectionSize: 256 },
+      authoredPath: authoredCapturePath,
     },
   );
   if (Result.isFailure(result))
     throw new ConfigExpressionError({
       message: result.failure.message,
-      path: site.source.path.join("."),
+      ...("missingValue" in result.failure ? { missingValue: result.failure.missingValue } : {}),
+      ...("missingInput" in result.failure ? { missingInput: result.failure.missingInput } : {}),
+      path: site.source.path,
       expression: site.expression,
       filePath: "file" in site.source ? site.source.file : "<invocation>",
       remediation: result.failure.remediation,

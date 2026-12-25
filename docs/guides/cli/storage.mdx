@@ -1,0 +1,759 @@
+---
+id: storage
+provider: test
+tags: [docs, cli, storage]
+---
+
+# Inspect, reset, and prune service storage
+
+<Guide>
+
+## See what your app stores
+
+Run `lando storage:list` from your app directory before choosing what to reset. It shows each planned volume, the service and path that mount it, and whether naming that service alone would replace it. When the table says `--path replaces it`, use the exact path in that row to target the volume.
+
+```sh
+lando storage:list
+```
+
+`storage:list` and `storage:prune` plan the app for the containers and volumes it already has, so a setting that only a new container would be refused for, such as a supervised service's reserved `stop_signal`, doesn't block them. `storage:reset` starts the service, so it still refuses that setting.
+
+The list doesn't start the runtime. If Lando can't inspect a volume, it reports its presence as `unknown`. The **Unused volumes** section lists app-owned data volumes no longer in the plan, and says what holds each one. A stopped container can still hold a volume. An unavailable inventory isn't the same as an empty one.
+
+Use `lando storage:list --format=json` for scripts. Read the planned volumes from `result.stores`. Check `result.unused.observed` before reading `result.unused.volumes`. Each unused volume has a `usage.kind`:
+
+| `usage.kind` | What holds the volume |
+| --- | --- |
+| `unheld` | Nothing. |
+| `removed-service` | Only containers left over from services the Landofile no longer defines, listed in `containers` as `{ service, container }`. [Prune](#remove-volumes-your-landofile-no-longer-uses) removes them with the volume. |
+| `helpers` | Only Lando data helpers, named in `holders`. |
+| `held` | A container prune can't remove, named in `holders`. `heldBy` is `app` or `other`; see [When prune keeps a volume](#when-prune-keeps-a-volume). |
+| `unproven` | Unknown. Lando couldn't verify the volume's identity, so it didn't look for holders. |
+
+  <Scenario id="list-app-storage" render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="list">
+      <Run command="lando storage:list" />
+    </Step>
+    <Hidden reason="After a start the database volume exists and nothing is unused">
+      <Step name="list-json">
+        <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"databaseFamily\":\\s*\"mysql\"[\\s\\S]*?\"presence\":\\s*\"present\"[\\s\\S]*\"unused\":\\s*\\{\\s*\"observed\":\\s*true,\\s*\"volumes\":\\s*\\[\\]" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+## Share storage across apps
+
+A data store belongs to one app. `scope: service` keeps it to one service, and `scope: app` shares it across the app's services. Lando refuses `scope: global` on a data store because it does not share data across apps, and the error points at the two ways to share data instead. Both are service-level keys: replace the refused `storage:` entry in the service that declares it rather than adding a second `storage:` key.
+
+**Rebuildable data: a cache. Data that must survive: a host bind.** This service uses both. The extra mount at `/var/lib/npm-cache` illustrates how to share a directory. Naming it `npm-cache` doesn't change where npm writes.
+
+```yaml fixture="share-storage/.lando.yml"
+services:
+  web:
+    type: "node:22"
+    storage:
+      - store: npm-cache
+        target: /var/lib/npm-cache
+        kind: cache
+        key: npm-cache
+    mounts:
+      - "~/shared:/shared"
+```
+
+A `kind: cache` store holds data any app can rebuild, such as downloaded packages or model weights. Every app on the same provider that declares the same `key` mounts one cache. The schema requires `store`, but it is syntax here: the `key` names the cache. Without a `key`, the name is the lowercase kebab form of the target, so unrelated targets such as `/foo/bar` and `/foo-bar` can share one cache; give each kind of data its own key.
+
+A cache survives `lando stop`, `lando destroy`, `lando destroy --volumes`, and `lando destroy --purge`. Neither `lando storage:reset` nor `lando storage:prune` removes it. **`lando destroy --keep-data --purge-caches` destroys the current app and can remove other caches it declares**, including caches shared with other apps. Lando keeps a cache if a container still holds it or ownership is unverified. When `lando apps:gc` can still identify a deleted app, add `--prune --purge-caches` to request removal of the caches its plan records. There is no host-wide cache sweep.
+
+A host bind keeps data that must survive and be shared. The files stay on your host, so no Lando command deletes them, and every app you start with that line sees the same files. `~` is your home directory. A bind from outside the app directory also exposes that host data to the containers, and on macOS and Windows the runtime mediates it through a VM, so it is slower than a named volume. See [Choose mount and storage keys](../landofile/your-landofile.mdx#choose-mount-and-storage-keys) and the [mount input reference](../../reference/schemas/mount-input.mdx).
+
+### Check which cache a package manager uses
+
+From the running app's directory, check each layer before assuming two installs share downloads:
+
+1. Run `lando storage:list --format=json`. In `result.stores`, find the entry with `role: "cache"` for your service and target. Check `presence` (`present`, `absent`, or `unknown`) and note the `store` name.
+2. Run `lando info --format=json`. In that service's `result.services[].mounts`, match `source` to the store name and `target` to the container path. Look for `observation: "present"` and `readOnly: false`. Even a read-write mount doesn't prove that a particular user can write there.
+3. Run the [npm](../services/node.mdx#share-package-downloads-across-apps) or [Composer](../tooling/php-composer-workflows.mdx) cache command as the install user in each app. Compare the paths under the shared mount. Different user IDs or user mappings can select different folders on the same volume.
+
+With `lando exec --format=json`, read one JSON object per line. Read `chunk` for the path when `_tag` is `stdout` and for any fallback notice when `_tag` is `stderr`. Check `envelope.result.exitCode` on the final `result` object. A zero exit code can still mean the manager used its default cache.
+
+Lando leaves an incompatible cache root unchanged. If you see a fallback notice, check the user and cache settings before retrying. You can keep using the default cache without purging anything.
+
+  <Scenario id="share-storage-across-apps" render={false} reason="The offered cache and host-bind alternatives lint clean and plan a shared cache">
+    <Step name="lint-offered-alternatives">
+      <UseFixture name="share-storage" />
+      <Run command="lando app:trust --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"lando-cache-npm-cache\"" } }} />
+    </Step>
+    <Step name="share-storage-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="share-storage-global-refused" render={false} reason="A scope: global data store fails the plan with the remediation and leaves the file alone">
+    <Step name="refuse-global-data">
+      <UseFixture name="share-storage-refused" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="NotImplementedError" expect={{ regex: "services\\.web\\.storage\\[0\\]" }} />
+      <Verify file="share-storage-refused/.lando.yml" expect={{ regex: "scope: global" }} />
+    </Step>
+    <Step name="share-storage-refused-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+## Remove volumes your Landofile no longer uses
+
+Removing or commenting out a service makes its volumes unused if nothing else in the Landofile still mounts them. `lando storage:prune` deletes those volumes. If the removed service's container is still there, even stopped, prune removes it along with the volumes, so you don't need to run `lando start` first.
+
+**Prune deletes the approved volumes without taking a snapshot.** Export anything you want to keep before you remove the service from the Landofile. Then, from the app directory, review what you would lose and prune:
+
+```sh
+lando storage:list
+lando storage:prune
+```
+
+The prompt lists each volume it will delete, with its creation date when known, and the containers of removed services it will remove with it. It also shows the unused volumes it keeps and why. If there's nothing to delete, there's no prompt and nothing changes. Use `--yes` only if you intend to skip the prompt.
+
+For example, take the [disposable app](#reset-a-services-volumes) from the next section and comment out its `db` service:
+
+```yaml
+name: app-lifecycle-reset
+primary: web
+services:
+  web:
+    type: "node:22"
+  # db:
+  #   type: mysql
+  cache:
+    type: redis
+```
+
+The steps below start the app, make that edit, and prune. They pass `--yes` because the run that checks this page has no terminal to answer the prompt. At your own terminal, leave it off and read the prompt.
+
+  <Scenario id="prune-removed-service" timeout={120000} render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="lando start" code={`{
+const run = yield* context.runCli("lando start");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+}`} />
+    </Step>
+    <Hidden reason="With every volume still planned, prune asks nothing and removes nothing">
+      <Step name="nothing-to-prune">
+        <Run runtime="library" displayCode="lando storage:prune" code={`{
+const run = yield* context.runCli("lando storage:prune");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+expect(run.stdout).toContain("No unused volumes to prune.");
+const json = yield* context.runCli("lando storage:prune --format=json");
+expect(JSON.parse(json.stdout).result).toMatchObject({ containersRemoved: [], removed: [], skipped: [] });
+}`} />
+      </Step>
+    </Hidden>
+    <Step name="comment-out-db">
+      <Run runtime="library" displayCode={`  # db:
+  #   type: mysql`} code={`{
+const file = join(context.testDir, "storage-reset", ".lando.yml");
+const original = yield* Effect.promise(() => Bun.file(file).text());
+const commented = original.replace("  db:", "  # db:").replace("    type: mysql", "  #   type: mysql");
+expect(commented).not.toBe(original);
+yield* Effect.promise(() => Bun.write(file, commented));
+}`} />
+    </Step>
+    <Step name="list-unused">
+      <Run runtime="library" displayCode="lando storage:list" code={`{
+const run = yield* context.runCli("lando storage:list");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const json = yield* context.runCli("lando storage:list --format=json");
+const { unused } = (yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(json.stdout)).result;
+if (!unused.observed) throw new TypeError("Expected an observed unused-volume inventory.");
+expect(unused.volumes.map(({ store }) => store).sort()).toEqual([
+  expect.stringMatching(/--db--home--/u),
+  expect.stringMatching(/--db--mysql-data$/u),
+]);
+for (const { store, usage } of unused.volumes) {
+  expect(usage).toEqual({ kind: "removed-service", containers: [{ service: "db", container: expect.any(String) }] });
+  expect(run.stdout).toContain(store);
+}
+}`} />
+    </Step>
+    <Step name="prune">
+      <Run runtime="library" displayCode="lando storage:prune --yes" code={`{
+const run = yield* context.runCli("lando storage:prune --yes");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+}`} />
+    </Step>
+    <Step name="list-again">
+      <Run runtime="library" displayCode="lando storage:list" code={`{
+const run = yield* context.runCli("lando storage:list");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const json = yield* context.runCli("lando storage:list --format=json");
+const { stores, unused } = (yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(json.stdout)).result;
+expect(unused).toEqual({ observed: true, volumes: [] });
+expect(stores.map(({ store }) => store).filter((store) => store.includes("--db--"))).toEqual([]);
+expect(stores.find(({ store }) => store.endsWith("--cache--redis-data"))?.presence).toBe("present");
+}`} />
+    </Step>
+  </Scenario>
+
+After the edit, `lando storage:list` names two volumes under **Unused volumes**: the MySQL data volume and `db`'s home directory. Each line says the volume is held only by the leftover container of the removed service `db`, and that prune removes both. Prune then reports the container it removed and each volume it deleted. Container IDs in this output are shortened to 12 characters; `--format=json` has the full IDs. The second list has no unused volumes left, and the `cache` volume is still present.
+
+### When prune keeps a volume
+
+Lando checks each volume again just before deleting it. A volume that changed since you confirmed, or that a container prune can't remove now uses, is kept. Rerun prune to review it.
+
+Prune removes only containers left over from services the Landofile no longer defines. When any other container mounts an unused volume, prune keeps the volume and tells you which of two cases applies:
+
+- A container of this app that isn't such a leftover. Its service is still in the Landofile and the container predates a change to that service's storage, or the container belongs to the app as it was before a change such as a rename. Run `lando start` to apply the Landofile, then rerun prune.
+- A container Lando doesn't manage for this app. Remove it with your container runtime, then rerun prune.
+
+A volume held only by Lando data helpers, the short-lived containers Lando runs for data operations such as exports, is still offered. The prompt marks it "held only by Lando data helpers". Before deleting it, Lando removes the helpers it can prove are left over. If a helper may still be working, Lando keeps the volume: wait for that data operation to finish and rerun prune, or run `lando doctor` if it keeps blocking.
+
+Prune needs a complete volume inventory. When the app has been started before, prune can start its stopped runtime to read the inventory, but only when it can ask you or you passed `--yes` or `--approve`. Otherwise it tells you to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
+
+Without a terminal, prune refuses with `CommandConfirmationError` when it needs confirmation and has something to delete.
+
+### Approve specific volumes from a script or agent
+
+Run `lando storage:list --format=json` and review `result.unused.volumes` when `result.unused.observed` is `true`. Only candidates have an `approval` string. Check the store and any leftover containers in `usage.containers`: sending that token consents to removing them together, without a prompt or snapshot.
+
+Copy the chosen row's `approval` into `TOKEN` and run:
+
+```sh
+lando storage:prune --approve "$TOKEN" --format=json
+```
+
+Repeat `--approve` for each volume you choose. Don't substitute a volume name. A changed volume or set of leftover containers needs fresh approval; list again and review it. A live data helper or new holder can still keep an approved volume in use. Unlike `--yes` alone, passing approval tokens never selects additional volumes.
+
+If a token no longer matches a candidate, prune exits with code 1. Other approved volumes can still be deleted. Check `result.removed` before retrying, then rerun `lando storage:list` and review the current candidates.
+
+Read these lists under `result`:
+
+| Field | What it holds |
+| --- | --- |
+| `containersRemoved` | The removed-service containers prune deleted, each as `{ service, container }`. |
+| `removed` | The volumes it deleted. |
+| `skipped` | The unused volumes it kept, each with a `reason`. |
+| `unmatchedApprovals` | The tokens that matched no candidate. Omitted when all tokens matched or you supplied none. |
+
+| `reason` | Why the volume was kept |
+| --- | --- |
+| `held` | A container prune can't remove mounts it. `holders` names the known holders, excluding containers this prune removed for another volume. `heldBy` is `app` for this app's own containers (run `lando start`, then rerun prune) or `other` for a container Lando doesn't manage for this app (remove it with your container runtime). |
+| `helpers` | A Lando data helper that may still be working uses it. |
+| `unproven` | Lando couldn't prove it created this exact volume. `detail` says what was missing. |
+| `not-approved` | The volume or its containers changed after you confirmed, or you didn't approve it. |
+| `gone` | Something else removed it first. |
+
+A `held` entry can lack `heldBy` and have an empty `holders` list. That happens when the container engine refused the delete without telling Lando what uses the volume. Nothing identifies a container to remove, so run `lando storage:list` to see what holds the volume now.
+
+## Reset a service's volumes
+
+Use `lando storage:reset` to replace a service's data volumes and start it on fresh storage. Run it from your app directory. **Lando deletes the selected volumes without taking a snapshot.** For a database, [export the data you want to keep](../tooling/db-import-export.mdx#export-or-import-a-dump) first:
+
+```sh
+lando db:export before-reset.sql.gz --service db
+```
+
+Name at least one service with `-s`. Repeat `-s` to select more than one. For example, to reset the service named `db`, run:
+
+```sh
+lando storage:reset -s db
+```
+
+Before asking for confirmation, Lando lists the volumes it will delete, the services whose containers it may remove, and the services it will start. Removing a container also removes its anonymous volumes. Start includes the selected services' prerequisites and companions. It can replace a container whose configuration has changed, just as `lando start` can. Start hooks run; rebuild hooks do not.
+
+The prompt warns that there is no snapshot and shows the export command for each database volume. If Lando can't ask, which includes every run with `--format=json`, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
+
+With `--format=json`, read `envelope.result.storage` from the final `result` frame. A replaced volume has `previous: removed` and `fresh: created` under `reset`. `kept` lists protected or untargeted volumes of the named services; unrelated services' volumes aren't listed.
+
+To try the examples with disposable data, save this as `.lando.yml` in a new app directory, then run `lando start`.
+
+```yaml fixture="storage-reset/.lando.yml"
+name: app-lifecycle-reset
+primary: web
+services:
+  web:
+    type: "node:22"
+  db:
+    type: mysql
+  cache:
+    type: redis
+```
+
+  <Scenario id="prune-unused-storage" timeout={120000} render={false} reason="Exercise prune against only the guide's disposable storage">
+    <Step name="prune-after-removing-a-service">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const { StorageListResult, StoragePruneResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const decode = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StoragePruneResult })),
+);
+const decodeList = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+);
+const noop = { containersRemoved: [], removed: [], skipped: [] };
+const empty = yield* context.runCli("lando storage:prune --format=json");
+expect(empty.exitCode).toBe(0);
+expect((yield* decode(empty.stdout)).result).toMatchObject(noop);
+expect((yield* context.runCli("lando start --format=json")).exitCode).toBe(0);
+const file = join(context.testDir, "storage-reset", ".lando.yml");
+const original = yield* Effect.promise(() => Bun.file(file).text());
+// Comment the db service out, as a reader would.
+const commented = original.replace("  db:", "  # db:").replace("    type: mysql", "  #   type: mysql");
+expect(commented).not.toBe(original);
+yield* Effect.promise(() => Bun.write(file, commented));
+// The leftover db container is the only holder of both volumes, so the list offers it to prune.
+const dbVolumes = [expect.stringMatching(/--db--home--/u), expect.stringMatching(/--db--mysql-data$/u)];
+const leftover = (yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused;
+if (!leftover.observed) throw new TypeError("Expected an observed unused-volume inventory.");
+expect(leftover.volumes.map(({ store }) => store).sort()).toEqual(dbVolumes);
+for (const { usage } of leftover.volumes)
+  expect(usage).toEqual({ kind: "removed-service", containers: [{ service: "db", container: expect.any(String) }] });
+// Without a terminal or --yes, prune refuses and deletes nothing.
+const refused = yield* context.runCli("lando storage:prune --format=json");
+expect(refused.exitCode).toBe(1);
+expect(JSON.parse(refused.stdout)).toMatchObject({
+  ok: false,
+  error: { _tag: "CommandConfirmationError", reason: "non-interactive" },
+});
+expect((yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result.unused).toEqual(leftover);
+// No \`lando start\` in between: prune removes the db container, then both volumes it held.
+const tokens = leftover.volumes.map(({ approval }) => {
+  if (!approval) throw new TypeError("Expected approval for both unused db volumes.");
+  return approval;
+});
+const approvals = tokens.flatMap(token => ["--approve", token]);
+const prune = yield* context.runCli(["storage:prune", ...approvals, "--format=json"]);
+expect(prune.exitCode).toBe(0);
+const { result } = yield* decode(prune.stdout);
+expect(result.containersRemoved).toEqual([{ service: "db", container: expect.any(String) }]);
+expect(result.removed.map(({ store }) => store).sort()).toEqual(dbVolumes);
+expect(result.skipped).toEqual([]);
+const stale = yield* context.runCli(["storage:prune", ...approvals, "--format=json"]);
+expect(stale.exitCode).toBe(1);
+expect((yield* decode(stale.stdout)).result).toMatchObject({
+  ...noop, unmatchedApprovals: tokens,
+});
+const human = yield* context.runCli(["storage:prune", ...approvals]);
+expect(human.exitCode).toBe(1);
+for (const token of tokens) {
+  expect(human.stdout.split("\\n").some(line => line.includes(token) && line.includes("lando storage:list"))).toBe(true);
+}
+const listed = (yield* decodeList((yield* context.runCli("lando storage:list --format=json")).stdout)).result;
+expect(listed.unused).toEqual({ observed: true, volumes: [] });
+expect(listed.stores.find(({ store }) => store.endsWith("--cache--redis-data"))?.presence).toBe("present");
+const again = yield* context.runCli("lando storage:prune --format=json");
+expect(again.exitCode).toBe(0);
+expect((yield* decode(again.stdout)).result).toMatchObject(noop);`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="prune-storage-through-app-handle" render={false} reason="Exercise the typed library prune on an isolated app">
+    <Step name="prune-through-app-handle">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const registry = LandoTesting.makeTestRuntimeProviderRegistry();
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: join(context.testDir, "storage-reset"),
+  config: {
+    userConfRoot: join(context.testDir, "conf"),
+    userDataRoot: join(context.testDir, "data"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: [
+    LandoTesting.withService(LandoCore.RuntimeProviderRegistry, registry),
+  ] },
+});
+const app = yield* runtime.app();
+expect(yield* app.storage.prune()).toEqual({
+  app: "app-lifecycle-reset",
+  containersRemoved: [],
+  removed: [],
+  skipped: [],
+});`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="list-planned-storage" render={false} reason="Check the JSON inventory before the first app start">
+    <Step name="list-before-start">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const { StorageListResult } = yield* Effect.promise(() => import("@lando/core/schema"));
+const run = yield* context.runCli("lando storage:list --format=json");
+expect(run.exitCode).toBe(0);
+const { result } = yield* Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ result: StorageListResult })),
+)(run.stdout);
+expect(result.stores.find(({ databaseFamily }) => databaseFamily === "mysql")).toMatchObject({
+  presence: "absent",
+  mounts: [{ service: "db", target: "/var/lib/mysql", serviceReset: "replaced", pathReset: true }],
+});
+expect(result.unused).toEqual({ observed: true, volumes: [] });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="list-storage-through-app-handle" render={false} reason="Exercise the typed library inventory on an isolated app">
+    <Step name="list-through-app-handle">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const registry = LandoTesting.makeTestRuntimeProviderRegistry();
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: join(context.testDir, "storage-reset"),
+  config: {
+    userConfRoot: join(context.testDir, "conf"),
+    userDataRoot: join(context.testDir, "data"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: [
+    LandoTesting.withService(LandoCore.RuntimeProviderRegistry, registry),
+  ] },
+});
+const app = yield* runtime.app();
+const storage = yield* app.storage.list();
+expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts).toEqual([
+  { service: "db", target: "/var/lib/mysql", serviceReset: "replaced", pathReset: true },
+]);`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-refuses-generated-file" render={false} reason="A file Lando generates from the plan, such as a PHP ini file, is not a resettable target">
+    <Step name="path-is-a-generated-file">
+      <UseFixture name="storage-reset" />
+      <Run command="lando app:config:set services.php.type php:8.4" />
+      <Run command="lando app:config:set services.php.ini.memory_limit 1G" />
+      <Verify command="lando storage:reset -s php --path /usr/local/etc/php/conf.d/zzz-landofile.ini -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*is a read-only file Lando writes from the plan[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-one-service-storage" timeout={120000} render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"[\\s\\S]*\"name\":\\s*\"cache\"" } }} />
+    </Step>
+    <Hidden reason="Incomplete, invalid, or unconfirmed resets must leave the running database alone">
+      <Step name="needs-a-service">
+        <Verify command="lando storage:reset -y --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"[\\s\\S]*\"field\":\\s*\"service\"" } }} />
+      </Step>
+      <Step name="path-not-mounted">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql --path /nope -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*\"reason\":\\s*\"target-not-mounted\"" } }} />
+      </Step>
+      <Step name="path-not-a-volume">
+        <Verify command="lando storage:reset -s web --path /app -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+      </Step>
+      <Step name="needs-confirmation">
+        <Verify command="lando storage:reset -s db --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"", not: { regex: "\"storageDeleted\"|\"storageDeleteUnconfirmed\"|\"storageCreated\"" } } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"running\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="reset">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"storage\":\\s*\\{\\s*\"reset\":\\s*\\[\\s*\\{\\s*\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"service\":\\s*\"db\",\\s*\"target\":\\s*\"/var/lib/mysql\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"[\\s\\S]*\"disposition\":\\s*\"protected\",\\s*\"reason\":\\s*\"home\"", not: { regex: "\"storage\"(?:(?!\"warnings\")[\\s\\S])*cache" } } }} />
+    </Step>
+    <Hidden reason="A second identical reset replaces the fresh volume, and path scope selects only the requested mounts">
+      <Step name="reset-again">
+        <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      </Step>
+      <Step name="reset-node-modules-path">
+        <Verify command="lando storage:reset -s web --path /app/node_modules -y --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/node_modules\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"(?:removed|absent)\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      </Step>
+      <Step name="reset-one-path">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"[\\s\\S]*\"disposition\":\\s*\"not-targeted\"" } }} />
+      </Step>
+      <Step name="reset-two-paths">
+        <Verify command="lando storage:reset -s db --path /var/lib/mysql --path /root -y --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/root\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"", not: { regex: "\"disposition\":\\s*\"not-targeted\"" } } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="app-storage-reset-notice-before-delete" timeout={120000} render={false} reason="Check the deletion boundary and recovery advice using a disposable provider">
+    <Step name="reset-through-app-handle">
+      <UseFixture name="storage-reset" />
+      <Run runtime="library" displayCode="" code={`const [{ volumeCreationLabels }, { VOLUME_INSTANCE_LABEL }, { CommandResultEnvelope, ProviderId, ServiceName, StreamFrame }, { ProviderUnavailableError }, { makeTestRuntimeProvider, TestRouterService }, { RouterService }, { runCli }, { Layer }] = yield* Effect.promise(() =>
+  Promise.all([
+    import("@lando/container-runtime/data-plane"),
+    import("@lando/container-runtime/labels"),
+    import("@lando/core/schema"),
+    import("@lando/sdk/errors"),
+    import("@lando/sdk/test"),
+    import("@lando/core/services"),
+    import("@lando/core/cli"),
+    import("effect"),
+  ]),
+);
+const boundary: Array<"notice" | "delete"> = [];
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const applied = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const cwd = join(context.testDir, "storage-reset");
+let applyFault: "typed" | "defect" | undefined;
+// The planner canonicalizes the app root (on Windows it can differ from the temp path), so fault the root the app reports.
+let appRoot: string | undefined;
+const memory = makeTestRuntimeProvider({
+  volumeLabels: (plan, store, generation) => ({
+    ...volumeCreationLabels(plan, store),
+    [VOLUME_INSTANCE_LABEL]: generation,
+  }),
+});
+const provider = LandoCore.RuntimeProvider.of({
+  ...memory,
+  apply: (plan, options) => {
+    switch (plan.root === appRoot ? applyFault : undefined) {
+      case "typed":
+        return Effect.fail(new ProviderUnavailableError({
+          providerId: ProviderId.make("lando"),
+          operation: "apply",
+          message: "The fixture provider cannot apply this plan.",
+          remediation: "Fix the fixture provider.",
+        }));
+      case "defect":
+        return Effect.die(new Error("Fixture apply defect."));
+      case undefined:
+        return memory.apply(plan, options).pipe(
+          Effect.tap(() => Effect.sync(() => applied.set(plan.root, appliedPlanRecord(plan)))),
+        );
+    }
+  },
+  removeVolume: (ref, options) => Effect.sync(() => {
+    boundary.push("delete");
+  }).pipe(Effect.andThen(memory.removeVolume(ref, options))),
+});
+const registry = LandoTesting.makeTestRuntimeProviderRegistry({
+  select: (target) => Effect.succeed(LandoCore.RuntimeProvider.of({
+    ...provider,
+    id: typeof target === "string" ? target : target?.provider ?? provider.id,
+  })),
+  appliedPlansFor: (root) => Effect.sync(() => [...applied.values()].filter((plan) => plan.root === root)),
+  resolveAppliedPlan: (root) => Effect.sync(() => applied.get(root)),
+  appliedStateInventory: () => Effect.sync(() => ({ plans: [...applied.values()], unreadable: [] })),
+});
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: join(context.testDir, "storage-reset"),
+  config: {
+    userConfRoot: join(context.testDir, "conf"),
+    userDataRoot: join(context.testDir, "data"),
+    userCacheRoot: join(context.testDir, "cache"),
+  },
+  configSources: { user: false, env: false },
+  plugins: { policy: "bundled-only", layers: [
+    LandoTesting.withService(LandoCore.RuntimeProviderRegistry, registry),
+    LandoTesting.withService(RouterService, TestRouterService),
+  ] },
+});
+const app = yield* runtime.app();
+appRoot = app.root;
+const db = ServiceName.make("db");
+yield* app.start({ services: [db] });
+const result = yield* app.storage.reset({ services: [db], scope: { kind: "service" } }).pipe(
+  Effect.provideService(LandoTesting.LandoEventService.EventPublicationObserver, (event) => Effect.sync(() => {
+    if (event._tag === "message.info" && typeof event.body === "string" &&
+      event.body.startsWith("Deleting db storage at /var/lib/mysql")) {
+      boundary.push("notice");
+    }
+  })),
+);
+expect(boundary).toEqual(["notice", "delete"]);
+expect(result.storage.reset).toMatchObject([
+  { mounts: [{ service: "db", target: "/var/lib/mysql" }], previous: "removed", fresh: "created" },
+]);
+
+const run = (argv: readonly string[]) => Effect.promise(async () => {
+  const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+  let exitCode = 0;
+  await runCli({
+    argv,
+    rootUrl: "",
+    context: {
+      cwd,
+      env: {
+        LANDO_USER_CONF_ROOT: join(context.testDir, "conf"),
+        LANDO_USER_DATA_ROOT: join(context.testDir, "data"),
+        LANDO_USER_CACHE_ROOT: join(context.testDir, "cache"),
+      },
+      io,
+      providerRegistry: Layer.succeed(LandoCore.RuntimeProviderRegistry, registry),
+      serviceLayers: [Layer.succeed(RouterService, TestRouterService)],
+      setExitCode: (code) => { exitCode = code; },
+    },
+  });
+  return { exitCode, stdout: io.stdout(), stderr: io.stderr() };
+});
+const reset = ["storage:reset", "-s", "db", "--path", "/var/lib/mysql"];
+const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Union([CommandResultEnvelope, StreamFrame])));
+const envelopeOf = (stdout: string) => {
+  const output = decodeOutput(stdout.trim().split(String.fromCharCode(10)).at(-1));
+  if (!("_tag" in output)) return output;
+  if (output._tag !== "result") throw new TypeError("Expected a terminal result frame.");
+  return output.envelope;
+};
+const unconfirmed = yield* run([...reset, "--format=json"]);
+expect(unconfirmed.exitCode).toBe(1);
+expect(envelopeOf(unconfirmed.stdout)).toMatchObject({
+  ok: false, error: { _tag: "CommandConfirmationError", reason: "non-interactive" },
+});
+expect(boundary).toEqual(["notice", "delete"]);
+
+for (const fault of ["typed", "defect"] as const) {
+  yield* app.start({ services: [db] });
+  applyFault = fault;
+  const failed = yield* run([...reset, "-y", "--format=json"]);
+  applyFault = undefined;
+  expect(failed.exitCode).toBe(1);
+  const envelope = envelopeOf(failed.stdout);
+  if (envelope.ok) throw new TypeError("Expected a failed reset result.");
+  expect(envelope.error?._tag).toBe(fault === "typed" ? "ProviderUnavailableError" : "LandoInternalError");
+  expect(envelope.error?.remediation).toContain("\`lando start\`");
+  expect(envelope.error?.remediation).not.toContain("lando storage:reset");
+  expect(envelope.error?.context).toMatchObject({ storageDeleted: [expect.any(String)] });
+}
+
+yield* Effect.promise(() => Bun.write(join(cwd, ".lando.yml"), "{ invalid YAML"));
+for (const selection of [[], ["--service="]]) {
+  const missing = yield* run(["storage:reset", ...selection, "--format=json"]);
+  expect(missing.exitCode).toBe(2);
+  expect(envelopeOf(missing.stdout)).toMatchObject({
+    command: "app:storage:reset", ok: false,
+    error: { _tag: "CommandInputValidationError", field: "service", message: expect.stringContaining("--service") },
+  });
+}
+for (const { flag, args } of [
+  { flag: ["--reset", "storage"].join("-"), args: [] },
+  { flag: ["--reset", "storage", "at"].join("-"), args: ["/path"] },
+]) {
+  const retired = yield* run(["rebuild", flag, ...args, "--format=json"]);
+  expect(retired.exitCode).toBe(2);
+  expect(envelopeOf(retired.stdout)).toMatchObject({
+    command: "app:rebuild", ok: false, error: { _tag: "UnknownCliFlagError", flag },
+  });
+}
+const invalid = yield* run(["storage:reset", "-s", "db", "--path", "/a b", "-y"]);
+expect(invalid.exitCode).toBe(1);
+// Rerun advice quotes the path for the host shell: POSIX single quotes, Windows double quotes.
+const quotedPath = process.platform === "win32" ? '"/a b"' : "'/a b'";
+expect(invalid.stderr).toContain("lando storage:reset -s db --path " + quotedPath);`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-exact-paths" render={false} reason="Preserve repeated and space-containing paths in the typed result">
+    <Step name="create-disposable-app">
+      <Run runtime="library" displayCode="" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: reset-paths",
+  "services:",
+  "  files:",
+  "    type: compose",
+  "    image: alpine",
+  "    volumes:",
+  "      - /a b",
+  "      - /second",
+  "      - /third",
+  "",
+].join(String.fromCharCode(10))));
+const [{ StreamFrame, StorageResetAppResult }] = yield* Effect.promise(() => Promise.all([import("@lando/core/schema")]));
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(StreamFrame));
+for (const { paths, reset, kept } of [
+  { paths: [], reset: ["/a b", "/second", "/third"], kept: [] },
+  { paths: ["--path", "/a b", "--path", "/second"], reset: ["/a b", "/second"], kept: ["/third"] },
+]) {
+  const run = yield* context.runCli(["storage:reset", "-s", "files", ...paths, "-y", "--format=json"]);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  const frame = decode(run.stdout.trim().split(String.fromCharCode(10)).at(-1));
+  if (frame._tag !== "result" || !frame.envelope.ok) throw new TypeError("Expected a successful reset frame.");
+  const result = Schema.decodeUnknownSync(StorageResetAppResult)(frame.envelope.result);
+  expect(result.storage.reset.flatMap(({ mounts }) => mounts.map(({ target }) => target)).sort()).toEqual(reset);
+  expect(result.storage.kept.flatMap(({ mounts }) => mounts.map(({ target }) => target))).toEqual(kept);
+}`} />
+    </Step>
+  </Scenario>
+
+## See which volumes a reset keeps
+
+Without `--path`, Lando keeps the following volumes for the named services. If more than one reason applies, the report shows the first match.
+
+| `reason` | Kept volume |
+| --- | --- |
+| `cache` | A cache volume, such as a package download cache. |
+| `global` | A persisted volume labeled `scope: global`, such as data migrated from an earlier installation. New data declarations with this scope are refused. |
+| `subpath` | A volume a named service mounts only a subdirectory of. |
+| `home` | A named service's persisted home directory. |
+| `shared` | A volume a service you didn't name also mounts. Generated companions and prepare jobs count with their owning service. |
+
+Bind mounts and files in your app directory aren't part of a reset. If none of the selected services' volumes can be reset, Lando refuses with `nothing-to-reset`.
+
+## Reset the volume at one path
+
+Add `--path` to reset only the volume mounted at that exact container path. Repeat the flag to reset more than one path.
+
+```sh
+lando storage:reset -s db --path /var/lib/mysql
+```
+
+You can target a persisted home directory or a shared volume by path. Lando removes the app containers that hold the selected volume so it can delete the volume and start those services again. Other volumes of the named services show as `not-targeted`.
+
+The path must be the mount point of a whole volume. A path with nothing mounted at it fails with `target-not-mounted`. A bind mount, tmpfs mount, file Lando generates (such as a PHP service's `ini:` file), volume subpath, cache, or `scope: global` volume fails with `target-not-resettable`.
+
+## Check what changed
+
+In the disposable app above, write a row to `db` and a key to `cache`, then reset `db`:
+
+```sh
+lando --format=json mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('reset me');"
+lando --format=json redis-cli set kept yes
+lando storage:reset -s db -y --format=json
+lando --format=json mysql -N -e 'SHOW TABLES'
+lando --format=json redis-cli get kept
+```
+
+The MySQL output no longer lists `notes`. The Redis output still contains `yes`.
+
+  <Scenario id="reset-keeps-other-services-data" layer="e2e" timeout={600000} render>
+    <Step name="start">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"[\\s\\S]*\"name\":\\s*\"cache\"" } }} />
+    </Step>
+    <Step name="write-markers">
+      <Run command={`lando --format=json mysql -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('reset me');"`} />
+      <Verify command="lando --format=json mysql -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "\"stdout\":\\s*\"notes\\\\n\"" } }} />
+      <Verify command="lando --format=json redis-cli set kept yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"OK\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="Export and snapshot use the same database before the reset removes its volume">
+      <Step name="export-before-reset">
+        <Run command="lando db:export before-reset.sql.gz --service db" />
+      </Step>
+      <Step name="snapshot-before-reset">
+        <Verify command="lando db:snapshot --label before-reset --service db --format=json" expect={{ stdout: { regex: "\"snapshotId\":\\s*\"[^\"]+\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="reset-db">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+    </Step>
+    <Step name="check-markers">
+      <Verify command="lando --format=json mysql -N -e 'SHOW TABLES'" expect={{ stdout: { regex: "\"stdout\":\\s*\"\"" } }} />
+      <Verify command="lando --format=json redis-cli get kept" expect={{ stdout: { regex: "\"stdout\":\\s*\"yes\\\\n\"" } }} />
+    </Step>
+    <Hidden reason="A compatible snapshot seeds the fresh volume and restores the original SQL row">
+      <Step name="seed-after-reset">
+        <Verify command="lando db:seed --snapshot before-reset --service db --format=json" expect={{ stdout: { regex: "\"seedStatus\":\\s*\"seeded\"" } }} />
+        <Verify command="lando --format=json mysql -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "\"stdout\":\\s*\"reset me\\\\n\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+## Seed a fresh database from a snapshot
+
+Take the snapshot before resetting and seed before anything writes to the new database. Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the image or server version changed, use a dump from `lando db:export` instead. See [Seed a fresh database](../tooling/db-import-export.mdx#seed-a-fresh-database).
+
+## Recover from a reset failure
+
+If the error names a container still holding the volume, stopping it isn't enough: a stopped container retains its mounts. If it's an app service, follow the error's advice to reconcile with `lando start` or include that service in the reset. If it's a container you created outside Lando, remove it with your runtime. For a Lando data helper, wait for the data operation to finish. If Lando still can't determine what holds the volume, run `lando doctor`.
+
+If the reset reports a confirmed or possible deletion or a new volume, fix the reported failure and run `lando start`. Repeating the reset could delete a fresh volume. In JSON, the final frame reports these cases in `envelope.error.context.storageDeleted`, `storageDeleteUnconfirmed`, and `storageCreated`, respectively.
+</Guide>

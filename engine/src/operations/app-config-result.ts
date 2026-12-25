@@ -1,10 +1,12 @@
 import {
+  ConfigAffectedPaths,
   LandofileShape,
   LandofileSourceDocument,
   LandofileSourceProjection,
   LandofileSourceValue,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { ConfigDescribeResultSchema } from "../config-write/key-schema.ts";
 
 export const HostEventAppStatus = Schema.Struct({
   event: Schema.String,
@@ -32,6 +34,7 @@ const write = { filePath: Schema.String, dryRun: Schema.optionalKey(Schema.Boole
 const fullView = { path: Schema.optionalKey(Schema.Never), subcommand: Schema.optionalKey(Schema.Never) };
 
 export const AppConfigResultSchema = Schema.Union([
+  ConfigDescribeResultSchema,
   Schema.Struct({
     app: metadata.app,
     source: Schema.Literal("resolved"),
@@ -83,20 +86,23 @@ export const AppConfigResultSchema = Schema.Union([
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("set"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     value: LandofileSourceValue,
-    changed: Schema.Literal(true),
+    changed: Schema.Boolean,
   }),
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("unset"),
+    affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
     changed: Schema.Boolean,
   }),
   Schema.Struct({
     ...write,
     subcommand: Schema.Literal("edit"),
-    changed: Schema.Literal(true),
+    changed: Schema.Boolean,
+    merged: Schema.Boolean,
     valid: Schema.Literal(true),
   }),
   Schema.Struct({

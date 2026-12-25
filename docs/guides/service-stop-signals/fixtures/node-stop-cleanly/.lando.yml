@@ -1,0 +1,15 @@
+name: node-stop-cleanly
+primary: manager
+services:
+  manager:
+    type: node:22
+    command: ["npm", "run", "start"]
+    environment:
+      STOP_NAME: manager
+    readiness: test -f /app/ready-manager.txt
+  shell:
+    type: node:22
+    command: node server.mjs
+    environment:
+      STOP_NAME: shell
+    readiness: test -f /app/ready-shell.txt

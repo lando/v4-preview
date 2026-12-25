@@ -1,0 +1,14 @@
+name: selector-paths
+primary: web
+services:
+  web:
+    type: "node:22"
+    environment:
+      APP_ENV: dev
+      x.dotted: dotted-value
+      "0": zero-key
+tooling:
+  test:
+    service: web
+    cmds:
+      - echo first

@@ -4,22 +4,28 @@ Lando builds containerized local development environments without requiring Dock
 Define your services, development tools, local URLs, and HTTPS certificates in
 a `.lando.yml` file, then start the environment with `lando start`.
 
-This repository is the experimental v4 rewrite of [Lando](https://lando.dev).
-**Public Alpha 1 is not an official Lando release or production-ready.** Commands,
-APIs, and configuration may change without migration support. Use the Alpha to
-try the new version and report what breaks.
+This is the Lando 4 preview repository, where [alpha and beta releases](https://github.com/lando/v4-preview/releases) ship.
+It will merge into [lando/core](https://github.com/lando/core), and plugins will move to their own repositories.
+Release status and install limits are recorded in
+[Alpha install and bug reports](./docs/alpha-install-and-bug-reports.md).
 
-## Install the Alpha
+## Install
 
-Download the latest `v4.0.0-dev.N` prerelease from
-[Releases](https://github.com/AaronFeledy/core4/releases). Binaries are available
-for Linux, macOS, and Windows on x64 and ARM64. They are unsigned; installers and
-self-update are not available in this Alpha.
+Lando 4 is in Alpha. Install it from a GitHub prerelease:
 
-Download your platform's binary and `SHA256SUMS`, then follow the
-[installation instructions](./docs/alpha-install-and-bug-reports.md) to verify
-the checksum and put `lando` on PATH. Check that `lando` resolves to the Alpha
-binary, especially if you also have Lando 3 installed:
+1. Open the [Releases page](https://github.com/lando/v4-preview/releases) and find
+   the latest `v4.0.0-dev.N` prerelease.
+2. Download the binary for your platform and `SHA256SUMS`.
+3. Verify the checksum with the commands for your platform in
+   [Get a v4.0.0-dev.N binary and run setup](./docs/alpha-install-and-bug-reports.md#option-1-github-dev-prerelease-all-six-platforms).
+4. [Put the binary on PATH](./docs/guides/install/path-and-setup.mdx) as `lando`.
+
+Alpha binaries are unsigned. The `get.lando.dev` installer scripts and signed
+release artifacts are [not available yet](./docs/alpha-install-and-bug-reports.md#installers-and-update-manifests-not-yet-available),
+so don't pipe that URL into a shell.
+
+Check that `lando` resolves to the new binary, especially if you also have
+Lando 3 installed:
 
 ```sh
 lando version
@@ -28,9 +34,9 @@ lando version
 Lando manages its own Podman runtime, so you do not need to install a container
 runtime separately.
 
-**Intel Mac limitation:** the managed provider is not supported on Intel Macs in
-this Alpha. Check the [platform guidance](./docs/alpha-install-and-bug-reports.md#choose-setup-for-your-platform)
-before continuing.
+**Intel Mac limitation:** the managed provider is not supported on Intel Macs.
+Install and start Docker Desktop first, then choose Docker when setup asks. See
+the [platform guidance](./docs/alpha-install-and-bug-reports.md#choose-setup-for-your-platform).
 
 Run setup and follow the prompts:
 
@@ -62,12 +68,11 @@ lando init
 
 Choose **Drupal**, use `drupal-demo` as the app name, and keep the remaining
 defaults for this example. Lando writes `.lando.yml` into the current directory.
-Start the services, download Drupal and its project-local Drush, then find the
-app URL:
+Run `lando start` to download Drupal and project-local Drush on first start.
+Run `lando info` to find the app URL:
 
 ```sh
 lando start
-lando drupal-scaffold
 lando info
 ```
 
@@ -77,7 +82,7 @@ Drupal site is not installed yet. Continue with the
 [Drupal guide](./docs/guides/recipes/drupal-workflow.mdx) to install the site or
 bring in an existing project's data.
 
-When you finish, stop the environment without deleting its data:
+When you finish, stop the environment. Its containers and data stay, and the next `lando start` picks up where you left off:
 
 ```sh
 lando stop
@@ -92,6 +97,9 @@ lando stop
   and [Landofile guides](./docs/guides/landofile/).
 - **Run project commands:** add [tooling](./docs/guides/tooling/) for commands inside your services.
 - **Find a command or option:** use the [CLI reference](./docs/reference/commands.mdx).
+- **Stay current:** during Alpha, replace the binary by hand from a newer dev
+  prerelease. `lando update` reads a signed channel manifest that is not published
+  yet. See [Update channels and manifests](./docs/guides/update/channels-and-manifests.mdx).
 
 ## Extend Lando
 
@@ -109,14 +117,17 @@ Lando 4 is a Bun and TypeScript monorepo built on Effect. Read the
 [contributor source map](./docs/contributing/repository.md) for source builds,
 package boundaries, tests, and compiled binaries, then follow the repository
 conventions in [AGENTS.md](./AGENTS.md). You do not need the contributor toolchain
-to use a prebuilt Alpha binary.
+to use a prebuilt binary.
 
 ## Get help and report bugs
 
-Search [existing issues](https://github.com/AaronFeledy/core4/issues) before filing
+Search [existing issues](https://github.com/lando/v4-preview/issues) before filing
 a new one. Include the command, its output, your platform and provider, and
 `lando doctor` results. The [bug report checklist](./docs/alpha-install-and-bug-reports.md#bug-report-checklist)
 lists useful diagnostics. Remove secrets and credentials before sharing logs.
+
+To report a security vulnerability, follow [SECURITY.md](./SECURITY.md) instead
+of opening a public issue.
 
 ## License
 

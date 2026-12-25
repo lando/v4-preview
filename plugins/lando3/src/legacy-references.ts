@@ -54,13 +54,6 @@ const commandFindings = (text: string): readonly Finding[] => {
         if (has("-s|--service"))
           review("Legacy lando rebuild scopes a service.", "Use lando rebuild --service <svc>.");
         break;
-      case "logs":
-        if (has("-t|--timestamps"))
-          review(
-            "Lando 4 logs has no timestamps flag.",
-            "Use lando logs --service <svc> without -t/--timestamps.",
-          );
-        break;
       case "version":
         if (has("--all|-a|--component|-c"))
           review(
@@ -129,7 +122,9 @@ export const legacyReferenceDiagnostics = (
         }
         return;
       case "sequence":
-        value.items.forEach((item, index) => visit(item.value, [...path, index]));
+        value.items.forEach((item, index) => {
+          visit(item.value, [...path, index]);
+        });
         return;
       case "scalar": {
         if (typeof value.value !== "string") return;

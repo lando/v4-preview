@@ -4,7 +4,7 @@ interface LiveRegionOutput {
   readonly commitScrollback: (text: string) => void;
   readonly rememberScrollback: (text: string) => void;
   readonly noteInPlaceOutput?: () => void;
-  readonly suspendOutput?: (chunk: string | Uint8Array, write: () => void) => void;
+  readonly suspendOutput?: (chunk: string | Uint8Array, write: () => void) => void | Promise<void>;
 }
 
 const MAX_RETAINED_CHARACTERS = 256 * 1024;
@@ -12,6 +12,7 @@ const MAX_RETAINED_CHARACTERS = 256 * 1024;
 class RendererOutputJournal {
   readonly #io: RendererNarrationIO;
   #active: LiveRegionOutput | undefined;
+  #releaseHeld: (() => void) | undefined;
   #retained: string[] = [];
   #retainedCharacters = 0;
 
@@ -19,21 +20,33 @@ class RendererOutputJournal {
     this.#io = io;
   }
 
-  writeOutput(chunk: string | Uint8Array, write: () => void, terminal: boolean): void {
-    if (terminal && this.#active?.suspendOutput !== undefined) {
-      this.#active.suspendOutput(chunk, write);
-      return;
-    }
+  /** Resolves after `write` ran; a pending full-tail terminal transition delays it. */
+  writeOutput(chunk: string | Uint8Array, write: () => void, terminal: boolean): void | Promise<void> {
+    this.#releaseHeld?.();
+    if (terminal && this.#active?.suspendOutput !== undefined)
+      return this.#active.suspendOutput(chunk, write);
     write();
   }
 
+  /** A notice from outside the narration: what the narration holds is written first. */
   writeStderr(text: string): void {
+    this.#releaseHeld?.();
+    this.writeNarration(text);
+  }
+
+  /** A line the narration itself writes. It must not release the lines that narration holds. */
+  writeNarration(text: string): void {
     if (this.#active !== undefined) {
       this.#active.commitScrollback(text);
       return;
     }
     this.#remember(text);
     this.#io.writeStderr(text);
+  }
+
+  /** Narration holding lines back registers their release, which runs before any payload or notice. */
+  holdNarration(release: (() => void) | undefined): void {
+    this.#releaseHeld = release;
   }
 
   attach(output: LiveRegionOutput): void {

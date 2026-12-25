@@ -3,26 +3,12 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
-
-import { Clock, Effect, Schema } from "effect";
-
-import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
-import {
-  AppPlan,
-  CurrentExecutableAppPlan,
-  type LandofileShape,
-  type PluginManifest,
-  type ProviderCapabilities,
-} from "@lando/sdk/schema";
-import { CacheService, type FileSystem } from "@lando/sdk/services";
-import type { Context } from "effect";
-
-import { type LandofileIncludeSource, getLandofileIncludeSources } from "@lando/landofile/include-provenance";
 import { presentLandofileLayers } from "@lando/landofile/layers";
-import {
-  type LandofileReferencedFile,
-  getLandofileReferencedFiles,
-} from "@lando/landofile/load-expression-provenance";
+import type {
+  LandofileIncludeSource,
+  LandofileProvenance,
+  LandofileReferencedFile,
+} from "@lando/landofile/provenance";
 import {
   type VersionConstraintEntry,
   evaluateVersionConstraints,
@@ -30,18 +16,32 @@ import {
   isVersionConstraintSkipped,
 } from "@lando/landofile/version-constraint";
 import { sha256Hex } from "@lando/sdk/digest";
-import { routerEnabled } from "../config/router-config.ts";
+import { CacheError, type LandofileFormConflictError, isErrnoCode } from "@lando/sdk/errors";
+import {
+  CurrentExecutableAppPlan,
+  type LandofileShape,
+  type PluginManifest,
+  type ProviderCapabilities,
+} from "@lando/sdk/schema";
+
+import { CacheService, type FileSystem } from "@lando/sdk/services";
+import type { Context } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import { GitHostCheck, readGitDirectories, sameGitDirectories } from "../planner/git-host-checks.ts";
 import { ShadowHostCheck, canShadowHostPath } from "../planner/shadow-host-checks.ts";
+import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { CORE_VERSION } from "../version.ts";
 import { canonicalCacheJson, compareFingerprintText } from "./canonical.ts";
 import { appPlanCachePath } from "./paths.ts";
 import { defaultPlanningRuntimeIdentity } from "./planning-runtime.ts";
 
+/** The schema this cache decodes; the compiled-decoder targets must include its AST. */
+export const AppPlanCachePayloadPlan = CurrentExecutableAppPlan;
+
 export const APP_PLAN_CACHE_MAGIC = Buffer.from("LCAP");
 export const APP_PLAN_CACHE_HEADER_BYTES = 44;
 // Bump for serialized-shape or planner-output semantic changes, independently of the package version.
-export const APP_PLAN_CACHE_SCHEMA_VERSION = 39n;
+export const APP_PLAN_CACHE_SCHEMA_VERSION = 100n;
 
 interface AppPlanCachePayload {
   readonly schemaVersion: number;
@@ -55,11 +55,22 @@ interface AppPlanCachePayload {
 }
 
 export interface AppPlanCacheKeyInput {
+  readonly dataRoot?: string | undefined;
+  readonly dataName?: string;
+  readonly kind?: "user" | "scratch" | "global";
   readonly hostProvider: string;
   readonly appRoot: string;
+  /** Invoking host identity; its ids enter the key only when planning renumbers to them. */
+  readonly host?: { readonly uid: string; readonly gid: string } | undefined;
   readonly landofile: LandofileShape;
   readonly providerCapabilities?: ProviderCapabilities;
   readonly pluginManifests: ReadonlyArray<PluginManifest>;
+  readonly pluginImplementations?: readonly {
+    readonly name: string;
+    readonly source: string;
+    readonly realpath: string;
+    readonly identity: string;
+  }[];
   readonly sourceFingerprint?: AppPlanSourceFingerprint;
   readonly planningRuntime?: string;
   readonly hostHome?: string;
@@ -107,7 +118,7 @@ const readIncludeLockChecksums = (path: string): Promise<ReadonlyArray<string>> 
 
 export const readAppPlanSourceFingerprint = (
   appRoot: string,
-  landofile?: LandofileShape,
+  provenance?: LandofileProvenance | undefined,
 ): Effect.Effect<AppPlanSourceFingerprint, CacheError | LandofileFormConflictError> =>
   presentLandofileLayers(appRoot).pipe(
     Effect.flatMap((layers) =>
@@ -123,8 +134,8 @@ export const readAppPlanSourceFingerprint = (
             ),
             includeLockfileHash: await readOptionalHash(includeLockfilePath),
             includedFragmentShas: await readIncludeLockChecksums(includeLockfilePath),
-            referencedFiles: landofile === undefined ? [] : getLandofileReferencedFiles(landofile),
-            includeSources: landofile === undefined ? [] : getLandofileIncludeSources(landofile),
+            referencedFiles: provenance?.referencedFiles ?? [],
+            includeSources: provenance?.includeSources ?? [],
           };
         },
         catch: (cause) =>
@@ -154,7 +165,47 @@ const compareManifests = (
 ): number =>
   compareFingerprintText(a.name, b.name) || compareFingerprintText(a.version, b.version) || a.api - b.api;
 
+/**
+ * The provider capabilities whose answer decides whether a cached plan still applies.
+ *
+ * Every capability a planner reads lands in one of three places:
+ *
+ * - Derivation input: the read changes a plan field (a service's environment, aliases, a
+ *   project-user mapping, a generated job's Compose knobs, the host-proxy extension). It belongs
+ *   here, so a reader whose provider answers differently misses the cache and plans again, instead
+ *   of receiving a field its provider cannot realize.
+ * - Planning refusal: `serviceLogSources` changes no field, but planning refuses a required log file
+ *   for either purpose and nothing re-runs that refusal for a cached plan. It belongs here too.
+ * - Admission only: the read refuses a plan the provider cannot create. It stays out of the key,
+ *   because plan content does not depend on it, and `assertPlanCreateAdmission` re-runs it for
+ *   every plan, cached or fresh.
+ *
+ * Two reads are keyed elsewhere on purpose: a service type's capability-dependent resolution is
+ * already carried by the resolved service in `serviceInputs`, and the file-sync selection facts
+ * live in `fileSyncCacheInput` beside the selection they feed.
+ */
+const providerDerivationFacts = (capabilities: ProviderCapabilities, host: AppPlanCacheKeyInput["host"]) => {
+  const { composeKnobs, hostProxy } = capabilities;
+  return {
+    projectUserMapping: capabilities.projectUserMapping,
+    bindOwnership: capabilities.bindOwnership,
+    // A clone's stop signal and whether Compose config files are read both key off composeSpec.
+    composeSpec: capabilities.composeSpec,
+    serviceLogSources: capabilities.serviceLogSources,
+    hostReachability: capabilities.hostReachability,
+    sharedCrossAppNetwork: capabilities.sharedCrossAppNetwork,
+    hostProxy: hostProxy ?? null,
+    // Sorted so a declaration's order is not key material; `supported` alone is a derivation input
+    // (a generated job's restart knob and a clone's stop signal), while `withheld` is remediation.
+    composeKnobs: composeKnobs === undefined ? null : { supported: [...composeKnobs.supported].sort() },
+    ...(capabilities.projectUserMapping === "image-renumber" && host !== undefined
+      ? { hostUid: host.uid, hostGid: host.gid }
+      : {}),
+  };
+};
+
 export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
+  const pluginImplementations = input.pluginImplementations ?? [];
   // Keep registry list order out of the cache key for equivalent manifests.
   const sortedManifests = input.pluginManifests.map(normalizeManifest).sort(compareManifests);
   return sha256(
@@ -165,8 +216,15 @@ export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
       planningRuntime: input.planningRuntime ?? defaultPlanningRuntimeIdentity(),
       hostHome: input.hostHome ?? homedir(),
       appRoot: input.appRoot,
+      dataRoot: input.dataRoot,
+      dataName: input.dataName ?? input.landofile.name ?? "app",
+      kind: input.kind ?? "user",
       hostProvider: input.hostProvider,
       landofile: input.landofile,
+      providerDerivationFacts:
+        input.providerCapabilities === undefined
+          ? null
+          : providerDerivationFacts(input.providerCapabilities, input.host),
       sourceFingerprint:
         input.sourceFingerprint === undefined
           ? null
@@ -185,6 +243,16 @@ export const deriveAppPlanCacheKey = (input: AppPlanCacheKeyInput): string => {
       ].sort(),
       versionConstraints: input.versionConstraints ?? [],
       pluginManifests: sortedManifests,
+      ...(pluginImplementations.length === 0
+        ? {}
+        : {
+            pluginImplementations: [...pluginImplementations].sort(
+              (a, b) =>
+                compareFingerprintText(a.name, b.name) ||
+                compareFingerprintText(a.source, b.source) ||
+                compareFingerprintText(a.realpath, b.realpath),
+            ),
+          }),
       config: input.config ?? null,
       serviceInputs: input.serviceInputs ?? input.landofile.services ?? {},
       appFeatureEnv: input.appFeatureEnv ?? {},
@@ -217,28 +285,17 @@ const decode = (bytes: Uint8Array): AppPlanCachePayload | null => {
   }
 };
 
-const withDerivedRouteRequirements = (plan: CurrentExecutableAppPlan): CurrentExecutableAppPlan => {
-  if (plan.routes.length === 0 || !routerEnabled(plan)) return plan;
-
-  const current = plan.requires?.globalServices ?? [];
-  if (current.includes("traefik")) return plan;
-
-  return {
-    ...plan,
-    requires: {
-      ...plan.requires,
-      globalServices: [...current, "traefik"],
-    },
-  };
-};
-
-const versionConstraintsUsable = (entries: ReadonlyArray<VersionConstraintEntry>): boolean => {
+const versionConstraintsUsable = (
+  entries: ReadonlyArray<VersionConstraintEntry>,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean => {
   const evaluation = evaluateVersionConstraints(entries, CORE_VERSION);
   if (evaluation.invalid.length > 0) return false;
-  return evaluation.unsatisfied.length === 0 || isVersionConstraintSkipped(process.env);
+  return evaluation.unsatisfied.length === 0 || isVersionConstraintSkipped(env);
 };
 
 export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly cacheRoot: string;
   readonly appName: string;
@@ -267,7 +324,13 @@ export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
   if (payload === null) return null;
   if (payload.landoVersion !== CORE_VERSION || payload.key !== input.key) return null;
   if (!isVersionConstraintEntryArray(payload.versionConstraints)) return null;
-  if (!versionConstraintsUsable(payload.versionConstraints)) return null;
+  if (
+    !versionConstraintsUsable(
+      payload.versionConstraints,
+      input.env ?? (yield* HostExecutionDefaults)?.env ?? { ...process.env },
+    )
+  )
+    return null;
   if (!Schema.is(Schema.Array(ShadowHostCheck))(payload.shadowHostChecks)) return null;
   for (const check of payload.shadowHostChecks) {
     if ((yield* canShadowHostPath(check.path, input.fileSystem)) !== check.shadowed) return null;
@@ -278,7 +341,7 @@ export const readCachedAppPlan = Effect.fnUntraced(function* (input: {
     if (!sameGitDirectories(current, check.directories)) return null;
   }
   return yield* Effect.try({
-    try: () => withDerivedRouteRequirements(Schema.decodeUnknownSync(CurrentExecutableAppPlan)(payload.plan)),
+    try: () => Schema.decodeUnknownSync(AppPlanCachePayloadPlan)(payload.plan),
     catch: (cause) =>
       new CacheError({
         message: `Cached app plan at ${path} failed schema decode.`,
@@ -295,7 +358,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
   readonly appName: string;
   readonly appRoot: string;
   readonly key: string;
-  readonly plan: AppPlan;
+  readonly plan: CurrentExecutableAppPlan;
   readonly versionConstraints?: ReadonlyArray<VersionConstraintEntry>;
   readonly now?: () => number;
   readonly shadowHostChecks?: readonly ShadowHostCheck[];
@@ -314,7 +377,7 @@ export const writeCachedAppPlan = Effect.fnUntraced(function* (input: {
       shadowHostChecks: input.shadowHostChecks ?? [],
       gitHostChecks: input.gitHostChecks ?? [],
       generatedAtMs,
-      plan: Schema.encodeSync(AppPlan)(input.plan),
+      plan: Schema.encodeSync(CurrentExecutableAppPlan)(input.plan),
     }),
   );
   return path;

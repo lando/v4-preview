@@ -1,12 +1,11 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
-
-import { Effect } from "effect";
-
+import { mountedEntry, mountedFileBytes, mountedMissing } from "@lando/landofile/candidate-root";
 import { assertUnderRoot } from "@lando/landofile/include-guard";
+import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { validationIssue } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 export interface ServiceConfigSource {
   readonly key: "server" | "dir";
@@ -14,6 +13,26 @@ export interface ServiceConfigSource {
   readonly source: string;
   readonly digest: string;
 }
+
+// A recipe candidate's files are mounted in memory; every other path is on disk.
+const kindOf = async (path: string): Promise<{ readonly file: boolean; readonly directory: boolean }> => {
+  const mounted = mountedEntry(path);
+  if (mounted === undefined) {
+    const found = await stat(path);
+    return { file: found.isFile(), directory: found.isDirectory() };
+  }
+  if (mounted.kind === "missing") throw mountedMissing(path);
+  return { file: mounted.kind === "file", directory: mounted.kind === "directory" };
+};
+const entriesOf = async (directory: string): Promise<readonly string[]> => {
+  const mounted = mountedEntry(directory);
+  if (mounted === undefined) return readdir(directory);
+  if (mounted.kind !== "directory") throw mountedMissing(directory);
+  return mounted.names;
+};
+const canonicalOf = (path: string): Promise<string> =>
+  mountedEntry(path) === undefined ? realpath(path) : kindOf(path).then(() => path);
+const bytesOf = async (path: string): Promise<Uint8Array> => mountedFileBytes(path) ?? (await readFile(path));
 
 export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
   readonly appRoot: string;
@@ -29,7 +48,7 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
       new LandofileValidationError({
         message: `${issue} ${message}`,
         remediation: "Use a readable source inside the app and a path relative to the app root.",
-        file: `${input.appRoot}/.lando.yml`,
+        file: input.appRoot,
         issues: [validationIssue(["services", input.serviceName, "config", key], message)],
       });
     const io = <A>(path: string, operation: () => Promise<A>): Effect.Effect<A, LandofileValidationError> =>
@@ -49,7 +68,7 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
           ),
       });
     const fileDigest = (path: string, entry: string): Effect.Effect<string, LandofileValidationError> =>
-      io(entry, () => readFile(path)).pipe(Effect.map((bytes) => sha256Hex(bytes)));
+      io(entry, () => bytesOf(path)).pipe(Effect.map((bytes) => sha256Hex(bytes)));
 
     if (authored.length === 0) {
       return yield* Effect.fail(
@@ -66,9 +85,9 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
       );
     }
     const source = yield* contained(resolve(input.appRoot, authored), authored);
-    const sourceStat = yield* io(authored, () => stat(source));
+    const sourceKind = yield* io(authored, () => kindOf(source));
     const expectedKind = { server: "regular file", dir: "directory" } as const;
-    const correctKind = { server: sourceStat.isFile(), dir: sourceStat.isDirectory() };
+    const correctKind = { server: sourceKind.file, dir: sourceKind.directory };
     if (!correctKind[key]) {
       return yield* Effect.fail(
         validationError(
@@ -82,17 +101,15 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
       relativeDirectory: string,
       ancestors: ReadonlyArray<string>,
     ): Effect.fn.Return<ReadonlyArray<string>, LandofileValidationError> {
-      const entries = yield* io(relativeDirectory || authored, () =>
-        readdir(directory, { withFileTypes: true }),
-      );
+      const entries = yield* io(relativeDirectory || authored, () => entriesOf(directory));
       const records: string[] = [];
-      for (const entry of entries) {
-        const relativeEntry = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
-        const candidate = join(directory, entry.name);
-        const canonical = yield* io(relativeEntry, () => realpath(candidate));
+      for (const name of entries) {
+        const relativeEntry = relativeDirectory ? `${relativeDirectory}/${name}` : name;
+        const candidate = join(directory, name);
+        const canonical = yield* io(relativeEntry, () => canonicalOf(candidate));
         const path = yield* contained(canonical, relativeEntry);
-        const entryStat = yield* io(relativeEntry, () => stat(path));
-        if (entryStat.isDirectory()) {
+        const entryKind = yield* io(relativeEntry, () => kindOf(path));
+        if (entryKind.directory) {
           if (ancestors.includes(path)) {
             return yield* Effect.fail(
               validationError(
@@ -101,7 +118,7 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
             );
           }
           records.push(...(yield* walk(path, relativeEntry, [...ancestors, path])));
-        } else if (entryStat.isFile()) {
+        } else if (entryKind.file) {
           const digest = yield* fileDigest(path, relativeEntry);
           records.push(`${relativeEntry}\0${digest}\n`);
         } else {

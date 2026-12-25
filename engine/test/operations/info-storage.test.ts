@@ -6,6 +6,7 @@ import {
   type ServicePlan,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 import { appMount, plan, runInfo, service, withAppMount } from "./info-storage-fixture.ts";
 
 test("exposes declared storage and full app mount with one selection and inspection", async () => {
@@ -185,18 +186,22 @@ test("omits internal agent and host-proxy mounts from user storage facts", async
     AGENT_SOCKET_CONTAINER_DIR.ssh,
     AGENT_SOCKET_CONTAINER_DIR.gpg,
     "/run/lando/gpg-agent-keys",
+    "/run/lando/host-proxy",
     "/run/lando/host-proxy.sock",
     "/usr/local/bin/lando",
     "/usr/local/bin/xdg-open",
     "/usr/local/bin/open",
   ];
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     environment: {
-      LANDO_HOST_PROXY_SESSION: "session",
       SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock",
       LANDO_GPG_AGENT_SOCKET: "/run/lando/gpg-agent/S.gpg-agent",
       LANDO_GPG_KEYRING: "/run/lando/gpg-agent-keys",
+    },
+    extensions: {
+      ...service.extensions,
+      "@lando/core/host-proxy-transport": { contractDigest: "0123456789abcdef" },
     },
     mounts: targets.map((target) => ({
       type: "volume" as const,
@@ -204,12 +209,12 @@ test("omits internal agent and host-proxy mounts from user storage facts", async
       target: PortablePath.make(target),
       readOnly: true,
     })),
-  };
+  });
   const { row } = await runInfo(
     {
       ...selected,
       mounts: selected.mounts.map((mount) =>
-        mount.target.startsWith("/usr/local") || mount.target === "/run/lando/host-proxy.sock"
+        mount.target.startsWith("/usr/local") || mount.target.startsWith("/run/lando/host-proxy")
           ? {
               type: "bind" as const,
               source: mount.type === "volume" ? mount.store : "internal",
@@ -234,7 +239,7 @@ test("keeps disabled app mounts absent and unavailable tables distinct from obse
 });
 
 test("does not hide a user mount solely because it shares a host-proxy target", async () => {
-  const selected: ServicePlan = {
+  const selected: ServicePlan = makeServicePlanFixture({
     ...service,
     mounts: [
       {
@@ -245,7 +250,7 @@ test("does not hide a user mount solely because it shares a host-proxy target", 
         realization: "passthrough",
       },
     ],
-  };
+  });
   const { row } = await runInfo(selected, {
     status: "present",
     mounts: [{ type: "bind", source: "/host/tool", target: "/usr/local/bin/lando", readOnly: true }],

@@ -1,17 +1,14 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-
+import { makeLandoRuntime } from "@lando/core";
+import { AbsolutePath, type ManagedFile, PortablePath } from "@lando/core/schema";
+import { ManagedFileService } from "@lando/core/services";
 import { Effect } from "effect";
 
-import { makeLandoRuntime } from "@lando/core";
-import { type ManagedFile, PortablePath } from "@lando/core/schema";
-import { ManagedFileService } from "@lando/core/services";
-
 describe("library makeLandoRuntime managed-file surface", () => {
-  test("applies a managed file under an isolated base and re-reads status", async () => {
+  test("applies a managed file under an isolated base and plans no further write", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-lib-mf-base-")));
     const dataRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-lib-mf-data-")));
     const previous = process.env.LANDO_USER_DATA_ROOT;
@@ -28,21 +25,18 @@ describe("library makeLandoRuntime managed-file surface", () => {
             mode: "file",
             format: "text",
             content: { kind: "text", value: "managed by host\n" },
-            base: base as NonNullable<ManagedFile["base"]>,
+            base: AbsolutePath.make(base),
           };
           const applied = yield* Effect.scoped(managed.apply([file]));
-          const status = yield* managed.status;
-          return { applied, status };
+          const plan = yield* managed.plan([file]);
+          return { applied, plan };
         }).pipe(Effect.provide(makeLandoRuntime({ bootstrap: "minimal" }))),
       );
 
       expect(result.applied.entries[0]?.action).toBe("create");
-      expect(
-        result.status.some(
-          (info) =>
-            info.path === "settings.txt" && info.owner === "embedding-host" && info.state === "managed",
-        ),
-      ).toBe(true);
+      expect(result.plan.entries).toEqual([
+        { id: "host:settings", path: PortablePath.make("settings.txt"), action: "skip-unchanged" },
+      ]);
       expect(await readFile(join(base, "settings.txt"), "utf8")).toContain("managed by host");
     } finally {
       if (previous === undefined) {

@@ -1,12 +1,10 @@
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import type { HostPlatform } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import {
   type LoopbackPortReaders,
@@ -35,8 +33,18 @@ const leftover = (port: number): LoopbackPortSnapshot =>
 const healthy = (port: number): LoopbackPortSnapshot =>
   snapshot(port, { listening: true, comm: "rootlessport", kind: "healthy-proxy" });
 
-const foreign = (port: number): LoopbackPortSnapshot =>
-  snapshot(port, { listening: true, comm: "nginx", kind: "foreign" });
+const otherDataRoot = (
+  port: number,
+  ownerRuntimeBinDir = "/other/share/lando/runtime/bin",
+): LoopbackPortSnapshot =>
+  snapshot(port, {
+    listening: true,
+    comm: "rootlessport",
+    kind: "other-data-root-forwarder",
+    ownerRuntimeBinDir,
+    pid: 4242,
+    exe: `${ownerRuntimeBinDir}/rootlessport`,
+  });
 
 const unknown = (port: number): LoopbackPortSnapshot => snapshot(port, { listening: true, kind: "unknown" });
 
@@ -127,7 +135,7 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
     // Then: a single report lists both ports in HTTP-then-TLS order.
     expect(reports).toHaveLength(1);
-    expect(reports[0]?.context.ports).toBe(`${TRAEFIK_HTTP_PORT},${TRAEFIK_HTTPS_PORT}`);
+    expect(reports[0]?.context.ports).toEqual([String(TRAEFIK_HTTP_PORT), String(TRAEFIK_HTTPS_PORT)]);
   });
 
   test("reports leftover TLS without listing the free HTTP port", async () => {
@@ -142,7 +150,7 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
     // Then: the report names only the TLS port.
     expect(reports).toHaveLength(1);
-    expect(reports[0]?.context.ports).toBe(String(TRAEFIK_HTTPS_PORT));
+    expect(reports[0]?.context.ports).toEqual([String(TRAEFIK_HTTPS_PORT)]);
     expect(reports[0]?.context.ports).not.toContain(String(TRAEFIK_HTTP_PORT));
   });
 
@@ -157,20 +165,6 @@ describe("makeLeftoverProxyPortsCheck", () => {
     const reports = await runCheck(readers);
 
     // Then: leftover-port warning is absent.
-    expect(reports).toEqual([]);
-  });
-
-  test("returns no reports when a foreign process holds the ports", async () => {
-    // Given: nginx is listening on both Traefik loopback ports.
-    const readers = readersFor({
-      [TRAEFIK_HTTP_PORT]: foreign(TRAEFIK_HTTP_PORT),
-      [TRAEFIK_HTTPS_PORT]: foreign(TRAEFIK_HTTPS_PORT),
-    });
-
-    // When: the doctor contribution runs.
-    const reports = await runCheck(readers);
-
-    // Then: a foreign holder is not a leftover-proxy warning.
     expect(reports).toEqual([]);
   });
 
@@ -263,7 +257,7 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
     // Then: one warn names only the persisted HTTP port.
     expect(reports).toHaveLength(1);
-    expect(reports[0]?.context.ports).toBe(String(chosenPair.httpPort));
+    expect(reports[0]?.context.ports).toEqual([String(chosenPair.httpPort)]);
     expect(reports[0]?.context.ports).not.toContain(String(TRAEFIK_HTTP_PORT));
   });
 
@@ -279,7 +273,7 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
     // Then: a single report lists both persisted ports in HTTP-then-TLS order.
     expect(reports).toHaveLength(1);
-    expect(reports[0]?.context.ports).toBe(`${chosenPair.httpPort},${chosenPair.httpsPort}`);
+    expect(reports[0]?.context.ports).toEqual([String(chosenPair.httpPort), String(chosenPair.httpsPort)]);
   });
 
   test("does not warn when leftover is only on last-fallback ports", async () => {
@@ -312,24 +306,24 @@ describe("makeLeftoverProxyPortsCheck", () => {
     expect(reports).toEqual([]);
   });
 
-  test("does not warn when a foreign or unknown holder occupies persisted ports", async () => {
-    // Given: nginx and an unknown holder occupy the persisted pair.
+  test("does not warn when an unidentified holder occupies persisted ports", async () => {
+    // Given: listeners that are not rootlessport occupy the persisted pair.
     const readers = readersFor({
-      [chosenPair.httpPort]: foreign(chosenPair.httpPort),
+      [chosenPair.httpPort]: unknown(chosenPair.httpPort),
       [chosenPair.httpsPort]: unknown(chosenPair.httpsPort),
     });
 
     // When: the doctor contribution runs against the persisted pair.
     const reports = await runCheck(readers, "linux", chosenPair);
 
-    // Then: foreign and unknown holders are not leftover-proxy warnings.
+    // Then: unidentified holders are not leftover-proxy warnings.
     expect(reports).toEqual([]);
   });
 
-  test("probes occupied-hop ports from the acquisition file without an override", async () => {
-    // Given: persisted occupied-hop 8080/8443 on disk; leftover on 8080 and last-fallback 38080.
+  test("probes fallback ports from the acquisition file without an override", async () => {
+    // Given: persisted fallback 8080/8443 on disk; leftover on 8080 and last-fallback 38080.
     const acquisition = withAcquisitionFile({
-      mode: "occupied-hop",
+      mode: "fallback",
       httpPort: 8080,
       httpsPort: 8443,
     });
@@ -346,7 +340,7 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
       // Then: leftover is the persisted HTTP port, not last-fallback 38080.
       expect(reports).toHaveLength(1);
-      expect(reports[0]?.context.ports).toBe("8080");
+      expect(reports[0]?.context.ports).toEqual(["8080"]);
       expect(reports[0]?.context.ports).not.toContain(String(TRAEFIK_HTTP_PORT));
     } finally {
       acquisition.cleanup();
@@ -375,9 +369,97 @@ describe("makeLeftoverProxyPortsCheck", () => {
 
       // Then: leftover is the bind hop, not the advertised 80/443 listen ports.
       expect(reports).toHaveLength(1);
-      expect(reports[0]?.context.ports).toBe("8080");
+      expect(reports[0]?.context.ports).toEqual(["8080"]);
     } finally {
       acquisition.cleanup();
+    }
+  });
+  test("reports another data root live forwarder without leftover kill remediation", async () => {
+    const ownerBin = "/home/user/.local/share/lando-other/runtime/bin";
+    const readers = readersFor({
+      [TRAEFIK_HTTP_PORT]: otherDataRoot(TRAEFIK_HTTP_PORT, ownerBin),
+      [TRAEFIK_HTTPS_PORT]: free(TRAEFIK_HTTPS_PORT),
+    });
+
+    const thisRoot = mkdtempSync(join(tmpdir(), "lando-leftover-this-"));
+    try {
+      const reports = await runCheck(readers, "linux", undefined, thisRoot);
+
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatchObject({
+        name: "proxy-loopback-ports",
+        status: "warn",
+        severity: "warn",
+        runtimeStatus: "other-data-root-forwarder",
+        runtime: { running: true },
+      });
+      expect(reports[0]?.context.ports).toEqual([String(TRAEFIK_HTTP_PORT)]);
+      expect(reports[0]?.context.ownerRuntimeBinDir).toBe(ownerBin);
+      const remediation = joinedSolutions(reports[0]?.solutions ?? []);
+      expect(remediation).toContain("Another Lando data root");
+      expect(remediation).toContain(ownerBin);
+      expect(remediation).not.toContain("lando global:stop");
+      expect(remediation).not.toContain("terminate the leftover");
+      expect(remediation).not.toContain("lando setup");
+    } finally {
+      rmSync(thisRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps leftover kill remediation when exe is under this runtimeBinDir", async () => {
+    const readers = readersFor({
+      [TRAEFIK_HTTP_PORT]: leftover(TRAEFIK_HTTP_PORT),
+      [TRAEFIK_HTTPS_PORT]: free(TRAEFIK_HTTPS_PORT),
+    });
+    const thisRoot = mkdtempSync(join(tmpdir(), "lando-leftover-ours-"));
+    try {
+      const reports = await runCheck(readers, "linux", undefined, thisRoot);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.runtimeStatus).toBe("leftover-rootlessport");
+      const remediation = joinedSolutions(reports[0]?.solutions ?? []);
+      expect(remediation).toContain("lando global:stop");
+      expect(remediation).toContain("rootlessport");
+    } finally {
+      rmSync(thisRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("emits both leftover and other-data-root reports when ports differ in origin", async () => {
+    const ownerBin = "/var/tmp/other-lando/runtime/bin";
+    const readers = readersFor({
+      [TRAEFIK_HTTP_PORT]: leftover(TRAEFIK_HTTP_PORT),
+      [TRAEFIK_HTTPS_PORT]: otherDataRoot(TRAEFIK_HTTPS_PORT, ownerBin),
+    });
+
+    const reports = await runCheck(readers);
+    expect(reports).toHaveLength(2);
+    expect(reports[0]?.runtimeStatus).toBe("leftover-rootlessport");
+    expect(reports[0]?.context.ports).toEqual([String(TRAEFIK_HTTP_PORT)]);
+    expect(reports[1]?.runtimeStatus).toBe("other-data-root-forwarder");
+    expect(reports[1]?.context.ports).toEqual([String(TRAEFIK_HTTPS_PORT)]);
+    const otherRemediation = joinedSolutions(reports[1]?.solutions ?? []);
+    expect(otherRemediation).not.toContain("lando global:stop");
+  });
+
+  test("system reader classifies other-root exe via runtimeBinDir from makeLandoPaths", async () => {
+    const seen: Array<string | undefined> = [];
+    const ownerBin = "/isolated/other/runtime/bin";
+    const readers: LoopbackPortReaders = {
+      readPort: async (port, _platform, _role, runtimeBinDir) => {
+        seen.push(runtimeBinDir);
+        if (port === TRAEFIK_HTTP_PORT) return otherDataRoot(port, ownerBin);
+        return free(port);
+      },
+    };
+    const thisRoot = mkdtempSync(join(tmpdir(), "lando-leftover-derive-"));
+    try {
+      const reports = await runCheck(readers, "linux", undefined, thisRoot);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen[0]).toBe(join(thisRoot, "runtime", "bin"));
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.runtimeStatus).toBe("other-data-root-forwarder");
+    } finally {
+      rmSync(thisRoot, { recursive: true, force: true });
     }
   });
 });

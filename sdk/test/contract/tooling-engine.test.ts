@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Stream } from "effect";
-
 import { ToolingExecError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -20,16 +18,14 @@ import {
   ContractFailure,
   type ToolingEngineContractHarness,
   type ToolingEngineUnderTest,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
   makeToolingEngineContractSuite,
   runToolingEngineContractSuite,
 } from "@lando/sdk/test";
+import { Effect, Stream } from "effect";
 
 const providerId = ProviderId.make("contract");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "tooling-engine.contract",
-  runtime: 4 as const,
-};
 
 const stubCapabilities = {
   artifactBuild: false,
@@ -46,7 +42,6 @@ const stubCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -57,44 +52,26 @@ const stubCapabilities = {
   routeProvider: false,
   tlsCertificates: "none" as const,
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "none" as const,
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const baseServicePlan = (name: string): ServicePlan =>
+  makeServicePlanFixture({ name: ServiceName.make(name), type: "node", provider: providerId });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
+const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("tooling-contract"),
     name: "tooling-contract",
     slug: "tooling-contract",
     root: AbsolutePath.make("/tmp/tooling-contract"),
     provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
-};
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+  });
 
 interface RecordingProvider {
   readonly provider: RuntimeProviderShape;
@@ -116,21 +93,20 @@ const makeRecordingProvider = (
     platform: "linux",
     capabilities: stubCapabilities,
     isAvailable: Effect.succeed(true),
-    planSetup: () => Effect.die("not used"),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () => Effect.die("not used"),
     pullArtifact: () => Effect.die("not used"),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: () => Effect.succeed({ kind: "destroyed" as const }),
-    removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    bringDown: () =>
+      Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+    bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: (_target, command) => {
       const index = calls.length;
       calls.push(command.command);
@@ -146,10 +122,13 @@ const makeRecordingProvider = (
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     locateVolume: () => Effect.die("not used"),
+    volumeHolders: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Stream.empty,
+    exportVolume: () => Stream.empty,
+    importVolume: () => Effect.void,
     exportArtifact: () => Stream.empty,
     importArtifact: () => Effect.die("not used"),
   };
@@ -212,7 +191,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
   engine,
   okScenario: {
     invocation: okInvocation,
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     makeProvider: () =>
       makeRecordingProvider([
         { exitCode: 0, stdout: "one\n", stderr: "" },
@@ -230,7 +209,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
       service: "web",
       commands: [["echo", "first"], ["false"], ["echo", "never"]],
     },
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     makeProvider: () =>
       makeRecordingProvider([
         { exitCode: 0, stdout: "first\n", stderr: "" },
@@ -242,7 +221,7 @@ const makeHarness = (engine: ToolingEngineUnderTest): ToolingEngineContractHarne
   },
   execErrorScenario: {
     invocation: { tool: "empty", commands: [] },
-    plan: makePlan([baseServicePlan("web", true)]),
+    plan: makePlan([baseServicePlan("web")]),
     provider: makeRecordingProvider([]).provider,
   },
 });
@@ -265,7 +244,7 @@ describe("ToolingEngine contract", () => {
         behaviorTags: ["serviceExec"],
         interruptionProbe: {
           invocation: { tool: "sleep", service: "web", commands: [["sleep"]] },
-          plan: makePlan([baseServicePlan("web", true)]),
+          plan: makePlan([baseServicePlan("web")]),
           provider: {
             ...makeRecordingProvider([]).provider,
             exec: () => Effect.never,
@@ -276,7 +255,7 @@ describe("ToolingEngine contract", () => {
         },
         redactionProbe: {
           invocation: { tool: "build", service: "web", commands: [["echo", "ok"]] },
-          plan: makePlan([baseServicePlan("web", true)]),
+          plan: makePlan([baseServicePlan("web")]),
           // The provider never echoes the secret back into stdout/stderr.
           makeProvider: () => makeRecordingProvider([{ exitCode: 0, stdout: "ok\n", stderr: "" }]),
           secretValue: secret,

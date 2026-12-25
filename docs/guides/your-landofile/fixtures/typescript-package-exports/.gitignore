@@ -1,0 +1,7 @@
+# The synthetic package is the fixture. Track only its two files.
+!node_modules/
+node_modules/*
+!node_modules/fixture-exports/
+node_modules/fixture-exports/*
+!node_modules/fixture-exports/package.json
+!node_modules/fixture-exports/entry.js

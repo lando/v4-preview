@@ -2,16 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
-import { Schema } from "effect";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { composeServicePlan } from "./compose-harness.ts";
 
 export const nativeListenPortSuite = (input: {
   readonly serviceType: ServiceType;
   readonly variable: string;
   readonly defaultPort: number;
-  readonly serverCommand?: string;
+  /** Launcher that runs the daemon beside an authored option file, without its flags. */
+  readonly optionFileLauncher?: readonly string[];
   readonly startupCommand?: string;
+  /** Command a catalog image gets with no authored port, server file, or extraArgs. */
+  readonly idleCommand?: readonly string[];
   readonly reservedPorts?: readonly number[];
 }) => {
   const type = input.serviceType.id;
@@ -29,7 +31,8 @@ export const nativeListenPortSuite = (input: {
     test("keeps the published listener when no port is authored", async () => {
       const result = await plan({});
       expect(result.environment[input.variable]).toBe(String(input.defaultPort));
-      if (input.startupCommand === undefined) expect(result.command).toBeUndefined();
+      if (input.idleCommand !== undefined) expect(result.command).toEqual([...input.idleCommand]);
+      else if (input.startupCommand === undefined) expect(result.command).toBeUndefined();
       else expect(result.command?.[0]).toBe(input.startupCommand);
     });
     test.each([{ port }, { port, environment: { [input.variable]: String(port) } }])(
@@ -45,6 +48,9 @@ export const nativeListenPortSuite = (input: {
           expect(result.endpoints).toContainEqual(
             expect.objectContaining({ port: 15672, name: "management" }),
           );
+        }
+        if (result.healthcheck?.target !== undefined) {
+          expect(result.healthcheck.target.port).toBe(port);
         } else {
           expect(JSON.stringify(result.healthcheck?.command)).toContain(String(port));
         }
@@ -94,7 +100,7 @@ export const nativeListenPortSuite = (input: {
       );
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") {
-        expect(result.failure).toBeInstanceOf(ServiceTypeError);
+        if (!(result.failure instanceof ServiceTypeError)) throw new Error("expected ServiceTypeError");
         expect(result.failure.issues).toEqual([
           {
             path: ["environment", input.variable],
@@ -168,18 +174,18 @@ export const nativeListenPortSuite = (input: {
       expect(result.entrypoint).toEqual(["custom-entrypoint"]);
       expect(result.command).toBeUndefined();
     });
-    if (input.serverCommand !== undefined) {
-      const serverCommand = input.serverCommand;
+    if (input.optionFileLauncher !== undefined) {
+      const launcher = input.optionFileLauncher;
       test.each([{ port }, { port, environment: { [input.variable]: String(port) } }])(
         "makes the authored port beat an option file for %j",
         async (definition) => {
           const result = await plan({ ...definition, config: { server: "config/my.cnf" } });
-          expect(result.command).toEqual([serverCommand, `--port=${port}`]);
+          expect(result.command).toEqual([...launcher, `--port=${port}`]);
         },
       );
       test("pins the default port when mounting an option file without port:", async () => {
         const result = await plan({ config: { server: "config/my.cnf" } });
-        expect(result.command).toEqual([serverCommand, `--port=${input.defaultPort}`]);
+        expect(result.command).toEqual([...launcher, `--port=${input.defaultPort}`]);
       });
       test.each(["command", "entrypoint"])(
         "does not append option-file port flags to authored %s",

@@ -1,5 +1,9 @@
-import { Effect, Schema } from "effect";
-
+import { posix } from "node:path";
+import { Schema } from "effect";
+import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
+import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
+import { withDefaultKey } from "./default-key.ts";
+import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { PortablePath } from "./primitives.ts";
 
 // ==== Planned mounts ==========================================================
@@ -25,6 +29,10 @@ const originField = Schema.optionalKey(MountOrigin).annotate({
 export const BindMountPlan = Schema.Struct({
   type: Schema.Literal("bind").annotate({ description: "Mount kind." }),
   source: Schema.String.annotate({ description: "Host path." }),
+  sourceIdentity: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Optional host source identity included in container create fingerprints; replacing the source requires a remount even when its path is unchanged.",
+  }),
   target: PortablePath.annotate({ description: "Mount point inside the container." }),
   readOnly: Schema.Boolean.annotate({ description: "Whether the container sees the mount read-only." }),
   createHostPath: Schema.optionalKey(Schema.Boolean).annotate({
@@ -46,6 +54,10 @@ export const BindMountPlan = Schema.Struct({
   mountKey: Schema.optionalKey(Schema.String).annotate({
     description: "File-sync correlation key, present exactly when the mount is accelerated.",
   }),
+  syncOwner: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Service whose file-sync session and volume realize this accelerated bind; absent means this service's own.",
+  }),
   origin: originField,
   relativeTo: Schema.optionalKey(Schema.Literal("app")).annotate({
     description: "app when the source was resolved from the app root, so isolation can rebase or drop it.",
@@ -57,6 +69,41 @@ export const BindMountPlan = Schema.Struct({
 });
 export type BindMountPlan = typeof BindMountPlan.Type;
 
+/**
+ * Fresh-volume root ownership and permission intent applied once by the
+ * provider when a Lando-created volume is fresh.
+ */
+export const VolumeRootInitialization = Schema.Union([
+  Schema.Struct({
+    owner: Schema.Literal("each-writer").annotate({
+      description: "Initialize the root as 0:0 mode 1777 so any process can create entries in it.",
+    }),
+  }),
+  Schema.Struct({
+    owner: Schema.Literal("user").annotate({
+      description:
+        "Give the fresh volume tree to a container user (explicit when `user` is set, otherwise the service container's effective non-root process identity).",
+    }),
+    user: Schema.optionalKey(Schema.NonEmptyString).annotate({
+      description:
+        "Explicit container user name or numeric uid[:gid] principal. When omitted, the provider resolves the service container's effective user (and skips root services).",
+    }),
+    mode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o7777 })).annotate({
+      description:
+        "POSIX permission bits applied to the volume root directory (for example 0770, 0775, or 0755).",
+    }),
+    mountParents: Schema.optionalKey(Schema.Array(PortablePath)).annotate({
+      description:
+        "Canonical parent directories of nested mounts strictly below this volume target, created before ownership is applied.",
+    }),
+  }),
+]).annotate({
+  identifier: "VolumeRootInitialization",
+  description:
+    "Fresh-volume root ownership and permission intent applied once by the provider when a Lando-created volume is fresh.",
+});
+export type VolumeRootInitialization = typeof VolumeRootInitialization.Type;
+
 /** A named data store mounted into the container. */
 export const VolumeMountPlan = Schema.Struct({
   type: Schema.Literal("volume").annotate({ description: "Mount kind." }),
@@ -65,6 +112,10 @@ export const VolumeMountPlan = Schema.Struct({
   readOnly: Schema.Boolean.annotate({ description: "Whether the container sees the mount read-only." }),
   subpath: Schema.optionalKey(Schema.String).annotate({
     description: "Path within the data store to mount instead of its root.",
+  }),
+  initialization: Schema.optionalKey(VolumeRootInitialization).annotate({
+    description:
+      "Fresh-volume root ownership and permission intent applied once by the provider on creation.",
   }),
   origin: originField,
 });
@@ -82,7 +133,45 @@ export const TmpfsMountPlan = Schema.Struct({
 });
 export type TmpfsMountPlan = typeof TmpfsMountPlan.Type;
 
-export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan]);
+/** Largest inline mount content, measured in UTF-8 bytes. */
+const INLINE_MOUNT_MAX_BYTES = 64 * 1024;
+
+/** Permission bits an inline mount may carry: read and execute only, never write. */
+const INLINE_MOUNT_MODE_BITS = 0o555;
+
+const inlineContentBytes = (content: string): number => new TextEncoder().encode(content).length;
+
+/**
+ * A read-only file Lando writes from planned text. Providers bind an immutable,
+ * content-addressed private copy kept per app, provider, and container. Every
+ * start reuses that copy, so a writable one is unrepresentable.
+ */
+export const InlineMountPlan = Schema.Struct({
+  type: Schema.Literal("inline").annotate({ description: "Mount kind." }),
+  target: PortablePath.annotate({ description: "File path inside the container." }),
+  content: Schema.String.pipe(
+    Schema.check(
+      Schema.makeFilter((content) => isWellFormedUtf16(content), {
+        message: "Inline mount content must be well-formed UTF-8 text",
+      }),
+      Schema.makeFilter((content) => inlineContentBytes(content) <= INLINE_MOUNT_MAX_BYTES, {
+        message: "Inline mount content must not exceed 64 KiB of UTF-8 text",
+      }),
+    ),
+  ).annotate({ description: "UTF-8 file content, at most 64 KiB." }),
+  mode: Schema.Int.pipe(
+    Schema.check(
+      Schema.makeFilter((mode) => mode >= 0o400 && (mode & ~INLINE_MOUNT_MODE_BITS) === 0, {
+        message: "Inline mount mode must be owner-readable permission bits with no write bits (0400-0555)",
+      }),
+    ),
+  ).annotate({ description: "File permission bits: owner-readable, never writable." }),
+  readOnly: Schema.Literal(true).annotate({ description: "Inline files are always read-only." }),
+  origin: originField,
+});
+export type InlineMountPlan = typeof InlineMountPlan.Type;
+
+export const MountPlan = Schema.Union([BindMountPlan, VolumeMountPlan, TmpfsMountPlan, InlineMountPlan]);
 export type MountPlan = typeof MountPlan.Type;
 
 // ==== Data stores =============================================================
@@ -91,7 +180,9 @@ export type MountPlan = typeof MountPlan.Type;
 /**
  * Storage scope — drives auto-naming for named volumes.
  */
-export const StorageScope = Schema.Literals(["service", "app", "global"]);
+export const StorageScope = Schema.Literals(["service", "app", "global"]).annotate({
+  description: "Lifetime that owns a named store: one service, the whole app, or every app on the host.",
+});
 export type StorageScope = typeof StorageScope.Type;
 
 /**
@@ -103,13 +194,16 @@ export const DataStorePlan = Schema.Struct({
   scope: StorageScope,
   /** Storage kind; `cache` stores are cross-app shared dependency caches. */
   kind: Schema.Literals(["data", "cache"]).pipe(
-    Schema.withDecodingDefaultKey(Effect.sync(() => "data" as const)),
+    withDefaultKey("data", { description: "Data store or cross-app shared dependency cache." }),
   ),
   /** Cache identity when `kind` is `cache`. */
   key: Schema.optionalKey(Schema.String),
   /** Driver (provider-specific; `null` = default). */
   driver: Schema.optionalKey(Schema.String),
   driverOpts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}).annotate({
+  description:
+    "Named persistent storage in an application plan, including its ownership scope and whether it holds application data or a shared dependency cache.",
 });
 export type DataStorePlan = typeof DataStorePlan.Type;
 
@@ -150,6 +244,21 @@ export const duplicateMountTarget = (mounts: ReadonlyArray<MountPlan>): string |
   return undefined;
 };
 
+/**
+ * Whether a mount at container path `outer` covers `inner`: the same path or one
+ * of its ancestors, compared after POSIX normalization.
+ */
+export const mountTargetCovers = (outer: string, inner: string): boolean => {
+  const ancestor = posix.normalize(outer).replace(/\/+$/u, "");
+  const path = posix.normalize(inner).replace(/\/+$/u, "");
+  return ancestor === path || path.startsWith(`${ancestor}/`);
+};
+
+export const canonicalMountEntry = (entry: string): string =>
+  entry === "" || entry.split("/").includes("..")
+    ? entry
+    : posix.normalize(entry).replace(/\/+$/u, "") || "/";
+
 /** Excludes left after exact `includes` entries cancel them. */
 export const effectiveExcludes = (bind: Pick<BindMountPlan, "excludes" | "includes">): readonly string[] => {
   const includes = new Set(bind.includes ?? []);
@@ -159,23 +268,33 @@ export const effectiveExcludes = (bind: Pick<BindMountPlan, "excludes" | "includ
 /**
  * Ordered sync ignores for an accelerated bind: its effective excludes, the
  * relative target of every other mount beneath it, then `.git` unless included.
+ *
+ * Sync engines match a pattern without `/` at every depth and any other pattern
+ * from the root. Excludes and `.git` keep that rule; a mount covers one path, so
+ * its single-name target is written `/name`.
  */
 export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): readonly string[] => {
   const includes = new Set(bind.includes ?? []);
   const ignores = new Set(effectiveExcludes(bind));
+  const vcsIgnores = VCS_SYNC_IGNORES.filter((entry) => !includes.has(entry));
+  const everyDepth = new Set([...ignores, ...vcsIgnores]);
   const prefix = `${bind.target.replace(/\/+$/u, "")}/`;
   for (const mount of service.mounts) {
-    if (mount !== bind && mount.target.startsWith(prefix)) ignores.add(mount.target.slice(prefix.length));
+    if (mount === bind || !mount.target.startsWith(prefix)) continue;
+    const target = mount.target.slice(prefix.length);
+    ignores.add(target.includes("/") || everyDepth.has(target) ? target : `/${target}`);
   }
-  for (const entry of VCS_SYNC_IGNORES) {
-    if (!includes.has(entry)) ignores.add(entry);
-  }
+  for (const entry of vcsIgnores) ignores.add(entry);
   return [...ignores];
 };
 
 /** Shared file-sync volume naming used by the planner and providers. */
 export const fileSyncVolumeName = (appName: string, serviceName: string, mountKey: string): string =>
   `${appName}-${serviceName}-${mountKey}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+
+/** The service whose file-sync session realizes an accelerated bind: its `syncOwner`, else the mounting service. */
+export const fileSyncOwner = (serviceName: string, bind: Pick<BindMountPlan, "syncOwner">): string =>
+  bind.syncOwner ?? serviceName;
 
 /** One accelerated bind's expected file-sync session, derived from the plan alone. */
 export interface PlannedFileSyncSession {
@@ -190,7 +309,10 @@ export interface PlannedFileSyncSession {
 /**
  * The single derivation of the sessions an app's accelerated binds need. The
  * planner builds `AppPlan.fileSync` from it and verifiers compare against it.
- * A bind marked accelerated without a `mountKey` yields `undefined`.
+ * A bind that names a `syncOwner` shares that service's session and adds none.
+ * A bind marked accelerated without a `mountKey`, or whose owner is missing
+ * from the plan or has no accelerated bind of the same key and source, yields
+ * `undefined`.
  */
 export const plannedFileSyncSessions = (plan: {
   readonly name: string;
@@ -201,6 +323,18 @@ export const plannedFileSyncSessions = (plan: {
     for (const mount of service.mounts) {
       if (mount.type !== "bind" || mount.realization !== "accelerated") continue;
       if (mount.mountKey === undefined) return undefined;
+      if (mount.syncOwner !== undefined) {
+        const owned = plan.services[mount.syncOwner]?.mounts.some(
+          (candidate) =>
+            candidate.type === "bind" &&
+            candidate.realization === "accelerated" &&
+            candidate.syncOwner === undefined &&
+            candidate.mountKey === mount.mountKey &&
+            candidate.source === mount.source,
+        );
+        if (owned !== true) return undefined;
+        continue;
+      }
       sessions.push({
         service: serviceName,
         mountKey: mount.mountKey,
@@ -212,4 +346,80 @@ export const plannedFileSyncSessions = (plan: {
     }
   }
   return sessions;
+};
+
+// ==== File-sync session coverage ==============================================
+// Structural verification shared by the engine and providers.
+
+export type FileSyncCoverageEntry = Pick<FileSyncPlan, "session">;
+
+/** Plan shape required to verify accelerated session coverage. */
+export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "name" | "root"> & {
+  readonly services: Readonly<Record<string, MountListOwner>>;
+  readonly fileSync: ReadonlyArray<FileSyncCoverageEntry>;
+};
+
+/**
+ * True when every accelerated bind has exactly one matching session and no
+ * extras or duplicates, with exact derived ignores from
+ * {@link plannedFileSyncSessions}. Providers may pass realpath-aware
+ * `pathEquals`; the default is string equality.
+ */
+export const hasStructuralFileSyncCoverage = (
+  plan: FileSyncCoveragePlan,
+  options?: {
+    readonly sessions?: ReadonlyArray<FileSyncSessionSpec>;
+    readonly pathEquals?: (left: string, right: string) => boolean;
+  },
+): boolean => {
+  const expected = plannedFileSyncSessions(plan);
+  const sessions = options?.sessions ?? plan.fileSync.map((entry) => entry.session);
+  const pathEquals = options?.pathEquals ?? ((left: string, right: string) => left === right);
+  if (
+    expected === undefined ||
+    expected.length === 0 ||
+    sessions.length !== expected.length ||
+    plan.fileSync.length !== expected.length
+  )
+    return false;
+
+  const plannedKeys = new Set<string>();
+  for (const entry of plan.fileSync) {
+    const key = `${entry.session.service}/${entry.session.mountKey}`;
+    if (
+      plannedKeys.has(key) ||
+      !expected.some(
+        (mount) => mount.service === entry.session.service && mount.mountKey === entry.session.mountKey,
+      )
+    )
+      return false;
+    plannedKeys.add(key);
+  }
+  const seen = new Set<string>();
+  return sessions.every((session) => {
+    const key = `${session.service}/${session.mountKey}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const mount = expected.find(
+      (candidate) => candidate.service === session.service && candidate.mountKey === session.mountKey,
+    );
+    if (mount === undefined) return false;
+    const expectedExcludes = mount.excludes;
+    return (
+      session.app.kind === "user" &&
+      session.app.id === plan.id &&
+      pathEquals(session.app.root, plan.root) &&
+      session.permissions === undefined &&
+      pathEquals(session.source, mount.source) &&
+      session.mode === "two-way-safe" &&
+      session.excludes.length === expectedExcludes.length &&
+      // Plans recorded before single-name mount targets were anchored hold the bare name.
+      session.excludes.every(
+        (exclude, index) => exclude === expectedExcludes[index] || `/${exclude}` === expectedExcludes[index],
+      ) &&
+      session.target._tag === "volume" &&
+      session.target.name === mount.volumeName &&
+      session.target.path === mount.targetPath
+    );
+  });
 };

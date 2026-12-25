@@ -66,10 +66,43 @@ describe("managed-file ownership markers", () => {
         "",
         "# Run tooling",
         "",
-      ].join("\n"),
+      ].join("\r\n"),
     );
     expect(hasFileMarker("text", content, "owner:skill")).toBe(true);
-    expect(stripFileMarker("text", content, "owner:skill")).toBe(body.replaceAll("\r\n", "\n"));
+    // Adopting returns the exact original CRLF bytes (#3077).
+    expect(stripFileMarker("text", content, "owner:skill")).toBe(body);
+  });
+
+  test("stripping a marker preserves mixed endings around it and an unterminated last line", () => {
+    const frontmatter = "---\r\nname: lando\n---\r\n";
+    const body = "\r\n# Run tooling\nLast line";
+    const content = `${frontmatter}# lando-generated:owner:skill\r\n${body}`;
+
+    expect(stripFileMarker("text", content, "owner:skill")).toBe(frontmatter + body);
+    expect(stripFileMarker("text", content, "owner:other")).toBe(content);
+  });
+
+  test("CRLF env file round-trips through compose and strip byte for byte (#3077)", () => {
+    const body = "APP_ENV=local\r\nAPP_DEBUG=true\r\n";
+    const content = composeFileContent("env", "owner:env", body);
+    expect(content).toContain("\r\nAPP_ENV=local\r\n");
+    expect(stripFileMarker("env", content, "owner:env")).toBe(body);
+  });
+
+  test("frontmatter-only text keeps frontmatter first and round-trips", () => {
+    const body = "---\r\ntitle: x\r\n---\r\n";
+    const content = composeFileContent("text", "owner:skill", body);
+    expect(content.startsWith(body)).toBe(true);
+    expect(stripFileMarker("text", content, "owner:skill")).toBe(body);
+  });
+
+  test("BOM stays first and unterminated CRLF body gains a CRLF terminator", () => {
+    const bomBody = "\uFEFFA=1\r\n";
+    const bomContent = composeFileContent("env", "owner:env", bomBody);
+    expect(bomContent.startsWith("\uFEFF# lando-generated:owner:env")).toBe(true);
+    expect(stripFileMarker("env", bomContent, "owner:env")).toBe(bomBody);
+    const unterminated = composeFileContent("env", "owner:env", "A=1\r\nB=2");
+    expect(unterminated.endsWith("B=2\r\n")).toBe(true);
   });
 
   test("block helpers preserve user content surrounding a managed region", () => {

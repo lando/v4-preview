@@ -2,7 +2,7 @@
  * `LEGACY` Landofile parse mode.
  *
  * The Lando 3 dialect is read here and nowhere else: quoted and block scalars,
- * populated flow collections, anchors, bounded aliases, and arbitrary tags kept
+ * populated flow collections, anchors, bounded aliases, and value tags kept
  * as data, with a source span on every node. `mode: "legacy"` is a required
  * literal so no v4 caller can fall into this dialect by default, and the v4
  * parser in `../parser.ts` keeps every restriction it has today.
@@ -64,7 +64,6 @@ export const parseLegacyLandofile = (
   });
 
 export {
-  isLegacyTagged,
   LEGACY_TAGGED,
   type LegacyAliasNode,
   type LegacyDocument,
@@ -78,7 +77,8 @@ export {
   type LegacySequenceNode,
   type LegacySourcePosition,
   type LegacySourceSpan,
-  type LegacyTagged,
   type LegacyTagOccurrence,
+  type LegacyTagged,
   type LegacyTree,
+  isLegacyTagged,
 } from "./contract.ts";

@@ -3,6 +3,7 @@ import { stripAnsi } from "@lando/renderer/console-layout";
 import type { ServiceHomePlan } from "@lando/sdk/schema";
 import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import { decorated, planned, result, service } from "./info-storage-fixtures.ts";
+import { docSections, sectionRows } from "./ui-document-test-helpers.ts";
 
 test("labels only the retained home target as home in summary and TSV", () => {
   // Given a persisted home alongside another retained store.
@@ -24,12 +25,12 @@ test("labels only the retained home target as home in summary and TSV", () => {
   expect(plain).toContain("web\tmount\t/root\thome\thome-volume\tretained");
   expect(plain).toContain("web\tmount\t/data\tstore\tdata-volume\tretained");
   expect(
-    buildInfoSummary(info).sections[0]?.rows[0]?.fields?.filter((field) => field.label === "home"),
+    sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields?.filter((field) => field.label === "home"),
   ).toEqual([]);
 });
 
 test.each([
-  ["custom-image", undefined, "image comes from your Landofile"],
+  ["custom-image", undefined, "the service uses a custom image"],
   ["no-identity", undefined, "node doesn't declare image users"],
   ["undeclared-user", "alice", "node doesn't know where alice's home is"],
 ] as const)("explains unknown home once for %s on every human surface", (reason, user, explanation) => {
@@ -40,11 +41,11 @@ test.each([
   const text = `not kept automatically · ${explanation} · set services.web.home.path to keep one`;
   // Then all human surfaces carry one calm explanation.
   expect(
-    buildInfoSummary(info).sections[0]?.rows[0]?.fields?.filter((field) => field.label === "home"),
+    sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields?.filter((field) => field.label === "home"),
   ).toEqual([{ label: "home", value: text }]);
   for (const ctx of [
     undefined,
-    { mode: "plain", format: "text", isTTY: false, columns: undefined } as const,
+    { mode: "plain", format: "text", isTTY: false, columns: undefined, colorMode: "auto" } as const,
     decorated(200),
   ]) {
     const rendered = stripAnsi(renderInfoAppResult(info, ctx));
@@ -75,7 +76,9 @@ test("escapes runtime names in unknown home advice", () => {
     }),
   );
   // When rendering the home field, then control text cannot inject rows or styling.
-  const field = buildInfoSummary(info).sections[0]?.rows[0]?.fields?.find((field) => field.label === "home");
+  const field = sectionRows(docSections(buildInfoSummary(info))[0])[0]?.fields?.find(
+    (field) => field.label === "home",
+  );
   expect(field?.value).not.toContain("\n");
   expect(field?.value).not.toContain("\u001b");
 });

@@ -1,97 +1,167 @@
-import type { AppPlan, InternalEndpoint, PublishedEndpoint, ServicePlan } from "@lando/sdk/schema";
-import { containerMountIntent } from "./container-mounts.ts";
-import { ContainerPlanError } from "./container-plan-error.ts";
-import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "./create-fingerprint.ts";
-import { containerHealthcheck, normalizeCommand, normalizeEntrypoint } from "./create-values.ts";
-import { literalServiceEnvironment, requireCurrentCreationPlan } from "./environment-values.ts";
+import { canonicalJson } from "@lando/sdk/digest";
 import {
-  APP_LABEL,
-  APP_ROOT_LABEL,
-  SERVICE_LABEL,
-  containerIntegrationLabels,
-  scratchLabelsForPlan,
-} from "./labels.ts";
-
-import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
+  type AppPlanBase,
+  type AppliedAppPlan,
+  type PublishedEndpoint,
+  appliedPlanRecord,
+  canonicalBindAddress,
+} from "@lando/sdk/schema";
+import { ContainerPlanError } from "./container-plan-error.ts";
+import { containerPortBindings } from "./service-create-request.ts";
 
 export { bindMountStrings, mountSuffix } from "./container-mounts.ts";
-export { ContainerPlanError, normalizeCommand, normalizeEntrypoint };
+export { serviceContainerName } from "./container-name.ts";
+export { commonContainerLabels, containerHostConfigFragment } from "./service-create-request.ts";
+export { ContainerPlanError };
 
-/** Retain earlier service metadata when a provider applies only a subset without reconciliation. */
+export interface MergeAppliedPlanOptions {
+  /**
+   * The incoming plan names every service of the app, so it becomes the whole applied record.
+   * Without it the record merges, carrying previous services the incoming plan does not name.
+   */
+  readonly complete?: boolean;
+}
+
+const retainRecordedPrimary = (plan: AppliedAppPlan): AppliedAppPlan => {
+  const { primaryService } = plan;
+  if (primaryService === undefined || Object.hasOwn(plan.services, primaryService)) return plan;
+  const { primaryService: _primaryService, ...record } = plan;
+  return record;
+};
+
+export { appliedPlanRecord };
+
+/**
+ * Merge two service-keyed records keeping the previous record's key order:
+ * incoming values replace in place, new keys append in incoming order, and
+ * carried keys stay where the previous record put them. A selected apply
+ * therefore never reorders `lando info` or the applied record (#3139).
+ */
+const mergeInPreviousOrder = <V>(
+  previous: Readonly<Record<string, V>>,
+  carried: Readonly<Record<string, V>>,
+  incoming: Readonly<Record<string, V>>,
+): Record<string, V> => {
+  const entries: Array<readonly [string, V]> = [];
+  const seen = new Set<string>();
+  const push = (name: string, value: V) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    entries.push([name, value]);
+  };
+  for (const name of Object.keys(previous)) {
+    if (Object.hasOwn(incoming, name)) push(name, incoming[name] as V);
+    else if (Object.hasOwn(carried, name)) push(name, carried[name] as V);
+  }
+  for (const [name, value] of Object.entries(carried)) push(name, value);
+  for (const [name, value] of Object.entries(incoming)) push(name, value);
+  return Object.fromEntries(entries);
+};
+
+/** `plan` with the authored networks only `other` names, so one teardown covers both definitions. */
+export const withAuthoredNetworksOf = <P extends AppPlanBase>(
+  plan: P,
+  other: AppPlanBase,
+  members?: ReadonlySet<string>,
+): P => {
+  const base = plan.networking ?? other.networking;
+  if (base === undefined) return plan;
+  const networks = plan.networking?.authoredNetworks ?? [];
+  const names = new Set(networks.map((network) => network.name));
+  const added = (other.networking?.authoredNetworks ?? []).filter(
+    (network) =>
+      !network.external &&
+      !names.has(network.name) &&
+      (members === undefined || Object.keys(network.members).some((name) => members.has(name))),
+  );
+  return added.length === 0
+    ? plan
+    : { ...plan, networking: { ...base, authoredNetworks: [...networks, ...added] } };
+};
+
+/** Retain earlier service metadata when a provider applies only a subset of the app. */
 export const mergeAppliedPlan = (
-  previous: AppPlan | undefined,
-  incoming: AppPlan,
-  reconcile: boolean,
-): AppPlan => {
-  if (previous === undefined || reconcile || previous.id !== incoming.id) return incoming;
-  const merged = { ...incoming, services: { ...previous.services, ...incoming.services } };
-  if (
-    previous.valueModel !== 1 &&
-    Object.keys(previous.services).some((name) => !(name in incoming.services))
-  ) {
+  previous: AppPlanBase | undefined,
+  desired: AppPlanBase,
+  options: MergeAppliedPlanOptions = {},
+): AppliedAppPlan => {
+  const incoming = appliedPlanRecord(desired);
+  if (options.complete === true || previous === undefined || previous.id !== incoming.id)
+    return retainRecordedPrimary(incoming);
+  const carried = Object.entries(previous.services).filter(
+    ([name]) => !Object.hasOwn(incoming.services, name),
+  );
+  // Carried routes are appended when the incoming plan does not name them, so an
+  // untouched container keeps the route refs and backend binding it was created
+  // with even beside new per-scheme routes for the selected services.
+  const routes = [...incoming.routes];
+  const routeKeys = routes.map(canonicalJson);
+  const resolveCarriedRouteIndex = (route: AppPlanBase["routes"][number]): number => {
+    const key = canonicalJson(route);
+    const existing = routeKeys.indexOf(key);
+    if (existing >= 0) return existing;
+    routes.push(route);
+    routeKeys.push(key);
+    return routes.length - 1;
+  };
+  const services = Object.fromEntries(
+    carried.map(([name, service]) => {
+      if (service.routes.length === 0) return [name, service];
+      const carriedRefs = service.routes.flatMap((ref) => {
+        const route = previous.routes[ref.index];
+        return route === undefined ? [] : [{ index: resolveCarriedRouteIndex(route) }];
+      });
+      return [name, { ...service, routes: carriedRefs }];
+    }),
+  );
+  const mountedStores = new Set(
+    carried.flatMap(([, service]) =>
+      service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])),
+    ),
+  );
+  const incomingStores = new Set(incoming.stores.map((store) => store.name));
+  const stores = [
+    ...incoming.stores,
+    ...previous.stores.filter((store) => mountedStores.has(store.name) && !incomingStores.has(store.name)),
+  ];
+  // A carried service keeps its sync session and policy, so an accelerated record stays complete.
+  const carriedNames = new Set(carried.map(([name]) => name));
+  const sessionKey = (entry: AppPlanBase["fileSync"][number]) =>
+    `${entry.session.service}/${entry.session.mountKey}`;
+  const incomingSessions = new Set(incoming.fileSync.map(sessionKey));
+  const fileSync = [
+    ...incoming.fileSync,
+    ...previous.fileSync.filter(
+      (entry) => carriedNames.has(String(entry.session.service)) && !incomingSessions.has(sessionKey(entry)),
+    ),
+  ];
+  const carriedPolicies = Object.entries(previous.fileSyncPolicy?.services ?? {}).filter(([name]) =>
+    carriedNames.has(name),
+  );
+  const merged = retainRecordedPrimary({
+    ...withAuthoredNetworksOf(incoming, previous, carriedNames),
+    routes,
+    stores,
+    fileSync,
+    ...(incoming.fileSyncPolicy === undefined || carriedPolicies.length === 0
+      ? {}
+      : {
+          fileSyncPolicy: {
+            ...incoming.fileSyncPolicy,
+            services: mergeInPreviousOrder(
+              previous.fileSyncPolicy?.services ?? {},
+              Object.fromEntries(carriedPolicies),
+              incoming.fileSyncPolicy.services,
+            ),
+          },
+        }),
+    services: mergeInPreviousOrder(previous.services, services, incoming.services),
+  });
+  if (previous.valueModel !== 1 && carried.length > 0) {
     const { valueModel: _valueModel, ...observed } = merged;
     return observed;
   }
   return merged;
-};
-
-/** Container name shared by every provider. `-` is in the allowed class, so sanitizing the joined name matches sanitizing slug and service separately. */
-export const serviceContainerName = (plan: Pick<AppPlan, "slug">, service: string): string =>
-  `lando-${plan.slug}-${service}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
-
-export const envArrayFromRecord = (environment: Readonly<Record<string, string>>): ReadonlyArray<string> =>
-  Object.entries(environment).map(([key, value]) => `${key}=${value}`);
-
-export const serviceEnv = (service: ServicePlan): ReadonlyArray<string> =>
-  envArrayFromRecord(literalServiceEnvironment(service));
-
-export const commonContainerLabels = (
-  plan: AppPlan,
-  service: ServicePlan,
-  extra: Readonly<Record<string, string>> = {},
-): Record<string, string> => {
-  const compose = service.extensions.compose;
-  const labels =
-    typeof compose === "object" && compose !== null && !Array.isArray(compose) && "labels" in compose
-      ? compose.labels
-      : undefined;
-  const userLabels =
-    typeof labels === "object" && labels !== null && !Array.isArray(labels)
-      ? Object.fromEntries(
-          Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-        )
-      : {};
-  const baseLabels = containerIntegrationLabels(service.environment, {
-    ...userLabels,
-    [APP_LABEL]: plan.id,
-    [APP_ROOT_LABEL]: plan.root,
-    [SERVICE_LABEL]: service.name,
-    ...scratchLabelsForPlan(plan),
-    ...extra,
-  });
-  return { ...baseLabels, [CREATE_CONFIG_LABEL]: createConfigFingerprint(plan, service, baseLabels) };
-};
-
-export interface ContainerHostConfigOptions {
-  /** Local endpoint copy for the create body. Does not rewrite desired state. */
-  readonly endpoints?: ReadonlyArray<InternalEndpoint | PublishedEndpoint>;
-}
-
-export const containerPortBindings = (
-  endpoints: ReadonlyArray<PublishedEndpoint>,
-): Record<string, ReadonlyArray<Record<string, string>>> => {
-  const grouped = new Map<string, Array<Record<string, string>>>();
-  for (const endpoint of physicalPublications(endpoints)) {
-    const key = `${endpoint.port}/${endpoint.transport}`;
-    const binding = {
-      HostIp: endpoint.bindAddress,
-      HostPort: endpoint.hostPort === undefined ? "" : String(endpoint.hostPort),
-    };
-    const existing = grouped.get(key);
-    if (existing === undefined) grouped.set(key, [binding]);
-    else existing.push(binding);
-  }
-  return Object.fromEntries(grouped);
 };
 
 export const fingerprintPortBindings = (
@@ -100,7 +170,7 @@ export const fingerprintPortBindings = (
   const parts: string[] = [];
   for (const [key, list] of Object.entries(bindings)) {
     for (const item of list) {
-      parts.push(`${key}@${item.HostIp ?? ""}:${item.HostPort ?? ""}`);
+      parts.push(`${key}@${canonicalBindAddress(item.HostIp ?? "")}:${item.HostPort ?? ""}`);
     }
   }
   return [...new Set(parts)].sort().join("|");
@@ -128,73 +198,4 @@ export const fingerprintInspectPublishPorts = (inspect: unknown): string => {
     });
   }
   return fingerprintPortBindings(normalized);
-};
-
-export const containerExposedPorts = (
-  endpoints: ReadonlyArray<PublishedEndpoint | InternalEndpoint>,
-): Record<string, Record<string, never>> => {
-  return Object.fromEntries(physicalListenerPorts(endpoints).map((key) => [key, {}]));
-};
-
-export const containerHostConfigFragment = (
-  plan: AppPlan,
-  service: ServicePlan,
-  options: ContainerHostConfigOptions = {},
-): Record<string, unknown> => {
-  const portBindings = containerPortBindings(
-    (options.endpoints ?? service.endpoints).flatMap((endpoint) =>
-      endpoint._tag === "published" ? [endpoint] : [],
-    ),
-  );
-  const { binds, mounts, tmpfs } = containerMountIntent(plan, service);
-  const extraHosts = service.hostAliases.map(({ hostname, ip }) => `${hostname}:${ip}`);
-  return {
-    ...(Object.keys(portBindings).length > 0 ? { PortBindings: portBindings } : {}),
-    ...(binds.length > 0 ? { Binds: binds } : {}),
-    ...(mounts.length > 0 ? { Mounts: mounts } : {}),
-    ...(Object.keys(tmpfs).length > 0 ? { Tmpfs: tmpfs } : {}),
-    ...(extraHosts.length === 0 ? {} : { ExtraHosts: extraHosts }),
-  };
-};
-
-export interface ContainerCreateBodyOptions {
-  readonly name?: string;
-  readonly labels?: Readonly<Record<string, string>>;
-  readonly hostConfig?: Record<string, unknown>;
-  readonly networkingConfig?: Record<string, unknown>;
-  readonly onMissingArtifact?: (artifact: ServicePlan["artifact"]) => never;
-  readonly environment?: Readonly<Record<string, string>>;
-}
-
-const missingArtifact = (artifact: ServicePlan["artifact"]): never => {
-  throw new ContainerPlanError("Container create requires a pre-built artifact reference.", { artifact });
-};
-
-export const containerCreateBodyFragment = (
-  plan: AppPlan,
-  service: ServicePlan,
-  options: ContainerCreateBodyOptions = {},
-): Record<string, unknown> => {
-  requireCurrentCreationPlan(plan);
-  const artifact = service.artifact;
-  if (artifact?.kind !== "ref") {
-    return (options.onMissingArtifact ?? missingArtifact)(artifact);
-  }
-  const healthcheck = containerHealthcheck(service.healthcheck, plan, service);
-  const exposedPorts = containerExposedPorts(service.endpoints);
-
-  return {
-    ...(options.name === undefined ? {} : { name: options.name }),
-    Image: artifact.ref,
-    Env: envArrayFromRecord(options.environment ?? literalServiceEnvironment(service)),
-    Cmd: normalizeCommand(service.command),
-    Entrypoint: normalizeEntrypoint(service.entrypoint),
-    WorkingDir: service.workingDirectory,
-    ...(service.user === undefined || service.user === "" ? {} : { User: service.user }),
-    ...(healthcheck === undefined ? {} : { Healthcheck: healthcheck }),
-    ...(Object.keys(exposedPorts).length > 0 ? { ExposedPorts: exposedPorts } : {}),
-    Labels: options.labels ?? commonContainerLabels(plan, service),
-    HostConfig: options.hostConfig ?? containerHostConfigFragment(plan, service),
-    ...(options.networkingConfig === undefined ? {} : { NetworkingConfig: options.networkingConfig }),
-  };
 };

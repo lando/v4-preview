@@ -8,6 +8,7 @@ import {
   snapshotAppFeatureEnv,
 } from "./app-feature-selection.ts";
 import type { ActivationPlan, AppFeatureSelectionInput, OrderedAppFeature } from "./app-feature-types.ts";
+import { decodeAppEndpointDeclarations } from "./endpoint-declaration.ts";
 
 export interface PreparedAppFeature extends ActivationPlan {
   readonly originalDecodedConfig?: Readonly<Record<string, unknown>>;
@@ -34,6 +35,17 @@ export const prepareAppFeatures = Effect.fnUntraced(function* (input: AppFeature
   return { prepared: { features, activations, environment } satisfies PreparedAppComposition, errors };
 });
 
+export const appFeatureCacheInput = ({ config, definition, id, pluginId }: OrderedAppFeature) => ({
+  id,
+  ...(pluginId === undefined ? {} : { pluginId }),
+  priority: definition.priority,
+  ...(definition.activatedBy === undefined ? {} : { activatedBy: definition.activatedBy }),
+  ...(definition.selectors === undefined ? {} : { selectors: definition.selectors }),
+  ...(definition.mutates === undefined ? {} : { mutates: definition.mutates }),
+  ...(definition.requires === undefined ? {} : { requires: definition.requires }),
+  ...(config === undefined ? {} : { config }),
+});
+
 export const declarePreparedAppFeature = Effect.fnUntraced(function* (
   activation: PreparedAppFeature,
   input: AppFeatureSelectionInput,
@@ -45,19 +57,28 @@ export const declarePreparedAppFeature = Effect.fnUntraced(function* (
     return { activation, contributions };
   }
   const config = yield* decodeAppFeatureConfig(feature);
-  const contributions = yield* declare({
-    featureId: feature.id,
-    appName: input.appName,
-    appRoot: input.appRoot,
-    config,
-    selected: input.services.filter((view) => activation.selectedServices.includes(view.serviceName)),
+  const raw = yield* declare(
+    Object.freeze({
+      featureId: feature.id,
+      appName: input.appName,
+      appRoot: input.appRoot,
+      config,
+      selected: Object.freeze(
+        input.services.filter((view) => activation.selectedServices.includes(view.serviceName)),
+      ),
+    }),
+  );
+  const contributions = yield* decodeAppEndpointDeclarations(raw, {
+    feature: feature.id,
+    pluginId: feature.pluginId ?? "unregistered",
+    selected: activation.selectedServices,
   });
   const unselected = Object.keys(contributions).filter((name) => !activation.selectedServices.includes(name));
   if (unselected.length > 0)
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
         feature: feature.id,
-        message: `App feature ${feature.id} declared endpoints for unselected services: ${unselected.join(", ")}.`,
+        message: `App feature ${feature.id} declared endpoints for ${unselected.length} unselected service(s).`,
         remediation: "Return endpoint declarations only for selected services.",
       }),
     );

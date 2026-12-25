@@ -3,6 +3,7 @@ import {
   assertLayerMergeCompleteness,
   mergeLandofiles,
   mergeValues,
+  reset,
   resolveLayerMergeRule,
 } from "@lando/sdk/landofile";
 import {
@@ -16,7 +17,6 @@ import {
   layerMerge,
 } from "@lando/sdk/schema";
 import { Schema, SchemaTransformation } from "effect";
-import "./landofile-route-layer-regressions.test.ts";
 
 test("replaces event steps when a local layer repeats a service", () => {
   // Given inherited steps targeting different services.
@@ -46,21 +46,26 @@ test.each(["cmds", "filters", "entries"])("replaces opaque extension arrays name
 });
 
 test.each([
-  { left: ["a", "b"], right: { a: { condition: "service_healthy" } } },
+  {
+    left: ["a", "b"],
+    right: { a: { condition: "service_healthy" } },
+    expected: { a: { condition: "service_healthy" }, b: { condition: "service_started" } },
+  },
   {
     left: { a: { condition: "service_started" }, b: { condition: "service_started" } },
-    right: [{ service: "a", condition: "service_healthy" }],
+    right: ["a"],
+    expected: { a: { condition: "service_started" }, b: { condition: "service_started" } },
   },
-  { left: [{ service: "a" }, { service: "b" }], right: ["a", "c"] },
-])("projects every dependency spelling across layers %j", ({ left, right }) => {
-  const result = mergeValues(ServiceConfig, left, right, ["dependsOn"]);
-  const expected =
-    Array.isArray(right) && right.includes("c")
-      ? [{ service: "a" }, { service: "b" }, { service: "c" }]
-      : [
-          { service: "a", condition: "service_healthy" },
-          { service: "b", ...(Array.isArray(left) ? {} : { condition: "service_started" }) },
-        ];
+  {
+    left: ["a", "b"],
+    right: ["a", "c"],
+    expected: ["a", "b", "c"],
+  },
+])("projects every dependency spelling across layers %j", ({ left, right, expected }) => {
+  // Given authored Compose dependency spellings (string list or condition map).
+  // When layers merge under depends_on.
+  const result = mergeValues(ServiceConfig, left, right, ["depends_on"]);
+  // Then the merged document stays valid authored Compose input.
   expect(result).toEqual(expected);
 });
 
@@ -71,7 +76,7 @@ test("resolves authored depends_on from the root codec", () => {
       "web",
       "depends_on",
     ]),
-  ).toEqual([{ service: "a" }, { service: "b", condition: "service_healthy" }]);
+  ).toEqual({ a: { condition: "service_started" }, b: { condition: "service_healthy" } });
 });
 
 test("logs match the same default basename id as schema decoding", () => {
@@ -85,6 +90,20 @@ test("logs match the same default basename id as schema decoding", () => {
   ).toEqual([
     { id: "error.log", path: "/tmp/error.log", label: "inherited" },
     { path: "/var/log/access.log" },
+  ]);
+});
+
+test("each inherited named port matches at most one entry in the higher list", () => {
+  const base = [{ name: "web", target: 80, protocol: "udp" }];
+  const local = [
+    { name: "web", target: 81 },
+    { name: "web", target: 82 },
+    { name: "api", target: 83 },
+    { name: "api", target: 84 },
+  ];
+  expect(mergeValues(ServiceConfig, base, local, ["ports"])).toEqual([
+    { name: "web", target: 81, protocol: "udp" },
+    ...local.slice(1),
   ]);
 });
 
@@ -180,7 +199,7 @@ test("published schema artifacts carry serializable collection policies", () => 
   const artifact = JSON.stringify(getJsonSchema("LandofileShape"));
   expect(artifact).toContain('"x-lando-merge"');
   expect(artifact).toContain('"route-match"');
-  expect(artifact).toContain('"filter-name-or-type"');
+  expect(artifact).toContain('"filter-name-or-kind"');
   expect(artifact).not.toContain("lando/schema/LayerMerge");
   expect(JSON.stringify(getEditorJsonSchema("LandofileShape"))).toContain('"x-lando-merge"');
   expect(Schema.decodeUnknownSync(LayerMergeRule)({ kind: "replace" })).toEqual({ kind: "replace" });
@@ -213,4 +232,13 @@ test("explicit properties beat record policies through Suspend", () => {
   );
   expect(resolveLayerMergeRule(root, ["special"]).descriptor).toEqual({ kind: "replace" });
   expect(resolveLayerMergeRule(root, ["other"]).key({ name: "named" })).toBe("named");
+});
+
+test.each(["configs", "secrets"])("a higher layer replaces a top-level %s entry whole", (key) => {
+  const base = {
+    [key]: { swapped: { external: true, name: "x" }, kept: { file: "./b" }, gone: { file: "./c" } },
+  };
+  expect(
+    mergeLandofiles([base, { [key]: { swapped: { file: "./local" }, gone: { file: reset() } } }]),
+  ).toEqual({ [key]: { swapped: { file: "./local" }, kept: { file: "./b" }, gone: {} } });
 });

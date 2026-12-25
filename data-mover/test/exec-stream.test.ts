@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit, Option, Stream } from "effect";
-
 import { DataTransferError } from "@lando/sdk/errors";
 import { persistVerifiedStream } from "@lando/sdk/verified-stream";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 
 import { execStdoutStream } from "../src/exec-stream.ts";
 
@@ -30,7 +29,7 @@ describe("execStdoutStream", () => {
       upstream ? Stream.fail("raw provider failure PRIVATE DATABASE PAYLOAD") : Stream.make({ exitCode: 7 }),
     );
     const exit = await Effect.runPromiseExit(
-      execStdoutStream(source, failedExit, { PGPASSWORD: "lando" }).pipe(Stream.runDrain),
+      execStdoutStream(source, failedExit, ["lando"]).pipe(Stream.runDrain),
     );
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));

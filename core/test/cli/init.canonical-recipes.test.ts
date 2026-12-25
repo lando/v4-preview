@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
-
 import { ServiceName } from "@lando/core/schema";
 import { LandofileService } from "@lando/core/services";
+import { Effect } from "effect";
 
 import {
   BUILTIN_RECIPE_DECOMPOSERS,
@@ -60,11 +59,28 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
-    expectedTooling: ["wp", "composer"],
+    expectedTooling: ["wp", "wp-config", "wp-install", "wp-replace-url", "create-project"],
+  },
+  {
+    recipe: "bedrock",
+    answers: { name: "bedrock-app", php: "8.3", redis: "true" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb" },
+      { name: "cache", type: "redis" },
+    ],
+    expectedTooling: ["wp", "wp-install", "wp-replace-url", "create-project"],
   },
   {
     recipe: "laravel",
-    answers: { name: "laravel-app", php: "8.3", database: "postgres:16", worker: "true" },
+    answers: {
+      name: "laravel-app",
+      php: "8.3",
+      database: "postgres:16",
+      worker: "true",
+      scheduler: "true",
+      redis: "true",
+    },
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
@@ -72,7 +88,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "node", type: "node:22" },
       { name: "worker", type: "php:8.3" },
     ],
-    expectedTooling: ["artisan", "composer", "npm"],
+    expectedTooling: ["artisan", "create-project"],
   },
   {
     recipe: "symfony",
@@ -80,9 +96,8 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
-      { name: "cache", type: "redis" },
     ],
-    expectedTooling: ["console", "composer"],
+    expectedTooling: ["console", "create-project"],
   },
   {
     recipe: "lamp",
@@ -91,7 +106,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["composer", "php"],
+    expectedTooling: ["create-project", "php"],
   },
   {
     recipe: "lemp",
@@ -101,7 +116,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb" },
     ],
-    expectedTooling: ["composer", "php"],
+    expectedTooling: ["create-project", "php"],
   },
   {
     recipe: "drupal",
@@ -110,7 +125,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["drush", "composer", "drupal-scaffold"],
+    expectedTooling: ["drush", "dr", "composer", "phpcs", "phpcbf", "phpstan"],
   },
   {
     recipe: "drupal-cms",
@@ -119,7 +134,41 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["drush", "composer", "drupal-cms-scaffold", "drupal-cms-install"],
+    expectedTooling: ["drush", "dr", "composer", "phpcs", "phpcbf", "phpstan", "drupal-cms-install"],
+  },
+  {
+    recipe: "drupal-contrib",
+    answers: {
+      name: "drupal-contrib-app",
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:18",
+      project: "example",
+    },
+    expectedServices: [
+      { name: "appserver", type: "php:8.5" },
+      { name: "database", type: "postgres:18" },
+      { name: "chrome", type: "compose" },
+    ],
+    expectedTooling: [
+      "drush",
+      "dr",
+      "composer",
+      "drupal-contrib-sync",
+      "phpunit",
+      "phpcs",
+      "phpcbf",
+      "phpstan",
+    ],
+  },
+  {
+    recipe: "wordpress-plugin",
+    answers: { name: "wordpress-plugin-app", php: "8.3", database: "mariadb:11.4", slug: "example" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["wp", "wordpress-plugin-sync", "phpunit"],
   },
   {
     recipe: "node-api",
@@ -128,7 +177,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "api", type: "node:lts" },
       { name: "database", type: "postgres" },
     ],
-    expectedTooling: ["npm", "node"],
+    expectedTooling: ["node"],
   },
   {
     recipe: "backdrop",
@@ -137,7 +186,16 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["bee", "composer", "php"],
+    expectedTooling: ["bee", "create-project", "php"],
+  },
+  {
+    recipe: "craft",
+    answers: { name: "craft-app", php: "8.3", database: "mariadb:11.4" },
+    expectedServices: [
+      { name: "appserver", type: "php:8.3" },
+      { name: "database", type: "mariadb:11.4" },
+    ],
+    expectedTooling: ["craft", "craft-install", "create-project", "php"],
   },
   {
     recipe: "joomla",
@@ -146,7 +204,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "mariadb:11.4" },
     ],
-    expectedTooling: ["joomla", "composer", "php"],
+    expectedTooling: ["joomla", "create-project", "php"],
   },
   {
     recipe: "mean",
@@ -155,19 +213,19 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "api", type: "node:lts" },
       { name: "database", type: "mongodb" },
     ],
-    expectedTooling: ["npm", "node"],
+    expectedTooling: ["node"],
   },
   {
     recipe: "astro",
     answers: { name: "astro-app", node: "lts", database: "none" },
     expectedServices: [{ name: "web", type: "node:lts" }],
-    expectedTooling: ["astro", "npm"],
+    expectedTooling: ["astro", "dev"],
   },
   {
     recipe: "sveltekit",
     answers: { name: "svelte-app", node: "lts", adapter: "node", database: "none" },
     expectedServices: [{ name: "web", type: "node:lts" }],
-    expectedTooling: ["svelte", "npm"],
+    expectedTooling: ["svelte", "dev"],
   },
   {
     recipe: "nextjs",
@@ -176,7 +234,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "web", type: "node:lts" },
       { name: "database", type: "postgres" },
     ],
-    expectedTooling: ["next", "npm", "nextjs-scaffold"],
+    expectedTooling: ["next", "nextjs-scaffold"],
   },
   {
     recipe: "django",
@@ -225,7 +283,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "builder", type: "node:lts" },
       { name: "web", type: "static:nginx" },
     ],
-    expectedTooling: ["hugo", "npm"],
+    expectedTooling: ["hugo"],
   },
   {
     recipe: "eleventy",
@@ -234,7 +292,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "builder", type: "node:lts" },
       { name: "web", type: "static:nginx" },
     ],
-    expectedTooling: ["eleventy", "npm"],
+    expectedTooling: ["eleventy"],
   },
   {
     recipe: "empty",
@@ -249,6 +307,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
     const required = [
       "node-postgres",
       "wordpress",
+      "bedrock",
       "laravel",
       "symfony",
       "lamp",
@@ -260,6 +319,8 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "django",
       "drupal",
       "drupal-cms",
+      "drupal-contrib",
+      "wordpress-plugin",
       "fastapi",
       "rails",
       "jekyll",
@@ -269,6 +330,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "node-ts",
       "toolbox",
       "backdrop",
+      "craft",
       "joomla",
       "mean",
     ];
@@ -280,16 +342,23 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
 });
 
 describe("lando init — canonical common-stack recipes", () => {
-  for (const canonical of CANONICAL_CASES) {
-    test(`renders the ${canonical.recipe} recipe with canonical answers`, async () => {
+  for (const canonical of [
+    ...CANONICAL_CASES,
+    ...CANONICAL_CASES.filter(({ recipe }) => ["laravel", "django", "rails"].includes(recipe)).map(
+      (entry) => ({
+        ...entry,
+        answers: { ...entry.answers, name: `${entry.recipe}-sqlite`, database: "sqlite" },
+        expectedServices: entry.expectedServices.filter(({ name }) => name !== "database"),
+      }),
+    ),
+  ]) {
+    test(`renders the ${canonical.recipe} recipe with ${canonical.answers.name} answers`, async () => {
       await withTempCwd(async (dir) => {
         const result = await initApp({
           cwd: dir,
-          full: false,
           recipe: canonical.recipe,
           nonInteractive: true,
           answers: canonical.answers,
-          postInitIO: { out: () => {}, err: () => {} },
         });
         expect(result.appName).toBe(canonical.answers.name as string);
         expect(await Bun.file(join(result.directory, ".lando.yml")).exists()).toBe(true);
@@ -301,8 +370,11 @@ describe("lando init — canonical common-stack recipes", () => {
           id: canonical.recipe,
           version: manifest.version,
           producer: manifest.snapshot?.identity,
-          options: Object.keys(manifest.snapshot?.optionTypes ?? {}).length === 0 ? {} : result.answers,
         });
+        if (typeof landofile.recipe !== "object") throw new Error("Expected generated recipe provenance");
+        expect(landofile.recipe.options).toEqual(
+          Object.fromEntries(Object.entries(result.answers).filter(([name]) => name !== "name")),
+        );
 
         const services = landofile.services ?? {};
         const actualServiceNames = Object.keys(services).sort();
@@ -319,6 +391,15 @@ describe("lando init — canonical common-stack recipes", () => {
           const actualToolingIds = Object.keys(tooling).sort();
           const expectedToolingIds = [...canonical.expectedTooling].sort();
           expect(actualToolingIds).toEqual(expectedToolingIds);
+          if (["drupal", "drupal-cms", "drupal-contrib"].includes(canonical.recipe)) {
+            for (const tool of ["drush", "dr", "phpcs", "phpcbf", "phpstan"]) {
+              expect(tooling[tool]).toMatchObject({
+                service: "appserver",
+                cmd: [":drupal-local", tool],
+                wrapper: true,
+              });
+            }
+          }
         }
       });
     });
@@ -330,13 +411,11 @@ describe("lando init — transaction and user-owned scaffolds", () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
-        full: false,
         recipe: "node-postgres",
         nonInteractive: true,
         yes: true,
         answers: { name: "marker-app" },
         userDataRoot: join(dir, "lando-data"),
-        postInitIO: { out: () => {}, err: () => {} },
       });
 
       const landofile = await Bun.file(join(result.directory, ".lando.yml")).text();

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { SchemaIssue, SchemaRepresentation } from "effect";
-
 import {
   CleanupProps,
   GuideProps,
@@ -29,7 +27,7 @@ import {
   decodeVerifyPropsEither,
 } from "@lando/core/docs/components";
 import { NotImplementedError } from "@lando/sdk/errors";
-import { Result, Schema } from "effect";
+import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 
 const expectRight = <A>(decoded: Result.Result<A, unknown>): A => {
   expect(decoded._tag).toBe("Success");
@@ -122,6 +120,32 @@ describe("component prop schemas", () => {
     const invalidLayer = decodeScenarioPropsEither({ id: "reader", layer: "unit" });
     expect(invalidLayer._tag).toBe("Failure");
     if (Result.isFailure(invalidLayer)) expect(invalidLayer.failure).toBeInstanceOf(Schema.SchemaError);
+  });
+
+  test("decodes scenario execution overrides without applying guide defaults", () => {
+    const input = {
+      id: "reader",
+      timeout: 900000,
+      platforms: ["darwin", "linux-x64", "win32", "wsl-arm64"] as const,
+      skip: { reason: "waiting for CI", until: "next release" },
+    };
+    expect(expectRight(decodeScenarioPropsEither(input))).toEqual({ ...input, render: true });
+  });
+
+  test.each([
+    ["timeout", 0],
+    ["timeout", -1],
+    ["timeout", 1.5],
+    ["timeout", "60000"],
+    ["platforms", ["freebsd"]],
+    ["platforms", ["linux-riscv64"]],
+    ["platforms", ["windows-x64"]],
+    ["skip", { until: "next release" }],
+    ["skip", { reason: "waiting for CI", until: 1 }],
+  ])("rejects invalid scenario %s: %j", (prop, value) => {
+    const error = expectParseError(decodeScenarioPropsEither({ id: "reader", [prop]: value }));
+    const { issues } = SchemaIssue.makeFormatterStandardSchemaV1()(error.issue);
+    expect(issues.some((issue) => issue.path?.[0] === prop)).toBe(true);
   });
 
   test("accepts Run command, shell, and library forms while rejecting invalid variants", () => {
@@ -264,6 +288,30 @@ describe("component prop schemas", () => {
     );
   });
 
+  test("accepts string env only on command targets", () => {
+    const env = { DOCKER_CONFIG: "./docker-context", NO_COLOR: "1" };
+    expect(expectRight(decodeRunPropsEither({ command: "lando doctor", env }))).toEqual({
+      command: "lando doctor",
+      env,
+    });
+    expect(expectRight(decodeVerifyPropsEither({ command: "lando doctor", env }))).toEqual({
+      command: "lando doctor",
+      env,
+    });
+
+    for (const rejected of [
+      decodeRunPropsEither({ shell: "lando doctor", env }),
+      decodeRunPropsEither({ runtime: "library", code: "x", displayCode: "y", env }),
+      decodeVerifyPropsEither({ event: "post-start", env }),
+      decodeVerifyPropsEither({ file: "config.json", env }),
+      decodeVerifyPropsEither({ errorTag: "LandofileValidationError", env }),
+      decodeRunPropsEither({ command: "lando doctor", env: { "1BAD": "x" } }),
+      decodeRunPropsEither({ command: "lando doctor", env: { "BAD-NAME": "x" } }),
+      decodeRunPropsEither({ command: "lando doctor", env: { PORT: 8080 } }),
+    ])
+      expectParseError(rejected);
+  });
+
   test("accepts a single Inspect target and rejects zero or multiple targets", () => {
     expect(expectRight(decodeInspectPropsEither({ file: "package.json" }))).toEqual({
       file: "package.json",
@@ -313,7 +361,7 @@ describe("component prop schemas", () => {
     expectSchemaRoundTrip("GuideProps", GuideProps, {});
     expectSchemaRoundTrip("ScenarioProps", ScenarioProps, { id: "reader", render: true });
     expectSchemaRoundTrip("StepProps", StepProps, { name: "start-app" });
-    expectSchemaRoundTrip("RunProps", RunProps, { command: "lando start" });
+    expectSchemaRoundTrip("RunProps", RunProps, { command: "lando start", env: { NO_COLOR: "1" } });
     expectSchemaRoundTrip("VerifyProps", VerifyProps, { event: "post-start", expect: { regex: "ready" } });
     expectSchemaRoundTrip("CleanupProps", CleanupProps, {});
     expectSchemaRoundTrip("VariableProps", VariableProps, { name: "siteName", value: "node-postgres" });
@@ -385,7 +433,7 @@ describe("component prop schemas", () => {
         expect(error).toBeInstanceOf(NotImplementedError);
         if (!(error instanceof NotImplementedError)) return;
         expect(error.commandId).toBe(`guide.component.${componentName.toLowerCase()}`);
-        expect(error.remediation).toBe(`<${componentName}> is not supported yet.`);
+        expect(error.remediation).toBe(`<${componentName}> is not supported.`);
       }
     },
   );

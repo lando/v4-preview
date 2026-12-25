@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeLandoRuntime, resolveApp } from "@lando/core";
 import { AbsolutePath, ProviderId } from "@lando/core/schema";
 import { LandofileService, RuntimeProviderRegistry } from "@lando/core/services";
-import { TestRuntimeProvider } from "@lando/core/testing";
+import { makeTestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer, Stream } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
@@ -13,7 +13,7 @@ test("public captured handle reuses configuration until resolution while emergen
   const root = await mkdtemp(join(tmpdir(), "captured-library-"));
   const file = join(root, ".lando.yml");
   const document = (enabled: boolean) =>
-    `name: captured-library\nprovider: test\nagentEnv: ${enabled}\nservices:\n  web:\n    type: node:lts\n    primary: true\ntooling:\n  probe:\n    service: web\n    cmd: "echo {{ app.name }}"\n`;
+    `name: captured-library\nprovider: test\nagentEnv: ${enabled}\nprimary: web\nservices:\n  web:\n    type: node:lts\ntooling:\n  probe:\n    service: web\n    cmd: "echo {{ app.name }}"\n`;
   await writeFile(file, document(true));
   const forwarded: (string | undefined)[] = [];
   let discoveries = 0;
@@ -21,10 +21,10 @@ test("public captured handle reuses configuration until resolution while emergen
   process.env.CLAUDECODE = "1";
   Reflect.deleteProperty(process.env, "LANDO_AGENT_ENV");
   const provider = {
-    ...TestRuntimeProvider,
+    ...makeTestRuntimeProvider(),
     execStream: (
-      _target: Parameters<typeof TestRuntimeProvider.execStream>[0],
-      spec: Parameters<typeof TestRuntimeProvider.execStream>[1],
+      _target: Parameters<ReturnType<typeof makeTestRuntimeProvider>["execStream"]>[0],
+      spec: Parameters<ReturnType<typeof makeTestRuntimeProvider>["execStream"]>[1],
     ) => {
       forwarded.push(spec.env?.CLAUDECODE);
       return Stream.make({ exitCode: 0 });
@@ -42,12 +42,8 @@ test("public captured handle reuses configuration until resolution while emergen
               layers: [
                 Layer.succeed(
                   RuntimeProviderRegistry,
-                  RuntimeProviderRegistry.of({
-                    resolveAppliedPlan: () => Effect.succeed(undefined),
-                    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                    appliedPlansFor: () => Effect.succeed([]),
+                  makeTestRuntimeProviderRegistry({
                     list: Effect.succeed([ProviderId.make("test")]),
-                    capabilities: Effect.succeed(provider.capabilities),
                     select: () => Effect.succeed(provider),
                   }),
                 ),
@@ -69,6 +65,9 @@ test("public captured handle reuses configuration until resolution while emergen
             yield* Effect.gen(function* () {
               const selector = { root: AbsolutePath.make(root) };
               const app = yield* resolveApp(selector);
+              const plan = yield* app.plan;
+              if (plan.events === undefined) throw new Error("Expected a desired plan");
+              yield* provider.apply(plan, { reconcile: true });
               expect(discoveries).toBe(1);
               yield* Effect.promise(() => writeFile(file, document(false)));
               yield* app.exec({ command: ["env"] });

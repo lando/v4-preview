@@ -1,21 +1,19 @@
-import { Effect, Schema } from "effect";
-
+import { findAppRoot } from "@lando/landofile/discovery";
+import { findDiscoveredLandofilePath } from "@lando/landofile/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   type LandofileFormConflictError,
   type LandofileNotFoundError,
   type LandofileParseError,
   ManagedFileError,
 } from "@lando/sdk/errors";
-import { ManagedFileAction, type ManagedFileResult } from "@lando/sdk/schema";
+import { ManagedFileAction, type ManagedFileResult, PortablePath } from "@lando/sdk/schema";
 import { ManagedFileService } from "@lando/sdk/services";
-
-import { findAppRoot } from "@lando/landofile/discovery";
-import { findDiscoveredLandofilePath } from "@lando/landofile/service";
-import { AGENT_SKILLS_OWNER, agentSkillManagedFiles } from "./agent-skills-pack.ts";
+import { Effect, Schema } from "effect";
+import { AGENT_SKILLS_OWNER, AGENT_SKILLS_SKILL_PATH, agentSkillManagedFiles } from "./agent-skills-pack.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 
 export {
-  AGENT_SKILLS_OWNER,
   AGENT_SKILLS_SKILL_BODY,
   AGENT_SKILLS_SKILL_ID,
   AGENT_SKILLS_SKILL_PATH,
@@ -59,7 +57,7 @@ export const resolveAgentSkillsAppRoot = Effect.fn("resolveAgentSkillsAppRoot")(
           : yield* findAppRoot(options.cwd);
       const appRoot = discovered ?? (yield* findDiscoveredLandofilePath(options.cwd)).appRoot;
       return yield* canonicalAppRoot(appRoot).pipe(
-        Effect.mapError(
+        mapFailures(
           (error) =>
             new ManagedFileError({
               reason: "path",
@@ -110,6 +108,7 @@ export const removeAgentSkills = Effect.fn("removeAgentSkills")(
       const managed = yield* ManagedFileService;
       const result = yield* managed.remove({
         owner: AGENT_SKILLS_OWNER,
+        path: PortablePath.make(AGENT_SKILLS_SKILL_PATH),
         base: appRoot,
       });
       return { verb: "remove", appRoot, entries: toEntries(result) };

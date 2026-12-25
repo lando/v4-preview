@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import {
@@ -14,51 +12,34 @@ import { ProviderInternalError, ProviderUnavailableError, ServiceNotFoundError }
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("wait-for-exit-app");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-26T00:00:00Z"),
-  source: "provider-docker/wait-for-exit.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Wait For Exit App",
   slug: "wait-for-exit-app",
   root: AbsolutePath.make("/tmp/wait-for-exit-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const makeFakeApi = (responses: ReadonlyArray<DockerHttpResponse>) => {
   const calls: DockerHttpRequest[] = [];
@@ -82,7 +63,7 @@ const waitForExit = async (api: DockerApiClient, requestedService = serviceName,
   );
   await Effect.runPromise(persistAppliedPlan(appliedPlanState, plan));
   const provider = await Effect.runPromise(
-    makeRuntimeProvider({ platform: "linux", dockerApi: api, appliedPlanState }),
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api, appliedPlanState }),
   );
   return Effect.runPromise(
     Effect.scoped(
@@ -103,7 +84,12 @@ const waitFailure = async (api: DockerApiClient, requestedService = serviceName)
         ownerOnlyFileAccess,
       );
       yield* persistAppliedPlan(appliedPlanState, plan);
-      const provider = yield* makeRuntimeProvider({ platform: "linux", dockerApi: api, appliedPlanState });
+      const provider = yield* makeRuntimeProvider({
+        platform: "linux",
+        env: {},
+        dockerApi: api,
+        appliedPlanState,
+      });
       return yield* Effect.flip(
         Effect.scoped(provider.waitForExit({ app: appId, service: requestedService })),
       );
@@ -165,7 +151,7 @@ describe("provider-docker waitForExit", () => {
     // Then
     expect(failure).toBeInstanceOf(ProviderUnavailableError);
     expect(fake.calls.map(({ method, path }) => ({ method, path }))).toEqual([
-      { method: "POST", path: "/containers/lando-wait-for-exit-app-web/wait" },
+      { method: "POST", path: "/containers/lando-wait-for-exit-app--web/wait" },
     ]);
   });
 
@@ -189,19 +175,44 @@ describe("provider-docker waitForExit", () => {
 
     // Then
     expect(fake.calls.map(({ method, path }) => ({ method, path }))).toEqual([
-      { method: "POST", path: "/containers/lando-wait-for-exit-app-web/wait" },
+      { method: "POST", path: "/containers/lando-wait-for-exit-app--web/wait" },
     ]);
   });
 
-  test("forwards cancellation to the HTTP wait request", async () => {
+  test("does not send a wait request after the caller aborts", async () => {
     // Given
     const fake = makeFakeApi([{ status: 200, body: '{"StatusCode":0}' }]);
     const controller = new AbortController();
+    controller.abort();
 
     // When
-    await waitForExit(fake.api, serviceName, controller.signal);
+    await expect(waitForExit(fake.api, serviceName, controller.signal)).rejects.toThrow();
 
     // Then
-    expect(fake.calls[0]?.signal).toBe(controller.signal);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("fails with ProviderInternalError when Docker wait Error is present under 200", async () => {
+    // Given
+    const fake = makeFakeApi([
+      { status: 200, body: JSON.stringify({ StatusCode: 0, Error: { Message: "removal failed" } }) },
+    ]);
+
+    // When
+    const failure = await waitFailure(fake.api);
+
+    // Then
+    expect(failure).toBeInstanceOf(ProviderInternalError);
+  });
+
+  test("fails with ServiceNotFoundError when the wait endpoint returns 404", async () => {
+    // Given
+    const fake = makeFakeApi([{ status: 404, body: '{"message":"No such container"}' }]);
+
+    // When
+    const failure = await waitFailure(fake.api);
+
+    // Then
+    expect(failure).toBeInstanceOf(ServiceNotFoundError);
   });
 });

@@ -3,11 +3,7 @@ import { resolve } from "node:path";
 import { runRuleSet } from "./boundary/engine.ts";
 import { type ImportCycleResult, createImportCycleRule } from "./boundary/rules/import-cycle.ts";
 
-export type {
-  ImportCycle,
-  ImportCycleEdge,
-  ImportCycleResult,
-} from "./boundary/rules/import-cycle.ts";
+export type { ImportCycleResult } from "./boundary/rules/import-cycle.ts";
 
 interface CheckImportCycleOptions {
   readonly root: string;

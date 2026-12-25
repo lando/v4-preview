@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.web.environment.APP_URL
+name: url-no-route
+primary: web
+services:
+  web:
+    type: "node:22"
+    environment:
+      APP_URL: "{{ services.database.url }}"
+  database:
+    type: "postgres:16"

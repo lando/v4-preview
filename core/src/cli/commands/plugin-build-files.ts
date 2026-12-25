@@ -1,10 +1,40 @@
 import { readdir, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { isErrnoCode } from "@lando/sdk/errors";
-import { Schema } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Clock, Effect, Schema } from "effect";
 
+import { readPluginBuildCompletion } from "./plugin-build-output";
 import type { ExportEntry } from "./plugin-build-package";
+
+const fileMtime = async (path: string): Promise<number | undefined> =>
+  stat(path).then(
+    (entry) => entry.mtimeMs,
+    () => undefined,
+  );
+export const isArtifactStale = Effect.fnUntraced(function* (
+  pluginRoot: string,
+  sources: ReadonlyArray<string>,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  const access = yield* PrivateFileAccessService;
+  return yield* Effect.promise(async () => {
+    const packageMarker = await fileMtime(join(pluginRoot, "dist", "package.json"));
+    if (packageMarker === undefined) return true;
+    // A successful no-write rebuild still records a new receipt.
+    const receiptMarker = await readPluginBuildCompletion(pluginRoot, now, access);
+    if (receiptMarker === "invalid") return true;
+    const marker = Math.max(packageMarker, receiptMarker ?? 0);
+    const packageTime = await fileMtime(join(pluginRoot, "package.json"));
+    if (packageTime !== undefined && packageTime > marker) return true;
+    for (const source of sources) {
+      const sourceTime = await fileMtime(resolve(pluginRoot, source));
+      if (sourceTime !== undefined && sourceTime > marker) return true;
+    }
+    return false;
+  });
+}, Effect.provide(PrivateFileAccessService.layer));
 
 export class PluginBuildMixedTreeError extends Schema.TaggedError<PluginBuildMixedTreeError>()(
   "PluginBuildMixedTreeError",
@@ -87,9 +117,3 @@ export const listOutputs = async (pluginRoot: string): Promise<ReadonlyArray<str
   await walk(join(pluginRoot, "dist"));
   return out.sort((left, right) => left.localeCompare(right));
 };
-
-export const outputDirectoryExists = async (pluginRoot: string): Promise<boolean> =>
-  stat(join(pluginRoot, "dist")).then(
-    (entry) => entry.isDirectory(),
-    () => false,
-  );

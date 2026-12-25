@@ -12,8 +12,6 @@ export interface CiPlatform {
  * Test execution uses one current host; portable builds retain the older glibc baseline.
  */
 export const LINUX_X64_TEST_RUNNER = "ubuntu-26.04";
-export const LINUX_X64_CI_RUNNERS = [LINUX_X64_TEST_RUNNER] as const;
-export type LinuxX64CiRunner = (typeof LINUX_X64_CI_RUNNERS)[number];
 
 /** Reference Linux x64 runner — older glibc for portable compiled binaries. */
 export const LINUX_X64_PRIMARY_RUNNER = "ubuntu-24.04";
@@ -58,8 +56,9 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     bunTarget: "bun-linux-x64",
     binaryName: "lando",
     timeoutMinutes: 30,
-    // The live setup-driven suite runs 20-25 minutes; keep headroom above it.
-    providerTimeoutMinutes: 35,
+    // The live services suite rebuilds every image it builds (suites clean up after themselves) and
+    // runs about 36 minutes; keep headroom above it.
+    providerTimeoutMinutes: 50,
     liveProviderIntegration: true,
   },
   {
@@ -68,8 +67,8 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     bunTarget: "bun-windows-x64",
     binaryName: "lando-windows-x64.exe",
     timeoutMinutes: 35,
-    providerTimeoutMinutes: 20,
-    liveProviderIntegration: false,
+    providerTimeoutMinutes: 25,
+    liveProviderIntegration: true,
   },
   {
     id: "windows-arm64",
@@ -91,7 +90,7 @@ export type PlatformReadinessCell = {
   readonly bundleKey: string;
   readonly bundleMode: "current-commit" | "published" | "none";
   readonly cadence: "evidence";
-  readonly runsOn: string | readonly string[];
+  readonly runsOn: string;
 };
 
 export const PLATFORM_READINESS_CELLS: ReadonlyArray<PlatformReadinessCell> = [
@@ -110,37 +109,5 @@ export const PLATFORM_READINESS_CELLS: ReadonlyArray<PlatformReadinessCell> = [
     bundleMode: "current-commit",
     cadence: "evidence",
     runsOn: "ubuntu-24.04-arm",
-  },
-  {
-    id: "darwin-arm64",
-    provider: "lando",
-    bundleKey: "darwin-arm64",
-    bundleMode: "published",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "macOS", "ARM64"],
-  },
-  {
-    id: "darwin-x64",
-    provider: "docker",
-    bundleKey: "none",
-    bundleMode: "none",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "macOS", "X64"],
-  },
-  {
-    id: "windows-x64",
-    provider: "lando",
-    bundleKey: "win32-x64",
-    bundleMode: "current-commit",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "Windows", "X64"],
-  },
-  {
-    id: "windows-arm64",
-    provider: "lando",
-    bundleKey: "win32-arm64",
-    bundleMode: "current-commit",
-    cadence: "evidence",
-    runsOn: ["self-hosted", "lando-virt", "Windows", "ARM64"],
   },
 ] as const satisfies ReadonlyArray<PlatformReadinessCell>;

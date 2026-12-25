@@ -1,13 +1,15 @@
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import {
+  type CommandWarning,
   type HostPlatform,
   ProviderCapabilities,
   type ProviderCapabilities as ProviderCapabilitiesShape,
 } from "@lando/sdk/schema";
 
+import type { ProviderError, ProviderSelectionError, ProviderStatus } from "@lando/sdk/services";
 import type {
-  DoctorCheck,
+  DoctorFinding,
   DoctorRuntime,
-  DoctorSelectionRecord,
   DoctorSeverity,
   DoctorSolution,
   DoctorStatus,
@@ -17,17 +19,15 @@ import type { PluginDoctorProvider } from "./doctor-plugin-checks";
 import { orphanPidsFromRuntimeMessage, orphanRemediation } from "./doctor-runtime-service";
 import { type DoctorSelfFailureReason, describeDoctorFailure, redactDoctorMessage } from "./doctor-self";
 
-export interface ProviderStatusShape {
-  readonly running: boolean;
-  readonly message?: string;
+export type ProviderStatusShape = ProviderStatus & {
   readonly orphanPids?: ReadonlyArray<number>;
-}
+};
 
-export const DOCTOR_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields) as ReadonlyArray<
+const DOCTOR_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields) as ReadonlyArray<
   keyof ProviderCapabilitiesShape
 >;
 
-export const SETUP_REMEDIATION: DoctorSolution = {
+const SETUP_REMEDIATION: DoctorSolution = {
   kind: "manual",
   description:
     "Selected runtime provider is not running. Run `lando setup` to provision the managed runtime, then retry.",
@@ -39,7 +39,7 @@ const SYSTEM_RUNTIME_SETUP_PROVIDERS = new Set(["docker", "podman"]);
 export const setupCommandForProvider = (providerId: string): string =>
   SYSTEM_RUNTIME_SETUP_PROVIDERS.has(providerId) ? `lando setup --provider=${providerId}` : "lando setup";
 
-export const setupRemediationFor = (providerId: string): DoctorSolution => {
+const setupRemediationFor = (providerId: string): DoctorSolution => {
   if (!SYSTEM_RUNTIME_SETUP_PROVIDERS.has(providerId)) return SETUP_REMEDIATION;
   const command = setupCommandForProvider(providerId);
   return {
@@ -60,46 +60,65 @@ export const providerStubFor = (providerId: string): PluginDoctorProvider => ({
 export const providerUnavailableCheck = (input: {
   readonly providerId: string;
   readonly platform: HostPlatform;
-  readonly selection: DoctorSelectionRecord;
-  readonly cause: unknown;
+  readonly cause: ProviderSelectionError;
   readonly redact: (value: string) => string;
-}): DoctorCheck => {
-  const providerKind = providerKindFor(input.providerId);
+}): DoctorFinding => {
   const described = describeDoctorFailure(input.cause);
   const message = redactDoctorMessage(described.message, input.redact);
-  const context: Record<string, string> = {
-    providerId: input.providerId,
-    providerKind,
-    providerVersion: UNKNOWN_PROVIDER_VERSION,
-    runtimeStatus: "unavailable",
+  const context: Record<string, string | ReadonlyArray<string>> = {
     platform: input.platform,
-    selectionSource: input.selection.source,
+    runtimeStatus: "unavailable",
     message,
   };
   if (described.tag !== undefined) context.failure = described.tag;
+  const own: DoctorSolution = {
+    kind: "manual",
+    description: redactDoctorMessage(input.cause.remediation, input.redact),
+  };
+  // The provider's remediation names its own fix; setup follows it and keeps its structured command.
+  // Setup alone does not restart every silent engine, so there the provider's steps stand alone.
+  const solutions = isEngineSilent(input.cause) ? [own] : [own, setupRemediationFor(input.providerId)];
   return {
     name: "selected-provider",
     status: "fail",
     severity: "error",
-    providerId: input.providerId,
-    providerName: providerStubFor(input.providerId).displayName,
-    providerVersion: UNKNOWN_PROVIDER_VERSION,
-    providerKind,
-    runtimeStatus: "unavailable",
-    runtime: { running: false, message },
-    capabilities: {},
     context,
-    solutions: [setupRemediationFor(input.providerId)],
-    selection: input.selection,
+    solutions,
   };
 };
 
-export interface PrimaryProviderDiagnosis {
-  readonly check: DoctorCheck;
+export const providerAdvisoryChecks = (
+  advisories: ReadonlyArray<CommandWarning> | undefined,
+  redact: (value: string) => string,
+): ReadonlyArray<DoctorFinding> =>
+  (advisories ?? []).map(({ code, message, remediation, context = {} }) => ({
+    name: "provider-advisory",
+    subject: redact(code),
+    status: "warn",
+    severity: "warn",
+    // The default text report shows context, not runtimeStatus. `message` and `code` are reserved.
+    context: {
+      message: redactDoctorMessage(message, redact),
+      ...Object.fromEntries(
+        Object.entries(context)
+          .filter(([key]) => key !== "message" && key !== "code")
+          .map(([key, value]) => [key, redact(value)]),
+      ),
+      code: redact(code),
+    },
+    solutions:
+      remediation === undefined
+        ? []
+        : [{ kind: "manual", description: redactDoctorMessage(remediation, redact) }],
+  }));
+
+interface PrimaryProviderDiagnosis {
+  readonly check: DoctorFinding;
   readonly providerKind: ReturnType<typeof providerKindFor>;
   readonly runtime: DoctorRuntime;
   readonly runtimeMessage: string;
   readonly statusKnown: boolean;
+  readonly capabilities: Record<string, unknown>;
 }
 
 export const diagnosePrimaryProvider = (input: {
@@ -109,9 +128,9 @@ export const diagnosePrimaryProvider = (input: {
   };
   readonly status: ProviderStatusShape;
   readonly statusProbe: DoctorSelfFailureReason | undefined;
+  readonly statusFailure?: ProviderError;
   readonly runtimeVersion: string | undefined;
   readonly bundleVersion: string | undefined;
-  readonly selection: DoctorSelectionRecord;
 }): PrimaryProviderDiagnosis => {
   const { provider, status, statusProbe } = input;
   const capabilities: Record<string, unknown> = {};
@@ -121,34 +140,40 @@ export const diagnosePrimaryProvider = (input: {
   }
 
   const runtimeMessage =
-    statusProbe === undefined
-      ? (status.message ?? (status.running ? "running" : "stopped"))
+    input.statusFailure?.message ??
+    (statusProbe === undefined
+      ? status.state === "idle"
+        ? "idle (starts on demand)"
+        : (status.message ?? "running")
       : statusProbe === "timeout"
         ? "unreachable (status probe timed out)"
-        : "unknown (status probe failed)";
+        : "unknown (status probe failed)");
   const runtime: DoctorRuntime = {
-    running: status.running,
+    running: statusProbe === undefined && status.state === "running",
     ...(status.message === undefined ? {} : { message: status.message }),
     ...(input.runtimeVersion === undefined ? {} : { version: input.runtimeVersion }),
   };
   const providerKind = providerKindFor(provider.id);
-  const context: Record<string, string> = {
-    providerId: provider.id,
-    providerKind,
-    providerVersion: provider.version,
-    runtimeStatus: runtimeMessage,
+  const context: Record<string, string | ReadonlyArray<string>> = {
     platform: provider.platform,
-    selectionSource: input.selection.source,
   };
   if (input.runtimeVersion !== undefined) context.runtimeVersion = input.runtimeVersion;
   if (input.bundleVersion !== undefined) context.bundleVersion = input.bundleVersion;
   if (statusProbe !== undefined) context.statusProbe = statusProbe;
+  if (
+    runtime.running &&
+    "amd64Registration" in status &&
+    ((provider.id === "podman" && status.amd64Registration === "provider-selection") ||
+      (provider.id === "lando" && status.amd64Registration === "status-check"))
+  ) {
+    context.amd64Registration = status.amd64Registration;
+  }
   const orphanPids =
     status.orphanPids !== undefined && status.orphanPids.length > 0
       ? status.orphanPids
       : orphanPidsFromRuntimeMessage(status.message);
   const hasOrphans = orphanPids.length > 0;
-  if (hasOrphans) context.orphanPids = orphanPids.join(",");
+  if (hasOrphans) context.orphanPids = orphanPids.map(String);
 
   const statusKnown = statusProbe === undefined;
   let checkStatus: DoctorStatus;
@@ -156,37 +181,39 @@ export const diagnosePrimaryProvider = (input: {
   if (!statusKnown) {
     checkStatus = "fail";
     severity = "error";
-  } else if (status.running && !hasOrphans) {
-    checkStatus = "pass";
-    severity = "info";
-  } else {
+  } else if (hasOrphans) {
     checkStatus = "warn";
     severity = "warn";
+  } else {
+    checkStatus = "pass";
+    severity = "info";
   }
 
   const solutions: DoctorSolution[] = [];
   if (hasOrphans) solutions.push(orphanRemediation(orphanPids));
-  if (!(statusKnown && status.running)) solutions.push(setupRemediationFor(provider.id));
+  if (!statusKnown)
+    solutions.push(
+      input.statusFailure?.remediation
+        ? { kind: "manual", description: input.statusFailure.remediation }
+        : setupRemediationFor(provider.id),
+    );
+  if (input.statusFailure !== undefined) {
+    context.message = input.statusFailure.message;
+    context.failure = input.statusFailure._tag;
+  }
 
   return {
     check: {
       name: "selected-provider",
       status: checkStatus,
       severity,
-      providerId: provider.id,
-      providerName: provider.displayName,
-      providerVersion: provider.version,
-      providerKind,
-      runtimeStatus: runtimeMessage,
-      runtime,
-      capabilities,
       context,
       solutions,
-      selection: input.selection,
     },
     providerKind,
     runtime,
     runtimeMessage,
     statusKnown,
+    capabilities,
   };
 };

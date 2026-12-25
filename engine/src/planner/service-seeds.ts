@@ -1,262 +1,303 @@
-import { compiledValueError } from "@lando/landofile/compiled-sites";
-import { LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
-import type {
-  CompilationContext,
-  LandofileShape,
-  LogSource,
-  ParsedPendingSite,
-  ProviderCapabilities,
-  ServiceConfig,
-} from "@lando/sdk/schema";
-import { ServiceConfig as ServiceConfigSchema, ServiceName, validationIssue } from "@lando/sdk/schema";
-import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
-import { type Context, Effect, Iterable, Result, Schema } from "effect";
-import { isComposeBuild } from "../services/compose-build-artifact.ts";
-import { normalizeConnectionClients } from "../services/connection-client-resolution.ts";
-import { type UserAppDefaults, withUserAppDefaults } from "./app-defaults.ts";
-import { loadServiceEnvFiles, loadTopLevelEnvFiles } from "./env-files.ts";
 import {
-  type DeferredExpressionSites,
+  type CapabilityError,
+  type LandofileLoadFailure,
+  LandofileLoadOutsideRootError,
+  LandofileValidationError,
+} from "@lando/sdk/errors";
+import {
+  type LogSource,
+  type PortNumber,
+  ServiceName,
+  type ValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import { configSource } from "./config-definition.ts";
+import { resolveDerivedServiceConfig } from "./derived-service-config.ts";
+import { loadTopLevelEnvFiles } from "./env-files.ts";
+import { normalizeBuildScripts } from "./extensions.ts";
+import type { PlanningInputUnavailableError } from "./input-availability.ts";
+import {
   type ServiceCredsScope,
-  materializeServiceScopeSites,
   orderServicesByCredsReferences,
   serviceScopeContext,
 } from "./landofile-scopes.ts";
 import { normalizeAppSlug } from "./naming.ts";
-import { loadAuthorizedServiceProjectFiles } from "./node-authoring.ts";
-import { type PlannerIssue, attributePlannerIssue } from "./resolved-validation.ts";
+import { type PlannerIssue, attributePlannerIssue, expressionPlannerIssue } from "./resolved-validation.ts";
 import { validateServiceSeed } from "./seed-validation.ts";
+import { plannedPortFor } from "./self-read-hint.ts";
 import { serviceExpressionFacts } from "./service-credential-facts.ts";
-import {
-  loadServiceTypeWithVersion,
-  resolvePinnedArtifactTag,
-  servicePlanError,
-  serviceTypeCollision,
-  serviceTypeFor,
-  unsupportedServiceType,
-} from "./service-types.ts";
-import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
+import { type ResolvedServiceSeed, type ServiceSeedInput, resolveSeed } from "./service-seed.ts";
 
-export interface ServiceSeedInput {
-  readonly landofile: LandofileShape;
-  readonly context: CompilationContext;
-  readonly landofilePath: string;
-  readonly appSlug: string;
-  readonly defaultDomain: string;
-  /** Value sites the identity pass left for the service scope (see landofile-scopes.ts). */
-  readonly deferredSites: DeferredExpressionSites;
-  readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
-  readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
-  readonly appRoot: string;
-  readonly appName: string;
-  readonly appDefaults: UserAppDefaults;
-  readonly registeredServiceTypeIds: ReadonlyArray<string>;
-  readonly metadata: ServiceTypeInput["metadata"];
-  readonly host: ServiceTypeInput["host"];
-  readonly provider: ServiceTypeInput["provider"];
-  readonly capabilities?: ProviderCapabilities;
+export type { ResolvedServiceSeed };
+
+/** A service type's capability refusal, typed for planning and as the issue it adds to an aggregate. */
+export interface CapabilityRefusal {
+  readonly error: CapabilityError;
+  readonly issue: PlannerIssue;
 }
 
-const resolveSeed = Effect.fnUntraced(function* (
-  input: ServiceSeedInput,
-  topLevelEnvFiles: Effect.Success<ReturnType<typeof loadTopLevelEnvFiles>>,
-  name: string,
-  service: ServiceConfig,
-) {
-  const { pluginRegistry, fileSystem, appRoot, appName, appDefaults, registeredServiceTypeIds } = input;
-  const loadedEnvFiles = yield* loadServiceEnvFiles({
-    appRoot,
-    serviceName: name,
-    service,
-    fileSystem,
-  });
-  const serviceWithEnvironment = withUserAppDefaults({
-    service,
-    defaults: appDefaults,
-    topLevelEnvironment: topLevelEnvFiles.environment,
-    serviceEnvironment: loadedEnvFiles.environment,
-    hasEnvFiles: topLevelEnvFiles.inputs.length > 0 || loadedEnvFiles.inputs.length > 0,
-  });
-  if (
-    serviceWithEnvironment.image !== undefined &&
-    serviceWithEnvironment.build !== undefined &&
-    isComposeBuild(serviceWithEnvironment.build)
-  ) {
-    return yield* Effect.fail(
-      new LandofileValidationError({
-        message: `Service ${name} must declare exactly one of image or a Compose build, not both. Remove image or replace build with a Lando build-script block.`,
-        remediation: "Remove image or replace build with a Lando build-script block.",
-        file: `${appRoot}/.lando.yml`,
-        issues: [
-          validationIssue(
-            ["services", name, "build"],
-            `Service ${name} must declare exactly one of image or a Compose build, not both. Remove image or replace build with a Lando build-script block.`,
-          ),
-        ],
-      }),
-    );
-  }
-  const authored = authoredStorageScopes(appRoot, name, serviceWithEnvironment);
-  if (authored.invalidCacheEntry !== undefined) yield* Effect.fail(authored.invalidCacheEntry);
-  if (authored.globalEntry !== undefined)
-    yield* Effect.fail(rejectGlobalScope(appRoot, name, authored.globalEntry));
-  const serviceTypeId = serviceTypeFor(name, serviceWithEnvironment);
-  const { serviceType, version } = yield* loadServiceTypeWithVersion(pluginRegistry, serviceTypeId).pipe(
-    Effect.mapError((error) => {
-      if (error instanceof ServiceTypeCollisionError) return serviceTypeCollision(appRoot, name, error);
-      // A registered type that fails to load is a plugin problem, not an unknown type.
-      const baseId = serviceTypeId.split(":")[0];
-      return registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId)
-        ? servicePlanError(appRoot, name, error)
-        : unsupportedServiceType(appRoot, name, serviceTypeId, registeredServiceTypeIds);
-    }),
-  );
-  const resolvedArtifactTag = yield* resolvePinnedArtifactTag(appRoot, name, serviceType, version);
-  const pinnedService: ServiceConfig =
-    resolvedArtifactTag === undefined || serviceWithEnvironment.image !== undefined
-      ? serviceWithEnvironment
-      : { ...serviceWithEnvironment, image: resolvedArtifactTag };
-  const projectFiles = yield* loadAuthorizedServiceProjectFiles({
-    appRoot,
-    name,
-    service,
-    serviceType,
-    serviceTypeId,
-    version,
-    pinnedService,
-    registeredServiceTypeIds,
-    fileSystem,
-  });
-  const resolution = yield* serviceType
-    .resolve({
-      name,
-      service: pinnedService,
-      appRoot,
-      appName,
-      primary: name === "web",
-      metadata: input.metadata,
-      ...(input.host === undefined ? {} : { host: input.host }),
-      ...(input.provider === undefined ? {} : { provider: input.provider }),
-      ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
-      projectFiles,
-    })
-    .pipe(
-      Effect.flatMap((raw) => normalizeConnectionClients(serviceType, name, { raw })),
-      Effect.mapError((error) => servicePlanError(appRoot, name, error)),
-    );
-  return {
-    name,
-    authoredService: service,
-    service: pinnedService,
-    authored,
-    serviceType,
-    resolution,
-    resolvedArtifactTag,
-    projectFiles,
-    envFileInputs: loadedEnvFiles.inputs,
-  };
-});
+export interface PlanningUnavailableSite {
+  readonly path: ValidationIssuePath;
+  readonly failure: LandofileLoadFailure;
+}
 
-export type ResolvedServiceSeed = Effect.Success<ReturnType<typeof resolveSeed>>;
+/** A planning read refused because the caller's inputs do not offer its path. */
+export interface PlanningUnavailableInput extends PlanningUnavailableSite {
+  readonly source?: PlannerIssue["source"];
+}
 
 export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(function* (
   input: ServiceSeedInput,
 ) {
   const { landofile, fileSystem, appRoot } = input;
-  const appSlug = normalizeAppSlug(landofile.name ?? "app", appRoot);
+  const appSlug =
+    input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name ?? "app", appRoot);
   const issues: PlannerIssue[] = [];
+  // A service type's capability refusal stays typed for planning, so a caller holding a stricter
+  // capability set can ask a provider that may have the capability. Its issue joins the aggregate
+  // when planning fails for another reason too.
+  const capabilityRefusals = new Map<string, CapabilityRefusal>();
   const record = (error: LandofileValidationError) => {
     const attributed = error.issues.map((issue) =>
-      attributePlannerIssue(landofile, { ...issue, rule: "landofile.service" }),
+      attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
     );
     issues.push(...attributed);
     return attributed;
   };
+  // A read the caller's inputs do not offer is recorded where it happened, with the path it
+  // materialized to: what needs it is unchecked, not wrong.
+  const unavailableInputs: PlanningUnavailableInput[] = [];
+  const unavailableRead = (error: PlanningInputUnavailableError): readonly PlannerIssue[] => {
+    const issue = attributePlannerIssue(input.provenance, {
+      path: error.path,
+      rule: "landofile.load",
+      message: error.message,
+      suggestion: error.remediation,
+    });
+    unavailableInputs.push({
+      path: error.path,
+      ...(issue.source === undefined ? {} : { source: issue.source }),
+      failure: new LandofileLoadOutsideRootError({
+        path: error.path,
+        message: error.message,
+        sourcePath: input.landofilePath,
+        authoredPath: error.authoredPath,
+        resolvedPath: error.resolvedPath,
+        appRoot,
+        remediation: error.remediation,
+      }),
+    });
+    return [issue];
+  };
   const loadedTopLevelEnvFiles = yield* loadTopLevelEnvFiles({
     appRoot,
-    envFiles: landofile.env_file ?? [],
+    envFiles: landofile.serviceDefaults?.env_file ?? [],
     fileSystem,
   }).pipe(Effect.result);
-  if (Result.isFailure(loadedTopLevelEnvFiles)) record(loadedTopLevelEnvFiles.failure);
+  // Every service's environment includes the shared env files.
+  const topLevelUnavailable =
+    Result.isFailure(loadedTopLevelEnvFiles) &&
+    loadedTopLevelEnvFiles.failure._tag === "PlanningInputUnavailableError"
+      ? unavailableRead(loadedTopLevelEnvFiles.failure)
+      : undefined;
+  if (
+    Result.isFailure(loadedTopLevelEnvFiles) &&
+    loadedTopLevelEnvFiles.failure._tag === "LandofileValidationError"
+  )
+    record(loadedTopLevelEnvFiles.failure);
   const topLevelEnvFiles = Result.isSuccess(loadedTopLevelEnvFiles)
     ? loadedTopLevelEnvFiles.success
     : { environment: {}, inputs: [] };
-  // A service type publishes credentials while it resolves, and another
-  // service may read them through services.<name>.creds.*, so services resolve
-  // in reference order. Each one's deferred sites are evaluated against the
-  // credentials published so far, before env files and user defaults merge in
-  // (those values are never interpolated) and before its type runs, so the
-  // type sees concrete values wherever it reads its configuration.
-  const order = yield* Effect.fromResult(
-    orderServicesByCredsReferences({
-      landofile,
-      deferredSites: input.deferredSites,
-      landofilePath: input.landofilePath,
-    }),
+  const granted = new Set(
+    Object.values(landofile.services ?? {}).flatMap(({ configs = [] }) =>
+      configs.map(({ source }) => source),
+    ),
   );
-  const serviceCredsScope: Record<string, ServiceCredsScope[string]> = {};
-  let pendingSites: readonly ParsedPendingSite[] = input.deferredSites;
+  // A granted definition is checked with its grant, which names the service it breaks.
+  for (const [name, definition] of Object.entries(landofile.configs ?? {})) {
+    if (granted.has(name)) continue;
+    const source = configSource(name, definition);
+    if (source.kind === "invalid")
+      record(
+        new LandofileValidationError({
+          message: source.message,
+          remediation: source.remediation,
+          file: input.landofilePath,
+          issues: [{ ...validationIssue(source.path, source.message), suggestion: source.remediation }],
+        }),
+      );
+  }
+  // URL descriptors exist independently of service resolution; credentials do not.
+  const serviceCredsScope: Record<string, ServiceCredsScope[string]> = Object.fromEntries(
+    Object.keys(landofile.services ?? {}).map((name) => [name, serviceExpressionFacts(name)]),
+  );
+  let pendingSites = input.deferredSites;
   const documents = { ...landofile.services };
   const resolvedByName = new Map<
     string,
-    ResolvedServiceSeed & { readonly logSources: ReadonlyArray<LogSource> }
+    ResolvedServiceSeed & {
+      readonly logSources: readonly LogSource[];
+      readonly plannedPort: PortNumber | undefined;
+    }
   >();
   const unavailable = new Map<string, readonly PlannerIssue[]>();
+  const skippedServices = new Map<string, PlannerIssue>();
+  for (const site of input.unavailableSites ?? []) {
+    const [section, name] = site.path;
+    if ((section !== "services" && section !== "proxy") || typeof name !== "string") continue;
+    if (landofile.services?.[ServiceName.make(name)] === undefined) continue;
+    const reason: PlannerIssue = {
+      path: site.path,
+      rule: "landofile.load",
+      message: site.failure.message,
+      suggestion: site.failure.remediation,
+    };
+    unavailable.set(name, [...(unavailable.get(name) ?? []), reason]);
+  }
+  if (topLevelUnavailable !== undefined)
+    for (const name of Object.keys(landofile.services ?? {}))
+      unavailable.set(name, [...(unavailable.get(name) ?? []), ...topLevelUnavailable]);
+  const order = yield* orderServicesByCredsReferences({
+    landofile,
+    deferredSites: input.deferredSites.filter(
+      ({ path }) => path[0] !== "services" || typeof path[1] !== "string" || !unavailable.has(path[1]),
+    ),
+    landofilePath: input.landofilePath,
+    pluginRegistry: input.pluginRegistry,
+    registeredServiceTypeIds: input.registeredServiceTypeIds,
+  });
   for (const name of order.order) {
-    if (Iterable.some(order.references.get(name) ?? [], (ref) => unavailable.has(ref))) {
-      unavailable.set(name, [
-        ...new Set([...(order.references.get(name) ?? [])].flatMap((ref) => unavailable.get(ref) ?? [])),
-      ]);
+    if (unavailable.has(name)) continue;
+    const causes = [
+      ...new Set(
+        [...(order.references.get(name)?.keys() ?? [])].flatMap((ref) => unavailable.get(ref) ?? []),
+      ),
+    ];
+    if (causes.length > 0) {
+      unavailable.set(name, causes);
+      const expression = causes.find(({ rule }) => rule === "landofile.expression");
+      if (expression !== undefined) skippedServices.set(name, expression);
       continue;
     }
-    const authoredService = landofile.services?.[ServiceName.make(name)];
-    if (authoredService === undefined) continue;
-    const materialized = yield* materializeServiceScopeSites({
-      value: authoredService,
-      landofilePath: input.landofilePath,
-      pathPrefix: ["services", name],
-      deferredSites: pendingSites,
-      context: serviceScopeContext({
-        landofile,
-        context: input.context,
-        appSlug: input.appSlug,
-        defaultDomain: input.defaultDomain,
-        services: serviceCredsScope,
-      }),
-    });
-    const service = yield* Schema.decodeUnknownEffect(Schema.toType(ServiceConfigSchema))(
-      materialized.document,
-    ).pipe(
-      Effect.mapError((cause) =>
-        compiledValueError(cause, {
-          filePath: input.landofilePath,
-          pendingSites,
-          pathPrefix: ["services", name],
-        }),
+    const key = ServiceName.make(name);
+    const service = landofile.services?.[key];
+    if (service === undefined || service.from !== undefined) continue;
+    const context = serviceScopeContext({ ...input, services: serviceCredsScope });
+    const resolved = yield* resolveSeed(input, topLevelEnvFiles, {
+      name,
+      service,
+      sites: pendingSites,
+      context,
+    }).pipe(
+      Effect.map((seed) => ({ _tag: "Resolved" as const, seed })),
+      Effect.catchTag(
+        [
+          "LandofileValidationError",
+          "CapabilityError",
+          "ConfigExpressionError",
+          "PlanningInputUnavailableError",
+        ],
+        (error) =>
+          error._tag !== "ConfigExpressionError" || input.mode === "diagnostic"
+            ? Effect.succeed({ _tag: "Unavailable" as const, error })
+            : Effect.fail(error),
       ),
     );
-    documents[ServiceName.make(name)] = service;
-    pendingSites = pendingSites.filter((site) => !(site.path[0] === "services" && site.path[1] === name));
-    const resolved = yield* resolveSeed(input, topLevelEnvFiles, name, service).pipe(
-      Effect.map(Result.succeed),
-      Effect.catchTag("LandofileValidationError", (error) => Effect.succeed(Result.fail(error))),
-    );
-    if (Result.isFailure(resolved)) {
-      unavailable.set(name, record(resolved.failure));
+    if (resolved._tag === "Unavailable") {
+      switch (resolved.error._tag) {
+        case "ConfigExpressionError": {
+          const issue = attributePlannerIssue(input.provenance, expressionPlannerIssue(resolved.error));
+          issues.push(issue);
+          unavailable.set(name, [issue]);
+          break;
+        }
+        case "LandofileValidationError":
+          unavailable.set(name, record(resolved.error));
+          break;
+        case "PlanningInputUnavailableError":
+          unavailable.set(name, unavailableRead(resolved.error));
+          break;
+        case "CapabilityError": {
+          const { key, message, remediation } = resolved.error;
+          const issue = attributePlannerIssue(input.provenance, {
+            path: ["services", name, ...(key === undefined ? [] : key.split("."))],
+            rule: "landofile.capability",
+            message,
+            suggestion: remediation,
+          });
+          if (input.mode === "diagnostic") issues.push(issue);
+          else capabilityRefusals.set(name, { error: resolved.error, issue });
+          unavailable.set(name, [issue]);
+          break;
+        }
+      }
       continue;
     }
-    const seed = resolved.success;
-    const facts = serviceExpressionFacts(seed.resolution);
-    if (facts !== undefined) serviceCredsScope[name] = facts;
+    const { seed } = resolved;
     const checked = yield* validateServiceSeed(
       seed,
       { appRoot, appSlug, serviceName: name, configs: landofile.configs },
       input.landofilePath,
+      landofile.secrets,
     );
     for (const error of checked.errors) record(error);
-    resolvedByName.set(name, { ...seed, logSources: checked.logSources });
+    documents[key] = seed.authoredService;
+    pendingSites = pendingSites.filter(({ path }) => path[0] !== "services" || path[1] !== name);
+    const plannedPort = plannedPortFor(seed.serviceType.plannedPort, seed.service);
+    serviceCredsScope[name] = serviceExpressionFacts(name, seed.resolution, plannedPort);
+    resolvedByName.set(name, { ...seed, logSources: checked.logSources, plannedPort });
   }
-  // Seeds keep declaration order; only resolution ran in reference order.
+  for (const [name, service] of Object.entries(landofile.services ?? {})) {
+    const { from } = service;
+    if (from === undefined || unavailable.has(name)) continue;
+    const parent = resolvedByName.get(from);
+    if (parent === undefined) {
+      const reasons = unavailable.get(from);
+      if (reasons !== undefined) unavailable.set(name, reasons);
+      else
+        issues.push(
+          attributePlannerIssue(input.provenance, {
+            rule: "landofile.service",
+            reason: "derived-service.missing-parent",
+            path: ["services", name, "from"],
+            message: "The derived service has no ordinary parent.",
+            suggestion: "Set from to an existing service that does not itself derive from another service.",
+          }),
+        );
+      continue;
+    }
+    if (normalizeBuildScripts(parent.service.build?.prepare).length > 0)
+      issues.push(
+        attributePlannerIssue(input.provenance, {
+          rule: "landofile.service",
+          reason: "derived-service.build-prepare",
+          path: ["services", name, "from"],
+          message: "The parent uses build.prepare, which cannot prepare this derived service independently.",
+          suggestion: "Move image setup to the parent's build.artifact or give this service its own build.",
+        }),
+      );
+    const resolved = yield* resolveDerivedServiceConfig({
+      name,
+      config: service,
+      parent,
+      sites: pendingSites,
+      context: serviceScopeContext({ ...input, services: serviceCredsScope }),
+      file: input.landofilePath,
+    }).pipe(
+      Effect.map(Result.succeed),
+      Effect.catchTag("ConfigExpressionError", (error) =>
+        input.mode === "diagnostic" ? Effect.succeed(Result.fail(error)) : Effect.fail(error),
+      ),
+    );
+    pendingSites = pendingSites.filter(({ path }) => path[0] !== "services" || path[1] !== name);
+    if (Result.isSuccess(resolved)) documents[ServiceName.make(name)] = resolved.success;
+    else {
+      const issue = attributePlannerIssue(input.provenance, expressionPlannerIssue(resolved.failure));
+      issues.push(issue);
+      unavailable.set(name, [issue]);
+    }
+  }
   const services = Object.keys(landofile.services ?? {}).flatMap((name) => {
     const seed = resolvedByName.get(name);
     return seed === undefined ? [] : [seed];
@@ -266,7 +307,13 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
     topLevelEnvFiles,
     serviceCredsScope,
     issues,
+    capabilityRefusals: Object.keys(landofile.services ?? {}).flatMap((name) => {
+      const refusal = capabilityRefusals.get(name);
+      return refusal === undefined ? [] : [refusal];
+    }),
     unavailable,
+    unavailableInputs,
+    skippedServices,
     document: { ...landofile, services: documents },
     pendingSites,
     context: input.context,

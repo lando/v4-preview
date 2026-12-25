@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test";
-
-import { Schema } from "effect";
-
 import {
+  CommandConfirmationError,
   SqlCommandFailedError,
-  SqlConfirmRequiredError,
   SqlDumpCompressionError,
   SqlDumpNotFoundError,
   SqlSeedSourceError,
   SqlServiceAmbiguousError,
   SqlServiceNotFoundError,
 } from "@lando/sdk/errors";
+import { Schema } from "effect";
 
 describe("SqlServiceNotFoundError", () => {
   test("encodes and decodes with _tag intact when a requested service is missing", () => {
@@ -66,40 +64,31 @@ describe("SqlServiceAmbiguousError", () => {
   });
 });
 
-describe("SqlConfirmRequiredError", () => {
-  test("encodes and decodes with _tag intact when confirmation is required", () => {
-    const error = new SqlConfirmRequiredError({
-      message: "Confirmation is required before dropping the database.",
-      service: "database",
-      steps: [
-        {
-          id: "drop",
-          label: "Drop database",
-          target: "database",
-          destructive: true,
-        },
-      ],
-      remediation: "Re-run with --yes.",
-    });
+describe("CommandConfirmationError", () => {
+  test.each(["declined", "non-interactive"] as const)(
+    "encodes and decodes with _tag and reason %s intact",
+    (reason) => {
+      const error = new CommandConfirmationError({
+        reason,
+        commandId: "db:reset",
+        flag: "yes",
+        message: "Command cancelled; nothing was changed.",
+        remediation: "Re-run with --yes.",
+        steps: ["reset database"],
+      });
 
-    expect(error._tag).toBe("SqlConfirmRequiredError");
-    expect(Schema.is(SqlConfirmRequiredError)(error)).toBe(true);
+      expect(error._tag).toBe("CommandConfirmationError");
+      expect(Schema.is(CommandConfirmationError)(error)).toBe(true);
 
-    const encoded = Schema.encodeUnknownSync(SqlConfirmRequiredError)(error);
-    const decoded = Schema.decodeUnknownSync(SqlConfirmRequiredError)(encoded);
+      const encoded = Schema.encodeUnknownSync(CommandConfirmationError)(error);
+      const decoded = Schema.decodeUnknownSync(CommandConfirmationError)(encoded);
 
-    expect(decoded._tag).toBe("SqlConfirmRequiredError");
-    expect(decoded.service).toBe("database");
-    expect(decoded.steps).toEqual([
-      {
-        id: "drop",
-        label: "Drop database",
-        target: "database",
-        destructive: true,
-      },
-    ]);
-    expect(decoded.remediation).toBe("Re-run with --yes.");
-  });
+      expect(decoded._tag).toBe("CommandConfirmationError");
+      expect(decoded.reason).toBe(reason);
+      expect(decoded).toMatchObject({ commandId: "db:reset", flag: "yes", steps: ["reset database"] });
+      expect(decoded.remediation).toBe("Re-run with --yes.");
+    },
+  );
 });
 
 describe("SqlCommandFailedError", () => {

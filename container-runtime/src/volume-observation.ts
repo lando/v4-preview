@@ -1,4 +1,5 @@
 import { type VolumeInfo, VolumeLocator, type VolumeRef } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 
@@ -16,7 +17,6 @@ import {
 
 export {
   type MountedVolumeTarget,
-  type NativeVolumeIdentityResolution,
   type VolumeAdoptionTarget,
   resolveNativeVolumeIdentity,
 } from "./native-volume-identity.ts";
@@ -65,7 +65,11 @@ const resolveMountedVolume = Effect.fnUntraced(
 );
 
 export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
-  function* (provider: VolumeObservationProvider, ref: VolumeRef) {
+  function* (
+    provider: VolumeObservationProvider,
+    ref: VolumeRef,
+    options?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
+  ) {
     const endpointNamespace = provider.endpointNamespace;
     const request = provider.api.request;
     if (endpointNamespace === undefined || request === undefined) {
@@ -77,6 +81,7 @@ export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
       return yield* Schema.decodeUnknownEffect(VolumeLocator)({
         coordinationKey: key,
         nativeName: ref.store,
+        presence: "absent",
       });
     }
     if (response.status !== 200)
@@ -88,16 +93,31 @@ export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
     );
     if (volume.Name !== ref.store)
       return yield* Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume"));
-    const resolution = yield* resolveNativeVolumeIdentity(provider, volume, { _tag: "named" });
+    const resolution = yield* resolveNativeVolumeIdentity(
+      provider,
+      volume,
+      options?.metadataOnly ? undefined : { _tag: "named" },
+    );
     return yield* Schema.decodeUnknownEffect(VolumeLocator)({
       coordinationKey: key,
       nativeName: volume.Name,
+      presence: "present",
+      ...(volume.Labels == null ? {} : { labels: volume.Labels }),
       ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
     });
   },
-  (effect, provider) =>
+  (effect, provider, ref, options?) =>
     Effect.catchTag(effect, "SchemaError", (cause) =>
       Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
+    ).pipe(
+      Effect.catch((error) =>
+        options?.metadataOnly && provider.endpointNamespace !== undefined
+          ? Effect.succeed<VolumeLocator>({
+              coordinationKey: JSON.stringify([`endpoint:${provider.endpointNamespace}`, ref.store]),
+              nativeName: ref.store,
+            })
+          : Effect.fail(error),
+      ),
     ),
 );
 

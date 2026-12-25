@@ -1,17 +1,42 @@
-import { chmod, mkdir, unlink, writeFile } from "node:fs/promises";
-
+import { chmod, lstat, mkdir, readFile } from "node:fs/promises";
+import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
+import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Effect } from "effect";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { hasUsableUserSystemdSession } from "./user-systemd-session.ts";
 
 export interface WriteManagedRuntimeContainersConfOptions {
   readonly runtimeBinDir: string;
   readonly runtimeConfigDir: string;
-  readonly useSystemdRunShim?: boolean;
+  readonly nativeInit?: boolean;
+  /**
+   * The runtime schedules healthchecks inside its service. Nothing in Lando reads `health_status`
+   * events, and a one-second check would otherwise append one to the events log every second.
+   */
+  readonly serviceHealthchecks?: boolean;
 }
 
-const escapeTomlString = (value: string): string => value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
+const TOML_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": "\\\\",
+  '"': '\\"',
+  "\b": "\\b",
+  "\t": "\\t",
+  "\n": "\\n",
+  "\f": "\\f",
+  "\r": "\\r",
+};
+
+export const escapeTomlString = (value: string): string => {
+  let out = "";
+  for (const ch of value) {
+    const escaped = TOML_STRING_ESCAPES[ch];
+    if (escaped !== undefined) {
+      out += escaped;
+    } else {
+      const code = ch.charCodeAt(0);
+      out += code <= 0x1f || code === 0x7f ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
+    }
+  }
+  return out;
+};
 
 // Podman's empty default binds published ports on every interface; loopback-only
 // keeps managed-runtime bindings off the LAN.
@@ -36,7 +61,10 @@ const MANAGED_SIGNATURE_POLICY = `{
 `;
 
 // Netavark starts aardvark-dns via `systemd-run --scope --user` when systemd is
-// booted. That requires a user session bus this managed runtime must not need.
+// booted. Podman and its descendants run with the private XDG_RUNTIME_DIR, which
+// has no user-manager socket, so this exec-only shim always stands in for it. The
+// service's own delegated scope is created by the launcher with the host
+// systemd-run, never through this shim.
 const MANAGED_SYSTEMD_RUN_SHIM = `#!/bin/sh
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -67,8 +95,29 @@ done
 exec "$@"
 `;
 
+const MANAGED_CONFIG_MODE = 0o600;
+const MANAGED_SHIM_MODE = 0o755;
+
 const systemdRunShimPath = (runtimeBinDir: string): string =>
   `${runtimeBinDir.replace(/\/+$/u, "")}/systemd-run`;
+
+const ensureContentAndMode = async (path: string, content: string, mode: number): Promise<void> => {
+  try {
+    const info = await lstat(path);
+    if (info.isFile()) {
+      const existing = await readFile(path, "utf8");
+      if (existing === content) {
+        if ((info.mode & 0o7777) !== mode) {
+          await chmod(path, mode);
+        }
+        return;
+      }
+    }
+  } catch (cause) {
+    if (!isErrnoCode(cause, "ENOENT")) throw cause;
+  }
+  await writeFileAtomic(path, content, { mode, ownerOnly: "best-effort" });
+};
 
 export const writeManagedRuntimeContainersConf = (
   options: WriteManagedRuntimeContainersConfOptions,
@@ -86,30 +135,30 @@ export const writeManagedRuntimeContainersConf = (
       // Do not set network.network_backend: Podman 6.0.1 accepts only netavark.
       // Pasta is a helper binary in this directory, not a valid backend name.
       // Netavark execs nft from PATH; Lando provisions nft into runtime/bin.
-      const body = `[containers]\ncgroups = "no-conmon"\nlog_driver = "k8s-file"\n[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nhelper_binaries_dir = ["${binDir}"]\nconmon_path = ["${binDir}/conmon"]\nruntime = "crun"\n[engine.runtimes]\ncrun = ["${binDir}/crun"]\n[network]\ndefault_host_ips = [${defaultHostIps}]\n`;
-      await mkdir(options.runtimeConfigDir, { recursive: true });
+      const initPath = options.nativeInit === false ? "" : `init_path = "${binDir}/catatonit"\n`;
+      const healthcheckEvents = options.serviceHealthchecks === true ? "healthcheck_events = false\n" : "";
+      const body = `[containers]\n${initPath}cgroups = "no-conmon"\nlog_driver = "k8s-file"\n[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\n${healthcheckEvents}helper_binaries_dir = ["${binDir}"]\nconmon_path = ["${binDir}/conmon"]\nruntime = "crun"\n[engine.runtimes]\ncrun = ["${binDir}/crun"]\n[network]\ndefault_host_ips = [${defaultHostIps}]\n`;
+      await mkdir(options.runtimeConfigDir, { recursive: true, mode: 0o755 });
       const configDir = options.runtimeConfigDir.replace(/\/+$/u, "");
       const containersConfigDir = `${configDir}/containers`;
-      await mkdir(containersConfigDir, { recursive: true });
-      await writeFile(`${configDir}/containers.conf`, body);
-      await writeFile(`${configDir}/registries.conf`, MANAGED_REGISTRIES_CONF);
-      await writeFile(`${containersConfigDir}/policy.json`, MANAGED_SIGNATURE_POLICY);
-      await mkdir(options.runtimeBinDir, { recursive: true });
-      const shimPath = systemdRunShimPath(options.runtimeBinDir);
-      const useShim = options.useSystemdRunShim ?? !hasUsableUserSystemdSession();
-      if (useShim) {
-        await writeFile(shimPath, MANAGED_SYSTEMD_RUN_SHIM, { mode: 0o755 });
-        await chmod(shimPath, 0o755);
-        return;
-      }
-      try {
-        await unlink(shimPath);
-      } catch (cause) {
-        if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT") {
-          return;
-        }
-        throw cause;
-      }
+      await mkdir(containersConfigDir, { recursive: true, mode: 0o755 });
+      await ensureContentAndMode(`${configDir}/containers.conf`, body, MANAGED_CONFIG_MODE);
+      await ensureContentAndMode(
+        `${configDir}/registries.conf`,
+        MANAGED_REGISTRIES_CONF,
+        MANAGED_CONFIG_MODE,
+      );
+      await ensureContentAndMode(
+        `${containersConfigDir}/policy.json`,
+        MANAGED_SIGNATURE_POLICY,
+        MANAGED_CONFIG_MODE,
+      );
+      await mkdir(options.runtimeBinDir, { recursive: true, mode: 0o755 });
+      await ensureContentAndMode(
+        systemdRunShimPath(options.runtimeBinDir),
+        MANAGED_SYSTEMD_RUN_SHIM,
+        MANAGED_SHIM_MODE,
+      );
     },
     catch: (cause) =>
       new ProviderUnavailableError({

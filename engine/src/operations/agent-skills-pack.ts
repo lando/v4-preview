@@ -25,7 +25,8 @@ as the default way to run project tools.
 - On the host (no Lando service environment): run tools through Lando.
 - Inside a Lando service (\`LANDO_APP_NAME\` is set and you are on the service
   filesystem): you are already in the app environment. Run the tool on PATH.
-  \`lando\` still reaches the host when \`LANDO_HOST_PROXY_SESSION\` is set.
+  \`lando\` still reaches the host when the host-proxy transport is configured
+  and \`/run/lando/host-proxy/credentials\` is readable.
 - Confirm app state from the host with \`lando app:info --format=json\`. Do not
   scrape prose.
 
@@ -41,6 +42,12 @@ as the default way to run project tools.
 
 Prefer a named tooling command over raw \`lando exec\` when the Landofile
 already defines the tool.
+
+Stopping a \`lando exec\` or tooling command with SIGINT or SIGTERM also stops
+it inside the container, along with everything it started, before Lando exits
+130 or 143, so you do not need to kill leftover container processes or restart
+the service to free a port after an interrupt. Native Windows with the managed
+\`lando\` provider does not get this cleanup yet.
 
 ## Read the existing Lando guides
 

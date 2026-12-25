@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { Effect } from "effect";
-
 import { type DockerApiClient, makeRuntimeProvider } from "@lando/provider-docker";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
 test.each([
   [500, "ProviderUnavailableError"],
   [200, "ProviderInternalError"],
-] as const)("redacts runtime-registered values in list failures with HTTP %s", async (status, tag) => {
+] as const)("redacts runtime-registered values in list failures with HTTP %p", async (status, tag) => {
   // Given
   const canary = "opaque-docker-canary-1261";
   const redaction = makeRedactionService();
@@ -19,7 +18,7 @@ test.each([
     request: () => Effect.succeed({ status, body }),
   };
   const provider = await Effect.runPromise(
-    makeRuntimeProvider({ platform: "linux", dockerApi: api }).pipe(
+    makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }).pipe(
       Effect.provideService(RedactionService, redaction),
     ),
   );

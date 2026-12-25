@@ -1,53 +1,27 @@
 import { expect, test } from "bun:test";
-import { ManagedFileTransactionError } from "@lando/sdk/errors";
-import { ManagedFileTransactionGuard } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { readFileSync } from "node:fs";
+import { makeLandoPaths } from "@lando/paths";
+import { AppId, appIdentityKey } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startAppForTarget } from "../../src/operations/start.ts";
+import {
+  afterBatch,
+  batchFile,
+  beforeBatch,
+  divergentBatch,
+  interruptManagedFileBatch,
+} from "../services/interrupted-managed-file-batch.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
-test("fails start before events or provider action when the transaction is blocked", async () => {
-  // Given
-  const roots: string[] = [];
-  const providerActions: string[] = [];
-  const harness = makeHarness({
-    onApply: () => providerActions.push("apply"),
-    onDestroy: () => providerActions.push("destroy"),
-  });
-  const failure = new ManagedFileTransactionError({
-    reason: "blocked",
-    phase: "recover",
-    path: String(plan.root),
-    cause: "invariant",
-    remediation: "Resolve the conflicting target before starting.",
-  });
-
-  // When
-  const result = await Effect.runPromise(
-    startAppForTarget(undefined, {
-      plan,
-      root: plan.root,
-      app: { kind: "user", id: plan.id, root: plan.root },
-    }).pipe(
-      Effect.provideService(ManagedFileTransactionGuard, {
-        ensureConsistent: (root) => {
-          roots.push(root);
-          return Effect.fail(failure);
-        },
-        pending: () => Effect.succeed(null),
-      }),
-      Effect.provide(harness.layer),
-      Effect.result,
-    ),
-  );
-
-  // Then
-  expect(Result.isFailure(result) && result.failure).toBe(failure);
-  expect(roots).toEqual([String(plan.root)]);
-  expect(providerActions).toEqual([]);
-  expect(harness.events).toEqual([]);
-});
+const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
+const previous = {
+  ...plan,
+  id: AppId.make("previous"),
+  identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
+};
 
 for (const [name, operation] of [
   ["start", startAppForTarget],
@@ -60,133 +34,103 @@ for (const [name, operation] of [
       appliedFileSyncState: "unknown",
       onDestroy: () => calls.push("destroy"),
       onApply: () => calls.push("apply"),
-      onPublish: (event) => {
-        if (event._tag === "pre-init") calls.push("init");
-        return Effect.void;
-      },
     });
-    const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
-    const guard = {
-      ensureConsistent: () =>
-        Effect.sync(() => {
-          calls.push("recover");
-        }),
-      pending: () => Effect.succeed(null),
-    };
+    const batch = await interruptManagedFileBatch({ appRoot: plan.root, dataRoot: harness.userDataRoot });
     const result = await Effect.runPromise(
       operation({}, target).pipe(
-        Effect.provideService(ManagedFileTransactionGuard, guard),
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
         Effect.provide(harness.layer),
         Effect.result,
       ),
     );
-    expect(Result.isFailure(result)).toBe(true);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: name === "start" ? "FileSyncStartError" : "FileSyncStopError" },
+    });
     expect(calls).toEqual([]);
     expect(harness.events).toEqual([]);
-  });
-}
-
-for (const name of ["start", "restart", "rebuild"] as const) {
-  test(`${name} checks a blocked transaction once before init or provider action`, async () => {
-    const calls: string[] = [];
-    const failure = new ManagedFileTransactionError({
-      reason: "blocked",
-      phase: "recover",
-      path: String(plan.root),
-      cause: "invariant",
-      remediation: "Resolve the conflicting target before starting.",
-    });
-    const harness = makeHarness({
-      onApply: () => calls.push("apply"),
-      onDestroy: () => calls.push("destroy"),
-      onPublish: (event) => {
-        if (event._tag === "pre-init") calls.push("init");
-        return Effect.void;
-      },
-    });
-    const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
-    const guard = {
-      ensureConsistent: (root: string) => {
-        calls.push(`guard:${root}`);
-        return Effect.fail(failure);
-      },
-      pending: () => Effect.succeed(null),
-    };
-    const result =
-      name === "start"
-        ? await Effect.runPromise(
-            startAppForTarget({}, target).pipe(
-              Effect.provideService(ManagedFileTransactionGuard, guard),
-              Effect.provide(harness.layer),
-              Effect.result,
-            ),
-          )
-        : name === "restart"
-          ? await Effect.runPromise(
-              restartApp({}, target).pipe(
-                Effect.provideService(ManagedFileTransactionGuard, guard),
-                Effect.provide(harness.layer),
-                Effect.result,
-              ),
-            )
-          : await Effect.runPromise(
-              rebuildApp({}, target).pipe(
-                Effect.provideService(ManagedFileTransactionGuard, guard),
-                Effect.provide(harness.layer),
-                Effect.result,
-              ),
-            );
-    expect(Result.isFailure(result) && result.failure).toBe(failure);
-    expect(calls).toEqual([`guard:${plan.root}`]);
-    expect(harness.events).toEqual([]);
+    expect(await Bun.file(batch.path).text()).toBe(beforeBatch);
+    expect(await batch.pending()).toMatchObject({ state: "committing" });
   });
 
-  test(`${name} checks the transaction once before init and provider work`, async () => {
-    const calls: string[] = [];
-    const harness = makeHarness({
-      onApply: () => calls.push("apply"),
-      onDestroy: () => calls.push("destroy"),
-      onPublish: (event) => {
-        if (event._tag === "pre-init") calls.push("init");
-        return Effect.void;
-      },
-    });
-    const target = { plan, root: plan.root, app: { kind: "user" as const, id: plan.id, root: plan.root } };
-    const guard = {
-      ensureConsistent: (root: string) =>
-        Effect.sync(() => {
-          calls.push(`guard:${root}`);
-        }),
-      pending: () => Effect.succeed(null),
-    };
-    if (name === "start") {
+  test.each([false, true])(
+    `${name} refuses transaction divergence before init or provider action (rename: %s)`,
+    async (rename) => {
+      const calls: string[] = [];
+      const harness = makeHarness({
+        appliedPlans: rename ? [previous] : [],
+        onApply: () => calls.push("apply"),
+        onDestroy: () => calls.push("destroy"),
+      });
+      const batch = await interruptManagedFileBatch({
+        appRoot: plan.root,
+        dataRoot: harness.userDataRoot,
+        diverge: true,
+      });
+      const result = await Effect.runPromise(
+        operation({}, target).pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
+          Effect.provide(harness.layer),
+          Effect.result,
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "ManagedFileTransactionError",
+          reason: "conflict",
+          phase: "recover",
+          conflicting: [batchFile],
+        },
+      });
+      expect(calls).toEqual([]);
+      expect(harness.events).toEqual([]);
+      expect(await Bun.file(batch.path).text()).toBe(divergentBatch);
+    },
+  );
+
+  test.each([false, true])(
+    `${name} publishes recovered bytes before init and provider work (rename: %s)`,
+    async (rename) => {
+      const applied = rename ? [previous] : [];
+      const calls: string[] = [];
+      const expectRecovered = () => {
+        // Provider callbacks are synchronous, so sample the bytes at the point of action.
+        expect(readFileSync(batch.path, "utf8")).toBe(afterBatch);
+      };
+      const harness = makeHarness({
+        appliedPlans: applied,
+        onApply: () => {
+          expectRecovered();
+          calls.push("apply");
+        },
+        onDestroy: () => {
+          expectRecovered();
+          applied.splice(0);
+          calls.push("destroy");
+        },
+        onPublish: (event) =>
+          Effect.sync(() => {
+            if (event._tag === "pre-init") {
+              expectRecovered();
+              calls.push("init");
+            }
+          }),
+      });
+      const batch = await interruptManagedFileBatch({ appRoot: plan.root, dataRoot: harness.userDataRoot });
       await Effect.runPromise(
-        startAppForTarget({}, target).pipe(
-          Effect.provideService(ManagedFileTransactionGuard, guard),
+        operation({}, target).pipe(
+          Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: harness.userDataRoot })),
           Effect.provide(harness.layer),
         ),
       );
-    } else if (name === "restart") {
-      await Effect.runPromise(
-        restartApp({}, target).pipe(
-          Effect.provideService(ManagedFileTransactionGuard, guard),
-          Effect.provide(harness.layer),
-        ),
-      );
-    } else {
-      await Effect.runPromise(
-        rebuildApp({}, target).pipe(
-          Effect.provideService(ManagedFileTransactionGuard, guard),
-          Effect.provide(harness.layer),
-        ),
-      );
-    }
-    expect(calls[0]).toBe(`guard:${plan.root}`);
-    expect(calls.filter((call) => call.startsWith("guard:"))).toHaveLength(1);
-    expect(calls.filter((call) => call === "init")).toHaveLength(1);
-    expect(calls.filter((call) => call === "apply")).toHaveLength(1);
-    expect(calls.filter((call) => call === "destroy")).toHaveLength(name === "start" ? 0 : 1);
-    expect(calls.indexOf("init")).toBeLessThan(calls.indexOf("apply"));
-    if (name !== "start") expect(calls.indexOf("init")).toBeLessThan(calls.indexOf("destroy"));
-  });
+      expect(calls).toEqual([
+        ...(rename ? ["destroy"] : []),
+        "init",
+        ...(name === "start" ? [] : ["destroy"]),
+        "apply",
+      ]);
+      expect(await batch.pending()).toBeNull();
+    },
+  );
 }

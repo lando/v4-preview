@@ -3,25 +3,34 @@ id: poweroff
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, cli, lifecycle]
+tags: [docs, cli, lifecycle]
 ---
 
 # Power off every app
 
-`lando poweroff` stops every Lando-managed app on the host, not just this
-one.
+`lando poweroff` stops the apps owned by the current Lando data root, not just
+the app in your current directory. Apps from another data root stay running,
+even on the same container engine.
 
 Warning: this command reaches beyond the current app. Run it only when you
-mean to stop everything. It removes scratch apps and their disposable data
-unless you pass `--keep-scratch`.
+mean to stop everything. It also deletes scratch apps and their data, and it
+asks before it does. Pass `--keep-scratch` to keep them.
 
 Run this from any directory on your host:
 
 ```sh
-lando poweroff -y
+lando poweroff
 ```
 
-The command reports when apps have powered off or when there are none to stop. If an app fails to stop, follow the reported remediation and retry; Lando keeps the runtime available for recovery.
+With no scratch apps, nothing is deleted, so poweroff doesn't ask.
+
+Each app stops through the same lifecycle as `lando stop` from its own app root, so its Landofile stop steps, file-sync drain, and route withdrawal still run. An app whose applied record is gone is stopped anyway: Lando stops the containers it can prove belong to that root and keeps them and their named volumes. Like `lando stop`, poweroff keeps every user app's containers, so the next `lando start` starts them again in place. Apps whose containers have already exited are skipped, so their stop steps do not run again.
+
+The summary lists apps that stopped under `Powered off`. If Lando checked an app and found nothing to stop, it lists that app under `Nothing to stop`.
+
+If one app fails, poweroff still attempts the remaining user and scratch apps and reports each failure with its remediation. It also reports a provider it cannot observe if that provider has recorded resources or reports a runtime that isn't idle. An unreadable accelerated-start journal is also a failure. Damaged applied state uses restore-or-move-aside recovery; state written by a newer Lando uses upgrade recovery and stays on disk. A failure before the global stop skips it, and Lando leaves the managed runtime available so you can fix the problem and retry.
+
+A failed `post-stop` step does not prevent poweroff from continuing or change its exit code. The summary names the affected app, event, failure, and remediation. With `--format=json`, look for `landofileEvents.status: "failed"` on the affected app in `result.apps`, or in `error.apps` if another app could not stop. `landofileEvents.stepFailure` carries the error tag, redacted message, and remediation.
 
 <Guide>
   <Scenario id="stop-every-app" render>
@@ -33,8 +42,34 @@ The command reports when apps have powered off or when there are none to stop. I
       <Verify event="post-start" />
     </Step>
     <Step name="poweroff">
-      <Run command="lando poweroff -y" />
-      <Verify command="lando poweroff -y" expect={{ stdout: { regex: "Powered off|No Lando apps to power off" } }} />
+      <Verify command="lando poweroff --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Hidden reason="A second poweroff finds every kept container already stopped, global services included">
+      <Step name="poweroff-again">
+        <Verify command="lando poweroff --format=json" expect={{ stdout: { not: { regex: "\"outcome\":\\s*\"stopped\"" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="ask-before-deleting-scratch-apps" render={false} reason="Poweroff refuses to delete a scratch app nobody approved, keeps it with --keep-scratch, and deletes it with --yes">
+    <Step name="fork">
+      <UseFixture name="poweroff-demo" />
+      <Run command="lando scratch:start --fork --detach --format=json" />
+    </Step>
+    <Step name="refuse">
+      <Verify command="lando poweroff --format=json" expectExit={1} expect={{ stdout: { regex: "\"steps\":\\s*\\[\"Stop running Lando apps\\.\",\\s*\"Delete scratch app scratch-poweroff-demo-[0-9a-f]{6} and its data\\.\"\\][\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"apps:poweroff\",\\s*\"flag\":\\s*\"yes\"" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } }} />
+    </Step>
+    <Step name="keep">
+      <Verify command="lando poweroff --keep-scratch --format=json" expect={{ stdout: { regex: "\"keptScratchApps\":\\s*1" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } }} />
+    </Step>
+    <Step name="approve">
+      <Verify command="lando poweroff --yes --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"" } }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { not: { regex: "scratch-poweroff-demo-[0-9a-f]{6}" } } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -43,21 +78,50 @@ The command reports when apps have powered off or when there are none to stop. I
   </Scenario>
 </Guide>
 
+## Delete or keep scratch apps
+
+Before it stops anything, poweroff looks for scratch apps. If it finds any, it
+lists them and asks whether to delete them and their data. Answer yes, or pass
+`--yes`/`-y` to answer ahead of time:
+
+```sh
+lando poweroff --yes
+```
+
+Poweroff deletes only the scratch apps it listed. One you start after
+answering is kept and counted in `keptScratchApps`, and the managed runtime
+stays up for it.
+
+When nobody can answer (a script, a CI job, or `--format=json`), poweroff
+exits `1` with `CommandConfirmationError` and stops nothing. The error's
+`steps` name each scratch app it would have deleted. Choose `--yes` or
+`--keep-scratch` and run it again. [Answer or skip prompts](./interactive-prompts.mdx#confirm-a-destructive-command)
+describes the rule every destructive command follows.
+
 ## Scope flags
 
-Skip the shared global app with `--keep-global`, so host-wide services such
+Skip this data root's global app with `--keep-global`, so services such
 as the proxy keep running. Skip scratch apps with `--keep-scratch`, so
 disposable throwaway apps stay up while every other app stops.
-
-Poweroff does not prompt for confirmation. `-y`/`--yes` is accepted, but is
-not required for scripts.
+Use both flags to keep both kinds of app. The command reports what it kept
+even if another app fails to stop. With `--format=json`, look for
+`keptGlobalApp` and `keptScratchApps` in `result` on success or `error` on failure.
 
 User apps stop first, followed by scratch cleanup, then the global app.
 The next `lando start` brings back the global services that app uses,
 including Traefik and the SSH agent sidecar.
-Lando stops the managed runtime service only after all targeted apps stop.
+After poweroff, `lando list` reports apps as `stopped` when the API confirms no running containers or the managed runtime is idle. For that idle state, `lando stop` finishes host-side cleanup without launching the runtime and reports `unchanged`, and `lando destroy` launches it to remove the app's resources.
+
+If runtime state is `unknown` after a crash, `wsl --terminate`, or the first poweroff after an upgrade, `lando destroy` launches or repairs the managed runtime holding the app's resources before checking and removing them. You don't need to start the app first. `lando destroy --root` and `lando apps:gc --prune` do the same for deleted app folders. If runtime preparation fails, cleanup reports that failure and leaves the resources for retry.
+
+On Linux and WSL, Lando records a shutdown receipt after confirming that containers are quiescent, the runtime service has exited, and its private pause process has been torn down. With an absent API, that receipt establishes idle after shutdown or a reboot; each runtime launch invalidates it first. Without valid receipt evidence, status remains `unknown`, because process observations alone cannot prove workloads stopped. On macOS and Windows, read-only inspection of a stopped managed machine establishes idle. Neither status observation nor stop launches the runtime.
+Lando stops the managed runtime service only after all targeted apps stop and when no keep flag left an app running and no stop failed.
 Before it does, Lando removes containers that image builds left behind, so
 their storage helpers don't keep running.
+At the same point, `poweroff` also stops the file sync process.
+The next `lando start` brings sync back.
+If the runtime service or the file sync process doesn't stop, `poweroff` still exits `0`, because your apps are stopped, and warns you which program is still running. End it, then run `lando poweroff` again.
+With `--format=json`, `result.backgroundServices` lists what `stopped` and what did not (`notStopped`). Each `notStopped` entry has the `plugin` that owns the process, its `executable`, and its `pid` when Lando knows it.
 If an app cannot stop, the command fails with that app's id and remediation
 instead of reporting it as powered off. The runtime stays available so you
 can resolve the failure and retry.

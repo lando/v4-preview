@@ -1,0 +1,8 @@
+name: park-dependent
+primary: app
+services:
+  app:
+    type: "ruby:3.3"
+  worker:
+    type: "ruby:3.3"
+    depends_on: [app]

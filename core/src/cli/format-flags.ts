@@ -1,81 +1,43 @@
-import { Flags } from "./spec/metadata";
-
 import { RendererSelectionError } from "@lando/sdk/errors";
-
-import { scanArgvFlags } from "./argv-walk";
+import { type LandoFlagMatch, scanLandoFlags, throwLandoFlagError } from "./lando-flags";
 import type { RendererMode } from "./renderer-selection";
+import {
+  DEFAULT_RESULT_FORMAT,
+  JSON_CONTROL_OFF,
+  type JsonControl,
+  RESULT_FORMATS,
+  type ResultFormat,
+  isResultFormat,
+} from "./spec/format-capabilities";
 
-export const RESULT_FORMATS = ["text", "json", "table", "yaml", "ndjson"] as const;
-export type ResultFormat = (typeof RESULT_FORMATS)[number];
-export const DEFAULT_RESULT_FORMAT: ResultFormat = "text";
-
-/**
- * Formats every command honors: `text` is its human render, and `json` and
- * `yaml` are the boundary's own serializations of the result envelope. They
- * need no declaration and a command cannot narrow them away.
- */
-export const UNIVERSAL_RESULT_FORMATS = ["text", "json", "yaml"] as const;
-
-/**
- * Formats a command must declare before it may be asked for one. Both come
- * from a command's own `render`, so a command that does not implement them has
- * nothing to emit and must refuse rather than quietly fall back to text.
- */
-export const OPT_IN_RESULT_FORMATS = ["table", "ndjson"] as const;
-export type OptInResultFormat = (typeof OPT_IN_RESULT_FORMATS)[number];
-
-/** The capability slice of a command spec that decides its advertised formats. */
-export interface ResultFormatCapability {
-  readonly resultFormats?: ReadonlyArray<OptInResultFormat>;
-}
-
-/** Every format `commandId` honors: the universal set plus whatever it declares. */
-export const commandResultFormats = (command?: ResultFormatCapability): ReadonlyArray<ResultFormat> => [
-  ...UNIVERSAL_RESULT_FORMATS,
-  ...(command?.resultFormats ?? []),
-];
-
-export const supportsResultFormat = (
-  command: ResultFormatCapability | undefined,
-  format: ResultFormat,
-): boolean => commandResultFormats(command).includes(format);
-
-export type JsonControl =
-  | { readonly mode: "off" }
-  | { readonly mode: "list" }
-  | { readonly mode: "keys"; readonly keys: readonly string[] };
-
-export const JSON_CONTROL_OFF: JsonControl = { mode: "off" };
+export {
+  DEFAULT_RESULT_FORMAT,
+  JSON_CONTROL_OFF,
+  type JsonControl,
+  OPT_IN_RESULT_FORMATS,
+  RESULT_FORMATS,
+  type ResultFormat,
+  type ResultFormatCapability,
+  UNIVERSAL_RESULT_FORMATS,
+  advertisedOptInFormats,
+  commandResultFormats,
+  emitsFrames,
+  isEnvelopeResultFormat,
+  isMachineResultFormat,
+  isResultFormat,
+  supportsResultFormat,
+} from "./spec/format-capabilities";
 
 const ALLOWED_VALUES_DISPLAY = RESULT_FORMATS.join(", ");
 const REMEDIATION = `Use --format=<value> where <value> is one of: ${ALLOWED_VALUES_DISPLAY}. Use --json or -j as a shortcut for --format=json.`;
 
-// Equals form `--json=echo` is always a field list. Space form `--json <token>`
-// is consumed only when the token matches this pattern AND contains `,` or `.`.
-// A single bare identifier (`echo`) stays positional so `lando exec --json echo`
-// does not steal the command; use `--json=app` for a one-key projection.
-export const JSON_FIELD_LIST = /^[A-Za-z_][\w.-]*(,[A-Za-z_][\w.-]*)*$/;
-
-export const isResultFormat = (value: string): value is ResultFormat =>
-  (RESULT_FORMATS as ReadonlyArray<string>).includes(value);
-
-/**
- * Formats the command boundary serializes from the result envelope itself.
- * Everything else reaches the command's own `render`. Commands that decide
- * "am I producing machine output?" must ask this, not compare against `json`.
- */
-export const isEnvelopeResultFormat = (value: ResultFormat | string | undefined): value is "json" | "yaml" =>
-  value === "json" || value === "yaml";
-
-const validate = (value: string): ResultFormat => {
-  if (isResultFormat(value)) return value;
-  throw new RendererSelectionError({
+const invalidFormatError = (value: string): RendererSelectionError =>
+  new RendererSelectionError({
     message: `Unsupported result format value "${value}" from flag. Allowed: ${ALLOWED_VALUES_DISPLAY}.`,
     value,
     source: "flag",
     remediation: REMEDIATION,
   });
-};
 
 const missingFormatValueError = (): RendererSelectionError =>
   new RendererSelectionError({
@@ -93,21 +55,18 @@ const missingJqValueError = (): RendererSelectionError =>
     remediation: REMEDIATION,
   });
 
-export const parseJsonFieldList = (raw: string): readonly string[] => {
+const readJsonFieldList = (raw: string): readonly string[] | undefined => {
   const fields = raw.split(",").map((segment) => segment.trim());
-  if (fields.some((field) => field === "")) {
-    throw new RendererSelectionError({
-      message: `Invalid --json field list "${raw}".`,
-      value: raw,
-      source: "flag",
-      remediation: REMEDIATION,
-    });
-  }
-  return fields;
+  return fields.some((field) => field === "") ? undefined : fields;
 };
 
-const isSpaceFormJsonFieldList = (token: string): boolean =>
-  !token.startsWith("-") && JSON_FIELD_LIST.test(token) && (token.includes(",") || token.includes("."));
+const invalidJsonFieldListError = (raw: string): RendererSelectionError =>
+  new RendererSelectionError({
+    message: `Invalid --json field list "${raw}".`,
+    value: raw,
+    source: "flag",
+    remediation: REMEDIATION,
+  });
 
 export interface ExtractFormatFlagsResult {
   readonly format?: ResultFormat;
@@ -118,89 +77,71 @@ export interface ExtractFormatFlagsResult {
   readonly remainingArgv: ReadonlyArray<string>;
 }
 
-const FORMAT_LONG_FLAG = "--format";
-const FORMAT_EQ_PREFIX = `${FORMAT_LONG_FLAG}=`;
-const JSON_LONG_FLAG = "--json";
-const JSON_EQ_PREFIX = `${JSON_LONG_FLAG}=`;
-const JQ_LONG_FLAG = "--jq";
-const JQ_EQ_PREFIX = `${JQ_LONG_FLAG}=`;
-
-export const extractFormatFlags = (argv: ReadonlyArray<string>): ExtractFormatFlagsResult => {
+/** Keep the valid selections and the first rejected occurrence, without throwing. */
+export const scanFormatFlags = (
+  argv: ReadonlyArray<string>,
+  onRenderer?: (match: LandoFlagMatch) => void,
+): ExtractFormatFlagsResult & {
+  readonly invalid:
+    | { readonly match: LandoFlagMatch; readonly error: () => RendererSelectionError }
+    | undefined;
+} => {
+  let invalid: { readonly match: LandoFlagMatch; readonly error: () => RendererSelectionError } | undefined;
+  const reject = (match: LandoFlagMatch, error: () => RendererSelectionError): void => {
+    invalid ??= { match, error };
+  };
   let format: ResultFormat | undefined;
   let json = false;
   let jsonList = false;
   let jsonFields: readonly string[] | undefined;
   let jq: string | undefined;
-  const remaining = scanArgvFlags(argv, (arg, next) => {
-    if (arg === "-j") {
+  const remaining = scanLandoFlags(argv, {
+    ...(onRenderer === undefined ? {} : { "--renderer": onRenderer }),
+    "-j": () => {
       json = true;
-      return { consumed: 0 };
-    }
-
-    if (arg === JSON_LONG_FLAG) {
+    },
+    "--json": (match) => {
+      const value = match.value;
+      const fields = value === undefined ? undefined : readJsonFieldList(value);
+      if (value !== undefined && fields === undefined)
+        return reject(match, () => invalidJsonFieldListError(value));
       json = true;
-      if (next !== undefined && isSpaceFormJsonFieldList(next)) {
-        jsonList = false;
-        jsonFields = parseJsonFieldList(next);
-        return { consumed: 1 };
-      }
-      jsonList = true;
-      jsonFields = undefined;
-      return { consumed: 0 };
-    }
-
-    if (arg.startsWith(JSON_EQ_PREFIX)) {
-      json = true;
-      jsonList = false;
-      jsonFields = parseJsonFieldList(arg.slice(JSON_EQ_PREFIX.length));
-      return { consumed: 0 };
-    }
-
-    if (arg === JQ_LONG_FLAG) {
-      if (next === undefined || next.startsWith("-")) throw missingJqValueError();
-      jq = next;
-      json = true;
-      return { consumed: 1 };
-    }
-
-    if (arg.startsWith(JQ_EQ_PREFIX)) {
-      const value = arg.slice(JQ_EQ_PREFIX.length);
-      if (value === "") throw missingJqValueError();
+      jsonList = value === undefined;
+      jsonFields = fields;
+    },
+    "--jq": (match) => {
+      const value = match.value;
+      if (value === undefined || (match.attached && value === "")) return reject(match, missingJqValueError);
       jq = value;
       json = true;
-      return { consumed: 0 };
-    }
-
-    if (arg === FORMAT_LONG_FLAG) {
-      if (next === undefined || next.startsWith("-")) throw missingFormatValueError();
-      format = validate(next);
-      return { consumed: 1 };
-    }
-
-    if (arg.startsWith(FORMAT_EQ_PREFIX)) {
-      const value = arg.slice(FORMAT_EQ_PREFIX.length);
-      if (value === "") throw missingFormatValueError();
-      format = validate(value);
-      return { consumed: 0 };
-    }
-
-    return undefined;
+    },
+    "--format": (match) => {
+      const value = match.value;
+      if (value === undefined || (match.attached && value === ""))
+        return reject(match, missingFormatValueError);
+      if (!isResultFormat(value)) return reject(match, () => invalidFormatError(value));
+      format = value;
+    },
   });
 
   return {
     json,
     jsonList,
     remainingArgv: remaining,
+    invalid,
     ...(format === undefined ? {} : { format }),
     ...(jsonFields === undefined ? {} : { jsonFields }),
     ...(jq === undefined ? {} : { jq }),
   };
 };
 
-export const resolveJsonControl = (
-  extractResult: ExtractFormatFlagsResult,
-  _effectiveFormat: ResultFormat,
-): JsonControl => {
+export const extractFormatFlags = (argv: ReadonlyArray<string>): ExtractFormatFlagsResult => {
+  const { invalid, ...flags } = scanFormatFlags(argv);
+  if (invalid !== undefined) throwLandoFlagError(invalid.error(), invalid.match);
+  return flags;
+};
+
+export const resolveJsonControl = (extractResult: ExtractFormatFlagsResult): JsonControl => {
   if (extractResult.jsonFields !== undefined) {
     return { mode: "keys", keys: extractResult.jsonFields };
   }
@@ -222,8 +163,10 @@ export interface ResolveResultFormatResult {
   readonly source: "format" | "json" | "renderer" | "default";
 }
 
-export const resolveResultFormat = (options: ResolveResultFormatOptions = {}): ResolveResultFormatResult => {
-  const flagResult = extractFormatFlags(options.argv ?? []);
+export const selectResultFormat = (
+  flagResult: ExtractFormatFlagsResult,
+  options: Omit<ResolveResultFormatOptions, "argv">,
+): ResolveResultFormatResult => {
   if (flagResult.format !== undefined) {
     return { format: flagResult.format, remainingArgv: flagResult.remainingArgv, source: "format" };
   }
@@ -240,61 +183,8 @@ export const resolveResultFormat = (options: ResolveResultFormatOptions = {}): R
   };
 };
 
-export const universalFormatFlagDefs = {
-  format: Flags.string({
-    description: "Output format.",
-    options: [...UNIVERSAL_RESULT_FORMATS],
-  }),
-  json: Flags.boolean({
-    char: "j",
-    description: "Shortcut for --format=json.",
-  }),
-} as const;
-
-/**
- * The flag-definition shape every advertisement surface reads. Both the CLI's
- * own `FlagDefinition` and the SDK's `ExecutableCommandFlagSpec` satisfy it.
- */
-export interface AdvertisedFlagDefinition {
-  readonly name?: string;
-  readonly description?: string;
-  readonly type?: string;
-  readonly valueType?: "string" | "integer";
-  readonly char?: string;
-  readonly aliases?: ReadonlyArray<string>;
-  readonly multiple?: boolean;
-  readonly options?: ReadonlyArray<string>;
-  readonly default?: unknown;
-  readonly required?: boolean;
-  readonly helpValue?: string;
-}
-
-type FormatFlagCarrier = ResultFormatCapability & {
-  readonly flags?: Readonly<Record<string, AdvertisedFlagDefinition>> | undefined;
-};
-
-/**
- * The flag definitions a command advertises. `format` always carries the
- * command's own resolved option list, so a spec cannot declare a competing one
- * and no surface can offer a value the command would drop. Spreading over the
- * merged record keeps `format` in its original position, which is what keeps
- * the generated manifest and command reference stable.
- */
-export const formatFlagDefsForCommand = (
-  command: FormatFlagCarrier,
-): Readonly<Record<string, AdvertisedFlagDefinition>> => {
-  const declared = command.flags?.format;
-  const format: AdvertisedFlagDefinition = {
-    ...universalFormatFlagDefs.format,
-    ...(declared ?? {}),
-    options: [...commandResultFormats(command)],
-  };
-  const merged: Record<string, AdvertisedFlagDefinition> = {
-    ...universalFormatFlagDefs,
-    ...(command.flags ?? {}),
-  };
-  return { ...merged, format };
-};
+export const resolveResultFormat = (options: ResolveResultFormatOptions = {}): ResolveResultFormatResult =>
+  selectResultFormat(extractFormatFlags(options.argv ?? []), options);
 
 export const unsupportedResultFormatError = (input: {
   readonly commandId: string;

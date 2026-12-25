@@ -1,6 +1,6 @@
-import { Effect } from "effect";
-
-import type { AppId, RoutePlan } from "@lando/sdk/schema";
+import { prepareCertificatePair } from "@lando/sdk/certificates";
+import { type AppRouteOwner, type RoutePlan, certificateNameForHostname } from "@lando/sdk/schema";
+import { Effect, Redacted } from "effect";
 
 import {
   TRAEFIK_CONTAINER_CERTIFICATE_DIR,
@@ -13,90 +13,111 @@ import {
   joinFor,
 } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
-import { type TraefikTlsFiles, renderTraefikDefaultTlsConfig } from "./routing.ts";
+import type { RouteReloadSnapshot } from "./route-reload-snapshot.ts";
+import { routeReloadDigest } from "./route-reload-state.ts";
+import { renderTraefikDefaultTlsConfig } from "./routing.ts";
 
-export const httpsHostnames = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<string> =>
-  [...new Set(routes.filter((route) => route.scheme !== "http").map((route) => route.hostname))].sort();
+export const httpsHostnames = (routes: ReadonlyArray<RoutePlan>): ReadonlyArray<string> => {
+  // HTTPS leaf SANs use certificate-coverable names: leftmost partial wildcards
+  // map to *.<rest>; deep wildcards (HTTP-only after plan validation) are skipped.
+  const byLower = new Map<string, string>();
+  for (const route of routes) {
+    if (route.scheme === "http") continue;
+    const name = certificateNameForHostname(route.hostname);
+    if (name === undefined) continue;
+    const key = name.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, name);
+  }
+  return [...byLower.values()].sort(
+    (left, right) =>
+      Number(left.startsWith("*.")) - Number(right.startsWith("*.")) ||
+      left.localeCompare(right, "en", { sensitivity: "base" }),
+  );
+};
 
 export const normalizeDefaultDomain = (defaultDomain: string): string =>
   defaultDomain.trim().toLowerCase().replace(/\.+$/, "");
 
-const copyCertificate = (dependencies: TraefikProxyDependencies, source: string, destination: string) =>
-  dependencies.fileSystem
-    .readText(source)
-    .pipe(Effect.flatMap((content) => dependencies.fileSystem.writeAtomic(destination, content)));
+// A wildcard needs at least two labels after `*.`, so a single-label default domain such as
+// `localhost` gets an exact certificate and concrete proof hostnames instead.
+const defaultDomainSupportsWildcard = (domain: string): boolean => domain.includes(".");
 
-const copyPrivateKey = (dependencies: TraefikProxyDependencies, source: string, destination: string) =>
-  dependencies.fileSystem
-    .readText(source)
-    .pipe(Effect.flatMap((content) => dependencies.fileSystem.writeSecretAtomic(destination, content)));
+const defaultCertificateCommonName = (domain: string): string =>
+  defaultDomainSupportsWildcard(domain) ? `*.${domain}` : domain;
 
-export const removeAppCertificates = (dependencies: TraefikProxyDependencies, app: AppId) => {
-  const files = appCertificateFiles(dependencies.paths, app);
-  return Effect.all([dependencies.fileSystem.remove(files.cert), dependencies.fileSystem.remove(files.key)], {
-    discard: true,
-  });
+export const defaultCertificateHostnames = (domain: string): ReadonlyArray<string> =>
+  defaultDomainSupportsWildcard(domain)
+    ? [`*.${domain}`, domain, `traefik.${domain}`]
+    : [domain, `traefik.${domain}`];
+
+export const defaultProofHostnames = (domain: string): ReadonlyArray<string> =>
+  defaultDomainSupportsWildcard(domain)
+    ? [domain, `traefik.${domain}`, `x.${domain}`]
+    : [domain, `traefik.${domain}`];
+
+export const removeAppCertificates = (dependencies: TraefikProxyDependencies, owner: AppRouteOwner) => {
+  const files = appCertificateFiles(dependencies.paths, owner);
+  return Effect.all(
+    [
+      Effect.uninterruptible(dependencies.fileSystem.remove(files.cert)),
+      Effect.uninterruptible(dependencies.fileSystem.remove(files.key)),
+    ],
+    { discard: true },
+  );
 };
 
-export const ensureTlsFiles = Effect.fn("TraefikRouter.ensureTlsFiles")(function* (
+export const prepareTlsFiles = Effect.fn("TraefikRouter.prepareTlsFiles")(function* (
   dependencies: TraefikProxyDependencies,
   input: {
-    readonly app: AppId;
+    readonly owner: AppRouteOwner;
     readonly defaultDomain: string;
     readonly hostnames: ReadonlyArray<string>;
-    readonly refreshAppCertificate: boolean;
-    readonly refreshDefaultCertificate: boolean;
+    readonly snapshot: RouteReloadSnapshot;
+    readonly root: string;
   },
 ) {
   const defaultFiles = defaultCertificateFiles(dependencies.paths, input.defaultDomain);
-  const appFiles = appCertificateFiles(dependencies.paths, input.app);
-  yield* dependencies.fileSystem.mkdir(certificateDir(dependencies.paths));
-
-  const hasDefaultCertificate =
-    (yield* dependencies.fileSystem.exists(defaultFiles.cert)) &&
-    (yield* dependencies.fileSystem.exists(defaultFiles.key)) &&
-    (yield* dependencies.fileSystem.exists(defaultIssuerFile(dependencies.paths, input.defaultDomain)));
-  if (input.refreshDefaultCertificate || !hasDefaultCertificate) {
-    const issued = yield* dependencies.certificateAuthority.issueCert({
-      cn: `*.${input.defaultDomain}`,
-      sans: [`*.${input.defaultDomain}`, input.defaultDomain, `traefik.${input.defaultDomain}`],
-    });
-    yield* copyCertificate(dependencies, issued.certPath, defaultFiles.cert);
-    yield* copyPrivateKey(dependencies, issued.keyPath, defaultFiles.key);
-    yield* copyCertificate(
-      dependencies,
-      issued.caPath,
-      defaultIssuerFile(dependencies.paths, input.defaultDomain),
-    );
-  }
-
-  const defaultNames = defaultCertificateNames(input.defaultDomain);
-  yield* dependencies.fileSystem.writeAtomic(
-    defaultTlsFile(dependencies.paths),
-    renderTraefikDefaultTlsConfig({
-      certFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${defaultNames.cert}`,
-      keyFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${defaultNames.key}`,
-    }),
-  );
-
-  const hasAppCertificate =
-    (yield* dependencies.fileSystem.exists(appFiles.cert)) &&
-    (yield* dependencies.fileSystem.exists(appFiles.key));
-  if (input.refreshAppCertificate || !hasAppCertificate) {
-    const issued = yield* dependencies.certificateAuthority.issueCert({
+  const appFiles = appCertificateFiles(dependencies.paths, input.owner);
+  const existingPair = (certificate: string | undefined, privateKey: string | undefined) =>
+    certificate === undefined || privateKey === undefined
+      ? {}
+      : { existing: { certificate, privateKey: Redacted.make(privateKey) } };
+  const defaultPair = yield* prepareCertificatePair(dependencies.certificateAuthority, {
+    spec: {
+      cn: defaultCertificateCommonName(input.defaultDomain),
+      sans: defaultCertificateHostnames(input.defaultDomain),
+    },
+    root: input.root,
+    subject: "router default certificate",
+    ...existingPair(input.snapshot.defaultCertificate, input.snapshot.defaultPrivateKey),
+  });
+  const appPair = yield* prepareCertificatePair(dependencies.certificateAuthority, {
+    spec: {
       cn: input.hostnames[0] ?? input.defaultDomain,
       sans: input.hostnames,
-    });
-    yield* copyCertificate(dependencies, issued.certPath, appFiles.cert);
-    yield* copyPrivateKey(dependencies, issued.keyPath, appFiles.key);
-  }
-
-  const encodedApp = encodeURIComponent(String(input.app));
+    },
+    root: input.root,
+    subject: `router owner ${input.owner.id}`,
+    ...existingPair(input.snapshot.certificate, input.snapshot.privateKey),
+  });
+  const issuerFile = defaultIssuerFile(dependencies.paths, input.defaultDomain);
+  const issuer = defaultPair.root;
+  const defaultNames = defaultCertificateNames(input.defaultDomain);
+  const tlsFile = defaultTlsFile(dependencies.paths);
+  const config = renderTraefikDefaultTlsConfig({
+    certFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${defaultNames.cert}`,
+    keyFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${defaultNames.key}`,
+  });
   return {
-    certFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${encodedApp}.crt`,
-    keyFile: `${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${encodedApp}.key`,
-  } satisfies TraefikTlsFiles;
+    app: { files: appFiles, pair: appPair },
+    defaults: { files: defaultFiles, pair: defaultPair },
+    issuer: { file: issuerFile, content: issuer },
+    config: { file: tlsFile, content: config },
+    generation: routeReloadDigest([appPair.certificate, defaultPair.certificate]),
+  };
 });
+
+export type PreparedRouterTls = Effect.Success<ReturnType<typeof prepareTlsFiles>>;
 
 export const removeAllCertificates = Effect.fnUntraced(function* (dependencies: TraefikProxyDependencies) {
   const directory = certificateDir(dependencies.paths);

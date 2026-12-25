@@ -1,83 +1,113 @@
+import { LandofileLoadFailure } from "@lando/sdk/errors";
+import { type ValueWithOrigins, isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import { Logger } from "@lando/sdk/services";
-import { Effect } from "effect";
-import {
-  getLandofileIncludeSources,
-  getLocalIncludePaths,
-  rememberLandofileIncludeSources,
-  rememberLocalIncludePaths,
-} from "../include-provenance.ts";
+import { Effect, Schema } from "effect";
+import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
+import type { ProjectIncludeReader } from "../include-context.ts";
+import type { IncludeResolutionSession } from "../include-session.ts";
 import { resolveLandofileIncludeLayers } from "../includes.ts";
 import type { PresentLandofileLayer } from "../layers.ts";
 import type { LandofileLoadContext } from "../load-context.ts";
+import type { LandofileEvaluationInputs } from "../ports.ts";
 import {
-  getLandofileReferencedFiles,
-  rememberLandofileReferencedFiles,
-} from "../load-expression-provenance.ts";
-import type { LandofileRuntimeInputs } from "../ports.ts";
-import { getVersionConstraintEntries, rememberVersionConstraintEntries } from "../version-constraint.ts";
+  type AuthoredDocument,
+  type AuthoredOrigin,
+  combineProvenance,
+  emptyProvenance,
+} from "../provenance.ts";
 import { foldAuthoredOverlays } from "./fold.ts";
-import type { AuthoredOrigin } from "./prepare.ts";
-import { getSourceDocuments, rememberSourceDocuments } from "./source-table.ts";
+import { type LandofileLoadScope, buildLandofileLoadScope } from "./materialize.ts";
 
 export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
-  layers: readonly { readonly layer: PresentLandofileLayer; readonly landofile: Record<string, unknown> }[],
+  layers: readonly { readonly layer: PresentLandofileLayer; readonly landofile: AuthoredDocument }[],
   context: Omit<LandofileLoadContext, "layer">,
-  inputs?: LandofileRuntimeInputs,
+  evaluation: {
+    readonly session: IncludeResolutionSession;
+    readonly inputs?: LandofileEvaluationInputs;
+    readonly scope?: LandofileLoadScope | undefined;
+    readonly projectFiles?: ProjectIncludeReader;
+    readonly onSkipNonLocalInclude?: () => void;
+  },
 ) {
   const logger = yield* Effect.serviceOption(Logger);
-  const loaded = yield* Effect.forEach(layers, ({ layer, landofile }) =>
-    resolveLandofileIncludeLayers({
-      landofile,
-      appRoot: context.appRoot,
-      sourcePath: layer.filePath,
-      layer: layer.layer,
-      order: layer.order,
-      resolveTooling: false,
-      loadPolicy: context.policy,
-      pendingSites: context.pendingSites,
-      ...(inputs?.ports === undefined ? {} : { ports: inputs.ports }),
-      ...(inputs?.stateStore === undefined ? {} : { stateStore: inputs.stateStore }),
-      ...(logger._tag === "None"
-        ? {}
-        : {
-            onRelaxedRead: (read: import("../includes.ts").LandofileRelaxedRead) =>
-              logger.value
-                .info("Landofile load used outside-root policy override", {
-                  sourcePath: read.sourcePath,
-                  authoredPath: read.authoredPath,
-                  absolutePath: read.absolutePath,
-                  appRoot: read.appRoot,
-                })
-                .pipe(Effect.catch(() => Effect.void)),
-          }),
-    }).pipe(Effect.map((resolved) => ({ ...resolved, layer }))),
-  );
-  const overlays = loaded.flatMap(({ overlays }) => overlays);
+  const loadScope = evaluation.scope ?? {
+    ...(yield* buildLandofileLoadScope(
+      layers.map(({ layer, landofile }) => ({ file: layer.filePath, value: landofile.value })),
+      context.compilationContext?.env,
+      context.pendingSites,
+      context.environmentRecorder,
+    )),
+    recorder: context.recorder,
+  };
   const fallback: AuthoredOrigin = {
     file: layers[0]?.layer.filePath ?? ".lando.yml",
     layer: layers[0]?.layer.layer ?? "canonical",
     path: [],
   };
-  const document = foldAuthoredOverlays(overlays, fallback);
-  rememberSourceDocuments(
-    document,
-    loaded.flatMap(({ provenance }) => getSourceDocuments(provenance)),
+  const loaded = yield* Effect.forEach(layers, ({ layer, landofile }) =>
+    resolveLandofileIncludeLayers(
+      {
+        landofile,
+        appRoot: context.appRoot,
+        sourcePath: layer.filePath,
+        layer: layer.layer,
+        order: layer.order,
+        resolveTooling: false,
+        loadPolicy: context.policy,
+        pendingSites: context.pendingSites,
+        recorder: context.recorder,
+        loadScope,
+        ...(evaluation.projectFiles === undefined ? {} : { projectFiles: evaluation.projectFiles }),
+        ...(evaluation.onSkipNonLocalInclude === undefined
+          ? {}
+          : { onSkipNonLocalInclude: evaluation.onSkipNonLocalInclude }),
+        ...(evaluation.inputs?.ports === undefined ? {} : { ports: evaluation.inputs.ports }),
+        ...(evaluation.inputs?.stateStore === undefined ? {} : { stateStore: evaluation.inputs.stateStore }),
+        ...(logger._tag === "None"
+          ? {}
+          : {
+              onRelaxedRead: (read: import("../includes.ts").LandofileRelaxedRead) =>
+                logger.value
+                  .info("Landofile load used outside-root policy override", {
+                    sourcePath: read.sourcePath,
+                    authoredPath: read.authoredPath,
+                    absolutePath: read.absolutePath,
+                    appRoot: read.appRoot,
+                  })
+                  .pipe(Effect.catch(() => Effect.void)),
+            }),
+      },
+      evaluation.session,
+    ).pipe(
+      Effect.catch((error) => {
+        if (context.recorder === undefined || !Schema.is(LandofileLoadFailure)(error))
+          return Effect.fail(error);
+        context.recorder.record(error, { kind: "missing-content" });
+        return Effect.succeed({
+          document: {
+            value: {},
+            provenance: emptyProvenance(withValueOrigins({}, () => fallback).origins),
+          } satisfies AuthoredDocument,
+          overlays: [] as readonly ValueWithOrigins<AuthoredOrigin>[],
+        });
+      }),
+    ),
   );
-  rememberLandofileReferencedFiles(
-    document,
-    loaded.flatMap(({ provenance }) => getLandofileReferencedFiles(provenance)),
+  const overlays = loaded.flatMap(({ overlays }) => overlays);
+  const folded = foldAuthoredOverlays(overlays, fallback);
+  const provenance = combineProvenance(
+    loaded.map(({ document }) => document.provenance),
+    folded.origins,
   );
-  rememberLocalIncludePaths(
-    document,
-    loaded.flatMap(({ provenance }) => getLocalIncludePaths(provenance)),
+  const environment = unionEnvironmentDependencies(
+    provenance.environmentDependencies,
+    ...(loadScope.environmentRecorder === undefined ? [] : [loadScope.environmentRecorder.dependencies()]),
   );
-  rememberLandofileIncludeSources(
-    document,
-    loaded.flatMap(({ provenance }) => getLandofileIncludeSources(provenance)),
-  );
-  rememberVersionConstraintEntries(
-    document,
-    loaded.flatMap(({ provenance, layer }) => getVersionConstraintEntries(provenance, layer.filePath)),
-  );
-  return document;
+  return {
+    document: {
+      value: isPlainRecord(folded.value) ? folded.value : {},
+      provenance: { ...provenance, environmentDependencies: environment },
+    },
+    scope: loadScope,
+  };
 });

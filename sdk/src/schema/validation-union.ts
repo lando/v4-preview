@@ -1,22 +1,22 @@
 import { type SchemaAST, SchemaIssue } from "effect";
 import { isPlainRecord } from "../landofile/record.ts";
 import {
-  PLAIN_TEXT_SLOT_REJECTION,
   authoringExpectation,
   authoringSource,
+  isAuthoringAlternativeRejection,
   isExpressionSlot,
+  throughSemanticSite,
 } from "./authoring-issue-metadata.ts";
 import { isMergeDirectiveMemberAst } from "./landofile-directive.ts";
 
-const plainTextSlotRejection = (issue: SchemaIssue.Issue): boolean =>
-  issue._tag === "InvalidValue" && issue.annotations?.[PLAIN_TEXT_SLOT_REJECTION] === true;
-
 const forbiddenKeyIssue = (issue: SchemaIssue.Issue): boolean => {
+  const transparent = throughSemanticSite(issue);
+  if (transparent !== issue) return forbiddenKeyIssue(transparent);
   switch (issue._tag) {
     case "Encoding":
       return forbiddenKeyIssue(issue.issue);
     case "AnyOf": {
-      const real = issue.issues.filter((child) => !plainTextSlotRejection(child));
+      const real = issue.issues.filter((child) => !isAuthoringAlternativeRejection(child));
       if (real.length > 0) return real.every(forbiddenKeyIssue);
       // Never is never a union candidate, so a forbidden key under an authoring wrapper fails empty.
       const members = issue.ast.types.filter(
@@ -40,13 +40,15 @@ const forbiddenKeyPointer = (issue: SchemaIssue.Issue): boolean =>
   issue._tag === "Pointer" && issue.path.length === 1 && forbiddenKeyIssue(issue.issue);
 
 const fieldIssues = (issue: SchemaIssue.Issue): readonly SchemaIssue.Issue[] | undefined => {
+  const transparent = throughSemanticSite(issue);
+  if (transparent !== issue) return fieldIssues(transparent);
   switch (issue._tag) {
     case "Encoding":
       return fieldIssues(issue.issue);
     case "Composite":
       return issue.ast._tag === "Objects" ? issue.issues : undefined;
     case "AnyOf": {
-      const real = issue.issues.filter((child) => !plainTextSlotRejection(child));
+      const real = issue.issues.filter((child) => !isAuthoringAlternativeRejection(child));
       return real.length === 1 && real[0] !== undefined ? fieldIssues(real[0]) : undefined;
     }
     default:
@@ -74,7 +76,16 @@ const fitsMember = (member: SchemaAST.AST, value: Readonly<Record<string, unknow
   }
 };
 
+const taggedMember = (issue: SchemaIssue.Issue, value: Readonly<Record<string, unknown>>): boolean => {
+  const derived = candidateAst(issue);
+  const tags = derived === undefined ? [] : sentinelsOf(authoringSource(derived) ?? derived);
+  return tags.length > 0 && tags.every(({ key, literal }) => Reflect.get(value, key) === literal);
+};
+
 /**
+ * A struct member whose required literal tag the authored object carries is the one
+ * its author meant, even when another member could omit that tag.
+ *
  * Struct members told apart by which keys are present (each requires its own
  * key and forbids the others) have no literal sentinel. When exactly one
  * candidate fits the authored object, its issues are the whole story. Without
@@ -87,6 +98,8 @@ export const selectByKeyPresence = (
 ): readonly SchemaIssue.Issue[] => {
   if (candidates.length < 2) return candidates;
   if (isPlainRecord(value)) {
+    const tagged = candidates.filter((candidate) => taggedMember(candidate, value));
+    if (tagged.length === 1) return tagged;
     const fitting = candidates.filter((candidate) => {
       const derived = candidateAst(candidate);
       return derived !== undefined && fitsMember(authoringSource(derived) ?? derived, value);
@@ -111,6 +124,8 @@ export const unionValueMessage = (
   // Key presence only summarizes when several members compete for the input.
   const keyCombination = candidates.length > 1;
   const canSummarize = (issue: SchemaIssue.Issue): boolean => {
+    const transparent = throughSemanticSite(issue);
+    if (transparent !== issue) return canSummarize(transparent);
     switch (issue._tag) {
       case "Pointer":
         return (
@@ -132,13 +147,13 @@ export const unionValueMessage = (
           typeof authoringExpectation(issue.ast).annotations?.message !== "string" &&
           diagnosticUnionCandidates(
             issue.ast,
-            issue.issues.filter((child) => !plainTextSlotRejection(child)),
+            issue.issues.filter((child) => !isAuthoringAlternativeRejection(child)),
           ).every(canSummarize)
         );
       case "InvalidType":
         return typeof authoringExpectation(issue.ast).annotations?.message !== "string";
       case "InvalidValue":
-        return plainTextSlotRejection(issue) || typeof issue.annotations?.message !== "string";
+        return isAuthoringAlternativeRejection(issue) || typeof issue.annotations?.message !== "string";
       case "MissingKey":
       case "UnexpectedKey":
       case "Forbidden":
@@ -152,6 +167,8 @@ export const unionValueMessage = (
 };
 
 const candidateAst = (issue: SchemaIssue.Issue): SchemaAST.AST | undefined => {
+  const transparent = throughSemanticSite(issue);
+  if (transparent !== issue) return candidateAst(transparent);
   switch (issue._tag) {
     case "Encoding":
       return candidateAst(issue.issue);
@@ -164,13 +181,35 @@ const candidateAst = (issue: SchemaIssue.Issue): SchemaAST.AST | undefined => {
   }
 };
 
+export const selectByContainer = (children: readonly SchemaIssue.Issue[], input: unknown) => {
+  const container = Array.isArray(input) ? "Arrays" : isPlainRecord(input) ? "Objects" : undefined;
+  if (container === undefined) return children;
+  const incompatible = (child: SchemaIssue.Issue): boolean => {
+    const issue = throughSemanticSite(child);
+    switch (issue._tag) {
+      case "InvalidType":
+        return issue.ast._tag !== container;
+      case "AnyOf":
+        return issue.issues.length > 0 && issue.issues.every(incompatible);
+      case "Encoding":
+        return incompatible(issue.issue);
+      default:
+        return false;
+    }
+  };
+  const matching = children.filter((child) => !incompatible(child));
+  return matching.length === 0 ? children : matching;
+};
+
 const rejectsDiscriminator = (issue: SchemaIssue.Issue): boolean => {
+  const transparent = throughSemanticSite(issue);
+  if (transparent !== issue) return rejectsDiscriminator(transparent);
   switch (issue._tag) {
     case "InvalidType":
     case "MissingKey":
       return true;
     case "InvalidValue":
-      return plainTextSlotRejection(issue);
+      return isAuthoringAlternativeRejection(issue);
     case "Encoding":
       return rejectsDiscriminator(issue.issue);
     case "Composite":
@@ -182,6 +221,8 @@ const rejectsDiscriminator = (issue: SchemaIssue.Issue): boolean => {
 };
 
 const rejectsKey = (issue: SchemaIssue.Issue, key: PropertyKey): boolean => {
+  const transparent = throughSemanticSite(issue);
+  if (transparent !== issue) return rejectsKey(transparent, key);
   switch (issue._tag) {
     case "Pointer":
       return issue.path[0] === key && rejectsDiscriminator(issue.issue);
@@ -243,8 +284,12 @@ export const diagnosticUnionCandidates = (
   const source = authoringSource(ast);
   if (source?._tag !== "Union") return children;
   // Nested AnyOfs with the same source are derivation wrappers, not source members.
-  const unwrap = (issue: SchemaIssue.Issue): readonly SchemaIssue.Issue[] =>
-    issue._tag === "AnyOf" && authoringSource(issue.ast) === source ? issue.issues.flatMap(unwrap) : [issue];
+  const unwrap = (wrapped: SchemaIssue.Issue): readonly SchemaIssue.Issue[] => {
+    const issue = throughSemanticSite(wrapped);
+    return issue._tag === "AnyOf" && authoringSource(issue.ast) === source
+      ? issue.issues.flatMap(unwrap)
+      : [issue];
+  };
   return children.flatMap(unwrap).filter((child) => {
     const derived = candidateAst(child);
     if (derived === undefined) return true;

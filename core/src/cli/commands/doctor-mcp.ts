@@ -19,32 +19,21 @@
  * All context values are routed through the `RedactionService` redactor, and no
  * raw tool payload (including the canary secret) is ever placed in the check.
  */
-import { Effect, Fiber, Layer, Predicate, Schema } from "effect";
 
 import { computeMcpDefaultAllowlist } from "@lando/mcp/allowlist";
+import { singleAppGenerations } from "@lando/mcp/apps";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { McpRuntimeConfig, McpService } from "@lando/mcp/service";
 import { startStdioClient } from "@lando/mcp/testing";
 import { RedactionService } from "@lando/redaction/service";
+import { Context, Effect, Fiber, type Layer, Predicate, Schema } from "effect";
 import { serviceLayer } from "../../mcp-command-executor";
-import type { LandoCommandSpec } from "../spec/command-base";
-import type { DoctorSeverity, DoctorSolution, DoctorStatus } from "./doctor";
-import { renderDoctorChecksAsNdjson, sectionCheckEventPayload } from "./doctor-ndjson";
-import { renderSectionCheck } from "./doctor-section-render";
-
-export interface McpDoctorCheck {
-  readonly name: "mcp";
-  readonly status: DoctorStatus;
-  readonly severity: DoctorSeverity;
-  readonly context: Readonly<Record<string, string>>;
-  readonly solutions: ReadonlyArray<DoctorSolution>;
-}
-
-export interface McpDoctorResult {
-  readonly checks: ReadonlyArray<McpDoctorCheck>;
-}
+import { CliInvocation } from "../../runtime/invocation-context";
+import { BUILT_IN_COMMAND_FACTS } from "../built-in-command-facts";
+import type { LandoCommandSpec } from "../spec/command-spec";
+import type { DoctorFinding, DoctorSectionResult, DoctorSolution } from "./doctor-contract";
 
 /**
  * A deterministic fake secret planted in the canary result to prove the
@@ -66,7 +55,7 @@ const canarySpec: LandoCommandSpec = {
   redactionTokens: () => [MCP_DOCTOR_CANARY_SECRET],
 };
 
-const canaryEntry: McpCommandEntry = { spec: canarySpec };
+const canaryEntry = { spec: canarySpec, kind: "command" } satisfies McpCommandEntry;
 
 export const isMcpDefaultAllowlistFresh = (ids: ReadonlyArray<string>): boolean => {
   const expected = computeMcpDefaultAllowlist(MCP_DEFAULT_ALLOWLIST.map((id) => ({ id, mcpAllowed: true })));
@@ -117,14 +106,14 @@ const mcpDoctorSolutions = (signals: McpDoctorSignals): ReadonlyArray<DoctorSolu
  * failing signals and a remediation.
  */
 export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Return<
-  McpDoctorResult,
+  DoctorSectionResult,
   never,
   RedactionService
 > {
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", {
     redactionTokens: [MCP_DOCTOR_CANARY_SECRET],
-    sourceEnv: process.env,
+    sourceEnv: (yield* CliInvocation).env,
   });
 
   const allowlistFreshResult = yield* Effect.result(
@@ -135,6 +124,7 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
   const catalog = yield* Effect.result(
     Effect.try(() =>
       buildCatalog({
+        builtInCommands: BUILT_IN_COMMAND_FACTS,
         commandEntries: [canaryEntry],
         effective: computeEffectiveAllowlist({ defaults: [CANARY_TOOL_ID] }),
       }),
@@ -161,9 +151,12 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
       Effect.provideService(
         McpRuntimeConfig,
         McpRuntimeConfig.of({
+          env: (yield* CliInvocation).env,
+          cwd: (yield* CliInvocation).cwd,
+          builtInCommands: BUILT_IN_COMMAND_FACTS,
           commandEntries: [canaryEntry],
           defaultAllowlist: [CANARY_TOOL_ID],
-          runtimeLayer: Layer.succeed(RedactionService, redaction),
+          apps: Effect.succeed(singleAppGenerations(Context.make(RedactionService, redaction))),
         }),
       ),
       Effect.timeout("10 seconds"),
@@ -191,7 +184,7 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
     context.allowlistError = redactor.redactString(String(allowlistFreshResult.failure));
   if (canaryError !== undefined) context.canaryError = canaryError;
 
-  const check: McpDoctorCheck = {
+  const check: DoctorFinding = {
     name: "mcp",
     status: passed ? "pass" : "fail",
     severity: passed ? "info" : "error",
@@ -204,31 +197,3 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
 });
 
 export const DefaultMcpDoctorLayer: Layer.Layer<RedactionService, never, never> = RedactionService.layer;
-
-export const renderMcpDoctorResult = (result: McpDoctorResult): string =>
-  result.checks.flatMap((check) => renderSectionCheck(check)).join("\n");
-
-const CONTEXT_KEY_ORDER: ReadonlyArray<string> = [
-  "allowlistFresh",
-  "allowlistSize",
-  "catalogGenerated",
-  "catalogTools",
-  "canaryRoundTrip",
-  "canaryRedacted",
-  "allowlistError",
-  "canaryError",
-];
-
-export interface McpDoctorNdjsonOptions {
-  readonly now?: Date;
-}
-
-export const renderMcpDoctorResultAsNdjson = (
-  result: McpDoctorResult,
-  options: McpDoctorNdjsonOptions = {},
-): string =>
-  renderDoctorChecksAsNdjson({
-    checks: result.checks,
-    now: options.now,
-    checkEventPayload: (check) => sectionCheckEventPayload(check, CONTEXT_KEY_ORDER),
-  });

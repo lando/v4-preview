@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid one layer repeats the job name report
+services:
+  appserver:
+    schedule:
+      - name: report
+        every: "@hourly"
+        run: "echo one"
+      - name: report
+        every: "@daily"
+        run: "echo two"

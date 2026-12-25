@@ -1,0 +1,5 @@
+services:
+  db:
+    creds:
+      database: credential_other
+      rootPassword: MssqlFixPass2!

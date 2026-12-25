@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { RELEASE_REPOSITORY } from "./release-repository.ts";
 
 export interface RuntimeBundleTarget {
   readonly key: string;
@@ -51,16 +52,11 @@ const VERSION_FILE = join(PROVIDER_DIR, "runtime-bundle-version");
 const COMMITTED_MANIFEST = join(PROVIDER_DIR, "runtime-bundle-versions.json");
 const DEFAULT_STAGING_DIR = resolve(import.meta.dir, "..", "dist", "cache", "runtime-bundle");
 
-/** Fallback repository slug when the publishing workflow does not export `GITHUB_REPOSITORY`. */
-export const LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT = "AaronFeledy/core4";
-
 export const resolveRuntimeBundleRepository = (
   env: Record<string, string | undefined> = process.env,
 ): string => {
   const repository = env.GITHUB_REPOSITORY;
-  return repository !== undefined && repository.length > 0
-    ? repository
-    : LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT;
+  return repository !== undefined && repository.length > 0 ? repository : RELEASE_REPOSITORY;
 };
 
 export const releaseBundleBaseUrl = (runtimeVersion: string, repository: string): string =>
@@ -113,10 +109,27 @@ export const buildRuntimeBundleManifest = async (
   return { schemaVersion: 1, runtimeVersion: options.runtimeVersion, bundles };
 };
 
-const readRuntimeVersion = async (override?: string): Promise<string> => {
+export const readRuntimeVersion = async (
+  override?: string,
+  versionFile: string = VERSION_FILE,
+): Promise<string> => {
   if (override !== undefined && override.length > 0) return override;
-  const raw = await readFile(VERSION_FILE, "utf8").catch(() => "0.0.0\n");
-  return raw.trim();
+  let raw: string;
+  try {
+    raw = await readFile(versionFile, "utf8");
+  } catch (cause) {
+    throw new Error(
+      `build-runtime-bundle: cannot read runtime version file ${versionFile}: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+      { cause },
+    );
+  }
+  const version = raw.trim();
+  if (version === "") {
+    throw new Error(`build-runtime-bundle: runtime version file ${versionFile} is empty`);
+  }
+  return version;
 };
 
 interface CliArgs {

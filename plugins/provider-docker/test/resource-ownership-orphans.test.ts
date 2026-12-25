@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
-import { makeRuntimeProvider } from "@lando/provider-docker";
+import { inventoryResources } from "@lando/container-runtime/provider-assembly";
 import { landoNetworkingPlan } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { makeRuntimeProvider } from "./provider-fixture.ts";
 import { webFor, withInventory } from "./resource-ownership-support.ts";
 
 const NetworkBody = Schema.Struct({
@@ -13,7 +14,7 @@ const NetworkBody = Schema.Struct({
 const ContainerBody = Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) });
 
 test.each([204, 403, 409])(
-  "successful apply cleans orphan networks only after replacing containers (HTTP %s)",
+  "successful apply cleans orphan networks only after replacing containers (HTTP %d)",
   async (status) => {
     await withInventory(async ({ plan, state, store, root }) => {
       // Given
@@ -43,6 +44,7 @@ test.each([204, 403, 409])(
             request: (request) =>
               Effect.sync((): EngineHttpResponse => {
                 calls.push(request);
+                if (request.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
                 if (request.path === "/networks/create") {
                   const body = Schema.decodeUnknownSync(NetworkBody)(request.body);
                   networks.set(body.Name, { ...body, Id: `id-${body.Name}` });
@@ -99,9 +101,9 @@ test.each([204, 403, 409])(
         calls.filter(({ method, path }) => method === "DELETE" && path.startsWith("/networks/")),
       ).toEqual([{ method: "DELETE", path: "/networks/id-lando-owned_extra" }]);
       const inventory = await Effect.runPromise(store.load(root));
-      expect(inventory?.resources.some((resource) => resource.nativeName === "lando-owned_extra")).toBe(
-        status !== 204,
-      );
+      expect(
+        inventoryResources(inventory).some((resource) => resource.nativeName === "lando-owned_extra"),
+      ).toBe(status !== 204);
     });
   },
 );

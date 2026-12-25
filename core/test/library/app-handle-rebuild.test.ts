@@ -1,27 +1,27 @@
+import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
 import { openLandoRuntime } from "@lando/core";
 import { ProviderId, ServiceName } from "@lando/core/schema";
-import { EventService, RouterService, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
+import {
+  EventService,
+  LandofileService,
+  RouterService,
+  RuntimeProvider,
+  RuntimeProviderRegistry,
+} from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { TestRouterService } from "@lando/sdk/test";
+import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
+import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 
 const providerLayers = [
   Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
   Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-      select: () => Effect.succeed(TestRuntimeProvider),
     }),
   ),
   Layer.succeed(RouterService, RouterService.of(TestRouterService)),
@@ -37,10 +37,10 @@ test("App.rebuild delegates to the rebuild lifecycle and runs pre/post rebuild e
     `name: embedded-rebuild
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
   queue:
     type: redis
 events:
@@ -59,6 +59,13 @@ events:
     const result = await Effect.runPromise(
       Effect.scoped(
         openLandoRuntime({ plugins: { policy: "bundled-only", layers: providerLayers } }).pipe(
+          Effect.tap((runtime) =>
+            runtime.run(
+              Effect.flatMap(LandofileService, (service) => service.discover).pipe(
+                Effect.flatMap(admitProjectHostCode),
+              ),
+            ),
+          ),
           Effect.flatMap((runtime) => runtime.app()),
           Effect.flatMap((app) => app.rebuild({ services: [ServiceName.make("cache")] })),
         ),
@@ -83,10 +90,10 @@ test("App.rebuild executes built-in command events from a fresh embedded runtime
     `name: embedded-command-events
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
 events:
   pre-rebuild:
     - command: app:config
@@ -140,10 +147,10 @@ test("App.start runs initialization events through the captured runtime", async 
     `name: embedded-start
 runtime: 4
 provider: ${TestRuntimeProvider.id}
+primary: cache
 services:
   cache:
     type: redis
-    primary: true
 events:
   pre-init:
     - cmd: printf pre-init >> ${marker}
@@ -157,6 +164,13 @@ events:
     await Effect.runPromise(
       Effect.scoped(
         openLandoRuntime({ plugins: { policy: "bundled-only", layers: providerLayers } }).pipe(
+          Effect.tap((runtime) =>
+            runtime.run(
+              Effect.flatMap(LandofileService, (service) => service.discover).pipe(
+                Effect.flatMap(admitProjectHostCode),
+              ),
+            ),
+          ),
           Effect.flatMap((runtime) => runtime.app()),
           Effect.flatMap((app) => app.start()),
         ),

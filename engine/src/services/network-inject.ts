@@ -1,17 +1,16 @@
 import { join, resolve } from "node:path";
-import { sha256Hex } from "@lando/sdk/digest";
-
-import { type Context, Effect } from "effect";
-
-import { LandofileValidationError } from "@lando/sdk/errors";
-import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
-import type { NetworkConfig, ServiceConfig } from "@lando/sdk/schema";
-import type { StringImportRef } from "@lando/sdk/schema";
-import type { FileSystem, LandoPaths } from "@lando/sdk/services";
-
 import { type LoadedCaPem, loadCaPems, resolveServiceNetworkInject } from "@lando/http-client/network-trust";
 import { assertUnderRoot } from "@lando/landofile/include-guard";
+import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
+import { LandofileValidationError } from "@lando/sdk/errors";
+import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
+import type { NetworkConfig, ServiceConfig, StringImportRef } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
+import type { FileSystem, LandoPaths } from "@lando/sdk/services";
+import { type Context, Effect } from "effect";
+
+import type { RouteTrust } from "../planner/local-ca-trust.ts";
 
 const CERTIFICATE_PEM_PATTERN = /^(?:\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*)+$/u;
 export const SECURITY_FEATURE_ID = "lando.security" as const;
@@ -19,8 +18,8 @@ export const SECURITY_FEATURE_ID = "lando.security" as const;
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
   readonly injectProxy: boolean;
+  readonly localCaTrust: boolean;
   readonly cas: ReadonlyArray<{ readonly path: string; readonly digest: string }>;
-  readonly bundlePath?: string;
   readonly proxy?: NetworkTrustPlan["proxy"];
 }
 
@@ -30,17 +29,20 @@ interface ResolveSecurityFeatureInput {
   readonly serviceName: string;
   readonly security?: ServiceConfig["security"] | undefined;
   readonly network?: NetworkConfig | undefined;
+  /** Captured invocation environment; never ambient process.env. */
+  readonly env: Readonly<Record<string, string | undefined>>;
   readonly networkPlan: NetworkTrustPlan;
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly paths?: LandoPaths | undefined;
+  readonly routeTrust: RouteTrust;
 }
 
 const validationError = (input: ResolveSecurityFeatureInput, message: string): LandofileValidationError =>
   new LandofileValidationError({
     message: `Service ${input.serviceName} security.ca ${message}`,
     remediation: "Use readable PEM certificate files for security.ca, or disable CA injection.",
-    file: `${input.appRoot}/.lando.yml`,
+    file: input.appRoot,
     issues: [
       validationIssue(
         ["services", input.serviceName, "security", "ca"],
@@ -67,7 +69,7 @@ const loadPaths = (
   paths: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<LoadedCaPem>, LandofileValidationError> =>
   loadCaPems(paths).pipe(
-    Effect.mapError((cause) => validationError(input, `${cause.message}. ${cause.remediation}`)),
+    mapFailures((cause) => validationError(input, `${cause.message}. ${cause.remediation}`)),
     Effect.flatMap((loaded) => Effect.forEach(loaded, (ca) => validatePem(input, ca))),
   );
 
@@ -76,12 +78,12 @@ export const loadGlobalSecurityCas = (
   paths: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<LoadedCaPem>, LandofileValidationError> =>
   loadCaPems(paths).pipe(
-    Effect.mapError(
+    mapFailures(
       (cause) =>
         new LandofileValidationError({
           message: `Global network CA could not be loaded: ${cause.message}. ${cause.remediation}`,
           remediation: cause.remediation,
-          file: `${appRoot}/.lando.yml`,
+          file: appRoot,
           issues: [
             validationIssue(
               ["network", "ca", "certs"],
@@ -99,7 +101,7 @@ export const loadGlobalSecurityCas = (
                 message: `Global network CA ${ca.path} must contain a valid PEM certificate. Point network.ca.certs or LANDO_NETWORK_CA_CERTS at a complete CERTIFICATE block.`,
                 remediation:
                   "Point network.ca.certs or LANDO_NETWORK_CA_CERTS at a complete CERTIFICATE block.",
-                file: `${appRoot}/.lando.yml`,
+                file: appRoot,
                 issues: [
                   validationIssue(
                     ["network", "ca", "certs"],
@@ -179,20 +181,30 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
 > {
   const resolved = resolveServiceNetworkInject({
     network: input.network,
-    env: process.env,
+    env: input.env,
     security: input.security,
     plan: input.networkPlan,
   });
   const landofileCaPaths = resolved.landofileCaPaths ?? [];
   const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
+  // Hostnames the router answers stay off a configured proxy.
+  const proxy = resolved.injectProxy
+    ? {
+        proxy: {
+          ...resolved.proxy,
+          noProxy: [...new Set([...resolved.proxy.noProxy, ...input.routeTrust.noProxy])],
+        },
+      }
+    : {};
   if (!hasCaInputs) {
     return {
       id: SECURITY_FEATURE_ID,
       config: {
         injectCa: false,
         injectProxy: resolved.injectProxy,
+        localCaTrust: input.routeTrust.localCa,
         cas: [],
-        ...(resolved.injectProxy ? { proxy: resolved.proxy } : {}),
+        ...proxy,
       },
     };
   }
@@ -211,37 +223,26 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   const cas = dedupeCas([...globalCas, ...projectCas]);
   yield* input.fileSystem
     .mkdir(cacheDirectory)
-    .pipe(
-      Effect.mapError((cause) => validationError(input, `could not create its app cache: ${cause.message}`)),
-    );
+    .pipe(mapFailures((cause) => validationError(input, `could not create its app cache: ${cause.message}`)));
   for (const ca of projectCas.filter((candidate) => candidate.path.startsWith(cacheDirectory))) {
     yield* input.fileSystem
-      .writeAtomic(ca.path, ca.pem)
+      // Any container user may read this certificate, so the umask cannot narrow it.
+      .writeAtomic(ca.path, ca.pem, { mode: 0o644 })
       .pipe(
-        Effect.mapError((cause) =>
+        mapFailures((cause) =>
           validationError(input, `could not materialize inline PEM input: ${cause.message}`),
         ),
       );
   }
-  const bundleDigest = sha256Hex(cas.map((ca) => ca.digest).join(""));
-  const bundlePath = join(cacheDirectory, `ca-bundle-${bundleDigest}.pem`);
-  const bundle = cas.map((ca) => (ca.pem.endsWith("\n") ? ca.pem : `${ca.pem}\n`)).join("");
-  yield* input.fileSystem
-    .writeAtomic(bundlePath, bundle)
-    .pipe(
-      Effect.mapError((cause) =>
-        validationError(input, `could not write its app-cache CA bundle: ${cause.message}`),
-      ),
-    );
 
   return {
     id: SECURITY_FEATURE_ID,
     config: {
       injectCa: cas.length > 0,
       injectProxy: resolved.injectProxy,
+      localCaTrust: input.routeTrust.localCa,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
-      bundlePath,
-      ...(resolved.injectProxy ? { proxy: resolved.proxy } : {}),
+      ...proxy,
     },
   };
 });

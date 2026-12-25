@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option, Schema } from "effect";
-
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { mergeLandofiles } from "@lando/sdk/landofile";
 import {
@@ -10,12 +8,12 @@ import {
   ServiceName,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalTestLandofile } from "../compiled-landofile.ts";
-
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const APP_ROOT = process.cwd();
 const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRuntimeProvider.capabilities) => {
@@ -25,9 +23,10 @@ const planExit = (service: typeof ServiceConfig.Encoded, capabilities = TestRunt
     services: { web: { home: false, ...service } },
   });
   return Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalTestLandofile(landofile, APP_ROOT), capabilities),
-    ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(PluginRegistryLayer.layer)),
+    planWithCapabilities(literalTestLandofile(landofile, APP_ROOT), capabilities).pipe(
+      Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+      Effect.provide(PluginRegistryLayer.layer),
+    ),
   );
 };
 
@@ -86,7 +85,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],
@@ -98,7 +97,7 @@ test.each([
     expectedCommand: [
       "sh",
       "-c",
-      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+      'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --default-character-set=utf8mb4 --silent',
       "mysql-healthcheck",
       "3306",
     ],
@@ -127,6 +126,17 @@ test.each([
     ...("image" in fixture ? { image: fixture.image } : {}),
     healthcheck: authoredHealthcheck,
   });
+  if (fixture.expectedCommand === undefined) {
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) throw new Error("Expected commandless probe validation failure");
+    const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+    expect(error).toBeInstanceOf(LandofileValidationError);
+    if (!(error instanceof LandofileValidationError)) throw new Error("Expected landofile validation error");
+    expect(error.issues.map((issue) => formatValidationIssuePath(issue.path))).toEqual([
+      "services.web.healthcheck.command",
+    ]);
+    return;
+  }
   if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
   const healthcheck = exit.value.services[ServiceName.make("web")]?.healthcheck;
   expect(healthcheck?.command).toEqual(fixture.expectedCommand);
@@ -171,7 +181,13 @@ test("an authored apache mount replaces app-source intent at an equivalent desti
   if (!Exit.isSuccess(exit)) throw new Error("Expected planning success");
   const web = exit.value.services[ServiceName.make("web")];
   expect(serviceAppMount(web ?? { mounts: [] })).toBeUndefined();
-  expect(web?.mounts).toMatchObject([{ type: "bind", source: `${APP_ROOT}/alternate`, target: "/site" }]);
+  // The route-demanded certificate pair adds service-owned binds and the route makes the service trust
+  // the local root; app-source intent is what was replaced.
+  expect(
+    web?.mounts.filter(
+      (mount) => mount.origin !== "service" && mount.target !== "/etc/lando/certs/lando-local-ca.pem",
+    ),
+  ).toMatchObject([{ type: "bind", source: `${APP_ROOT}/alternate`, target: "/site" }]);
   expect(web?.environment).toMatchObject({ LANDO_APP_ROOT: "/site", LANDO_PROJECT_MOUNT: "/site" });
   expect(String(web?.workingDirectory)).toBe("/site");
 });
@@ -226,11 +242,7 @@ test.each(["tomcat", "tomcat:10"])(
     expect(Exit.isSuccess(exit)).toBe(true);
     const web = exit.value.services[ServiceName.make("web")];
     expect(web?.artifact).toMatchObject({ kind: "build", context: APP_ROOT });
-    expect(web?.extensions["@lando/core/service-features"]).not.toMatchObject({
-      buildSteps: expect.arrayContaining([
-        expect.objectContaining({ id: "service-lando.tomcat:root-context" }),
-      ]),
-    });
+    expect(web?.mounts.filter((mount) => mount.type === "inline")).toEqual([]);
   },
 );
 
@@ -247,8 +259,15 @@ for (const type of ["php:8.3", "nginx", "apache", "static:nginx", "tomcat"]) {
       if (!Exit.isFailure(exit)) throw new Error("Expected planning failure");
       const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
       expect(error).toBeInstanceOf(LandofileValidationError);
-      expect(error?.message).toContain("is relative to the app mount, but appMount is false");
+      expect(error).toMatchObject({
+        issues: [
+          expect.objectContaining({
+            message: expect.stringContaining("is relative to the app mount, but appMount is false"),
+          }),
+        ],
+      });
     },
   );
 }
+
 import { serviceAppMount } from "@lando/sdk/schema";

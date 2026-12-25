@@ -3,7 +3,7 @@ id: trace-a-command
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, cli, tracing]
+tags: [docs, cli, tracing]
 ---
 
 # Trace a slow command
@@ -15,7 +15,7 @@ lando start --trace
 LANDO_TRACE=1 lando start
 ```
 
-The flag is global, so it works on every dispatcher-routed command. In a POSIX shell, `LANDO_TRACE=1` enables it through the environment, as shown in the second command. A configured [export endpoint](./export-traces.mdx) also enables tracing; `--trace` controls whether the timing tree appears in your terminal.
+The flag is global, so it works on every dispatcher-routed command when you put it before the command name, as in `lando --trace start`. After the name it works too, unless the command owns the words after its name: a `wrapper: true` task such as `lando composer` passes `--trace` to Composer, so write `lando --trace composer install`. See [Use a flag name Lando also has](../tooling/flags-and-args.mdx#use-a-flag-name-lando-also-has). In a POSIX shell, `LANDO_TRACE=1` enables it through the environment, as shown in the second command. A configured [export endpoint](./export-traces.mdx) also enables tracing; `--trace` controls whether the timing tree appears in your terminal.
 
 ## Read the timing tree
 
@@ -65,7 +65,10 @@ Attributes pass through the same redaction as the rest of the envelope. A token 
       <Verify command="lando config --trace --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"lando meta:config\"" } }} />
       <Verify command="lando config --trace --format=json" expect={{ stdout: { regex: "\"droppedSpans\":\\s*0" } }} />
     </Step>
+    <Step name="slowest-spans">
+      <Verify command={`lando config --trace --jq ".trace.spans | sort_by(.durationMs) | reverse | .[0:5]"`} expect={{ stdout: { regex: "^\\s*\\[[\\s\\S]*\"durationMs\"" } }} />
+    </Step>
   </Scenario>
 </Guide>
 
-Want the spans in your own collector? See [Export traces](./export-traces.mdx). Want more log output instead of timing? See [See more CLI output](./verbosity-and-debug.mdx).
+Want the spans in your own collector? See [Export traces](./export-traces.mdx). Want more log output instead of timing? See [more CLI output](./verbosity-and-debug.mdx).

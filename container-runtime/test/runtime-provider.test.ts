@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, DateTime, Effect, Exit, Option, Stream } from "effect";
-
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-
+import {
+  AbsolutePath,
+  AppId,
+  PortablePath,
+  ProviderId,
+  ServiceName,
+  type VolumeRestoreSpec,
+} from "@lando/sdk/schema";
+import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 import type { ProviderDataPlane } from "../src/data-plane.ts";
 import { type ResolvedProviderOpsInput, makeResolvedProviderOps } from "../src/runtime-provider.ts";
 
@@ -11,19 +18,13 @@ const app = AppId.make("app");
 const service = ServiceName.make("web");
 const target = { app, service };
 const command = { command: ["true"] };
-const plan = {
+const plan = makeAppPlanFixture({
   id: app,
   name: "App",
   slug: "app",
   root: AbsolutePath.make("/tmp/app"),
-  provider: ProviderId.make("test"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-09-06T00:00:00Z"), source: "test", runtime: 4 },
-  extensions: {},
-} satisfies AppPlan;
+});
 const ctx = { providerId: "test", remediation: "Run doctor.", env: {} } as const;
 
 const noPlanError = (missingApp: AppId, operation: string) =>
@@ -40,8 +41,8 @@ interface Call {
 }
 
 const makeService = (calls: Call[]): ResolvedProviderOpsInput["service"] => ({
-  lifecycle: (resolvedPlan, selector, action) => {
-    calls.push({ name: "lifecycle", args: [resolvedPlan, selector, action] });
+  restart: (resolvedPlan, selector) => {
+    calls.push({ name: "restart", args: [resolvedPlan, selector] });
     return Effect.void;
   },
   waitForExit: (resolvedPlan, selector, options) => {
@@ -69,6 +70,7 @@ const makeService = (calls: Call[]): ResolvedProviderOpsInput["service"] => ({
 });
 
 const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
+  volumeHolders: () => Effect.succeed([]),
   listVolumeSnapshots: () => {
     calls.push({ name: "listVolumeSnapshots", args: [] });
     return Effect.succeed([]);
@@ -93,6 +95,10 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
     calls.push({ name: "runStream", args: [spec] });
     return Stream.make({ exitCode: 0 });
   },
+  runServiceStream: (spec) => {
+    calls.push({ name: "runServiceStream", args: [spec] });
+    return Stream.make({ exitCode: 0 });
+  },
   snapshotVolume: (spec) => {
     calls.push({ name: "snapshotVolume", args: [spec] });
     return Effect.succeed({
@@ -103,9 +109,12 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
       format: "native" as const,
     });
   },
-  restoreVolume: (spec) => {
+  restoreVolume: <E = never>(
+    spec: VolumeRestoreSpec,
+    options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+  ) => {
     calls.push({ name: "restoreVolume", args: [spec] });
-    return Effect.void;
+    return options?.beforeCommit ?? Effect.void;
   },
   removeVolumeSnapshot: (snapshot) => {
     calls.push({ name: "removeVolumeSnapshot", args: [snapshot] });
@@ -117,7 +126,7 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
   },
   removeVolume: (ref) => {
     calls.push({ name: "removeVolume", args: [ref] });
-    return Effect.void;
+    return Effect.succeed({ outcome: "removed" as const });
   },
   copyToService: (selector, spec) => {
     calls.push({ name: "copyToService", args: [selector, spec] });
@@ -126,6 +135,14 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
   copyFromService: (selector, spec) => {
     calls.push({ name: "copyFromService", args: [selector, spec] });
     return Stream.make(new Uint8Array([1]));
+  },
+  exportVolume: (ref) => {
+    calls.push({ name: "exportVolume", args: [ref] });
+    return Stream.make(new Uint8Array([3]));
+  },
+  importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => {
+    calls.push({ name: "importVolume", args: [spec] });
+    return Effect.void;
   },
   exportArtifact: (ref) => {
     calls.push({ name: "exportArtifact", args: [ref] });
@@ -147,25 +164,22 @@ const makeInput = (
     ctx,
     resolvePlan,
     noPlanError,
-    readAppEnvironment: () => Effect.succeed([]),
-    before: Effect.sync(() => calls.push({ name: "before", args: [] })),
+    readContainerSecrets: () => Effect.succeed([]),
+    before: () => Effect.sync(() => calls.push({ name: "before", args: [] })),
     service: makeService(calls),
     ...(dataPlane === undefined ? {} : { dataPlane }),
   };
 };
 
 describe("resolved provider operations", () => {
-  test.each(["start", "stop", "restart"] as const)(
-    "%s checks durable state even with a supplied plan",
-    async (operation) => {
-      const calls: Call[] = [];
-      const error = noPlanError(app, "applied-state.read");
-      const ops = makeResolvedProviderOps({ ...makeInput(calls), beforeMutation: () => Effect.fail(error) });
-      const failure = await Effect.runPromise(ops[operation]({ ...target, plan }).pipe(Effect.flip));
-      expect(failure).toBe(error);
-      expect(calls).toEqual([]);
-    },
-  );
+  test("restart checks durable state even with a supplied plan", async () => {
+    const calls: Call[] = [];
+    const error = noPlanError(app, "applied-state.read");
+    const ops = makeResolvedProviderOps({ ...makeInput(calls), beforeMutation: () => Effect.fail(error) });
+    const failure = await Effect.runPromise(ops.restart({ ...target, plan }).pipe(Effect.flip));
+    expect(failure).toBe(error);
+    expect(calls).toEqual([]);
+  });
 
   test("inspect does not use the strict mutation guard", async () => {
     const calls: Call[] = [];
@@ -179,7 +193,7 @@ describe("resolved provider operations", () => {
   test("secret read-back never invokes the runtime-starting before hook", async () => {
     const calls: Call[] = [];
     const ops = makeResolvedProviderOps(makeInput(calls));
-    expect(await Effect.runPromise(ops.readAppEnvironment({ app }, {}))).toEqual([]);
+    expect(await Effect.runPromise(ops.readContainerSecrets({ app }, { services: [] }))).toEqual([]);
     expect(calls).toEqual([]);
   });
   // destroy --purge removes snapshot images before teardown, so removal must start a stopped runtime.
@@ -205,11 +219,32 @@ describe("resolved provider operations", () => {
       startRuntime === false ? ["removeVolumeSnapshot"] : ["before", "removeVolumeSnapshot"],
     );
   });
+  test("native restore forwards the caller's pre-publication check to the data plane", async () => {
+    const calls: Call[] = [];
+    const ops = makeResolvedProviderOps(makeInput(calls));
+    const restore: VolumeRestoreSpec = {
+      snapshot: {
+        provider: ProviderId.make("test"),
+        id: "snap",
+        digest: "sha256:snap",
+        sizeBytes: 1,
+        format: "native",
+      },
+      target: { app, store: "data" },
+      expectedTargetGeneration: "00000000-0000-4000-8000-000000000001",
+    };
+
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(ops.restoreVolume(restore, { beforeCommit: Effect.fail("seed claim settled") })),
+    );
+
+    expect(exit).toStrictEqual(Exit.fail("seed claim settled"));
+  });
   test("lists snapshot images without invoking the runtime-starting before hook", async () => {
     const calls: Call[] = [];
     const ops = makeResolvedProviderOps({
       ...makeInput(calls),
-      before: Effect.die("must not start runtime"),
+      before: () => Effect.die("must not start runtime"),
     });
     if (ops.listVolumeSnapshots === undefined) throw new Error("Expected snapshot listing adapter");
     expect(await Effect.runPromise(ops.listVolumeSnapshots())).toEqual([]);
@@ -230,7 +265,7 @@ describe("resolved provider operations", () => {
     const calls: Call[] = [];
     const canonical = {
       ...plan,
-      identity: { appRoot: AbsolutePath.make("/canonical/root"), ownerKey: "owner" },
+      identity: { appRoot: AbsolutePath.make("/canonical/root"), ownerKey: "owner", dataName: "original" },
     };
     const input = makeInput(calls, () => Effect.succeed(canonical));
     const ops = makeResolvedProviderOps({
@@ -242,7 +277,7 @@ describe("resolved provider operations", () => {
             app,
             service,
             providerId: ProviderId.make("test"),
-            status: "stopped",
+            status: "exited",
             containerId: "observed-id",
             publications: { status: "unknown" as const },
           }),
@@ -251,37 +286,52 @@ describe("resolved provider operations", () => {
     if (!ops.adoptVolume) throw new Error("Expected volume adoption adapter");
     await Effect.runPromise(ops.adoptVolume(target, PortablePath.make("/data")));
     expect(calls.find((call) => call.name === "adoptVolume")?.args).toEqual([
-      { app, containerId: "observed-id", destination: "/data", ownerRoot: "/canonical/root" },
+      { app: "original", containerId: "observed-id", destination: "/data", ownerRoot: "/canonical/root" },
     ]);
   });
 
-  test("observes a volume through the existing container identity and destination", async () => {
-    const calls: Call[] = [];
-    const input = makeInput(calls);
-    const ops = makeResolvedProviderOps({
-      ...input,
-      service: {
-        ...input.service,
-        inspect: () =>
-          Effect.succeed({
-            app,
-            service,
-            providerId: ProviderId.make("test"),
-            status: "stopped",
-            containerId: "observed-id",
-            publications: { status: "unknown" as const },
-          }),
-      },
-    });
-    if (!ops.observeVolume) throw new Error("Expected volume observation adapter");
-    const destination = PortablePath.make("/var/lib/mysql");
-    const result = await Effect.runPromise(ops.observeVolume(target, destination));
-    expect(result.ref.store).toBe("actual-native-volume");
-    expect(calls).toEqual([
-      { name: "before", args: [] },
-      { name: "observeVolume", args: [{ app, containerId: "observed-id", destination }] },
-    ]);
-  });
+  test.each([undefined, "original"])(
+    "observes a volume with dataName=%s through the runtime container",
+    async (dataName) => {
+      const calls: Call[] = [];
+      const input = makeInput(calls, () =>
+        Effect.succeed({
+          ...plan,
+          identity: {
+            appRoot: plan.root,
+            ownerKey: "owner",
+            ...(dataName === undefined ? {} : { dataName }),
+          },
+        }),
+      );
+      const ops = makeResolvedProviderOps({
+        ...input,
+        service: {
+          ...input.service,
+          inspect: () =>
+            Effect.succeed({
+              app,
+              service,
+              providerId: ProviderId.make("test"),
+              status: "exited",
+              containerId: "observed-id",
+              publications: { status: "unknown" as const },
+            }),
+        },
+      });
+      if (!ops.observeBoundVolume) throw new Error("Expected bound volume observation adapter");
+      const destination = PortablePath.make("/var/lib/mysql");
+      const result = await Effect.runPromise(
+        ops.observeBoundVolume({ ...target, expectedContainerId: "observed-id" }, destination),
+      );
+      expect(result.ref.store).toBe("actual-native-volume");
+      expect(result.ref.app).toBe(AppId.make(dataName ?? app));
+      expect(calls).toEqual([
+        { name: "before", args: [] },
+        { name: "observeVolume", args: [{ app: dataName ?? app, containerId: "observed-id", destination }] },
+      ]);
+    },
+  );
 
   test("rejects volume observation when inspection has no existing container identity", async () => {
     const calls: Call[] = [];
@@ -307,8 +357,6 @@ describe("resolved provider operations", () => {
     const options = { signal: new AbortController().signal };
 
     // When
-    await Effect.runPromise(ops.start(target));
-    await Effect.runPromise(ops.stop(target));
     await Effect.runPromise(ops.restart(target));
     await Effect.runPromise(Effect.scoped(ops.waitForExit(target, options)));
     await Effect.runPromise(ops.exec(target, command));
@@ -319,13 +367,7 @@ describe("resolved provider operations", () => {
     expect(calls).toEqual([
       { name: "resolve", args: [] },
       { name: "before", args: [] },
-      { name: "lifecycle", args: [plan, target, "start"] },
-      { name: "resolve", args: [] },
-      { name: "before", args: [] },
-      { name: "lifecycle", args: [plan, target, "stop"] },
-      { name: "resolve", args: [] },
-      { name: "before", args: [] },
-      { name: "lifecycle", args: [plan, target, "restart"] },
+      { name: "restart", args: [plan, target] },
       { name: "resolve", args: [] },
       { name: "before", args: [] },
       { name: "waitForExit", args: [plan, target, options] },
@@ -375,13 +417,13 @@ describe("resolved provider operations", () => {
     const ops = makeResolvedProviderOps(makeInput(calls, () => Effect.succeed(undefined)));
 
     // When
-    const exit = await Effect.runPromiseExit(ops.start(target));
+    const exit = await Effect.runPromiseExit(ops.restart(target));
 
     // Then
     expect(Exit.isFailure(exit)).toBe(true);
     expect(calls).toEqual([]);
     if (!Exit.isFailure(exit)) throw new Error("Expected no-plan failure");
-    expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toEqual(noPlanError(app, "start"));
+    expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toEqual(noPlanError(app, "restart"));
   });
 
   test("uses a plan supplied on the selector without consulting the plan resolver", async () => {
@@ -391,7 +433,7 @@ describe("resolved provider operations", () => {
     const directTarget = { ...target, plan };
 
     // When
-    await Effect.runPromise(ops.start(directTarget));
+    await Effect.runPromise(ops.restart(directTarget));
     const inspected = await Effect.runPromise(ops.inspect(directTarget));
     await Effect.runPromise(Effect.scoped(ops.execStream(directTarget, command).pipe(Stream.runDrain)));
 
@@ -399,7 +441,7 @@ describe("resolved provider operations", () => {
     expect(inspected.service).toBe(service);
     expect(calls.map((call) => call.name)).toEqual([
       "before",
-      "lifecycle",
+      "restart",
       "before",
       "inspect",
       "before",

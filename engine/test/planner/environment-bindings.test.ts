@@ -12,12 +12,12 @@ import {
   type ServiceType,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Schema } from "effect";
-import { planApp } from "../../src/planner/assemble.ts";
+import { Effect, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as EnvSecretStore from "../../src/services/secret-store.ts";
 import { resolvePlanEnvironment } from "../environment-values.ts";
+import { planApp } from "../plan-app.ts";
 
 const raw = "$${HOME} {{{{literal ${secret:TEST}";
 const serviceType: ServiceType = {
@@ -35,7 +35,9 @@ const serviceType: ServiceType = {
       features: [],
     }),
 };
-const config = Schema.decodeUnknownSync(GlobalConfig)({ appEnv: { GLOBAL: raw, ORDER: "global" } });
+const config = Schema.decodeUnknownSync(GlobalConfig)({
+  serviceDefaults: { environment: { GLOBAL: raw, ORDER: "global" } },
+});
 const configService = ConfigService.of({
   load: Effect.succeed(config),
   get: (key) => Effect.succeed(config[key]),
@@ -46,37 +48,35 @@ const planFile = (file: string, feature?: AppFeatureDefinition) =>
     const registry = yield* PluginRegistry;
     const fileSystem = yield* FileSystem;
     return yield* planApp(
-      {
-        ...registry,
-        loadServiceType: () => Effect.succeed(serviceType),
-        ...(feature === undefined
-          ? {}
-          : {
-              list: Effect.succeed([
-                Schema.decodeUnknownSync(PluginManifest)({
-                  name: "@test/bindings",
-                  version: "1.0.0",
-                  api: 4,
-                  contributes: { appFeatures: [feature.id] },
-                }),
-              ]),
-              loadAppFeature: () => Effect.succeed(feature),
-            }),
-      },
-      undefined,
-      configService,
-      fileSystem,
-      undefined,
-      undefined,
-      loaded,
-      TestRuntimeProvider.capabilities,
+      { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
+      Layer.mergeAll(
+        Layer.succeed(PluginRegistry, {
+          ...registry,
+          loadServiceType: () => Effect.succeed(serviceType),
+          ...(feature === undefined
+            ? {}
+            : {
+                list: Effect.succeed([
+                  Schema.decodeUnknownSync(PluginManifest)({
+                    name: "@test/bindings",
+                    version: "1.0.0",
+                    api: 4,
+                    contributes: { appFeatures: [feature.id] },
+                  }),
+                ]),
+                loadAppFeature: () => Effect.succeed({ definition: feature, pluginId: "test" }),
+              }),
+        }),
+        Layer.succeed(ConfigService, configService),
+        Layer.succeed(FileSystem, fileSystem),
+      ),
     );
   }).pipe(
     Effect.provide(PluginRegistryLayer.layerWith({ bundled: false }, [])),
     Effect.provide(BunFileSystem.layer),
   );
 
-test("preserves raw file, appEnv and plugin bytes below authored environment", async () => {
+test("preserves raw file, serviceDefaults.environment and plugin bytes below authored environment", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-raw-environment-"));
   try {
     await writeFile(
@@ -89,10 +89,12 @@ test("preserves raw file, appEnv and plugin bytes below authored environment", a
       file,
       [
         "name: bindings",
-        "env_file: shared.env",
+        "serviceDefaults:",
+        "  env_file: shared.env",
         "services:",
         "  web:",
         "    type: binding-test",
+        "    image: alpine:3.22",
         "    home: false",
         "    env_file: service.env",
         "    environment:",
@@ -133,6 +135,7 @@ test.each(["${secret:TEST}", "plugin-replacement"])(
           "services:",
           "  web:",
           "    type: binding-test",
+          "    image: alpine:3.22",
           "    home: false",
           "    environment:",
           '      TOKEN: "${secret:TEST}"',
@@ -143,7 +146,7 @@ test.each(["${secret:TEST}", "plugin-replacement"])(
         priority: 100,
         apply: (context) =>
           Effect.sync(() => {
-            context.forEachSelected((service) => {
+            context.forEachMutable((service) => {
               service.addEnv("TOKEN", output);
               service.addEnv("INJECTED", "${secret:TEST}");
             });
@@ -172,7 +175,7 @@ test.each(['TOKEN: "$${secret:TEST}"', 'TOKEN: !reset "$${secret:TEST}"', "envir
       const file = join(root, ".lando.yml");
       await writeFile(
         file,
-        'name: bindings\nservices:\n  web:\n    type: binding-test\n    home: false\n    environment:\n      TOKEN: "${secret:TEST}"\n',
+        'name: bindings\nservices:\n  web:\n    type: binding-test\n    image: alpine:3.22\n    home: false\n    environment:\n      TOKEN: "${secret:TEST}"\n',
       );
       await writeFile(
         join(root, ".lando.local.yml"),

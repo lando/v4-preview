@@ -1,26 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest, type RecipeOptionValue } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
-import { railsDecomposer } from "../../src/recipes/builtin/rails/decomposer.ts";
-import { railsRecipeSource, railsRecipeYaml } from "../../src/recipes/builtin/rails/manifest.ts";
+import { Effect, Result } from "effect";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
-import {
-  RAILS_CONTENT_DIGEST,
-  railsDefaults,
-  railsProducer,
-  railsSnapshot,
-} from "../../src/recipes/builtin/rails/snapshot.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot, loadWithLocalRecipe } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: railsDecomposer,
+  defaults: railsDefaults,
+  producer: railsProducer,
+  snapshot: railsSnapshot,
+  contentDigest: RAILS_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("rails");
+
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
-import { parseRecipeYaml } from "../../src/recipes/manifest/parser.ts";
 
 const defaults = { ...railsDefaults };
 const validInput: RecipeDecomposeInput = { producer: railsProducer, options: defaults, secrets: {} };
@@ -29,33 +26,41 @@ const decomposer = railsDecomposer({ redactor: createStandaloneRedactor("secrets
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: railsProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(
-  Effect.runSync(parseRecipeYaml({ source: railsRecipeSource, content: railsRecipeYaml })),
-);
-
 describe("rails decomposition", () => {
-  test("preserves authored settings when a local layer overrides the scaffold", () => {
-    // Given the recipe's materialized defaults and distinct local values.
-    const local = {
+  test("preserves authored settings when a local layer overrides the scaffold", async () => {
+    const merged = await loadWithLocalRecipe(
+      "rails",
+      defaults,
+      `services:
+  web:
+    webroot: static
+    port: 3100
+    environment:
+      RAILS_ENV: test
+      RAILS_LOG_TO_STDOUT: "false"
+      PGHOST: custom-db
+`,
+    );
+    expect(merged).toMatchObject({
       services: {
         web: {
+          framework: "rails",
           webroot: "static",
           port: 3100,
-          environment: { RAILS_ENV: "test", RAILS_LOG_TO_STDOUT: "false" },
+          environment: {
+            RAILS_ENV: "test",
+            RAILS_LOG_TO_STDOUT: "false",
+            PGHOST: "custom-db",
+            PGPORT: "{{ services.database.port }}",
+          },
         },
       },
-    };
-    // When the local Landofile layer is applied.
-    const merged = mergeLandofiles([authoringOf(defaults), local]);
-    // Then the author's values win without losing the framework identity.
-    expect(merged).toMatchObject({ services: { web: { framework: "rails", ...local.services.web } } });
+    });
   });
 
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -71,13 +76,13 @@ describe("rails decomposition", () => {
     );
   });
 
-  test("returns the exact authoring fragment for the recipe's only option set", () => {
+  test("returns the exact authoring fragment for the default PostgreSQL choice", () => {
     const result = decompose(defaults);
     expect(result.provenance).toEqual({
       id: "rails",
       version: "0.1.0",
       producer: railsProducer,
-      options: {},
+      options: { database: "postgres" },
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
@@ -88,31 +93,47 @@ describe("rails decomposition", () => {
           webroot: "public",
           port: 3000,
           environment: {
-            RAILS_ENV: "development",
             RAILS_LOG_TO_STDOUT: "true",
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-            REDIS_URL: "redis://cache:6379",
+            PGHOST: "database",
+            PGPORT: "{{ services.database.port }}",
+            PGUSER: "{{ services.database.creds.user }}",
+            PGPASSWORD: "{{ services.database.creds.password }}",
+            REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           build: {
             artifact: [
-              "apt-get update && apt-get install -y --no-install-recommends build-essential",
+              "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev",
               "gem install rails --no-document",
             ],
           },
-          dependsOn: ["database", "cache"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["cache", "database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
-        database: { type: "postgres" },
+        database: { type: "postgres", creds: { database: "app_development" } },
         cache: { type: "redis" },
       },
       tooling: {
-        rails: { service: "web", description: "Run the Rails CLI inside the web service.", cmds: ["rails"] },
-        bundle: { service: "web", description: "Run Bundler inside the web service.", cmds: ["bundle"] },
-        rake: { service: "web", description: "Run Rake inside the web service.", cmds: ["rake"] },
+        rails: {
+          service: "web",
+          description: "Run the Rails CLI inside the web service.",
+          cmds: ["rails"],
+          wrapper: true,
+        },
+        bundle: {
+          service: "web",
+          description: "Run Bundler inside the web service.",
+          cmds: ["bundle"],
+          wrapper: true,
+        },
+        rake: {
+          service: "web",
+          description: "Run Rake inside the web service.",
+          cmd: [":ruby-local", "rake"],
+          wrapper: true,
+        },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -121,12 +142,12 @@ describe("rails decomposition", () => {
 
   test("accepts the app-name answer the translator forwards and omits it from provenance", () => {
     const result = decompose({ name: "probe" });
-    expect(result.provenance.options).toEqual({});
+    expect(result.provenance.options).toEqual({ database: "postgres" });
     expect(authoringOf({ name: "probe" })).toEqual(authoringOf(defaults));
   });
 
   test.each([{ ruby: "3.3" }, { database: "mysql" }, { composer: false }])(
-    "rejects an undeclared option key when input is %j",
+    "rejects invalid options when input is %j",
     (options) => {
       const failure = Effect.runSync(
         Effect.result(decomposer.decompose({ producer: railsProducer, options, secrets: {} })),
@@ -135,22 +156,22 @@ describe("rails decomposition", () => {
       if (Result.isFailure(failure)) {
         expect(failure.failure.reason).toBe("option-type");
         expect(failure.failure.path).toBe(`options.${Object.keys(options)[0] ?? ""}`);
-        expect(failure.failure.remediation).toContain("declares no options");
+        expect(failure.failure.remediation).toBe(
+          "database" in options
+            ? "Supply one of the declared choices: postgres, sqlite."
+            : "Supply only declared recipe options.",
+        );
       }
     },
   );
 
-  test("publishes the Gemfile auxiliary asset alongside declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-      { src: "assets/Gemfile", dest: "Gemfile", template: false },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes the Gemfile auxiliary asset alongside declared files and messages", () => {
+    expect(manifest.files).toEqual([{ src: "assets/Gemfile", dest: "Gemfile" }]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
       {
         dest: "Gemfile",
         digest: `sha256:${new Bun.CryptoHasher("sha256").update(RAILS_GEMFILE, "utf8").digest("hex")}`,
-        template: false,
       },
     ]);
   });
@@ -161,13 +182,14 @@ describe("rails decomposition", () => {
     );
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(RAILS_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(RAILS_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(railsSnapshot);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
-  test("renders the same authoring data from the snapshot", () => {
-    expect(Result.getOrThrow(renderRecipeSnapshot(railsSnapshot, defaults))).toEqual(authoringOf(defaults));
-  });
+  test.each([defaults, { database: "sqlite" }])(
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(railsSnapshot, options, decompose(options)),
+  );
 });

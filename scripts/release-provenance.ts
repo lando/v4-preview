@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path/posix";
+import { RELEASE_REPOSITORY, RELEASE_REPOSITORY_URL, RELEASE_WORKFLOW_PATH } from "./release-repository.ts";
 
 export type ReleaseProvenanceArtifactKind = "binary" | "library" | "installer" | "trust-root";
 
@@ -35,8 +36,6 @@ interface ReleaseManifest {
 }
 
 const artifactFormatError = "--artifact must be formatted as <binary|library>:<path>";
-const defaultRepository = "AaronFeledy/core4";
-const defaultWorkflowPath = ".github/workflows/release.yml";
 
 const normalizeManifestPath = (path: string): string => path.replace(/^\.\//, "");
 
@@ -138,16 +137,16 @@ const requireEnv = (env: Record<string, string | undefined>, name: string): stri
 const workflowPathFromRef = (workflowRef: string): string => {
   const marker = "/.github/workflows/";
   const markerIndex = workflowRef.indexOf(marker);
-  if (markerIndex === -1) return defaultWorkflowPath;
+  if (markerIndex === -1) return RELEASE_WORKFLOW_PATH;
   const [workflowPath = ""] = workflowRef.slice(markerIndex + 1).split("@");
-  return workflowPath === "" ? defaultWorkflowPath : workflowPath;
+  return workflowPath === "" ? RELEASE_WORKFLOW_PATH : workflowPath;
 };
 
 const builderIdentity = (env: Record<string, string | undefined>, sourceRef: string): string => {
   const workflowRef = env.GITHUB_WORKFLOW_REF;
   if (workflowRef !== undefined && workflowRef !== "") return `https://github.com/${workflowRef}`;
-  const repository = env.GITHUB_REPOSITORY ?? defaultRepository;
-  return `https://github.com/${repository}/${defaultWorkflowPath}@${sourceRef}`;
+  const repository = env.GITHUB_REPOSITORY ?? RELEASE_REPOSITORY;
+  return `https://github.com/${repository}/${RELEASE_WORKFLOW_PATH}@${sourceRef}`;
 };
 
 const buildSlsaProvenance = ({
@@ -163,10 +162,10 @@ const buildSlsaProvenance = ({
 }): Record<string, unknown> => {
   const sourceRef = requireEnv(env, "GITHUB_REF");
   const commitSha = requireEnv(env, "GITHUB_SHA");
-  const repository = env.GITHUB_REPOSITORY ?? defaultRepository;
+  const repository = env.GITHUB_REPOSITORY ?? RELEASE_REPOSITORY;
   const identity = builderIdentity(env, sourceRef);
   const workflowPath = workflowPathFromRef(
-    env.GITHUB_WORKFLOW_REF ?? `${repository}/${defaultWorkflowPath}@${sourceRef}`,
+    env.GITHUB_WORKFLOW_REF ?? `${repository}/${RELEASE_WORKFLOW_PATH}@${sourceRef}`,
   );
   const artifactName = basename(normalizeManifestPath(artifact.path));
 
@@ -176,7 +175,7 @@ const buildSlsaProvenance = ({
     predicateType: "https://slsa.dev/provenance/v1",
     predicate: {
       buildDefinition: {
-        buildType: "https://github.com/AaronFeledy/core4/release/v1",
+        buildType: `${RELEASE_REPOSITORY_URL}/release/v1`,
         externalParameters: { releaseVersion: version, sourceRef, workflowPath },
         resolvedDependencies: [
           { uri: `git+https://github.com/${repository}@${sourceRef}`, digest: { gitCommit: commitSha } },

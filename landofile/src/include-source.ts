@@ -1,8 +1,16 @@
 import { isAbsolute, posix } from "node:path";
 import type { IncludeEntry, LandofileShape } from "@lando/sdk/schema";
-import { gitCloneUrl, isGitSource, isLiteralGitRef, splitSourceRef } from "./git-ref.ts";
+import {
+  gitCloneUrl,
+  isGitSource,
+  isLiteralGitRef,
+  parseGitLocator,
+  splitGitLocator,
+  splitSourceRef,
+} from "@lando/source-acquisition/locator";
 import type { NormalizedInclude } from "./include-context.ts";
 import { includeError } from "./include-guard.ts";
+import type { LandofileProvenance } from "./provenance.ts";
 import { hasToolingIncludes } from "./tooling-include-entries.ts";
 
 export const normalizeInclude = (entry: IncludeEntry): NormalizedInclude =>
@@ -16,13 +24,27 @@ export const normalizeInclude = (entry: IncludeEntry): NormalizedInclude =>
 export const authoredIncludeEntries = (
   landofile: Pick<LandofileShape, "include" | "includes">,
 ): ReadonlyArray<IncludeEntry> => authoredIncludeEntriesWithPaths(landofile).map(({ entry }) => entry);
-export const authoredIncludeEntriesWithPaths = (landofile: Pick<LandofileShape, "include" | "includes">) => [
+export const authoredIncludeEntriesWithPaths = (
+  landofile: Pick<LandofileShape, "include" | "includes">,
+  provenance?: LandofileProvenance | undefined,
+) => [
   ...(landofile.includes ?? []).flatMap((entry, index) =>
     typeof entry === "string" || entry.kind !== "tooling"
-      ? [{ entry, path: ["includes", index] as const }]
+      ? [
+          {
+            entry,
+            path: provenance?.origins.children.get("includes")?.children.get(index)?.source.path ?? [
+              "includes",
+              index,
+            ],
+          },
+        ]
       : [],
   ),
-  ...(landofile.include ?? []).map((entry, index) => ({ entry, path: ["include", index] as const })),
+  ...(landofile.include ?? []).map((entry, index) => ({
+    entry,
+    path: provenance?.origins.children.get("include")?.children.get(index)?.source.path ?? ["include", index],
+  })),
 ];
 export const hasResolvableIncludes = (
   landofile: Pick<LandofileShape, "include" | "includes" | "toolingIncludes">,
@@ -63,16 +85,12 @@ export const classify = (source: string): "local" | "user" | "git" | "npm" => {
   if (isGitSource(source)) return "git";
   return "local";
 };
-const gitHubPathFromSource = (source: string): string | undefined => {
-  if (!source.startsWith("github:")) return undefined;
-  const parts = source.slice("github:".length).split("/");
-  return parts.length > 2 ? parts.slice(2).join("/") : undefined;
+
+const splitInlineFragment = (source: string, nameParts: 1 | 2) => {
+  const parts = source.split("/");
+  return { name: parts.slice(0, nameParts).join("/"), subpath: parts.slice(nameParts).join("/") };
 };
-const gitRepoIdentity = (source: string): string => {
-  if (!source.startsWith("github:")) return source;
-  const [owner, repo] = source.slice("github:".length).split("/");
-  return owner === undefined || repo === undefined ? source : `github:${owner}/${repo}`;
-};
+
 export const parseGitInclude = (
   entry: NormalizedInclude,
 ): {
@@ -81,8 +99,9 @@ export const parseGitInclude = (
   readonly path: string;
   readonly ref?: string;
 } => {
-  const parsed = splitSourceRef(entry.source);
-  const path = safeRelativeSubpath(entry.path ?? gitHubPathFromSource(parsed.value), entry.source);
+  // Legacy includes normalize fragment paths and let named fields replace inline selectors.
+  const parsed = splitGitLocator(entry.source);
+  const path = safeRelativeSubpath(entry.path ?? parsed.subdir, entry.source);
   const ref = entry.version ?? parsed.ref;
   if (ref !== undefined && !isLiteralGitRef(ref))
     throw includeError({
@@ -91,9 +110,16 @@ export const parseGitInclude = (
       kind: "source-unresolved",
       remediation: "Use a valid git tag, branch, or full commit SHA.",
     });
+  if (entry.source.includes("#") && !parseGitLocator(entry.source))
+    throw includeError({
+      message: "Invalid Git include URL or fragment path.",
+      source: entry.source,
+      kind: "subpath-invalid",
+      remediation: "Use a Git URL followed by an optional @ref and a relative #path to the fragment.",
+    });
   return {
-    sourceId: `${gitRepoIdentity(parsed.value)}/${path}`,
-    cloneUrl: gitCloneUrl(parsed.value),
+    sourceId: `${parsed.source}/${path}`,
+    cloneUrl: gitCloneUrl(parsed.source),
     path,
     ...(ref === undefined ? {} : { ref }),
   };
@@ -109,12 +135,12 @@ export const parseNpmInclude = (
 } => {
   const parsed = splitSourceRef(entry.source.slice("npm:".length));
   const requestedVersion = entry.version ?? parsed.ref;
-  const parts = parsed.value.split("/");
-  const packageName = parsed.value.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
-  const subpath =
-    entry.path ?? (parsed.value.startsWith("@") ? parts.slice(2).join("/") : parts.slice(1).join("/"));
+  const { name: packageName, subpath } = splitInlineFragment(
+    parsed.value,
+    parsed.value.startsWith("@") ? 2 : 1,
+  );
   const packageSpec = requestedVersion === undefined ? packageName : `${packageName}@${requestedVersion}`;
-  const path = safeRelativeSubpath(subpath, entry.source);
+  const path = safeRelativeSubpath(entry.path ?? subpath, entry.source);
   return {
     sourceId: `npm:${packageName}/${path}`,
     packageSpec,

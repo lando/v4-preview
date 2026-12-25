@@ -23,7 +23,19 @@
       "path": "../container-runtime"
     },
     {
+      "path": "../data-mover"
+    },
+    {
       "path": "../landofile"
+    },
+    {
+      "path": "../managed-file"
+    },
+    {
+      "path": "../git"
+    },
+    {
+      "path": "../source-acquisition"
     },
     {
       "path": "../redaction"

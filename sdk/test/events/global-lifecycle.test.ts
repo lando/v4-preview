@@ -1,8 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { SchemaIssue } from "effect";
-
-import { DateTime, Result, Schema } from "effect";
-
 import {
   LandoEvent,
   PostGlobalRebuildEvent,
@@ -14,6 +10,7 @@ import {
   PreStartEvent,
 } from "@lando/sdk/events";
 import { AppId, type AppPlan, type ServicePlan } from "@lando/sdk/schema";
+import { DateTime, Result, Schema, SchemaIssue } from "effect";
 
 const FIXED_TIMESTAMP = DateTime.makeUnsafe("2026-05-11T07:30:00Z");
 const FIXED_RESOLVED_AT = DateTime.makeUnsafe("2026-05-10T18:51:00Z");
@@ -30,10 +27,10 @@ const servicePlanFixture: typeof ServicePlan.Encoded = {
   name: "traefik",
   type: "compose",
   provider: "lando",
-  primary: true,
   environment: {},
+  processUser: { source: "image" },
   mounts: [],
-  endpoints: [{ _tag: "internal", port: 80, protocol: "http", name: "web" }],
+  endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "web" }],
   routes: [],
   dependsOn: [],
   hostAliases: [],
@@ -55,6 +52,7 @@ const globalPlanFixture: typeof AppPlan.Encoded = {
   routes: [],
   stores: [],
   fileSync: [],
+  events: {},
   metadata: {
     resolvedAt: DateTime.formatIso(FIXED_RESOLVED_AT),
     source: "/home/user/.local/share/lando/global/.lando.dist.yml",

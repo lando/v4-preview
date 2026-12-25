@@ -1,25 +1,38 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-
-import { Effect, Predicate, Result, Schema } from "effect";
-
 import { ProviderInternalError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
-import { ServiceBuildDirectoryCommand, ServiceCaFileDescriptor } from "@lando/sdk/services";
+import {
+  type ArtifactBuildRequest,
+  ServiceBuildAcquisition,
+  ServiceCaFileDescriptor,
+} from "@lando/sdk/services";
+import { Effect, Predicate, Result, Schema } from "effect";
 
+import { isAuthoredBuildStep } from "./authored-build-step.ts";
 import type { BuildContextEntry } from "./build-context.ts";
+import {
+  fileArchivePath,
+  imageTarget,
+  matchRealizedInputs,
+  packVerifiedBuildInputs,
+  treeArchivePath,
+} from "./image-build-tree.ts";
 import { validateDockerfileUser } from "./image-build-user.ts";
 
 export interface PreparedBuildStep {
-  readonly command: string | ReadonlyArray<string> | ServiceBuildDirectoryCommand;
+  readonly command: string | ReadonlyArray<string>;
   readonly phase: string;
   readonly user?: string;
+  /** Written in the Landofile, so it may read the service's build secrets. */
+  readonly authored: boolean;
   readonly caFiles: ReadonlyArray<ServiceCaFileDescriptor>;
+  readonly acquisitions: ReadonlyArray<ServiceBuildAcquisition>;
 }
 
 export interface PreparedDerivedBuild {
   readonly steps: ReadonlyArray<PreparedBuildStep>;
-  readonly caEntries: ReadonlyArray<BuildContextEntry>;
+  readonly entries: ReadonlyArray<BuildContextEntry>;
 }
 
 const internalError = (providerId: string, message: string, cause?: unknown): ProviderInternalError =>
@@ -54,24 +67,27 @@ const parseStep = Effect.fnUntraced(function* (
   const user =
     "user" in value ? yield* validateDockerfileUser(value.user, "build step user", providerId) : undefined;
   const files = yield* caFiles;
-  let command: PreparedBuildStep["command"];
-  if (typeof value.command === "string") {
-    command = value.command;
-  } else if (Array.isArray(value.command)) {
-    command = value.command.filter((part): part is string => typeof part === "string");
-    if (command.length !== value.command.length) return undefined;
-  } else if (Predicate.isObject(value.command) && "directories" in value.command) {
-    const decoded = Schema.decodeUnknownResult(ServiceBuildDirectoryCommand)(value.command);
-    if (Result.isFailure(decoded)) {
-      return yield* Effect.fail(
-        internalError(providerId, "Invalid image directory build command.", decoded.failure),
-      );
-    }
-    command = decoded.success;
-  } else {
-    return undefined;
+  const acquisitions = Schema.decodeUnknownResult(Schema.Array(ServiceBuildAcquisition))(
+    value.acquisitions ?? [],
+  );
+  if (Result.isFailure(acquisitions)) {
+    return yield* Effect.fail(internalError(providerId, "Invalid acquisition in service build step."));
   }
-  return { command, phase: "build", ...(user === undefined ? {} : { user }), caFiles: files };
+  const command = value.command;
+  if (
+    typeof command !== "string" &&
+    !(Array.isArray(command) && command.every((part): part is string => typeof part === "string"))
+  ) {
+    return yield* Effect.fail(internalError(providerId, "Invalid service build step command."));
+  }
+  return {
+    command,
+    phase: "build",
+    ...(user === undefined ? {} : { user }),
+    authored: isAuthoredBuildStep(value),
+    caFiles: files,
+    acquisitions: acquisitions.success,
+  };
 });
 
 const uniqueDescriptors = (
@@ -120,6 +136,7 @@ const readCaEntry = (
 export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuild")(function* (
   service: ServicePlan,
   providerId: string,
+  realized: Pick<ArtifactBuildRequest, "contextTrees" | "contextFiles"> = {},
 ): Effect.fn.Return<PreparedDerivedBuild, ProviderInternalError> {
   const extension = service.extensions["@lando/core/service-features"];
   const rawSteps =
@@ -127,19 +144,65 @@ export const prepareDerivedBuild = Effect.fn("RuntimeProvider.prepareDerivedBuil
 
   const parsed = yield* Effect.forEach(rawSteps, (step) => parseStep(step, providerId));
   const steps = parsed.filter((step) => step !== undefined);
+  const acquisitions = steps.flatMap((step) => step.acquisitions);
+  const overlap = (left: string, right: string) =>
+    left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  const destinations = descriptorsForCopy(steps);
+  const names = new Set<string>();
+  for (const acquisition of acquisitions) {
+    const target = imageTarget(acquisition);
+    if (
+      names.has(acquisition.contextName) ||
+      destinations.some((destination) => overlap(destination, target))
+    ) {
+      return yield* Effect.fail(
+        internalError(providerId, "Conflicting derived build context name or destination."),
+      );
+    }
+    names.add(acquisition.contextName);
+    destinations.push(target);
+  }
+  const inputs = matchRealizedInputs(acquisitions, realized);
+  if (inputs === undefined) {
+    return yield* Effect.fail(
+      internalError(providerId, "Realized build inputs do not match declared acquisitions."),
+    );
+  }
+  const inputEntries = yield* Effect.tryPromise({
+    try: () => packVerifiedBuildInputs(inputs),
+    catch: (cause) =>
+      internalError(
+        providerId,
+        `Unable to pack verified build context: ${cause instanceof Error ? cause.message : "read failed"}.`,
+      ),
+  });
   const descriptors = yield* uniqueDescriptors(steps, providerId);
   const caEntries = yield* Effect.forEach(descriptors, (descriptor) => readCaEntry(descriptor, providerId), {
     concurrency: "unbounded",
   });
-  const directoryEntries: ReadonlyArray<BuildContextEntry> = steps.some(
-    (step) => typeof step.command === "object" && "directories" in step.command,
-  )
-    ? [{ kind: "directory", name: ".lando-empty/", mode: 0o755 }]
-    : [];
-  return { steps, caEntries: [...caEntries, ...directoryEntries] };
+  return { steps, entries: [...caEntries, ...inputEntries] };
 });
+
+const caDestination = (name: string) => `/usr/local/share/ca-certificates/${name}`;
+const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
+  steps.flatMap((step) => step.caFiles.map(({ archiveName }) => caDestination(archiveName)));
 
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
   [...new Set(step.caFiles.map(({ archiveName }) => archiveName))]
     .sort()
-    .map((archiveName) => `COPY .lando-ca/${archiveName} /usr/local/share/ca-certificates/${archiveName}`);
+    .map((archiveName) => `COPY .lando-ca/${archiveName} ${caDestination(archiveName)}`)
+    .concat(
+      step.acquisitions.map((acquisition) => {
+        switch (acquisition.kind) {
+          case "npm":
+          case "git":
+            return `COPY ${JSON.stringify([treeArchivePath(acquisition.contextName), `${acquisition.destination}/`])}`;
+          case "file":
+            return `COPY ${JSON.stringify([fileArchivePath(acquisition.contextName), acquisition.path])}`;
+          default: {
+            const exhaustive: never = acquisition;
+            return exhaustive;
+          }
+        }
+      }),
+    );

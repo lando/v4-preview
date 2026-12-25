@@ -2,30 +2,46 @@ import { describe, expect, test } from "bun:test";
 
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import type { StartAppResult } from "@lando/sdk/app";
-import { startSpec } from "../../src/cli/command-specs/app/start.ts";
+import type { ServiceRoute } from "@lando/sdk/schema";
+import type { UiRow, UiSection } from "@lando/sdk/ui";
+import { startOptionsFromInput, startSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { buildStartSummary, renderStartAppResult } from "../../src/cli/commands/start-result.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
-import { connections } from "./connection-fixtures";
+import { renderedText } from "../_support/rendered-text.ts";
+import { connections, routeRow } from "./connection-fixtures";
 
 const ESC = String.fromCharCode(27);
 const PINK = `${ESC}[95m`;
 const GREEN = `${ESC}[32m`;
 
-const expectQuiet = (text: string, width: number): void => {
+const expectRail = (text: string, width: number): void => {
   expect(text.startsWith("\n")).toBe(true);
   expect(text.startsWith("\n\n")).toBe(false);
-  const lines = text.split("\n");
+  const lines = text
+    .split("\n")
+    .map((line) => stripAnsi(line))
+    .filter((line) => line.length > 0);
   expect(lines.length).toBeGreaterThan(2);
-  for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
-  const visible = stripAnsi(text);
-  expect(visible).not.toMatch(/[╭╮╰╯├┤│─]/u);
-  expect(text).not.toContain(PINK);
+  for (const line of lines) {
+    expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(line).not.toMatch(/[╮╯┤]/u);
+  }
+  expect(lines[0]?.startsWith("╭─")).toBe(true);
+  expect(lines.some((line) => line.startsWith("╰─"))).toBe(true);
+  expect(text).toContain(PINK);
   expect(text).not.toContain("BOOMSHAKALAKA");
 };
+
+const sectionRows = (section: UiSection | undefined): ReadonlyArray<UiRow> =>
+  section?.blocks.flatMap((block) => (block._tag === "rows" ? block.rows : [])) ?? [];
+
+const sectionEmpty = (section: UiSection | undefined): string | undefined =>
+  section?.blocks.find((block) => block._tag === "rows")?.empty;
 
 const visible = (text: string): string => stripAnsi(text);
 
 const decorated = (columns = 80): RenderContext => ({
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,
@@ -38,25 +54,105 @@ const readyResult: StartAppResult = {
     {
       name: "web",
       state: "running",
-      connections: connections(["http://localhost:3000", "https://my-app.lndo.site"]),
+      connections: connections(["http://localhost:3000"]),
+      routes: [
+        routeRow({
+          host: "my-app.lndo.site",
+          protocol: "https",
+          port: 443,
+          pathPrefix: "",
+          hostMatch: "exact",
+          url: "https://my-app.lndo.site",
+        }),
+      ],
     },
-    { name: "database", state: "ready", connections: connections(["tcp://localhost:5432"]) },
+    { name: "database", state: "ready", connections: connections(["tcp://localhost:5432"]), routes: [] },
   ],
 };
 
 const mixedResult: StartAppResult = {
   app: "my-app",
   servicesStarted: [
-    { name: "web", state: "running", connections: connections(["http://localhost:3000"]) },
+    { name: "web", state: "running", connections: connections(["http://localhost:3000"]), routes: [] },
     {
       name: "database",
       state: "completed",
       connections: connections(["tcp://localhost:5432"], "host", "inactive"),
+      routes: [],
     },
   ],
 };
 
 const emptyResult: StartAppResult = { app: "my-app", servicesStarted: [] };
+
+test.each([true, false])(
+  "start recommends hostname selection only for patterns (present=%s)",
+  (hasPattern) => {
+    const servicesStarted = readyResult.servicesStarted.map((service) =>
+      hasPattern && service.name === "web"
+        ? {
+            ...service,
+            routes: [
+              ...service.routes,
+              routeRow({
+                host: "*.wild.test",
+                hostMatch: "pattern",
+                protocol: "https",
+                port: 443,
+                pathPrefix: "",
+              }),
+            ],
+          }
+        : service,
+    );
+    const sections = buildStartSummary({ ...readyResult, servicesStarted }).sections ?? [];
+    const sectionsWithHint = sections.filter((section) =>
+      section.blocks.some(
+        (block) =>
+          block._tag === "list" &&
+          block.items.some((item) =>
+            (typeof item === "string" ? item : item.text).includes("lando open <hostname>"),
+          ),
+      ),
+    );
+    expect(sectionsWithHint.map(({ title }) => title)).toEqual(hasPattern ? ["Route patterns"] : []);
+  },
+);
+
+test("lists both schemes of a pending exact route without linking either", () => {
+  const pending: ServiceRoute = {
+    host: "demo.lndo.site",
+    hostMatch: "exact",
+    pathPrefix: "/pending",
+    endpoint: { port: 3000, transport: "tcp", names: [], primary: true },
+    protocol: "https",
+    binding: "pending",
+    state: "inactive",
+  };
+  const summary = buildStartSummary({
+    app: "demo",
+    servicesStarted: [
+      {
+        name: "web",
+        state: "running",
+        connections: [],
+        routes: [{ ...pending, protocol: "http" }, pending],
+      },
+    ],
+  });
+  expect(sectionRows(summary.sections?.find((section) => section.title === "Host"))).toEqual([
+    { label: "demo.lndo.site/pending → 3000/tcp [https; pending · not published; inactive]" },
+    { label: "demo.lndo.site/pending → 3000/tcp [http; pending · not published; inactive]" },
+  ]);
+});
+
+const stayedDownResult: StartAppResult = {
+  app: "my-app",
+  servicesStarted: [
+    { name: "web", state: "running", connections: connections(["http://localhost:3000"]), routes: [] },
+  ],
+  servicesStayedDown: ["redis", "worker"],
+};
 
 const duplicateResult: StartAppResult = {
   app: "my-app",
@@ -65,11 +161,13 @@ const duplicateResult: StartAppResult = {
       name: "web",
       state: "running",
       connections: connections(["http://localhost:3000", "https://my-app.lndo.site"]),
+      routes: [],
     },
     {
       name: "api",
       state: "running",
       connections: connections(["http://localhost:3000", "http://localhost:8080"]),
+      routes: [],
     },
   ],
 };
@@ -80,18 +178,26 @@ const cjkResult: StartAppResult = {
     {
       name: "你好世界-web",
       state: "running",
+      routes: [],
       connections: [
         ...connections(["http://localhost:3000"]),
         ...connections(["http://你好世界-web:3000"], "app"),
       ],
     },
-    { name: "데이터베이스", state: "ready", connections: connections(["tcp://데이터베이스:5432"], "app") },
+    {
+      name: "데이터베이스",
+      state: "ready",
+      connections: connections(["tcp://데이터베이스:5432"], "app"),
+      routes: [],
+    },
   ],
 };
 
 const oneReadyResult: StartAppResult = {
   app: "my-app",
-  servicesStarted: [{ name: "web", state: "running", connections: connections(["http://localhost:3000"]) }],
+  servicesStarted: [
+    { name: "web", state: "running", connections: connections(["http://localhost:3000"]), routes: [] },
+  ],
 };
 
 // A moved database port: reachable from other services on the app network only.
@@ -102,42 +208,42 @@ const appNetworkResult: StartAppResult = {
       name: "web",
       state: "running",
       connections: [...connections(["https://my-app.lndo.site"]), ...connections(["http://web:3000"], "app")],
+      routes: [],
     },
-    { name: "db", state: "ready", connections: connections(["tcp://db:3307"], "app") },
-    { name: "worker", state: "completed", connections: [] },
+    { name: "db", state: "ready", connections: connections(["tcp://db:3307"], "app"), routes: [] },
+    { name: "worker", state: "completed", connections: [], routes: [] },
   ],
 };
 
 describe("renderStartAppResult decorated ready", () => {
-  test("renders a quiet ready summary when every service is running or ready", () => {
+  test("renders an open-right rail ready summary when every service is running or ready", () => {
     const out = renderStartAppResult(readyResult, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
     const plain = visible(out);
     expect(plain).toBe(
       [
         "",
-        "Started",
-        "  my-app is ready",
-        "",
-        "Host",
-        "  https://my-app.lndo.site",
-        "  http://localhost:3000",
-        "  tcp://localhost:5432",
-        "",
-        "Services",
-        "  web  running",
-        "  database  ready",
-        "",
-        "Next",
-        "  lando info",
-        "  lando logs",
-        "  lando exec <service> -- <command>",
-        "",
-        "2 services ready",
+        "╭─ Started",
+        "│ my-app is ready",
+        "│",
+        "├─ Host",
+        "│ https://my-app.lndo.site",
+        "│ http://localhost:3000",
+        "│ tcp://localhost:5432",
+        "│",
+        "├─ Services",
+        "│ ✓ web  running",
+        "│ ✓ database  ready",
+        "│",
+        "├─ Next",
+        "│ lando info",
+        "│ lando logs",
+        "│ lando exec <service> -- <command>",
+        "╰─ 2 services ready",
       ].join("\n"),
     );
     expect(out).not.toContain("[OK]");
-    expect(out).not.toContain(GREEN);
+    expect(out).toContain(GREEN);
     expect(plain).not.toContain("STARTING");
     expect(plain).not.toContain("Not fully ready");
     expect(plain).not.toContain("endpoints");
@@ -163,39 +269,38 @@ describe("renderStartAppResult decorated ready", () => {
 });
 
 describe("renderStartAppResult completed jobs", () => {
-  test("renders completed jobs as a successful quiet summary", () => {
+  test("renders completed jobs as a successful rail summary", () => {
     const out = renderStartAppResult(mixedResult, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
     const plain = visible(out);
     expect(plain).toBe(
       [
         "",
-        "Started",
-        "  my-app is ready",
-        "",
-        "Host",
-        "  http://localhost:3000",
-        "  tcp://localhost:5432 [inactive]",
-        "",
-        "Services",
-        "  web  running",
-        "  database  completed",
-        "",
-        "Next",
-        "  lando info",
-        "  lando logs",
-        "  lando exec <service> -- <command>",
-        "",
-        "1 service ready; 1 completed",
+        "╭─ Started",
+        "│ my-app is ready",
+        "│",
+        "├─ Host",
+        "│ http://localhost:3000",
+        "│ tcp://localhost:5432 [inactive]",
+        "│",
+        "├─ Services",
+        "│ ✓ web  running",
+        "│ ✓ database  completed",
+        "│",
+        "├─ Next",
+        "│ lando info",
+        "│ lando logs",
+        "│ lando exec <service> -- <command>",
+        "╰─ 1 service ready; 1 completed",
       ].join("\n"),
     );
-    expect(buildStartSummary(mixedResult).sections[1]?.rows[1]?.tone).toBe("ok");
+    expect(sectionRows(buildStartSummary(mixedResult).sections?.[1])[1]?.tone).toBe("ok");
     expect(out).not.toContain("[OK]");
   });
 
   test("notes an empty service list in a successful empty app", () => {
     const out = renderStartAppResult(emptyResult, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
     const plain = visible(out);
     expect(plain).toContain("my-app is ready");
     expect(plain).toContain("Started");
@@ -214,7 +319,7 @@ describe("renderStartAppResult completed jobs", () => {
 
 describe("buildStartSummary service rows", () => {
   test("omits per-service endpoint fields because URLs already list them", () => {
-    const web = buildStartSummary(readyResult).sections[1]?.rows[0];
+    const web = sectionRows(buildStartSummary(readyResult).sections?.[1])[0];
     expect(web?.fields).toBeUndefined();
     expect(web?.detail).toBeUndefined();
     expect(web?.label).toBe("web");
@@ -227,7 +332,7 @@ describe("buildStartSummary service rows", () => {
     expect(summary.nextSteps).toBeUndefined();
     expect(summary.title).toBe("Started");
     expect(summary.subtitle).toBe("my-app is ready");
-    expect(summary.sections.map((section) => section.title)).toEqual(["Host", "Services"]);
+    expect(summary.sections?.map((section) => section.title)).toEqual(["Host", "Services"]);
   });
 
   test("uses Started when a job completed successfully", () => {
@@ -242,38 +347,38 @@ describe("buildStartSummary service rows", () => {
 describe("renderStartAppResult app-network addresses", () => {
   test("lists app-network addresses under each service row, apart from host URLs", () => {
     const out = renderStartAppResult(appNetworkResult, decorated());
-    expectQuiet(out, 80);
+    expectRail(out, 80);
     expect(visible(out)).toBe(
       [
         "",
-        "Started",
-        "  my-app is ready",
-        "",
-        "Host",
-        "  https://my-app.lndo.site",
-        "",
-        "Services",
-        "  web  running",
-        "    App Network : http://web:3000",
-        "  db  ready",
-        "    App Network : tcp://db:3307",
-        "  worker  completed",
-        "",
-        "Next",
-        "  lando info",
-        "  lando logs",
-        "  lando exec <service> -- <command>",
-        "",
-        "2 services ready; 1 completed",
+        "╭─ Started",
+        "│ my-app is ready",
+        "│",
+        "├─ Host",
+        "│ https://my-app.lndo.site",
+        "│",
+        "├─ Services",
+        "│ ✓ web  running",
+        "│   App Network: http://web:3000",
+        "│",
+        "│ ✓ db  ready",
+        "│   App Network: tcp://db:3307",
+        "│",
+        "│ ✓ worker  completed",
+        "│",
+        "├─ Next",
+        "│ lando info",
+        "│ lando logs",
+        "│ lando exec <service> -- <command>",
+        "╰─ 2 services ready; 1 completed",
       ].join("\n"),
     );
   });
 
   test("keeps an internal-only database out of the URL section", () => {
     const summary = buildStartSummary(appNetworkResult);
-    expect(summary.sections[0]?.rows.map((row) => row.label)).toEqual(["https://my-app.lndo.site"]);
-    expect(summary.sections[0]?.notes).toBeUndefined();
-    expect(summary.sections[1]?.rows).toEqual([
+    expect(sectionRows(summary.sections?.[0]).map((row) => row.label)).toEqual(["https://my-app.lndo.site"]);
+    expect(sectionRows(summary.sections?.[1])).toEqual([
       {
         label: "web",
         tone: "ok",
@@ -288,11 +393,15 @@ describe("renderStartAppResult app-network addresses", () => {
   test("notes missing host URLs even when every service has an app-network address", () => {
     const summary = buildStartSummary({
       app: "my-app",
-      servicesStarted: [{ name: "db", state: "ready", connections: connections(["tcp://db:3307"], "app") }],
+      servicesStarted: [
+        { name: "db", state: "ready", connections: connections(["tcp://db:3307"], "app"), routes: [] },
+      ],
     });
-    expect(summary.sections[0]?.rows).toEqual([]);
-    expect(summary.sections[0]?.notes).toEqual(["No published endpoints."]);
-    expect(summary.sections[1]?.rows[0]?.fields).toEqual([{ label: "App Network", value: "tcp://db:3307" }]);
+    expect(sectionRows(summary.sections?.[0])).toEqual([]);
+    expect(sectionEmpty(summary.sections?.[0])).toBe("No published endpoints.");
+    expect(sectionRows(summary.sections?.[1])[0]?.fields).toEqual([
+      { label: "App Network", value: "tcp://db:3307" },
+    ]);
   });
 
   test("keeps the plain one-liner host-first with internal addresses after", () => {
@@ -302,7 +411,7 @@ describe("renderStartAppResult app-network addresses", () => {
   });
 
   test("wraps app-network fields within a small terminal width", () => {
-    expectQuiet(renderStartAppResult(appNetworkResult, decorated(36)), 36);
+    expectRail(renderStartAppResult(appNetworkResult, decorated(36)), 36);
   });
 });
 
@@ -323,8 +432,20 @@ describe("renderStartAppResult non-decorated compatibility", () => {
     expect(renderStartAppResult(emptyResult)).toBe("ready: my-app");
   });
 
+  test("lists services that stayed down on a selected start", () => {
+    expect(renderStartAppResult(stayedDownResult)).toBe(
+      "ready: my-app - web (running) Host: http://localhost:3000; stayed down: redis, worker",
+    );
+    const plain = visible(renderStartAppResult(stayedDownResult, decorated()));
+    expect(plain).toContain("Stayed down");
+    expect(plain).toContain("redis");
+    expect(plain).toContain("worker");
+    expect(plain).toContain("lando start");
+  });
+
   test("stays a plain line in non-TTY lando mode", () => {
     const out = renderStartAppResult(readyResult, {
+      colorMode: "auto",
       mode: "lando",
       format: "text",
       columns: 80,
@@ -338,6 +459,7 @@ describe("renderStartAppResult non-decorated compatibility", () => {
 
   test("stays a plain line in plain TTY mode", () => {
     const out = renderStartAppResult(readyResult, {
+      colorMode: "auto",
       mode: "plain",
       format: "text",
       columns: 80,
@@ -350,12 +472,12 @@ describe("renderStartAppResult non-decorated compatibility", () => {
 
 describe("renderStartAppResult wrapping", () => {
   test("stays within a small terminal width", () => {
-    expectQuiet(renderStartAppResult(readyResult, decorated(36)), 36);
+    expectRail(renderStartAppResult(readyResult, decorated(36)), 36);
   });
 
   test("keeps CJK service names readable", () => {
     const out = renderStartAppResult(cjkResult, decorated(60));
-    expectQuiet(out, 60);
+    expectRail(out, 60);
     const plain = visible(out);
     expect(plain).toContain("你好世界-web");
     expect(plain).toContain("데이터베이스");
@@ -364,10 +486,52 @@ describe("renderStartAppResult wrapping", () => {
 });
 
 describe("startSpec render wiring", () => {
-  test("passes RenderContext through to the quiet start summary", () => {
-    const out = startSpec.render?.(readyResult, undefined, decorated(72));
+  test("returns a declarative UiDocumentResult that paints the rail start summary", () => {
+    const out = renderedText(startSpec.render?.(readyResult), decorated(72));
     expect(out).toBeDefined();
-    expectQuiet(out ?? "", 72);
+    expectRail(out ?? "", 72);
     expect(visible(out ?? "")).toContain("Started");
+  });
+});
+
+describe("parked start", () => {
+  const parkedResult: StartAppResult = {
+    app: "my-app",
+    servicesStarted: [
+      { name: "db", state: "ready", connections: [], routes: [] },
+      { name: "web", state: "running", parked: true, connections: [], routes: [] },
+    ],
+  };
+
+  test("never calls an app with a parked service ready and says how to run its own process", () => {
+    const line = renderStartAppResult(parkedResult);
+    expect(line.startsWith("started: my-app")).toBe(true);
+    expect(line).toContain("web (running, parked)");
+    expect(line).toContain("run `lando start`");
+    const summary = visible(renderStartAppResult(parkedResult, decorated()));
+    expect(summary).not.toContain("is ready");
+    expect(summary).toContain("Parked");
+    expect(summary).toContain("lando start");
+  });
+
+  test("--park carries into the start options only when set", () => {
+    expect(startOptionsFromInput({ flags: { service: ["web"], park: true } })).toMatchObject({
+      services: ["web"],
+      park: true,
+    });
+    expect(startOptionsFromInput({ flags: { service: ["web"] } })).not.toHaveProperty("park");
+  });
+
+  test.each([
+    { flags: { park: true }, refused: true },
+    { flags: { park: true, service: ["web"] }, refused: false },
+    { flags: {}, refused: false },
+  ])("--park without --service is refused before the command runs ($flags)", ({ flags, refused }) => {
+    const error = startSpec.validateInput({ flags });
+    if (!refused) {
+      expect(error).toBeUndefined();
+      return;
+    }
+    expect(error).toMatchObject({ _tag: "CommandInputValidationError", field: "park", target: "app:start" });
   });
 });

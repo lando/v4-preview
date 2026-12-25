@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report";
-import { CommandWarnings } from "../../src/cli/command-warnings";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 
 class StartError extends Schema.TaggedError<StartError>()("StartError", {
@@ -13,11 +13,16 @@ class StartError extends Schema.TaggedError<StartError>()("StartError", {
 
 const notice = "Start did not complete. Resources were left in place. Running: web private-notice-token.";
 
-const failWithNotice = Effect.serviceOption(CommandWarnings).pipe(
-  Effect.map(Option.getOrThrow),
-  Effect.flatMap((warnings) => warnings.addFailureNotice(notice)),
-  Effect.andThen(Effect.fail(new StartError({ message: "Start refused.", remediation: "Repair start." }))),
-);
+const failWithNotice = Effect.flatMap(CommandWarnings, (warnings) => {
+  if (warnings === undefined) return Effect.die("The boundary must provide a warning collector.");
+  return warnings
+    .addFailureNotice(notice)
+    .pipe(
+      Effect.andThen(
+        Effect.fail(new StartError({ message: "Start refused.", remediation: "Repair start." })),
+      ),
+    );
+});
 
 describe("failure notices", () => {
   for (const rendererMode of ["plain", "lando", "json"] as const) {

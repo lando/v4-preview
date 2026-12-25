@@ -24,11 +24,11 @@ describe("agent skills CLI presentation", () => {
     const adopted = renderAgentSkillsResult({
       verb: "remove",
       appRoot: "/app",
-      entries: [{ id: "lando:agent-skills:skill", path: AGENT_SKILLS_SKILL_PATH, action: "adopt-detected" }],
+      entries: [{ id: "lando:agent-skills:skill", path: AGENT_SKILLS_SKILL_PATH, action: "skip-adopted" }],
     });
 
     expect(conflict).toContain(`! ${AGENT_SKILLS_SKILL_PATH} (conflict)`);
-    expect(adopted).toContain(`! ${AGENT_SKILLS_SKILL_PATH} (adopt-detected)`);
+    expect(adopted).toContain(`! ${AGENT_SKILLS_SKILL_PATH} (skip-adopted)`);
     expect(conflict).not.toContain("Removed agent skills");
     expect(adopted).not.toContain("Removed agent skills");
   });

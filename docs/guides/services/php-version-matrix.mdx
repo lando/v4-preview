@@ -2,21 +2,21 @@
 id: php-version-matrix
 provider: test
 timeout: 90000
-tags: [beta, docs, php, service, runtime]
+tags: [docs, php, service, runtime]
 ---
 
 # Pin a PHP version
 
 In `.lando.yml`, set the service `type: php:<version>` to `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6`. Every other version, including `8.0`, fails Landofile validation before any build or container work happens.
 
-Each supported version resolves to an official bookworm image. 8.1 through 8.5 use `php:<version>-apache-bookworm`. 8.6 uses the official RC tag `php:8.6-rc-apache-bookworm` until GA. Stock `type: php:8.6` plans that RC tag. Override with `image:` if you need a different tag:
+Each supported version resolves to an official bookworm image `php:<version>-apache-bookworm`. Override with `image:` if you need a different tag:
 
 ```yaml
 name: php-version-matrix-demo
+primary: app
 services:
   app:
     type: "php:8.1"
-    primary: true
 ```
 
 `lando app:cache:refresh` rebuilds the app plan without starting anything. Use it to check that Lando can resolve the selected `type:`; this does not start PHP or verify your application:
@@ -29,6 +29,23 @@ services:
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: php-version-matrix-81" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stock-php-end-of-life" render={false} reason="Check the warning across app diagnostics and container creation.">
+    <Step name="scaffold">
+      <UseFixture name="php-81" />
+      <Run command="lando app:config:set services.app.composer false --type boolean" />
+      <Run command="lando app:config:set services.worker '{from: app, command: php jobs.php}' --type yaml" />
+    </Step>
+    <Step name="warn-and-continue">
+      <Verify command={`lando doctor --app --section app-config --jq '.result.checks[] | select(.name == "service.php-eol" and .status == "warn") | .context.message'`} expect={{ stdout: { regex: "PHP 8[.]1.*2025-12-31" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.service] | join(",")'`} expect={{ stdout: "app\n" }} />
+      <Verify command={`lando restart -s worker --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.service] | join(",")'`} expect={{ stdout: "app\n" }} />
+      <Verify command={`lando rebuild -y --jq '[.warnings[] | select(.code == "LANDO_PHP_EOL") | .context.eolDate] | join(",")'`} expect={{ stdout: "2025-12-31\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -141,3 +158,9 @@ services:
 ```
 
 </Guide>
+
+## Next
+
+- [Pick up a PHP security release](./php-security-updates.mdx) when a patch ships under a version you already use
+- [Customize PHP](./php-customization.mdx) to add extensions and settings
+- [Add PHP](./php.mdx) for serving modes, HTTPS, and the webroot

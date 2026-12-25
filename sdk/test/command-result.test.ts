@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Predicate, Schema } from "effect";
-
 import {
   buildCommandResultEnvelope,
   encodeCommandResult,
@@ -12,6 +10,7 @@ import {
 import { ComposeKeyRejectedError, LandofileVersionConstraintError } from "@lando/sdk/errors";
 import { CommandResultEnvelope, type CommandTrace, StreamFrame } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
+import { Effect, Predicate, Schema } from "effect";
 
 class ExampleTaggedError extends Schema.TaggedError<ExampleTaggedError>()("ExampleTaggedError", {
   message: Schema.String,
@@ -658,6 +657,42 @@ describe("encodeCommandResult yaml serialization", () => {
     expect(parsed.ok).toBe(false);
   });
 
+  test("yaml returns an encoding failure for malformed UTF-16", () => {
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "meta:version",
+        resultSchema: PersonResultSchema,
+        outcome: { _tag: "success", value: { name: "\ud800" } },
+        warnings: [{ code: "test", message: "keep me" }],
+        redactor: plainRedactor,
+        format: "yaml",
+      }),
+    );
+    expect(Bun.YAML.parse(line)).toMatchObject({
+      ok: false,
+      error: { _tag: "CommandResultEncodeError", message: expect.stringContaining("UTF-16") },
+      warnings: [{ code: "test", message: "keep me" }],
+    });
+  });
+
+  test("yaml reports omitted warnings when even the fallback cannot encode them", () => {
+    const line = Effect.runSync(
+      encodeCommandResult({
+        command: "meta:version",
+        resultSchema: PersonResultSchema,
+        outcome: { _tag: "success", value: { name: "ada" } },
+        warnings: [{ code: "test", message: "\ud800" }],
+        redactor: plainRedactor,
+        format: "yaml",
+      }),
+    );
+    expect(Bun.YAML.parse(line)).toMatchObject({
+      ok: false,
+      error: { _tag: "CommandResultEncodeError", message: expect.stringContaining("UTF-16") },
+      warnings: [{ code: "LANDO_WARNINGS_OMITTED", context: { omitted: "1" } }],
+    });
+  });
+
   test("stream result frames stay json regardless of the requested format", () => {
     const line = Effect.runSync(
       encodeStreamResultFrame({
@@ -735,7 +770,8 @@ describe("encodeCommandResult trace", () => {
     expect(envelope.trace).toBeUndefined();
   });
 
-  test("preserves trace on encode fallback failures", () => {
+  test("preserves trace and command warnings on encode fallback failures", () => {
+    const warning = { code: "FIXTURE_QUOTA_LOW", message: "Quota is nearly used.", context: { used: "95" } };
     const line = Effect.runSync(
       encodeCommandResult({
         command: "app:info",
@@ -744,11 +780,13 @@ describe("encodeCommandResult trace", () => {
         outcome: { _tag: "success", value: { name: "demo" } },
         redactor: plainRedactor,
         trace: sampleTrace,
+        warnings: [warning],
       }),
     );
     const envelope = decodeEnvelope(line);
     expect(envelope.ok).toBe(false);
     expect(envelope.error?._tag).toBe("CommandResultEncodeError");
     expect(envelope.trace).toEqual(sampleTrace);
+    expect(envelope.warnings).toEqual([warning]);
   });
 });

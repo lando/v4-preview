@@ -1,15 +1,20 @@
-import { join } from "node:path";
-
-import { Effect, Result, Schema } from "effect";
-
-import { PortNumber, ROUTER_LAST_RESORT_HTTPS_PORT, ROUTER_LAST_RESORT_HTTP_PORT } from "@lando/sdk/schema";
-import { FileSystem, PathsService, type RouterService } from "@lando/sdk/services";
-
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
-import type { DoctorSolution } from "./doctor-contract";
+import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
+import type { RouterPortSelection } from "@lando/sdk/schema";
+import { InteractionService, PathsService, PrivilegeService, type RouterService } from "@lando/sdk/services";
+import { Effect, Option, Result, Schema } from "effect";
+import { approveHostChanges, askingInteraction } from "../host-changes/approve";
+import type { DoctorFinding } from "./doctor-contract";
+import { type DoctorDeferredFix, deferDoctorHostFix } from "./doctor-host-fix";
 import {
-  type DoctorSubsystemCheck,
+  RESTORE_PORTS_REMEDIATION,
+  URL_HINT,
+  fallbackNeedsAttention,
+  planDoctorRouterHostChanges,
+  resolveProxyRepairConfig,
+  shouldPlanDoctorForwarder,
+  specForMode,
+} from "./doctor-proxy-host-plan";
+import {
   PROXY_SPEC,
   type SubsystemSpec,
   buildDegradedCheck,
@@ -17,150 +22,204 @@ import {
   passCheck,
 } from "./doctor-subsystem-checks";
 
-const ACQUISITION_MODES = ["direct", "occupied-hop", "needs-helper", "socket-helper"] as const;
-type AcquisitionMode = (typeof ACQUISITION_MODES)[number];
+class RouterPortsNotRestored extends Schema.TaggedError<RouterPortsNotRestored>()("RouterPortsNotRestored", {
+  message: Schema.String,
+  remediation: Schema.NonEmptyString,
+}) {}
 
-const LAST_FALLBACK_HTTP = ROUTER_LAST_RESORT_HTTP_PORT;
-const LAST_FALLBACK_HTTPS = ROUTER_LAST_RESORT_HTTPS_PORT;
+class RouterPortHelperCleanupPending extends Schema.TaggedError<RouterPortHelperCleanupPending>()(
+  "RouterPortHelperCleanupPending",
+  { message: Schema.String, remediation: Schema.NonEmptyString },
+) {}
 
-const occupiedHopRemediation = ({ httpPort, httpsPort }: AcquisitionSnapshot, running: boolean): string =>
-  `A preferred router port is in use by another program. Lando ${running ? "is serving on" : "last selected"} HTTP :${httpPort} and HTTPS :${httpsPort}. Run lando info in the app to see its URL. To use the preferred ports, free any occupied preferred ports, then run lando setup.`;
-
-interface AcquisitionSnapshot {
-  readonly mode: AcquisitionMode;
-  readonly httpPort: number;
-  readonly httpsPort: number;
-}
-
-const isAcquisitionMode = (value: unknown): value is AcquisitionMode =>
-  ACQUISITION_MODES.some((mode) => mode === value);
-
-const decodePort = (value: unknown): number | undefined => {
-  const decoded = Schema.decodeUnknownResult(PortNumber)(value);
-  return Result.isSuccess(decoded) ? decoded.success : undefined;
+const CLEANUP_SPEC: SubsystemSpec = {
+  ...PROXY_SPEC,
+  automaticRemediation: "Port helper cleanup is pending. Run `lando doctor --fix` to approve removal.",
+  manualRemediation: "Port helper cleanup is pending. Run `lando setup` in a terminal and approve removal.",
 };
 
-const readAcquisitionSnapshot = Effect.fnUntraced(function* (): Effect.fn.Return<
-  AcquisitionSnapshot | undefined
-> {
-  const paths = yield* Effect.serviceOption(PathsService);
-  const fileSystem = yield* Effect.serviceOption(FileSystem);
-  if (paths._tag === "None" || fileSystem._tag === "None") return undefined;
-  const stateFile = join(
-    paths.value.globalAppRoot,
-    "proxy-traefik",
-    "dynamic",
-    ".lando-port-acquisition.json",
-  );
-  const text = yield* fileSystem.value
-    .readText(stateFile)
-    .pipe(Effect.catch(() => Effect.succeed(undefined)));
-  if (text === undefined) return undefined;
-  const parsed = yield* Effect.try({
-    try: (): unknown => JSON.parse(text),
-    catch: (error) => error,
-  }).pipe(Effect.catch(() => Effect.succeed(undefined)));
-  if (typeof parsed !== "object" || parsed === null || !("mode" in parsed)) return undefined;
-  if (!isAcquisitionMode(parsed.mode)) return undefined;
-  const httpPort = decodePort("httpPort" in parsed ? parsed.httpPort : undefined) ?? LAST_FALLBACK_HTTP;
-  const httpsPort = decodePort("httpsPort" in parsed ? parsed.httpsPort : undefined) ?? LAST_FALLBACK_HTTPS;
-  return { mode: parsed.mode, httpPort, httpsPort };
-});
-
-const liveProxyStateContext = (
-  proxy: typeof RouterService.Service,
-  acquisitionMode: AcquisitionMode | undefined,
-): Effect.Effect<Record<string, string>, never> =>
-  Effect.map(Effect.result(proxy.status), (status) => ({
-    ...(Result.isSuccess(status) ? { state: status.success.state } : {}),
-    ...(acquisitionMode === undefined ? {} : { acquisitionMode }),
-  }));
-
-const specForMode = (snapshot: AcquisitionSnapshot | undefined): SubsystemSpec => {
-  if (snapshot === undefined) return PROXY_SPEC;
-  switch (snapshot.mode) {
-    case "needs-helper":
-      return {
-        ...PROXY_SPEC,
-        automaticRemediation: `URLs carry :${snapshot.httpPort}/:${snapshot.httpsPort}; run lando doctor --fix to enable 80/443 (admin access may be requested)`,
-      };
-    case "occupied-hop":
-      return {
-        ...PROXY_SPEC,
-        recovery: "manual",
-        manualRemediation: occupiedHopRemediation(snapshot, false),
-        manualCommand: "lando setup",
-      };
-    case "direct":
-    case "socket-helper":
-      return PROXY_SPEC;
-    default: {
-      const exhaustive: never = snapshot.mode;
-      return exhaustive;
-    }
-  }
-};
-
-const occupiedHopCheck = (
-  context: Record<string, string>,
-  snapshot: AcquisitionSnapshot,
-): DoctorSubsystemCheck => {
-  const solution: DoctorSolution = {
-    kind: "manual",
-    description: occupiedHopRemediation(snapshot, true),
-    command: "lando setup",
-  };
+const acquisitionContext = (selection: RouterPortSelection | undefined): Record<string, string> => {
+  if (selection === undefined) return {};
+  if (selection.mode !== "fallback") return { acquisitionMode: selection.mode };
+  const { http, https } = selection;
   return {
-    name: PROXY_SPEC.name,
-    status: "warn",
-    severity: "warn",
-    recovery: "manual",
-    context,
-    solutions: [solution],
+    acquisitionMode: selection.mode,
+    httpPort: String(http.port),
+    httpsPort: String(https.port),
+    ...(http.fallbackReason === undefined ? {} : { httpFallbackReason: http.fallbackReason }),
+    ...(https.fallbackReason === undefined ? {} : { httpsFallbackReason: https.fallbackReason }),
+    ...(http.refusedBy === "engine" ? { httpRefusedBy: http.refusedBy } : {}),
+    ...(https.refusedBy === "engine" ? { httpsRefusedBy: https.refusedBy } : {}),
   };
 };
+
+/** The router's finding, and under `--fix` the fix doctor runs once its section progress is done. */
+export interface ProxyCheck {
+  readonly finding: DoctorFinding;
+  readonly fix?: DoctorDeferredFix;
+}
 
 export const buildProxyCheck = Effect.fnUntraced(function* (
   proxy: typeof RouterService.Service,
   fix: boolean,
-): Effect.fn.Return<DoctorSubsystemCheck, never> {
+): Effect.fn.Return<ProxyCheck, never> {
+  const unavailable = unavailableRouterReason(proxy);
+  if (unavailable !== undefined)
+    // Setup cannot select a router either, so the selection failure is the only actionable fix.
+    return {
+      finding: yield* buildDegradedCheck(
+        {
+          ...PROXY_SPEC,
+          recovery: "manual",
+          manualRemediation: `${unavailable.message} ${unavailable.remediation}`,
+          manualCommand: null,
+        },
+        { subsystem: "router", subsystemId: proxy.id, ready: "false", routerId: unavailable.proxyId },
+        fix,
+      ),
+    };
   const status = yield* Effect.result(proxy.status);
   const state = Result.isSuccess(status) ? status.success.state : undefined;
-  const snapshot = yield* readAcquisitionSnapshot();
-  const acquisitionMode = snapshot?.mode;
+  const readSelection =
+    proxy.portSelection?.pipe(Effect.catch(() => Effect.succeed(undefined))) ?? Effect.succeed(undefined);
+  const selection = yield* readSelection;
+  const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
+  const mac = paths?.platform === "darwin";
+  const config = yield* resolveProxyRepairConfig;
+  const proposals =
+    !config.portHelper || (fix && mac && shouldPlanDoctorForwarder(selection))
+      ? yield* planDoctorRouterHostChanges(proxy, config)
+      : undefined;
+  const cleanupPending = !config.portHelper && (proposals?.length ?? 0) > 0;
+  const pendingForwarder = config.portHelper && (proposals?.length ?? 0) > 0;
   const running = isReadySubsystemId(proxy.id) && state === "running";
-  const context: Record<string, string> = {
+  const context = {
     subsystem: "router",
     subsystemId: proxy.id,
     ready: String(running),
+    ...(config.portHelper ? {} : { portHelper: "disabled" }),
+    ...(cleanupPending ? { portHelperCleanup: "pending" } : {}),
     ...(state === undefined ? {} : { state }),
-    ...(acquisitionMode === undefined ? {} : { acquisitionMode }),
-    ...(snapshot?.mode === "occupied-hop"
-      ? { httpPort: String(snapshot.httpPort), httpsPort: String(snapshot.httpsPort) }
-      : {}),
   };
-  if (running && snapshot?.mode === "occupied-hop") return occupiedHopCheck(context, snapshot);
-  const needsHelper = acquisitionMode === "needs-helper";
-  if (running && !needsHelper) return passCheck(PROXY_SPEC, context);
-  return yield* buildDegradedCheck(
-    specForMode(snapshot),
-    context,
-    fix,
-    () =>
+  const spec = cleanupPending
+    ? CLEANUP_SPEC
+    : !pendingForwarder
+      ? specForMode(selection, { running, mac, portHelper: config.portHelper })
+      : {
+          ...PROXY_SPEC,
+          automaticRemediation:
+            "Run lando doctor --fix to install the macOS loopback forwarder (Lando asks first).",
+        };
+  if (
+    running &&
+    spec.recovery === "automatic" &&
+    (!config.portHelper || selection?.mode !== "needs-helper") &&
+    !pendingForwarder &&
+    !cleanupPending
+  ) {
+    return {
+      finding: passCheck(spec, {
+        ...context,
+        ...acquisitionContext(selection),
+        ...(selection?.mode === "fallback" ? { urlHint: URL_HINT } : {}),
+      }),
+    };
+  }
+  const finding = yield* buildDegradedCheck(
+    spec,
+    { ...context, ...acquisitionContext(selection) },
+    fix && spec.recovery === "manual",
+    undefined,
+    !cleanupPending && spec.recovery === "automatic" && Result.isFailure(status) ? status.failure : undefined,
+  );
+  if (!fix || spec.recovery !== "automatic") return { finding };
+
+  const repair = Effect.fnUntraced(function* () {
+    let after: RouterPortSelection | undefined;
+    let liveState: string | undefined;
+    let cleanupReported = false;
+    const finding = yield* buildDegradedCheck(spec, context, true, () =>
       Effect.gen(function* () {
-        const defaultDomain = yield* resolveProxyDefaultDomain;
-        const { router, routerPin } = yield* resolveRouterConfigForApp();
-        yield* Effect.scoped(proxy.setup({ defaultDomain, router, routerPin }));
-        const after = yield* readAcquisitionSnapshot();
-        if (after?.mode === "needs-helper" || after?.mode === "occupied-hop") {
-          return yield* Effect.fail(new Error("Router is still serving on high ports after setup."));
+        const outcomes = yield* Effect.scoped(
+          Effect.gen(function* () {
+            // Doctor has no `--yes`: modifying the helper requires a terminal answer.
+            const run = yield* approveHostChanges({
+              command: "doctor",
+              proposals: proposals ?? (yield* proxy.planHostChanges?.(config) ?? Effect.succeed([])),
+              yes: false,
+              optInFlags: new Set(),
+              interaction: yield* askingInteraction(
+                Option.getOrUndefined(yield* Effect.serviceOption(InteractionService)),
+                false,
+              ),
+              privilege: Option.getOrUndefined(yield* Effect.serviceOption(PrivilegeService)),
+            });
+            yield* proxy.setup(config, { intent: "configure", hostChanges: run.applier });
+            return run.outcomes();
+          }),
+        );
+        after = yield* readSelection;
+        const live = yield* Effect.result(proxy.status);
+        liveState = Result.isSuccess(live) ? live.success.state : undefined;
+        if (
+          cleanupPending &&
+          outcomes.some(({ outcome }) => outcome !== "applied" && outcome !== "already-satisfied")
+        ) {
+          cleanupReported = true;
+          return yield* new RouterPortHelperCleanupPending({
+            message: "Port helper cleanup is pending.",
+            remediation: CLEANUP_SPEC.manualRemediation,
+          });
+        }
+        const routerNotRunning =
+          liveState !== "running" && (!config.portHelper || after?.mode === "fallback");
+        if (
+          routerNotRunning ||
+          (config.portHelper &&
+            (after?.mode === "needs-helper" ||
+              (after?.mode === "fallback" &&
+                (pendingForwarder || selection?.mode === "needs-helper" || fallbackNeedsAttention(after)))))
+        ) {
+          return yield* new RouterPortsNotRestored({
+            message: routerNotRunning
+              ? "Router is not running after setup."
+              : "Router is still serving on high ports after setup.",
+            remediation: config.portHelper ? RESTORE_PORTS_REMEDIATION : PROXY_SPEC.manualRemediation,
+          });
         }
       }),
-    Result.isFailure(status) ? status.failure : undefined,
-    () =>
-      Effect.gen(function* () {
-        const after = yield* readAcquisitionSnapshot();
-        return yield* liveProxyStateContext(proxy, after?.mode);
-      }),
-  );
+    );
+    const { portHelperCleanup, ...findingContext } = finding.context;
+    const settledContext: DoctorFinding["context"] = {
+      ...findingContext,
+      ...(finding.status === "pass" || portHelperCleanup === undefined ? {} : { portHelperCleanup }),
+      ...acquisitionContext(after ?? selection),
+      ...(liveState === undefined ? {} : { state: liveState }),
+    };
+    if (cleanupReported) {
+      // Consent or the router already emitted the command's cleanup warning.
+      const { fixError: _reported, ...context } = settledContext;
+      return { ...finding, context, solutions: [] };
+    }
+    if (after?.mode !== "fallback") return { ...finding, context: settledContext };
+    const ready = isReadySubsystemId(proxy.id) && liveState === "running";
+    const liveContext = { ...settledContext, state: liveState ?? "unknown", ready: String(ready) };
+    if (cleanupPending && finding.status !== "pass") return { ...finding, context: liveContext };
+    const fallbackSpec = specForMode(after, { running: ready, mac, portHelper: config.portHelper });
+    if (fallbackSpec.recovery === "manual") {
+      const { solutions } = yield* buildDegradedCheck(fallbackSpec, liveContext, false);
+      return { ...finding, context: liveContext, solutions };
+    }
+    // A running permission-only fallback needs no remedy, but cannot turn a failed repair into a pass.
+    if (ready) return { ...finding, context: { ...liveContext, urlHint: URL_HINT }, solutions: [] };
+    return { ...finding, context: liveContext };
+  });
+  // Installing the helper asks first and may need sudo, so doctor runs it after its progress tree.
+  return {
+    finding,
+    fix: yield* deferDoctorHostFix(
+      spec.name,
+      Effect.map(repair(), (settled) => [settled]),
+    ),
+  };
 });

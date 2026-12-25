@@ -1,9 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-
-import type { HostPlatform } from "@lando/sdk/schema";
-
 import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
+import type { HostPlatform } from "@lando/sdk/schema";
 
 // Ownership of the managed provider machine (the macOS/Windows Podman VM), derived
 // solely from the provider's recorded setup-state. This module deliberately does NOT
@@ -133,18 +131,22 @@ const defaultSpawn = async (
   return { exitCode, stdout, stderr };
 };
 
-export const teardownManagedProviderMachine = async (
-  userDataRoot: string,
-  seams: MachineTeardownSeams = {},
-): Promise<{ readonly removed: boolean; readonly name?: string }> => {
-  const classify =
-    seams.classify ?? ((root: string) => classifyManagedProviderMachine(root, undefined, seams.platform));
-  const classification = classify(userDataRoot);
+export type ManagedProviderMachineState = "running" | "stopped" | "unknown";
+
+export interface ManagedProviderMachineInspection {
+  readonly name: string;
+  readonly state: ManagedProviderMachineState;
+}
+
+export const inspectManagedProviderMachine = async (
+  classification: ManagedProviderMachineClassification,
+  spawn: NonNullable<MachineTeardownSeams["spawn"]>,
+): Promise<ManagedProviderMachineInspection | undefined> => {
   const name = classification.name;
   // TOCTOU defense: only ever remove a machine whose recorded ownership is explicitly
   // Lando-created, and only under the managed name.
   if (classification.ownership !== "owned" || name !== MANAGED_MACHINE_NAME) {
-    return { removed: false };
+    return undefined;
   }
 
   if (typeof classification.createdAt !== "string" || classification.createdAt.length === 0) {
@@ -152,24 +154,26 @@ export const teardownManagedProviderMachine = async (
       "Managed Podman machine creation identity is unavailable; review it manually before removal.",
     );
   }
-  const spawn = seams.spawn ?? ((args: ReadonlyArray<string>) => defaultSpawn(userDataRoot, args));
   const inspected = await spawn(["machine", "inspect", name]);
   if (
     inspected.exitCode === PODMAN_MACHINE_NOT_FOUND_EXIT &&
     PODMAN_MACHINE_NOT_FOUND_PATTERN.test(inspected.stderr)
   )
-    return { removed: false, name };
+    return undefined;
   if (inspected.exitCode !== 0) {
     throw new Error(
       `Could not verify managed Podman machine identity (exit ${inspected.exitCode}: ${inspected.stderr.trim()}).`,
     );
   }
   let actualCreatedAt: unknown;
+  let rawState: unknown;
   try {
     const decoded: unknown = JSON.parse(inspected.stdout ?? "");
     const machine = Array.isArray(decoded) ? decoded[0] : decoded;
-    actualCreatedAt =
-      typeof machine === "object" && machine !== null && "Created" in machine ? machine.Created : undefined;
+    if (typeof machine === "object" && machine !== null) {
+      if ("Created" in machine) actualCreatedAt = machine.Created;
+      if ("State" in machine) rawState = machine.State;
+    }
   } catch {
     // Treat malformed inspect output like an identity mismatch: never remove by name alone.
   }
@@ -178,6 +182,23 @@ export const teardownManagedProviderMachine = async (
       `Podman machine ${name} does not match Lando's recorded creation identity. Review it manually; Lando will not remove it.`,
     );
   }
+  const state: ManagedProviderMachineState =
+    rawState === "stopped" ? "stopped" : rawState === "running" ? "running" : "unknown";
+  return { name, state };
+};
+
+export const teardownManagedProviderMachine = async (
+  userDataRoot: string,
+  seams: MachineTeardownSeams = {},
+): Promise<{ readonly removed: boolean; readonly name?: string }> => {
+  const classification =
+    seams.classify?.(userDataRoot) ?? classifyManagedProviderMachine(userDataRoot, undefined, seams.platform);
+  const spawn = seams.spawn ?? ((args: ReadonlyArray<string>) => defaultSpawn(userDataRoot, args));
+  const name = (await inspectManagedProviderMachine(classification, spawn))?.name;
+  if (!name)
+    return classification.ownership === "owned" && classification.name !== undefined
+      ? { removed: false, name: classification.name }
+      : { removed: false };
   const result = await spawn(["machine", "rm", "--force", name]);
   if (result.exitCode === 0) return { removed: true, name };
   if (

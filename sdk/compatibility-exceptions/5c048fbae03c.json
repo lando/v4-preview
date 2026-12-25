@@ -1,0 +1,15 @@
+{
+  "justification": "ServiceFeatureValidationResult is an in-process feature validation return value (never persisted to disk). Widening handledServiceFields to include allowOverride and framework lets service features declare ownership of those ServiceConfig fields so the planner can reject unused allowOverride and framework declarations cleanly before cache lookup.",
+  "changes": [
+    {
+      "fingerprint": "sha256:2660fdf8c38503f470a20ae491d1ea7c0b5e73ddc3bd61e9b9b1b932a24c8c3f",
+      "changeKind": "enum-widened",
+      "locations": [
+        {
+          "surface": "schema:ServiceFeatureValidationResult",
+          "path": "$.handledServiceFields.items"
+        }
+      ]
+    }
+  ]
+}

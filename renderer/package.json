@@ -1,32 +1,35 @@
 {
   "name": "@lando/renderer",
   "description": "Private renderer runtime, terminal IO, and command-output implementation for Lando.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "renderer"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./color": "./src/color.ts",
     "./console-layout": "./src/console-layout.ts",
     "./io": "./src/io.ts",
     "./native-stdio": "./src/native-stdio.ts",
     "./output": "./src/output.ts",
     "./output-drain": "./src/output-drain.ts",
+    "./palette": "./src/palette.ts",
     "./runtime": "./src/runtime.ts",
     "./stdio": "./src/stdio.ts",
-    "./summary": "./src/summary.ts",
+    "./stdio-flags": "./src/stdio-flags.ts",
+    "./ui": "./src/ui.ts",
     "./package.json": "./package.json"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
@@ -40,7 +43,7 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "test": "bun test ./test",
-    "typecheck": "tsc -b"
+    "test": "bun --cwd=.. test ./renderer/test",
+    "typecheck": "bun check --no-script -b -i"
   }
 }

@@ -1,26 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  CurrentExecutableAppPlan,
-  LandofileShape,
-  ProviderId,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { AppId, CurrentExecutableAppPlan, LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
-
 import { valkeyServiceType } from "../src/services/valkey.ts";
-import { composeServicePlan } from "./support/compose-harness.ts";
+import { composeServicePlan, serviceVolumeStores } from "./support/compose-harness.ts";
 
 const providerId = ProviderId.make("lando");
-const appId = AppId.make("valkeyinttest");
 const VALKEY_PORT = 31279;
 
 const metadata = {
@@ -108,18 +100,21 @@ describe("valkey service type — live integration: RESP ping/set/get", () => {
       const socketPath = resolveLiveProviderSocket()?.socketPath ?? "";
       expect(socketPath).toBeTruthy();
 
-      const appRootStr = await mkdtemp(join(tmpdir(), "lando-valkey-int-"));
-      try {
+      const api = makePodmanApiClient(socketPath);
+      await withLiveDataRoot({ api, prefix: "lando-valkey-int-" }, async (root) => {
+        const appRootStr = root.appRoot;
+        const slug = root.uniqueName("valkeyinttest");
+        const hostPort = await allocateFreePort();
         const landofile = Schema.decodeUnknownSync(LandofileShape)({
-          name: "valkeyinttest",
+          name: slug,
           services: {
-            cache: { type: "valkey", port: VALKEY_PORT, ports: [`${VALKEY_PORT}:${VALKEY_PORT}`] },
+            cache: { type: "valkey", port: VALKEY_PORT, ports: [`${hostPort}:${VALKEY_PORT}`] },
           },
         });
         const service = landofile.services?.[ServiceName.make("cache")];
         if (service === undefined) throw new Error("cache service missing");
 
-        const appRoot = AbsolutePath.make(appRootStr);
+        const appRoot = root.appRoot;
         const cache = await composeServicePlan({
           serviceType: valkeyServiceType,
           service,
@@ -127,42 +122,40 @@ describe("valkey service type — live integration: RESP ping/set/get", () => {
           serviceName: "cache",
           metadata,
         });
-        const plan = CurrentExecutableAppPlan.make({
-          valueModel: 1,
-          id: appId,
-          name: "Valkey Integration App",
-          slug: "valkeyinttest",
-          root: appRoot,
-          provider: providerId,
-          services: { [cache.name]: cache },
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata: cache.metadata,
-          extensions: {},
-        });
+        const plan = CurrentExecutableAppPlan.make(
+          makeExecutableAppPlanFixture({
+            id: AppId.make(slug),
+            name: "Valkey Integration App",
+            slug,
+            root: appRoot,
+            identity: root.identityFor(),
+            networking: root.networkingFor(slug, [cache.name]),
+            provider: providerId,
+            services: { [cache.name]: cache },
+            stores: serviceVolumeStores(cache),
+            metadata: cache.metadata,
+            primaryService: undefined,
+          }),
+        );
 
-        const api = makePodmanApiClient(socketPath);
-        try {
-          const applied = await Effect.runPromise(bringUp(plan, { api }));
-          expect(applied.changed).toBe(true);
+        await Effect.runPromise(acquirePlanImages(plan, api));
+        const applied = await Effect.runPromise(bringUp(plan, { api }));
+        expect(applied.changed).toBe(true);
 
-          await waitForValkey(VALKEY_PORT, 60_000);
+        await waitForValkey(hostPort, 60_000);
 
-          const pingOutput = await sendValkeyCommand(VALKEY_PORT, "PING\r\n");
-          expect(pingOutput).toBe("+PONG\r\n");
+        const pingOutput = await sendValkeyCommand(hostPort, "PING\r\n");
+        expect(pingOutput).toBe("+PONG\r\n");
 
-          const setOutput = await sendValkeyCommand(VALKEY_PORT, "SET foo bar\r\n");
-          expect(setOutput).toBe("+OK\r\n");
+        const setOutput = await sendValkeyCommand(hostPort, "SET foo bar\r\n");
+        expect(setOutput).toBe("+OK\r\n");
 
-          const getOutput = await sendValkeyCommand(VALKEY_PORT, "GET foo\r\n");
-          expect(getOutput).toBe("$3\r\nbar\r\n");
-        } finally {
-          await Effect.runPromise(Effect.result(bringDown(plan, { api })));
-        }
-      } finally {
-        await rm(appRootStr, { recursive: true, force: true });
-      }
+        const getOutput = await sendValkeyCommand(hostPort, "GET foo\r\n");
+        expect(getOutput).toBe("$3\r\nbar\r\n");
+        await Effect.runPromise(
+          bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     120_000,
   );

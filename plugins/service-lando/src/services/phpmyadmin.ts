@@ -1,5 +1,3 @@
-import { Effect, Schema, absurd } from "effect";
-
 import { AppFeatureSelectorMatchedNothingError, type PhpMyAdminHostsCredsError } from "@lando/sdk/errors";
 import { PortNumber, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import { PhpMyAdminServiceConfig } from "@lando/sdk/schema/services/phpmyadmin";
@@ -12,25 +10,30 @@ import type {
   ServiceFeatureDefinition,
   ServiceType,
 } from "@lando/sdk/services";
+import { Effect, Schema, absurd } from "effect";
 
-import {
-  loopbackTcpHealthcheck,
-  rootIdentity,
-  serviceFeatureApply,
-  serviceTypeResolve,
-} from "./_feature-helpers.ts";
+import { PHPMYADMIN_UNUSED_CREDS, assertCredsMembersUsed, claimsCreds } from "./_creds-helpers.ts";
+import { IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
+import { rootIdentity, serviceFeatureApply, serviceTypeResolve } from "./_feature-helpers.ts";
 import {
   type AuthoredHostsWire,
   type PmaCreds,
   authoredPmaCreds,
   resolveAuthoredHosts,
 } from "./_phpmyadmin-hosts.ts";
-import { assertListenerConfig, plannedPort, servicePortEndpoints } from "./_port-helpers.ts";
+import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
+import { tcpProbe } from "./_tcp-probe.ts";
 
 const DEFAULT_PORT = Schema.decodeUnknownSync(PortNumber)(80);
-const PHPMYADMIN_LISTENER = { port: DEFAULT_PORT, variable: "APACHE_PORT", daemon: "phpMyAdmin" } as const;
-const DB_TYPES = ["mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "mariadb"] as const;
+const DEFAULT_UPLOAD_LIMIT = "512M";
+export const PHPMYADMIN_LISTENER = {
+  port: DEFAULT_PORT,
+  variables: ["APACHE_PORT"],
+  daemon: "phpMyAdmin",
+  when: "All phpMyAdmin services",
+} as const;
+const DB_TYPES = ["mysql", "mariadb"] as const;
 const VERSIONS = ["5", "latest"] as const;
 const ARTIFACTS = {
   "5": "phpmyadmin:5",
@@ -43,11 +46,12 @@ export const PHPMYADMIN_WIRE_FEATURE_ID = "service-lando.phpmyadmin.wire";
 const applyPhpMyAdminFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
   assertListenerConfig(service, PHPMYADMIN_LISTENER);
-  const port = plannedPort(service, PHPMYADMIN_LISTENER);
+  const port = selectPort(service);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS.latest });
   ctx.addEnv("APACHE_PORT", String(port));
-  ctx.setHealthcheck(loopbackTcpHealthcheck(port, 20));
+  if (service.environment?.UPLOAD_LIMIT === undefined) ctx.addEnv("UPLOAD_LIMIT", DEFAULT_UPLOAD_LIMIT);
+  ctx.setHealthcheck(tcpProbe(port, 20));
 
   applyAuthoredProcessFields(ctx);
 };
@@ -56,10 +60,11 @@ export const phpmyadminServiceFeature: ServiceFeatureDefinition = {
   id: PHPMYADMIN_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
+  validateEffective: claimsCreds(PHPMYADMIN_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
       servicePortEndpoints(ctx, {
-        port: plannedPort(ctx.normalizedConfig, PHPMYADMIN_LISTENER),
+        port: selectPort(ctx.normalizedConfig),
         protocol: "http",
       }),
     ),
@@ -70,16 +75,20 @@ export const phpmyadminServiceFeature: ServiceFeatureDefinition = {
   ),
 };
 
+const selectPort = primaryPortSelector(PHPMYADMIN_LISTENER);
 const makePhpMyAdminServiceType = (id: string, image: string): ServiceType => ({
   id,
   name: "phpmyadmin",
   base: "lando",
+  plannedPort: selectPort,
+  extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("phpMyAdmin environment"),
   versions: VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: PhpMyAdminServiceConfig,
   resolve: (input) => {
     return serviceTypeResolve(id, "phpmyadmin service type failed to resolve", () => {
+      assertCredsMembersUsed(input.service.creds, PHPMYADMIN_UNUSED_CREDS);
       assertListenerConfig(input.service, PHPMYADMIN_LISTENER);
       return {
         base: "lando",
@@ -168,8 +177,7 @@ const applyPhpMyAdminWire = (ctx: AppFeatureContext): Effect.Effect<void, PhpMyA
     }
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "phpmyadmin") return;
+  ctx.forEachMutable((mutator) => {
     const override = authored.get(mutator.service.serviceName);
     if (override !== undefined) {
       applyPmaEnv(mutator, override, override.creds);
@@ -185,6 +193,7 @@ export const phpMyAdminWireFeature: AppFeatureDefinition = {
   priority: 100,
   activatedBy: { services: { type: "phpmyadmin" } },
   selectors: { types: ["phpmyadmin", ...DB_TYPES] },
+  mutates: { types: ["phpmyadmin"] },
   apply: Effect.fn("PhpMyAdminWireFeature.apply")(function* (ctx) {
     const needsDiscovery = ctx.selected.some(
       (view) => view.serviceType === "phpmyadmin" && authoredHosts(view.normalizedConfig) === undefined,

@@ -1,0 +1,186 @@
+---
+id: file-ownership
+provider: test
+timeout: 60000
+tags: [docs, service, php, ownership]
+---
+
+# Who owns your app files
+
+On Linux, the default `lando` provider (managed rootless Podman), the `podman` provider, and a local rootful `docker` engine make files your PHP service writes into the app mount belong to your host user. Composer, your editor, and PHP's web workers can share those files without `chown`.
+
+Lando calls the container account mapped to your host user the **project user**. Stock PHP services declare `www-data` (UID and GID `33`). [Adminer](./adminer.mdx#open-and-edit-a-sqlite-file) declares `adminer` (UID `100`, GID `101`) when it mounts your source to open SQLite files. Stock [nginx](./nginx.mdx#serve-files-only-you-can-read) and [static nginx](./static.mdx) map the `nginx` worker so it can read your private files. The nginx master still starts as root by default.
+
+Rootless Podman uses a keep-id user namespace, which leaves the account's IDs unchanged in the container and makes its writes belong to you on the host. Rootful Podman and rootful Docker instead renumber the account to your host UID and GID in the image Lando builds. Neither case changes your host UID. This applies to user apps whose services mount the app source. Database services, services without that mount, scratch apps, and the global app do not gain a project user.
+
+Rootless Docker maps only container root to the host user, so it cannot map a non-root `www-data`. A Docker daemon with `userns-remap`, a remote endpoint, and macOS or Windows engines don't map a project user either. [Run `lando info`](#see-the-services-project-user) to see which case applies to a service.
+
+## See the service's project user
+
+From your app directory on the host, run:
+
+```sh
+lando info
+lando info --format=json
+lando app:config:lint --format=json
+```
+
+In the terminal view, `lando info` shows the project user's name and `uid:gid`. If Lando didn't map an account, the row gives the reason instead.
+
+The `process user` row shows which account starts the service. It can differ from the project user: stock PHP starts the Apache master as root while its workers run as `www-data`.
+
+In JSON, each service has `projectUser` (`name`, `uid`, `gid`) when Lando maps an account. Otherwise, `projectUserExplanation` gives the reason: `opted-out`, `provider-unsupported`, `unresolved`, or `not-applicable`, with more context in `detail`.
+
+The separate `processUser` field tells you where the main process gets its user:
+
+| `source` | Meaning |
+| --- | --- |
+| `project-user` | `user` is the mapped account or the numeric pair Lando chooses for the process. |
+| `user` | `user` comes from the service's `user:` or its service type or feature. |
+| `image` | The image chooses the user. Lando doesn't report an account name. |
+
+`lando info` reports the applied plan when there is one, even if you've edited the Landofile since then. Otherwise, it reports the desired plan. `lando app:config:lint` always checks the desired plan and warns for `opted-out` and `provider-unsupported`.
+
+After upgrading Lando, run `lando start` to apply the new plan. In a running stock PHP service named `appserver`, check the command identity and home with:
+
+```sh
+lando exec appserver -- id
+lando exec appserver -- printenv HOME
+```
+
+With the mapping applied, the command runs as `www-data` and its home is `/var/www`. On a rootful engine, `id` shows your host uid and gid on that account. Execution defaults come from the applied plan, so a container created before this feature keeps its earlier defaults until Lando applies the new plan.
+
+On a rootful engine, Lando renumbers `www-data` in the image it builds for your service. A root build step changes the account's uid and gid, gives it the image files the old ids owned, and leaves every root-owned image file alone. The build runs once per host user id and is reused after that. A different uid gets its own image, and the first start after you upgrade rebuilds it.
+
+## Which commands use the project user
+
+`lando exec`, `lando ssh`, service-mode `lando shell`, tooling tasks, container event steps, and `build.app` steps use the project user by default. Host event steps keep your host identity. Commands that default to the project user also receive `LANDO_USER`, `LANDO_UID`, `LANDO_GID`, and `HOME` when Lando knows the home path.
+
+An explicit identity takes precedence in this order: CLI `--user`, step `user`, task `user`, then the project user. Without any of these, the command uses the container default. An explicit user keeps its own environment rather than receiving the project user's home settings. For example, an administrative command can still run as root:
+
+```sh
+lando exec appserver --user root -- id
+```
+
+An authored `command:`, [`from:` workers](./derived-services.mdx), and [scheduled jobs](./schedule.mdx#choose-the-user) use the project user by default. An `entrypoint:`-only override keeps the image's user, and an explicit `user:` chooses the process user and takes precedence. A scheduled job can set its own `user:`.
+
+The service type's launcher keeps its usual identity. The stock PHP Apache master still starts as root, and Apache and PHP-FPM workers run as `www-data`.
+
+If your command needs root, set `user: root`. See [Connect to a service over SSH](../tooling/ssh-server.mdx).
+
+`lando start` reports `LANDO_PROCESS_USER_CHANGED` when an existing service switches from the image's default user to the project user. Existing files keep their owners. If the command needs root, set `user: root` on the service or scheduled job. A `from:` worker uses its source's `user:`. If only the worker needs root, define it as a standalone service instead.
+
+Artifact build steps default to the service's `user:` or the image's user. Health checks and readiness probes use the account the container starts as, unless a readiness probe sets its own `user:`. Databases keep the image's user by default. Administrative tools such as the Xdebug toggle run as root.
+
+For stock PHP, the persisted home follows the project user to `/var/www` even while the Apache master remains root, and a main process that runs as the project user uses that home too. Lando doesn't persist nginx's worker cache directory as a home. Root processes keep the image's home. See [Keep a service home across rebuilds](./home-and-host.mdx) for home overrides and persistence.
+
+## Directories Lando creates before start
+
+A container runtime creates a missing mount point itself, as an account that is neither you nor the project user. Lando gets there first. Before it creates a service's containers, it creates these paths on the host, as your host user, when they sit inside your app directory and don't exist yet:
+
+- The service's working directory.
+- Each nested mount point, such as the empty `node_modules` directory that a Node service's volume covers.
+- A file you mount into the app, created empty, along with its parent directories.
+
+That's why a fresh `web/` or `public/` webroot belongs to you, and why the empty `node_modules` directory in your app is yours to keep or delete. A directory Lando creates this way is as readable as the one that holds it, even when your shell uses a strict `umask` such as `0077`. A service account that can read your app can read the new directory too.
+
+Lando only fills in what's missing. It never changes the owner or mode of a path that already exists, and it creates nothing outside your app directory.
+
+## Choose a project user in your Landofile
+
+You do not need to set `projectUser` for stock PHP. To opt a service out, add this to its existing block in `.lando.yml`:
+
+```yaml
+services:
+  appserver:
+    projectUser: false
+```
+
+The service then uses the provider's previous identity behavior, including command defaults. Lint reports the opt-out.
+
+To select an identity explicitly, `projectUser` accepts a numeric pair such as `"1000:1000"`, or the exact name declared by the service type (`www-data` for stock PHP). It does not accept a bare UID, `name:group`, or an arbitrary account name. Root is rejected too: a value that names UID `0`, such as `"0:0"`, fails planning. Use `user:` when the main process needs root.
+
+A custom `image:` or Compose `build.context` has no declared account metadata, so use a numeric pair for it. On a rootful engine, the numeric `projectUser` must also be the service's numeric `user:` pair. Lando then creates the container as your host ids, which gives the configured user the same ownership it had, now mapped to you. Without that matching `user:` pair, planning fails rather than guess which account to replace. The account must be usable in your image. Lando does not guess a home path for a numeric identity with no declared home. Set `home.path` if you need to retain a known home there.
+
+On a rootful engine with a catalog image, use the declared account name or its numeric pair. Lando can renumber that account, but it can't select an unrelated account from a numeric pair. For stock PHP, use `www-data` or `33:33`, or set `projectUser: false` to keep the container identity.
+
+When `projectUser` is omitted, an authored numeric `user:` pair takes precedence. The provider still decides if it can map that pair. Otherwise Lando can use the service type's declared project user. For stock nginx and `static:nginx`, the default only applies with Lando's launcher and when the process user is unset or named `nginx`. An authored root identity resolves to no implicit project user. `projectUser` controls file ownership and user-command defaults. `user:` controls the main process.
+
+On a rootful engine, if the host UID or GID is `0`, Lando skips nginx's implicit worker default rather than renumbering the account. This doesn't waive the host ID check for an explicit `projectUser` request.
+
+An explicit project-user identity on an unsupported provider fails planning before builds or service changes. Leave the key unset to keep the automatic platform behavior, or use `false` to opt out. Run `lando app:config:lint` after editing the Landofile and `lando start` to apply a valid change.
+
+## If PHP cannot write a directory on another platform or engine
+
+If a site on macOS, Windows, rootless Docker, a Docker daemon with `userns-remap`, or a remote engine reports that it cannot write a specific directory, first confirm its project-user explanation with `lando info` and check the directory named by the error. If that directory needs to belong to PHP's worker, give only that directory to `www-data`. Replace `<dir>` with the failing path inside `appserver`, such as `/app/storage`:
+
+```sh
+lando exec appserver --user root -- chown -R www-data:www-data <dir>
+lando exec appserver --user www-data -- test -w <dir>
+```
+
+The check exits successfully without output when the directory is writable. Retry the failing site action too. This changes ownership and can affect host editing depending on your provider's mount or file-sync behavior. Never run it against the whole app or `/app`, and do not make the project world-writable.
+
+Existing files from an older container or an imported site can retain their previous owners. The mapping does not recursively reown your source at start.
+
+<Guide>
+  <Scenario id="inspect-project-user-plan" render={false} reason="Inspect PHP project-user planning without running containers">
+    <Step name="create-config">
+      <Run command="lando init --recipe lamp --name=ownership-demo --yes" />
+    </Step>
+    <Step name="lint-config">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect-identity">
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando info --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"projectUser(?:Explanation)?\":\\s*\\{" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\"(?:(?!\"service\")[\\s\\S])*?\"processUser\":\\s*\\{\\s*\"source\":\\s*\"image\"\\s*\\}" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="mapped-process-user-sources" render={false} projectUserMapping="userns-keep-id" reason="Mapped project-user defaults agree across authored, derived, and scheduled processes and create-config">
+    <Step name="scaffold">
+      <UseFixture name="process-user-sources" />
+    </Step>
+    <Step name="desired-create-config">
+      <Verify command={`lando info --create-config --jq '[.result.services[] | select(.service == "app" or .service == "worker" or .service == "scheduled-schedule") | .service + ":" + .createConfig.userSource + ":" + .createConfig.user] | sort | join(",")'`} expect={{ stdout: "app:plan:www-data,scheduled-schedule:plan:www-data,worker:plan:www-data\n" }} />
+    </Step>
+    <Step name="apply">
+      <Run command="lando start" />
+    </Step>
+    <Step name="applied-agrees">
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "app" or .service == "worker" or .service == "scheduled-schedule") | .service + ":" + .processUser.source + ":" + .processUser.user] | sort | join(",")'`} expect={{ stdout: "app:project-user:www-data,scheduled-schedule:project-user:www-data,worker:project-user:www-data\n" }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | select(.service == "app" or .service == "worker" or .service == "scheduled-schedule") | .service + ":" + .createConfig.userSource + ":" + .createConfig.user] | sort | join(",")'`} expect={{ stdout: "app:plan:www-data,scheduled-schedule:plan:www-data,worker:plan:www-data\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="authored-default-warning" render={false} projectUserMapping="userns-keep-id" reason="Changing an applied service from its image launcher to an authored command warns through the public result with project-user identity">
+    <Step name="scaffold">
+      <UseFixture name="process-user-warning" />
+    </Step>
+    <Step name="baseline-launcher">
+      <Run command="lando start --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "app") | .processUser.source'`} expect={{ stdout: "image\n" }} />
+    </Step>
+    <Step name="authored-command">
+      <Run command={`lando app:config:set services.app.command '["sleep","600"]' --type json`} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PROCESS_USER_CHANGED") | .code + ":" + .context.service + ":" + .context.from + ":" + .context.to] | join(",")'`} expect={{ stdout: "LANDO_PROCESS_USER_CHANGED:app:image:www-data\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="host-owns-written-files" layer="e2e" render={false} timeout={600000} reason="An authored command actually writes an app file, and the host cleanup check proves the host user owns it">
+    <Step name="scaffold">
+      <UseFixture name="process-user-writes" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify command={`lando exec app -- sh -c 'i=0; while [ ! -f /app/command-wrote.txt ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; test -f /app/command-wrote.txt && echo command-wrote'`} expect={{ stdout: "command-wrote\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>

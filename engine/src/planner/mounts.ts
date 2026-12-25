@@ -6,32 +6,46 @@ import {
   type ProviderCapabilities,
   type ServiceConfig,
   type ServicePlan,
+  canonicalMountEntry,
   duplicateMountTarget,
+  landoServiceShadowStoreName,
   orderMounts,
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
+import type { PreFinalizationServicePlan, StorageOwnership } from "../services/draft.ts";
+import { readStorageOwnership } from "../services/storage-ownership.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
-import { compileAuthoredMounts, excludeDestination, literalIncludeError } from "./authored-mounts.ts";
-import { bindRealization } from "./compose-capabilities.ts";
+import {
+  type CompiledAuthoredMounts,
+  compileAuthoredMounts,
+  excludeDestination,
+  literalIncludeError,
+} from "./authored-mounts.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureExtension } from "./extensions.ts";
-import { mergeDefaultExcludes } from "./file-sync.ts";
-import { kebab, shortHash } from "./naming.ts";
+import { shortHash } from "./naming.ts";
 import { type ShadowHostCheck, checkShadowHosts } from "./shadow-host-checks.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
 /** Authored declarations replace every feature tier before duplicate validation. */
-export const prepareServiceMounts = (input: {
+export const prepareServiceMounts = <S extends PreFinalizationServicePlan>(input: {
   readonly context: MountAuthoringContext;
-  readonly servicePlan: ServicePlan;
+  readonly servicePlan: S;
   readonly normalizedConfig: ServiceConfig;
   readonly storage: ServiceConfig["storage"];
-}): ServicePlan | LandofileValidationError | ServiceFeatureError => {
-  const service = mergeDefaultExcludes(input.servicePlan);
+}):
+  | {
+      readonly servicePlan: S;
+      readonly storageByTarget: CompiledAuthoredMounts["storageByTarget"];
+      readonly storageOwnership: StorageOwnership[];
+    }
+  | LandofileValidationError
+  | ServiceFeatureError => {
+  const service = input.servicePlan;
   const authored = compileAuthoredMounts(input.context, input.normalizedConfig, input.storage);
   if (authored instanceof LandofileValidationError) return authored;
-  const targets = new Set(authored.map((mount) => mount.target));
+  const targets = new Set(authored.mounts.map((mount) => mount.target));
   const mounts: MountPlan[] = [];
   for (const mount of service.mounts) {
     const target = plannedContainerDestination(mount.target, input.context.appRoot, [
@@ -42,7 +56,7 @@ export const prepareServiceMounts = (input: {
     if (target instanceof LandofileValidationError) return target;
     if (!targets.has(target)) mounts.push({ ...mount, target });
   }
-  mounts.push(...authored);
+  mounts.push(...authored.mounts);
   const duplicate = duplicateMountTarget(mounts);
   if (duplicate !== undefined)
     return new ServiceFeatureError({
@@ -54,14 +68,29 @@ export const prepareServiceMounts = (input: {
     mounts.filter((mount) => mount.type === "volume").map((mount) => mount.target),
   );
   const extension = serviceFeatureExtension(service.extensions);
-  const trees = extension?.dataTrees;
-  const dataTrees = Array.isArray(trees)
-    ? trees.filter((tree: { readonly target: string }) => volumes.has(tree.target))
-    : [];
+  const trees = readStorageOwnership(extension?.dataTrees);
+  if (trees instanceof ServiceFeatureError) return trees;
+  const dataTrees = trees.filter((tree) => volumes.has(tree.target));
   return {
-    ...service,
-    mounts,
-    extensions: { ...service.extensions, [SERVICE_FEATURES_EXTENSION_KEY]: { ...extension, dataTrees } },
+    storageByTarget: authored.storageByTarget,
+    storageOwnership: dataTrees,
+    servicePlan: {
+      ...service,
+      mounts: mounts.map((mount) =>
+        mount.type === "bind"
+          ? {
+              ...mount,
+              ...(mount.excludes === undefined
+                ? {}
+                : { excludes: [...new Set(mount.excludes.map(canonicalMountEntry))] }),
+              ...(mount.includes === undefined
+                ? {}
+                : { includes: [...new Set(mount.includes.map(canonicalMountEntry))] }),
+            }
+          : mount,
+      ),
+      extensions: { ...service.extensions, [SERVICE_FEATURES_EXTENSION_KEY]: { ...extension, dataTrees } },
+    },
   };
 };
 
@@ -95,7 +124,11 @@ export const deriveMountOverlays = Effect.fn("AppPlanner.deriveMountOverlays")(f
       const shadow: MountPlan = {
         type: "volume",
         origin: "derived",
-        store: `${input.context.appSlug}-${input.context.serviceName}-${kebab(target)}-${shortHash(target)}`,
+        store: landoServiceShadowStoreName(
+          input.context.appSlug,
+          input.context.storeOwner ?? input.context.serviceName,
+          target,
+        ),
         target,
         readOnly: false,
       };
@@ -135,12 +168,13 @@ export const deriveMountOverlays = Effect.fn("AppPlanner.deriveMountOverlays")(f
 export const realizeServiceMounts = (
   service: ServicePlan,
   capabilities: ProviderCapabilities,
+  accelerate = capabilities.bindMountPerformance === "slow",
 ): ServicePlan => ({
   ...service,
   mounts: orderMounts(service.mounts).map((mount) => {
     if (mount.type !== "bind") return mount;
     const { mountKey: _mountKey, ...bind } = mount;
-    const realization = bind.role === "app" ? bindRealization(capabilities) : "passthrough";
+    const realization = bind.role === "app" && accelerate ? "accelerated" : "passthrough";
     if (realization === "passthrough") return { ...bind, realization };
     return {
       ...bind,

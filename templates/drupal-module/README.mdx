@@ -1,0 +1,149 @@
+---
+id: template-drupal-module
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [template, drupal]
+---
+
+# Create a Drupal module
+
+Use the bundled `drupal-module` template to create a module without a running container.
+It can [add the module to a Drupal project you already have](#add-a-module-to-a-drupal-project)
+or create a standalone module directory, as the first steps below do.
+For a `site-news` directory, the default Drupal machine name is `site_news`. Use
+`--project` if you want a different machine name.
+
+<Guide>
+  <Scenario id="create-module">
+    <Step name="preview">
+      <Run runtime="library" displayCode="lando create drupal-module site-news --yes --dry-run" code={`const { existsSync } = yield* Effect.promise(() => import("node:fs"));
+const preview = yield* context.runCli("lando create drupal-module site-news --yes --dry-run");
+expect(preview.exitCode, preview.stderr).toBe(0);
+expect(preview.stdout).toContain("site_news.info.yml");
+expect(existsSync(join(context.testDir, "site-news"))).toBe(false);`} />
+    </Step>
+    <Step name="create">
+      <Run runtime="library" displayCode="lando create drupal-module site-news --yes" code={`const { readdirSync } = yield* Effect.promise(() => import("node:fs"));
+const created = yield* context.runCli("lando create drupal-module site-news --yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const destination = join(context.testDir, "site-news");
+expect(readdirSync(destination)).toEqual(["site_news.info.yml"]);
+const contents = yield* Effect.promise(() => Bun.file(join(destination, "site_news.info.yml")).text());
+expect(Bun.YAML.parse(contents)).toEqual({ name: "site_news", type: "module", core_version_requirement: "^11 || ^12" });`} />
+    </Step>
+
+    To develop the module in a Drupal site, initialize the [Drupal contrib recipe](../../docs/guides/recipes/drupal-contrib-workflow.mdx) with the same machine name.
+
+    <Step name="initialize">
+      <Run runtime="library" displayCode="lando init site-news --recipe drupal-contrib --name=site-news --yes --answer=project=site_news" code={`const file = join(context.testDir, "site-news", "site_news.info.yml");
+const before = yield* Effect.promise(() => Bun.file(file).text());
+const init = yield* context.runCli("lando init site-news --recipe drupal-contrib --name=site-news --yes --answer=project=site_news");
+expect(init.exitCode, init.stderr).toBe(0);
+expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(before);
+const config = yield* context.runCli("lando app:config --format=json");
+expect(config.exitCode, config.stderr).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+  name: "site-news",
+  recipe: { id: "drupal-contrib", options: { type: "module", project: "site_news" } },
+  services: { appserver: { appMount: { target: "/app/web/modules/custom/site_news" } } },
+});`} />
+    </Step>
+  </Scenario>
+
+## Add a module to a Drupal project
+
+In a Drupal project that already has a Landofile, pass `--add` and the module's name. You can run
+this from any folder in the project:
+
+  <Scenario id="add-module">
+    <Step name="add-to-project">
+      <Run runtime="library" displayCode="lando create drupal-module --add --name site_news" code={`const { mkdirSync, writeFileSync, readFileSync } = yield* Effect.promise(() => import("node:fs"));
+const project = join(context.testDir, "drupal-site");
+const landofile = "name: drupal-site\nruntime: 4\n";
+mkdirSync(join(project, "web"), { recursive: true });
+writeFileSync(join(project, ".lando.yml"), landofile);
+writeFileSync(join(project, "composer.json"), "{}\n");
+const added = yield* context.runCli(
+  ["create", "drupal-module", "--add", "--name", "site_news", "--format=json"],
+  { cwd: project },
+);
+expect(added.exitCode, added.stdout).toBe(0);
+expect(JSON.parse(added.stdout).result).toMatchObject({
+  status: "created",
+  mode: "add",
+  files: [{ path: "web/modules/custom/site_news/site_news.info.yml", existed: false }],
+});
+const info = readFileSync(join(project, "web", "modules", "custom", "site_news", "site_news.info.yml"), "utf8");
+expect(Bun.YAML.parse(info)).toEqual({ name: "site_news", type: "module", core_version_requirement: "^11 || ^12" });
+expect(readFileSync(join(project, ".lando.yml"), "utf8")).toBe(landofile);
+expect(readFileSync(join(project, "composer.json"), "utf8")).toBe("{}\n");`} />
+    </Step>
+    <Hidden reason="The recipe's web root is used before it exists, and Drupal at the project root needs none">
+      <Step name="web-roots">
+        <Run runtime="library" displayCode="" code={`const { mkdirSync, writeFileSync } = yield* Effect.promise(() => import("node:fs"));
+const init = yield* context.runCli("lando init acquia --recipe drupal --name=acquia --yes --answer=webroot=docroot", { cwd: context.testDir });
+expect(init.exitCode, init.stderr).toBe(0);
+const root = join(context.testDir, "at-root");
+mkdirSync(join(root, "core", "lib"), { recursive: true });
+writeFileSync(join(root, "core", "lib", "Drupal.php"), "<?php\\n");
+writeFileSync(join(root, ".lando.yml"), "name: at-root\\nruntime: 4\\n");
+for (const [cwd, path] of [
+  [join(context.testDir, "acquia"), "docroot/modules/custom/site_news/site_news.info.yml"],
+  [root, "modules/custom/site_news/site_news.info.yml"],
+] as const) {
+  const preview = yield* context.runCli(
+    ["create", "drupal-module", "--add", "--name", "site_news", "--dry-run", "--format=json"],
+    { cwd },
+  );
+  expect(preview.exitCode, preview.stdout).toBe(0);
+  expect(JSON.parse(preview.stdout).result.files).toMatchObject([{ path }]);
+}`} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A docroot folder moves the default, and a named folder or the project root still wins">
+      <Step name="other-folders">
+        <Run runtime="library" displayCode="" code={`const { mkdirSync } = yield* Effect.promise(() => import("node:fs"));
+const project = join(context.testDir, "drupal-site");
+mkdirSync(join(project, "docroot"));
+const add = (cwd: string, ...args: string[]) =>
+  context.runCli(["create", "drupal-module", ...args, "--add", "--yes", "--format=json"], { cwd }).pipe(
+    Effect.map((run) => {
+      expect(run.exitCode, run.stdout).toBe(0);
+      return JSON.parse(run.stdout).result.files.map((file: { path: string }) => file.path);
+    }),
+  );
+expect(yield* add(join(project, "web"), "--name", "site_blog")).toEqual(["docroot/modules/custom/site_blog/site_blog.info.yml"]);
+expect(yield* add(project)).toEqual(["docroot/modules/custom/drupal-module/drupal_module.info.yml"]);
+expect(yield* add(project, "custom/events", "--name", "ignored")).toEqual(["custom/events/events.info.yml"]);
+expect(yield* add(project, ".", "--project=at_root")).toEqual(["at_root.info.yml"]);`} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+Lando creates `web/modules/custom/site_news/site_news.info.yml` and changes nothing else:
+the template has no Lando configuration, so your Landofile stays as it is. The machine
+name comes from the folder name, with hyphens turned into underscores. If your web root is
+`docroot`, or Drupal sits at the project root, Lando uses that folder's `modules/custom`
+instead. Leave out `--name` in a terminal and Lando asks for the folder. To put the module
+anywhere else, pass the folder: `lando create drupal-module modules/site_news --add`. The folder may
+already hold files, but Lando won't replace an existing `site_news.info.yml`. For what
+`--add` does in general, see
+[Add a template to an existing project](../../docs/guides/cli/create-project.mdx#add-a-template-to-an-existing-project).
+
+  <Scenario id="module-name" render={false} reason="Check the destination default, invalid names and existing modules">
+    <Step name="validate">
+      <Run runtime="library" displayCode="" code={`const template = join(process.cwd(), "templates", "drupal-module");
+const create = (...args: string[]) => context.runCli(["create", template, ...args, "--format=json"]);
+const invalid = yield* create("invalid", "--project=../escape");
+expect(invalid.exitCode).toBe(1);
+expect(JSON.parse(invalid.stdout).error._tag).toBe("PromptValidationError");
+const created = yield* create("site_news", "--yes");
+expect(created.exitCode, created.stderr).toBe(0);
+const repeat = yield* create("site_news", "--yes");
+expect(repeat.exitCode).toBe(1);
+expect(JSON.parse(repeat.stdout).error._tag).toBe("TemplateTargetError");`} />
+      <Verify file="site_news/site_news.info.yml" expect={{ regex: "^name: 'site_news'" }} />
+    </Step>
+  </Scenario>
+</Guide>

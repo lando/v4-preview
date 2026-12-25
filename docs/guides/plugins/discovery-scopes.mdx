@@ -3,7 +3,7 @@ id: discovery-scopes
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, discovery]
+tags: [docs, plugins, discovery]
 ---
 
 # See plugin discovery scopes
@@ -15,7 +15,7 @@ precedence over bundled entries.
 
 To install a user-scoped plugin, use the commands below only after deciding to
 trust that package as code running on your host. For installation details, see
-[Install a plugin from npm](./install-from-npm.mdx).
+[Install a plugin from npm or Git](./install-from-npm.mdx).
 
 ```sh
 lando plugin:add @lando/plugin-php --trust
@@ -28,7 +28,10 @@ The compiled CLI already contains the bundled plugin set. You do not install tho
 
 ## User
 
-`lando plugin:add` writes the per-user registry at `<userDataRoot>/plugins/registry.json` and unpacks the package under `<userDataRoot>/plugins/<name>/<version>/`.
+`lando plugin:add` writes the per-user registry at `<userDataRoot>/plugins/registry.json`.
+An npm package lands under `<userDataRoot>/plugins/<name>/<version>/`.
+Each Git install gets its own directory under `<userDataRoot>/plugins/<name>/`.
+The registry records the path, the Git spec you requested, and the resolved commit.
 
 `plugin:add` installs into this user scope, not the app registry.
 
@@ -38,17 +41,23 @@ From an app root (or a nested cwd inside it), Lando also reads `<appRoot>/.lando
 
 App entries override the same plugin name from the user root or the bundled set. A bad user manifest does not hide a healthy bundled plugin.
 
+When you [fork an app with `lando scratch --fork --source`](../scratch/fork-existing-app.mdx#fork-an-app-from-another-directory),
+Lando reads the source app's registry instead of the working directory's
+app registry. Local plugins run as host code without a separate prompt.
+Only point `--source` at an app whose local plugins you trust.
+
 ## Verify
 
-After `plugin:add`, confirm the name is trusted and the user package directory exists:
+After an npm install with `--trust`, confirm the name is trusted:
 
 ```sh
 lando plugin:trust list
 ```
 
-Then open `<userDataRoot>/plugins/registry.json`. The install path in that file should match `<userDataRoot>/plugins/<name>/<version>`.
+For either source, open `<userDataRoot>/plugins/registry.json` and check that
+the plugin's `path` exists. A Git install doesn't add a trusted name.
 
 ## Next
 
-- [Install a plugin from npm](./install-from-npm.mdx)
+- [Install a plugin from npm or Git](./install-from-npm.mdx)
 - [Trust plugins by name](./trust-and-wildcards.mdx)

@@ -1,50 +1,28 @@
 /**
  * `@lando/core/testing` — deterministic Effect service test fixtures.
  */
-import { isAbsolute, relative, resolve } from "node:path";
+import * as ContainerHelperAssetsLayer from "@lando/container-runtime/container-helper/assets";
+import { resolveScratchIsolation } from "@lando/engine/scratch-app/isolation-options";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
-import { makeLandoPaths } from "@lando/paths";
+import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
-import { CurrentExecutableAppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
-import {
-  Cause,
-  Clock,
-  type Context,
-  DateTime,
-  type Duration,
-  Effect,
-  Layer,
-  Option,
-  PubSub,
-  Queue,
-  Schema,
-  Stream,
-} from "effect";
-import * as ContainerHelperAssetsLayer from "../container-helper/assets.ts";
-
-import {
-  CacheError,
-  EventError,
-  PluginLoadError,
-  ScratchAppNotFoundError,
-  SecretNotFoundError,
-} from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { CacheError, PluginLoadError, SecretNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type CurrentExecutableAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
-  type IsolateMode,
   LandofileShape,
+  LoadScopedLandofile,
   type PlanMetadata,
   ProviderId,
   ServiceName,
-  ServicePlan,
+  type ServicePlan,
 } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   CacheService,
@@ -52,9 +30,7 @@ import {
   ConfigService,
   DeprecationService,
   type EnvironmentValueResolver,
-  type EventFor,
   EventService,
-  type EventWaitSpec,
   FileSyncEngine,
   FileSystem,
   GlobalAppService,
@@ -72,7 +48,6 @@ import {
   RuntimeProvider,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
-  type ScratchAcquireInput,
   ScratchAppService,
   type ScratchInfo,
   type ScratchSummary,
@@ -80,6 +55,10 @@ import {
   Telemetry,
   ToolingEngine,
 } from "@lando/sdk/services";
+import { formatPlainUiDocument } from "@lando/sdk/ui";
+import { Clock, type Context, DateTime, Effect, Layer, Option, Schema, Stream } from "effect";
+import { makeTestEventService } from "./test-runtime-events.ts";
+
 /**
  * Re-export of the SDK's contract-valid deterministic runtime provider fixture.
  */
@@ -88,15 +67,24 @@ export { TestRuntimeProvider } from "@lando/sdk/test";
  * Re-export of Effect's deterministic test clock utilities for callers using this test runtime.
  */
 export { TestClock } from "effect/testing";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
+import { resolveScratchReference } from "@lando/engine/scratch-app/reference";
 import {
+  SCRATCH_REGISTRY_VERSION,
   ScratchRegistry,
   type ScratchRegistryEntry,
   type ScratchRegistryEnvelope,
+  type ScratchRegistryService,
+  planScratchRegistryWrite,
 } from "@lando/engine/scratch-app/registry";
 import { ScratchResourceScanner } from "@lando/engine/scratch-app/scanner";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 type TestBootstrapLevel = "minimal" | "provider" | "global" | "scratch" | "app";
 
@@ -125,6 +113,7 @@ export interface FileSystemCall {
     | "read"
     | "readText"
     | "write"
+    | "append"
     | "writeAtomic"
     | "exists"
     | "stat"
@@ -275,28 +264,12 @@ const serviceNotRegistered = (id: string): PluginLoadError =>
     remediation: `Register service ${id} in the TestRuntime plugin registry before loading it.`,
   });
 
-const scratchNotFound = (id: string): ScratchAppNotFoundError =>
-  new ScratchAppNotFoundError({
-    message: `Scratch app ${id} is not present in TestRuntime.`,
-    id,
-    suggestions: [],
-    remediation: "Acquire the scratch app before resolving it.",
-  });
-
 const makeServicePlan = (providerId: ProviderId): ServicePlan =>
-  Schema.decodeUnknownSync(ServicePlan)({
+  makeServicePlanFixture({
     name: ServiceName.make("appserver"),
     type: "test-runtime",
     provider: providerId,
-    primary: true,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 
 const makeAppPlan = (input: {
@@ -305,19 +278,15 @@ const makeAppPlan = (input: {
   readonly providerId: ProviderId;
 }): CurrentExecutableAppPlan => {
   const service = makeServicePlan(input.providerId);
-  return Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
-    valueModel: 1,
+  return makeExecutableAppPlanFixture({
     id: AppId.make(slugFromName(input.name)),
     name: input.name,
     slug: slugFromName(input.name),
     root: AbsolutePath.make(input.root),
     provider: input.providerId,
+    primaryService: service.name,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
     metadata: fixedMetadata,
-    extensions: {},
   });
 };
 
@@ -335,27 +304,9 @@ const appRefForScratch = (id: string, root: AbsolutePath) => ({
   root,
 });
 
-const matchesTrustedRoot = (trustedRoot: string, candidate: string): boolean => {
-  const resolvedRoot = resolve(trustedRoot);
-  const resolvedCandidate = resolve(candidate);
-  const relativePath = relative(resolvedRoot, resolvedCandidate);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
-};
-
 const makeScratchId = (base: string): string => {
   const normalized = slugFromName(base).replace(/^scratch-+/u, "");
   return `scratch-${normalized}-000000`;
-};
-
-const primaryServiceName = (plan: AppPlan): string => {
-  const service =
-    Object.values(plan.services).find((candidate) => candidate.primary) ?? Object.values(plan.services)[0];
-  return service?.name ?? "appserver";
-};
-
-const canonicalScratchIsolationMode = (input: ScratchAcquireInput): IsolateMode => {
-  if (input.isolate === "none") return "cwd";
-  return input.isolate ?? (input.source.kind === "fork" ? "full" : "baked");
 };
 
 const registryEntriesFrom = (
@@ -371,23 +322,13 @@ interface TestCacheEntry {
 const isExpiredCacheEntry = (entry: TestCacheEntry, nowMs: number): boolean =>
   entry.expiresAtMs !== undefined && entry.expiresAtMs <= nowMs;
 
-const eventError = (event: string, message: string, cause?: unknown): EventError =>
-  new EventError({
-    message,
-    event,
-    ...(cause === undefined ? {} : { cause }),
-    remediation: event
-      ? `Fix the handler or emitter for event \`${event}\`, then re-run the operation that publishes it.`
-      : "Fix the failing event handler or emitter, then re-run the operation that publishes it.",
-  });
-
 const decodeCacheValue = <A, I>(key: string, value: unknown, schema?: Schema.Codec<A, I>) => {
   if (schema === undefined) {
     return Effect.succeed(value as A);
   }
 
   return Schema.decodeUnknownEffect(schema)(value).pipe(
-    Effect.mapError(
+    mapFailures(
       (decodeError) =>
         new CacheError({
           message: `Cached value for ${key} failed schema decode.`,
@@ -419,7 +360,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
   const files = new Map(Object.entries(options.files ?? {}));
   const directories = new Set<string>();
   const config = options.config ?? defaultGlobalConfig;
-  const runtimeProvider = options.with?.RuntimeProvider ?? TestRuntimeProvider;
+  const runtimeProvider = options.with?.RuntimeProvider ?? makeTestRuntimeProvider();
   const providerId = providerIdFrom(runtimeProvider);
   let pluginTrustState: PluginTrustState = { trustedPlugins: [], trustedAuthoringRoots: [] };
   const secrets = new Map<string, string>();
@@ -467,6 +408,15 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
             chunk: typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
           });
         }),
+      document: (doc, options) =>
+        Effect.sync(() => {
+          const body = options?.plain ?? formatPlainUiDocument(doc);
+          if (body.length === 0) return;
+          calls.renderer.push({
+            stream: options?.channel === "stderr" ? "stderr" : "stdout",
+            chunk: body.endsWith("\n") ? body : `${body}\n`,
+          });
+        }),
     },
   });
 
@@ -475,99 +425,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     record: () => Effect.void,
   });
 
-  const eventPubSub = Effect.runSync(PubSub.unbounded<LandoEvent>());
-  const eventQueues = new Set<Queue.Queue<LandoEvent>>();
-  const eventHistoryRedactor = createRedactor("secrets");
-  const matchesEventName = (name: string, event: LandoEvent): boolean => name === "*" || event._tag === name;
-  const waitForEventMatch = Effect.fnUntraced(function* <A>(
-    label: string,
-    predicate: (event: LandoEvent) => boolean,
-    timeout: Duration.Input | undefined,
-  ): Effect.fn.Return<A, EventError, import("effect").Scope.Scope> {
-    const queue = yield* PubSub.subscribe(eventPubSub);
-    const awaited = Stream.fromSubscription(queue).pipe(
-      Stream.filter(predicate),
-      Stream.runHead,
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(eventError(label, `Event stream ended before receiving event: ${label}`)),
-          onSome: (event) => Effect.succeed(event as A),
-        }),
-      ),
-    );
-    return yield* timeout === undefined
-      ? awaited
-      : awaited.pipe(
-          Effect.timeoutOrElse({
-            duration: timeout,
-            orElse: () =>
-              Effect.fail(
-                (() =>
-                  new EventError({
-                    message: `Timed out waiting for event: ${label}`,
-                    event: label,
-                    reason: "timeout",
-                    remediation: `Increase the wait for event \`${label}\`, or fix whatever should emit that event before timing out.`,
-                  }))(),
-              ),
-          }),
-        );
-  }, Effect.scoped);
-  const eventService = EventService.of({
-    publish: (event) =>
-      Effect.sync(() => {
-        calls.events.push(event);
-        for (const queue of eventQueues) Queue.offerUnsafe(queue, event);
-      }).pipe(
-        Effect.andThen(PubSub.publish(eventPubSub, event)),
-        Effect.asVoid,
-        Effect.catchCauseIf(Cause.hasDies, (cause) =>
-          Effect.fail(eventError(event._tag, `Failed to publish event: ${event._tag}`, cause)),
-        ),
-      ),
-    subscribe: <Name extends string>(name: Name) =>
-      Stream.fromPubSub(eventPubSub).pipe(
-        Stream.filter((event): event is EventFor<Name> => matchesEventName(name, event)),
-      ),
-    subscribeQueue: Effect.acquireRelease(
-      Queue.unbounded<LandoEvent>().pipe(
-        Effect.tap((queue) =>
-          Effect.sync(() => {
-            eventQueues.add(queue);
-          }),
-        ),
-      ),
-      (queue) =>
-        Effect.sync(() => {
-          eventQueues.delete(queue);
-        }).pipe(Effect.andThen(Queue.shutdown(queue)), Effect.asVoid),
-    ),
-    waitFor: (name, options) =>
-      waitForEventMatch<EventFor<typeof name>>(
-        name,
-        (event) => matchesEventName(name, event) && (options?.filter?.(event as never) ?? true),
-        options?.timeout,
-      ),
-    waitForAny: (specs, options) =>
-      waitForEventMatch(
-        "*",
-        (event) =>
-          specs.some(
-            (spec: EventWaitSpec) =>
-              matchesEventName(spec.name, event) && (spec.filter?.(event as never) ?? true),
-          ),
-        options?.timeout,
-      ),
-    query: <Name extends string>(name: Name, filter?: (event: EventFor<Name>) => boolean) =>
-      Effect.sync(() =>
-        calls.events
-          .filter(
-            (event): event is EventFor<Name> =>
-              matchesEventName(name, event) && (filter?.(event as EventFor<Name>) ?? true),
-          )
-          .map((event) => eventHistoryRedactor.redactValue(event) as EventFor<Name>),
-      ),
-  });
+  const eventService = makeTestEventService(calls.events, config.events?.deliveryQueueCapacity);
 
   const deprecationService = DeprecationService.of({
     use: () => Effect.void,
@@ -575,6 +433,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     lookup: () => Effect.succeed(Option.none()),
     register: () => Effect.void,
     registerAlias: () => Effect.void,
+    claimWarning: () => Effect.succeed(true),
   });
 
   const pluginTrustStoreService = PluginTrustStore.of({
@@ -595,9 +454,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
         };
       }),
     isAuthoringRootTrusted: (path) =>
-      Effect.sync(() =>
-        pluginTrustState.trustedAuthoringRoots.some((root) => matchesTrustedRoot(root, path)),
-      ),
+      Effect.sync(() => pluginTrustState.trustedAuthoringRoots.some((root) => isPathWithin(root, path))),
     trustAuthoringRoot: (path) =>
       Effect.sync(() => {
         pluginTrustState = {
@@ -655,6 +512,12 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
         calls.fileSystem.push({ operation: "write", path, content: text });
         directories.delete(path);
         files.set(path, text);
+      }),
+    append: (path: string, content: string | Uint8Array) =>
+      Effect.sync(() => {
+        const text = textFromContent(content);
+        calls.fileSystem.push({ operation: "append", path, content: text });
+        files.set(path, `${files.get(path) ?? ""}${text}`);
       }),
     writeAtomic: (path: string, content: string | Uint8Array) =>
       Effect.sync(() => {
@@ -731,8 +594,11 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
       }),
   });
 
+  const elevated = Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
   const privilegeService = PrivilegeService.of({
-    elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+    credentialStatus: Effect.succeed({ state: "root" }),
+    openSession: () => Effect.succeed({ transport: "direct", elevate: () => elevated }),
+    elevate: () => elevated,
   });
 
   const secretStoreService = SecretStore.of({
@@ -793,16 +659,12 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     list: Effect.succeed([]),
   });
 
-  const runtimeProviderRegistryService = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
+  const runtimeProviderRegistryService = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(runtimeProvider.capabilities),
     select: (target) =>
       Effect.succeed(
         outputRegisteredTestProvider(runtimeProvider, typeof target === "object" ? target : undefined),
       ),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
   });
 
   const globalPaths = {
@@ -854,9 +716,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
       base: AbsolutePath.make("/test-runtime/scratch"),
       instanceRoot,
       root: AbsolutePath.make(`${instanceRoot}/root`),
-      planCache: AbsolutePath.make(`${instanceRoot}/plan.json`),
-      infoCache: AbsolutePath.make(`${instanceRoot}/info.json`),
-      buildResults: AbsolutePath.make(`${instanceRoot}/build-results`),
+      planCache: AbsolutePath.make(`${instanceRoot}/plan.bin`),
     };
   };
   const scratchRegistryEntryFromSummary = (
@@ -868,6 +728,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     isolate: summary.mode,
     detached: summary.status === "detached",
     rootPath: String(paths.root),
+    layout: "managed",
     status: "running",
     createdAt: summary.created,
     updatedAt: summary.created,
@@ -879,67 +740,64 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     network: {},
     endpoints: [],
   });
+  const resolveScratchSummary = (reference: string) =>
+    Effect.suspend(() =>
+      Effect.fromResult(resolveScratchReference([...scratchSummaries.values()], reference)),
+    );
   const scratchService: Context.Service.Shape<typeof ScratchAppService> = ScratchAppService.of({
     kind: "scratch",
     root: Effect.succeed(AbsolutePath.make("/test-runtime/scratch")),
     ensureRoot: Effect.succeed(AbsolutePath.make("/test-runtime/scratch")),
     synthesizeId: (base) => Effect.succeed(makeScratchId(base)),
     paths: (id) => Effect.succeed(scratchPaths(id)),
-    acquire: (input) =>
-      Effect.sync(() => {
-        const id = makeScratchId(input.name ?? (input.source.kind === "recipe" ? input.source.ref : "fork"));
-        const paths = scratchPaths(id);
-        const summary: ScratchSummary = {
-          id,
-          app: appRefForScratch(id, paths.root),
-          source: input.source,
-          mode: canonicalScratchIsolationMode(input),
-          created: "2026-06-01T00:00:00.000Z",
-          status: input.detached ? "detached" : "attached",
-        };
-        scratchSummaries.set(id, summary);
-        scratchRegistryEntries.set(id, scratchRegistryEntryFromSummary(summary, paths));
-        return scratchHandle(summary);
-      }),
-    resolveById: (id) =>
-      Effect.flatMap(
-        Effect.sync(() => scratchSummaries.get(id)),
-        (summary) =>
-          summary === undefined ? Effect.fail(scratchNotFound(id)) : Effect.succeed(scratchHandle(summary)),
-      ),
-    info: (id) =>
-      Effect.flatMap(
-        Effect.sync(() => scratchSummaries.get(id)),
-        (summary) =>
-          summary === undefined ? Effect.fail(scratchNotFound(id)) : Effect.succeed(scratchInfo(summary)),
-      ),
+    acquire: Effect.fnUntraced(function* (input) {
+      const { mode } = yield* Effect.fromResult(resolveScratchIsolation(input.source, input));
+      const id = makeScratchId(input.name ?? (input.source.kind === "recipe" ? input.source.ref : "fork"));
+      const paths = scratchPaths(id);
+      const summary: ScratchSummary = {
+        id,
+        app: appRefForScratch(id, paths.root),
+        source: input.source.kind === "fork" ? { kind: "fork" } : input.source,
+        mode,
+        created: "2026-06-01T00:00:00.000Z",
+        status: input.detached ? "detached" : "attached",
+      };
+      scratchSummaries.set(id, summary);
+      scratchRegistryEntries.set(id, scratchRegistryEntryFromSummary(summary, paths));
+      return scratchHandle(summary);
+    }),
+    resolveById: (reference) => Effect.map(resolveScratchSummary(reference), scratchHandle),
+    info: (reference) => Effect.map(resolveScratchSummary(reference), scratchInfo),
     list: () =>
       Effect.sync(() =>
         Array.from(scratchSummaries.values()).sort((left, right) => left.id.localeCompare(right.id)),
       ),
     start: (id) => scratchService.resolveById(id),
     stop: (id) => scratchService.resolveById(id),
-    destroy: (id) =>
-      Effect.flatMap(scratchService.resolveById(id), (handle) =>
+    destroy: (reference) =>
+      Effect.flatMap(scratchService.resolveById(reference), (handle) =>
         Effect.sync(() => {
-          scratchSummaries.delete(id);
-          scratchRegistryEntries.delete(id);
+          scratchSummaries.delete(handle.id);
+          scratchRegistryEntries.delete(handle.id);
           return handle;
         }),
       ),
-    gc: () => Effect.sync(() => ({ inspected: scratchSummaries.size, reaped: [], errors: [] })),
+    gc: () =>
+      Effect.sync(() => ({ inspected: scratchSummaries.size, candidates: [], reaped: [], errors: [] })),
   });
 
   const scratchRegistryService = ScratchRegistry.of({
     read: () =>
       Effect.succeed({
-        version: 1,
+        version: SCRATCH_REGISTRY_VERSION,
         entries: registryEntriesFrom(scratchRegistryEntries),
       } satisfies ScratchRegistryEnvelope),
-    upsert: (entry) =>
-      Effect.sync(() => {
-        scratchRegistryEntries.set(entry.id, entry);
-      }),
+    upsert: Effect.fn("TestScratchRegistry.upsert")(function* (
+      ...write: Parameters<ScratchRegistryService["upsert"]>
+    ) {
+      const plan = yield* planScratchRegistryWrite(scratchRegistryEntries.get(write[1].id), ...write);
+      if (plan._tag === "Set") scratchRegistryEntries.set(plan.value.id, plan.value);
+    }),
     remove: (id) =>
       Effect.sync(() => {
         scratchRegistryEntries.delete(id);
@@ -951,7 +809,11 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
   const scratchResourceScannerService = ScratchResourceScanner.of({
     listScratchIds: Effect.succeed([]),
     pruneScratch: () => Effect.void,
-    prepareScratch: () => Effect.succeed({ stop: Effect.succeed(false), destroy: Effect.succeed(false) }),
+    prepareScratch: () =>
+      Effect.succeed({
+        stop: Effect.succeed(false),
+        destroy: Effect.succeed({ removed: false, skipped: [] }),
+      }),
   });
 
   const toolingEngineService = ToolingEngine.of({
@@ -959,7 +821,8 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     run: (invocation, plan) =>
       Effect.succeed({
         tool: invocation.tool,
-        service: invocation.service ?? primaryServiceName(plan),
+        service:
+          invocation.service ?? plan.primaryService ?? Object.values(plan.services)[0]?.name ?? "appserver",
         exitCode: 0,
         stdout: "",
         stderr: "",

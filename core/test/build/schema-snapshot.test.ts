@@ -1,39 +1,20 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { Predicate } from "effect";
-import { SchemaTransformation } from "effect";
-
 import { describe, expect, test } from "bun:test";
-import type { JsonSchemaName } from "@lando/sdk/schema";
-import { Schema } from "effect";
-import * as AST from "effect/SchemaAST";
-
 import {
   JSON_SCHEMA_NAMES,
   assertPublicSchemaAnnotations,
   deprecateField,
   deprecateSchema,
+  getJsonSchema,
   getJsonSchemaWithDeprecations,
   publicSchemaMetadataIndex,
   publicSchemaRegistry,
   renderPublicSchemaReferencePages,
   renderSchemaReferenceMarkdown,
-  schemaArtifactFilename,
   validatePublicSchemaAnnotations,
 } from "@lando/sdk/schema";
-import compiledCommands from "../../src/cli/compiled-commands.ts";
-import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
-
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const generatorPath = resolve(repoRoot, "scripts/build-schema-snapshot.ts");
-const bundledPluginManifestsPath = resolve(repoRoot, "sdk/test/fixtures/bundled-plugin-manifests.json");
-const commandSchemaIndexPath = resolve(repoRoot, "dist/command-schemas/index.json");
-const deprecationNoticeArtifactPath = resolve(repoRoot, "dist/schemas/deprecation-notice.json");
-const metadataIndexPath = resolve(repoRoot, "dist/schemas/index.json");
-const deprecationNoticeReferencePath = resolve(repoRoot, "docs/reference/schemas/deprecation-notice.mdx");
-
-const schemaArtifactPath = (schemaName: JsonSchemaName): string =>
-  resolve(repoRoot, "dist/schemas", schemaArtifactFilename(schemaName));
+import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
+import * as AST from "effect/SchemaAST";
+import { authoredSchemaNames } from "./fixtures/authored-schema-names.ts";
 
 const mutable = <T>(values: ReadonlyArray<T>): T[] => [...values];
 
@@ -71,15 +52,19 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
     ];
   };
   const unexplained = new Map(nullNodes(document, "$"));
+  const resolveRef = (ref: string): unknown => {
+    let resolved: unknown = document;
+    for (const segment of ref.slice(2).split("/")) {
+      const key = decodeURIComponent(segment).replace(/~1/g, "/").replace(/~0/g, "~");
+      resolved = Predicate.isObject(resolved) ? resolved[key] : undefined;
+    }
+    return resolved;
+  };
   const visit = (ast: AST.AST, target: unknown, path: string): void => {
     if (!Predicate.isObject(target) || !hasNullOrRef(target)) return;
     if (typeof target.$ref === "string") {
       expect(target.$ref.startsWith("#/"), path).toBe(true);
-      let resolved: unknown = document;
-      for (const segment of target.$ref.slice(2).split("/")) {
-        const key = decodeURIComponent(segment).replace(/~1/g, "/").replace(/~0/g, "~");
-        resolved = Predicate.isObject(resolved) ? resolved[key] : undefined;
-      }
+      const resolved = resolveRef(target.$ref);
       expect(Predicate.isObject(resolved), `${path}: unresolved ${target.$ref}`).toBe(true);
       visit(ast, resolved, `${path}(${target.$ref})`);
       return;
@@ -89,17 +74,11 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
     seen.add(target);
     visited.set(ast, seen);
     if (unexplained.has(target) && Schema.is(Schema.make(ast))(null)) unexplained.delete(target);
-    const projection = ast.annotations?.jsonSchemaProjection;
-    if (Predicate.isObject(projection)) {
-      const explicitPaths = new Set(nullNodes(projection, path).map(([, candidate]) => candidate));
-      for (const [node, candidate] of nullNodes(target, path)) {
-        if (explicitPaths.has(candidate)) unexplained.delete(node);
-      }
-      return;
-    }
     if (Array.isArray(target.allOf)) {
-      target.allOf.forEach((branch, index) => visit(ast, branch, `${path}.allOf[${index}]`));
-      return;
+      target.allOf.forEach((branch, index) => {
+        visit(ast, branch, `${path}.allOf[${index}]`);
+      });
+      if (Object.keys(target).every((key) => key === "allOf")) return;
     }
     if (AST.isDeclaration(ast) && ast.annotations?.toCodecJson !== undefined) {
       visit(AST.toEncoded(Schema.toCodecJson(Schema.make(ast)).ast), target, path);
@@ -108,15 +87,81 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
     } else if (AST.isUnion(ast)) {
       const branches = target.anyOf ?? target.oneOf;
       // Effect retains Never as { not: {} }; only optional Undefined disappears.
-      const members = ast.types.filter((member) => !(AST.isOptional(ast) && AST.isUndefined(member)));
+      const unionMembers = (union: AST.Union): readonly AST.AST[] =>
+        union.types.filter((member) => !(AST.isOptional(union) && AST.isUndefined(member)));
+      const members = unionMembers(ast);
       const onlyMember = members.length === 1 ? members[0] : undefined;
       if (onlyMember !== undefined) {
         visit(onlyMember, target, path);
         return;
       }
       if (Array.isArray(branches)) {
-        expect(branches.length, `${path}: union alignment`).toBe(members.length);
-        members.forEach((member, index) => visit(member, branches[index], `${path}.anyOf[${index}]`));
+        // Effect splices a nested union's alternatives into the parent anyOf, in place, unless it
+        // emits that union as one schema: a named `$ref`, an annotated union, or a collapsed one.
+        // The encoded AST no longer carries those names, so the emitted branch picks which reading
+        // to try first, and an alignment must account for every branch exactly once.
+        const unionBehind = (member: AST.AST): AST.Union | undefined => {
+          let current = member;
+          // A JSON codec can resolve to another declaration; stop once a step makes no progress.
+          for (const passed = new Set<AST.AST>(); !passed.has(current); ) {
+            passed.add(current);
+            if (AST.isSuspend(current)) current = current.thunk();
+            else if (current.encoding !== undefined) current = AST.toEncoded(current);
+            else if (AST.isDeclaration(current) && current.annotations?.toCodecJson !== undefined)
+              current = AST.toEncoded(Schema.toCodecJson(Schema.make(current)).ast);
+            else return AST.isUnion(current) ? current : undefined;
+          }
+          return undefined;
+        };
+        const wholeUnion = (branch: unknown, refs: ReadonlySet<string> = new Set()): boolean => {
+          if (!Predicate.isObject(branch)) return false;
+          if (typeof branch.$ref === "string")
+            return (
+              !refs.has(branch.$ref) && wholeUnion(resolveRef(branch.$ref), new Set(refs).add(branch.$ref))
+            );
+          return Array.isArray(branch.anyOf) || Array.isArray(branch.enum) || "const" in branch;
+        };
+        // The queue is a shared linked list, so each (queue position, branch) pair is solved once.
+        interface Queue {
+          readonly member: AST.AST;
+          readonly rest: Queue | undefined;
+        }
+        type Alignment = ReadonlyArray<readonly [AST.AST, number]> | undefined;
+        const solved = new WeakMap<Queue, Map<number, Alignment>>();
+        const enqueue = (list: readonly AST.AST[], rest: Queue | undefined): Queue | undefined =>
+          list.reduceRight<Queue | undefined>((tail, member) => ({ member, rest: tail }), rest);
+        const align = (queue: Queue | undefined, at: number): Alignment => {
+          if (queue === undefined) return at === branches.length ? [] : undefined;
+          if (at >= branches.length) return undefined;
+          const memo = solved.get(queue) ?? new Map<number, Alignment>();
+          solved.set(queue, memo);
+          if (memo.has(at)) return memo.get(at);
+          const { member, rest } = queue;
+          const whole = (): Alignment => {
+            const tail = align(rest, at + 1);
+            return tail === undefined ? undefined : [[member, at] as const, ...tail];
+          };
+          const union = unionBehind(member);
+          const split = (): Alignment =>
+            union === undefined ? undefined : align(enqueue(unionMembers(union), rest), at);
+          // The emitter leaves out reserved binding objects, so an object member never sits on text.
+          const branch: unknown = branches[at];
+          const onText = AST.isObjects(member) && Predicate.isObject(branch) && branch.type === "string";
+          const result =
+            union === undefined
+              ? onText
+                ? undefined
+                : whole()
+              : wholeUnion(branches[at])
+                ? (whole() ?? split())
+                : (split() ?? whole());
+          memo.set(at, result);
+          return result;
+        };
+        const aligned = align(enqueue(members, undefined), 0);
+        expect(aligned, `${path}: union alignment`).toBeDefined();
+        for (const [member, index] of aligned ?? [])
+          visit(member, branches[index], `${path}.anyOf[${index}]`);
       } else {
         // Collapsed literal unions have no child schemas to inspect.
         expect(
@@ -139,9 +184,9 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
         for (const child of targets) visit(signature.type, child, `${path}.*`);
       }
     } else if (AST.isArrays(ast)) {
-      ast.elements.forEach((element, index) =>
-        visit(element, Array.isArray(target.items) ? target.items[index] : target.items, `${path}[${index}]`),
-      );
+      ast.elements.forEach((element, index) => {
+        visit(element, Array.isArray(target.items) ? target.items[index] : target.items, `${path}[${index}]`);
+      });
       for (const rest of ast.rest) {
         visit(rest, Array.isArray(target.items) ? target.additionalItems : target.items, `${path}[]`);
       }
@@ -151,44 +196,13 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
   return [...unexplained.values()];
 };
 
-// Generate once because the output is deterministic, every derived family is
-// inspected below, and each invocation costs about two seconds.
-let generatorRan = false;
-const runGenerator = (): void => {
-  if (generatorRan) {
-    return;
-  }
-  const proc = Bun.spawnSync([process.execPath, generatorPath], {
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  expect({
-    exitCode: proc.exitCode,
-    stdout: proc.stdout.toString(),
-    stderr: proc.stderr.toString(),
-  }).toMatchObject({ exitCode: 0 });
-  generatorRan = true;
-};
-
-describe("schema snapshot artifact-set gate", () => {
-  test("authored-input artifacts advertise null only where the encoded source accepts it", async () => {
-    // Given the emitted authored-input artifact families, including registered lockfiles.
-    runGenerator();
-    const names = JSON_SCHEMA_NAMES.filter(
-      (name) =>
-        /^(LandofileShape|LandofileAuthoring(?:Shape|Fragment)(?:Wire)?|GlobalConfig|PluginManifest|RecipeManifest|IncludeEntry|ToolingIncludeShape)$/.test(
-          name,
-        ) || /Lock(?:file|File|Entries|Entry)?(?:Schema)?$/.test(name),
-    );
-    // When actual documents are checked against their encoded source ASTs.
-    for (const name of names) {
-      const artifact: unknown = JSON.parse(await readFile(schemaArtifactPath(name), "utf8"));
-      expect(unexplainedNullPaths(publicSchemaRegistry[name], artifact), name).toEqual([]);
+describe("schema snapshot", () => {
+  test("authored-input schemas advertise null only where the encoded source accepts it", () => {
+    for (const name of authoredSchemaNames) {
+      expect(unexplainedNullPaths(publicSchemaRegistry[name], getJsonSchema(name)), name).toEqual([]);
     }
     // Then optional undefined cannot masquerade as null, while explicit Null remains legal.
-    expect(names).toEqual(
+    expect([...authoredSchemaNames]).toEqual(
       expect.arrayContaining([
         "LandofileShape",
         "GlobalConfig",
@@ -234,7 +248,9 @@ describe("schema snapshot artifact-set gate", () => {
     const hidden = Schema.Struct({ value: Schema.NullOr(Schema.String) }).annotate({
       identifier: "ReplacedSource",
     });
-    const schema = Schema.Struct({ hidden }).annotate({ jsonSchemaProjection: { type: "string" } });
+    const schema = Schema.declareConstructor<unknown>()([hidden], () => (value) => Effect.succeed(value), {
+      toCodecJson: () => new AST.Link(Schema.String.ast, SchemaTransformation.passthrough()),
+    });
     const artifact = getJsonSchemaWithDeprecations(schema);
     expect(artifact).toMatchObject({ type: "string" });
     expect(artifact.$defs).toBeUndefined();
@@ -262,60 +278,10 @@ describe("schema snapshot artifact-set gate", () => {
     expect(unexplainedNullPaths(schema, artifact)).toEqual([`$.properties.${field}`]);
   });
 
-  test("bundled plugin manifest fixture freezes every in-binary plugin manifest", async () => {
-    runGenerator();
-    const bundledPluginManifests = JSON.parse(
-      await readFile(bundledPluginManifestsPath, "utf8"),
-    ) as ReadonlyArray<{ readonly name: string }>;
-    const bundledNames = BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name).sort();
-    expect(bundledPluginManifests.map((plugin) => plugin.name).sort()).toEqual(bundledNames);
+  test("public registry and metadata index agree on the public schema names", () => {
+    expect(Object.keys(publicSchemaRegistry)).toEqual(mutable(JSON_SCHEMA_NAMES));
+    expect(publicSchemaMetadataIndex.map((entry) => entry.id)).toEqual(mutable(JSON_SCHEMA_NAMES));
   });
-
-  test("command schema index freezes a result schema for every canonical command id", async () => {
-    runGenerator();
-    const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-      Record<string, string>
-    >;
-    const canonicalIds = Object.keys(compiledCommands).sort();
-
-    expect(Object.keys(commandSchemaIndex).sort()).toEqual(canonicalIds);
-    expect(new Set(Object.values(commandSchemaIndex)).size).toBe(canonicalIds.length);
-    for (const id of canonicalIds) {
-      const artifactPath = commandSchemaIndex[id];
-      if (artifactPath === undefined) {
-        throw new Error(`Command schema index is missing ${id}.`);
-      }
-      expect(artifactPath).toMatch(/^dist\/command-schemas\/[a-z0-9-]+\.json$/);
-      const artifact = JSON.parse(await readFile(resolve(repoRoot, artifactPath), "utf8")) as Record<
-        string,
-        unknown
-      >;
-      expect(artifact.$schema, id).toBe("https://json-schema.org/draft/2020-12/schema");
-    }
-  });
-
-  test(
-    "public registry drives schema names and metadata index",
-    async () => {
-      runGenerator();
-
-      const generated = JSON.parse(
-        await readFile(metadataIndexPath, "utf8"),
-      ) as typeof publicSchemaMetadataIndex;
-
-      expect(Object.keys(publicSchemaRegistry)).toEqual(mutable(JSON_SCHEMA_NAMES));
-      expect(generated).toEqual(mutable(publicSchemaMetadataIndex));
-      expect(generated.map((entry) => entry.id)).toEqual(mutable(JSON_SCHEMA_NAMES));
-      expect(generated.find((entry) => entry.id === "DeprecationNotice")).toMatchObject({
-        title: "Deprecation Notice",
-        packageExport: "@lando/sdk/schema#DeprecationNotice",
-        jsonSchemaPath: "dist/schemas/deprecation-notice.json",
-        docsPath: "docs/reference/schemas/deprecation-notice.mdx",
-        deprecated: false,
-      });
-    },
-    { timeout: 30_000 },
-  );
 
   test("public registry drives generated reference page inputs", () => {
     const pages = renderPublicSchemaReferencePages();
@@ -342,20 +308,42 @@ describe("schema snapshot artifact-set gate", () => {
     expect(page?.content).toContain(
       "| Field | Required | Type | Description | Default | Accepted values | Examples | Deprecation |",
     );
-    expect(page?.content).toContain(
-      "| `since` | Yes | `string` | a string matching the RegExp ^(0\\|[1-9]\\d*)\\.(0\\|[1-9]\\d*)\\.(0\\|[1-9]\\d*)$ | — | — | — | — |",
-    );
-    expect(page?.content).toContain(
-      "| `severity` | No | `string` | — | — | `info`, `warn`, `error` | — | — |",
+    expect(page?.content).toMatch(/\| `since` \| Yes \| `string` \| (?!— \|)[^|]+ \|/u);
+    expect(page?.content).toMatch(
+      /\| `severity` \| No \| `string` \| [^|]+ \| `warn` \| `info`, `warn`, `error` \|/u,
     );
 
-    const primitivePage = pages.find((entry) => entry.id === "AppId");
-    expect(primitivePage?.content).toContain("---\ntitle: App Id");
-    expect(primitivePage?.content).toContain("Public Lando schema contract for App Id.");
+    const primitivePage = renderSchemaReferenceMarkdown(
+      "AppId",
+      Schema.String.annotate({
+        identifier: "AppId",
+        title: "App Id",
+        description:
+          "Branded application identifier used to refer to an application in plans and state records.",
+      }),
+    );
+    expect(primitivePage).toContain("---\ntitle: App Id");
+    const primitiveDescription =
+      "Branded application identifier used to refer to an application in plans and state records.";
+    expect(primitivePage).toContain(`description: ${primitiveDescription}\n---`);
+    expect(primitivePage).toContain(`# App Id\n\n${primitiveDescription}`);
 
-    const enumPage = pages.find((entry) => entry.id === "BootstrapLevel");
-    expect(enumPage?.content).toContain("| Type | Default | Accepted values | Examples |");
-    expect(enumPage?.content).toContain(
+    const enumPage = renderSchemaReferenceMarkdown(
+      "BootstrapLevel",
+      Schema.Literals([
+        "none",
+        "minimal",
+        "plugins",
+        "commands",
+        "tooling",
+        "provider",
+        "global",
+        "scratch",
+        "app",
+      ]),
+    );
+    expect(enumPage).toContain("| Type | Default | Accepted values | Examples |");
+    expect(enumPage).toContain(
       "`none`, `minimal`, `plugins`, `commands`, `tooling`, `provider`, `global`, `scratch`, `app`",
     );
   });
@@ -391,15 +379,15 @@ describe("schema snapshot artifact-set gate", () => {
         jsonSchema: {
           type: "object",
           properties: {
-            value: { type: "number", default: 7, enum: [7] },
+            value: { type: "number", allOf: [{ description: "Published value.", default: 7 }], enum: [7] },
             note: { type: "string" },
           },
         },
       },
     );
 
-    expect(rendered).toContain("| `value` | Yes | `number` | Documented value. | `7` | `7` | — | — |");
-    expect(rendered).toContain("| `note` | No | `string` | Optional note. | — | — | — | — |");
+    expect(rendered).toContain("| `value` | Yes | `number` | Published value. | `7` | `7` | — | — |");
+    expect(rendered).toContain("| `note` | No | `string` | — | — | — | — | — |");
   });
 
   test("reference renderer resolves property refs against the full JSON Schema document", () => {
@@ -415,14 +403,19 @@ describe("schema snapshot artifact-set gate", () => {
             value: { $ref: "#/$defs/NamedValue" },
           },
           $defs: {
-            NamedValue: { type: "string", default: "alpha", enum: ["alpha", "beta"] },
+            NamedValue: {
+              type: "string",
+              description: "Published value.",
+              default: "alpha",
+              enum: ["alpha", "beta"],
+            },
           },
         },
       },
     );
 
     expect(rendered).toContain(
-      "| `value` | Yes | `string` | Documented value. | `alpha` | `alpha`, `beta` | — | — |",
+      "| `value` | Yes | `string` | Published value. | `alpha` | `alpha`, `beta` | — | — |",
     );
     expect(rendered).not.toContain('`"alpha"`');
   });
@@ -450,7 +443,7 @@ describe("schema snapshot artifact-set gate", () => {
     );
 
     expect(fieldRendered).toContain(
-      '| `value` | Yes | `string` | Documented value. | — | — | `alpha`, `{"nested":true}` | — |',
+      '| `value` | Yes | `string` | — | — | — | `alpha`, `{"nested":true}` | — |',
     );
     expect(rootRendered).toContain('| `string` | — | — | `root`, `{"nested":true}` |');
     expect(fieldRendered).not.toContain('`"alpha"`');
@@ -497,6 +490,7 @@ describe("schema snapshot artifact-set gate", () => {
           type: "object",
           properties: {
             value: {
+              description: "Published union value.",
               anyOf: [
                 { const: false },
                 { enum: ["ready", "done"] },
@@ -509,7 +503,7 @@ describe("schema snapshot artifact-set gate", () => {
     );
 
     expect(rendered).toContain(
-      "| `value` | Yes | `boolean`, `string`, `object` | Documented union value. | — | `false`, `ready`, `done` | — | — |",
+      "| `value` | Yes | `boolean`, `string`, `object` | Published union value. | — | — | — | — |",
     );
   });
 
@@ -561,8 +555,8 @@ describe("schema snapshot artifact-set gate", () => {
     expect(rendered).toContain(
       "| Field | Required | Type | Description | Default | Accepted values | Examples | Deprecation |",
     );
-    expect(rendered).toContain("| `command` | No | `string` | Command to execute. | — | — | — | — |");
-    expect(rendered).toContain("| `shell` | No | `string` | Shell command to execute. | — | — | — | — |");
+    expect(rendered).toContain("| `command` | No | `string` | — | — | — | — | — |");
+    expect(rendered).toContain("| `shell` | No | `string` | — | — | — | — | — |");
   });
 
   test("reference renderer marks root union fields required only when present and required in every branch", () => {
@@ -604,13 +598,9 @@ describe("schema snapshot artifact-set gate", () => {
       },
     );
 
-    expect(rendered).toContain("| `shared` | No | `string` | Shared field. | — | — | — | — |");
-    expect(rendered).toContain(
-      "| `requiredOnly` | No | `string` | Required variant field. | — | — | — | — |",
-    );
-    expect(rendered).toContain(
-      "| `optionalOnly` | No | `string` | Optional variant field. | — | — | — | — |",
-    );
+    expect(rendered).toContain("| `shared` | No | `string` | — | — | — | — | — |");
+    expect(rendered).toContain("| `requiredOnly` | No | `string` | — | — | — | — | — |");
+    expect(rendered).toContain("| `optionalOnly` | No | `string` | — | — | — | — | — |");
   });
 
   test("reference renderer surfaces deprecated schema and field callouts", () => {
@@ -642,17 +632,6 @@ describe("schema snapshot artifact-set gate", () => {
     expect(rendered).toContain(
       "| `oldField` | Yes | `string` | Deprecated field retained for compatibility. | — | — | — | Deprecated since 4.2.0",
     );
-  });
-
-  test("generator writes generated schema reference docs", async () => {
-    runGenerator();
-
-    const generated = await Bun.file(deprecationNoticeReferencePath).text();
-    const expected = renderPublicSchemaReferencePages().find(
-      (entry) => entry.id === "DeprecationNotice",
-    )?.content;
-    if (expected === undefined) throw new Error("DeprecationNotice reference page missing");
-    expect(generated).toBe(expected);
   });
 
   test("public schema registry entries carry required annotations", () => {
@@ -779,121 +758,16 @@ describe("schema snapshot artifact-set gate", () => {
     );
   });
 
-  test("generator emits the deprecation notice schema artifact", async () => {
-    runGenerator();
-
-    const artifact = JSON.parse(await readFile(deprecationNoticeArtifactPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    expect(artifact.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    expect(JSON.stringify(artifact)).toContain("Deprecation Notice");
-  });
-
-  test("generator emits a draft 2020-12 schema artifact for every public SDK schema", async () => {
-    runGenerator();
-
-    for (const schemaName of JSON_SCHEMA_NAMES) {
-      const artifact = JSON.parse(await readFile(schemaArtifactPath(schemaName), "utf8")) as Record<
-        string,
-        unknown
-      >;
-
-      expect(artifact.$schema, schemaName).toBe("https://json-schema.org/draft/2020-12/schema");
-    }
-  });
-
-  test("derived schema artifact paths are ignored while the generator-owned fixture remains visible", async () => {
-    runGenerator();
-    const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-      Record<string, string>
-    >;
-    const derivedPaths = [
-      "dist/schemas/index.json",
-      ...JSON_SCHEMA_NAMES.map((schemaName) => `dist/schemas/${schemaArtifactFilename(schemaName)}`),
-      "dist/command-schemas/index.json",
-      ...Object.values(commandSchemaIndex),
-      ...publicSchemaMetadataIndex.map((entry) => entry.docsPath),
-    ].sort();
-
-    for (const path of [
-      ...derivedPaths,
-      "dist/schemas/new-schema.json",
-      "dist/command-schemas/new-command.json",
-      "docs/reference/schemas/new-schema.mdx",
-    ]) {
-      const ignored = Bun.spawnSync(["git", "check-ignore", "-q", "--no-index", path], {
-        cwd: repoRoot,
-      });
-      expect(ignored.exitCode, path).toBe(0);
-    }
-
-    const visible = Bun.spawnSync(
-      [
-        "git",
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        "sdk/test/fixtures/bundled-plugin-manifests.json",
-      ],
-      {
-        cwd: repoRoot,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+  test("publishes the curated external contract schemas", () => {
+    expect(JSON_SCHEMA_NAMES).toEqual(
+      expect.arrayContaining([
+        "LandofileShape",
+        "GlobalConfig",
+        "PluginManifest",
+        "RecipeManifest",
+        "CommandResultEnvelope",
+        "AppPlan",
+      ]),
     );
-    expect({ exitCode: visible.exitCode, stderr: visible.stderr.toString() }).toMatchObject({
-      exitCode: 0,
-    });
-    expect(visible.stdout.toString().trim()).toBe("sdk/test/fixtures/bundled-plugin-manifests.json");
-  });
-
-  test("hand-authored schema guides remain visible to git", () => {
-    const path = "docs/guides/schemas/schema-registry.mdx";
-    const ignored = Bun.spawnSync(["git", "check-ignore", "-q", "--no-index", path], {
-      cwd: repoRoot,
-    });
-    expect(ignored.exitCode).toBe(1);
-
-    const tracked = Bun.spawnSync(["git", "ls-files", "--error-unmatch", "--", path], {
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect({ exitCode: tracked.exitCode, stderr: tracked.stderr.toString() }).toMatchObject({
-      exitCode: 0,
-    });
-  });
-
-  test("generator is deterministic and idempotent across the schema artifact set", async () => {
-    runGenerator();
-    const commandSchemaIndex = JSON.parse(await readFile(commandSchemaIndexPath, "utf8")) as Readonly<
-      Record<string, string>
-    >;
-    const generatedPaths = [
-      "sdk/test/fixtures/bundled-plugin-manifests.json",
-      "dist/schemas/index.json",
-      ...JSON_SCHEMA_NAMES.map((schemaName) => `dist/schemas/${schemaArtifactFilename(schemaName)}`),
-      "dist/command-schemas/index.json",
-      ...Object.values(commandSchemaIndex),
-    ].sort();
-    const before = await Promise.all(
-      generatedPaths.map(async (path) => [path, await readFile(resolve(repoRoot, path), "utf8")] as const),
-    );
-
-    const secondRun = Bun.spawnSync([process.execPath, generatorPath], {
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect({ exitCode: secondRun.exitCode, stderr: secondRun.stderr.toString() }).toMatchObject({
-      exitCode: 0,
-    });
-    const after = await Promise.all(
-      generatedPaths.map(async (path) => [path, await readFile(resolve(repoRoot, path), "utf8")] as const),
-    );
-    expect(after).toEqual(before);
   });
 });

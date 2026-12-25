@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Result, Schema } from "effect";
+import { composeTopLevelDispositions } from "@lando/sdk/landofile";
 
 import {
   COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
@@ -7,8 +7,7 @@ import {
   COMPOSE_TOP_LEVEL_KEYS,
   LandofileShape,
 } from "@lando/sdk/schema";
-
-import { composeTopLevelDispositions } from "@lando/sdk/landofile";
+import { Result, Schema } from "effect";
 
 describe("Compose top-level classification reconciliation", () => {
   test("COMPOSE_TOP_LEVEL_KEYS equals the accepted top-level disposition classification", () => {
@@ -17,6 +16,7 @@ describe("Compose top-level classification reconciliation", () => {
       Object.entries(composeTopLevelDispositions)
         .filter(([, entry]) => entry.disposition === "normalized" || entry.disposition === "preserved")
         .map(([key]) => key)
+        .filter((key) => !key.includes("."))
         .filter((key) => key !== COMPOSE_EXTENSION_TOP_LEVEL_PATTERN)
         .filter((key) => COMPOSE_DEPRECATED_TOP_LEVEL_KEYS.every((deprecatedKey) => deprecatedKey !== key)),
     );
@@ -39,7 +39,10 @@ describe("Compose top-level classification reconciliation", () => {
     expect(rejectedKeys.length).toBeGreaterThan(0);
     for (const key of rejectedKeys) {
       // When
-      const decoded = decode({ [key]: {} }, { onExcessProperty: "error" });
+      const value = key
+        .split(".")
+        .reduceRight<unknown>((child, part) => ({ [part === "*" ? "any" : part]: child }), {});
+      const decoded = decode(value, { onExcessProperty: "error" });
 
       // Then
       expect(Result.isFailure(decoded), key).toBe(true);

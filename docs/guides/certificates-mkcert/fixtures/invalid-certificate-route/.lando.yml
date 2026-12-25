@@ -1,0 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.route@services.web.routes.0
+name: invalid-certificate-route
+services:
+  web:
+    type: nginx
+    routes:
+      - "wild.*.certificate-routes.lndo.site"

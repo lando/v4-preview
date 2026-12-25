@@ -1,0 +1,197 @@
+---
+id: statamic-workflow
+provider: test
+tags: [docs, recipes, statamic, laravel, php, sqlite]
+---
+
+# Run a Statamic site on the Laravel recipe
+
+Statamic is a Laravel app that keeps its content and users in files, so the Laravel recipe runs it on SQLite with no database server. This page covers the stock Statamic starter. Run these commands from your host terminal.
+
+```sh
+lando init --recipe laravel --name=statamic-demo --answer=database=sqlite --yes
+cd statamic-demo
+lando start
+```
+
+`--answer=database=sqlite` matches the `DB_CONNECTION=sqlite` line in Statamic's `.env.example` and leaves the MariaDB service out. `--yes` keeps PHP 8.4. Statamic 6 needs PHP 8.3 or newer, so don't pass `--answer=php=8.1` or `--answer=php=8.2`. Keep the `recipe:` block in `.lando.yml`, because the `appserver` type and webroot read their values from it.
+
+## Install Statamic
+
+```sh
+lando create-project statamic/statamic "^6"
+```
+
+`lando create-project` installs the latest Statamic 6 release in the app root and leaves `.lando.yml` alone. `lando start` already wrote `.env` with Lando's settings block, so `create-project` puts Statamic's `.env.example` above that block. Statamic's Composer hooks then generate the app key, publish the control panel assets to `public/vendor/statamic`, and create an empty `database/database.sqlite`. The starter keeps content, users, sessions, and cache in files, so nothing writes to that database until you add a feature that does.
+
+Open the HTTPS URL `lando info` prints. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The starter home page says "Your blank canvas is ready." When the router isn't on port 443, `lando info` shows the port it chose, usually `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+
+## Create a control panel user
+
+```sh
+lando artisan statamic:make:user admin@example.com --super --password=lando-statamic
+```
+
+Use your own email and password. Statamic saves the account, with a hashed password, to `users/<email>.yaml`, here `users/admin@example.com.yaml`. `--super` gives it every permission. Add `/cp` to the site URL and sign in with that email and password.
+
+Statamic's own docs write commands as `php please <command>`. Each one is also an Artisan command named `statamic:<command>`, so the recipe's `lando artisan` runs all of them: `php please make:user` is `lando artisan statamic:make:user`.
+
+## Edit content as files
+
+Entries are Markdown files with YAML front matter under `content/`. Open `content/collections/pages/home.md` in your editor, change the text below the front matter, and reload the home page. The new text shows up without a cache clear, because Statamic watches its content files when `APP_ENV` is `local`, as its `.env` sets.
+
+## Rebuild the CSS and JavaScript
+
+The starter layout loads `resources/css/site.css` and `resources/js/site.js` through Vite. After you change them, build with the recipe's `node` service:
+
+```sh
+lando npm install
+lando npm run build
+```
+
+Vite writes the files and their manifest to `public/build/`. The starter comes with a prebuilt copy, but Statamic's `.gitignore` leaves that directory out of your site's repository, so on a fresh clone every page fails with a `Vite manifest not found` error until you build.
+
+## Start from an existing Statamic site
+
+Run init in the directory that holds `please` and `composer.json`. The `.` writes `.lando.yml` there instead of making a new directory. Commit `.lando.yml`, and anyone who clones the site later can skip the `init` line. Then start the app and install the PHP packages `.gitignore` keeps out of git:
+
+```sh
+lando init . --recipe laravel --name=statamic-demo --answer=database=sqlite --yes
+lando start
+lando composer install
+```
+
+`lando start` creates `.env` from `.env.example` when the checkout has none. If you already have a `.env`, Lando keeps every line in it and adds [its settings block](../services/dotenv-files.mdx) at the end. Later lines win, so the block's `DB_CONNECTION=sqlite` replaces a `DB_CONNECTION` line of your own. If your site runs on MySQL or PostgreSQL, pass `--answer=database=mariadb:11.4` or `--answer=database=postgres:16` to `init` instead, as in [the Laravel recipe guide](./laravel-workflow.mdx). `composer install` also republishes the control panel assets to `public/vendor/statamic`.
+
+Open `.env`. A `.env` copied from Statamic's `.env.example` has an empty `APP_KEY=` line. If yours does too, generate a key:
+
+```sh
+lando artisan key:generate
+```
+
+Skip this when `APP_KEY` already has a value. A new key replaces the old one, which signs everyone out and leaves anything Laravel encrypted with the old key unreadable.
+
+Then build the CSS and JavaScript:
+
+```sh
+lando npm install
+lando npm run build
+```
+
+Open the URL `lando info` prints, then add `/cp` and sign in with an account from `users/`. The stock starter needs nothing else. Content and users are files in the checkout, and sessions and cache are files under `storage/`. Statamic's `database/.gitignore` leaves out `database.sqlite`, so a clone starts without it. If your site stores anything in the database, set it up the way your project does, such as running its migrations or [importing a backup](../tooling/sqlite-database.mdx).
+
+<Guide>
+  <Scenario id="reader-path" render={false} reason="Check the planned config the init command writes">
+    <Step name="scaffold">
+      <Run command="lando init --recipe laravel --name=statamic-demo --answer=database=sqlite --yes" />
+    </Step>
+    <Step name="confirm-config">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb)(?=[\\s\\S]*\"DB_CONNECTION\":\\s*\"sqlite\")(?=[\\s\\S]*\"type\":\\s*\"php:8\\.4\")(?=[\\s\\S]*\"webroot\":\\s*\"public\")(?=[\\s\\S]*\"artisan\":\\s*\\{)" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="statamic-site" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="Prove Statamic installs on the Laravel recipe, a control panel user can sign in, content edits show up, and a clean clone with its own .env keeps that file, builds, and serves">
+    <Step name="app">
+      <UseFixture name="statamic-workflow" />
+      <Run command="lando init . --recipe laravel --name=statamic-demo --answer=database=sqlite --yes" />
+      <Run command="lando start" />
+      <Run command={`lando create-project statamic/statamic "^6"`} />
+    </Step>
+    <Hidden reason="Prove the starter home page renders on the plain and native TLS listeners from the prebuilt assets it ships, only the HTTPS route is scanned, HTTP redirects to HTTPS, and create-project put Statamic's .env.example above Lando's block">
+      <Step name="home">
+        <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
+        <Verify command="lando exec appserver -- curl -ksS https://localhost/" expect={{ stdout: { regex: "Your blank canvas is ready" } }} />
+        <Verify command="lando exec appserver -- test -f public/build/manifest.json" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: '"checks"(?![\\s\\S]*"service":"appserver","url":"http://statamic-demo[.])(?=[\\s\\S]*"service":"appserver","url":"https://statamic-demo[.][^"]+","verdict":"ready","statusCode":200)' } }} />
+        <Run command="lando info --service appserver --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+        <Verify command={`lando exec appserver -- sh -c 'url="\${1%/}"; host="\${url#https://}"; host="\${host%%:*}"; got="$(curl -sS -o /dev/null -w "%{http_code} %{redirect_url}" "http://\${host}/cp?x=1")"; test "$got" = "302 \${url}/cp?x=1"' sh {{capture:siteUrl}}`} />
+        <Verify file="statamic-workflow/.env" expect={{ regex: "^(?!# >>> lando:dotenv)(?=[\\s\\S]*\nAPP_KEY=base64:[^\n]+\n)[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=sqlite\n# <<< lando:dotenv <<<\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="user">
+      <Run command="lando artisan statamic:make:user admin@example.com --super --password=lando-statamic" />
+      <Verify command="lando exec appserver -- grep -q 'super: true' users/admin@example.com.yaml" />
+    </Step>
+    <Hidden reason="Sign in through the control panel login form and open the dashboard">
+      <Step name="sign-in">
+        <Verify command="lando exec appserver -- sh files/cp-login.sh.txt admin@example.com lando-statamic" expect={{ stdout: { regex: "signed-out=302 signed-in=200" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Prove please commands are the statamic-prefixed Artisan commands">
+      <Step name="please">
+        <Verify command="lando exec appserver -- php please make:user --help" expect={{ stdout: { regex: "Create a new user" } }} />
+        <Verify command="lando artisan statamic:make:user --help" expect={{ stdout: { regex: "Create a new user" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Stand in for an editor change to a content file, check the page picks it up, and prove the starter still wrote nothing to its database">
+      <Step name="edit-content">
+        <Run command="lando exec appserver -- sed -i 's/Your blank canvas is ready./Hello from Lando./' content/collections/pages/home.md" />
+        <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Hello from Lando" } }} />
+        <Verify file="statamic-workflow/database/database.sqlite" expect="" />
+      </Step>
+    </Hidden>
+    <Step name="build">
+      <Run command="lando npm install" />
+      <Run command="lando npm run build" />
+      <Verify command="lando exec appserver -- test -f public/build/manifest.json" />
+    </Step>
+    <Hidden reason="Stand in for a fresh clone of a site repository created from the starter: delete everything Statamic's gitignore rules keep out of it, including the prebuilt public/build, keep a local .env with a blank key and a setting of its own, and destroy the app so its package storage starts empty">
+      <Step name="fresh-clone">
+        <Run command={`lando exec node -- sh -c 'git init -q && git clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
+        <Verify command={`lando exec node -- sh -c 'test ! -e vendor && test ! -e public/vendor/statamic && test ! -e public/build && test ! -e .env && test ! -e database/database.sqlite && test -f users/admin@example.com.yaml'`} />
+        <Run command={`lando exec node -- sh -c "sed 's/^APP_NAME=.*/APP_NAME=Kept-by-Lando/' .env.example > .env"`} />
+        <Run command="lando destroy -y --purge" />
+      </Step>
+    </Hidden>
+    <Step name="existing-site">
+      <Run command="lando start" />
+      <Run command="lando composer install" />
+      <Verify command="lando exec appserver -- test -d public/vendor/statamic/cp" />
+    </Step>
+    <Hidden reason="Start kept every line of the local .env and added only its block">
+      <Step name="kept-env">
+        <Verify file="statamic-workflow/.env" expect={{ regex: "^(?=(?:[\\s\\S]*\n)?APP_NAME=Kept-by-Lando\n)(?=[\\s\\S]*\nAPP_KEY=\n)[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=sqlite\n# <<< lando:dotenv <<<\n$" }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Tripwire for #2545: start leaves the node service without packages on a clean clone, which is why the page tells readers to run lando npm install">
+      <Step name="no-node-packages">
+        <Verify command={`lando exec node -- sh -c 'test -z "$(ls -A node_modules)"'`} />
+      </Step>
+    </Hidden>
+    <Step name="app-key">
+      <Run command="lando artisan key:generate" />
+      <Verify file="statamic-workflow/.env" expect={{ regex: "^(?=(?:[\\s\\S]*\n)?APP_NAME=Kept-by-Lando\n)(?=[\\s\\S]*\nAPP_KEY=base64:[^\n]+\n)[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=sqlite\n# <<< lando:dotenv <<<\n$" }} />
+    </Step>
+    <Hidden reason="Without a build, pages fail on the missing Vite manifest">
+      <Step name="no-build">
+        <Verify command="lando exec appserver -- curl -sS http://localhost/" expect={{ stdout: { regex: "Vite manifest not found" } }} />
+      </Step>
+    </Hidden>
+    <Step name="existing-build">
+      <Run command="lando npm install" />
+      <Run command="lando npm run build" />
+      <Verify command="lando exec appserver -- curl -fsS http://localhost/" expect={{ stdout: { regex: "Hello from Lando" } }} />
+    </Step>
+    <Hidden reason="The committed user signs in on the clone with no database file, because users and sessions are files">
+      <Step name="clone-sign-in">
+        <Verify command="lando exec appserver -- sh files/cp-login.sh.txt admin@example.com lando-statamic" expect={{ stdout: { regex: "signed-out=302 signed-in=200" } }} />
+        <Verify command="lando exec appserver -- sh -c 'test ! -e database/database.sqlite'" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run the Laravel recipe](./laravel-workflow.mdx)
+- [Run Vite HMR with Laravel](./laravel-vite.mdx)
+- [Who owns your app files](../services/file-ownership.mdx)

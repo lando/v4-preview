@@ -1,8 +1,9 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.web.environment.DATABASE_URL
 name: Creds Missing
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     environment:
       DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ services.db.creds.password }}@database:5432/{{ services.db.creds.database }}"
   database:

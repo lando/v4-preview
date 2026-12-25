@@ -30,12 +30,13 @@ export const readTomcatSnapshot = async (directory: string): Promise<TomcatSnaps
 export const prepareTomcatUpdate = async (
   previous: TomcatSnapshot,
   request: TomcatFetch,
+  githubToken?: string,
 ): Promise<TomcatSnapshot> => {
   const candidates = await Promise.all(
     TOMCAT_MAJORS.map(async (major) => {
       validateTomcatPair(major, previous.pins.majors[major], previous.configs[major]);
       const image = await resolveTomcatImage(major, request);
-      const { xml, ...baseline } = await resolveTomcatBaseline(image.version, request);
+      const { xml, ...baseline } = await resolveTomcatBaseline(image.version, request, githubToken);
       const pin = { ...image, ...baseline };
       validateTomcatPair(major, pin, xml);
       return { major, pin, xml };
@@ -57,15 +58,31 @@ export const reportTomcatUpdate = (previous: TomcatSnapshot, candidate: TomcatSn
     const after = candidate.pins.majors[major];
     const oldXml = previous.configs[major];
     const newXml = candidate.configs[major];
+    if (JSON.stringify(before) === JSON.stringify(after) && oldXml === newXml) {
+      lines.push(`- **${major}**: ${after.version}; unchanged.`);
+      continue;
+    }
     const classification =
       oldXml === newXml
         ? "baseline byte-identical"
         : activeConfig(oldXml) === activeConfig(newXml)
           ? "comments-only bytes changed; review notices"
           : "active configuration or formatting changed; review required";
+    let release: string;
+    if (before.version !== after.version) {
+      release = `${before.version} → ${after.version}`;
+    } else if (before.indexDigest !== after.indexDigest) {
+      release = `${after.version} image rebuilt`;
+    } else {
+      release = after.version;
+    }
+    const index =
+      before.indexDigest === after.indexDigest
+        ? `\`${after.indexDigest}\` (unchanged)`
+        : `\`${before.indexDigest}\` → \`${after.indexDigest}\``;
     lines.push(
-      `- **${major}**: ${before.version} → ${after.version}; ${classification}.`,
-      `  Index: \`${before.indexDigest}\` → \`${after.indexDigest}\`.`,
+      `- **${major}**: ${release}; ${classification}.`,
+      `  Index: ${index}.`,
       `  Apache: https://github.com/apache/tomcat/commit/${after.upstreamCommit}`,
       `  Baseline SHA-256: \`${after.configSha256}\`.`,
     );
@@ -89,15 +106,19 @@ export const reportTomcatUpdate = (previous: TomcatSnapshot, candidate: TomcatSn
     "",
     "## Lando customization (unchanged)",
     "",
-    "Only the reviewed active HTTP connector's port is parameterized. The default is 8080. ROOT.xml is a separate build step. Listeners, realms, valves, deployment defaults and Apache notices come from the paired baseline. No whitespace-normalized semantic-equivalence claim is made.",
+    "Lando parameterizes the reviewed active HTTP connector's port, which defaults to 8080, and adds a RemoteIpValve that reads X-Forwarded-Proto and X-Forwarded-Port. ROOT.xml is a separate read-only mount. Everything else, including the Apache notices, comes from the paired baseline. No whitespace-normalized semantic-equivalence claim is made.",
     "",
   );
   return lines.join("\n");
 };
 
-export const updateTomcat = async (directory: string, request: TomcatFetch = tomcatFetch) => {
+export const updateTomcat = async (
+  directory: string,
+  request: TomcatFetch = tomcatFetch,
+  githubToken?: string,
+) => {
   const previous = await readTomcatSnapshot(directory);
-  const candidate = await prepareTomcatUpdate(previous, request);
+  const candidate = await prepareTomcatUpdate(previous, request, githubToken);
   const changed = JSON.stringify(previous) !== JSON.stringify(candidate);
   const report = reportTomcatUpdate(previous, candidate);
   if (changed) {
@@ -115,7 +136,11 @@ if (import.meta.main) {
     process.stdout.write(`${usage}\n`);
   } else {
     if (args.length !== 0) throw new TypeError(usage);
-    const result = await updateTomcat(resolve(import.meta.dirname, "../plugins/service-lando/tomcat"));
+    const result = await updateTomcat(
+      resolve(import.meta.dirname, "../plugins/service-lando/tomcat"),
+      tomcatFetch,
+      process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined,
+    );
     process.stdout.write(result.report);
   }
 }

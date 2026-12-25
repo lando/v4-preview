@@ -1,33 +1,43 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { statSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-
-import { Effect } from "effect";
-
+import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import {
-  CGROUPS_DELEGATE_CONF_CONTENT,
   LANDO_SHELLENV_BEGIN,
   LANDO_SHELLENV_END,
+  defaultShellProfilePath,
+} from "../../src/host/shell-profile.ts";
+import {
   type RemoveRuntimeDirDeps,
   UninstallRuntimeDirError,
   buildUninstallPlan,
   chmodTreeUserWritable,
-  defaultPosixShellProfilePath,
   defaultRemoveRuntimeDir,
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
   managedPodmanUnshareRmInvocation,
-  stripLandoShellenvBlock,
   uninstall as uninstallEffect,
   uninstallRuntimeDirRemediation,
 } from "../../src/operations/uninstall.ts";
 import {
+  makeDarwinDefaultUninstallRoots,
   makeUninstallRoots,
+  privateRuntimeTestDeps,
   sandboxUninstallOptions,
   writeFakeManagedPodman,
   writeManagedVolumeTree,
@@ -101,7 +111,7 @@ describe("record-backed uninstall", () => {
                   listDiscoveredApps: async () => [],
                   teardownRuntimeService: async () => {
                     writeFileSync(binary, "v4 drifted!!!");
-                    return { terminated: true };
+                    return { stopped: [], notStopped: [] };
                   },
                   remove: async (path) => {
                     removals.push(path);
@@ -113,7 +123,7 @@ describe("record-backed uninstall", () => {
             // Then: only proven ownership permits deletion; refusals retain repair evidence.
             const step = result.steps.find((entry) => entry.id === "installed-binary");
             const status =
-              scenario === "owned" || (scenario === "changed-before-remove" && dryRun)
+              scenario === "owned" || scenario === "changed-before-remove"
                 ? "owned"
                 : scenario === "invalid"
                   ? "manual"
@@ -121,6 +131,7 @@ describe("record-backed uninstall", () => {
                     ? "skipped"
                     : "user-owned";
             expect(step?.status).toBe(status);
+            if (scenario === "changed-before-remove" && !dryRun) expect(step?.outcome).toBe("manual");
             expect(result.failed).toBe(false);
             if (scenario === "foreign-basename" || scenario === "digest-mismatch")
               expect(step?.detail).toContain(scenario);
@@ -224,20 +235,38 @@ describe("uninstall runtime overlay removal", () => {
 
   test("managed unshare fallback invokes runtimeDir/bin/podman, never PATH podman", () => {
     const runtimeDir = "/tmp/lando-isolated-runtime";
-    const invocation = managedPodmanUnshareRmInvocation(runtimeDir);
+    const privateRuntimeDir = "/tmp/lando-private-runtime";
+    const invocation = managedPodmanUnshareRmInvocation(runtimeDir, runtimeDir, {
+      privateRuntimeDir,
+      hostEnv: { HOME: "/home/fixture" },
+    });
     expect(invocation.command).toBe(join(runtimeDir, "bin", "podman"));
     expect(invocation.command).not.toBe("podman");
     expect(invocation.args).toEqual([
+      "--root",
+      join(runtimeDir, "storage"),
+      "--runroot",
+      join(runtimeDir, "run"),
       "--config",
       join(runtimeDir, "config"),
+      "--storage-opt",
+      `overlay.mount_program=${join(runtimeDir, "bin")}/fuse-overlayfs`,
       "unshare",
       "rm",
       "-rf",
       runtimeDir,
     ]);
     expect(invocation.env).toEqual({
+      HOME: "/home/fixture",
       CONTAINERS_CONF: join(runtimeDir, "config", "containers.conf"),
+      CONTAINERS_REGISTRIES_CONF: join(runtimeDir, "config", "registries.conf"),
+      XDG_CONFIG_HOME: join(runtimeDir, "config"),
+      DISABLE_HC_SYSTEMD: "true",
+      LANDO_MANAGED_CONFIG_REVISION: "2-native-init",
+      XDG_RUNTIME_DIR: privateRuntimeDir,
+      PATH: join(runtimeDir, "bin"),
     });
+    expect(invocation.env).not.toHaveProperty("CONTAINER_HOST");
   });
 
   test("defaultRemoveRuntimeDir invokes the managed podman unshare binary when present", async () => {
@@ -271,7 +300,7 @@ describe("uninstall runtime overlay removal", () => {
       );
       process.env.PATH = decoyDir;
 
-      await defaultRemoveRuntimeDir(runtimeDir);
+      await defaultRemoveRuntimeDir(runtimeDir, privateRuntimeTestDeps(runtimeDir));
 
       expect(existsSync(runtimeDir)).toBe(false);
       const managed = existsSync(managedLog) ? readFileSync(managedLog, "utf8") : "";
@@ -321,7 +350,7 @@ describe("uninstall runtime overlay removal", () => {
 
       expect(result.failed).toBe(false);
       expect(existsSync(runtimeDir)).toBe(false);
-      await Bun.sleep(100);
+      await child.exited;
       expect(pidIsGone(pid)).toBe(true);
     } finally {
       if (child !== undefined) {
@@ -330,8 +359,9 @@ describe("uninstall runtime overlay removal", () => {
         } catch {
           // Already reaped by SIGTERM.
         }
+        await child.exited;
       }
-      rmSync(roots.root, { recursive: true, force: true });
+      await removeFixtureRoot(roots.root);
     }
   });
 
@@ -374,7 +404,12 @@ describe("uninstall managed volume purge", () => {
       mkdirSync(roots.userCacheRoot, { recursive: true });
       const runtimeDir = join(roots.userDataRoot, "runtime");
       const volumeFile = writeManagedVolumeTree(runtimeDir);
-      writeFakeManagedPodman(join(runtimeDir, "bin"), ["#!/bin/sh", 'rm -rf "$6"', "exit 0", ""].join("\n"));
+      writeFakeManagedPodman(
+        join(runtimeDir, "bin"),
+        ["#!/bin/sh", 'target=""', "for arg; do target=$arg; done", 'rm -rf "$target"', "exit 0", ""].join(
+          "\n",
+        ),
+      );
 
       const result = await Effect.runPromise(
         uninstall(
@@ -398,6 +433,50 @@ describe("uninstall managed volume purge", () => {
     }
   });
 
+  test("purge passes the invocation env to managed runtime unshare cleanup", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-invocation-env-");
+    try {
+      const runtimeDir = join(roots.userDataRoot, "runtime");
+      const binDir = join(runtimeDir, "bin");
+      const runDir = join(runtimeDir, "run");
+      const storageDir = join(runtimeDir, "storage");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(runDir, { recursive: true });
+      mkdirSync(storageDir, { recursive: true });
+      mkdirSync(join(runtimeDir, "config"), { recursive: true });
+      writeFileSync(join(storageDir, "storage.lock"), "");
+      const privateBase = join(roots.root, "xdg-base");
+      mkdirSync(privateBase, { mode: 0o700 });
+      const privateDir = join(privateBase, privateRuntimeDirName(realpathSync(runtimeDir)));
+      mkdirSync(privateDir, { mode: 0o700 });
+      writeFileSync(join(runDir, "podman.pid"), "4321");
+      writeFileSync(
+        join(runDir, "podman.pid.launch.json"),
+        JSON.stringify({ pid: 4321, env: { XDG_RUNTIME_DIR: privateDir } }),
+      );
+      const logPath = join(roots.root, "podman-env.log");
+      writeFakeManagedPodman(binDir, `#!/bin/sh\nprintf 'HOME=%s\n' "$HOME" > "${logPath}"\nexit 0\n`);
+      const { remove: _remove, ...options } = sandboxUninstallOptions(roots, {
+        yes: true,
+        purge: true,
+        listDiscoveredApps: async () => [],
+      });
+
+      const result = await Effect.runPromise(
+        uninstall({
+          ...options,
+          env: { HOME: "/uninstall/invocation-home", PATH: process.env.PATH, XDG_RUNTIME_DIR: privateBase },
+        }),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(readFileSync(logPath, "utf8")).toContain("HOME=/uninstall/invocation-home");
+    } finally {
+      await chmodTreeUserWritable(roots.root);
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
   test("defaultRemoveRuntimeDir unshares storage before the runtime tree", async () => {
     const roots = makeUninstallRoots("lando-uninstall-volume-order-");
     try {
@@ -408,7 +487,9 @@ describe("uninstall managed volume purge", () => {
         join(runtimeDir, "bin"),
         [
           "#!/bin/sh",
-          `if [ "$6" = "${storageDir}" ]; then rm -rf "$6"; exit 0; fi`,
+          'target=""',
+          "for arg; do target=$arg; done",
+          `if [ "$target" = "${storageDir}" ]; then rm -rf "$target"; exit 0; fi`,
           `rm -f "${join(runtimeDir, "bin", "podman")}"`,
           "exit 1",
           "",
@@ -416,6 +497,7 @@ describe("uninstall managed volume purge", () => {
       );
 
       await defaultRemoveRuntimeDir(runtimeDir, {
+        ...privateRuntimeTestDeps(runtimeDir),
         removeTree: async (path) => {
           if (existsSync(volumeFile)) {
             throw Object.assign(new Error("EACCES"), { code: "EACCES" });
@@ -431,15 +513,53 @@ describe("uninstall managed volume purge", () => {
     }
   });
 
+  test("defaultRemoveRuntimeDir terminates private pause and removes private dir after purge", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-private-pause-");
+    try {
+      const runtimeDir = join(roots.userDataRoot, "runtime");
+      mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      mkdirSync(join(runtimeDir, "storage"), { recursive: true });
+      writeFileSync(join(runtimeDir, "bin", "podman"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
+      const privateRuntimeDir = join(roots.root, "private-runtime");
+      mkdirSync(privateRuntimeDir, { recursive: true });
+      const pauseCalls: string[] = [];
+      const removed: string[] = [];
+
+      await defaultRemoveRuntimeDir(runtimeDir, {
+        preparePrivateRuntimeDir: async () => privateRuntimeDir,
+        resolvePrivateRuntimeDir: async () => privateRuntimeDir,
+        terminatePause: async (dir) => {
+          pauseCalls.push(dir);
+        },
+        removePrivateRuntimeDir: async (dir) => {
+          removed.push(dir);
+        },
+        unshareRm: async () => {},
+        terminate: async () => {},
+      });
+
+      expect(pauseCalls).toEqual([privateRuntimeDir]);
+      expect(removed).toEqual([privateRuntimeDir]);
+      expect(existsSync(runtimeDir)).toBe(false);
+    } finally {
+      await chmodTreeUserWritable(roots.root);
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
   test("defaultRemoveRuntimeDir reaps runtime/bin processes after the tree is gone", async () => {
     const roots = makeUninstallRoots("lando-uninstall-reap-after-");
     try {
       const runtimeDir = join(roots.userDataRoot, "runtime");
       mkdirSync(join(runtimeDir, "bin"), { recursive: true });
+      mkdirSync(join(runtimeDir, "storage"), { recursive: true });
       writeFileSync(join(runtimeDir, "bin", "podman"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(runtimeDir, "storage", "storage.lock"), "");
       const calls: string[] = [];
 
       await defaultRemoveRuntimeDir(runtimeDir, {
+        ...privateRuntimeTestDeps(runtimeDir),
         terminate: async (path) => {
           calls.push(`${existsSync(path) ? "present" : "absent"}:${path}`);
         },
@@ -469,6 +589,7 @@ describe("uninstall managed volume purge", () => {
       const volumeFile = writeManagedVolumeTree(runtimeDir);
       writeFakeManagedPodman(join(runtimeDir, "bin"), "#!/bin/sh\nexit 1\n");
       const heldVolume: RemoveRuntimeDirDeps = {
+        ...privateRuntimeTestDeps(runtimeDir),
         unshareRm: async () => {
           throw new Error("unshare failed");
         },
@@ -509,6 +630,7 @@ describe("uninstall managed volume purge", () => {
       const volumeFile = writeManagedVolumeTree(runtimeDir);
       writeFakeManagedPodman(join(runtimeDir, "bin"), "#!/bin/sh\nexit 1\n");
       const heldVolume: RemoveRuntimeDirDeps = {
+        ...privateRuntimeTestDeps(runtimeDir),
         unshareRm: async () => {
           throw new Error("unshare failed");
         },
@@ -567,7 +689,7 @@ describe("uninstall keep-data ownership", () => {
             },
             teardownRuntimeService: async () => {
               calls.push("runtime");
-              return { terminated: true };
+              return { stopped: [], notStopped: [] };
             },
             teardownHostProxySessions: async () => {
               calls.push("host-proxy");
@@ -615,7 +737,7 @@ describe("uninstall machine and runtime ordering", () => {
               expect(existsSync(runtimeDir)).toBe(true);
               return { removed: true, name: "lando" };
             },
-            teardownRuntimeService: async () => ({ terminated: false }),
+            teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
             terminateRuntimeBinProcesses: async () => {
               calls.push("processes");
             },
@@ -693,173 +815,75 @@ describe("uninstall managed provider runtime path", () => {
   });
 });
 
+describe("uninstall purge with coinciding roots", () => {
+  const layouts: ReadonlyArray<readonly [string, () => ReturnType<typeof makeUninstallRoots>]> = [
+    ["separate roots", () => makeUninstallRoots("lando-uninstall-roots-separate-")],
+    ["macOS default roots", () => makeDarwinDefaultUninstallRoots()],
+    [
+      "a cache root equal to the data root",
+      () => {
+        const roots = makeUninstallRoots("lando-uninstall-roots-cache-");
+        return { ...roots, userCacheRoot: roots.userDataRoot };
+      },
+    ],
+    [
+      "a data root inside the config root",
+      () => {
+        const roots = makeUninstallRoots("lando-uninstall-roots-nested-");
+        return { ...roots, userDataRoot: join(roots.userConfRoot, "data") };
+      },
+    ],
+  ];
+
+  for (const [layout, makeRoots] of layouts) {
+    test(`keeps a user's own file in the data root's bin with ${layout}`, async () => {
+      const roots = makeRoots();
+      const tool = join(roots.userDataRoot, "bin", "my-own-tool");
+      try {
+        mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
+        writeFileSync(tool, "mine");
+
+        const result = await Effect.runPromise(
+          uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+        );
+
+        expect(readFileSync(tool, "utf8")).toBe("mine");
+        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("manual");
+      } finally {
+        rmSync(roots.root, { recursive: true, force: true });
+      }
+    });
+
+    test(`removes every root with ${layout} when nothing preserves the data root`, async () => {
+      const roots = makeRoots();
+      try {
+        mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
+        writeFileSync(join(roots.userDataRoot, "bin", "mkcert"), "mkcert");
+        mkdirSync(roots.userConfRoot, { recursive: true });
+        writeFileSync(join(roots.userConfRoot, "config.yml"), "{}\n");
+        mkdirSync(roots.userCacheRoot, { recursive: true });
+
+        const result = await Effect.runPromise(
+          uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+        );
+
+        expect(result.failed).toBe(false);
+        expect([roots.userDataRoot, roots.userConfRoot, roots.userCacheRoot].filter(existsSync)).toEqual([]);
+      } finally {
+        rmSync(roots.root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 describe("platform-specific uninstall helpers", () => {
-  test.each(["win32", "darwin"] as const)("does not probe Linux helpers on %s", async (platform) => {
+  test("Windows leaves PowerShell profiles to the user", async () => {
     const roots = makeUninstallRoots("lando-uninstall-platform-helpers-");
     try {
-      const linuxOnlyPath = join(roots.root, "linux-only-helper");
-      const options = sandboxUninstallOptions(roots, {
-        cgroupsDelegatePath: linuxOnlyPath,
-        socketProxyUnitPaths: [linuxOnlyPath],
-        socketProxyPolkitPath: linuxOnlyPath,
-        exists: (path) => {
-          if (path === linuxOnlyPath) throw new Error("Linux helper path was probed");
-          return existsSync(path);
-        },
-      });
-      const plan = await buildUninstallPlan(options, "keep-data", platform);
-      expect(plan.some((step) => step.id === "cgroups-delegate")).toBe(false);
-      expect(plan.some((step) => step.id === "socket-proxy-helper")).toBe(false);
-      if (platform === "win32") {
-        expect(plan.find((step) => step.id === "shell-entries")).toMatchObject({
-          target: "PowerShell profiles",
-          status: "manual",
-        });
-      }
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-});
-describe("uninstall cgroups delegation drop-in", () => {
-  test("matching delegate.conf is owned and removed", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-delegate-match-");
-    try {
-      writeFileSync(roots.cgroupsDelegatePath, CGROUPS_DELEGATE_CONF_CONTENT);
-
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            keepData: true,
-          }),
-        ),
-      );
-
-      expect(result.failed).toBe(false);
-      expect(existsSync(roots.cgroupsDelegatePath)).toBe(false);
-      expect(result.steps.find((step) => step.id === "cgroups-delegate")).toMatchObject({
-        status: "owned",
-        outcome: "completed",
-        target: roots.cgroupsDelegatePath,
-      });
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-
-  test("echo-written delegate.conf is owned and removed", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-delegate-echo-");
-    try {
-      const echoed = spawnSync("/bin/sh", ["-c", `echo '${CGROUPS_DELEGATE_CONF_CONTENT}'`], {
-        encoding: "buffer",
-      });
-      expect(echoed.status).toBe(0);
-      const echoWritten = echoed.stdout;
-      expect(echoWritten.toString("utf8")).not.toBe(CGROUPS_DELEGATE_CONF_CONTENT);
-      writeFileSync(roots.cgroupsDelegatePath, echoWritten);
-
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            keepData: true,
-          }),
-        ),
-      );
-
-      expect(result.failed).toBe(false);
-      expect(existsSync(roots.cgroupsDelegatePath)).toBe(false);
-      expect(result.steps.find((step) => step.id === "cgroups-delegate")).toMatchObject({
-        status: "owned",
-        outcome: "completed",
-        target: roots.cgroupsDelegatePath,
-      });
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-
-  test("owned drop-in unlink EACCES fails the step", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-delegate-eacces-");
-    try {
-      const echoed = spawnSync("/bin/sh", ["-c", `echo '${CGROUPS_DELEGATE_CONF_CONTENT}'`], {
-        encoding: "buffer",
-      });
-      expect(echoed.status).toBe(0);
-      writeFileSync(roots.cgroupsDelegatePath, echoed.stdout);
-
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            keepData: true,
-            remove: async (path: string) => {
-              if (path === roots.cgroupsDelegatePath) {
-                const error = new Error(
-                  `EACCES: permission denied, unlink '${path}'`,
-                ) as NodeJS.ErrnoException;
-                error.code = "EACCES";
-                throw error;
-              }
-              rmSync(path, { recursive: true, force: true });
-            },
-          }),
-        ),
-      );
-
-      expect(result.failed).toBe(true);
-      expect(existsSync(roots.cgroupsDelegatePath)).toBe(true);
-      const step = result.steps.find((entry) => entry.id === "cgroups-delegate");
-      expect(step).toMatchObject({
-        status: "owned",
-        outcome: "failed",
-      });
-      expect(step?.error).toMatch(/EACCES/u);
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-
-  test("different delegate.conf content is not deleted", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-delegate-other-");
-    try {
-      writeFileSync(roots.cgroupsDelegatePath, "[Service]\nDelegate=cpu\n");
-
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            keepData: true,
-          }),
-        ),
-      );
-
-      expect(existsSync(roots.cgroupsDelegatePath)).toBe(true);
-      expect(result.steps.find((step) => step.id === "cgroups-delegate")).toMatchObject({
-        status: "user-owned",
-        outcome: "manual",
-      });
-    } finally {
-      rmSync(roots.root, { recursive: true, force: true });
-    }
-  });
-
-  test("missing delegate.conf is skipped", async () => {
-    const roots = makeUninstallRoots("lando-uninstall-delegate-missing-");
-    try {
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            keepData: true,
-          }),
-        ),
-      );
-
-      expect(result.steps.find((step) => step.id === "cgroups-delegate")).toMatchObject({
-        status: "skipped",
-        outcome: "skipped",
+      const plan = await buildUninstallPlan(sandboxUninstallOptions(roots), "keep-data", "win32");
+      expect(plan.find((step) => step.id === "shell-entries")).toMatchObject({
+        target: "PowerShell profiles",
+        status: "manual",
       });
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
@@ -868,6 +892,35 @@ describe("uninstall cgroups delegation drop-in", () => {
 });
 
 describe("uninstall shellenv profile strip", () => {
+  test("purge reports nested markers as manual without removing user text", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-shellenv-malformed-");
+    try {
+      const original = [
+        "# before",
+        LANDO_SHELLENV_BEGIN,
+        "# user text",
+        LANDO_SHELLENV_BEGIN,
+        `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
+        LANDO_SHELLENV_END,
+        "# after",
+        "",
+      ].join("\n");
+      writeFileSync(roots.shellProfilePath, original);
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, { yes: true, purge: true, listDiscoveredApps: async () => [] }),
+        ),
+      );
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(original);
+      expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
+        status: "manual",
+        outcome: "manual",
+      });
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
   test("purge strips the delimited block and keeps user lines", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-purge-");
     try {
@@ -876,7 +929,7 @@ describe("uninstall shellenv profile strip", () => {
         [
           "export USER_LINE=keep-me",
           LANDO_SHELLENV_BEGIN,
-          "export LANDO_USER_DATA_ROOT='/tmp/lando'",
+          `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
           'export PATH="${LANDO_USER_DATA_ROOT}/bin:${PATH}"',
           LANDO_SHELLENV_END,
           "export AFTER=still-here",
@@ -901,6 +954,42 @@ describe("uninstall shellenv profile strip", () => {
       expect(rewritten).not.toContain(LANDO_SHELLENV_BEGIN);
       expect(rewritten).not.toContain(LANDO_SHELLENV_END);
       expect(rewritten).not.toContain("LANDO_USER_DATA_ROOT");
+      expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
+        status: "owned",
+        outcome: "completed",
+      });
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["fish", (root: string) => `set -gx LANDO_USER_DATA_ROOT '${root}'`],
+    ["csh", (root: string) => `setenv LANDO_USER_DATA_ROOT '${root}';`],
+  ])("purge strips this install's %s block and keeps another data root's", async (_shell, assignment) => {
+    const roots = makeUninstallRoots("lando-uninstall-shellenv-dialect-");
+    try {
+      const foreign = [LANDO_SHELLENV_BEGIN, assignment("/elsewhere/lando"), LANDO_SHELLENV_END];
+      writeFileSync(
+        roots.shellProfilePath,
+        [
+          "# user line",
+          LANDO_SHELLENV_BEGIN,
+          assignment(roots.userDataRoot),
+          LANDO_SHELLENV_END,
+          ...foreign,
+          "",
+        ].join("\n"),
+      );
+
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, { yes: true, purge: true, listDiscoveredApps: async () => [] }),
+        ),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(["# user line", ...foreign, ""].join("\n"));
       expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
         status: "owned",
         outcome: "completed",
@@ -948,7 +1037,7 @@ describe("uninstall shellenv profile strip", () => {
     const unreadable = join(roots.root, "unreadable.rc");
     const block = [
       LANDO_SHELLENV_BEGIN,
-      "export LANDO_USER_DATA_ROOT='/tmp/lando'",
+      `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
       LANDO_SHELLENV_END,
       "",
     ].join("\n");
@@ -1000,6 +1089,12 @@ describe("uninstall shellenv profile strip", () => {
       expect(result.steps.find((step) => step.id === "shell-entries")).toMatchObject({
         outcome: "manual",
       });
+      for (const id of ["install-record", "user-data-root"]) {
+        expect(result.steps.find((step) => step.id === id)).toMatchObject({
+          status: "owned",
+          outcome: "manual",
+        });
+      }
       expect(existsSync(record)).toBe(true);
       expect(existsSync(binary)).toBe(false);
     } finally {
@@ -1054,6 +1149,7 @@ describe("uninstall shellenv profile strip", () => {
       expect(existsSync(roots.userDataRoot)).toBe(false);
       expect(readFileSync(legacy, "utf8")).toBe("legacy executable");
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
+        status: "owned",
         outcome: "completed",
       });
       expect(result.steps.filter((step) => step.outcome === "completed").at(-1)?.id).toBe("install-record");
@@ -1173,20 +1269,27 @@ describe("uninstall shellenv profile strip", () => {
     }
   });
 
-  test("defaultPosixShellProfilePath prefers LANDO_SHELL_PROFILE when set", () => {
+  test("defaultShellProfilePath prefers LANDO_SHELL_PROFILE when set", () => {
     expect(
-      defaultPosixShellProfilePath({
-        LANDO_SHELL_PROFILE: "/tmp/custom.rc",
-        HOME: "/home/me",
-        SHELL: "/bin/bash",
-      }),
+      defaultShellProfilePath(
+        {
+          LANDO_SHELL_PROFILE: "/tmp/custom.rc",
+          HOME: "/home/me",
+          SHELL: "/bin/bash",
+        },
+        () => false,
+      ),
     ).toBe("/tmp/custom.rc");
   });
 
-  test("defaultPosixShellProfilePath falls back to the shell-specific default profile", () => {
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me", SHELL: "/bin/zsh" })).toBe("/home/me/.zshrc");
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me", SHELL: "/bin/bash" })).toBe("/home/me/.bashrc");
-    expect(defaultPosixShellProfilePath({ HOME: "/home/me" })).toBe("/home/me/.profile");
+  test("defaultShellProfilePath falls back to the shell-specific default profile", () => {
+    expect(defaultShellProfilePath({ HOME: "/home/me", SHELL: "/bin/zsh" }, () => false)).toBe(
+      "/home/me/.zshrc",
+    );
+    expect(defaultShellProfilePath({ HOME: "/home/me", SHELL: "/bin/bash" }, () => false)).toBe(
+      "/home/me/.bashrc",
+    );
+    expect(defaultShellProfilePath({ HOME: "/home/me" }, () => false)).toBe("/home/me/.profile");
   });
 
   test("purge strips LANDO_SHELL_PROFILE when that env is set", async () => {
@@ -1197,7 +1300,7 @@ describe("uninstall shellenv profile strip", () => {
     const original = [
       "export USER_LINE=keep-me",
       LANDO_SHELLENV_BEGIN,
-      "export LANDO_USER_DATA_ROOT='/tmp/lando'",
+      `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
       LANDO_SHELLENV_END,
       "export AFTER=still-here",
       "",
@@ -1218,14 +1321,6 @@ describe("uninstall shellenv profile strip", () => {
           userDataRoot: roots.userDataRoot,
           userCacheRoot: roots.userCacheRoot,
           userConfRoot: roots.userConfRoot,
-          cgroupsDelegatePath: roots.cgroupsDelegatePath,
-          socketProxyUnitPaths: [
-            join(roots.socketProxyUnitDir, "lando-proxy-http.socket"),
-            join(roots.socketProxyUnitDir, "lando-proxy-http.service"),
-            join(roots.socketProxyUnitDir, "lando-proxy-https.socket"),
-            join(roots.socketProxyUnitDir, "lando-proxy-https.service"),
-          ],
-          socketProxyPolkitPath: roots.socketProxyPolkitPath,
           yes: true,
           purge: true,
           listDiscoveredApps: async () => [],
@@ -1261,7 +1356,7 @@ describe("uninstall shellenv profile strip", () => {
       [
         "export USER_LINE=keep-me",
         LANDO_SHELLENV_BEGIN,
-        "export LANDO_USER_DATA_ROOT='/tmp/lando'",
+        `export LANDO_USER_DATA_ROOT='${roots.userDataRoot}'`,
         LANDO_SHELLENV_END,
         "",
       ].join("\n"),
@@ -1280,14 +1375,6 @@ describe("uninstall shellenv profile strip", () => {
           userDataRoot: roots.userDataRoot,
           userCacheRoot: roots.userCacheRoot,
           userConfRoot: roots.userConfRoot,
-          cgroupsDelegatePath: roots.cgroupsDelegatePath,
-          socketProxyUnitPaths: [
-            join(roots.socketProxyUnitDir, "lando-proxy-http.socket"),
-            join(roots.socketProxyUnitDir, "lando-proxy-http.service"),
-            join(roots.socketProxyUnitDir, "lando-proxy-https.socket"),
-            join(roots.socketProxyUnitDir, "lando-proxy-https.service"),
-          ],
-          socketProxyPolkitPath: roots.socketProxyPolkitPath,
           yes: true,
           purge: true,
           listDiscoveredApps: async () => [],
@@ -1309,19 +1396,28 @@ describe("uninstall shellenv profile strip", () => {
     }
   });
 
-  test("stripLandoShellenvBlock is a no-op when the delimiters are absent", () => {
-    expect(stripLandoShellenvBlock("export FOO=1\n")).toEqual({
-      content: "export FOO=1\n",
-      stripped: false,
-    });
-  });
-
-  test("stripLandoShellenvBlock is a no-op when BEGIN has no matching END", () => {
-    const content = `${LANDO_SHELLENV_BEGIN}\nexport FOO=1\n`;
-    expect(stripLandoShellenvBlock(content)).toEqual({
-      content,
-      stripped: false,
-    });
+  test("discovery failure detail avoids a doubled period when the error ends with a period", async () => {
+    const roots = makeUninstallRoots("lando-uninstall-discovery-period-");
+    try {
+      const result = await Effect.runPromise(
+        uninstall(
+          sandboxUninstallOptions(roots, {
+            dryRun: true,
+            purge: true,
+            listDiscoveredApps: async () => {
+              throw new Error("Cannot query runtime; retry.");
+            },
+          }),
+        ),
+      );
+      const step = result.steps.find((entry) => entry.id === "running-apps");
+      expect(step?.detail).toBe(
+        "Cannot verify whether Lando apps are running; discovery failed: Cannot query runtime; retry. Uninstall cannot proceed safely.",
+      );
+      expect(step?.detail).not.toContain("retry..");
+    } finally {
+      rmSync(roots.root, { recursive: true, force: true });
+    }
   });
 });
 

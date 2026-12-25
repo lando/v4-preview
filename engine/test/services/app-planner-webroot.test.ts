@@ -6,13 +6,14 @@ import {
   ServiceName,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Option, Schema } from "effect";
+import { PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { composeExtendedServiceType } from "../../src/services/extends.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
-import { literalTestLandofile } from "../compiled-landofile.ts";
+import { compileTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const APP_ROOT = process.cwd();
 const plan = (service: typeof ServiceConfig.Encoded) => {
@@ -21,9 +22,10 @@ const plan = (service: typeof ServiceConfig.Encoded) => {
     runtime: 4,
     services: { web: { home: false, certs: false, ...service } },
   });
-  return Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(literalTestLandofile(landofile, APP_ROOT), TestRuntimeProvider.capabilities),
-  ).pipe(Effect.provide(AppPlannerLayer.layer));
+  return Effect.gen(function* () {
+    const compiled = yield* compileTestLandofile(landofile, APP_ROOT);
+    return yield* planWithCapabilities(compiled, TestRuntimeProvider.capabilities);
+  }).pipe(Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))));
 };
 
 test.each([
@@ -66,7 +68,7 @@ test("Ruby preserves authored nested context and cwd through the complete planne
   expect(web?.environment.LANDO_WEBROOT).toBe("/site/frontend/public");
   expect(web?.extensions["lando-service-ruby"]).toMatchObject({ webroot: "/site/frontend/public" });
   expect(String(web?.workingDirectory)).toBe("/site");
-  expect(web?.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+  expect(web?.command).toEqual(["tail", "-f", "/dev/null"]);
 });
 
 test("Ruby omits only implicit context when the app mount is disabled", async () => {
@@ -97,39 +99,45 @@ test.each(["php:8.3", "nginx", "apache", "static:nginx", "tomcat"])(
   },
 );
 
-test.each([undefined, null, 7, ""])("does not accept invalid feature declaration %j", async (webroot) => {
-  // Given a custom type, not a built-in language identifier.
-  const exit = await Effect.runPromiseExit(
-    Effect.gen(function* () {
-      const registry = yield* PluginRegistry;
-      const type: ServiceType = {
-        id: "custom-context",
-        name: "custom-context",
-        base: "l337",
-        schema: Schema.Unknown,
-        resolve: (input) =>
-          Effect.succeed({
-            base: "l337",
-            normalizedConfig: input.service,
-            features: [{ id: "custom.marker", config: { webroot } }],
+test.each([undefined, null, 7, "", "public"])(
+  "does not infer support from feature config %j",
+  async (webroot) => {
+    // Given a custom type, not a built-in language identifier.
+    const exit = await Effect.runPromiseExit(
+      Effect.gen(function* () {
+        const registry = yield* PluginRegistry;
+        const type: ServiceType = {
+          id: "custom-context",
+          name: "custom-context",
+          base: "l337",
+          schema: Schema.Unknown,
+          resolve: (input) =>
+            Effect.succeed({
+              base: "l337",
+              normalizedConfig: input.service,
+              features: [{ id: "custom.marker", config: { webroot } }],
+            }),
+        };
+        // When
+        return yield* plan({ type: type.id, image: "busybox", webroot: "public" }).pipe(
+          Effect.provideService(PluginRegistry, {
+            ...registry,
+            loadServiceType: () => Effect.succeed(type),
+            loadServiceFeature: () =>
+              Effect.succeed({
+                pluginId: "test",
+                definition: { id: "custom.marker", priority: 900, apply: () => Effect.void },
+              }),
           }),
-      };
-      // When
-      return yield* plan({ type: type.id, image: "busybox", webroot: "public" }).pipe(
-        Effect.provideService(PluginRegistry, {
-          ...registry,
-          loadServiceType: () => Effect.succeed(type),
-          loadServiceFeature: () =>
-            Effect.succeed({ id: "custom.marker", priority: 900, apply: () => Effect.void }),
-        }),
-      );
-    }).pipe(Effect.provide(PluginRegistryLayer.layer)),
-  );
-  // Then
-  expect(Exit.isFailure(exit)).toBe(true);
-  if (!Exit.isFailure(exit)) throw new Error("Expected declaration rejection");
-  expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toBeInstanceOf(LandofileValidationError);
-});
+        );
+      }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    // Then
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) throw new Error("Expected declaration rejection");
+    expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toBeInstanceOf(LandofileValidationError);
+  },
+);
 
 test.each(["python:3.12", "ruby:3.3"])(
   "an inherited supporting feature handles a %s root without changing language policy",
@@ -174,27 +182,31 @@ test.each(["python:3.12", "ruby:3.3"])(
           Effect.provideService(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(composed),
-            loadServiceFeature: (id) =>
+            loadServiceFeature: (id, requestedBy) =>
               id === "custom.root"
                 ? Effect.succeed({
-                    id,
-                    priority: 900,
-                    schema: Schema.Unknown,
-                    apply: (ctx) =>
-                      Effect.sync(() => {
-                        const config = Schema.decodeUnknownSync(
-                          Schema.Struct({
-                            webroot: Schema.String,
-                            env: Schema.String,
-                            command: Schema.Array(Schema.String),
-                          }),
-                        )(ctx.config);
-                        ctx.addEnv(config.env, config.webroot);
-                        ctx.setCommand(config.command);
-                        ctx.addExtension("custom.root", { webroot: config.webroot });
-                      }),
+                    pluginId: "test",
+                    definition: {
+                      id,
+                      priority: 900,
+                      schema: Schema.Unknown,
+                      validateEffective: () => Effect.succeed({ handledServiceFields: ["webroot"] }),
+                      apply: (ctx) =>
+                        Effect.sync(() => {
+                          const config = Schema.decodeUnknownSync(
+                            Schema.Struct({
+                              webroot: Schema.String,
+                              env: Schema.String,
+                              command: Schema.Array(Schema.String),
+                            }),
+                          )(ctx.config);
+                          ctx.addEnv(config.env, config.webroot);
+                          ctx.setCommand(config.command);
+                          ctx.addExtension("custom.root", { webroot: config.webroot });
+                        }),
+                    },
                   })
-                : registry.loadServiceFeature(id),
+                : registry.loadServiceFeature(id, requestedBy),
           }),
         );
       }).pipe(Effect.provide(PluginRegistryLayer.layer)),
@@ -206,4 +218,30 @@ test.each(["python:3.12", "ruby:3.3"])(
     expect(web?.extensions["custom.root"]).toEqual({ webroot: "/srv/public" });
   },
 );
+test.each([
+  { image: "example.test/tomcat:fixture", webroot: "/srv/public" },
+  { image: "example.test/tomcat:fixture", webroot: "public" },
+  { build: { context: "." }, webroot: "/srv/public" },
+  { build: { context: "." }, webroot: "public" },
+])("a custom Tomcat image or build without a mount rejects webroot %j as unused", async (service) => {
+  // Given a Tomcat service with no ROOT context or LANDO_WEBROOT to receive the root.
+  // When the complete planner runs.
+  const exit = await Effect.runPromiseExit(
+    plan({ type: "tomcat", appMount: false, ...service }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+  );
+  // Then the only diagnostic is the unused-field one.
+  const error = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
+  expect(error).toBeInstanceOf(LandofileValidationError);
+  if (!(error instanceof LandofileValidationError)) throw new Error("Expected validation error");
+  expect(error.issues).toEqual([
+    {
+      path: ["services", "web", "webroot"],
+      rule: "landofile.service",
+      message: expect.stringContaining("nothing in this service uses it"),
+      suggestion: expect.any(String),
+      source: { layer: "canonical", file: `${APP_ROOT}/.lando.yml`, path: ["services", "web", "webroot"] },
+    },
+  ]);
+});
+
 import { serviceAppMount } from "@lando/sdk/schema";

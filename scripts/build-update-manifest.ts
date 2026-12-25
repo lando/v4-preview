@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
-import { Schema } from "effect";
-
 import { type UpdateChannel, UpdateManifestSchema } from "@lando/sdk/schema";
+import { Schema } from "effect";
 import { CI_PLATFORMS, releaseBinaryFileName } from "./ci-platforms.ts";
+import { RELEASE_REPOSITORY } from "./release-repository.ts";
 
 type UpdateManifest = typeof UpdateManifestSchema.Encoded;
 
 const zeroSha256 = "0".repeat(64);
-const defaultRepository = "AaronFeledy/core4";
 const defaultMinimumVersion = "4.0.0";
 
 export interface BuildUpdateManifestInput {
@@ -74,7 +72,7 @@ export const buildUpdateManifest = async ({
   released,
   minimum = defaultMinimumVersion,
   distDir = "dist",
-  repository = defaultRepository,
+  repository = RELEASE_REPOSITORY,
   allowMissingBinaries = false,
 }: BuildUpdateManifestInput): Promise<UpdateManifest> => {
   const latest = normalizeVersion(version);
@@ -123,7 +121,7 @@ const parseCliArgs = (args: ReadonlyArray<string>): WriteUpdateManifestInput => 
   let minimum = process.env.LANDO_RELEASE_UPDATE_MINIMUM;
   let distDir = "dist";
   let outputPath = "dist/update-manifest.json";
-  let repository = process.env.GITHUB_REPOSITORY ?? defaultRepository;
+  let repository = process.env.GITHUB_REPOSITORY ?? RELEASE_REPOSITORY;
   let allowMissingBinaries = process.env.LANDO_RELEASE_ALLOW_MISSING_UPDATE_BINARIES === "1";
 
   for (let index = 0; index < args.length; index += 1) {

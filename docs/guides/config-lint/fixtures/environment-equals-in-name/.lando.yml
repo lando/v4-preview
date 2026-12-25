@@ -1,0 +1,14 @@
+# lando-lint: expect-invalid environment.equals-in-name
+name: diagnostic-reason
+services:
+  web:
+    image: alpine
+    environment:
+      "EXAMPLE=": value-canary
+      app.mode-name: a=b
+tooling:
+  check:
+    service: web
+    cmd: echo ok
+    env:
+      "TOOL=": value-canary

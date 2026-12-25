@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { makeRedactionService } from "@lando/redaction/service";
-import { DateTime, Duration, Effect, Stream } from "effect";
-
 import { ProviderUnavailableError, ServiceExecError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -12,11 +10,11 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { CommandSpec, ExecTarget } from "@lando/sdk/services";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Duration, Effect, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
-import { exec, execStream } from "../src/podman/exec.ts";
+import { exec, execStream } from "../src/podman/exec-transport.ts";
 import { ContainerTransportError } from "../src/transport.ts";
-import { installNonCompensatingExecUmask } from "./support/exec-umask.ts";
 
 const ctx = {
   providerId: "podman",
@@ -34,43 +32,24 @@ beforeEach(() => {
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("exec-stdin-app");
 const serviceName = ServiceName.make("web");
-const containerName = "lando-exec-stdin-app-web";
+const containerName = "lando-exec-stdin-app--web";
 const createPath = `/containers/${containerName}/exec` as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "container-runtime/exec-stdin.test.ts",
-  runtime: 4 as const,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Exec Stdin App",
   slug: "exec-stdin-app",
   root: AbsolutePath.make("/tmp/exec-stdin-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName };
 
@@ -93,7 +72,6 @@ const makeFakeApi = () => {
       return Stream.empty;
     },
   };
-  installNonCompensatingExecUmask(api);
   return { api, calls };
 };
 
@@ -131,6 +109,27 @@ describe("podman exec user", () => {
     await runExec(fake.api, { command: ["id"] });
 
     expect(createBody(fake.calls)).not.toHaveProperty("User");
+  });
+});
+
+describe("podman exec inspect validation", () => {
+  test.each([1.5, -1, 256, "Infinity", null])("rejects malformed inspect exit %p", async (exitCode) => {
+    const fake = makeFakeApi();
+    const original = fake.api.request;
+    const api: EngineHttpApi = {
+      ...fake.api,
+      request: (request) =>
+        request.path === "/exec/exec-1/json"
+          ? Effect.succeed({ status: 200, body: JSON.stringify({ Running: false, ExitCode: exitCode }) })
+          : original === undefined
+            ? Effect.succeed({ status: 500, body: "missing fixture request" })
+            : original(request),
+    };
+    const failure = await Effect.runPromise(
+      exec(plan, target, { command: ["id"] }, { api, ctx }).pipe(Effect.flip),
+    );
+    expect(failure).toBeInstanceOf(ServiceExecError);
+    expect(failure.message).toContain("exit code");
   });
 });
 
@@ -312,7 +311,7 @@ describe("podman exec early stdin exit", () => {
     },
   );
 
-  test.each([0, 1])("returns exit %s after a trailing write/broken-pipe diagnostic", async (exitCode) => {
+  test.each([0, 1])("returns exit %d after a trailing write/broken-pipe diagnostic", async (exitCode) => {
     // Given
     const api = makeResetApi({
       exitCode,
@@ -551,75 +550,4 @@ describe("podman exec delayed output", () => {
       message: "attach stream failed",
     });
   }, 5_000);
-});
-
-describe("podman exec terminal size", () => {
-  const makeSizingApi = (resizeStatus: (started: boolean) => number) => {
-    const calls: EngineHttpRequest[] = [];
-    let started = false;
-    const api: EngineHttpApi = {
-      request: (input) =>
-        Effect.sync((): EngineHttpResponse => {
-          calls.push(input);
-          if (input.path === createPath) return { status: 201, body: JSON.stringify({ Id: "exec-1" }) };
-          if (input.path === "/exec/exec-1/json")
-            return { status: 200, body: JSON.stringify({ ExitCode: 0 }) };
-          if (input.path.startsWith("/exec/exec-1/resize?"))
-            return { status: resizeStatus(started), body: "" };
-          return { status: 500, body: `unexpected ${input.method} ${input.path}` };
-        }),
-      stream: (input) =>
-        Stream.suspend(() => {
-          calls.push(input);
-          started = true;
-          input.onResponseHead?.();
-          return Stream.fromEffect(Effect.sleep(Duration.millis(20)).pipe(Effect.as(new Uint8Array([0x6f]))));
-        }),
-    };
-    installNonCompensatingExecUmask(api);
-    return { api, calls };
-  };
-
-  const ttyCommand: CommandSpec = {
-    command: ["stty", "size"],
-    tty: true,
-    terminalSize: { columns: 160, rows: 40 },
-  };
-
-  test("sends the initial size on the start request and resizes only after the start head", async () => {
-    // Given: a runtime that rejects resize before /start, like Podman.
-    const fake = makeSizingApi((started) => (started ? 200 : 409));
-
-    // When
-    const result = await runExec(fake.api, ttyCommand);
-
-    // Then
-    expect(result.exitCode).toBe(0);
-    const paths = fake.calls.map((call) => call.path);
-    const startIndex = paths.indexOf("/exec/exec-1/start");
-    const resizeIndex = paths.indexOf("/exec/exec-1/resize?h=40&w=160");
-    expect(fake.calls[startIndex]?.body).toMatchObject({ h: 40, w: 160, ConsoleSize: [40, 160] });
-    expect(resizeIndex).toBeGreaterThan(startIndex);
-  });
-
-  test("a rejected initial resize does not fail the session", async () => {
-    // Given
-    const fake = makeSizingApi(() => 500);
-
-    // When
-    const result = await runExec(fake.api, ttyCommand);
-
-    // Then
-    expect(result).toEqual({ exitCode: 0, stdout: "o", stderr: "" });
-    expect(fake.calls.some((call) => call.path === "/exec/exec-1/resize?h=40&w=160")).toBe(true);
-  });
-
-  test("a non-TTY exec start carries no console size", async () => {
-    const fake = makeFakeApi();
-
-    await runExec(fake.api, { command: ["true"], terminalSize: { columns: 160, rows: 40 } });
-
-    const start = fake.calls.find((call) => call.path === "/exec/exec-1/start");
-    expect(start?.body).toEqual({ Detach: false, Tty: false });
-  });
 });

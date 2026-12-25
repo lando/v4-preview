@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
-
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 
 const importSpecifiersOf = (source: string): string[] =>
   Array.from(
@@ -16,9 +15,12 @@ describe("@lando/sdk/secrets import boundary", () => {
     expect(specifiers).toEqual([
       "./bounded-redaction.ts",
       "./inspection.ts",
+      "./line-merges.ts",
       "./redactor.ts",
       "./secret-names.ts",
+      "./secret-scanner.ts",
       "./transcript-redaction.ts",
+      "./url-userinfo.ts",
       "./value-redaction.ts",
     ]);
   });
@@ -28,12 +30,23 @@ describe("@lando/sdk/secrets import boundary", () => {
       "../../src/secrets/index.ts",
       "../../src/secrets/inspection.ts",
       "../../src/secrets/bounded-redaction.ts",
+      "../../src/secrets/line-merges.ts",
+      "../../src/secrets/env-placeholder.ts",
       "../../src/secrets/literal-matcher.ts",
       "../../src/secrets/payload-redactor.ts",
       "../../src/secrets/redactor-profiles.ts",
       "../../src/secrets/redactor.ts",
+      "../../src/secrets/secret-bearer.ts",
+      "../../src/secrets/secret-grammar.ts",
+      "../../src/secrets/secret-constructs.ts",
+      "../../src/secrets/secret-lexeme.ts",
       "../../src/secrets/secret-names.ts",
+      "../../src/secrets/secret-scanner.ts",
+      "../../src/secrets/secret-value-mask.ts",
+      "../../src/secrets/secret-value-view.ts",
+      "../../src/secrets/secret-yaml-key.ts",
       "../../src/secrets/transcript-redaction.ts",
+      "../../src/secrets/url-userinfo.ts",
       "../../src/secrets/value-redaction.ts",
     ]) {
       const source = await readFile(new URL(file, import.meta.url), "utf8");

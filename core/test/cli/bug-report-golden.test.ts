@@ -54,7 +54,7 @@ const diagnosticGoldenErrors = [
     service: "web",
     keyPath: "deploy.replicas",
   },
-  { ...failure, _tag: "RecipePostInitError", recipe: "drupal", exitCode: 1 },
+  { ...failure, _tag: "RecipeError", recipe: "drupal" },
 ];
 
 describe("human diagnostic goldens", () => {

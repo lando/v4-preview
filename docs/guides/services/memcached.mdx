@@ -2,7 +2,7 @@
 id: memcached
 provider: test
 timeout: 90000
-tags: [beta, docs, memcached, service]
+tags: [docs, memcached, service]
 ---
 
 # Add Memcached
@@ -46,6 +46,71 @@ The Landofile above declares `memcached-tool` as an app tooling alias. Run it af
 ```sh
 lando memcached-tool stats
 ```
+
+## Change the port
+
+Set `port:` to move the daemon's listener, healthcheck, and endpoint together:
+
+```yaml
+services:
+  cache:
+    type: memcached
+    port: 11212
+```
+
+Lando starts `memcached` with `-p 11212`. Other services connect to
+`cache:11212`. Memcached has no daemon-native port environment variable.
+Update any tooling that hardcodes `11211` when you move the port.
+
+To add daemon flags without replacing Lando's launcher, use
+[`extraArgs:`](./extra-args.mdx):
+
+```yaml
+services:
+  cache:
+    type: memcached
+    port: 11212
+    extraArgs:
+      - -m
+      - "64"
+```
+
+Lando keeps `-p` for the planned port, then appends your list. Do not put `-p`
+or `--port` in `extraArgs:`; set `port:` instead.
+
+If you author `command:`, use `[memcached, -p, "{{ service.port }}"]` to pass
+the [planned port](../landofile/expressions.mdx#your-services-own-port).
+An authored `entrypoint:` still receives Lando's command
+with `-p` and must execute the supplied command and arguments. See
+[Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start).
+
+Apply the change with `lando rebuild`.
+
+  <Scenario id="custom-port" render={false} reason="Plan a non-default Memcached listen port">
+    <Step name="plan-port">
+      <UseFixture name="memcached-port" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*11212" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="tcp-probe-minimal-image" layer="e2e" timeout={300000} render={false} reason="Catalog TCP dial readiness works on an image with no bash, nc, or shell">
+    <Step name="start-minimal">
+      <UseFixture name="memcached-minimal-image" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\"name\":\\s*\"cache\"[^{}]*\"state\":\\s*\"ready\")" } }} />
+    </Step>
+    <Hidden reason="The scratch image has no bash, nc, or sh, so only the helper dial can pass">
+      <Step name="assert-minimal-tools">
+        <Verify command="lando exec cache -- bash -c true" expectExit={127} />
+        <Verify command="lando exec cache -- nc -h" expectExit={127} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-minimal">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ## Pin a version
 

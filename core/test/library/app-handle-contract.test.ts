@@ -6,19 +6,17 @@
  * `tcp` endpoint, never an `http` route) so `app.start()` never auto-starts the
  * global proxy or touches a real provider/file-sync backend.
  */
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { currentTestPlan } from "../_support/value-contracts.ts";
 
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Layer, Stream } from "effect";
-
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
   PortablePath,
@@ -35,11 +33,22 @@ import {
 } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { AppResolveError, ComposeKeyRejectedError, LandofileLoadOutsideRootError } from "@lando/sdk/errors";
+import { definePlugin } from "@lando/sdk/plugins";
+import { PluginManifest } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeScenarioProvider } from "../../src/testing/scenario-provider.ts";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
+import { currentTestPlan } from "../_support/value-contracts.ts";
 
 const testProvider = makeScenarioProvider();
 const testProviderLayers = [
@@ -51,74 +60,58 @@ const testProviderLayers = [
 // A single `redis` service keeps the plan route-free (tcp endpoint), so
 // `app.start()` performs no global-service auto-start and no file-sync work.
 const landofileYaml = (name = "embedded-app"): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  cache:\n    type: redis\n    primary: true\n`;
+  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: cache\nservices:\n  cache:\n    type: redis\n`;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-06-22T00:00:00Z"),
-  source: "app-handle-contract.test",
-  runtime: 4 as const,
-};
-
-const cacheService: ServicePlan = {
+const cacheService: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("cache"),
   type: "redis",
   provider: ProviderId.make(TestRuntimeProvider.id),
-  primary: true,
   artifact: { kind: "ref", ref: "redis:latest" },
   command: [],
-  environment: {},
-  mounts: [],
-  endpoints: [{ _tag: "internal", port: 6379, protocol: "tcp", name: "redis" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-
-const planWithFileSync = (root: string): AppPlan => ({
-  id: AppId.make("embedded-app"),
-  name: "embedded-app",
-  slug: "embedded-app",
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make(TestRuntimeProvider.id),
-  services: {
-    [cacheService.name]: {
-      ...cacheService,
-      mounts: [
-        {
-          type: "bind",
-          source: AbsolutePath.make(root),
-          target: PortablePath.make("/app"),
-          readOnly: false,
-          realization: "accelerated",
-          role: "app",
-          excludes: [],
-          includes: [],
-          mountKey: "app-mount",
-        },
-      ],
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [
-    {
-      engineId: "test",
-      session: {
-        app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
-        service: ServiceName.make("cache"),
-        mountKey: "app-mount",
-        source: AbsolutePath.make(root),
-        target: { _tag: "volume", name: "embedded-app-cache-app-mount", path: PortablePath.make("/app") },
-        mode: "two-way-safe",
-        excludes: [".git"],
-      },
-    },
-  ],
-  metadata,
-  extensions: {},
+  endpoints: [{ kind: "internal", port: 6379, protocol: "tcp", name: "redis" }],
 });
+
+const planWithFileSync = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("embedded-app"),
+    name: "embedded-app",
+    slug: "embedded-app",
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make(TestRuntimeProvider.id),
+    services: {
+      [cacheService.name]: makeServicePlanFixture({
+        ...cacheService,
+        mounts: [
+          {
+            type: "bind",
+            source: AbsolutePath.make(root),
+            target: PortablePath.make("/app"),
+            readOnly: false,
+            realization: "accelerated",
+            role: "app",
+            excludes: [],
+            includes: [],
+            mountKey: "app-mount",
+          },
+        ],
+      }),
+    },
+    fileSync: [
+      {
+        engineId: "test",
+        session: {
+          app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
+          service: ServiceName.make("cache"),
+          mountKey: "app-mount",
+          source: AbsolutePath.make(root),
+          target: { _tag: "volume", name: "embedded-app-cache-app-mount", path: PortablePath.make("/app") },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+    primaryService: undefined,
+  });
 
 const makeTrackingFileSyncEngine = (): {
   readonly engine: FileSyncEngineShape;
@@ -231,6 +224,23 @@ describe("@lando/core App-handle library contract", () => {
       expect(result.logsStream).toBe("function");
       expect(result.eventsStream).toBe("function");
       expect(result.logsIsStream).toBe(true);
+    });
+  });
+
+  test("a retained runtime resolves a relative cwd against the supplied invocation, not the process", async () => {
+    await withTwoTempApps(async (_left, right) => {
+      const id = await Effect.runPromise(
+        Effect.scoped(
+          openLandoRuntime({
+            cwd: basename(right),
+            plugins: { policy: "bundled-only", layers: testProviderLayers },
+          }).pipe(
+            Effect.flatMap((runtime) => runtime.app()),
+            Effect.map((app) => String(app.id)),
+          ),
+        ).pipe(Effect.provideService(CliInvocation, { ...processInvocationContext(), cwd: dirname(right) })),
+      );
+      expect(id).toBe("other-app");
     });
   });
 
@@ -392,10 +402,33 @@ describe("@lando/core App-handle library contract", () => {
   test("runtime-scope close tears down App-handle start resources", async () => {
     await withTempApp(async (dir) => {
       const tracking = makeTrackingFileSyncEngine();
+      const manifest = Schema.decodeUnknownSync(PluginManifest)({
+        name: "@test/app-handle-sync",
+        version: "1.0.0",
+        api: 4,
+        contributes: {
+          fileSyncEngines: [
+            {
+              id: tracking.engine.id,
+              supports: { platform: ["linux", "darwin", "win32"] },
+              capabilities: tracking.engine.capabilities,
+            },
+          ],
+        },
+      });
+      const entry = definePlugin({
+        name: manifest.name,
+        manifest,
+        fileSyncEngines: new Map([
+          [tracking.engine.id, { make: () => Layer.succeed(FileSyncEngine, tracking.engine) }],
+        ]),
+      });
+      const baseProvider = makeTestRuntimeProvider();
       const acceleratedProvider = RuntimeProvider.of({
-        ...TestRuntimeProvider,
+        ...baseProvider,
+        capabilities: { ...baseProvider.capabilities, fileSyncTargets: "prepared-volume" },
         inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
-        prepareFileSyncTargets: (syncPlan: AppPlan) =>
+        prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
           Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
       });
       const activeSessions = await Effect.runPromise(
@@ -403,16 +436,13 @@ describe("@lando/core App-handle library contract", () => {
           openLandoRuntime({
             plugins: {
               policy: "bundled-only",
+              manifests: [{ manifest, entry }],
               layers: [
                 Layer.succeed(RuntimeProvider, acceleratedProvider),
                 Layer.succeed(
                   RuntimeProviderRegistry,
-                  RuntimeProviderRegistry.of({
-                    resolveAppliedPlan: () => Effect.succeed(undefined),
-                    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                    appliedPlansFor: () => Effect.succeed([]),
+                  makeTestRuntimeProviderRegistry({
                     list: Effect.succeed([ProviderId.make(acceleratedProvider.id)]),
-                    capabilities: Effect.succeed(acceleratedProvider.capabilities),
                     select: () => Effect.succeed(acceleratedProvider),
                   }),
                 ),
@@ -421,7 +451,6 @@ describe("@lando/core App-handle library contract", () => {
                   AppPlanner,
                   AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(planWithFileSync(dir))) }),
                 ),
-                Layer.succeed(FileSyncEngine, FileSyncEngine.of(tracking.engine)),
               ],
             },
           }).pipe(

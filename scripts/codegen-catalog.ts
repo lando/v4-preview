@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-export type CodegenOwnership = "committed-pin" | "committed-workflow" | "derived";
+export type CodegenOwnership = "committed-pin" | "derived";
 export type CodegenWorkspace = "repo" | "core";
 
 export type CodegenCatalogEntry = {
@@ -16,8 +16,22 @@ export type CodegenCommand = {
   readonly cwd: string;
 };
 
+/**
+ * Generated module every generator reaches through `@lando/sdk/schema`. The catalog
+ * rewrites it in place, so a generator that imports the SDK while that write is in
+ * flight can observe a truncated module. `groupCodegenWaves` therefore runs this
+ * entry alone in the first wave, ahead of every other entry.
+ */
+export const CODEGEN_FOUNDATION_ID = "core-service-env-catalog";
+
 /** Ordered source of truth for codegen execution and output ownership. */
 export const CODEGEN_CATALOG = [
+  {
+    id: "author-dependency-worker",
+    ownership: "derived",
+    script: "build-author-dependency-worker.ts",
+    workspace: "repo",
+  },
   {
     id: "build-guide-scenarios",
     ownership: "derived",
@@ -31,16 +45,25 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    dependsOn: ["bundled-plugins", "bundled-recipes"],
+    id: "recipe-fixtures",
+    ownership: "derived",
+    script: "build-recipe-fixtures.ts",
+    workspace: "repo",
+  },
+  {
     // Imports every bundled plugin, including their mutagen and PHP msmtp pins and the
     // provider-image pins that `@lando/container-runtime` re-exports.
     // Without these edges pin generators and importers run in the same
     // wave and the import can observe the file mid-truncation (`Bun.write` is
     // not atomic), which surfaces as `JSON Parse error: Unexpected EOF`.
     dependsOn: [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
       "tomcat-catalog",
+      "node-releases",
       "provider-images",
     ],
     id: "bundled-plugins",
@@ -49,17 +72,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports `@lando/sdk/schema`, which re-exports generated/core-service-env.ts.
-    // Sharing a wave with that catalog writer lets the import observe a truncated
-    // file (`Bun.write` is not atomic).
-    dependsOn: ["core-service-env-catalog"],
     id: "mutagen-versions",
     ownership: "committed-pin",
     script: "build-mutagen-versions.ts",
     workspace: "repo",
   },
   {
-    dependsOn: ["core-service-env-catalog"],
     id: "docker-cli-versions",
     ownership: "committed-pin",
     script: "build-docker-cli-versions.ts",
@@ -72,9 +90,21 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "github-actions-pins",
+    ownership: "committed-pin",
+    script: "build-github-actions-pins.ts",
+    workspace: "repo",
+  },
+  {
     id: "tomcat-catalog",
     ownership: "derived",
     script: "build-tomcat-catalog.ts",
+    workspace: "repo",
+  },
+  {
+    id: "node-releases",
+    ownership: "derived",
+    script: "build-node-releases.ts",
     workspace: "repo",
   },
   {
@@ -96,23 +126,20 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    // Imports `@lando/sdk/schema`, which re-exports generated/core-service-env.ts.
-    // Sharing a wave with that catalog writer lets the import observe a truncated
-    // file (`Bun.write` is not atomic), which surfaces as a syntax error on the
-    // slowest runner.
-    dependsOn: ["core-service-env-catalog"],
-    id: "bootstrap-layers",
+    id: "bundled-templates",
     ownership: "derived",
-    script: "build-bootstrap-layers.ts",
+    script: "build-bundled-templates.ts",
     workspace: "repo",
   },
   {
     // Also imports every bundled plugin; see `bundled-plugins`.
     dependsOn: [
+      "author-dependency-worker",
       "mutagen-versions",
       "docker-cli-versions",
       "php-msmtp-pins",
       "tomcat-catalog",
+      "node-releases",
       "provider-images",
     ],
     id: "setup-plugin-flags",
@@ -121,18 +148,24 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "bundled-command-descriptors",
+    ownership: "derived",
+    script: "build-bundled-command-descriptors.ts",
+    workspace: "repo",
+    dependsOn: ["bundled-plugins", "setup-plugin-flags"],
+  },
+  {
+    id: "config-key-candidates",
+    ownership: "derived",
+    script: "build-config-key-candidates.ts",
+    workspace: "repo",
+  },
+  {
     id: "mcp-allowlist",
     ownership: "derived",
     script: "build-mcp-allowlist.ts",
     workspace: "repo",
-    dependsOn: ["setup-plugin-flags"],
-  },
-  {
-    id: "host-proxy-allowlist",
-    ownership: "derived",
-    script: "build-host-proxy-allowlist.ts",
-    workspace: "repo",
-    dependsOn: ["setup-plugin-flags", "mcp-allowlist"],
+    dependsOn: ["setup-plugin-flags", "bundled-command-descriptors"],
   },
   {
     id: "core-service-env-catalog",
@@ -141,23 +174,20 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "sdk-declarations",
+    ownership: "derived",
+    script: "build-sdk-declarations.ts",
+    workspace: "repo",
+  },
+  {
     // Bake the runtime catalog before command modules import the bootstrap layers.
-    dependsOn: ["core-service-env-catalog"],
+    dependsOn: ["author-dependency-worker"],
     id: "schema-deprecations",
     ownership: "derived",
     script: "build-schema-deprecations.ts",
     workspace: "repo",
   },
   {
-    id: "command-registry-manifest",
-    ownership: "derived",
-    script: "build-command-registry-manifest.ts",
-    workspace: "core",
-    dependsOn: ["setup-plugin-flags", "mcp-allowlist", "schema-deprecations"],
-  },
-  {
-    // Imports `@lando/sdk/schema`; see `bootstrap-layers`.
-    dependsOn: ["core-service-env-catalog"],
     id: "compiled-decoders",
     ownership: "derived",
     script: "build-compiled-decoders.ts",
@@ -169,14 +199,13 @@ export const CODEGEN_CATALOG = [
     script: "build-schema-snapshot.ts",
     workspace: "repo",
     dependsOn: [
+      "bundled-command-descriptors",
       "bundled-plugins",
       "bundled-recipes",
-      "bootstrap-layers",
+      "bundled-templates",
       "setup-plugin-flags",
       "mcp-allowlist",
-      "host-proxy-allowlist",
-      "core-service-env-catalog",
-      "command-registry-manifest",
+      "schema-deprecations",
     ],
   },
   {
@@ -184,7 +213,7 @@ export const CODEGEN_CATALOG = [
     ownership: "derived",
     script: "build-command-reference.ts",
     workspace: "repo",
-    dependsOn: ["command-registry-manifest"],
+    dependsOn: ["setup-plugin-flags", "bundled-plugins", "bundled-command-descriptors"],
   },
   {
     id: "compose-key-matrix",
@@ -194,10 +223,35 @@ export const CODEGEN_CATALOG = [
   },
   {
     // Imports @lando/service-lando and its PHP msmtp pins; see `bundled-plugins`.
-    dependsOn: ["php-msmtp-pins", "tomcat-catalog"],
+    dependsOn: ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
     id: "service-type-reference",
     ownership: "derived",
     script: "build-service-type-reference.ts",
+    workspace: "repo",
+  },
+  {
+    dependsOn: ["php-msmtp-pins", "tomcat-catalog", "node-releases"],
+    id: "service-listener-reference",
+    ownership: "derived",
+    script: "build-service-listener-reference.ts",
+    workspace: "repo",
+  },
+  {
+    id: "config-lint-rule-reference",
+    ownership: "derived",
+    script: "build-config-lint-rule-reference.ts",
+    workspace: "repo",
+  },
+  {
+    id: "warning-code-reference",
+    ownership: "derived",
+    script: "build-warning-code-reference.ts",
+    workspace: "repo",
+  },
+  {
+    id: "php-extension-reference",
+    ownership: "derived",
+    script: "build-php-extension-reference.ts",
     workspace: "repo",
   },
   {
@@ -207,88 +261,9 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
-    dependsOn: ["core-service-env-catalog"],
     id: "php-base-images",
     ownership: "derived",
     script: "build-php-base-images.ts",
-    workspace: "repo",
-  },
-  {
-    id: "ci-workflow",
-    ownership: "committed-workflow",
-    script: "build-ci-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "nightly-workflow",
-    ownership: "committed-workflow",
-    script: "build-nightly-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "dependency-audit-workflow",
-    ownership: "committed-workflow",
-    script: "build-dependency-audit-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "install-lifecycle-workflow",
-    ownership: "committed-workflow",
-    script: "build-install-lifecycle-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "release-workflow",
-    ownership: "committed-workflow",
-    script: "build-release-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "provider-matrix-workflow",
-    ownership: "committed-workflow",
-    script: "build-provider-matrix-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "runtime-bundle-workflow",
-    ownership: "committed-workflow",
-    script: "build-runtime-bundle-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "compose-vendor-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-compose-vendor-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "tomcat-bump-workflow",
-    ownership: "committed-workflow",
-    script: "build-tomcat-bump-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "platform-readiness-workflow",
-    ownership: "committed-workflow",
-    script: "build-platform-readiness-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "drupal-journey-workflow",
-    ownership: "committed-workflow",
-    script: "build-drupal-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "rails-journey-workflow",
-    ownership: "committed-workflow",
-    script: "build-rails-journey-workflow.ts",
-    workspace: "repo",
-  },
-  {
-    id: "workflow-performance-workflow",
-    ownership: "committed-workflow",
-    script: "build-workflow-performance-workflow.ts",
     workspace: "repo",
   },
 ] as const satisfies readonly CodegenCatalogEntry[];
@@ -311,6 +286,14 @@ export const groupCodegenWaves = (
   const knownIds = new Set(catalog.map((entry) => entry.id));
   const remaining = new Set(knownIds);
   const waves: CodegenCatalogEntry[][] = [];
+  const foundation = catalog.filter((entry) => entry.id === CODEGEN_FOUNDATION_ID);
+
+  // Every other entry implicitly depends on the foundation, so it is placed alone
+  // ahead of the dependency-ordered waves below.
+  if (foundation.length > 0) {
+    waves.push(foundation);
+    for (const entry of foundation) remaining.delete(entry.id);
+  }
 
   while (remaining.size > 0) {
     const ready = catalog.filter((entry) => {

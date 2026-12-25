@@ -26,7 +26,7 @@ const base = (): RecipeManifest => ({
   description: "PHP",
   snapshot,
   files: [{ src: "README.md", dest: "README.md" }],
-  postInit: [{ type: "gitInit" }],
+  messages: [{ text: "done" }],
   prompts: [{ name: "php", type: "text", message: "PHP version", default: "8.2" }],
 });
 
@@ -36,7 +36,7 @@ test("identical projections hash identically", () => {
   );
 });
 
-test("template, defaults, assets, files, and postInit are digest-sensitive", () => {
+test("template, defaults, assets, files, and messages are digest-sensitive", () => {
   const original = computeRecipeContentDigest(recipeContentDigestProjection(base()));
   const mutate = (patch: Partial<RecipeManifest>) =>
     computeRecipeContentDigest(recipeContentDigestProjection({ ...base(), ...patch }));
@@ -51,7 +51,7 @@ test("template, defaults, assets, files, and postInit are digest-sensitive", () 
   expect(mutate({ snapshot: { ...snapshot, defaults: { php: "8.4" } } })).not.toBe(original);
   expect(mutate({ snapshot: { ...snapshot, assets: [] } })).not.toBe(original);
   expect(mutate({ files: [] })).not.toBe(original);
-  expect(mutate({ postInit: [] })).not.toBe(original);
+  expect(mutate({ messages: [] })).not.toBe(original);
 });
 
 test("migrations, snapshot identity, and prompt defaults are digest-insensitive", () => {

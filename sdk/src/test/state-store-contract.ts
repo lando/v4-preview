@@ -1,12 +1,14 @@
 import { dirname } from "node:path";
-
 import { Cause, Effect, Option, Result, Schema } from "effect";
+import { mapFailures } from "../command-result/failure.ts";
 
 import { StateStoreError } from "../errors/index.ts";
 
 import { AbsolutePath } from "../schema/index.ts";
-import type { StateBucketSpec, StateStoreShape } from "../services/index.ts";
-import { ContractFailure, bytesEqual, decodeUtf8, utf8 } from "./_shared.ts";
+import type { DurableStateBucketSpec, StateBucketSpec, StateStoreShape } from "../services/index.ts";
+import { defineTransitions } from "../transitions/index.ts";
+import { ContractFailure, bytesEqual, decodeUtf8, isSdkError, utf8 } from "./_shared.ts";
+
 const stateStoreContractFailure = (assertion: string, details?: unknown): ContractFailure =>
   new ContractFailure({ message: `StateStore contract failed: ${assertion}`, assertion, details });
 
@@ -48,8 +50,8 @@ type StateStoreContractMigratedDoc = typeof StateStoreContractMigratedDoc.Type;
 const stateStoreDocSpec = (
   harness: StateStoreContractHarness,
   key: string,
-  overrides: Partial<StateBucketSpec<StateStoreContractDoc, StateStoreContractDoc>> = {},
-): StateBucketSpec<StateStoreContractDoc, StateStoreContractDoc> => ({
+  overrides: Partial<DurableStateBucketSpec<StateStoreContractDoc, StateStoreContractDoc>> = {},
+): DurableStateBucketSpec<StateStoreContractDoc, StateStoreContractDoc> => ({
   root: { path: harness.root },
   key,
   schema: StateStoreContractDoc,
@@ -60,8 +62,10 @@ const stateStoreDocSpec = (
 const stateStoreMigratedDocSpec = (
   harness: StateStoreContractHarness,
   key: string,
-  overrides: Partial<StateBucketSpec<StateStoreContractMigratedDoc, StateStoreContractMigratedDoc>> = {},
-): StateBucketSpec<StateStoreContractMigratedDoc, StateStoreContractMigratedDoc> => ({
+  overrides: Partial<
+    DurableStateBucketSpec<StateStoreContractMigratedDoc, StateStoreContractMigratedDoc>
+  > = {},
+): DurableStateBucketSpec<StateStoreContractMigratedDoc, StateStoreContractMigratedDoc> => ({
   root: { path: harness.root },
   key,
   schema: StateStoreContractMigratedDoc,
@@ -90,6 +94,100 @@ const stateStoreJsonEnvelopeBytes = (version: number, data: unknown): Uint8Array
 
 const stateStoreDirname = (file: AbsolutePath): AbsolutePath =>
   Schema.decodeUnknownSync(AbsolutePath)(dirname(file));
+
+const assertNewerVersionProtection = Effect.fnUntraced(function* (harness: StateStoreContractHarness) {
+  const value = { count: 1, label: "replacement" };
+  const open = (
+    key: string,
+    overrides: Partial<DurableStateBucketSpec<StateStoreContractDoc, StateStoreContractDoc>>,
+  ) =>
+    harness.store
+      .open(stateStoreDocSpec(harness, key, overrides))
+      .pipe(mapFailures((cause) => stateStoreContractFailure(`open ${key}`, cause)));
+  const transitions = defineTransitions<"absent" | "present">()({
+    put: { from: ["absent"], to: "present", settledIn: ["present"] },
+  });
+  for (const codec of ["json", "binary"] as const) {
+    let migrated = false;
+    const key = `newer-${codec}`;
+    const options = {
+      codec,
+      lock: "advisory",
+      onCorrupt: "quarantine",
+      onVersionMismatch: () => {
+        migrated = true;
+        return value;
+      },
+    } as const;
+    const bucket = yield* open(key, options);
+    const newerBytes =
+      codec === "json"
+        ? stateStoreJsonEnvelopeBytes(2, { unknown: "newer schema" })
+        : Uint8Array.of(0x4c, 0x53, 0x42, 0x31, 0, 0, 0, 2, 0xff);
+    yield* harness.writeRaw(bucket.path, newerBytes);
+    const operations: Record<string, Effect.Effect<unknown, StateStoreError | ContractFailure>> = {
+      get: bucket.get,
+      set: bucket.set(value),
+      remove: bucket.remove,
+      update: bucket.update(() => value),
+      modify: bucket.modify(() => [undefined, value]),
+      mutate: bucket.mutate(() => Effect.succeed({ _tag: "Remove", result: undefined })),
+      transition: bucket.transition({
+        transitions,
+        operation: "put",
+        state: () => "absent",
+        next: () => value,
+        illegal: () => stateStoreContractFailure("unexpected illegal transition"),
+      }),
+    };
+    for (const [operation, action] of Object.entries(operations)) {
+      const result = yield* Effect.result(action);
+      const failure = Result.isFailure(result) ? result.failure : undefined;
+      yield* requireStateStoreContract(
+        isSdkError(failure, StateStoreError) &&
+          failure.reason === "newer-version" &&
+          failure.path === bucket.path &&
+          failure.storedVersion === 2 &&
+          failure.supportedVersion === 1 &&
+          failure.operation === (operation === "set" || operation === "remove" ? operation : "get"),
+        `${codec} ${operation} refuses newer state`,
+        result,
+      );
+      const raw = yield* harness.readRaw(bucket.path);
+      yield* requireStateStoreContract(
+        raw !== null && bytesEqual(raw, newerBytes),
+        `${codec} ${operation} preserves bytes`,
+      );
+    }
+    const discard = yield* open(key, { ...options, onNewerVersion: "discard" });
+    const discarded = yield* discard.get.pipe(
+      mapFailures((cause) => stateStoreContractFailure("discard newer state", cause)),
+    );
+    yield* requireStateStoreContract(discarded === null && !migrated, `${codec} newer state never migrates`);
+    const files = yield* harness.list(stateStoreDirname(bucket.path));
+    yield* requireStateStoreContract(
+      !files.some((file) => file.startsWith(`${key}.corrupt-`)),
+      `${codec} newer state never quarantines`,
+    );
+
+    yield* harness.writeRaw(bucket.path, "malformed frame");
+    yield* bucket
+      .set(value)
+      .pipe(mapFailures((cause) => stateStoreContractFailure("replace malformed bytes", cause)));
+    const read = yield* bucket.get.pipe(
+      mapFailures((cause) => stateStoreContractFailure("read replacement", cause)),
+    );
+    yield* requireStateStoreContract(
+      read?.count === value.count && read.label === value.label,
+      `${codec} set replaces a malformed frame`,
+    );
+    const afterSet = yield* harness.list(stateStoreDirname(bucket.path));
+    yield* requireStateStoreContract(
+      !afterSet.some((file) => file.startsWith(`${key}.corrupt-`)),
+      `${codec} set probes without quarantining`,
+    );
+  }
+});
 
 const stateStoreRecord = (value: unknown): Readonly<Record<string, unknown>> | null =>
   typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : null;
@@ -149,7 +247,7 @@ export const runStateStoreContract = Effect.fnUntraced(
       ),
     );
     yield* Effect.all([lockBody, lockBody], { concurrency: "unbounded" }).pipe(
-      Effect.mapError(failWith("named advisory lock bodies resolve")),
+      mapFailures(failWith("named advisory lock bodies resolve")),
     );
     yield* requireStateStoreContract(
       maximumActiveLockBodies === 1,
@@ -160,9 +258,9 @@ export const runStateStoreContract = Effect.fnUntraced(
     // 1. Codec round-trip: json, binary, and custom raw codec.
     const jsonBucket = yield* store
       .open(stateStoreDocSpec(harness, "codec-json.json"))
-      .pipe(Effect.mapError(failWith("open resolves for a json bucket")));
-    yield* jsonBucket.set({ count: 3, label: "json" }).pipe(Effect.mapError(failWith("json set resolves")));
-    const jsonValue = yield* jsonBucket.get.pipe(Effect.mapError(failWith("json get resolves")));
+      .pipe(mapFailures(failWith("open resolves for a json bucket")));
+    yield* jsonBucket.set({ count: 3, label: "json" }).pipe(mapFailures(failWith("json set resolves")));
+    const jsonValue = yield* jsonBucket.get.pipe(mapFailures(failWith("json get resolves")));
     yield* requireStateStoreContract(
       jsonValue?.count === 3 && jsonValue.label === "json",
       "json codec set/get round-trips a schema value",
@@ -184,11 +282,9 @@ export const runStateStoreContract = Effect.fnUntraced(
 
     const binaryBucket = yield* store
       .open(stateStoreDocSpec(harness, "codec-binary.bin", { codec: "binary" }))
-      .pipe(Effect.mapError(failWith("open resolves for a binary bucket")));
-    yield* binaryBucket
-      .set({ count: 4, label: "binary" })
-      .pipe(Effect.mapError(failWith("binary set resolves")));
-    const binaryValue = yield* binaryBucket.get.pipe(Effect.mapError(failWith("binary get resolves")));
+      .pipe(mapFailures(failWith("open resolves for a binary bucket")));
+    yield* binaryBucket.set({ count: 4, label: "binary" }).pipe(mapFailures(failWith("binary set resolves")));
+    const binaryValue = yield* binaryBucket.get.pipe(mapFailures(failWith("binary get resolves")));
     yield* requireStateStoreContract(
       binaryValue?.count === 4 && binaryValue.label === "binary",
       "binary codec set/get round-trips a schema value",
@@ -219,9 +315,9 @@ export const runStateStoreContract = Effect.fnUntraced(
 
     const customBucket = yield* store
       .open(stateStoreLineSpec(harness, "codec-custom.raw"))
-      .pipe(Effect.mapError(failWith("open resolves for a custom-codec bucket")));
-    yield* customBucket.set({ value: "custom" }).pipe(Effect.mapError(failWith("custom-codec set resolves")));
-    const customValue = yield* customBucket.get.pipe(Effect.mapError(failWith("custom-codec get resolves")));
+      .pipe(mapFailures(failWith("open resolves for a custom-codec bucket")));
+    yield* customBucket.set({ value: "custom" }).pipe(mapFailures(failWith("custom-codec set resolves")));
+    const customValue = yield* customBucket.get.pipe(mapFailures(failWith("custom-codec get resolves")));
     yield* requireStateStoreContract(
       customValue?.value === "custom",
       "custom codec set/get round-trips a decoded value",
@@ -240,13 +336,13 @@ export const runStateStoreContract = Effect.fnUntraced(
     // 2. Atomic replace: no temp leftovers and replacement is complete.
     const atomicBucket = yield* store
       .open(stateStoreDocSpec(harness, "atomic.json"))
-      .pipe(Effect.mapError(failWith("open resolves for an atomic bucket")));
+      .pipe(mapFailures(failWith("open resolves for an atomic bucket")));
     yield* atomicBucket
       .set({ count: 1, label: "old" })
-      .pipe(Effect.mapError(failWith("atomic first set resolves")));
+      .pipe(mapFailures(failWith("atomic first set resolves")));
     yield* atomicBucket
       .set({ count: 2, label: "new" })
-      .pipe(Effect.mapError(failWith("atomic replacement set resolves")));
+      .pipe(mapFailures(failWith("atomic replacement set resolves")));
     const atomicEntries = yield* harness.list(stateStoreDirname(atomicBucket.path));
     yield* requireStateStoreContract(
       atomicEntries.every((entry) => !entry.includes(".tmp-")),
@@ -270,7 +366,7 @@ export const runStateStoreContract = Effect.fnUntraced(
     // 3. Version mismatch: discard returns default; migrator receives raw data and source version.
     const discardSeed = yield* store
       .open(stateStoreDocSpec(harness, "version-discard.json"))
-      .pipe(Effect.mapError(failWith("open resolves for the discard seed bucket")));
+      .pipe(mapFailures(failWith("open resolves for the discard seed bucket")));
     yield* harness.writeRaw(discardSeed.path, stateStoreJsonEnvelopeBytes(1, { count: 1, label: "old" }));
     const discardBucket = yield* store
       .open(
@@ -280,10 +376,8 @@ export const runStateStoreContract = Effect.fnUntraced(
           default: { count: 0, label: "default" },
         }),
       )
-      .pipe(Effect.mapError(failWith("open resolves for version discard")));
-    const discarded = yield* discardBucket.get.pipe(
-      Effect.mapError(failWith("version discard get resolves")),
-    );
+      .pipe(mapFailures(failWith("open resolves for version discard")));
+    const discarded = yield* discardBucket.get.pipe(mapFailures(failWith("version discard get resolves")));
     yield* requireStateStoreContract(
       discarded?.count === 0 && discarded.label === "default",
       "onVersionMismatch discard returns the declared default",
@@ -292,7 +386,7 @@ export const runStateStoreContract = Effect.fnUntraced(
 
     const migrateSeed = yield* store
       .open(stateStoreMigratedDocSpec(harness, "version-migrate.json", { version: 1 }))
-      .pipe(Effect.mapError(failWith("open resolves for the migrate seed bucket")));
+      .pipe(mapFailures(failWith("open resolves for the migrate seed bucket")));
     yield* harness.writeRaw(migrateSeed.path, stateStoreJsonEnvelopeBytes(1, { n: 4 }));
     const migrateBucket = yield* store
       .open(
@@ -304,20 +398,20 @@ export const runStateStoreContract = Effect.fnUntraced(
           },
         }),
       )
-      .pipe(Effect.mapError(failWith("open resolves for version migration")));
-    const migrated = yield* migrateBucket.get.pipe(
-      Effect.mapError(failWith("version migrator get resolves")),
-    );
+      .pipe(mapFailures(failWith("open resolves for version migration")));
+    const migrated = yield* migrateBucket.get.pipe(mapFailures(failWith("version migrator get resolves")));
     yield* requireStateStoreContract(
       migrated?.count === 4 && migrated.label === "migrated" && migrated.from === 1,
       "a StateMigrator receives the raw payload and source version",
       migrated,
     );
 
+    yield* assertNewerVersionProtection(harness);
+
     // 4. Corruption handling: quarantine sidecar and fail mode.
     const quarantineSeed = yield* store
       .open(stateStoreDocSpec(harness, "corrupt-quarantine.json"))
-      .pipe(Effect.mapError(failWith("open resolves for the quarantine seed bucket")));
+      .pipe(mapFailures(failWith("open resolves for the quarantine seed bucket")));
     yield* harness.writeRaw(quarantineSeed.path, "{ this is not json");
     const quarantineBucket = yield* store
       .open(
@@ -326,9 +420,9 @@ export const runStateStoreContract = Effect.fnUntraced(
           default: { count: 9, label: "quarantined" },
         }),
       )
-      .pipe(Effect.mapError(failWith("open resolves for corruption quarantine")));
+      .pipe(mapFailures(failWith("open resolves for corruption quarantine")));
     const quarantined = yield* quarantineBucket.get.pipe(
-      Effect.mapError(failWith("corruption quarantine get resolves")),
+      mapFailures(failWith("corruption quarantine get resolves")),
     );
     yield* requireStateStoreContract(
       quarantined?.count === 9 && quarantined.label === "quarantined",
@@ -345,15 +439,15 @@ export const runStateStoreContract = Effect.fnUntraced(
 
     const corruptFailSeed = yield* store
       .open(stateStoreDocSpec(harness, "corrupt-fail.json"))
-      .pipe(Effect.mapError(failWith("open resolves for the fail seed bucket")));
+      .pipe(mapFailures(failWith("open resolves for the fail seed bucket")));
     yield* harness.writeRaw(corruptFailSeed.path, "not-json-at-all");
     const corruptFailBucket = yield* store
       .open(stateStoreDocSpec(harness, "corrupt-fail.json", { onCorrupt: "fail" }))
-      .pipe(Effect.mapError(failWith("open resolves for corruption fail mode")));
+      .pipe(mapFailures(failWith("open resolves for corruption fail mode")));
     const corruptFail = yield* Effect.result(corruptFailBucket.get);
     yield* requireStateStoreContract(
       Result.isFailure(corruptFail) &&
-        corruptFail.failure instanceof StateStoreError &&
+        isSdkError(corruptFail.failure, StateStoreError) &&
         corruptFail.failure.reason === "decode" &&
         corruptFail.failure.operation === "get",
       'onCorrupt "fail" surfaces a StateStoreError with reason decode',
@@ -388,16 +482,16 @@ export const runStateStoreContract = Effect.fnUntraced(
           default: { count: 0, label: "locked" },
         }),
       )
-      .pipe(Effect.mapError(failWith("open resolves for an advisory bucket")));
+      .pipe(mapFailures(failWith("open resolves for an advisory bucket")));
     yield* Effect.all(
       Array.from({ length: 20 }, () =>
         lockedBucket
           .update((cur) => ({ count: (cur?.count ?? 0) + 1, label: "locked" }))
-          .pipe(Effect.mapError(failWith("advisory update resolves"))),
+          .pipe(mapFailures(failWith("advisory update resolves"))),
       ),
       { concurrency: "unbounded" },
     );
-    const locked = yield* lockedBucket.get.pipe(Effect.mapError(failWith("advisory final get resolves")));
+    const locked = yield* lockedBucket.get.pipe(mapFailures(failWith("advisory final get resolves")));
     yield* requireStateStoreContract(
       locked?.count === 20,
       "an advisory bucket serializes concurrent updates without lost writes",
@@ -407,7 +501,7 @@ export const runStateStoreContract = Effect.fnUntraced(
       yield* harness.plantStaleLock(lockedBucket.path);
       const afterStale = yield* lockedBucket
         .update((cur) => ({ count: (cur?.count ?? 0) + 1, label: "locked" }))
-        .pipe(Effect.mapError(failWith("advisory stale-lock takeover update resolves")));
+        .pipe(mapFailures(failWith("advisory stale-lock takeover update resolves")));
       yield* requireStateStoreContract(
         afterStale.count === 21,
         "an advisory bucket takes over a stale lock and completes the update",

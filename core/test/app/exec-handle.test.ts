@@ -1,14 +1,13 @@
+import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { expect, test } from "bun:test";
-import { Effect, Layer, Stream } from "effect";
-
 import { makeLandoRuntime, resolveApp } from "@lando/core";
 import { AbsolutePath, ProviderId } from "@lando/core/schema";
 import { Renderer, RuntimeProvider, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Stream } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 test("App handle exec passes provider stderr through the captured library Renderer", async () => {
@@ -16,7 +15,7 @@ test("App handle exec passes provider stderr through the captured library Render
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-exec-handle-")));
   await writeFile(
     join(dir, ".lando.yml"),
-    `name: exec-handle\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:lts\n    primary: true\n`,
+    `name: exec-handle\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    type: node:lts\n`,
   );
   const stderr: string[] = [];
   const provider = RuntimeProvider.of({
@@ -42,12 +41,8 @@ test("App handle exec passes provider stderr through the captured library Render
               Layer.succeed(RuntimeProvider, provider),
               Layer.succeed(
                 RuntimeProviderRegistry,
-                RuntimeProviderRegistry.of({
-                  resolveAppliedPlan: () => Effect.succeed(undefined),
-                  resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                  appliedPlansFor: () => Effect.succeed([]),
+                makeTestRuntimeProviderRegistry({
                   list: Effect.succeed([ProviderId.make(provider.id)]),
-                  capabilities: Effect.succeed(provider.capabilities),
                   select: () => Effect.succeed(provider),
                 }),
               ),
@@ -66,6 +61,7 @@ test("App handle exec passes provider stderr through the captured library Render
                 Effect.sync(
                   () => void stderr.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)),
                 ),
+              document: () => Effect.void,
             },
           }),
         ),

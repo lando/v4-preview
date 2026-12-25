@@ -1,4 +1,5 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import {
   type LoweringPatch,
@@ -6,20 +7,28 @@ import {
   emptyPatch,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
-import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import {
+  droppedServiceKey,
+  needsReviewServiceKey,
+  rewrittenServiceKey,
+  unsupportedServiceKey,
+} from "./service-diagnostics.ts";
 
 export interface BuildHookOptions {
   readonly meUser?: string;
-  readonly hasComposeBuild?: boolean;
 }
 
 type HookStep = { readonly run: string; readonly user?: string };
 
-const PHASES = [
+// Lando 3 ran build hooks before the service started and run hooks after it,
+// each project-mounted; the order is root before user, internal before
+// authored. Root build hooks install into the image, user build hooks run in
+// the prepare job before the service starts, and run hooks run in the service.
+const HOOKS = [
   ["build_as_root_internal", "artifact", true],
   ["build_as_root", "artifact", true],
-  ["build_internal", "artifact", false],
-  ["build", "artifact", false],
+  ["build_internal", "prepare", false],
+  ["build", "prepare", false],
   ["run_as_root_internal", "app", true],
   ["run_as_root", "app", true],
   ["run_internal", "app", false],
@@ -31,16 +40,19 @@ export const lowerBuildHooks = (
   ctx: ServiceLoweringContext,
   options: BuildHookOptions,
 ): LoweringPatch => {
+  const cursor = serviceCursor(service, ctx);
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const steps: { readonly artifact: HookStep[]; readonly app: HookStep[] } = { artifact: [], app: [] };
+  const steps: Record<"artifact" | "prepare" | "app", HookStep[]> = { artifact: [], prepare: [], app: [] };
   const meUser = options.meUser === "" ? undefined : options.meUser;
   let blocked = false;
 
   const lowerCommands = (value: unknown, relative: Lando3Path, user: string | undefined): HookStep[] => {
     if (value === undefined) return [];
+    cursor.take(relative);
     const commands: readonly unknown[] = Array.isArray(value) ? value : [value];
     return commands.flatMap((command, index): HookStep[] => {
       if (typeof command === "string") {
+        cursor.take(Array.isArray(value) ? [...relative, index] : relative);
         return [user === undefined ? { run: command } : { run: command, user }];
       }
       blocked = true;
@@ -58,14 +70,18 @@ export const lowerBuildHooks = (
 
   const build = service.build;
   const api4Build = hasPlainObjectPrototype(build) && !("tag" in build) ? build : undefined;
-  for (const [phase, target, root] of PHASES) {
-    if (phase === "build" && api4Build !== undefined) {
+  let preStartHooks = false;
+  for (const [hook, phase, root] of HOOKS) {
+    if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
-      steps[target].push(...lowerCommands(service[phase], [phase], root ? "root" : meUser));
+      const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
+      preStartHooks ||= phase !== "app" && lowered.length > 0;
+      steps[phase].push(...lowered);
     }
   }
   if (api4Build !== undefined) {
+    cursor.take(["build"]);
     steps.app.push(...lowerCommands(api4Build.app, ["build", "app"], meUser));
     if (Object.hasOwn(api4Build, "dockerfile")) {
       diagnostics.push(
@@ -80,8 +96,19 @@ export const lowerBuildHooks = (
     }
   }
 
-  const hasSteps = steps.artifact.length > 0 || steps.app.length > 0;
-  if (hasSteps) {
+  const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
+  if (preStartHooks) {
+    diagnostics.push(
+      needsReviewServiceKey({
+        ctx,
+        relative: ["build"],
+        message:
+          "Build hooks were split by phase: build_as_root hooks became build.artifact steps, which run in the image build without the project mounted, and build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes. Run hooks became build.app steps.",
+        remediation:
+          "Move a build_as_root hook that reads the project to build.app, and a build hook whose work must stay outside the project or volumes to build.artifact or build.app.",
+      }),
+    );
+  } else if (hasSteps) {
     diagnostics.push(
       rewrittenServiceKey({
         ctx,
@@ -91,17 +118,6 @@ export const lowerBuildHooks = (
         remediation: "Review the ordered steps and their users before building the app.",
       }),
     );
-    if (options.hasComposeBuild === true) {
-      blocked = true;
-      diagnostics.push(
-        unsupportedServiceKey({
-          ctx,
-          relative: ["build"],
-          message: "Lando artifact/app hooks cannot share a build block with Compose build intent.",
-          remediation: "Choose one build family or move the Compose build into a separate service or image.",
-        }),
-      );
-    }
   }
   if (!hasSteps && diagnostics.length === 0) return emptyPatch;
   return {
@@ -109,11 +125,13 @@ export const lowerBuildHooks = (
       ? {
           build: {
             ...(steps.artifact.length > 0 ? { artifact: steps.artifact } : {}),
+            ...(steps.prepare.length > 0 ? { prepare: steps.prepare } : {}),
             ...(steps.app.length > 0 ? { app: steps.app } : {}),
           },
         }
       : {},
     diagnostics,
+    claims: cursor.claims,
     ...(blocked ? { blocked: true } : {}),
   };
 };

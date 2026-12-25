@@ -1,11 +1,11 @@
-import { type Context, Effect, Schema } from "effect";
+import type { RedactionServiceShape } from "@lando/redaction/service";
+import { mapFailures, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 
 import { EventError } from "@lando/sdk/errors";
 import { RenderEvent } from "@lando/sdk/events";
 import type { PublishRender } from "@lando/sdk/plugins";
 import type { EventService } from "@lando/sdk/services";
-
-import type { RedactionServiceShape } from "@lando/redaction/service";
+import { type Context, Effect, Schema } from "effect";
 
 export const makePublishRender = (
   events: Context.Service.Shape<typeof EventService>,
@@ -13,8 +13,10 @@ export const makePublishRender = (
 ): PublishRender =>
   Effect.fnUntraced(function* (event) {
     const redactor = yield* redaction.forProfile("secrets", { sourceEnv: process.env });
-    const decoded = yield* Schema.decodeUnknownEffect(RenderEvent)(redactor.redactValue(event)).pipe(
-      Effect.mapError(
+    const decoded = yield* Schema.decodeUnknownEffect(RenderEvent)(
+      redactValueWithPolicy(redactor, structuralRedaction(RenderEvent, "type"), event),
+    ).pipe(
+      mapFailures(
         (cause) =>
           new EventError({
             event: event._tag,

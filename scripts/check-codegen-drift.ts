@@ -1,15 +1,20 @@
 import { resolve } from "node:path";
+import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
+// Gitignored CLI tables are checked by regeneration tests, not by tracked-output drift.
 export const CATALOG_OUTPUT_PATHS = [
-  ".github/workflows",
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
   "docs/reference/compose-key-matrix.mdx",
   "images/php",
   "plugins/file-sync-mutagen/mutagen-versions.json",
   "plugins/file-sync-mutagen/docker-cli-versions.json",
+  "plugins/service-lando/src/services/php-extension-pins.json",
   "plugins/service-lando/src/services/php-msmtp-pins.json",
+  "plugins/service-lando/src/services/php-xdebug-pins.json",
+  "plugins/github-actions/src/pins.json",
   "plugins/service-lando/tomcat/pins.json",
+  "plugins/service-lando/node/releases.json",
   "plugins/service-lando/tomcat/server-*.xml",
   "recipes/*/.scaffold/*",
   "sdk/src/schema/generated/core-service-env.ts",
@@ -83,8 +88,18 @@ export const checkCodegenDrift = async (
   options: CheckCodegenDriftOptions = {},
 ): Promise<CodegenDriftResult> => {
   const root = options.root ?? REPO_ROOT;
+  const recipeFixturePaths = (await discoverRecipeFixtureSpecs(root)).map(recipeFixtureLandofilePath);
   const child = Bun.spawn({
-    cmd: ["git", "status", "--porcelain=v1", "--untracked-files=all", "-z", "--", ...CATALOG_OUTPUT_PATHS],
+    cmd: [
+      "git",
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "-z",
+      "--",
+      ...CATALOG_OUTPUT_PATHS,
+      ...recipeFixturePaths,
+    ],
     cwd: root,
     env: options.env ?? process.env,
     stdin: "ignore",

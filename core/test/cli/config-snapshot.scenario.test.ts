@@ -18,7 +18,7 @@ const fixture = async (body: string) => {
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_USER_CACHE_ROOT: join(root, "cache"),
         LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system"),
-        LANDO_TELEMETRY: "false",
+        LANDO_CONFIG__TELEMETRY__ENABLED: "0",
         ...overrides,
       },
       stdout: "pipe",
@@ -33,6 +33,17 @@ const fixture = async (body: string) => {
   };
   return { root, run, close: () => rm(root, { recursive: true, force: true }) };
 };
+
+test("the scrubbed CLI fixture keeps telemetry off even when config enables it", async () => {
+  const temp = await fixture("telemetry:\n  enabled: true\n");
+  try {
+    const result = await temp.run(["config", "telemetry", "status", "--format=json"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).result.telemetry).toEqual({ enabled: false, source: "env" });
+  } finally {
+    await temp.close();
+  }
+});
 
 test.each(
   [
@@ -94,10 +105,28 @@ test("repair commands remain available under invalid config and notification pro
     const doctor = await temp.run(["doctor", "--format=json"]);
     expect(doctor.code).toBe(1);
     const report = JSON.parse(doctor.stdout).result;
-    expect(report.globalConfig).toMatchObject({ status: "fail", error: { _tag: "ConfigError" } });
-    expect(report.skipped).toHaveLength(6);
     expect(
-      report.subsystems.checks.some((check: { readonly name: string }) => check.name === "filesystem-watch"),
+      report.checks.find((check: { readonly section: string }) => check.section === "global-config"),
+    ).toMatchObject({ status: "fail", details: { _tag: "ConfigError" } });
+    expect(report.skipped.map((entry: { readonly section: string }) => entry.section).sort()).toEqual([
+      "accelerated-starts",
+      "certificate-authority",
+      "debugger-host",
+      "global-app",
+      "lando-roots",
+      "legacy-snapshot-catalogs",
+      "missing-app-roots",
+      "network-trust",
+      "orphaned-volume-snapshots",
+      "provider",
+      "state-compatibility",
+      "subsystems",
+    ]);
+    expect(report.checks.find((check: { readonly section: string }) => check.section === "mcp")?.status).toBe(
+      "pass",
+    );
+    expect(
+      report.checks.some((check: { readonly section: string }) => check.section === "filesystem-watch"),
     ).toBe(true);
     expect(doctor.stdout).not.toContain("--fix");
     const repaired = await temp.run(["config", "unset", "router.httpPort", "--format=json"]);
@@ -145,6 +174,7 @@ test("invalid presentation config cannot block doctor or config repair", async (
   const env = {
     LANDO_CONFIG__RENDERER: "invalid",
     LANDO_CONFIG__LOG_LEVEL: "invalid",
+    LANDO_CONFIG__COLOR: "invalid",
     LANDO_DOCTOR_SECTION_BUDGET_MS: "1000",
   };
   try {
@@ -155,15 +185,23 @@ test("invalid presentation config cannot block doctor or config repair", async (
     // Then doctor reports config issues and independent checks, repair works, and explicit flags still fail.
     const report = JSON.parse(doctor.stdout).result;
     expect(doctor.code).toBe(1);
+    const globalConfig = report.checks.find(
+      (check: { readonly section: string }) => check.section === "global-config",
+    );
     expect(
-      report.globalConfig.error.issues.map((issue: { readonly path: readonly string[] }) => issue.path),
-    ).toEqual(expect.arrayContaining([["renderer"], ["logLevel"], ["router", "httpPort"]]));
+      globalConfig?.details?.issues?.map((issue: { readonly path: readonly string[] }) => issue.path),
+    ).toEqual(expect.arrayContaining([["renderer"], ["logLevel"], ["color"], ["router", "httpPort"]]));
     expect(
-      report.subsystems.checks.some((check: { readonly name: string }) => check.name === "filesystem-watch"),
+      report.checks.some((check: { readonly section: string }) => check.section === "filesystem-watch"),
     ).toBe(true);
     expect(report.skipped.map((entry: { readonly section: string }) => entry.section)).toEqual(
-      expect.arrayContaining(["app-config", "app-version-constraints", "deprecations"]),
+      expect.arrayContaining(["app-config", "deprecations"]),
     );
+    expect(
+      report.skipped.some(
+        (entry: { readonly section: string }) => entry.section === "app-version-constraints",
+      ),
+    ).toBe(false);
     expect(doctor.stdout).not.toContain("--fix");
     expect(repair.code).toBe(0);
     expect(JSON.parse(repair.stdout).warnings).toMatchObject([{ code: "LANDO_CONFIG_OTHER_SOURCE_INVALID" }]);
@@ -193,10 +231,15 @@ test.each(["text", "json"] as const)(
         if (format === "text") expect(result.stderr.match(/defaultProvidreId/g)).toHaveLength(1);
         else
           expect(JSON.parse(result.stdout).warnings).toEqual([
-            expect.objectContaining({
-              code: "LANDO_MESSAGE_WARN",
-              message: expect.stringContaining("defaultProvidreId"),
-            }),
+            {
+              code: "LANDO_CONFIG_UNKNOWN_KEY",
+              message: 'Unknown config.yml key "defaultProvidreId".',
+              remediation: 'Did you mean "defaultProviderId"?',
+              context: {
+                path: "defaultProvidreId",
+                file: join(temp.root, "config.yml"),
+              },
+            },
           ]);
       }
     } finally {
@@ -250,9 +293,16 @@ test.each(["text", "json"] as const)(
       } else {
         const warnings = JSON.parse(result.stdout).warnings;
         expect(warnings).toEqual([expect.objectContaining({ code: "LANDO_CONFIG_PREEXISTING_ISSUES" })]);
-        expect(warnings[0].message.match(/defaultProvidreId:/g)).toHaveLength(1);
-        expect(warnings[0].message.match(/tracing\.otlp\.headers:/g)).toHaveLength(1);
-        expect(warnings[0].message).toContain("lando config unset");
+        expect(warnings[0].issues).toHaveLength(2);
+        expect(warnings[0].issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["defaultProvidreId"],
+              suggestion: expect.stringContaining("lando config unset"),
+            }),
+            expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),
+          ]),
+        );
         expect(result.stderr).not.toContain("Pre-existing issues remain");
       }
     } finally {

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ServiceFeatureError } from "@lando/sdk/errors";
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, ServiceName } from "@lando/sdk/schema";
 import {
@@ -14,9 +15,9 @@ import {
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import * as Cache from "../../src/cache/service.ts";
-import { planApp } from "../../src/planner/assemble.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
+import { planApp } from "../plan-app.ts";
 
 test("cache hits prepare declarations but skip apply and application-only decoding; hidden original SSH config invalidates", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-prepared-cache-"));
@@ -32,8 +33,10 @@ test("cache hits prepare declarations but skip apply and application-only decodi
     appOnlyDecodes: 0,
     declarations: 0,
     applies: 0,
+    validations: 0,
   };
   let originalPort = 8123;
+  let rejectEffective = false;
   const ssh: ServiceFeatureDefinition = {
     id: "lando.ssh-agent",
     priority: 100,
@@ -44,10 +47,29 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         return true;
       }),
     ),
+    validateEffective: () => {
+      calls.validations++;
+      return rejectEffective
+        ? Effect.fail(
+            new ServiceFeatureError({
+              feature: "lando.ssh-agent",
+              message: "Rejected effective listener",
+              remediation: "Choose a supported port.",
+              issues: [
+                {
+                  path: ["port"],
+                  message: "Rejected effective listener",
+                  suggestion: "Choose a supported port.",
+                },
+              ],
+            }),
+          )
+        : Effect.succeed({ handledServiceFields: [] });
+    },
     declareEndpoints: (ctx) =>
       Effect.sync(() => {
         calls.declarations++;
-        return [{ _tag: "internal", protocol: "http", port: Number(ctx.config.port) }];
+        return [{ kind: "internal", protocol: "http", port: Number(ctx.config.port) }];
       }),
     apply: (ctx) =>
       Effect.sync(() => {
@@ -92,7 +114,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         return true;
       }),
     ),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("APP_ONLY", "ready"))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("APP_ONLY", "ready"))),
   };
   const type: ServiceType = {
     id: "prepared-cache",
@@ -131,9 +153,11 @@ test("cache hits prepare declarations but skip apply and application-only decodi
     Effect.map(PluginRegistry, (base) =>
       PluginRegistry.of({
         ...base,
-        loadServiceFeature: (id) => {
+        loadServiceFeature: (id, requestedBy) => {
           calls.serviceLoads++;
-          return id === ssh.id ? Effect.succeed(ssh) : base.loadServiceFeature(id);
+          return id === ssh.id
+            ? Effect.succeed({ definition: ssh, pluginId: plugin.name })
+            : base.loadServiceFeature(id, requestedBy);
         },
         loadAppFeature: (id) => {
           calls.appLoads++;
@@ -148,21 +172,24 @@ test("cache hits prepare declarations but skip apply and application-only decodi
       Effect.runPromise(
         Effect.gen(function* () {
           return yield* planApp(
-            yield* PluginRegistry,
-            cache,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            yield* compileTestLandofile(
-              {
-                name: "prepared-cache",
-                services: { web: { type: type.id, home: false, routes: ["prepared.lndo.site"] } },
-              },
-              root,
+            {
+              purpose: "create",
+              landofile: yield* compileTestLandofile(
+                {
+                  name: "prepared-cache",
+                  services: {
+                    web: { type: type.id, image: "alpine:3.22", home: false, routes: ["prepared.lndo.site"] },
+                  },
+                },
+                root,
+              ),
+              providerCapabilities: TestRuntimeProvider.capabilities,
+              appRoot: root,
+            },
+            Layer.mergeAll(
+              Layer.succeed(PluginRegistry, yield* PluginRegistry),
+              Layer.succeed(CacheService, cache),
             ),
-            TestRuntimeProvider.capabilities,
-            root,
           );
         }).pipe(Effect.provide(registry)),
       );
@@ -183,6 +210,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
       originalDecodes: 2,
       appDecodes: 2,
       declarations: 2,
+      validations: 2,
     });
     expect(initial).toMatchObject({
       serviceLoads: 2,
@@ -193,6 +221,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
       appDecodes: 1,
       appOnlyDecodes: 1,
       applies: 2,
+      validations: 1,
     });
     originalPort = 9234;
     const third = await run();
@@ -205,7 +234,21 @@ test("cache hits prepare declarations but skip apply and application-only decodi
       appOnlyDecodes: 2,
       declarations: 3,
       applies: 4,
+      validations: 3,
     });
+    // When an otherwise cache-identical occurrence fails effective validation.
+    rejectEffective = true;
+    await expect(run()).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "port"],
+          suggestion: "Choose a supported port.",
+        }),
+      ],
+    });
+    // Then cached application never replays, and the invalid occurrence never declares.
+    expect(calls).toMatchObject({ validations: 4, declarations: 3, applies: 4 });
   } finally {
     if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CACHE_ROOT");
     else process.env.LANDO_USER_CACHE_ROOT = previous;

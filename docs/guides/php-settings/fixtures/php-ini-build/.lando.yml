@@ -1,0 +1,15 @@
+name: php-settings-build
+services:
+  appserver:
+    type: php:8.4
+    build:
+      artifact:
+        - "date +%s%N > /opt/lando-built-at"
+        - "php -i | grep ^memory_limit > /opt/build-memory-limit"
+        - "php -d memory_limit=3G -i | grep ^memory_limit > /opt/build-memory-limit-d"
+    ini:
+      memory_limit: 1G
+    mounts:
+      - source: ./custom.ini
+        target: /usr/local/etc/php/conf.d/zz-custom.ini
+        readOnly: true

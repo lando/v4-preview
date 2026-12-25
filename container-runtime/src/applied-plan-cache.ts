@@ -1,40 +1,41 @@
-import { Effect } from "effect";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import type { AppId, AppPlan, ProviderId } from "@lando/sdk/schema";
+import type { AppId, AppPlanBase, AppliedAppPlan, EngineIdentity, ProviderId } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import { mergeAppliedPlan } from "./plan.ts";
 
 export interface AppliedPlanCacheOptions {
   readonly providerId: ProviderId;
   readonly providerName: string;
+  readonly engineIdentity?: EngineIdentity;
   readonly appliedPlanState?: PluginStateStore;
-  readonly sanitizeAppliedPlan?: (plan: AppPlan) => AppPlan;
+  readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
   readonly load: (
     state: PluginStateStore,
     appId: AppId,
-  ) => Effect.Effect<AppPlan | undefined, ProviderUnavailableError>;
+  ) => Effect.Effect<AppliedAppPlan | undefined, AppliedPlanCacheError>;
   readonly persist: (
     state: PluginStateStore,
-    plan: AppPlan,
-  ) => Effect.Effect<unknown, ProviderUnavailableError>;
-  readonly remove: (state: PluginStateStore, appId: AppId) => Effect.Effect<void, ProviderUnavailableError>;
+    plan: AppliedAppPlan,
+  ) => Effect.Effect<unknown, AppliedPlanCacheError>;
+  readonly remove: (state: PluginStateStore, appId: AppId) => Effect.Effect<void, AppliedPlanCacheError>;
 }
+
+export type AppliedPlanCacheError = ProviderUnavailableError | AppliedStateVersionError;
 
 const LOCK_REMEDIATION = "Retry after the concurrent app operation completes.";
 
 export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
-  const plans = new Map<AppId, AppPlan>();
+  const plans = new Map<AppId, AppliedAppPlan>();
   const state = options.appliedPlanState;
-  const sanitize = (plan: AppPlan): AppPlan => {
-    const { events: _events, ...applied } = options.sanitizeAppliedPlan?.(plan) ?? plan;
-    return applied;
-  };
+  const sanitize = (plan: AppliedAppPlan): AppliedAppPlan =>
+    options.sanitizeAppliedPlan === undefined ? plan : options.sanitizeAppliedPlan(plan);
 
   const resolveMutationPlan = (
     appId: AppId,
-  ): Effect.Effect<AppPlan | undefined, ProviderUnavailableError> => {
+  ): Effect.Effect<AppliedAppPlan | undefined, AppliedPlanCacheError> => {
     if (state === undefined) return Effect.sync(() => plans.get(appId));
     return options.load(state, appId).pipe(
       Effect.map((loaded) => (loaded === undefined ? undefined : sanitize(loaded))),
@@ -47,25 +48,22 @@ export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
       Effect.tapError(() => Effect.sync(() => plans.delete(appId))),
     );
   };
-  // Observation reuses the cached plan (rememberPlan and forgetPlan keep it current);
-  // only mutation pays for a fresh strict read, and unreadable state observes as unknown.
-  const resolvePlan = (appId: AppId): Effect.Effect<AppPlan | undefined> => {
-    const cached = plans.get(appId);
-    if (cached !== undefined) return Effect.succeed(cached);
-    return resolveMutationPlan(appId).pipe(Effect.catch(() => Effect.succeed(undefined)));
-  };
-
-  const rememberPlan = (plan: AppPlan, reconcile: boolean): Effect.Effect<void, ProviderUnavailableError> => {
+  const rememberPlan = (
+    plan: AppPlanBase,
+    mode: { readonly complete?: boolean } = {},
+  ): Effect.Effect<void, AppliedPlanCacheError> => {
     const write = Effect.gen(function* () {
       const previous = yield* resolveMutationPlan(plan.id);
-      const persisted = sanitize(mergeAppliedPlan(previous, plan, reconcile));
+      const { engineIdentity: _incoming, ...merged } = sanitize(mergeAppliedPlan(previous, plan, mode));
+      const engineIdentity = options.engineIdentity ?? previous?.engineIdentity;
+      const persisted = engineIdentity === undefined ? merged : { ...merged, engineIdentity };
       if (state !== undefined) yield* options.persist(state, persisted);
       plans.set(plan.id, persisted);
     });
     if (state === undefined) return write;
     return state.withLock(`applied-plan-${plan.id}`, write).pipe(
-      Effect.mapError((cause) =>
-        cause instanceof ProviderUnavailableError
+      mapFailures((cause) =>
+        cause instanceof ProviderUnavailableError || cause instanceof AppliedStateVersionError
           ? cause
           : new ProviderUnavailableError({
               providerId: options.providerId,
@@ -80,10 +78,10 @@ export const makeAppliedPlanCache = (options: AppliedPlanCacheOptions) => {
 
   // The cached plan is dropped only once state removal succeeds, so a failed
   // removal leaves the cache consistent with what is still on disk.
-  const forgetPlan = (appId: AppId): Effect.Effect<void, ProviderUnavailableError> =>
+  const forgetPlan = (appId: AppId): Effect.Effect<void, AppliedPlanCacheError> =>
     (state === undefined ? Effect.void : options.remove(state, appId)).pipe(
       Effect.tap(() => Effect.sync(() => plans.delete(appId))),
     );
 
-  return { plans, resolvePlan, resolveMutationPlan, rememberPlan, forgetPlan };
+  return { plans, resolvePlan: resolveMutationPlan, resolveMutationPlan, rememberPlan, forgetPlan };
 };

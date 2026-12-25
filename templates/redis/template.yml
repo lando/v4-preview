@@ -1,0 +1,52 @@
+id: redis
+title: Redis
+description: Add a Redis service and connect one of your services to it.
+version: 0.1.0
+tags: [redis, cache]
+target: existing
+values:
+  services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
+  preferred: '{{ landofileReadable() ? default(project.landofile.primary, "web") : "" }}'
+  environment: '{{ contains(values.services, answers.service) ? keys(default(project.landofile.services[answers.service].environment, {})) : [] }}'
+  variable: '{{ contains(values.environment, "REDIS_URL") ? concat(upper(replace(instance, "-", "_")), "_URL") : "REDIS_URL" }}'
+  url: 'redis://{{ instance }}:6379'
+questions:
+  - name: service
+    type: select
+    message: Which of your services uses Redis?
+    when: '{{ length(values.services) > 0 || !landofileReadable() }}'
+    choicesFrom: '{{ length(values.services) > 0 ? values.services : null }}'
+    default: '{{ length(values.services) == 0 ? "" : contains(values.services, values.preferred) ? values.preferred : values.services[0] }}'
+checks:
+  - assert: '{{ !contains(values.services, instance) && answers.service != instance }}'
+    message: This project already has a service with the name the new Redis service would get.
+    remediation: Pass --name to name the new service, for example --name cache.
+  - assert: '{{ !contains(values.environment, values.variable) }}'
+    message: The service you chose already sets the variable that would hold the Redis URL.
+    remediation: Pass --name to use a different variable, for example --name sessions for SESSIONS_URL, or choose another --service.
+lando:
+  fragment:
+    services:
+      '{{ instance }}':
+        type: redis
+      # Drop the entry when the names collide, so the check above explains it.
+      '{{ answers.service == instance ? "" : answers.service }}':
+        environment:
+          '{{ values.variable }}': '{{ values.url }}'
+        depends_on:
+          - '{{ instance }}'
+    tooling:
+      '{{ instance }}-cli':
+        service: '{{ instance }}'
+        description: Run redis-cli against this Redis service.
+        cmds:
+          - redis-cli
+        wrapper: true
+steps:
+  - lando: true
+  - message: '{{ answers.service }} gets the Redis URL {{ values.url }} in {{ values.variable }}. After lando start, check it with lando {{ instance }}-cli ping.'
+    when: '{{ answers.service != "" }}'
+  - message: 'No service uses Redis yet. In the service that needs it, set REDIS_URL to {{ values.url }} and add {{ instance }} to depends_on. After lando start, check Redis with lando {{ instance }}-cli ping.'
+    when: '{{ answers.service == "" }}'
+  - message: 'Lando could not read all of this project''s services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name.'
+    when: '{{ !landofileReadable() }}'

@@ -1,12 +1,9 @@
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { describe, expect, test } from "bun:test";
-
 import { buildPublicTranscript, parseGuideScenarioAst } from "../../../scripts/build-guide-scenarios.ts";
-import { classifiedFormFor, validateClassified } from "../../../scripts/lint-guides-yaml-fence.ts";
-import { lintFixtureLandofiles } from "../../../scripts/lint-guides-yaml-fixtures.ts";
 import {
   type GuideFixtureInventoryEntry,
   checkScenarioSourceMap,
@@ -16,6 +13,8 @@ import {
   lintGuideTranscripts,
   lintGuides,
 } from "../../../scripts/lint-guides.ts";
+import { classifiedFormFor, validateClassified } from "../../../scripts/lint-guides-yaml-fence.ts";
+import { lintFixtureLandofiles } from "../../../scripts/lint-guides-yaml-fixtures.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixturesRoot = resolve(repoRoot, "core/test/lint/guides");
@@ -52,7 +51,9 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("duplicate-scenario");
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/duplicate-scenario.mdx:12:3: guide.scenario.duplicate-id: Duplicate <Scenario id="reader-path">.',
+      expect.stringContaining(
+        "core/test/lint/guides/duplicate-scenario.mdx:12:1: guide.scenario.duplicate-id:",
+      ),
     ]);
   });
 
@@ -117,6 +118,197 @@ describe("lint:guides", () => {
       'core/test/lint/guides/e2e-smoke.mdx:9:3: guide.scenario.e2e-cleanup: <Scenario layer="e2e"> requires at least one <Cleanup> step so provider resources are torn down.',
     ]);
   });
+  test.each([
+    ["e2e", "lando destroy -y", false],
+    ["e2e", "lando destroy -y --keep-data", true],
+    ["e2e", "lando app:destroy -y --keep-data", true],
+    ["e2e", "lando destroy -y --volumes", false],
+    ["e2e", "lando destroy -y --purge", false],
+    ["scenario", "lando destroy -y --keep-data", false],
+  ] as const)("a %s scenario cleaning up with `%s` is reported: %p", (layer, destroy, reported) => {
+    // Each e2e run uses a fresh app root, so it cannot adopt volumes left by an earlier run.
+    const diagnostics = lintGuideContent(
+      "core/test/lint/guides/e2e-destroy-volumes.mdx",
+      [
+        "---",
+        "id: e2e-destroy-volumes",
+        "provider: test",
+        "diataxis: tutorial",
+        "---",
+        "",
+        "<Guide>",
+        `  <Scenario id="only" layer="${layer}">`,
+        '    <Step name="start">',
+        '      <Run command="lando start" />',
+        "    </Step>",
+        '    <Step name="cleanup">',
+        "      <Cleanup />",
+        `      <Run command="${destroy}" />`,
+        "    </Step>",
+        "  </Scenario>",
+        "</Guide>",
+        "",
+      ].join("\n"),
+    )
+      .diagnostics.map(formatGuideLintDiagnostic)
+      .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
+    expect(diagnostics).toEqual(
+      reported ? [expect.stringContaining(": guide.scenario.e2e-destroy-volumes:")] : [],
+    );
+  });
+
+  test("reports an e2e tab whose selected cleanup keeps data", () => {
+    // The macos tab deletes volumes, but the linux cell never runs it, so the linux cleanup
+    // must be judged on its own steps instead of on the whole raw scenario.
+    const diagnostics = lintGuideContent(
+      "core/test/lint/guides/e2e-destroy-tabs.mdx",
+      [
+        "---",
+        "id: e2e-destroy-tabs",
+        "provider: test",
+        "diataxis: tutorial",
+        "tabs: [linux, macos]",
+        "---",
+        "",
+        "<Guide>",
+        '  <Scenario id="only" layer="e2e">',
+        '    <Step name="start">',
+        '      <Run command="lando start" />',
+        "    </Step>",
+        "    <Tabs>",
+        '      <Tab name="linux">',
+        '        <Step name="cleanup">',
+        "          <Cleanup />",
+        '          <Run command="lando destroy -y --keep-data" />',
+        "        </Step>",
+        "      </Tab>",
+        '      <Tab name="macos">',
+        '        <Step name="cleanup">',
+        "          <Cleanup />",
+        '          <Run command="lando destroy -y --volumes" />',
+        "        </Step>",
+        "      </Tab>",
+        "    </Tabs>",
+        "  </Scenario>",
+        "</Guide>",
+        "",
+      ].join("\n"),
+    )
+      .diagnostics.map(formatGuideLintDiagnostic)
+      .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
+    expect(diagnostics).toEqual([expect.stringContaining(":17:11: guide.scenario.e2e-destroy-volumes:")]);
+  });
+
+  test("reports an e2e cleanup whose interpolated destroy resolves to --keep-data", () => {
+    // The raw command names a variable, so only the resolved argv shows the retention flag.
+    const diagnostics = lintGuideContent(
+      "core/test/lint/guides/e2e-destroy-interpolated.mdx",
+      [
+        "---",
+        "id: e2e-destroy-interpolated",
+        "provider: test",
+        "diataxis: tutorial",
+        "---",
+        "",
+        "<Guide>",
+        '  <Scenario id="only" layer="e2e">',
+        '    <Step name="start">',
+        '      <Run command="lando start" />',
+        "    </Step>",
+        '    <Step name="cleanup">',
+        '      <Variable name="destroy_flags" value="--keep-data" />',
+        "      <Cleanup />",
+        '      <Run command="lando destroy -y {{destroy_flags}}" />',
+        "    </Step>",
+        "  </Scenario>",
+        "</Guide>",
+        "",
+      ].join("\n"),
+    )
+      .diagnostics.map(formatGuideLintDiagnostic)
+      .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
+    expect(diagnostics).toEqual([expect.stringContaining(":15:7: guide.scenario.e2e-destroy-volumes:")]);
+  });
+
+  test("reports a cleanup destroy when only a non-cleanup step purges volumes", () => {
+    // Cleanup steps are the teardown contract; a purge elsewhere does not remove the volumes of
+    // the cleanup destroy that actually runs.
+    const diagnostics = lintGuideContent(
+      "core/test/lint/guides/e2e-destroy-non-cleanup-purge.mdx",
+      [
+        "---",
+        "id: e2e-destroy-non-cleanup-purge",
+        "provider: test",
+        "diataxis: tutorial",
+        "---",
+        "",
+        "<Guide>",
+        '  <Scenario id="only" layer="e2e">',
+        '    <Step name="start">',
+        '      <Run command="lando start" />',
+        "    </Step>",
+        '    <Step name="teardown">',
+        '      <Run command="lando destroy -y --purge" />',
+        "    </Step>",
+        '    <Step name="cleanup">',
+        "      <Cleanup />",
+        '      <Run command="lando destroy -y --keep-data" />',
+        "    </Step>",
+        "  </Scenario>",
+        "</Guide>",
+        "",
+      ].join("\n"),
+    )
+      .diagnostics.map(formatGuideLintDiagnostic)
+      .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
+    expect(diagnostics).toEqual([expect.stringContaining(":17:7: guide.scenario.e2e-destroy-volumes:")]);
+  });
+
+  test("reports only the running variant of an e2e guide whose sibling is skipped", () => {
+    // Both tabs keep data, but the macos cell is skipped. Only the linux cell can be judged,
+    // so the skipped cell must not add a second diagnostic.
+    const diagnostics = lintGuideContent(
+      "core/test/lint/guides/e2e-destroy-skipped-variant.mdx",
+      [
+        "---",
+        "id: e2e-destroy-skipped-variant",
+        "provider: test",
+        "diataxis: tutorial",
+        "tabs: [linux, macos]",
+        "variants:",
+        "  macos:",
+        "    skip:",
+        "      reason: pending the linux-only runtime",
+        "---",
+        "",
+        "<Guide>",
+        '  <Scenario id="only" layer="e2e">',
+        '    <Step name="start">',
+        '      <Run command="lando start" />',
+        "    </Step>",
+        "    <Tabs>",
+        '      <Tab name="linux">',
+        '        <Step name="cleanup">',
+        "          <Cleanup />",
+        '          <Run command="lando destroy -y --keep-data" />',
+        "        </Step>",
+        "      </Tab>",
+        '      <Tab name="macos">',
+        '        <Step name="cleanup">',
+        "          <Cleanup />",
+        '          <Run command="lando destroy -y --keep-data" />',
+        "        </Step>",
+        "      </Tab>",
+        "    </Tabs>",
+        "  </Scenario>",
+        "</Guide>",
+        "",
+      ].join("\n"),
+    )
+      .diagnostics.map(formatGuideLintDiagnostic)
+      .filter((line) => line.includes("guide.scenario.e2e-destroy-volumes"));
+    expect(diagnostics).toEqual([expect.stringContaining(":21:11: guide.scenario.e2e-destroy-volumes:")]);
+  });
 
   test("accepts a guide with a <Hidden> block carrying a reason", async () => {
     expect(await lintFixture("hidden-green")).toEqual([]);
@@ -132,7 +324,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("duplicate-step");
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/duplicate-step.mdx:11:5: guide.step.duplicate-name: Duplicate <Step name="run">.',
+      expect.stringContaining("core/test/lint/guides/duplicate-step.mdx:11:1: guide.step.duplicate-name:"),
     ]);
   });
 
@@ -164,7 +356,9 @@ describe("lint:guides", () => {
     ).diagnostics.map(formatGuideLintDiagnostic);
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/duplicate-hidden-step.mdx:14:5: guide.step.duplicate-name: Duplicate <Step name="run">.',
+      expect.stringContaining(
+        "core/test/lint/guides/duplicate-hidden-step.mdx:14:1: guide.step.duplicate-name:",
+      ),
     ]);
   });
 
@@ -172,7 +366,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("unsupported-component");
 
     expect(diagnostics[0]).toBe(
-      "core/test/lint/guides/unsupported-component.mdx:7:3: guide.component.unsupported: <Bogus> is not supported yet.",
+      "core/test/lint/guides/unsupported-component.mdx:7:3: guide.component.unsupported: <Bogus> is not supported.",
     );
   });
 
@@ -204,7 +398,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("tabs-missing-axis");
 
     expect(diagnostics).toEqual([
-      "core/test/lint/guides/tabs-missing-axis.mdx:8:5: guide.tabs.missing-axis: <Tabs> requires a `tabs:` or `axes:` axis declaration in frontmatter.",
+      expect.stringContaining("core/test/lint/guides/tabs-missing-axis.mdx:8:1: guide.tabs.missing-axis:"),
     ]);
   });
 
@@ -212,7 +406,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("tabs-unknown-value");
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/tabs-unknown-value.mdx:10:7: guide.tabs.missing-axis: <Tab name="windows"> is not a declared `tabs:` value.',
+      expect.stringContaining("core/test/lint/guides/tabs-unknown-value.mdx:10:1: guide.tabs.unknown-value:"),
     ]);
   });
 
@@ -220,7 +414,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("tabs-duplicate");
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/tabs-duplicate.mdx:15:7: guide.tabs.duplicate-id: Duplicate <Tab name="linux"> within a <Tabs> block.',
+      expect.stringContaining("core/test/lint/guides/tabs-duplicate.mdx:15:1: guide.tabs.duplicate-id:"),
     ]);
   });
 
@@ -230,19 +424,19 @@ describe("lint:guides", () => {
 
   test("reports <Tabs> without an `axis` when multiple axes are declared", async () => {
     expect(await lintFixture("axes-missing-prop")).toEqual([
-      "core/test/lint/guides/axes-missing-prop.mdx:11:5: guide.tabs.missing-axis: <Tabs> requires an `axis` attribute because this guide declares multiple axes.",
+      expect.stringContaining("core/test/lint/guides/axes-missing-prop.mdx:11:1: guide.tabs.missing-axis:"),
     ]);
   });
 
   test("reports <Tabs axis> referencing an undeclared axis", async () => {
     expect(await lintFixture("axes-unknown-axis")).toEqual([
-      'core/test/lint/guides/axes-unknown-axis.mdx:10:5: guide.tabs.unknown-axis: <Tabs axis="arch"> is not a declared `axes:` axis.',
+      expect.stringContaining("core/test/lint/guides/axes-unknown-axis.mdx:10:1: guide.tabs.unknown-axis:"),
     ]);
   });
 
   test("reports <Tab> names that are not a declared axis value", async () => {
     expect(await lintFixture("axes-unknown-value")).toEqual([
-      'core/test/lint/guides/axes-unknown-value.mdx:11:7: guide.tabs.missing-axis: <Tab name="windows"> is not a declared `os` axis value.',
+      expect.stringContaining("core/test/lint/guides/axes-unknown-value.mdx:11:1: guide.tabs.unknown-value:"),
     ]);
   });
 
@@ -259,7 +453,7 @@ describe("lint:guides", () => {
     const diagnostics = await lintFixture("unsupported-inline-component");
 
     expect(diagnostics).toEqual([
-      "core/test/lint/guides/unsupported-inline-component.mdx:9:33: guide.component.unsupported: <Bogus> is not supported yet.",
+      "core/test/lint/guides/unsupported-inline-component.mdx:9:33: guide.component.unsupported: <Bogus> is not supported.",
     ]);
   });
 
@@ -269,6 +463,36 @@ describe("lint:guides", () => {
     expect(diagnostics).toEqual([
       "core/test/lint/guides/bad-diataxis.mdx:7:1: guide.diataxis: `diataxis:` must be `tutorial` or `how-to` for guides containing rendered scenarios.",
     ]);
+  });
+
+  test("accepts a reference page whose only scenario is test-only", async () => {
+    expect(await lintFixture("reference-test-only")).toEqual([]);
+  });
+
+  test("accepts an explanation page whose only scenario is test-only", async () => {
+    const sourcePath = "core/test/lint/guides/reference-test-only.mdx";
+    const content = await readFile(resolve(fixturesRoot, "reference-test-only.mdx"), "utf8");
+    const diagnostics = lintGuideContent(
+      sourcePath,
+      content.replace("diataxis: reference", "diataxis: explanation"),
+    ).diagnostics;
+    expect(diagnostics.map(formatGuideLintDiagnostic)).toEqual([]);
+  });
+
+  test("reports a reference page that still renders one scenario", async () => {
+    const sourcePath = "core/test/lint/guides/bad-diataxis.mdx";
+    const content = await readFile(resolve(fixturesRoot, "bad-diataxis.mdx"), "utf8");
+    const mixed = content.replace(
+      "</Guide>",
+      `  <Scenario id="hidden-regression" render={false} reason="Check a hidden command against the reference table">
+    <Step name="hidden">
+      <Run command="version" />
+    </Step>
+  </Scenario>
+</Guide>`,
+    );
+    const diagnostics = lintGuideContent(sourcePath, mixed).diagnostics.map(formatGuideLintDiagnostic);
+    expect(diagnostics).toEqual([expect.stringContaining("guide.diataxis")]);
   });
 
   test("accepts a guide whose <Verify> matcher conforms to MatcherSchema", async () => {
@@ -342,6 +566,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "other",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([
@@ -357,6 +582,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([]);
@@ -370,6 +596,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
           symlinkPaths: ["docs/guides/fixture-demo/fixtures/demo/link"],
         },
       ]),
@@ -386,6 +613,7 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "symlink",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([
@@ -401,12 +629,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "orphan",
           sourcePath: "docs/guides/fixture-demo/fixtures/orphan",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([
@@ -422,12 +652,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "orphan.txt",
           sourcePath: "docs/guides/fixture-demo/fixtures/orphan.txt",
           scope: "local",
           kind: "other",
+          serializedFiles: [],
         },
       ]),
     ).toEqual([]);
@@ -514,6 +746,7 @@ describe("lint:guides", () => {
             sourcePath: "docs/guides/probe/fixtures/app",
             scope: "local",
             kind: "directory",
+            serializedFiles: [".lando.yml"],
           },
         ],
         diagnostics,
@@ -557,6 +790,7 @@ describe("lint:guides", () => {
   test("lintGuides discovers fixture inventory and reports invalid .lando.local.yml", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lint-guides-yaml-lg-"));
     try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
       const guideRoot = "guides";
       const fixtureDir = join(dir, guideRoot, "probe", "fixtures", "app");
       await mkdir(fixtureDir, { recursive: true });
@@ -594,6 +828,103 @@ describe("lint:guides", () => {
       expect(diagnostics).toEqual([
         "guides/probe/fixtures/app/.lando.local.yml:1:1: guide.fixture.landofile-invalid: services.web.notARealServiceKey: Expected no excess property",
       ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reports a printed fixture with no file the docs serializer prints until it has one", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lint-guides-serialized-fixture-"));
+    try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
+      const guideRoot = "guides";
+      const fixtures = join(dir, guideRoot, "probe", "fixtures");
+      await mkdir(join(fixtures, "app"), { recursive: true });
+      await mkdir(join(fixtures, "test-only"), { recursive: true });
+      await writeFile(join(fixtures, "app", "index.php"), "<?php echo 'ok';\n");
+      await writeFile(join(fixtures, "test-only", "index.php"), "<?php echo 'ok';\n");
+      await writeFile(
+        join(dir, guideRoot, "probe.mdx"),
+        [
+          "---",
+          "id: probe",
+          "provider: test",
+          "diataxis: tutorial",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="reader-path">',
+          '    <Step name="run">',
+          '      <UseFixture name="app" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          '  <Scenario id="regression" render={false} reason="exercise a fixture readers never see">',
+          '    <Step name="run">',
+          '      <UseFixture name="test-only" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+      const lint = async () =>
+        (await lintGuides(dir, { guideRoot })).diagnostics.map(({ sourcePath, line, column, code }) => ({
+          sourcePath,
+          line,
+          column,
+          code,
+        }));
+
+      expect(await lint()).toEqual([
+        { sourcePath: "guides/probe.mdx", line: 10, column: 7, code: "guide.fixture.unserializable" },
+      ]);
+      await writeFile(join(fixtures, "app", ".lando.stop"), "");
+      expect(await lint()).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reports a local file that shadows a shared fixture the way the docs serializer resolves it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lint-guides-shadowed-fixture-"));
+    try {
+      expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
+      const guideRoot = "guides";
+      await mkdir(join(dir, guideRoot, "fixtures", "app"), { recursive: true });
+      await writeFile(join(dir, guideRoot, "fixtures", "app", ".lando.stop"), "");
+      await mkdir(join(dir, guideRoot, "probe", "fixtures"), { recursive: true });
+      await writeFile(join(dir, guideRoot, "probe", "fixtures", "app"), "stray\n");
+      await writeFile(
+        join(dir, guideRoot, "probe.mdx"),
+        [
+          "---",
+          "id: probe",
+          "provider: test",
+          "diataxis: tutorial",
+          "---",
+          "",
+          "<Guide>",
+          '  <Scenario id="reader-path">',
+          '    <Step name="run">',
+          '      <UseFixture name="app" />',
+          '      <Run command="version" />',
+          "    </Step>",
+          "  </Scenario>",
+          "</Guide>",
+          "",
+        ].join("\n"),
+      );
+      const codes = async () => (await lintGuides(dir, { guideRoot })).diagnostics.map(({ code }) => code);
+
+      expect(await codes()).toEqual(["guide.fixture.unserializable"]);
+      await rm(join(dir, guideRoot, "fixtures", "app"), { recursive: true });
+      expect(await codes()).toEqual(["guide.fixture.missing"]);
+      await rm(join(dir, guideRoot, "probe", "fixtures", "app"));
+      await mkdir(join(dir, guideRoot, "fixtures", "app"));
+      await writeFile(join(dir, guideRoot, "fixtures", "app", ".lando.stop"), "");
+      expect(await codes()).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -654,12 +985,14 @@ describe("lint:guides", () => {
           sourcePath: "docs/guides/fixture-demo/fixtures/demo",
           scope: "local",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
         {
           name: "shared-extra",
           sourcePath: "docs/guides/fixtures/shared-extra",
           scope: "shared",
           kind: "directory",
+          serializedFiles: [".lando.yml"],
         },
       ]),
     ).toEqual([]);
@@ -677,7 +1010,7 @@ describe("lint:guides", () => {
       '  <Scenario id="reader-path">',
       '    <Step name="run">',
       '      <Variable name="secret" value="hunter2" />',
-      '      <Run command="version" />',
+      '      <Run command="version {{secret}}" />',
       "    </Step>",
       "  </Scenario>",
       "</Guide>",
@@ -899,13 +1232,12 @@ describe("lint:guides", () => {
       "",
     ].join("\n");
 
-    expect(lintGuideContent(sourcePath, content).diagnostics).toEqual([]);
+    expect(lintGuideContent(sourcePath, content).diagnostics).toMatchObject([
+      { code: "guide.runtime.mixed", scenario: "reader-path", line: 13 },
+    ]);
     const diagnostics = lintGuideTranscripts(sourcePath, content).diagnostics;
 
     expect(diagnostics.length).toBeGreaterThan(0);
-    expect(diagnostics.some((diagnostic) => diagnostic.code === "guide.transcript.source-map")).toBe(true);
-    expect(diagnostics.map(formatGuideLintDiagnostic)[0]).toContain(
-      "Could not generate scenario block: Guide core/test/lint/guides/transcript-mixed-runtime.mdx scenario transcript-mixed-runtime:reader-path mixes cli/shell and library <Run> steps; mixed runtime scenarios are not supported.",
-    );
+    expect(diagnostics).toMatchObject([{ code: "guide.runtime.mixed", scenario: "reader-path", line: 13 }]);
   });
 });

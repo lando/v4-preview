@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 /** Well away from the 151 the stock mysql:8.0 image reports on its own. */
 const MAX_CONNECTIONS = "314";
-const SLUG = "mysqlcfg638";
+const SLUG = `mysqlcfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe.each(["stock", "without-global-config"] as const)(
   "mysql service type — live integration: file-backed server config (%s)",

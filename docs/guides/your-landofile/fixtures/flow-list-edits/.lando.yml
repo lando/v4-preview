@@ -1,0 +1,6 @@
+name: flow-list-edits
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    routes: [api.lndo.site] # one-line list

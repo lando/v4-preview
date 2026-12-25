@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid short key typos show where the closest-key suggestion stops
+name: short-key-typos
+services:
+  web:
+    type: lando
+    image: busybox:1.37
+    tpye: lando
+    nope: true

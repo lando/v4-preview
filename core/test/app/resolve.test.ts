@@ -1,62 +1,121 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
 import { CacheService, makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
-import { AbsolutePath, AppId, type LandofileShape, ProviderId, ServiceName } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppliedAppPlan,
+  type LandofileShape,
+  type ProviderCapabilities,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/core/schema";
 import {
   PrivilegeService,
   RouterService,
   RuntimeProvider,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
-
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { TestRouterService } from "@lando/sdk/test";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  TestRouterService,
+  makeTestPrivilegeService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
-const testProviderLayers = [
-  Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
-  // Acquiring a scratch app reaches the proxy subsystem, which asks
-  // PrivilegeService to run `systemctl start` on the host socket units. Left
-  // live that spawns `sudo`, so on a host with an askpass helper the file's
-  // runtime depends on a human typing a password and the run mutates host
-  // state. These tests prove scratch acquisition, captured cwd, and tooling
-  // targeting -- never elevation -- so the neutral fake reports success.
-  Layer.succeed(
-    PrivilegeService,
-    PrivilegeService.of({
-      elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
-    }),
-  ),
-  Layer.succeed(RouterService, RouterService.of(TestRouterService)),
+const testProviderLayers = (select?: RuntimeProviderRegistrySelect, capabilities?: ProviderCapabilities) => {
+  const plans = new Map<AbsolutePath, AppliedAppPlan>();
+  const provider = RuntimeProvider.of({
+    ...TestRuntimeProvider,
+    ...(capabilities === undefined ? {} : { capabilities }),
+    appliedPlans: Effect.sync(() => [...plans.values()]),
+    apply: (plan, options) =>
+      TestRuntimeProvider.apply(plan, options).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => void plans.set(plan.root, appliedPlanRecord(options?.recordedPlan ?? plan))),
+        ),
+      ),
+    inspect: (target) =>
+      Effect.sync(() => {
+        const plan = [...plans.values()].find((plan) => plan.id === target.app);
+        return {
+          app: target.app,
+          service: target.service,
+          providerId: ProviderId.make(TestRuntimeProvider.id),
+          ...(plan === undefined ? {} : { appRoot: plan.root }),
+          containerId: `${target.app}-${target.service}`,
+          status: "running" as const,
+          health: "healthy" as const,
+          publications: { status: "unknown" as const },
+        };
+      }),
+    list: () =>
+      Effect.sync(() =>
+        [...plans.values()].flatMap((plan) =>
+          Object.values(plan.services).map((service) => ({
+            app: plan.id,
+            appRoot: plan.root,
+            providerId: plan.provider,
+            service: service.name,
+            containerId: `${plan.id}-${service.name}`,
+            status: "running" as const,
+            health: "healthy" as const,
+            publications: { status: "unknown" as const },
+          })),
+        ),
+      ),
+  });
+  return [
+    Layer.succeed(RuntimeProvider, provider),
+    // Stub elevation so scratch identity, cwd, and tooling tests cannot change host services.
+    Layer.succeed(
+      PrivilegeService,
+      PrivilegeService.of(
+        makeTestPrivilegeService({
+          elevate: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+        }),
+      ),
+    ),
+    Layer.succeed(RouterService, RouterService.of({ ...TestRouterService, id: "traefik" })),
 
-  Layer.succeed(
-    RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
-      list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-      select: () => Effect.succeed(TestRuntimeProvider),
-    }),
-  ),
-];
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        appliedState: (root) =>
+          Effect.sync(() => {
+            const plan = plans.get(root);
+            return plan === undefined ? { kind: "absent" as const } : { kind: "applied" as const, plan };
+          }),
+        appliedPlansFor: (root) =>
+          Effect.sync(() => {
+            const plan = plans.get(root);
+            return plan === undefined ? [] : [plan];
+          }),
+        list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
+        select: select ?? (() => Effect.succeed(provider)),
+      }),
+    ),
+  ];
+};
 
 const landofileYaml = (name = "embedded-app", tooling = false): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n    home: false\n${
+  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n${
     tooling ? "tooling:\n  build:\n    service: web\n    cmd: make build\n" : ""
   }`;
 
-const appLayer = () =>
+type RuntimeProviderRegistrySelect = RuntimeProviderRegistry["Service"]["select"];
+
+const appLayer = (select?: RuntimeProviderRegistrySelect, capabilities?: ProviderCapabilities) =>
   makeLandoRuntime({
     bootstrap: "app",
-    plugins: { policy: "bundled-only", layers: testProviderLayers },
+    plugins: { policy: "bundled-only", layers: testProviderLayers(select, capabilities) },
   });
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -73,7 +132,11 @@ const withTempUserCache = async <T>(run: (dir: string) => Promise<T>): Promise<T
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-runtime-cache-")));
   try {
     return await withEnvVar("LANDO_PROVIDER", TestRuntimeProvider.id, () =>
-      withEnvVar("LANDO_USER_CACHE_ROOT", dir, () => run(dir)),
+      withEnvVar("LANDO_USER_CACHE_ROOT", dir, () =>
+        withEnvVar("LANDO_USER_DATA_ROOT", join(dir, "data"), () =>
+          withEnvVar("LANDO_USER_CONF_ROOT", join(dir, "conf"), () => run(dir)),
+        ),
+      ),
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -178,7 +241,7 @@ describe("resolveApp", () => {
       const service = ServiceName.make("web");
       await Bun.write(
         join(dir, "fragment.yml"),
-        `services:\n  ${service}:\n    image: node:lts\n    primary: true\n    home: false\n`,
+        `primary: ${service}\nservices:\n  ${service}:\n    image: node:lts\n    home: false\n`,
       );
       const landofile: LandofileShape = {
         name: "embedded-app",
@@ -253,25 +316,11 @@ describe("resolveApp", () => {
             openLandoRuntime({
               plugins: {
                 policy: "bundled-only",
-                layers: [
-                  Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
-                  Layer.succeed(RouterService, RouterService.of(TestRouterService)),
-                  Layer.succeed(
-                    RuntimeProviderRegistry,
-                    RuntimeProviderRegistry.of({
-                      resolveAppliedPlan: () => Effect.succeed(undefined),
-                      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                      appliedPlansFor: () => Effect.succeed([]),
-                      list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-                      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-                      select: () => Effect.succeed(TestRuntimeProvider),
-                    }),
-                  ),
-                ],
+                layers: testProviderLayers(),
               },
             }).pipe(
               Effect.flatMap((runtime) =>
-                runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "none" }),
+                runtime.scratch({ source: { kind: "fork" }, detached: true, isolate: "cwd" }),
               ),
             ),
           ),
@@ -288,7 +337,7 @@ describe("resolveApp", () => {
       await withTwoTempApps(async (left, right) => {
         const id = await Effect.runPromise(
           Effect.scoped(
-            openLandoRuntime({ plugins: { policy: "bundled-only", layers: testProviderLayers } }).pipe(
+            openLandoRuntime({ plugins: { policy: "bundled-only", layers: testProviderLayers() } }).pipe(
               Effect.flatMap((runtime) =>
                 Effect.sync(() => process.chdir(right)).pipe(
                   Effect.flatMap(() => runtime.app()),
@@ -310,7 +359,7 @@ describe("resolveApp", () => {
       const layer = makeLandoRuntime({
         bootstrap: "app",
         cwd: left,
-        plugins: { policy: "bundled-only", layers: testProviderLayers },
+        plugins: { policy: "bundled-only", layers: testProviderLayers() },
       });
       const id = await Effect.runPromise(
         Effect.sync(() => process.chdir(right)).pipe(
@@ -335,8 +384,8 @@ describe("resolveApp", () => {
         const id = await Effect.runPromise(
           Effect.scoped(
             openLandoRuntime({
-              scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
-              plugins: { policy: "bundled-only", layers: testProviderLayers },
+              scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
+              plugins: { policy: "bundled-only", layers: testProviderLayers() },
             }).pipe(
               Effect.flatMap((runtime) => runtime.app()),
               Effect.map((app) => app.id),
@@ -355,12 +404,21 @@ describe("resolveApp", () => {
   test("a runtime constructed with cwd and scratch acquires the scratch app from the captured cwd", async () => {
     await withTempUserCache(async () => {
       await withTwoTempApps(async (left, right) => {
+        let acquired = 0;
+        let released = 0;
+        const hostResource = Layer.effectDiscard(
+          Effect.acquireRelease(
+            Effect.sync(() => void ++acquired),
+            () => Effect.sync(() => void ++released),
+          ),
+        );
         const id = await Effect.runPromise(
           Effect.scoped(
             openLandoRuntime({
+              bootstrap: "scratch",
               cwd: right,
-              scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
-              plugins: { policy: "bundled-only", layers: testProviderLayers },
+              scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
+              plugins: { policy: "bundled-only", layers: [...testProviderLayers(), hostResource] },
             }).pipe(
               Effect.flatMap((runtime) => runtime.app()),
               Effect.map((app) => app.id),
@@ -369,6 +427,7 @@ describe("resolveApp", () => {
         );
 
         expect(id).toStartWith("scratch-other-app-");
+        expect({ acquired, released }).toEqual({ acquired: 1, released: 1 });
       });
     });
   }, 60_000);
@@ -389,8 +448,8 @@ describe("resolveApp", () => {
             Effect.runPromise(
               Effect.scoped(
                 openLandoRuntime({
-                  scratch: { source: { kind: "fork" }, detached: true, isolate: "none" },
-                  plugins: { policy: "bundled-only", layers: testProviderLayers },
+                  scratch: { source: { kind: "fork" }, detached: true, isolate: "cwd" },
+                  plugins: { policy: "bundled-only", layers: testProviderLayers() },
                 }).pipe(
                   Effect.flatMap((runtime) =>
                     runtime
@@ -422,7 +481,7 @@ describe("resolveApp", () => {
       await withTempApp(async () => {
         const result = await Effect.runPromise(
           Effect.scoped(
-            openLandoRuntime({ plugins: { policy: "bundled-only", layers: testProviderLayers } }).pipe(
+            openLandoRuntime({ plugins: { policy: "bundled-only", layers: testProviderLayers() } }).pipe(
               Effect.flatMap((runtime) =>
                 Effect.gen(function* () {
                   yield* runtime.run(CacheService.pipe(Effect.flatMap((cache) => cache.write("k", "v"))));
@@ -469,17 +528,25 @@ describe("resolveApp", () => {
     expect(exit._tag).toBe("Failure");
   });
 
-  test("a decoded Landofile selector rejects the reserved global app id", async () => {
+  test.each([
+    ["global", "global Lando app"],
+    ["scratch-shop-a1b2c3", "used by scratch apps"],
+  ])("a decoded Landofile selector rejects the reserved app id %s", async (name, reason) => {
     await withTempApp(async (dir) => {
       const error = await Effect.runPromise(
-        resolveApp({ landofile: { name: "global" }, root: AbsolutePath.make(dir) }).pipe(
+        resolveApp({ landofile: { name }, root: AbsolutePath.make(dir) }).pipe(
           Effect.scoped,
           Effect.provide(appLayer()),
           Effect.flip,
         ),
       );
 
-      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "not-found", detail: "reserved-id" });
+      expect(error).toMatchObject({
+        _tag: "AppResolveError",
+        reason: "not-found",
+        detail: "reserved-id",
+        message: expect.stringContaining(reason),
+      });
     });
   });
 
@@ -533,6 +600,137 @@ describe("resolveApp", () => {
       );
 
       expect(exit._tag).toBe("Failure");
+    });
+  });
+  test("an app naming an unreachable provider fails with AppResolveError(provider-unavailable)", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(
+        join(dir, ".lando.yml"),
+        "name: offline-app\nruntime: 4\nprovider: offline-engine\nservices: {}\n",
+      );
+      const unavailable = new ProviderUnavailableError({
+        providerId: "offline-engine",
+        operation: "capabilities",
+        message: "offline-engine is not running.",
+        remediation: "Start offline-engine, then retry.",
+      });
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer(() => Effect.fail(unavailable))),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({
+        _tag: "AppResolveError",
+        reason: "provider-unavailable",
+        message: unavailable.message,
+        remediation: unavailable.remediation,
+      });
+      expect(error.cause).toBe(unavailable);
+    });
+  });
+
+  test("an app whose plan is refused fails with AppResolveError(plan-failed) and the refusal's remediation", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    projectUser: "1000:1000"\n`);
+      const provider = RuntimeProvider.of({
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, projectUserMapping: "unsupported" },
+      });
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer(() => Effect.succeed(provider))),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "plan-failed" });
+      expect(error.cause).toMatchObject({ _tag: "CapabilityError", capability: "projectUserMapping" });
+      expect(error.cause).toMatchObject({ remediation: error.remediation });
+    });
+  });
+
+  test("a create-only refusal still resolves a handle for existing containers and start refuses it", async () => {
+    await withTempApp(async (dir) => {
+      await Bun.write(join(dir, ".lando.yml"), `${landofileYaml()}    pull_policy: always\n`);
+      const provider = RuntimeProvider.of({
+        ...TestRuntimeProvider,
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: false },
+      });
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const app = yield* resolveApp({ root: AbsolutePath.make(dir) });
+            const plan = yield* app.plan;
+            const start = yield* app.start().pipe(Effect.result);
+            return { plan, start };
+          }),
+        ).pipe(Effect.provide(appLayer(() => Effect.succeed(provider)))),
+      );
+
+      expect(result.plan.name).toBe("embedded-app");
+      expect(result.start).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "CapabilityError",
+          capability: "artifactPull",
+        },
+      });
+    });
+  });
+
+  test("a handle resolves an app whose supervised stop signal only a create refuses, and start refuses it", async () => {
+    await withTempUserCache(async () => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-resolve-plan-purpose-")));
+      try {
+        await Bun.write(
+          join(dir, ".lando.yml"),
+          `name: resolve-plan-purpose\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n`,
+        );
+        const capabilities: ProviderCapabilities = {
+          ...TestRuntimeProvider.capabilities,
+          composeSpec: "native",
+          composeKnobs: { supported: ["stop_signal"] },
+        };
+        const result = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const app = yield* resolveApp({ root: AbsolutePath.make(dir) });
+              const plan = yield* app.plan;
+              const start = yield* app.start().pipe(Effect.result);
+              return { plan, start };
+            }),
+          ).pipe(Effect.provide(appLayer(undefined, capabilities))),
+        );
+
+        expect(result.plan.name).toBe("resolve-plan-purpose");
+        expect(result.start).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "LandofileValidationError",
+            issues: [expect.objectContaining({ path: ["services", "web", "stop_signal"] })],
+          },
+        });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  test("a directory without a Landofile still fails with AppResolveError(not-found)", async () => {
+    await withTempUserCache(async (dir) => {
+      const error = await Effect.runPromise(
+        resolveApp({ root: AbsolutePath.make(dir) }).pipe(
+          Effect.scoped,
+          Effect.provide(appLayer()),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "not-found" });
     });
   });
 });

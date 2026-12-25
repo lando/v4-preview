@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 
 import { hyperlink, stripAnsi } from "@lando/renderer/console-layout";
 import type { InfoAppResult } from "@lando/sdk/app";
+import type { ColorMode } from "@lando/sdk/schema";
 
-import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
+import { buildInfoSummary, renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
-import { connections } from "./connection-fixtures";
+import { connections, routeRow } from "./connection-fixtures";
+import { findSection, sectionNotes } from "./ui-document-test-helpers.ts";
 
 const ESC = String.fromCharCode(27);
 
@@ -21,22 +23,67 @@ const result: InfoAppResult = {
       primary: true,
       status: "running",
       connections: [
-        ...connections(["https://my-app.lndo.site", "http://localhost:3000", "tcp://localhost:5432"]),
+        ...connections(["http://localhost:3000", "tcp://localhost:5432"]),
         ...connections(["http://web:3000"], "app"),
+      ],
+      routes: [
+        routeRow({
+          host: "my-app.lndo.site",
+          hostMatch: "exact",
+          protocol: "https",
+          port: 443,
+          pathPrefix: "",
+          url: "https://my-app.lndo.site",
+        }),
+        routeRow({ host: "*.wild.test", hostMatch: "pattern", protocol: "https", port: 443, pathPrefix: "" }),
       ],
     },
   ],
 };
 
-const tty = (env: Record<string, string | undefined> = { TERM: "xterm-256color" }): RenderContext => ({
+const tty = (colorMode: ColorMode = "auto"): RenderContext => ({
   mode: "lando",
   format: "text",
   columns: 80,
   isTTY: true,
-  env,
+  colorMode,
 });
 
 describe("renderInfoAppResult URL hyperlinks", () => {
+  test("keeps one linked Host for an identical URL and preserves the plain URL row", () => {
+    const url = "http://localhost:3000";
+    const services = result.services.map((service) => ({
+      ...service,
+      url,
+      routes: [],
+      connections: connections([url]),
+    }));
+    const out = renderInfoAppResult({ ...result, services }, tty());
+    expect(out).toContain(hyperlink(url, url));
+    expect(stripAnsi(out)).toMatch(/Host +: http:\/\/localhost:3000/u);
+    expect(stripAnsi(out).split(url)).toHaveLength(2);
+    expect(renderInfoAppResult({ ...result, services })).toContain(`web\turl\t${url}`);
+  });
+
+  test("keeps a distinct preferred URL alongside multiple host endpoints", () => {
+    const services = result.services.map((service) => ({ ...service, url: "https://my-app.lndo.site" }));
+    const text = stripAnsi(renderInfoAppResult({ ...result, services }, tty()));
+    expect(text).toMatch(/URL +: https:\/\/my-app.lndo.site/u);
+    expect(text).toMatch(/Host +: http:\/\/localhost:3000/u);
+  });
+
+  test.each([true, false])(
+    "services recommend hostname selection only for patterns (present=%s)",
+    (hasPattern) => {
+      const services = result.services.map((service) => ({
+        ...service,
+        routes: service.routes.filter((route) => hasPattern || route.hostMatch === "exact"),
+      }));
+      const section = findSection(buildInfoSummary({ ...result, services }), "Services");
+      expect(sectionNotes(section).some((note) => note.includes("lando open <hostname>"))).toBe(hasPattern);
+    },
+  );
+
   test("wraps printed http(s) endpoints in OSC 8 on a capable TTY", () => {
     const out = renderInfoAppResult(result, tty());
     expect(out).toContain(hyperlink("https://my-app.lndo.site", "https://my-app.lndo.site"));
@@ -65,6 +112,13 @@ describe("renderInfoAppResult URL hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
+  test("decorates a pipe under color mode always without OSC 8 hyperlinks", () => {
+    const out = renderInfoAppResult(result, { ...tty("always"), isTTY: false });
+    expect(out).toContain(`${ESC}[`);
+    expect(out).not.toContain(`${ESC}]8;`);
+    expect(stripAnsi(out)).toBe(stripAnsi(renderInfoAppResult(result, tty())));
+  });
+
   test("keeps endpoints plain under the plain renderer on a TTY", () => {
     const out = renderInfoAppResult(result, { ...tty(), mode: "plain" });
     expect(out).toContain("https://my-app.lndo.site");
@@ -72,23 +126,28 @@ describe("renderInfoAppResult URL hyperlinks", () => {
   });
 
   test("keeps endpoints plain when NO_COLOR is set", () => {
-    const out = renderInfoAppResult(result, tty({ TERM: "xterm-256color", NO_COLOR: "1" }));
+    const out = renderInfoAppResult(result, tty("never"));
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);
+    expect(out).not.toMatch(
+      new RegExp(`${ESC}\\[(?:\\d+;)*(?:3[0-7]|9[0-7]|4[0-7]|10[0-7]|38;[\\d;]+|48;[\\d;]+)(?:;\\d+)*m`, "u"),
+    );
+    expect(stripAnsi(out)).toBe(stripAnsi(renderInfoAppResult(result, tty())));
   });
 
   test("keeps endpoints plain when TERM is dumb", () => {
-    const out = renderInfoAppResult(result, tty({ TERM: "dumb" }));
+    const out = renderInfoAppResult(result, tty("never"));
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);
   });
 
-  test("keeps endpoints plain when env is missing on a TTY context", () => {
+  test("keeps endpoints plain when injected IO opts out on a TTY context", () => {
     const out = renderInfoAppResult(result, {
       mode: "lando",
       format: "text",
       columns: 80,
       isTTY: true,
+      colorMode: "never",
     });
     expect(out).toContain("https://my-app.lndo.site");
     expect(out).not.toContain(`${ESC}]8;`);
@@ -108,6 +167,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
           primary: true,
           status: "running",
           connections: connections([longUrl]),
+          routes: [],
         },
       ],
     };
@@ -115,8 +175,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
     expect(out).not.toContain(`${ESC}]8;;${longUrl}`);
     expect(out).not.toContain(`${ESC}]8;`);
     const visible = stripAnsi(out);
-    expect(visible).toContain("https://example.");
-    expect(visible).toContain("ss/columns");
+    expect(visible.replace(/\n│ +/gu, "")).toContain(longUrl);
     expect(visible).not.toContain(longUrl);
   });
 
@@ -132,6 +191,7 @@ describe("renderInfoAppResult URL hyperlinks", () => {
       primary: true,
       status: "running",
       connections: connections(endpoints),
+      routes: [],
     });
     const out = renderInfoAppResult(
       { app: "my-app", services: [service("web", [shortUrl]), service("api", [longUrl])] },

@@ -1,9 +1,6 @@
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { DateTime, Effect, Layer } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
@@ -14,10 +11,17 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
-import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  PathsService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  type StateStore,
+} from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
+import { Effect, Layer } from "effect";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
@@ -25,74 +29,53 @@ import * as LandoEventService from "../../src/services/event-service.ts";
 
 export const providerId = ProviderId.make("test");
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-07-17T00:00:00Z"),
-  source: "build-app-runner-regression.test",
-  runtime: 4 as const,
-};
-
 export const planWith = (
   stepsByService: Readonly<Record<string, ReadonlyArray<unknown>>>,
   overridesByService: Readonly<Record<string, Omit<Partial<ServicePlan>, "connection" | "nonSqlCreds">>> = {},
-): AppPlan => ({
-  id: AppId.make("app-build-runner"),
-  name: "App build runner",
-  slug: "app-build-runner",
-  root: AbsolutePath.make("/tmp/app-build-runner"),
-  provider: providerId,
-  services: Object.fromEntries(
-    Object.entries(stepsByService).map(([rawName, buildSteps]) => {
-      const name = ServiceName.make(rawName);
-      return [
-        name,
-        {
+): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("app-build-runner"),
+    name: "App build runner",
+    slug: "app-build-runner",
+    root: AbsolutePath.make("/tmp/app-build-runner"),
+    provider: providerId,
+    services: Object.fromEntries(
+      Object.entries(stepsByService).map(([rawName, buildSteps]) => {
+        const name = ServiceName.make(rawName);
+        return [
           name,
-          type: "test",
-          provider: providerId,
-          primary: rawName === "web",
-          artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
-          environment: {},
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: { "@lando/core/service-features": { buildSteps } },
-          ...overridesByService[rawName],
-        },
-      ];
-    }),
-  ),
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+          makeServicePlanFixture({
+            name,
+            type: "test",
+            provider: providerId,
+            artifact: { kind: "ref" as const, ref: `test/${rawName}:latest` },
+            extensions: { "@lando/core/service-features": { buildSteps } },
+            ...overridesByService[rawName],
+          }),
+        ];
+      }),
+    ),
+    primaryService: undefined,
+  });
 
-export const makeLayer = (provider: RuntimeProviderShape) => {
+export const makeLayer = (
+  provider: RuntimeProviderShape,
+  store: Layer.Layer<StateStore> = stateStoreLayer,
+) => {
   const paths = Layer.succeed(PathsService, makeLandoPaths());
   const registry = Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      appliedPlansFor: () => Effect.succeed([]),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
-  const redaction = Layer.succeed(
+  // Live registry: values registered by the build's own redaction scope must apply.
+  const redaction = Layer.effect(
     RedactionService,
-    RedactionService.of({
-      ...makeRedactionService(),
-      payloadValues: () => Effect.succeed(() => []),
-      forProfile: () => Effect.succeed(createRedactor("secrets", { values: [] })),
-    }),
+    Effect.sync(() => makeRedactionService()),
   );
-  const dependencies = Layer.mergeAll(LandoEventService.layer, paths, registry, stateStoreLayer, redaction);
+  const dependencies = Layer.mergeAll(LandoEventService.layer, paths, registry, store, redaction);
   return Layer.mergeAll(dependencies, BuildOrchestratorLayer.layer.pipe(Layer.provide(dependencies)));
 };
 

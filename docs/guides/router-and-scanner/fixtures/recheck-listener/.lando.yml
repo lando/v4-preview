@@ -1,0 +1,8 @@
+name: scan-recheck
+services:
+  web:
+    type: node:22
+    command: node server.cjs
+    routes:
+      - hostname: web.scan-recheck.lndo.site
+        scheme: http

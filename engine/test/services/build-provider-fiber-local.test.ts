@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import { BuildOrchestrator, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import { withBuildProvider } from "../../src/services/build-orchestrator.ts";
@@ -26,15 +26,11 @@ const makeLayer = (selected: string[]) => {
     Layer.succeed(PathsService, makeLandoPaths()),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([plan.provider]),
-        capabilities: Effect.succeed(fallback.capabilities),
-        select: () =>
+        select: (target) =>
           Effect.sync(() => {
-            selected.push("registry");
+            if (typeof target !== "string") selected.push("registry");
             return fallback;
           }),
       }),
@@ -44,7 +40,7 @@ const makeLayer = (selected: string[]) => {
 };
 
 const buildRef = Effect.flatMap(BuildOrchestrator, (build) => build.build(plan)).pipe(
-  Effect.map((built) => built.services[ServiceName.make("web")]?.artifact),
+  Effect.map((built) => built.plan.services[ServiceName.make("web")]?.artifact),
 );
 
 describe("build provider fiber-local selection", () => {

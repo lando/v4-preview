@@ -32,7 +32,7 @@ export const shellFailureCases = [
     causeText: "ShellFailure: operation refused\n    at <fixture>",
     rejectionCause: {
       _id: "Cause",
-      failures: [
+      reasons: [
         {
           _tag: "Fail",
           error: {
@@ -59,17 +59,18 @@ export const shellFailureCases = [
     rejectionText: "Error: unexpected defect",
     rejectionJson: {},
     causeText: "Error: unexpected defect\n    at <fixture>",
-    rejectionCause: { _id: "Cause", failures: [{ _tag: "Die", defect: {} }] },
+    rejectionCause: { _id: "Cause", reasons: [{ _tag: "Die", defect: {} }] },
   },
   {
     kind: "interrupt",
     effect: () => Effect.interrupt,
     failureTag: "Interrupted",
-    text: `All fibers interrupted without errors.\n  ↳ ${internalErrorRemediation}\ncode: LandoInternalError`,
+    // CLI projection is distinct from the preserved Effect rejection below.
+    text: "Command interrupted.\n  ↳ Run the command again when ready.\ncode: CommandInterruptedError",
     error: {
-      _tag: "LandoInternalError",
-      message: "All fibers interrupted without errors.",
-      remediation: internalErrorRemediation,
+      _tag: "CommandInterruptedError",
+      message: "Command interrupted.",
+      remediation: "Run the command again when ready.",
     },
     rejectionName: "Error",
     rejectionMessage: "All fibers interrupted without error",
@@ -79,7 +80,7 @@ export const shellFailureCases = [
       "InterruptError: All fibers interrupted without error {\n  [cause]: InterruptCause: The fiber was interrupted by:\n      at fiber (#<id>)\n}",
     rejectionCause: {
       _id: "Cause",
-      failures: [{ _tag: "Interrupt", fiberId: "<id>" }],
+      reasons: [{ _tag: "Interrupt", fiberId: "<id>" }],
     },
   },
   {
@@ -103,10 +104,10 @@ export const shellFailureCases = [
     causeText: "ShellFailure: operation refused\n    at <fixture>\nError: cleanup defect\n    at <fixture>",
     rejectionCause: {
       _id: "Cause",
-      failures: [
+      reasons: [
         {
-          _tag: "Fail",
-          error: {
+          _tag: "Die",
+          defect: {
             message: "operation refused",
             remediation: "Retry with valid input.",
             _tag: "ShellFailure",

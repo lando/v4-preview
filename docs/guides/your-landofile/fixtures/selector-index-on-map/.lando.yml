@@ -1,0 +1,7 @@
+name: selector-index-on-map
+services:
+  web:
+    image: nginx
+    environment:
+      DB_HOST: database
+      DB_NAME: app

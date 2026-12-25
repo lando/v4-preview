@@ -1,12 +1,10 @@
-import { Semaphore } from "effect";
-import { Effect, Exit, Ref, Scope } from "effect";
+import { Effect, Exit, Ref, Scope, Semaphore } from "effect";
 
 /**
  * Per-handle lifecycle controller. It owns a single managed start scope under
  * the handle scope, serializes lifecycle mutations through a mutex, and closes
- * managed scopes exactly once. Scope/ref mutations run uninterruptibly so an
- * interrupt between forking and recording (or during cleanup) cannot leak a
- * forked scope.
+ * managed scopes exactly once. Use `withStagedScope` for a scope that may not
+ * become current, or mask the fork and immediate ownership transfer together.
  */
 export interface AppLifecycle {
   readonly serialize: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -16,6 +14,11 @@ export interface AppLifecycle {
   readonly replaceCurrent: (scope: Scope.Closeable) => Effect.Effect<void>;
   readonly discardStaged: (scope: Scope.Closeable) => Effect.Effect<void>;
 }
+
+export const withStagedScope = <A, E, R>(
+  lifecycle: AppLifecycle,
+  use: (scope: Scope.Closeable) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => Effect.acquireUseRelease(lifecycle.stageFresh, use, lifecycle.discardStaged);
 
 export const makeAppLifecycle = Effect.fnUntraced(function* (
   handleScope: Scope.Scope,

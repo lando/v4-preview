@@ -1,24 +1,20 @@
 name: tanstack-start-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/ready
+      intervalSeconds: 2
+      timeoutSeconds: 10
+      retries: 90
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
-    dependsOn:
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
+    depends_on:
       database:
         condition: service_healthy
   database:
     type: "postgres:18"
-tooling:
-  npm:
-    cmd: [npm]
-    description: Run npm inside the web service.
-    service: web
-    dir: /app
-  npx:
-    cmd: [npx]
-    description: Run npx inside the web service.
-    service: web
-    dir: /app

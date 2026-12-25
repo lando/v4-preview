@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstat, mkdir, open, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { startDetachedAgentRelayWorker } from "../../../src/subsystems/ssh-agent/detached-worker.ts";
@@ -7,7 +7,7 @@ import { terminateOwnedAgentRelayWorker } from "../../../src/subsystems/ssh-agen
 import { relayHarness } from "./reuse-harness.ts";
 
 test.each(["ssh", "gpg"] as const)(
-  "%s replacement preserves mounted directory inodes and teardown disposes them",
+  "%s replacement and stop preserve the directories containers mount",
   async (kind) => {
     // Given
     const relay = await relayHarness(kind, "bind-directory");
@@ -37,12 +37,11 @@ test.each(["ssh", "gpg"] as const)(
       );
       expect(relay.state.spawned).toBe(2);
       await second.close();
-      expect(
-        await stat(relay.sessionPaths.stateDir).catch((error: unknown) => {
-          if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-          throw error;
-        }),
-      ).toBeUndefined();
+      // A stopped container still binds both directories. Nothing live is left in them.
+      expect((await readdir(relay.sessionPaths.stateDir)).sort()).toEqual(["keyring", "socket"]);
+      expect((await stat(relay.sessionPaths.socketDir)).ino).toBe(socketBefore.ino);
+      expect(await readdir(relay.sessionPaths.socketDir)).toEqual([]);
+      expect(await readdir(keyring)).toEqual(["pubring.gpg"]);
     } finally {
       await relay.cleanup();
     }

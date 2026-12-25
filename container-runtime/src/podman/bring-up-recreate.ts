@@ -1,27 +1,39 @@
-import { ServiceRestartWouldRecreateError } from "@lando/sdk/errors";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
-  type AppPlan,
+  type AppPlanBase,
   type BindMountPlan,
-  type ServiceName,
   type ServicePlan,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
+import type { ServiceChangeFact } from "@lando/sdk/services";
+import { Result } from "effect";
 
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
-import { HOST_PROXY_SESSION_LABEL } from "../labels.ts";
+import { normalizeImageRef } from "../image-list.ts";
+import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL, SSH_AGENT_OVERLAY_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
+import { preparedInlineSource } from "../private-file-mounts.ts";
+import type { ServiceLoweringError } from "../service-lowering-error.ts";
 
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
 
-export type BringUpRecreateReason = "publish-port" | "bind-source" | "network" | "config";
+export type BringUpRecreateReason =
+  | "publish-port"
+  | "bind-source"
+  | "network"
+  | "park"
+  | "unpark"
+  | "config"
+  | "secret-file";
 
 export interface BringUpInspectSnapshot {
   readonly publishFingerprint?: string | undefined;
   readonly bindSources?: Readonly<Record<string, string>> | ReadonlyMap<string, string> | undefined;
   readonly networkNames?: ReadonlyArray<string> | ReadonlySet<string> | undefined;
   readonly labels?: Readonly<Record<string, string>> | undefined;
+  /** The image reference the container was created from. */
+  readonly imageRef?: string | undefined;
 }
 
 const sourceLookup = (
@@ -84,31 +96,12 @@ export const inspectContainerLabels = (body: unknown): Readonly<Record<string, s
   );
 };
 
-/** Present logical evidence only after verifying the full physical create configuration. */
-export const presentLogicalCreateConfig = (
-  labels: Readonly<Record<string, string>>,
-  plans: { readonly physical: AppPlan; readonly logical: AppPlan; readonly service: ServiceName },
-): Readonly<Record<string, string>> => {
-  const physicalService = plans.physical.services[plans.service];
-  const logicalService = plans.logical.services[plans.service];
-  if (physicalService === undefined || logicalService === undefined) return labels;
-  const physicalExpected = commonContainerLabels(plans.physical, physicalService)[CREATE_CONFIG_LABEL];
-  const logicalExpected = commonContainerLabels(plans.logical, logicalService)[CREATE_CONFIG_LABEL];
-  if (
-    physicalExpected === undefined ||
-    logicalExpected === undefined ||
-    labels[CREATE_CONFIG_LABEL] === undefined
-  ) {
-    return labels;
-  }
-  if (labels[CREATE_CONFIG_LABEL] !== physicalExpected) {
-    if (physicalExpected === logicalExpected) return labels;
-    return Object.fromEntries(Object.entries(labels).filter(([key]) => key !== CREATE_CONFIG_LABEL));
-  }
-  return {
-    ...labels,
-    [CREATE_CONFIG_LABEL]: logicalExpected,
-  };
+export const inspectImageRef = (body: unknown): string | undefined => {
+  if (typeof body !== "object" || body === null) return undefined;
+  const config: unknown = Reflect.get(body, "Config");
+  const image: unknown =
+    typeof config === "object" && config !== null ? Reflect.get(config, "Image") : undefined;
+  return typeof image === "string" ? image : undefined;
 };
 
 export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
@@ -127,6 +120,9 @@ export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspec
         case "tmpfs":
           agentSource = "tmpfs:";
           break;
+        case "inline":
+          agentSource = `bind:${preparedInlineSource(agentMount)}`;
+          break;
         default:
           agentMount satisfies never;
       }
@@ -142,17 +138,11 @@ export const bindSourceChanged = (service: ServicePlan, inspected: BringUpInspec
     );
     if (hostSocketMount?.source !== source(SSH_SIDECAR_HOST_SOCKET_DIRECTORY)) return true;
   }
-  const socketTarget = service.environment.LANDO_HOST_PROXY_SOCKET;
-  if (typeof socketTarget !== "string") return false;
-  const plannedSocket = service.mounts.find(
-    (mount): mount is BindMountPlan =>
-      mount.type === "bind" && mount.realization === "passthrough" && mount.target === socketTarget,
-  );
-  return plannedSocket?.source !== undefined && source(socketTarget) !== plannedSocket.source;
+  return false;
 };
 
 export const plannedNetworkMissing = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
 ): boolean => {
@@ -163,7 +153,7 @@ export const plannedNetworkMissing = (
 };
 
 export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
-  const published = plan.endpoints.flatMap((endpoint) => (endpoint._tag === "published" ? [endpoint] : []));
+  const published = plan.endpoints.flatMap((endpoint) => (endpoint.kind === "published" ? [endpoint] : []));
   const plannedFingerprint = fingerprintPlannedPublishPorts(published);
   const inspectFingerprint = inspected.publishFingerprint ?? "";
   return (
@@ -173,79 +163,86 @@ export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspect
   );
 };
 
-export const bringUpRecreateReasons = (
-  plan: AppPlan,
+/**
+ * Why a container's create config differs from the plan's: `park` or `unpark` when the plan only
+ * switches between the service's own process and Lando's holder, otherwise `config`. The existing
+ * container matches the plan with its process mode flipped back exactly when nothing else changed.
+ * A parked plan carries no healthcheck or readiness, so parking a service that declares one
+ * cannot be told apart from other drift and reports `config`.
+ */
+const createConfigDrift = (
+  plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
-  options: { readonly skipAbsentFields?: boolean } = {},
-): ReadonlyArray<BringUpRecreateReason> => {
-  const skipAbsent = options.skipAbsentFields === true;
-  const reasons: BringUpRecreateReason[] = [];
-  if (!skipAbsent || inspected.publishFingerprint !== undefined) {
+): "park" | "unpark" | "config" => {
+  const wasParked = inspected.labels?.[PARKED_LABEL] === "true";
+  if (wasParked === (service.parked === true)) return "config";
+  const { parked: _parked, ...normal } = service;
+  const previousMode: ServicePlan = wasParked ? { ...service, parked: true } : normal;
+  return Result.match(commonContainerLabels(plan, previousMode), {
+    // A mode that cannot be lowered, such as a parked one without the helper bind, made no container.
+    onFailure: () => "config",
+    onSuccess: (labels) =>
+      labels[CREATE_CONFIG_LABEL] !== inspected.labels?.[CREATE_CONFIG_LABEL]
+        ? "config"
+        : wasParked
+          ? "unpark"
+          : "park",
+  });
+};
+
+/** Both names come from Lando's own builds, whose name changes with every input of the build. */
+const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
+  if (service.artifact?.kind !== "ref" || service.artifact.origin !== "build") return false;
+  const [current, planned] = [inspected.imageRef ?? "", service.artifact.ref].map(normalizeImageRef);
+  return current?.startsWith("lando-build-") === true && current !== planned;
+};
+
+/**
+ * Whether an open fact can still change the create-config fingerprint this plan gives. An open image
+ * cannot be judged by the one the container has: its inspect rewrites the name and gives no digest.
+ */
+const fingerprintIsOpen = (
+  expected: Readonly<Record<string, string>>,
+  inspected: BringUpInspectSnapshot,
+  open: ReadonlySet<ServiceChangeFact>,
+): boolean =>
+  open.has("image-build") ||
+  open.has("route-urls") ||
+  open.has("private-file-copies") ||
+  // Without an agent the service starts without the overlay's `known_hosts` mount.
+  (open.has("agent-forwarding") &&
+    expected[SSH_AGENT_OVERLAY_LABEL] !== undefined &&
+    inspected.labels?.[SSH_AGENT_OVERLAY_LABEL] === undefined);
+
+/**
+ * Why a container has to be replaced, whatever the `open` facts turn out to be. An apply passes none,
+ * because its plan has settled them all.
+ */
+export const bringUpRecreateReasons = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  inspected: BringUpInspectSnapshot,
+  open: ReadonlySet<ServiceChangeFact> = new Set(),
+): Result.Result<ReadonlyArray<BringUpRecreateReason>, ServiceLoweringError> =>
+  Result.map(commonContainerLabels(plan, service), (expectedLabels) => {
+    const reasons: BringUpRecreateReason[] = [];
     if (publishPortMismatch(service, inspected)) reasons.push("publish-port");
-  }
-  if (!skipAbsent || inspected.bindSources !== undefined) {
-    if (bindSourceChanged(service, inspected)) reasons.push("bind-source");
-  }
-  if (
-    service.environment.LANDO_HOST_PROXY_SESSION !== undefined &&
-    (!skipAbsent || inspected.labels !== undefined)
-  ) {
+    // The contract label digests everything a container sees of host-proxy (binds, env, shim), so
+    // enabling, disabling, or changing it needs a new container; a new session behind it does not.
     if (
-      inspected.labels?.[HOST_PROXY_SESSION_LABEL] !==
-        commonContainerLabels(plan, service)[HOST_PROXY_SESSION_LABEL] &&
-      !reasons.includes("bind-source")
-    )
-      reasons.push("bind-source");
-  }
-  if (!skipAbsent || inspected.networkNames !== undefined) {
-    if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
-  }
-  if (!skipAbsent || inspected.labels !== undefined) {
-    if (
-      inspected.labels?.[CREATE_CONFIG_LABEL] !== commonContainerLabels(plan, service)[CREATE_CONFIG_LABEL]
+      (!open.has("agent-forwarding") && bindSourceChanged(service, inspected)) ||
+      (!open.has("host-proxy") &&
+        inspected.labels?.[HOST_PROXY_CONTRACT_LABEL] !== expectedLabels[HOST_PROXY_CONTRACT_LABEL])
     ) {
-      reasons.push("config");
+      reasons.push("bind-source");
     }
-  }
-  return reasons;
-};
-
-const recreateMessage = (
-  service: string,
-  reason: ServiceRestartWouldRecreateError["reason"],
-  operation: string,
-): string => {
-  switch (reason) {
-    case "publish-port":
-      return `Restarting ${service} would recreate it because its published ports no longer match the running container.`;
-    case "bind-source":
-      return `Restarting ${service} would recreate it because a bind mount source changed.`;
-    case "network":
-      return `Restarting ${service} would recreate it because a planned network is missing.`;
-    case "config":
-      return `Restarting ${service} would recreate it because its create configuration changed.`;
-    case "host-port":
-      return operation === "bringUp.start"
-        ? `${service} was stopped and is still down because its assigned host port is already in use. Run \`lando rebuild -s ${service}\`.`
-        : `Restarting ${service} would recreate it because its assigned host port is already in use.`;
-  }
-};
-
-export const serviceRestartRebuildHint = (service: string): string =>
-  `Run \`lando rebuild -s ${service}\` to recreate this service.`;
-
-export const makeServiceRestartWouldRecreateError = (input: {
-  readonly providerId: string;
-  readonly service: string;
-  readonly reason: ServiceRestartWouldRecreateError["reason"];
-  readonly operation?: string;
-}): ServiceRestartWouldRecreateError =>
-  new ServiceRestartWouldRecreateError({
-    providerId: input.providerId,
-    operation: input.operation ?? "restart",
-    service: input.service,
-    reason: input.reason,
-    message: recreateMessage(input.service, input.reason, input.operation ?? "restart"),
-    remediation: serviceRestartRebuildHint(input.service),
+    if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
+    const created = inspected.labels?.[CREATE_CONFIG_LABEL];
+    if (created !== undefined && fingerprintIsOpen(expectedLabels, inspected, open)) {
+      if (open.has("image-build") && builtFromOtherInputs(service, inspected)) reasons.push("config");
+    } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
+      reasons.push(createConfigDrift(plan, service, inspected));
+    }
+    return reasons;
   });

@@ -1,17 +1,36 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type Context, DateTime, Duration, Effect, Schema, Stream } from "effect";
-
 import { sameRealpath } from "@lando/paths";
-import { FileSyncDriftError, FileSyncStartError, FileSyncStopError } from "@lando/sdk/errors";
+import { makeDiagnosticTail } from "@lando/redaction";
+import { mapFailures, mergeFailure } from "@lando/sdk/command-result";
+import {
+  FileSyncDriftError,
+  FileSyncStartError,
+  FileSyncStopError,
+  StateStoreError,
+} from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { runProbe } from "@lando/sdk/probe";
-import { FileSyncSessionSpec, type FileSyncSessionStatus } from "@lando/sdk/schema";
+import type { FileSyncDisposalPhase, FileSyncSessionSpec, FileSyncSessionStatus } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessRunner, StateBucket } from "@lando/sdk/services";
+import { Cause, type Context, DateTime, Duration, Effect, Stream } from "effect";
 
 import type { MutagenClient, MutagenSessionRecord } from "./mutagen-client.ts";
 import { mutagenHostInstallPath, readInstalledMutagenStatus } from "./provision.ts";
+import {
+  type AppDrain,
+  type DrainOperation,
+  EMPTY_LEDGER,
+  type LedgerWrite,
+  type ReceiptOperation,
+  type SessionLedger,
+  type SessionReceipt,
+  openLedger,
+  planLedgerWrite,
+  projectDisposalPhase,
+  sameAppRef,
+} from "./session-ledger.ts";
 
 const ENGINE_ID = "mutagen" as const;
 const LIST_TEMPLATE = "{{ json . }}";
@@ -24,9 +43,6 @@ const REMEDIATION =
 type TaggedSyncError<E> = Extract<E, FileSyncStartError | FileSyncDriftError | FileSyncStopError>;
 
 type Runner = Pick<Context.Service.Shape<typeof ProcessRunner>, "run">;
-
-const sameAppRef = (left: FileSyncSessionSpec["app"], right: FileSyncSessionSpec["app"]): boolean =>
-  left.kind === right.kind && left.id === right.id && sameRealpath(left.root, right.root);
 
 const sameOwnedSessionSpec = (owned: FileSyncSessionSpec, planned: FileSyncSessionSpec): boolean => {
   const { app: ownedApp, source: ownedSource, ...ownedRest } = owned;
@@ -85,51 +101,6 @@ interface OwnedSession {
   };
 }
 
-const SessionReceipt = Schema.Struct({
-  phase: Schema.Literals(["preparing", "committed", "disposing", "disposed"]),
-  identifier: Schema.optionalKey(Schema.String),
-  name: Schema.String,
-  spec: FileSyncSessionSpec,
-  target: Schema.Struct({
-    containerId: Schema.String,
-    path: Schema.String,
-    permissions: Schema.optionalKey(
-      Schema.Struct({
-        owner: Schema.String,
-        group: Schema.String,
-        defaultFileMode: Schema.String,
-        defaultDirectoryMode: Schema.String,
-      }),
-    ),
-  }),
-  dataDir: Schema.String,
-  dockerHost: Schema.String,
-});
-type SessionReceipt = Schema.Schema.Type<typeof SessionReceipt>;
-const AppDrain = Schema.Struct({
-  app: FileSyncSessionSpec.fields.app,
-  phase: Schema.Literals(["invalidated", "preparing", "drained", "disposing", "completed"]),
-  identifiers: Schema.Array(Schema.String),
-});
-type AppDrain = Schema.Schema.Type<typeof AppDrain>;
-const SessionLedger = Schema.Struct({
-  sessions: Schema.Array(SessionReceipt),
-  appDrains: Schema.optionalKey(Schema.Array(AppDrain)),
-});
-type SessionLedger = Schema.Schema.Type<typeof SessionLedger>;
-const EMPTY_LEDGER: SessionLedger = { sessions: [] };
-const openLedger = (stateStore: PluginStateStore) =>
-  stateStore.open({
-    namespace: "sessions",
-    key: "mutagen.json",
-    schema: SessionLedger,
-    version: 1,
-    codec: "json",
-    mode: 0o600,
-    lock: "advisory",
-    onCorrupt: "fail",
-  });
-
 /** Read-only ownership check for lifecycle guards, usable when Mutagen itself is unavailable. */
 export const hasDurableMutagenOwnership = (
   stateStore: PluginStateStore,
@@ -146,11 +117,7 @@ export const hasDurableMutagenOwnership = (
       ),
     )
     .pipe(
-      Effect.mapError((error) =>
-        error instanceof FileSyncStartError
-          ? error
-          : startError("Could not read Mutagen session ownership state."),
-      ),
+      mapFailures((error) => mapStoreSyncError("Could not read Mutagen session ownership state.", error)),
     );
 
 export interface MutagenProcessClientOptions {
@@ -196,27 +163,106 @@ const startError = (message: string, spec?: FileSyncSessionSpec): FileSyncStartE
     remediation: REMEDIATION,
   });
 
-const stopError = (message: string, name: string): FileSyncStopError =>
-  new FileSyncStopError({ engineId: ENGINE_ID, sessionRef: name, message, remediation: REMEDIATION });
+const encoder = new TextEncoder();
+
+/** Mutagen writes the reason it failed to stderr; the error keeps a bounded, redacted copy. */
+const commandFailed = Effect.fnUntraced(function* (args: ReadonlyArray<string>, result: ProcessResult) {
+  const diagnostics = yield* makeDiagnosticTail();
+  diagnostics.write(encoder.encode(result.stderr));
+  const outputTail = diagnostics.finish()?.trimEnd();
+  return new FileSyncStartError({
+    engineId: ENGINE_ID,
+    message: `Mutagen command exited with code ${result.exitCode}: ${args.slice(0, 2).join(" ")}.`,
+    remediation: REMEDIATION,
+    ...(outputTail ? { outputTail } : {}),
+  });
+});
+
+const prompterRace = (result: ProcessResult): boolean =>
+  result.exitCode !== 0 && result.stderr.includes("unable to message prompter: prompter not found");
+
+/** Identified by reference, so only a `sync create` that lost the race is attempted again. */
+const PROMPTER_RACE = new FileSyncStartError({
+  engineId: ENGINE_ID,
+  message: "Mutagen's daemon lost a race with its own prompter while creating the sync session.",
+  remediation:
+    "Run `lando start` again. Lando adopts or recreates the sync session that Mutagen left behind.",
+});
+
+const stopError = (
+  { message, outputTail }: { readonly message: string; readonly outputTail?: string | undefined },
+  name: string,
+): FileSyncStopError =>
+  new FileSyncStopError({
+    engineId: ENGINE_ID,
+    sessionRef: name,
+    message,
+    remediation: REMEDIATION,
+    ...(outputTail === undefined ? {} : { outputTail }),
+  });
+
+const isNewerVersionStoreError = (cause: unknown): cause is StateStoreError =>
+  cause instanceof StateStoreError && cause.reason === "newer-version";
+
+/** Map a ledger/lock store failure without replacing newer-version upgrade remediation. */
+const mapStoreSyncError = (
+  message: string,
+  error: unknown,
+  spec?: FileSyncSessionSpec,
+): FileSyncStartError => {
+  if (error instanceof FileSyncStartError) return error;
+  if (isNewerVersionStoreError(error))
+    return new FileSyncStartError({
+      engineId: ENGINE_ID,
+      message,
+      ...(spec === undefined ? {} : { sessionSpec: spec }),
+      remediation: error.remediation,
+      cause: error,
+    });
+  return startError(message, spec);
+};
+
+const mapStoreStopError = (error: unknown, name: string): FileSyncStopError => {
+  if (error instanceof FileSyncStopError) return error;
+  if (isNewerVersionStoreError(error))
+    return new FileSyncStopError({
+      engineId: ENGINE_ID,
+      sessionRef: name,
+      message: error.message,
+      remediation: error.remediation,
+      cause: error,
+    });
+  if (error instanceof FileSyncStartError || error instanceof FileSyncDriftError)
+    return new FileSyncStopError({
+      engineId: ENGINE_ID,
+      sessionRef: name,
+      message: error.message,
+      remediation: error.remediation,
+      cause: error,
+      ...(error instanceof FileSyncStartError && error.outputTail !== undefined
+        ? { outputTail: error.outputTail }
+        : {}),
+    });
+  return stopError({ message: error instanceof Error ? error.message : String(error) }, name);
+};
+
+const knownLedger = (bucket: StateBucket<SessionLedger>, value: SessionLedger | null) =>
+  value !== null
+    ? Effect.succeed(value)
+    : bucket.exists.pipe(
+        Effect.flatMap((exists) =>
+          exists
+            ? Effect.fail(
+                startError(
+                  "Mutagen session ownership state has an unknown version; inspect the durable ledger before retrying.",
+                ),
+              )
+            : Effect.succeed(EMPTY_LEDGER),
+        ),
+      );
 
 const readKnownLedger = (bucket: StateBucket<SessionLedger>) =>
-  bucket.get.pipe(
-    Effect.flatMap((value) =>
-      value !== null
-        ? Effect.succeed(value)
-        : bucket.exists.pipe(
-            Effect.flatMap((exists) =>
-              exists
-                ? Effect.fail(
-                    startError(
-                      "Mutagen session ownership state has an unknown version; inspect the durable ledger before retrying.",
-                    ),
-                  )
-                : Effect.succeed(EMPTY_LEDGER),
-            ),
-          ),
-    ),
-  );
+  bucket.get.pipe(Effect.flatMap((value) => knownLedger(bucket, value)));
 
 const parseSessions = (output: string): ReadonlyArray<InspectedSession> => {
   const value: unknown = JSON.parse(output);
@@ -289,6 +335,28 @@ const healthy = (session: InspectedSession): boolean =>
   (session.alpha.transitionProblems?.length ?? 0) === 0 &&
   (session.beta.transitionProblems?.length ?? 0) === 0 &&
   !session.lastError;
+
+const awaitingConnection = (session: InspectedSession): boolean =>
+  !session.paused && (session.status === "disconnected" || session.status.startsWith("connecting-"));
+
+const HALT_REASONS: Readonly<Record<string, string>> = {
+  "halted-on-root-emptied": "the project folder was emptied, or its copy in the app's volume was",
+  "halted-on-root-deletion": "the project folder was deleted, or its copy in the app's volume was",
+  "halted-on-root-type-change":
+    "the project folder was replaced by something else, or its copy in the app's volume was",
+};
+
+/** Mutagen halts a session rather than copy the loss of a whole folder to the other side. */
+const haltedError = (session: InspectedSession, spec: FileSyncSessionSpec): FileSyncStartError | undefined =>
+  session.paused || HALT_REASONS[session.status] === undefined
+    ? undefined
+    : new FileSyncStartError({
+        engineId: ENGINE_ID,
+        sessionSpec: spec,
+        message: `File sync for service ${spec.service} stopped itself because ${HALT_REASONS[session.status]}. The app's volume may hold the only copy of some files.`,
+        remediation:
+          "If you need those files, don't delete the app's volumes or reset Lando. This version of Lando can't resume the sync by itself.",
+      });
 
 const safeRelativePath = (value: unknown): value is string =>
   typeof value === "string" &&
@@ -405,22 +473,22 @@ const activeStatuses = new Set([
   "transitioning",
   "saving",
   "waiting-for-rescan",
-  "connecting-alpha",
-  "connecting-beta",
 ]);
 
 const statusOf = (session: InspectedSession): FileSyncSessionStatus =>
   session.paused
     ? "paused"
-    : (session.conflicts?.length ?? 0) > 0 ||
-        (session.alpha.scanProblems?.length ?? 0) > 0 ||
-        (session.beta.scanProblems?.length ?? 0) > 0 ||
-        (session.alpha.transitionProblems?.length ?? 0) > 0 ||
-        (session.beta.transitionProblems?.length ?? 0) > 0 ||
-        !!session.lastError ||
-        !activeStatuses.has(session.status)
-      ? "errored"
-      : "running";
+    : awaitingConnection(session)
+      ? "running"
+      : (session.conflicts?.length ?? 0) > 0 ||
+          (session.alpha.scanProblems?.length ?? 0) > 0 ||
+          (session.beta.scanProblems?.length ?? 0) > 0 ||
+          (session.alpha.transitionProblems?.length ?? 0) > 0 ||
+          (session.beta.transitionProblems?.length ?? 0) > 0 ||
+          session.lastError ||
+          !activeStatuses.has(session.status)
+        ? "errored"
+        : "running";
 
 /**
  * The client records a preparing receipt before daemon create and commits the
@@ -436,9 +504,10 @@ export interface MutagenProcessClient extends MutagenClient {
   readonly disposeApp: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
   /** Provider calls after helper and volume cleanup succeeds; clears tombstones. */
   readonly completeAppDisposal: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
+  readonly forgetAppDisposal: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
   readonly disposalPhase: (
     app: FileSyncSessionSpec["app"],
-  ) => Effect.Effect<"absent" | "active" | "drained" | "disposing" | "completed", FileSyncStopError>;
+  ) => Effect.Effect<FileSyncDisposalPhase, FileSyncStopError>;
 }
 
 /** Keep the Lando-owned Podman pipe confined to the opt-in Windows transport. */
@@ -480,7 +549,7 @@ export const makePreparedWindowsMutagenProcessClient = (
               ? Effect.succeed(cliPath)
               : Effect.fail(startError("The provider did not prepare an absolute Windows docker.exe path.")),
           ),
-          Effect.mapError((error) =>
+          mapFailures((error) =>
             error instanceof FileSyncStartError
               ? error
               : startError("Could not verify the managed Docker-compatible CLI for Mutagen."),
@@ -548,12 +617,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     options.stateStore
       .withLock("mutagen-sessions", ledger.pipe(Effect.flatMap(operation)))
       .pipe(
-        Effect.mapError((error) =>
+        mapFailures((error) =>
           error instanceof FileSyncStartError ||
           error instanceof FileSyncDriftError ||
           error instanceof FileSyncStopError
             ? (error as TaggedSyncError<E>)
-            : startError("Could not read or lock Mutagen session ownership state."),
+            : (mapStoreSyncError(
+                "Could not read or lock Mutagen session ownership state.",
+                error,
+              ) as TaggedSyncError<E>),
         ),
       );
 
@@ -565,26 +637,52 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     return options.stateStore
       .withLock(`mutagen-app-${identity}`, operation)
       .pipe(
-        Effect.mapError((error) =>
+        mapFailures((error) =>
           error instanceof FileSyncStartError ||
           error instanceof FileSyncDriftError ||
           error instanceof FileSyncStopError
             ? (error as TaggedSyncError<E>)
-            : startError("Could not lock this app's Mutagen sessions."),
+            : (mapStoreSyncError("Could not lock this app's Mutagen sessions.", error) as TaggedSyncError<E>),
         ),
       );
   };
 
+  /** Check and write against the ledger read under the bucket lock; returns the stored ledger. */
+  const writeCheckedLedger = (
+    bucket: StateBucket<SessionLedger>,
+    plan: (current: SessionLedger) => LedgerWrite,
+  ) =>
+    bucket.mutate((stored) =>
+      knownLedger(bucket, stored).pipe(
+        Effect.flatMap((current) => {
+          const write = planLedgerWrite(current, plan(current));
+          return write._tag === "Illegal" ? Effect.fail(startError(write.message)) : Effect.succeed(write);
+        }),
+      ),
+    );
+
   const writeLedger = (
     bucket: StateBucket<SessionLedger>,
-    current: SessionLedger,
-    receipt: SessionReceipt | undefined,
-    name: string,
-  ) =>
-    bucket.set({
-      ...current,
-      sessions: [...current.sessions.filter((entry) => entry.name !== name), ...(receipt ? [receipt] : [])],
-    });
+    change: {
+      readonly receipt?: SessionReceipt;
+      readonly name: string;
+      readonly operation: ReceiptOperation;
+    },
+  ) => {
+    const receipt = change.receipt;
+    return writeCheckedLedger(bucket, (current) => ({
+      receipts: [change.operation],
+      next: {
+        ...current,
+        sessions:
+          receipt === undefined
+            ? current.sessions.filter((entry) => entry.name !== change.name)
+            : current.sessions.some((entry) => entry.name === change.name)
+              ? current.sessions.map((entry) => (entry.name === change.name ? receipt : entry))
+              : [...current.sessions, receipt],
+      },
+    }));
+  };
 
   let verified = false;
   const installed = Effect.suspend(() =>
@@ -620,26 +718,31 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
           ),
         );
 
-  const run = Effect.fn("MutagenProcessClient.run")(
+  const exec = Effect.fn("MutagenProcessClient.exec")(
     (args: ReadonlyArray<string>, timeoutMs = DEFAULT_TIMEOUT_MS) =>
       verifiedTransport.pipe(
         Effect.andThen(installed),
-        Effect.flatMap(() => options.runner.run({ cmd: binary, args, env, timeoutMs, windowsHide: true })),
-        Effect.mapError((error) =>
+        // The first command starts the daemon, which keeps its working directory. Windows cannot delete a
+        // folder in use, so the daemon must not start in the app.
+        Effect.flatMap(() =>
+          options.runner.run({ cmd: binary, args, cwd: options.binDir, env, timeoutMs, windowsHide: true }),
+        ),
+        mapFailures((error) =>
           error instanceof FileSyncStartError
             ? error
             : startError(`Mutagen command failed: ${args.slice(0, 2).join(" ")}.`),
         ),
-        Effect.flatMap((result: ProcessResult) =>
-          result.exitCode === 0
-            ? Effect.succeed(result.stdout)
-            : Effect.fail(
-                startError(
-                  `Mutagen command exited with code ${result.exitCode}: ${args.slice(0, 2).join(" ")}.`,
-                ),
-              ),
-        ),
       ),
+  );
+
+  const run = Effect.fn("MutagenProcessClient.run")((args: ReadonlyArray<string>, timeoutMs?: number) =>
+    exec(args, timeoutMs).pipe(
+      Effect.flatMap((result) =>
+        result.exitCode === 0
+          ? Effect.succeed(result.stdout)
+          : commandFailed(args, result).pipe(Effect.flatMap(Effect.fail)),
+      ),
+    ),
   );
 
   const inspectAll = run(["sync", "list", "--template", LIST_TEMPLATE]).pipe(
@@ -672,8 +775,36 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
       }),
     );
 
+  /**
+   * Mutagen refuses to flush a session whose helper restarted until its next reconnect attempt, up to
+   * 15 seconds later. `sync resume` reconnects at once, and does nothing to a connected session.
+   */
+  const reconnectOwned = Effect.fnUntraced(function* (owned: OwnedSession) {
+    const observed = yield* inspectOwned(owned);
+    const halted = haltedError(observed, owned.spec);
+    if (halted !== undefined) return yield* Effect.fail(halted);
+    if (!awaitingConnection(observed)) return;
+    yield* run(["sync", "resume", owned.identifier]);
+    const result = yield* runProbe(
+      {
+        id: "mutagen-reconnected",
+        policy: { maxAttempts: 30, delay: Duration.millis(100), timeout: Duration.seconds(5) },
+        classify: {
+          success: (value) => (awaitingConnection(value as InspectedSession) ? "yellow" : "green"),
+          failure: () => "red",
+        },
+      },
+      inspectOwned(owned),
+    );
+    if (result.outcome !== "green") {
+      return yield* Effect.fail(
+        startError(`Mutagen session "${owned.name}" did not reconnect to its helper.`, owned.spec),
+      );
+    }
+  });
+
   const flushOwned = (owned: OwnedSession) =>
-    inspectOwned(owned).pipe(
+    reconnectOwned(owned).pipe(
       Effect.flatMap(() => run(["sync", "flush", owned.identifier], FLUSH_TIMEOUT_MS)),
       Effect.flatMap(() =>
         runProbe(
@@ -806,8 +937,10 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     }
     const reconciled: SessionLedger = { ...current, sessions };
     yield* validateInventory(reconciled, observed);
-    yield* bucket.set(reconciled);
-    return reconciled;
+    return yield* writeCheckedLedger(bucket, () => ({
+      next: reconciled,
+      receipts: ["commit-create", "forget-uncreated"],
+    }));
   });
 
   const ownedFor = (bucket: StateBucket<SessionLedger>, name: string) =>
@@ -921,17 +1054,22 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
 
   const writeAppDrain = (
     bucket: StateBucket<SessionLedger>,
-    current: SessionLedger,
-    drain: AppDrain | undefined,
-    app: FileSyncSessionSpec["app"],
+    change: {
+      readonly drain?: AppDrain;
+      readonly app: FileSyncSessionSpec["app"];
+      readonly operation: DrainOperation;
+    },
   ) =>
-    bucket.set({
-      ...current,
-      appDrains: [
-        ...(current.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, app)),
-        ...(drain === undefined ? [] : [drain]),
-      ],
-    });
+    writeCheckedLedger(bucket, (current) => ({
+      drains: [change.operation],
+      next: {
+        ...current,
+        appDrains: [
+          ...(current.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, change.app)),
+          ...(change.drain === undefined ? [] : [change.drain]),
+        ],
+      },
+    }));
 
   const validateAppSet = Effect.fnUntraced(function* (
     current: SessionLedger,
@@ -970,7 +1108,8 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
           }
           const prior = appDrain(current, app);
           if (receipts.length === 0) {
-            if (prior !== undefined) {
+            // A completed receipt owns nothing to invalidate; any other drain without sessions is stale.
+            if (prior !== undefined && prior.phase !== "completed") {
               return yield* Effect.fail(startError("App has stale Mutagen drain state without sessions."));
             }
             return;
@@ -989,12 +1128,11 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
               receiptOwned(entry).pipe(Effect.flatMap(inspectOwned)),
             );
           }
-          yield* writeAppDrain(
-            bucket,
-            current,
-            { app, phase: "invalidated", identifiers: identifiers as string[] },
+          yield* writeAppDrain(bucket, {
+            drain: { app, phase: "invalidated", identifiers: identifiers as string[] },
             app,
-          );
+            operation: "invalidate-drain",
+          });
         }),
       ),
     );
@@ -1024,7 +1162,7 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
               return yield* Effect.fail(startError("App Mutagen session set changed during drain."));
             }
             const preparing: AppDrain = { app, phase: "preparing", identifiers };
-            yield* writeAppDrain(bucket, current, preparing, app);
+            yield* writeAppDrain(bucket, { drain: preparing, app, operation: "begin-drain" });
             return { owned, identifiers, preparing };
           }),
         );
@@ -1040,12 +1178,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             }
           }
           yield* flushOwned(entry).pipe(
-            Effect.mapError(
+            mapFailures(
               (error) =>
                 new FileSyncStopError({
                   engineId: ENGINE_ID,
                   sessionRef: entry.identifier,
                   message: error.message,
+                  ...(error instanceof FileSyncStartError && error.outputTail !== undefined
+                    ? { outputTail: error.outputTail }
+                    : {}),
                   remediation:
                     error instanceof FileSyncStartError || error instanceof FileSyncDriftError
                       ? error.remediation
@@ -1080,15 +1221,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
               )
             )
               return yield* Effect.fail(startError("App Mutagen session set changed during drain."));
-            yield* writeAppDrain(bucket, current, { ...preparing, phase: "drained" }, app);
+            yield* writeAppDrain(bucket, {
+              drain: { ...preparing, phase: "drained" },
+              app,
+              operation: "finish-drain",
+            });
           }),
         );
       }),
-    ).pipe(
-      Effect.mapError((error) =>
-        error instanceof FileSyncStopError ? error : stopError(error.message, String(app.id)),
-      ),
-    );
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
 
   const disposeApp = (app: FileSyncSessionSpec["app"]) =>
     withAppLock(
@@ -1096,7 +1237,7 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
       withLedger((bucket) =>
         Effect.gen(function* () {
           const loaded = yield* readKnownLedger(bucket);
-          let current = yield* reconcilePreparing(bucket, loaded);
+          const current = yield* reconcilePreparing(bucket, loaded);
           const receipts = appReceipts(current, app);
           if (receipts.some((entry) => entry.phase === "preparing")) {
             return yield* Effect.fail(startError("App has incomplete Mutagen session ownership."));
@@ -1150,23 +1291,16 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             }
           }
           yield* validateInventory(current, listed);
-          const disposing: AppDrain = { app, phase: "disposing", identifiers };
-          yield* writeAppDrain(bucket, current, disposing, app);
-          current = {
-            ...current,
-            appDrains: [
-              ...(current.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, app)),
-              disposing,
-            ],
-          };
+          const disposing: AppDrain =
+            previous.phase === "disposing" ? previous : { app, phase: "disposing", identifiers };
+          yield* writeAppDrain(bucket, { drain: disposing, app, operation: "begin-disposal" });
           for (const entry of receipts) {
             if (entry.phase === "disposed") continue;
-            const marked = { ...entry, phase: "disposing" as const };
-            yield* writeLedger(bucket, current, marked, entry.name);
-            current = {
-              ...current,
-              sessions: current.sessions.map((item) => (item.name === entry.name ? marked : item)),
-            };
+            yield* writeLedger(bucket, {
+              receipt: { ...entry, phase: "disposing" },
+              name: entry.name,
+              operation: "begin-disposal",
+            });
             const exact = yield* inspectAll;
             const matching = exact.filter((item) => item.identifier === entry.identifier);
             if (matching.length === 1 && entry.identifier !== undefined) {
@@ -1187,16 +1321,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             if (after.some((item) => item.identifier === entry.identifier)) {
               return yield* Effect.fail(startError("Mutagen session remained after termination."));
             }
-            const tombstone = { ...entry, phase: "disposed" as const };
-            yield* writeLedger(bucket, current, tombstone, entry.name);
-            current = {
-              ...current,
-              sessions: current.sessions.map((item) => (item.name === entry.name ? tombstone : item)),
-            };
+            yield* writeLedger(bucket, {
+              receipt: { ...entry, phase: "disposed" },
+              name: entry.name,
+              operation: "record-disposed",
+            });
           }
         }),
       ),
-    ).pipe(Effect.mapError((error) => stopError(error.message, String(app.id))));
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
 
   const completeAppDisposal = (app: FileSyncSessionSpec["app"]) =>
     withAppLock(
@@ -1227,18 +1360,35 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             return yield* Effect.fail(startError("A disposed Mutagen session reappeared."));
           }
           yield* validateInventory(current, listed);
-          const other = current.sessions.filter((entry) => !sameAppRef(entry.spec.app, app));
-          yield* bucket.set({
-            ...current,
-            sessions: other,
-            appDrains: [
-              ...(current.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, app)),
-              { ...drain, phase: "completed" },
-            ],
-          });
+          yield* writeCheckedLedger(bucket, (stored) => ({
+            receipts: ["complete-disposal"],
+            drains: ["complete-disposal"],
+            next: {
+              ...stored,
+              sessions: stored.sessions.filter((entry) => !sameAppRef(entry.spec.app, app)),
+              appDrains: [
+                ...(stored.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, app)),
+                { ...drain, phase: "completed" },
+              ],
+            },
+          }));
         }),
       ),
-    ).pipe(Effect.mapError((error) => stopError(error.message, String(app.id))));
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
+
+  const forgetAppDisposal = (app: FileSyncSessionSpec["app"]) =>
+    withAppLock(
+      app,
+      withLedger((bucket) =>
+        Effect.gen(function* () {
+          const current = yield* readKnownLedger(bucket);
+          const drain = appDrain(current, app);
+          if (appReceipts(current, app).length > 0 || (drain !== undefined && drain.phase !== "completed"))
+            return yield* Effect.fail(startError("Mutagen app disposal is not complete."));
+          if (drain !== undefined) yield* writeAppDrain(bucket, { app, operation: "clear-completion" });
+        }),
+      ),
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
 
   const disposalPhase = (app: FileSyncSessionSpec["app"]) =>
     withAppLock(
@@ -1252,159 +1402,191 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             if (drains.length > 1 || receipts.some((entry) => entry.phase === "preparing"))
               return Effect.fail(startError("App has ambiguous Mutagen disposal ownership."));
             const drain = drains[0];
-            if (receipts.length === 0 && drain === undefined) return Effect.succeed("absent" as const);
-            if (receipts.length === 0 && drain?.phase === "completed")
-              return Effect.succeed("completed" as const);
+            if (receipts.length === 0 && (drain === undefined || drain.phase === "completed"))
+              return Effect.succeed(projectDisposalPhase(drain?.phase, false));
             if (
               receipts.length === 0 ||
+              drain?.phase === "completed" ||
               (drain !== undefined &&
                 drain.phase !== "invalidated" &&
                 drain.identifiers.length !== receipts.length)
             )
               return Effect.fail(startError("App Mutagen session and drain receipts disagree."));
-            if (drain === undefined) return Effect.succeed("active" as const);
-            if (drain.phase === "disposing")
+            if (drain?.phase === "disposing")
               return receipts.every(
                 (entry) =>
                   entry.phase === "committed" || entry.phase === "disposing" || entry.phase === "disposed",
               )
-                ? Effect.succeed("disposing" as const)
+                ? Effect.succeed(projectDisposalPhase(drain.phase, true))
                 : Effect.fail(startError("App Mutagen disposal receipts disagree."));
-            if (receipts.some((entry) => entry.phase !== "committed"))
+            if (drain !== undefined && receipts.some((entry) => entry.phase !== "committed"))
               return Effect.fail(startError("App Mutagen session ownership is incomplete."));
-            return Effect.succeed(drain.phase === "drained" ? ("drained" as const) : ("active" as const));
+            // Refuse here, before the caller stops or removes a container for a last sync that can't run.
+            return inspectAll.pipe(
+              Effect.flatMap((observed) => {
+                const halted = receipts
+                  .map((entry) => {
+                    const session = observed.find(({ identifier }) => identifier === entry.identifier);
+                    return session === undefined ? undefined : haltedError(session, entry.spec);
+                  })
+                  .find((error) => error !== undefined);
+                return halted === undefined
+                  ? Effect.succeed(projectDisposalPhase(drain?.phase, true))
+                  : Effect.fail(halted);
+              }),
+            );
           }),
         ),
       ),
-    ).pipe(Effect.mapError((error) => stopError(error.message, String(app.id))));
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
+
+  const createOwned = (name: string, spec: FileSyncSessionSpec) =>
+    withLedger((bucket) =>
+      Effect.gen(function* () {
+        if (spec.target._tag !== "volume" || spec.permissions !== undefined) {
+          return yield* Effect.fail(
+            startError(
+              "This Mutagen client requires a named volume and currently supports default permissions only.",
+              spec,
+            ),
+          );
+        }
+        const loaded = yield* readKnownLedger(bucket);
+        yield* directMutationAllowed(loaded, spec.app);
+        const current = yield* reconcilePreparing(bucket, loaded);
+        const completed = appDrain(current, spec.app)?.phase === "completed";
+        if (completed && appReceipts(current, spec.app).length !== 0)
+          return yield* Effect.fail(startError("Completed app disposal still has Mutagen session receipts."));
+        const target = yield* options.resolveTarget(spec);
+        if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(target.containerId) || !target.path.startsWith("/")) {
+          return yield* Effect.fail(
+            startError("The provider returned an invalid Mutagen helper endpoint.", spec),
+          );
+        }
+        const previous = current.sessions.filter((entry) => entry.name === name);
+        if (previous.length > 1) {
+          return yield* Effect.fail(
+            startError(`Mutagen session "${name}" has duplicate ownership receipts.`, spec),
+          );
+        }
+        if (previous[0] !== undefined) {
+          const owned = yield* receiptOwned(previous[0]);
+          if (!sameOwnedSessionSpec(owned.spec, spec) || !isDeepStrictEqual(owned.target, target)) {
+            return yield* Effect.fail(
+              startError(`Mutagen session "${name}" differs from its ownership receipt.`, spec),
+            );
+          }
+          return owned;
+        }
+        yield* validateAppSet(current, spec.app);
+        const before = yield* inspectAll;
+        const sameAppIdentifiers = new Set(
+          appReceipts(current, spec.app)
+            .filter((entry) => entry.phase === "committed")
+            .map((entry) => entry.identifier),
+        );
+        if (
+          before.some(
+            (session) =>
+              session.name === name ||
+              (session.beta.protocol === "docker" &&
+                session.beta.host === target.containerId &&
+                session.beta.path === target.path) ||
+              (session.alpha.protocol === "local" &&
+                sameRealpath(spec.source, session.alpha.path) &&
+                !sameAppIdentifiers.has(session.identifier)),
+          )
+        ) {
+          return yield* Effect.fail(
+            startError(
+              "A Mutagen session already uses the requested name, source, or helper target; its ownership cannot be proven.",
+              spec,
+            ),
+          );
+        }
+        if (completed) {
+          yield* writeAppDrain(bucket, { app: spec.app, operation: "clear-completion" });
+        }
+        const preparing: SessionReceipt = {
+          phase: "preparing",
+          name,
+          spec,
+          target,
+          dataDir: options.dataDir,
+          dockerHost: options.dockerHost,
+        };
+        yield* writeLedger(bucket, {
+          receipt: preparing,
+          name,
+          operation: "prepare-create",
+        });
+        const args = [
+          "sync",
+          "create",
+          "--no-global-configuration",
+          "--name",
+          name,
+          "--mode",
+          spec.mode,
+          "--no-ignore-vcs",
+          ...spec.excludes.flatMap((exclude) => ["--ignore", exclude]),
+          ...(target.permissions === undefined
+            ? []
+            : [
+                "--default-owner-beta",
+                `id:${target.permissions.owner}`,
+                "--default-group-beta",
+                `id:${target.permissions.group}`,
+                "--default-file-mode-beta",
+                target.permissions.defaultFileMode,
+                "--default-directory-mode-beta",
+                target.permissions.defaultDirectoryMode,
+              ]),
+          spec.source,
+          `docker://${target.containerId}${target.path}`,
+        ];
+        const result = yield* exec(args);
+        if (prompterRace(result)) return yield* Effect.fail(PROMPTER_RACE);
+        if (result.exitCode !== 0) return yield* Effect.fail(yield* commandFailed(args, result));
+        const identifiers = result.stdout.match(/sync_[A-Za-z0-9]+/gu) ?? [];
+        const identifier = identifiers[0];
+        if (identifiers.length !== 1 || identifier === undefined) {
+          return yield* Effect.fail(
+            startError(
+              "Mutagen created a session but did not return one unambiguous ID; inspect the isolated daemon before retrying.",
+              spec,
+            ),
+          );
+        }
+        const owned = { identifier, name, spec, target };
+        yield* inspectOwned(owned);
+        const committed: SessionReceipt = { ...preparing, phase: "committed", identifier };
+        yield* writeLedger(bucket, { receipt: committed, name, operation: "commit-create" });
+        return owned;
+      }),
+    );
 
   const create = ({ name, spec }: { readonly name: string; readonly spec: FileSyncSessionSpec }) =>
     withAppLock(
       spec.app,
       Effect.gen(function* () {
-        const owned = yield* withLedger((bucket) =>
-          Effect.gen(function* () {
-            if (spec.target._tag !== "volume" || spec.permissions !== undefined) {
-              return yield* Effect.fail(
-                startError(
-                  "This Mutagen client requires a named volume and currently supports default permissions only.",
-                  spec,
+        // Mutagen's daemon sends a prompter ID before registering it, so `sync create` can fail before the
+        // session is saved. A second attempt starts with the same reconciliation as the next call would:
+        // it adopts a session the daemon saved anyway, drops an uncreated receipt, or fails closed.
+        // Remove this once the pinned Mutagen includes the upstream fix (mutagen-io/mutagen#579).
+        const owned = yield* createOwned(name, spec).pipe(
+          Effect.catchIf(
+            (error) => error === PROMPTER_RACE,
+            (race) =>
+              Effect.logDebug("Mutagen sync create lost the daemon prompter race; attempting it again.").pipe(
+                Effect.andThen(createOwned(name, spec)),
+                Effect.catchCause((cause) =>
+                  Effect.failCause(
+                    Cause.hasInterruptsOnly(cause) ? cause : mergeFailure(cause, Cause.fail(race), "peer"),
+                  ),
                 ),
-              );
-            }
-            const loaded = yield* readKnownLedger(bucket);
-            yield* directMutationAllowed(loaded, spec.app);
-            let current = yield* reconcilePreparing(bucket, loaded);
-            const completed = appDrain(current, spec.app)?.phase === "completed";
-            if (completed && appReceipts(current, spec.app).length !== 0)
-              return yield* Effect.fail(
-                startError("Completed app disposal still has Mutagen session receipts."),
-              );
-            const target = yield* options.resolveTarget(spec);
-            if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(target.containerId) || !target.path.startsWith("/")) {
-              return yield* Effect.fail(
-                startError("The provider returned an invalid Mutagen helper endpoint.", spec),
-              );
-            }
-            const previous = current.sessions.filter((entry) => entry.name === name);
-            if (previous.length > 1) {
-              return yield* Effect.fail(
-                startError(`Mutagen session "${name}" has duplicate ownership receipts.`, spec),
-              );
-            }
-            if (previous[0] !== undefined) {
-              const owned = yield* receiptOwned(previous[0]);
-              if (!sameOwnedSessionSpec(owned.spec, spec) || !isDeepStrictEqual(owned.target, target)) {
-                return yield* Effect.fail(
-                  startError(`Mutagen session "${name}" differs from its ownership receipt.`, spec),
-                );
-              }
-              return owned;
-            }
-            yield* validateAppSet(current, spec.app);
-            const before = yield* inspectAll;
-            const sameAppIdentifiers = new Set(
-              appReceipts(current, spec.app)
-                .filter((entry) => entry.phase === "committed")
-                .map((entry) => entry.identifier),
-            );
-            if (
-              before.some(
-                (session) =>
-                  session.name === name ||
-                  (session.beta.protocol === "docker" &&
-                    session.beta.host === target.containerId &&
-                    session.beta.path === target.path) ||
-                  (session.alpha.protocol === "local" &&
-                    sameRealpath(spec.source, session.alpha.path) &&
-                    !sameAppIdentifiers.has(session.identifier)),
-              )
-            ) {
-              return yield* Effect.fail(
-                startError(
-                  "A Mutagen session already uses the requested name, source, or helper target; its ownership cannot be proven.",
-                  spec,
-                ),
-              );
-            }
-            if (completed) {
-              yield* writeAppDrain(bucket, current, undefined, spec.app);
-              current = {
-                ...current,
-                appDrains: (current.appDrains ?? []).filter((entry) => !sameAppRef(entry.app, spec.app)),
-              };
-            }
-            const preparing: SessionReceipt = {
-              phase: "preparing",
-              name,
-              spec,
-              target,
-              dataDir: options.dataDir,
-              dockerHost: options.dockerHost,
-            };
-            yield* writeLedger(bucket, current, preparing, name);
-            const args = [
-              "sync",
-              "create",
-              "--no-global-configuration",
-              "--name",
-              name,
-              "--mode",
-              spec.mode,
-              "--no-ignore-vcs",
-              ...spec.excludes.flatMap((exclude) => ["--ignore", exclude]),
-              ...(target.permissions === undefined
-                ? []
-                : [
-                    "--default-owner-beta",
-                    `id:${target.permissions.owner}`,
-                    "--default-group-beta",
-                    `id:${target.permissions.group}`,
-                    "--default-file-mode-beta",
-                    target.permissions.defaultFileMode,
-                    "--default-directory-mode-beta",
-                    target.permissions.defaultDirectoryMode,
-                  ]),
-              spec.source,
-              `docker://${target.containerId}${target.path}`,
-            ];
-            const output = yield* run(args, DEFAULT_TIMEOUT_MS);
-            const identifiers = output.match(/sync_[A-Za-z0-9]+/gu) ?? [];
-            const identifier = identifiers[0];
-            if (identifiers.length !== 1 || identifier === undefined) {
-              return yield* Effect.fail(
-                startError(
-                  "Mutagen created a session but did not return one unambiguous ID; inspect the isolated daemon before retrying.",
-                  spec,
-                ),
-              );
-            }
-            const owned = { identifier, name, spec, target };
-            yield* inspectOwned(owned);
-            const committed: SessionReceipt = { ...preparing, phase: "committed", identifier };
-            yield* writeLedger(bucket, current, committed, name);
-            return owned;
-          }),
+              ),
+          ),
         );
         // A committed durable session may still hold beta writes or an expensive
         // initial scan. Keep its receipt and history if readiness fails.
@@ -1418,6 +1600,7 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     drainApp,
     disposeApp,
     completeAppDisposal,
+    forgetAppDisposal,
     disposalPhase,
     version: installed.pipe(
       Effect.flatMap(() => run(["version"])),
@@ -1460,7 +1643,7 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
             Effect.asVoid,
           ),
         ),
-      ).pipe(Effect.mapError((error) => stopError(error.message, name))),
+      ).pipe(mapFailures((error) => mapStoreStopError(error, name))),
     resume: (name) =>
       withNamedApp(name, (app) =>
         withLedger((bucket) =>
@@ -1527,7 +1710,11 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
               } else if (matching.length !== 0 || receipt.phase !== "disposing") {
                 return yield* Effect.fail(startError("Mutagen session ownership could not be verified."));
               }
-              yield* writeLedger(bucket, current, { ...receipt, phase: "disposing" }, name);
+              yield* writeLedger(bucket, {
+                receipt: { ...receipt, phase: "disposing" },
+                name,
+                operation: "begin-terminate",
+              });
               if (matching.length === 1) {
                 yield* run(["sync", "terminate", owned.identifier]);
               }
@@ -1535,11 +1722,11 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
               if (after.some((item) => item.identifier === owned.identifier)) {
                 return yield* Effect.fail(startError("Mutagen session remained after termination."));
               }
-              yield* writeLedger(bucket, current, undefined, name);
+              yield* writeLedger(bucket, { name, operation: "finish-terminate" });
             }),
           ),
         );
-      }).pipe(Effect.mapError((error) => stopError(error.message, name))),
+      }).pipe(mapFailures((error) => mapStoreStopError(error, name))),
     list: withLedger((bucket) =>
       readKnownLedger(bucket).pipe(
         Effect.flatMap((value) => reconcilePreparing(bucket, value)),
@@ -1547,8 +1734,9 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
           inspectAll.pipe(
             Effect.flatMap((listed) => validateInventory(current, listed)),
             Effect.map((live) =>
-              live.map(
-                ({ receipt, observed }): MutagenSessionRecord => ({
+              live.map(({ receipt, observed }): MutagenSessionRecord => {
+                const halted = haltedError(observed, receipt.spec);
+                return {
                   name: receipt.name,
                   spec: receipt.spec,
                   status: statusOf(observed),
@@ -1558,13 +1746,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
                         conflictedPaths: safeConflictPaths(observed.conflicts ?? []),
                         detail: `Mutagen session "${receipt.name}" (${receipt.identifier}) has ${observed.conflicts?.length ?? 0} unresolved synchronization conflict(s). Preserve both versions before resolving them. Inspect session ${receipt.identifier} with the verified Mutagen CLI at "${binary}", isolated session data at "${options.dataDir}", helper "${receipt.target.containerId}", Docker CLI "${options.dockerCliPath}", and Docker config "${dockerConfigDir}".`,
                       }
-                    : observed.lastError !== undefined
-                      ? {
-                          detail: "Mutagen reported a synchronization error; inspect the isolated session.",
-                        }
-                      : {}),
-                }),
-              ),
+                    : halted !== undefined
+                      ? { detail: `${halted.message} ${halted.remediation}` }
+                      : observed.lastError !== undefined
+                        ? {
+                            detail: "Mutagen reported a synchronization error; inspect the isolated session.",
+                          }
+                        : {}),
+                };
+              }),
             ),
           ),
         ),

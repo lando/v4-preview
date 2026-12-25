@@ -1,0 +1,15 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@services.worker.dotenv.values.QUEUE_CONNECTION
+name: dotenv-disagree
+primary: appserver
+services:
+  appserver:
+    type: "php:8.4"
+    dotenv:
+      values:
+        QUEUE_CONNECTION: sync
+  worker:
+    type: "php:8.4"
+    via: cli
+    dotenv:
+      values:
+        QUEUE_CONNECTION: redis

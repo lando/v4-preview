@@ -34,6 +34,34 @@ export class SecretReferenceInvalidError extends Schema.TaggedError<SecretRefere
   },
 ) {}
 
+/** One entry of `SecretsUnavailableError`: a secret or a store, and the services that need it. */
+const SecretFailureEntry = Schema.Struct({
+  _tag: Schema.Literals([
+    "SecretNotFoundError",
+    "SecretStoreUnavailableError",
+    "SecretReferenceInvalidError",
+  ]),
+  message: Schema.String,
+  remediation: Schema.NonEmptyString,
+  services: Schema.NonEmptyArray(Schema.String),
+  /** The secret's id. Output redaction masks a nested field called `secret`. */
+  id: Schema.optionalKey(Schema.String),
+  reference: Schema.optionalKey(Schema.String),
+  storeId: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(SecretStoreUnavailableError.fields.reason),
+});
+export type SecretFailure = typeof SecretFailureEntry.Type;
+
+/** Raised instead of the single error when an operation needs several secrets it cannot get. */
+export class SecretsUnavailableError extends Schema.TaggedError<SecretsUnavailableError>()(
+  "SecretsUnavailableError",
+  {
+    message: Schema.String,
+    failures: Schema.NonEmptyArray(SecretFailureEntry),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
 export type SecretStoreError =
   | SecretNotFoundError
   | SecretStoreUnavailableError

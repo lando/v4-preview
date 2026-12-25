@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
 import { LandofileParseError } from "@lando/sdk/errors";
-import { parseLandofile } from "@lando/sdk/landofile";
-import { override, reset } from "@lando/sdk/landofile";
+import { override, parseLandofile, reset } from "@lando/sdk/landofile";
 import { Effect, Result } from "effect";
 
 test.each([
-  ["value: [\"echo # hi\", 'it''s # literal'] # tail", { value: ["echo # hi", "it''s # literal"] }],
+  ["value: [\"echo # hi\", 'it''s # literal'] # tail", { value: ["echo # hi", "it's # literal"] }],
   [
     'value:\n  - "echo # hi" # tail\n  - item: "more # text" # tail',
     { value: ["echo # hi", { item: "more # text" }] },
   ],
   ['"quoted # key": ["escaped \\" # quote"] # tail', { "quoted # key": ['escaped " # quote'] }],
   ["value: it's fine # tail", { value: "it's fine" }],
+  ["value: word\u00a0#42 # tail", { value: "word\u00a0#42" }],
+  ["value: word\u3000#42 # tail", { value: "word\u3000#42" }],
   ["value: sh -c 'echo # hi'", { value: "sh -c 'echo" }],
   ['value: &text "echo # hi" # tail\ncopy: *text', { value: "echo # hi", copy: "echo # hi" }],
   ["value: ${HOME}\nescaped: $${HOME}", { value: "${HOME}", escaped: "$${HOME}" }],

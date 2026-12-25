@@ -1,22 +1,24 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Result } from "effect";
-
-import { describe, expect, test } from "bun:test";
-import { FailureRoleAnnotation } from "@lando/sdk/command-result";
-import { Cause, Context, Effect, Exit } from "effect";
-
 import { makeLandoRuntime } from "@lando/core";
 import {
   ConfigResultSchema,
   config,
+  globalDisable,
+  globalEnable,
+  globalReconcile,
   invokeOperation,
   listServices,
   renderAppsListResult,
   renderConfigResult,
-  renderGlobalInstallResult,
+  renderGlobalPolicyChangeResult,
 } from "@lando/core/cli/operations";
+import { FailureRoleAnnotation } from "@lando/sdk/command-result";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, Context, Effect, Exit, Layer, Result } from "effect";
 
 import corePackage from "../../package.json";
 
@@ -46,6 +48,37 @@ describe("@lando/core/cli/operations update exports", () => {
 });
 
 describe("@lando/core/cli/operations package export", () => {
+  test("exposes the same storage reset Effect operation used by the CLI", async () => {
+    const operations = await import("@lando/core/cli/operations");
+    const storage = await import("@lando/engine/operations/storage-reset-app");
+    expect(operations.resetAppStorage).toBe(storage.resetAppStorage);
+  });
+
+  test("exposes engine global lifecycle operations alongside CLI renderers", async () => {
+    const operations = await import("@lando/core/cli/operations");
+    const modules = await Promise.all([
+      import("@lando/engine/operations/global-start"),
+      import("@lando/engine/operations/global-stop"),
+      import("@lando/engine/operations/global-restart"),
+      import("@lando/engine/operations/global-rebuild"),
+      import("@lando/engine/operations/global-destroy"),
+      import("@lando/engine/operations/global-list"),
+    ]);
+    const [start, stop, restart, rebuild, destroy, list] = modules;
+    expect(operations.globalStart).toBe(start.globalStart);
+    expect(operations.globalStop).toBe(stop.globalStop);
+    expect(operations.globalRestart).toBe(restart.globalRestart);
+    expect(operations.globalRebuild).toBe(rebuild.globalRebuild);
+    expect(operations.globalDestroy).toBe(destroy.globalDestroy);
+    expect(operations.globalList).toBe(list.globalList);
+    expect(operations.renderGlobalStartResult).toBeFunction();
+    expect(operations.renderGlobalStopResult).toBeFunction();
+    expect(operations.renderGlobalRestartResult).toBeFunction();
+    expect(operations.renderGlobalRebuildResult).toBeFunction();
+    expect(operations.renderGlobalDestroyResult).toBeFunction();
+    expect(operations.renderGlobalListResult).toBeFunction();
+  });
+
   test("exposes the config operation and renderer contract", async () => {
     const operations = await import("@lando/core/cli/operations");
 
@@ -72,7 +105,10 @@ describe("@lando/core/cli/operations package export", () => {
 
     expect(operations.invokeOperation).toBeFunction();
     expect(operations.listServices).toBeFunction();
-    expect(operations.renderGlobalInstallResult).toBe(renderGlobalInstallResult);
+    expect(operations.globalEnable).toBe(globalEnable);
+    expect(operations.globalDisable).toBe(globalDisable);
+    expect(operations.globalReconcile).toBe(globalReconcile);
+    expect(operations.renderGlobalPolicyChangeResult).toBe(renderGlobalPolicyChangeResult);
     expect(corePackage.exports["./cli/operations"]).toEqual({
       types: "./src/cli/operations.ts",
       import: "./src/cli/operations.ts",
@@ -97,9 +133,13 @@ describe("@lando/core/cli/operations package export", () => {
       });
 
       const result = await Effect.runPromise(
-        invokeOperation(listServices({ userCacheRoot, userDataRoot, discoverContainers: async () => [] }), {
+        invokeOperation(listServices({ userCacheRoot, userDataRoot }), {
           render: renderAppsListResult,
-        }).pipe(Effect.provide(runtime)),
+        }).pipe(
+          Effect.provide(
+            Layer.merge(runtime, Layer.succeed(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry())),
+          ),
+        ),
       );
 
       expect(result).toEqual({
@@ -121,10 +161,8 @@ describe("@lando/core/cli/operations package export", () => {
         expect(failure.output).toContain("is not available here");
       }
     } finally {
-      // biome-ignore lint/performance/noDelete: environment cleanup must remove variables when originally unset.
       if (previousUserConfRoot === undefined) delete process.env.LANDO_USER_CONF_ROOT;
       else process.env.LANDO_USER_CONF_ROOT = previousUserConfRoot;
-      // biome-ignore lint/performance/noDelete: environment cleanup must remove variables when originally unset.
       if (previousUserDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
       else process.env.LANDO_USER_DATA_ROOT = previousUserDataRoot;
       await rm(userDataRoot, { recursive: true, force: true });
@@ -178,5 +216,22 @@ describe("@lando/core/cli/operations package export", () => {
       error: "typed-error",
       additionalErrors: [{ role: "peer", error: defect }],
     });
+  });
+
+  test("an elected diagnostic outside the witnessed error type stays on the failure channel", async () => {
+    const diagnostic = { _tag: "UnexpectedError", message: "unexpected", remediation: "Report the defect." };
+    const operation = Effect.fail("typed-error").pipe(Effect.ensuring(Effect.die(diagnostic)));
+    const exit = await Effect.runPromiseExit(
+      invokeOperation(operation, {
+        isError: (error): error is string => typeof error === "string",
+        renderError: (error) => error.toUpperCase(),
+      }),
+    );
+    if (!Exit.isFailure(exit)) throw new Error("expected an unwitnessed failure");
+    expect(Cause.squash(exit.cause)).toBe("typed-error");
+    expect(exit.cause.reasons).toMatchObject([
+      { _tag: "Die", defect: "typed-error" },
+      { _tag: "Die", defect: diagnostic },
+    ]);
   });
 });

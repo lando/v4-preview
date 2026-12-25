@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+name: laravel-vite
+primary: appserver
+recipe:
+  id: laravel
+  options:
+    composer: "2"
+    database: mariadb:11.4
+    php: "8.4"
+    redis: false
+    scheduler: false
+    webroot: public
+    worker: false
+  producer:
+    contentDigest: sha256:fc33b9c881daf2fd1c063b9a9e5c4c73c2efd0368318224a6903bbfcb6c7891e
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-laravel"
+    recipeId: laravel
+    sourceKind: bundled
+  version: 0.1.0
+runtime: 4
+services:
+  appserver:
+    allowOverride: true
+    composer: "{{ recipe.composer }}"
+    depends_on: [database]
+    dotenv:
+      seed: .env.example
+      values:
+        DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}'
+        DB_DATABASE: "{{ services.database.creds.database }}"
+        DB_HOST: database
+        DB_PORT: "{{ services.database.port }}"
+        DB_USERNAME: "{{ services.database.creds.user }}"
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+      DB_PASSWORD: "{{ services.database.creds.password }}"
+    port: 80
+    routes:
+      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+    type: "php:{{ recipe.php }}"
+    uploadDirs: [storage]
+    webroot: "{{ recipe.webroot }}"
+  database:
+    type: "{{ recipe.database }}"
+  node:
+    environment:
+      APP_URL: "{{ services.appserver.url }}"
+      DEV_SERVER_HOST: "{{ service.hostname }}"
+      DEV_SERVER_PORT: "{{ service.publicPort }}"
+      DEV_SERVER_SCHEME: "{{ service.scheme }}"
+    port: 5173
+    routes:
+      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+    type: node:22
+tooling:
+  artisan:
+    cmd: [":php-local", artisan]
+    description: "Run a Laravel Artisan command inside the appserver service."
+    service: appserver
+    wrapper: true
+  create-project:
+    args:
+      package:
+        description: "Composer package to create, for example laravel/laravel."
+        required: true
+      version:
+        description: "Optional Composer version or constraint."
+    cmd: lando-create-project
+    description: "Create a Composer project in the mounted app root."
+    flags:
+      no-scripts:
+        boolean: true
+        description: "Skip the project's Composer hooks and install scripts."
+    service: appserver

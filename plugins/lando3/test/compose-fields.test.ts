@@ -4,6 +4,7 @@ import type { Lando3Path } from "../src/contract.ts";
 import type { ServiceLoweringContext } from "../src/lowering-contract.ts";
 
 const ctx: ServiceLoweringContext = {
+  serviceFacts: {},
   serviceName: "app",
   keyPath: ["services", "app"],
   fallbackSourceId: "canonical",
@@ -80,6 +81,7 @@ describe("Compose field lowering", () => {
       build: "./php",
       platform: "linux/amd64",
       environment: { A: "1" },
+      secrets: ["token"],
       volumes: [".:/app", "data:/data"],
       ports: ["8080:80", { target: 443, published: "8443" }],
       logging: { driver: "json-file" },
@@ -91,17 +93,23 @@ describe("Compose field lowering", () => {
     const result = lowerComposeFields(input, ctx, options);
     // Then
     const { depends_on, ...rest } = input;
-    expect(result.patch).toEqual({ ...rest, build: { context: "./php" }, dependsOn: depends_on });
+    expect(result.patch).toEqual({ ...rest, build: { context: "./php" }, depends_on });
     expect(result.blocked).toBeUndefined();
     expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
       { kind: "rewritten", keyPath: [...ctx.keyPath, "overrides", "build"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "overrides", "platform"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "overrides", "logging"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "overrides", "restart"] },
-      { kind: "rewritten", keyPath: [...ctx.keyPath, "overrides", "depends_on"] },
       { kind: "needs-review", keyPath: [...ctx.keyPath, "overrides", "extra_hosts"] },
     ]);
     expect(result.diagnostics.every((entry) => Boolean(entry.remediation))).toBe(true);
+  });
+
+  test("keeps build secrets beside the Dockerfile that reads them", () => {
+    const build = { context: "./php", secrets: ["token"] };
+    const result = lowerComposeFields({ build }, ctx, options);
+    expect(result.patch).toEqual({ build });
+    expect(result.diagnostics).toEqual([]);
   });
 
   const rejected: ReadonlyArray<readonly [Record<string, unknown>, Lando3Path]> = [
@@ -113,7 +121,7 @@ describe("Compose field lowering", () => {
     [{ ports: ["80:80", { target: 80, mode: "host" }] }, ["ports", 1, "mode"]],
     [{ volumes: [{ source: ".", target: "/app", consistency: "cached" }] }, ["volumes", 0, "consistency"]],
     [{ networks: { backend: { ipv4_address: "10.9.9.9" } } }, ["networks", "backend", "ipv4_address"]],
-    ...["ssh", "secrets", "cache_from"].map((key): readonly [Record<string, unknown>, Lando3Path] => [
+    ...["ssh", "cache_from"].map((key): readonly [Record<string, unknown>, Lando3Path] => [
       { build: { context: ".", [key]: true } },
       ["build", key],
     ]),
@@ -131,6 +139,22 @@ describe("Compose field lowering", () => {
       keyPath: [...ctx.keyPath, "overrides", ...path],
     });
     expect(result.diagnostics[0]?.remediation).toBeTruthy();
+  });
+
+  test("points build.ssh at git sources and build.app when an image build asks for SSH", () => {
+    // Given / When
+    const result = lowerComposeFields({ build: { context: ".", ssh: ["default"] } }, ctx, options);
+    // Then
+    expect(result.blocked).toBe(true);
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        kind: "unsupported",
+        keyPath: [...ctx.keyPath, "overrides", "build", "ssh"],
+        remediation: expect.stringMatching(
+          /sources:[\s\S]*build\.app[\s\S]*type: compose[^.]*gets no SSH agent/u,
+        ),
+      }),
+    ]);
   });
 
   test.each(["environment", "labels"])("normalizes lists when %s uses assignments", (key) => {
@@ -156,19 +180,18 @@ describe("Compose field lowering", () => {
     expect(result.diagnostics).toHaveLength(key === "labels" ? 2 : 1);
   });
 
-  test.each([
-    ["working_dir", "workingDirectory"],
-    ["env_file", "envFile"],
-  ])("renames %s when normalized", (key, target) => {
-    // Given
-    const input = { [key]: "/tmp" };
-    // When
-    const result = lowerComposeFields(input, ctx, { basePath: [] });
-    // Then
-    expect(result.patch).toEqual({ [target]: "/tmp" });
-    expect(result.diagnostics).toHaveLength(1);
-    expect(result.diagnostics[0]).toMatchObject({ kind: "rewritten", keyPath: [...ctx.keyPath, key] });
-  });
+  test.each(["working_dir", "env_file", "depends_on"] as const)(
+    "keeps canonical %s when normalized",
+    (key) => {
+      // Given
+      const input = { [key]: key === "depends_on" ? ["db"] : "/tmp" };
+      // When
+      const result = lowerComposeFields(input, ctx, { basePath: [] });
+      // Then Compose keys already match ServiceConfig and stay unrenamed.
+      expect(result.patch).toEqual(input);
+      expect(result.diagnostics).toEqual([]);
+    },
+  );
 
   test("normalizes build fields when a build mapping is supplied", () => {
     // Given
@@ -188,7 +211,7 @@ describe("Compose field lowering", () => {
       build: {
         context: ".",
         dockerfile: "Dockerfile.dev",
-        dockerfileInline: "FROM scratch",
+        dockerfile_inline: "FROM scratch",
         args: { A: "1" },
         target: "dev",
       },
@@ -211,9 +234,12 @@ describe("Compose field lowering", () => {
     });
   });
 
-  test.each(["pull_policy", "gpus", "deploy"])("warns when fragile capability %s is preserved", (key) => {
+  test.each([
+    ["gpus", "all"],
+    ["deploy", { resources: { limits: { cpus: "0.5" } } }],
+  ])("warns when fragile capability %s is preserved", (key, value) => {
     // Given
-    const input = { [key]: "requested" };
+    const input = { [key]: value };
     // When
     const result = lowerComposeFields(input, ctx, options);
     // Then

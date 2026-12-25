@@ -1,38 +1,50 @@
 ---
 id: php
 provider: test
-timeout: 90000
-tags: [beta, docs, php, service, runtime]
+timeout: 240000
+tags: [docs, php, service, runtime]
 ---
 
 # Add PHP
 
-Add `type: php:8.3` under `services` in `.lando.yml`. PHP has no bare `type: php` alias, so pin a minor. Lando supports `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, and `8.6`. The default serving mode is Apache with mod_php on port `80`. 8.1 through 8.5 use `php:<version>-apache-bookworm`. 8.6 uses the official RC tag `php:8.6-rc-apache-bookworm` until GA. Your repository is bind-mounted read-write at `/app`:
+Add `type: php:8.3` under `services` in `.lando.yml` to serve PHP with Apache on port `80`. PHP needs a minor version; there is no bare `type: php` alias. In your PHP project root, save:
 
 ```yaml
 name: php-demo
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
 ```
+
+Put an `index.php` in that directory, then run from the host:
+
+```sh
+lando app:config:lint --format=json
+lando start
+lando info
+```
+
+Open the app URL from `lando info` and check that your page loads. If startup
+fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`.
 
 <Guide>
   <Scenario id="happy-path" render>
     <Step name="scaffold">
       <UseFixture name="php-demo" />
     </Step>
-    <Step name="start">
-      <Run command="lando start" />
-      <Verify event="post-start" />
-    </Step>
-    <Step name="verify-version">
+    <Step name="validate-config">
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
+    <Hidden reason="A public document root leaves the PHP process in the app mount">
+      <Step name="check-webroot-and-working-directory">
+        <Run command="lando app:config:set services.app.webroot public" />
+        <Verify command="lando app:info --format=json" expect={{ stdout: { regex: "\"workingDirectory\":\\s*\"/app\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
     </Step>
   </Scenario>
 
@@ -48,21 +60,36 @@ services:
 
 Lando enables `mod_rewrite` while building stock Apache services. Set
 `allowOverride: true` if your app uses `.htaccess` rewrite rules; it defaults to
-`false`. PHP framework recipes such as Laravel and Backdrop already set it.
-Custom images and authored `command:` or `entrypoint:` values own their Apache
-configuration, including module setup. After upgrading Lando, run `lando start`
+`false`. PHP framework recipes such as Laravel and WordPress already set it.
+Custom images, `build.context`, and authored `command:` or `entrypoint:` values own their Apache
+configuration, including module setup, and reject `allowOverride:` during planning and lint. After upgrading Lando, run `lando start`
 to apply the updated default build key to existing apps.
+
+If you replace Apache with your own `command:`, see [which stop signal your command receives](./stop-cleanly.mdx#set-the-signal-and-grace-period).
+
+When Lando generates the web server configuration, PHP runs only for lowercase
+`.php` names. A request for `.PHP`, `.Php`, or any other case variant gets
+Lando's 403 page instead. App mounts on macOS and Windows can be
+case-insensitive, so without that rule `settings.PHP` could download the source
+of `settings.php`. Hidden paths, meaning any path segment that starts with `.`
+such as `/.git/config`, `/.env`, or `/.htaccess`, get the same 403 page;
+`/.well-known/` stays served.
+
+Lando mounts the shared 403 and 404 pages read-only under
+`/usr/share/lando/errors`. To replace one, mount your own file at that path or
+at a directory above it, and Lando skips its mount there. A `build.artifact`
+step can't change these pages because they're read-only mounts.
 
 Pair FPM with nginx by naming the PHP service on `backend:`. The nginx service
 generates a FastCGI upstream pointing at that service on port `9000`:
 
 ```yaml
 name: php-fpm-nginx
+primary: appserver
 services:
   appserver:
     type: "php:8.3"
     via: fpm
-    primary: true
   edge:
     type: nginx
     backend: appserver
@@ -81,36 +108,196 @@ services:
     </Step>
   </Scenario>
 
-## Run as a non-root user
+## Get HTTPS URLs through the proxy
 
-Set `user:` to run an Apache-served PHP service as an account the image already
-ships. Lando hands its Apache directives to `apache2-foreground` as `-c`
-arguments and bakes the branded error pages into the image, so nothing is
-written into the image's root-owned configuration tree at start:
+A `php` service using `via: apache` serves real TLS. Lando gives Apache a plain listener and a second HTTPS listener on `443` (`8443` when your plain `port:` is already `443`), serving the generated certificate for that service. Apache terminates TLS itself, so PHP sees `HTTPS=on`, `REQUEST_SCHEME=https`, and the public port in `SERVER_PORT`. A production `.htaccess` rule that tests `%{HTTPS}` or `RewriteCond %{HTTPS} off` works unchanged: an HTTPS request does not redirect, and an HTTP request redirects once to the HTTPS URL. Relative `[R]` targets and directory trailing-slash redirects keep the browser's scheme, host, and port.
+
+The router still fronts the app and terminates its own public TLS. It verifies the Apache certificate when it forwards HTTPS to it, so `lando setup` must have installed the certificate authority before an app that serves native TLS starts.
+
+To check it, save `https-check.php` in your webroot:
+
+```php
+<?php
+header('Content-Type: application/json');
+echo json_encode([
+    'https' => $_SERVER['HTTPS'] ?? '',
+    'scheme' => $_SERVER['REQUEST_SCHEME'] ?? '',
+    'port' => $_SERVER['SERVER_PORT'] ?? '',
+]);
+```
+
+From your app directory on the host, request it through the HTTPS URL `lando info` prints, including any fallback port. Replace `<app-url>` with that URL:
+
+```sh
+curl -fsS <app-url>/https-check.php
+```
+
+The response reports `"https":"on"`, `"scheme":"https"`, and `"port":"443"` (or the public fallback port). Delete `https-check.php` when you're done. If curl reports a certificate error, follow [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
+
+  <Scenario id="apache-https-through-router" layer="e2e" render={false} reason="Check Apache reports HTTPS when requested through Lando's router">
+    <Step name="start-apache">
+      <UseFixture name="php-demo" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="request-https-check">
+      <Fetch url="{{route:app}}/https-check.php" expect={{ status: 200, body: { regex: "\"https\":\"on\",\"scheme\":\"https\",\"port\":\"[0-9]+\"" } }} />
+    </Step>
+    <Step name="destroy-app">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes --format=json" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="error-pages" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="Stock PHP Apache serves Lando's 404 page, and an authored mount at the error-page directory replaces it">
+    <Step name="start-stock">
+      <UseFixture name="php-demo" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="verify-stock-error-page">
+      <Fetch url="{{route:app}}/missing-page" expect={{ status: 404, body: { regex: "404 · Lando web server" } }} />
+    </Step>
+    <Step name="override-error-page">
+      <Run command={`lando app:config:set 'services.app.mounts[+]' '{"source":"./errors","target":"/usr/share/lando/errors","readOnly":true}' --type json`} />
+      <Run command="lando start --format=json" />
+      <Fetch url="{{route:app}}/missing-page" expect={{ status: 404, body: { regex: "custom PHP 404 page" } }} />
+    </Step>
+    <Hidden reason="An authored PHP command and a PHP-sourced derived worker both write app files your host user owns">
+      <Step name="ownership-services">
+        <Run command={`lando app:config:set services.authored '{"type":"php:8.3","via":"cli","command":["sh","-c","touch /app/authored-command-file; exec sleep 600"]}' --type json`} />
+        <Run command={`lando app:config:set services.derived '{"from":"app","command":["sh","-c","touch /app/derived-worker-file; exec sleep 600"]}' --type json`} />
+        <Run command="lando start --format=json" />
+        <Verify command={`lando exec authored -- sh -c 'i=0; while [ ! -f /app/authored-command-file ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; test "$(stat -c %u /app/authored-command-file)" = "$(stat -c %u /app/.lando.yml)" && test "$(id -u)" = "$(stat -c %u /app/authored-command-file)" && echo authored-owned'`} expect={{ stdout: "authored-owned\n" }} />
+        <Verify command={`lando exec derived -- sh -c 'i=0; while [ ! -f /app/derived-worker-file ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; test "$(stat -c %u /app/derived-worker-file)" = "$(stat -c %u /app/.lando.yml)" && test "$(id -u)" = "$(stat -c %u /app/derived-worker-file)" && echo derived-owned'`} expect={{ stdout: "derived-owned\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+With `via: fpm`, TLS terminates at the router and the nginx service in front of PHP projects the public values. Lando's generated FastCGI configuration sets `HTTPS`, `REQUEST_SCHEME`, and `SERVER_PORT` from the router's forwarded scheme and port, replacing a spoofed client header, and sets `SERVER_NAME` to the requested host. A direct request to a published port without forwarded headers keeps the listener's actual scheme and port, and an invalid forwarded port falls back to `443` or `80` and then the listener port.
+
+### When Apache does not serve native TLS
+
+Lando generates the HTTPS listener only when it owns the Apache launcher, the service runs its parent process as root, and the effective configuration asks for a generated certificate. `certs: false`, custom certificate material, or an authored `user:` such as `www-data` keeps the plain listener: HTTPS routes terminate at the router and bind plain HTTP to Apache. PHP still gets `HTTPS=on` from the forwarded header, but Apache's own `%{HTTPS}` stays off and its directory redirects are `http`, so an app force-HTTPS rule redirects a request that already has a public HTTPS URL. Native TLS is the default for a stock `php` service with no authored process fields.
+
+A custom `image:`, `build.context`, authored `command:`, or `entrypoint:` takes over Apache's configuration, so no generated TLS listener, certificate request, or module edit applies there. An explicit `certs: true` keeps its existing meaning and configures the TLS listener for a root parent.
+
+`lando app:config:lint` and `lando doctor --app` report `service.router-tls-termination` at `services.<name>.certs` or `services.<name>.user` when a generated Apache service serves an HTTPS route with TLS terminating at the router, because that combination makes an app force-HTTPS rule redirect in a loop. Remove `certs: false` so Lando issues the service certificate, use `certs: true` instead of custom material for Apache's HTTPS listener, or remove the authored `user:` so Apache's parent can read the key while workers still drop privileges. An explicit endpoint selector that binds the plain listener is a deliberate choice and stays silent.
+
+Check it before starting containers:
+
+```sh
+lando app:config:lint --format=json
+```
+
+  <Scenario id="native-tls-off-lint" render>
+    <Step name="lint-native-tls-off">
+      <UseFixture name="native-tls-off" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "service\\.router-tls-termination" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Keep PHP out of upload directories
+
+Set `uploadDirs` on the service that serves PHP in your `.lando.yml`: a `php` service using `via: apache` (the default), or the [nginx service in front of FPM](./nginx.mdx#stop-php-in-upload-directories). For Apache, add the directories to your PHP service:
 
 ```yaml
 services:
   appserver:
     type: php:8.3
-    user: www-data
+    via: apache
+    uploadDirs:
+      - sites/*/files
+      - uploads
 ```
 
-Lando keeps `www-data`'s home at `/var/www`, the directory the account's
-passwd entry points at. The image ships it owned by root, so Lando creates it
-for `www-data` in a root build step and the fresh home volume starts owned by
-`www-data`. Composer and shell caches dropped there survive a rebuild. Run
-`lando info` to see the mount labeled `(home)`; see
-[Keep a service home across rebuilds](./home-and-host.mdx) for the volume
-naming and what happens when you change `user:`.
+A file uploaded through your app, such as a disguised PHP script, must never run as code. This setting matches hardened production servers and helps protect sites you expose with `lando share`. Lando blocks PHP requests in the listed directories with its 403 error page, while ordinary assets and front-controller fallbacks remain available. On Apache, the PHP engine stays off there even if an uploaded `.htaccess` maps another extension to PHP.
 
-A non-root process still can't bind a port below 1024 on the default `lando`
-provider, and the image's own `ports.conf` says `Listen 80`. Set `port:` to
-1024 or above and Apache listens there instead. Lando emits `Listen <port>`,
-serves the app from a `<VirtualHost *:<port>>` that carries the generated
-document-root, directory, and error-page directives, and drops the image's
-`Listen 80` from `/etc/apache2/ports.conf` during the build:
+List directories relative to the webroot, not host paths. Use letters, digits, `.`, `_`, `/`, `-`, and `*`. An entry cannot be empty, consist only of `*`, start or end with `/`, or contain `..`, `**`, an empty segment such as `a//b`, or a `.` segment such as `a/./b`. Spaces and server configuration characters are rejected. Matching is case-insensitive. A `*` matches zero or more characters within one path segment, never across `/`: `sites/*/files` covers `sites/default/files` and `sites/example.com/files`; `uploads*` covers both `uploads` and `uploads-old`.
+
+Leave the webroot out of each entry. With `webroot: web`, write `app/uploads`: `web/app/uploads` protects `/app/web/web/app/uploads` and leaves your real uploads open. `lando app:config:lint` warns when an entry starts with the webroot and shows what to write instead. Ignore the warning if your webroot really contains a directory with its own name.
+
+These recipes set upload directories automatically:
+
+| Recipe | `uploadDirs` |
+| --- | --- |
+| Drupal and Drupal CMS | `sites/*/files` on Apache appserver or nginx edge |
+| WordPress | `wp-content/uploads` |
+| Backdrop | `files` |
+| Joomla | `images` |
+| Laravel | `storage`, beneath webroot `public`, including its `public/storage` symlink |
+
+Set `uploadDirs: []` on the same service to clear a recipe default. This removes Lando's protection; block PHP in your own server configuration if you replace it.
+
+From your app directory on the host, check the setting before running `lando rebuild`:
+
+```sh
+lando app:config:lint --format=json
+```
+
+Lando rejects a non-empty list where it can't apply the protection and reports `services.<name>.uploadDirs`. Apache needs Lando's stock PHP image and generated launcher: a custom image, `build.context`, or an authored `command:` or `entrypoint:` takes ownership of the server configuration. For FPM, put the setting on its nginx service, which needs a non-empty `backend` and no replacement launcher. Standalone Apache without PHP, PHP CLI, static services, and other service types cannot use a non-empty list. Remove it or set `uploadDirs: []` and block PHP yourself instead.
+
+  <Scenario id="authored-apache-upload-dirs" render>
+    <Step name="inspect-upload-directories">
+      <UseFixture name="php-upload-dirs" />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"sites/\\*/files\",\\s*\"uploads\"" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="upload-dirs-repeat-webroot" render={false} reason="An uploadDirs entry that repeats the webroot is a lint warning naming the entry to write instead">
+    <Step name="repeated-webroot">
+      <UseFixture name="php-upload-dirs" />
+      <Run command="lando app:config:set services.appserver.webroot web" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["web2/files","web/app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.appserver.uploadDirs.1\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"upload-dirs\\.repeats-webroot\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*web/app/uploads protects /app/web/web/app/uploads[\\s\\S]*\"suggestion\":\\s*\"Write app/uploads instead" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="webroot-relative">
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="rejects-fpm-upload-dirs" render={false} reason="Reject upload protection on a non-serving FPM service">
+    <Step name="lint-unsupported-service">
+      <UseFixture name="php-upload-dirs-fpm" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"appserver\",\\s*\"uploadDirs\"" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Understand PHP file ownership
+
+On Linux with the default managed provider, `lando exec`, tooling, and your own
+PHP service `command:` use the `www-data` project user by default. Apache and
+PHP-FPM workers use the same account, so their writes to the app mount belong to
+your host user.
+
+Apache, PHP-FPM, and the default PHP CLI command still start as the image's
+default user. Set `user:` to choose a different account. The
+project user's persisted home is `/var/www`, but the stock Apache master still
+runs as root with its image home. Without a mapped project user or a service
+`user:`, PHP's persisted home is `/root`. See [Who owns your app files](./file-ownership.mdx)
+for provider support and help with a directory PHP cannot write.
+
+## Run as a non-root user
+
+To run the Apache master itself as the image's `www-data` account, save this as
+`.lando.yml` in your PHP project root. Use port `8080` for a portable non-root
+listener: permission to bind ports below `1024` depends on runtime policy.
+Put an `index.php` in that directory for Apache to serve:
 
 ```yaml
+name: php-nonroot
 services:
   appserver:
     type: php:8.3
@@ -118,10 +305,64 @@ services:
     port: 8080
 ```
 
-Leave `port:` out and nothing changes: same launcher, same image, no extra
-build step. If you set your own `command:` or `entrypoint:`, or point `image:`
-at a custom image, Lando does not generate the launcher or touch the image
-config. Your launcher owns `Listen`.
+Lando keeps `www-data`'s home at `/var/www`, the directory the account's
+passwd entry points at. The image ships it owned by root, so Lando prepares it
+for `www-data` during the image build. The fresh home volume starts owned by
+`www-data`, and files there survive a rebuild. Composer downloads use a
+[separate shared cache](../tooling/php-composer-workflows.mdx). Run
+`lando info` to see the mount labeled `(home)`; see
+[Keep a service home across rebuilds](./home-and-host.mdx) for volume naming
+and what happens when you change `user:`.
+
+From that directory on your host, start the app and find its URL:
+
+```sh
+lando start
+lando info
+lando logs -s appserver
+```
+
+Open the appserver URL from `lando info` and check that your page loads. Apache
+access and error logs remain available through `lando logs`; you don't need
+to make `/var/log/apache2` writable or add your own log redirection.
+
+Lando passes Apache's serving directives at launch without writing into
+root-owned configuration files. It mounts the error pages read-only and removes the stock default site and extra access-log configuration
+during the image build.
+Access logs go to container stdout and error logs to container stderr. An
+authored `port:` also changes Apache's listener, not just Lando's endpoint;
+choose `1024` or above for portable non-root use.
+
+If logs show a bind permission error, check `port:` first. Omitting it keeps
+Apache on `80`; the logging setup does not grant permission to bind low ports.
+Before start hooks and builds, Lando warns with
+`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a container port is below `1024` and
+the service is set to start as a user other than `root` or UID `0`. This includes
+your `command:` when it uses the project user. Lando doesn't look up the UID
+for a named account, check bind permissions, or change the port. The warning
+doesn't stop the app from starting.
+
+If you set your own `command:` or `entrypoint:`, use a custom `image:`, or
+provide `build.context`, you own the serving and logging configuration instead.
+Lando never appends `Listen`, pool, or other listen flags to an authored
+launcher; match the daemon to `port:` yourself. See
+[Replace the image](./php-customization.mdx#replace-the-image).
+For an authored command, entrypoint, custom image, or replacement build, a startup failure includes a hint naming
+Apache's `Listen <port>` or PHP-FPM's `listen = <port>` with the planned port.
+`via: cli` has no listener and no listener hint.
+
+  <Scenario id="stock-nonroot-plan" render>
+    <Step name="inspect-nonroot-config">
+      <UseFixture name="stock-nonroot" />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{\"type\":\\s*\"php:8\\.3\",\"user\":\\s*\"www-data\",\"port\":\\s*8080\\}" } }} />
+    </Step>
+    <Step name="plan-with-default-home">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\"result\":\\s*\\{\"app\":\\s*\"php-nonroot\",\"commandsCompiled\":\\s*1" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
 
 `via: fpm` works the same way with a different file. Lando writes its pool
 override to `/tmp/lando-php-fpm.conf` and starts the daemon with
@@ -141,13 +382,42 @@ non-root user php-fpm logs that the pool's `user` and `group` directives are
 ignored. That's a notice, not a failure; the pool already runs as the account
 you set.
 
+Generated Apache services expose `access` on stdout and `error`
+on stderr. Generated FPM services expose `access` and `error`,
+both on the same stderr pipe. These names select pipes, not individual writers.
+See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
+
 ## Set the webroot yourself
 
-`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images, sets `WP_CLI_ALLOW_ROOT=1` for tooling, and writes `conf.d/50-lando-wordpress.ini` with `memory_limit = 512M` for CLI and web PHP alike; a later drop-in such as `zz-custom.ini` overrides it. No framework name switches the served webroot for Drupal, Laravel, Symfony, or WordPress. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. For a custom `php.ini`, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
+The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
+
+`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets.
+
+`framework: symfony` makes the Apache that Lando runs send any path that isn't a file to `index.php`, over HTTP and HTTPS. Symfony routes then work without an `.htaccess`. It doesn't change the webroot, so set `webroot: public` too. It has no effect with `via: fpm`, `via: cli`, or your own `command:`.
+
+PHP accepts only `framework: wordpress`, `framework: symfony`, or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
+
+## Add extensions, a debugger, or a profiler
+
+Each of these is one key on the PHP service, and Lando builds what it needs into the image on the next `lando start`:
+
+```yaml
+services:
+  app:
+    type: "php:8.3"
+    extensions: [soap, redis]
+    xdebug: true
+```
+
+- `extensions:` adds PHP extensions by name. See [Add a PHP extension](./php-customization.mdx#add-a-php-extension).
+- `xdebug:` installs Xdebug and gives you `lando xdebug on` and `off`. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
+- `xhprof: true`, with a service of `type: xhgui`, profiles every web request, and `xhprof: trigger` only the requests you choose. Both profile scripts on request. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx).
+
+All three need Lando's stock PHP image. A service with its own `image:` or Dockerfile installs them itself.
 
 ## Run Composer
 
-Declare a Composer tooling alias targeting your PHP service before running this command. PHP recipes normally include it; a hand-written service needs its own tooling entry:
+A PHP service provides `lando composer` whenever Lando installs Composer in it, so a hand-written service needs no tooling entry:
 
 ```sh
 lando composer install
@@ -156,7 +426,7 @@ lando composer install
 Stock PHP services install a checksum-pinned Composer 2 release (`2.10.2`).
 Set `composer:` on the service to pick a different pinned version, skip the install entirely, or use the object form to also bake global Composer packages into the image. See [PHP Composer workflows](../tooling/php-composer-workflows.mdx).
 
-A `php` alias runs the CLI inside the service:
+A `php` tooling task that you declare runs the CLI inside the service:
 
 ```sh
 lando php -v
@@ -164,7 +434,8 @@ lando php -v
 
 ## Pin a version
 
-Pin any of the six supported PHP minor versions under `type`:
+Pin one of `8.1`, `8.2`, `8.3`, `8.4`, `8.5`, or `8.6` under `type`.
+Each version uses official Bookworm tags for the selected serving mode:
 
 ```yaml
 services:
@@ -172,7 +443,93 @@ services:
     type: php:8.2
 ```
 
-`image:` still overrides the base image Lando builds from. You're responsible
-for wiring a custom tag end to end.
+`image:` or a Compose build with `build.context` replaces Lando's stock image
+setup. You supply the tools, extensions, and serving configuration; see
+[Replace the image](./php-customization.mdx#replace-the-image). Additive
+`build.artifact`, `build.prepare`, and `build.app` steps alone keep the stock PHP setup.
+
+Stock tags are checked against the registry about once a week, so a PHP
+security release usually reaches your app on the next `lando start` or
+`lando restart` after that check is due. `lando rebuild` checks immediately.
+See [Pick up a PHP security release](./php-security-updates.mdx).
+
+  <Scenario id="wordpress-preset" render={false} reason="Stock PHP framework: wordpress installs WP-CLI and sets WP_CLI_ALLOW_ROOT and WP_CLI_CONFIG_PATH without changing webroot, custom images and framework: none skip it, and unsupported framework names fail lint">
+    <Step name="plan-wordpress-preset">
+      <UseFixture name="php-demo" />
+      <Run runtime="library" displayCode="# Plan PHP wordpress preset ownership" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = join(context.testDir, "php-demo");
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: php-wordpress-preset",
+  "services:",
+  "  wp:",
+  '    type: "php:8.3"',
+  "    framework: wordpress",
+  "  plain:",
+  '    type: "php:8.3"',
+  "    framework: none",
+  "  custom:",
+  '    type: "php:8.3"',
+  "    framework: wordpress",
+  "    image: custom/php:8.3",
+  "",
+].join("\n")));
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: appRoot,
+    plugins: { policy: "bundled-only" },
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const stepIds = (name: string): readonly string[] => {
+  const service = plan.services[ServiceName.make(name)];
+  const steps = (service?.extensions["@lando/core/service-features"] as { readonly buildSteps?: ReadonlyArray<{ readonly id: string }> } | undefined)?.buildSteps ?? [];
+  return steps.map((step) => step.id);
+};
+const wp = plan.services[ServiceName.make("wp")];
+const plain = plan.services[ServiceName.make("plain")];
+const custom = plan.services[ServiceName.make("custom")];
+expect(wp?.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+expect(wp?.environment.PAGER).toBe("cat");
+expect(wp?.mounts.some((mount) => mount.type === "inline" && mount.target === wp.environment.WP_CLI_CONFIG_PATH)).toBe(true);
+expect(wp?.environment.LANDO_WEBROOT).toBe("/app");
+expect(stepIds("wp")).toContain("service-lando.php:wp-cli");
+expect(plain?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
+expect(stepIds("plain")).not.toContain("service-lando.php:wp-cli");
+expect(custom?.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
+expect(custom?.environment.WP_CLI_CONFIG_PATH).toBeUndefined();
+expect(stepIds("custom")).not.toContain("service-lando.php:wp-cli");
+
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: php-wordpress-preset",
+  "services:",
+  "  app:",
+  '    type: "php:8.3"',
+  "    framework: drupal",
+  "",
+].join("\n")));
+const rejected = yield* context.runCli("lando app:config:lint --format=json");
+expect(rejected.exitCode).toBe(1);
+const lint = JSON.parse(rejected.stdout).result;
+expect(lint.valid).toBe(false);
+expect(lint.violations).toContainEqual(expect.objectContaining({
+  path: ["services", "app", "framework"],
+  message: expect.stringContaining('Unsupported PHP framework "drupal"'),
+}));
+}`} />
+    </Step>
+    <Step name="cleanup-wordpress-preset">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 </Guide>

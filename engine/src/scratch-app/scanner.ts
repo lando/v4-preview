@@ -1,12 +1,23 @@
-import { SCRATCH_ID_LABEL, SCRATCH_LABEL } from "@lando/container-runtime/labels";
-import { Context, Effect, Layer, Option } from "effect";
-
+import { SCRATCH_ID_LABEL, SCRATCH_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import {
+  adoptionReceiptsFromSummary,
+  decideDataRootOwnership,
+} from "@lando/container-runtime/native-ownership";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { RuntimeProviderRegistry } from "@lando/sdk/services";
-
-const CANONICAL_SCRATCH_ID = /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
-
-export const isCanonicalScratchId = (id: string): boolean => CANONICAL_SCRATCH_ID.test(id);
+import {
+  type AbsolutePath,
+  AppId,
+  LANDO_DATA_ROOT_LABEL,
+  type OwnedResourcesCleanupResult,
+  ProviderId,
+  isLandoScratchSlug,
+} from "@lando/sdk/schema";
+import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { Context, Effect, Layer, Option } from "effect";
+import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
+import { currentDataRoot } from "../operations/data-root-scope.ts";
+import { runtimeOnline } from "../providers/runtime-observation.ts";
 
 const scratchIdFromLabels = (
   labels: Readonly<Record<string, string>> | undefined,
@@ -14,7 +25,7 @@ const scratchIdFromLabels = (
 ): string | undefined => {
   if (labels?.[SCRATCH_LABEL] !== "TRUE") return undefined;
   const id = labels[SCRATCH_ID_LABEL];
-  if (id === undefined || !isCanonicalScratchId(id)) return undefined;
+  if (id === undefined || !isLandoScratchSlug(id)) return undefined;
   if (appId !== undefined && appId !== id) return undefined;
   return id;
 };
@@ -24,8 +35,17 @@ const scannerError = (operation: string, message: string, cause: unknown): Scrat
     operation,
     message,
     cause,
-    remediation: "Run `lando doctor`, fix the provider runtime, then retry scratch resource cleanup.",
+    remediation:
+      causeRemediation(cause) ??
+      "Run `lando doctor`, fix the provider runtime, then run the same command again.",
   });
+
+export type SkippedScratchResource = NonNullable<OwnedResourcesCleanupResult["skipped"]>[number];
+
+export interface ScratchVolumeDestroyOutcome {
+  readonly removed: boolean;
+  readonly skipped: ReadonlyArray<SkippedScratchResource>;
+}
 
 export interface ScratchResourceScannerService {
   readonly listScratchIds: Effect.Effect<ReadonlyArray<string>, ScratchAppError>;
@@ -36,7 +56,7 @@ export interface ScratchResourceScannerService {
   ) => Effect.Effect<
     {
       readonly stop: Effect.Effect<boolean, ScratchAppError>;
-      readonly destroy: Effect.Effect<boolean, ScratchAppError>;
+      readonly destroy: Effect.Effect<ScratchVolumeDestroyOutcome, ScratchAppError>;
     },
     ScratchAppError
   >;
@@ -50,15 +70,80 @@ export class ScratchResourceScanner extends Context.Service<
     this,
     Effect.gen(function* () {
       const registryOption = yield* Effect.serviceOption(RuntimeProviderRegistry);
-      if (Option.isNone(registryOption)) {
+      const paths = yield* Effect.serviceOption(PathsService);
+      if (Option.isNone(registryOption) || Option.isNone(paths)) {
         return ScratchResourceScanner.of({
           listScratchIds: Effect.succeed([]),
           pruneScratch: () => Effect.void,
           prepareScratch: () =>
-            Effect.succeed({ stop: Effect.succeed(false), destroy: Effect.succeed(false) }),
+            Effect.succeed({
+              stop: Effect.succeed(false),
+              destroy: Effect.succeed({ removed: false, skipped: [] }),
+            }),
         });
       }
       const registry = registryOption.value;
+      const scopedRoot = yield* Effect.cached(
+        currentDataRoot.pipe(Effect.provideService(PathsService, paths.value)),
+      );
+      const owns = Effect.fnUntraced(function* (target: {
+        readonly provider: ProviderId;
+        readonly appRoot?: AbsolutePath | undefined;
+        readonly app: string;
+        readonly native: Parameters<typeof decideDataRootOwnership>[0];
+      }) {
+        const dataRoot = yield* scopedRoot;
+        const { native, appRoot, provider, app } = target;
+        const summary =
+          native.labels?.[LANDO_DATA_ROOT_LABEL] === undefined && appRoot !== undefined
+            ? yield* registry.resourceOwnership?.(provider, appRoot) ?? Effect.succeed(undefined)
+            : undefined;
+        const receipts = adoptionReceiptsFromSummary(summary).filter(
+          (receipt) =>
+            receipt.appRoot === appRoot && receipt.providerId === provider && receipt.appId === app,
+        );
+        return decideDataRootOwnership(native, { dataRoot, receipts }) === "owned";
+      });
+      const listServices = (provider: RuntimeProviderShape) =>
+        provider.list({ includeScratch: true, includeUnplanned: true }).pipe(
+          Effect.flatMap((services) =>
+            Effect.filter(services, (service) =>
+              scratchIdFromLabels(service.labels, String(service.app)) === undefined
+                ? Effect.succeed(false)
+                : owns({
+                    provider: service.providerId,
+                    appRoot: service.appRoot,
+                    app: service.app,
+                    native: {
+                      kind: "container",
+                      nativeName: service.nativeName ?? "",
+                      nativeId: service.containerId,
+                      labels: service.labels,
+                    },
+                  }),
+            ),
+          ),
+        );
+      const listVolumes = (provider: RuntimeProviderShape) =>
+        provider.listVolumes({ labels: { [SCRATCH_LABEL]: "TRUE" } }).pipe(
+          Effect.flatMap((volumes) =>
+            Effect.filter(volumes, (volume) =>
+              scratchIdFromLabels(volume.labels) === undefined
+                ? Effect.succeed(false)
+                : owns({
+                    provider: ProviderId.make(provider.id),
+                    appRoot: volume.identity?.ownerRoot,
+                    app: volume.ref.app,
+                    native: {
+                      kind: "volume",
+                      nativeName: volume.identity?.nativeName ?? volume.ref.store,
+                      volumeInstance: volume.labels?.[VOLUME_INSTANCE_LABEL],
+                      labels: volume.labels,
+                    },
+                  }),
+            ),
+          ),
+        );
 
       const loadResources = Effect.fn("ScratchResourceScanner.loadResources")(
         function* () {
@@ -69,18 +154,15 @@ export class ScratchResourceScanner extends Context.Service<
               Effect.gen(function* () {
                 const provider = yield* registry.select(id).pipe(
                   Effect.flatMap((selected) =>
-                    Effect.gen(function* () {
-                      if (!(yield* selected.isAvailable)) return undefined;
-                      return (yield* selected.getStatus).running ? selected : undefined;
-                    }),
+                    runtimeOnline(selected).pipe(Effect.map((online) => (online ? selected : undefined))),
                   ),
                   Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
                 );
                 if (provider === undefined) return [];
                 const resources = yield* Effect.all(
                   {
-                    services: provider.list({ includeScratch: true, includeUnplanned: true }),
-                    volumes: provider.listVolumes({ labels: { [SCRATCH_LABEL]: "TRUE" } }),
+                    services: listServices(provider),
+                    volumes: listVolumes(provider),
                   },
                   { concurrency: "unbounded" },
                 );
@@ -89,7 +171,7 @@ export class ScratchResourceScanner extends Context.Service<
             { concurrency: "unbounded" },
           ).pipe(Effect.map((observations) => observations.flat()));
         },
-        Effect.mapError((cause) =>
+        mapFailures((cause) =>
           scannerError("gc", "Unable to list labeled scratch provider resources.", cause),
         ),
       );
@@ -98,7 +180,11 @@ export class ScratchResourceScanner extends Context.Service<
         id: string,
         keepVolumes: boolean,
       ) {
-        if (!isCanonicalScratchId(id)) return { stop: Effect.succeed(false), destroy: Effect.succeed(false) };
+        if (!isLandoScratchSlug(id))
+          return {
+            stop: Effect.succeed(false),
+            destroy: Effect.succeed({ removed: false, skipped: [] }),
+          };
         const observations = yield* loadResources();
         const matches = yield* Effect.forEach(observations, ({ provider, services, volumes }) =>
           Effect.forEach(
@@ -137,25 +223,60 @@ export class ScratchResourceScanner extends Context.Service<
         const stop = Effect.forEach(
           matches,
           ({ provider, services }) =>
-            Effect.forEach(services, (service) => provider.removeObservedService(service), {
-              concurrency: "unbounded",
-            }),
+            services.length === 0
+              ? Effect.succeed([])
+              : listServices(provider).pipe(
+                  Effect.flatMap((fresh) =>
+                    Effect.forEach(
+                      fresh.filter(
+                        (service) =>
+                          service.containerId !== undefined &&
+                          service.app === id &&
+                          services.some((candidate) => candidate.containerId === service.containerId),
+                      ),
+                      (service) => provider.bringDownObserved(service, "remove"),
+                      { concurrency: "unbounded" },
+                    ),
+                  ),
+                ),
           { concurrency: "unbounded" },
         ).pipe(
-          Effect.map((results) => results.flat().some((result) => result.kind === "removed")),
-          Effect.mapError((cause) =>
+          Effect.map((results) => results.flat().some((result) => result.action === "removed")),
+          mapFailures((cause) =>
             scannerError("gc", `Unable to prune provider resources for scratch app ${id}.`, cause),
           ),
         );
-        const destroy = Effect.forEach(
-          uniqueVolumes,
-          ({ provider, ref, identity }) => provider.removeVolume(ref, identity.generation),
-          { concurrency: "unbounded", discard: true },
-        ).pipe(
-          Effect.as(uniqueVolumes.length > 0),
-          Effect.mapError((cause) =>
-            scannerError("gc", `Unable to prune volumes for scratch app ${id}.`, cause),
-          ),
+        const destroy = Effect.gen(function* () {
+          let removed = false;
+          const skipped: SkippedScratchResource[] = [];
+          for (const [provider, volumes] of Map.groupBy(uniqueVolumes, (volume) => volume.provider)) {
+            yield* removeExactVolumes(provider, "scratch:gc", volumes, (volume, outcome) => {
+              switch (outcome.outcome) {
+                case "removed":
+                  return Effect.sync(() => {
+                    removed = true;
+                  });
+                case "absent":
+                  return Effect.void;
+                case "changed":
+                  return Effect.sync(() => {
+                    skipped.push({
+                      appId: AppId.make(id),
+                      kind: "volume",
+                      resource: volume.identity.nativeName,
+                      reason: "volume changed after enumeration",
+                    });
+                  });
+                case "in-use":
+                  return Effect.fail(volumeInUseFailure(provider.id, volume.ref, outcome.holders));
+                default:
+                  return outcome satisfies never;
+              }
+            });
+          }
+          return { removed, skipped };
+        }).pipe(
+          mapFailures((cause) => scannerError("gc", `Unable to prune volumes for scratch app ${id}.`, cause)),
         );
         return { stop, destroy };
       });

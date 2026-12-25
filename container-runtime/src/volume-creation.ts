@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
+  AbsolutePath,
+  type AppPlanBase,
+  LANDO_DATA_ROOT_LABEL,
+  type VolumeCreationFact,
+  planDataId,
+} from "@lando/sdk/schema";
+
+import { Option, Schema } from "effect";
+import {
   APP_LABEL,
   SCRATCH_ID_LABEL,
   SCRATCH_LABEL,
@@ -8,14 +17,12 @@ import {
   VOLUME_OWNER_LABEL,
 } from "./labels.ts";
 
-import { Option, Schema } from "effect";
-
-import { AbsolutePath, type AppPlan, type VolumeCreationFact } from "@lando/sdk/schema";
-
 import { STORAGE_KIND_LABEL, STORAGE_SCOPE_LABEL } from "./volume-classes.ts";
 import { volumeOwnershipLabels } from "./volume-ownership.ts";
 
-const scratchVolumeLabels = (plan: Pick<AppPlan, "id" | "extensions">): Readonly<Record<string, string>> => {
+const scratchVolumeLabels = (
+  plan: Pick<AppPlanBase, "id" | "extensions">,
+): Readonly<Record<string, string>> => {
   const scratch = plan.extensions["@lando/core/scratch"];
   const scratchId = typeof scratch === "object" && scratch !== null ? Reflect.get(scratch, "id") : undefined;
   return scratchId === plan.id && typeof scratchId === "string"
@@ -24,10 +31,10 @@ const scratchVolumeLabels = (plan: Pick<AppPlan, "id" | "extensions">): Readonly
 };
 
 export const volumeCreationLabels = (
-  plan: Pick<AppPlan, "id" | "provider" | "root" | "identity" | "extensions">,
-  store: AppPlan["stores"][number],
+  plan: Pick<AppPlanBase, "id" | "provider" | "root" | "identity" | "extensions">,
+  store: AppPlanBase["stores"][number],
 ): Readonly<Record<string, string>> => ({
-  [APP_LABEL]: plan.id,
+  [APP_LABEL]: planDataId(plan),
   [STORE_LABEL]: store.name,
   [STORAGE_SCOPE_LABEL]: store.scope,
   [VOLUME_INSTANCE_LABEL]: randomUUID(),
@@ -58,6 +65,7 @@ export const volumeCreationFact = (input: {
     !generation ||
     !owner ||
     volume.Name !== input.name ||
+    volume.Labels[LANDO_DATA_ROOT_LABEL] !== input.labels[LANDO_DATA_ROOT_LABEL] ||
     volume.Labels[VOLUME_INSTANCE_LABEL] !== generation ||
     volume.Labels[VOLUME_OWNER_LABEL] !== owner
   )

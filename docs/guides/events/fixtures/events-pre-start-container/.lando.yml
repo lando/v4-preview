@@ -1,0 +1,9 @@
+name: events-pre-start-container
+primary: web
+services:
+  web:
+    type: "node:22"
+events:
+  pre-start:
+    - cmd: echo install
+      service: web

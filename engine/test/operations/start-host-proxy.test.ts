@@ -3,24 +3,24 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Scope } from "effect";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 
 import { ContainerHelperUnavailableError, HostProxyTransportUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  GlobalConfig,
   PortablePath,
   type ProviderCapabilities,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import { PathsService, ShellRunner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { ConfigService, PathsService, ShellRunner } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { Cause, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { installEngineComposition } from "../../src/composition.ts";
 import {
   startHostProxyRunLandoSession,
@@ -32,17 +32,11 @@ import type { HostProxyShimTarget } from "../../src/subsystems/host-proxy/transp
 
 const X64_TARGET = { os: "linux", arch: "x64" } as const satisfies HostProxyShimTarget;
 const ARM64_TARGET = { os: "linux", arch: "arm64" } as const satisfies HostProxyShimTarget;
-const unusedPort = async () => {
-  throw new Error("unused landofile port in start-host-proxy test");
-};
 const landofileRuntimeInputs = {
   ports: {
     resolveUserCacheRoot: () => "/tmp/lando-start-host-proxy-cache",
     resolveUserIncludesDir: () => "/tmp/lando-start-host-proxy-includes",
-    npmRecipeSource: { resolve: unusedPort },
-    git: { clone: unusedPort },
-    tarball: { fetch: unusedPort, extract: unusedPort },
-    publication: { publish: unusedPort },
+    sources: {},
   },
   templates: { modules: [] },
 };
@@ -52,55 +46,39 @@ const prepareCacheRoots: string[] = [];
 const tempDirs: string[] = [];
 const previousComposition = globalThis.__landoEngineCompositionInputs;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00.000Z"),
-  source: "start-host-proxy.test",
-  runtime: 4 as const,
-};
-
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
 
-const servicePlan = (eligible: boolean): ServicePlan => ({
-  name: ServiceName.make("appserver"),
-  type: "node",
-  provider: ProviderId.make("lando"),
-  primary: true,
-  environment: {},
-  mounts: [
-    {
-      type: "bind",
-      role: "app",
-      source: AbsolutePath.make("/srv/apps/demo"),
-      target: PortablePath.make("/app"),
-      readOnly: false,
-      excludes: [],
-      includes: [],
-      realization: "passthrough",
-    },
-  ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
-});
+const servicePlan = (eligible: boolean): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("appserver"),
+    type: "node",
+    provider: ProviderId.make("lando"),
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: AbsolutePath.make("/srv/apps/demo"),
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
+    extensions: eligible ? { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } } : {},
+  });
 
 const planFor = (eligible: boolean): AppPlan => {
   const service = servicePlan(eligible);
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("demo"),
     name: "demo",
     slug: "demo",
     root: AbsolutePath.make("/srv/apps/demo"),
     provider: ProviderId.make("lando"),
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const capabilitiesFor = (
@@ -112,7 +90,15 @@ const capabilitiesFor = (
   hostProxy: { containerTargets: [target] },
 });
 
+const config = Schema.decodeUnknownSync(GlobalConfig)({});
 const runtimeLayer = Layer.mergeAll(
+  Layer.succeed(
+    ConfigService,
+    ConfigService.of({
+      load: Effect.succeed(config),
+      get: (key) => Effect.succeed(config[key]),
+    }),
+  ),
   PrivateFileAccessService.layer,
   LandoEventService.layer,
   Layer.succeed(
@@ -137,7 +123,8 @@ beforeEach(() => {
   prepareCacheRoots.length = 0;
   const composition = {
     bundledPluginModules: [],
-    builtInCommandIds: [],
+    builtInCommands: { ids: [], aliases: [], topics: [] },
+    builtInEventCommands: { refused: new Map(), asks: new Set<string>() },
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({
@@ -194,6 +181,43 @@ const expectPrepareSpy = (exit: Exit.Exit<unknown, unknown>, target: HostProxySh
 };
 
 describe("startHostProxyRunLandoSession prepare port", () => {
+  test("Windows transport validation preserves host filesystem paths", async () => {
+    const roots = await isolatedRoots();
+    const plan = planFor(true);
+    const capabilities = {
+      ...capabilitiesFor(X64_TARGET, "emulated"),
+      hostProxy: {
+        containerTargets: [X64_TARGET],
+        tcpHostGateway: "host.containers.internal",
+      },
+    };
+    const exit = await Effect.runPromiseExit(
+      withStartedHostProxy(plan, app, capabilities, {
+        platform: "win32",
+        use: Effect.succeed,
+      }).pipe(Effect.provide(runtimeLayer), Effect.provideService(PathsService, makeLandoPaths(roots))),
+    );
+    expectPrepareSpy(exit, X64_TARGET);
+    expect(prepareCacheRoots).toEqual([join(roots.userCacheRoot, "tool-downloads", "container-helper")]);
+  });
+
+  test("Windows transport without a gateway fails before helper preparation", async () => {
+    const roots = await isolatedRoots();
+    const result = await Effect.runPromise(
+      startHostProxyRunLandoSession(planFor(true), app, capabilitiesFor(X64_TARGET, "emulated"), {
+        ...roots,
+        transportPlatform: "win32",
+      }).pipe(Effect.provide(runtimeLayer), Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "HostProxyTransportUnavailableError",
+        socketPath: "ProviderCapabilities.hostProxy.tcpHostGateway",
+      },
+    });
+    expect(prepareCalls).toEqual([]);
+  });
   test("nested SSH session survives host-proxy use and closes with the managed scope", async () => {
     // Given
     const base = planFor(false);

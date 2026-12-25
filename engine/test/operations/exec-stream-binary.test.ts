@@ -1,19 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Layer, Option, Stream } from "effect";
-
 import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
+import { StreamFrameSink, type StreamFrameSinkFrame, collectExecStream } from "@lando/sdk/services";
+import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
 
-import { collectExecStream } from "../../src/operations/exec-stream.ts";
-import { StreamFrameSink, type StreamFrameSinkFrame } from "../../src/operations/stream-frame-sink.ts";
+const missingExit = new TypeError("unobserved exit");
+const fallback = { failure: () => missingExit };
 
 const identityRedaction = Layer.succeed(
   RedactionService,
   RedactionService.of({
     ...makeRedactionService(),
-    payloadValues: () => Effect.succeed(() => []),
+    payloadValues: () => Effect.succeed(() => ({ substring: [], wholeToken: [] })),
     forProfile: () => Effect.succeed(createStandaloneRedactor("secrets", { sourceEnv: {} })),
   }),
 );
@@ -50,6 +50,7 @@ describe("collectExecStream binary frames", () => {
           { exitCode: 0 },
         ]),
         Option.some(sink),
+        fallback,
       ),
     );
 
@@ -76,7 +77,7 @@ describe("collectExecStream binary frames", () => {
     };
 
     // When
-    await Effect.runPromise(collectExecStream(Stream.fromIterable([{ exitCode: 0 }]), Option.some(sink)));
+    await Effect.runPromise(collectExecStream(Stream.make({ exitCode: 0 }), Option.some(sink), fallback));
 
     // Then
     expect(flushed).toBe(0);
@@ -95,11 +96,14 @@ describe("collectExecStream binary frames", () => {
 
     // When
     const exit = await Effect.runPromiseExit(
-      collectExecStream(Stream.fail("injected-stream-failure"), Option.some(sink)),
+      collectExecStream(Stream.fail("injected-stream-failure"), Option.some(sink), {
+        ...fallback,
+        signal: AbortSignal.abort(),
+      }),
     );
 
     // Then
-    expect(Exit.isFailure(exit)).toBe(true);
+    expect(exit).toEqual(Exit.fail("injected-stream-failure"));
     expect(flushed).toBe(0);
   });
 
@@ -120,6 +124,7 @@ describe("collectExecStream binary frames", () => {
             Stream.concat(Stream.fail("injected-stream-failure")),
           ),
           Option.some(sink),
+          fallback,
         );
       }).pipe(Effect.provide(layer)),
     );
@@ -146,11 +151,12 @@ describe("collectExecStream binary frames", () => {
           { exitCode: 0 },
         ]),
         Option.some(sink),
+        fallback,
       ),
     );
 
     // Then
-    expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+    expect(result).toEqual({ exitCode: 0 });
     expect(frames).toHaveLength(2);
   });
 
@@ -167,10 +173,58 @@ describe("collectExecStream binary frames", () => {
           { exitCode: 0 },
         ]),
         Option.none(),
+        fallback,
       ),
     );
 
     // Then
     expect(result).toEqual({ exitCode: 0, stdout: "hello", stderr: "err" });
+  });
+
+  test.each([false, true])("distinguishes empty capture from an empty live stream: live=%s", async (live) => {
+    // Given
+    const sink = StreamFrameSink.of({ emit: () => Effect.void });
+    // When
+    const result = await Effect.runPromise(
+      collectExecStream(Stream.make({ exitCode: 7 }), live ? Option.some(sink) : Option.none(), {
+        ...fallback,
+        signal: AbortSignal.abort(),
+      }),
+    );
+    // Then
+    expect(result).toEqual(live ? { exitCode: 7 } : { exitCode: 7, stdout: "", stderr: "" });
+  });
+
+  test.each([false, true])("fails on output-only EOF, live=%s", async (live) => {
+    const payload = new Uint8Array([0xff, 0x00]);
+    const frames: StreamFrameSinkFrame[] = [];
+    let flushed = false;
+    const sink = {
+      emit: (frame: StreamFrameSinkFrame) => Effect.sync(() => frames.push(frame)),
+      flush: () =>
+        Effect.sync(() => {
+          flushed = true;
+        }),
+    };
+    const exit = await Effect.runPromiseExit(
+      collectExecStream(
+        Stream.make({ kind: "stdout", chunk: payload }),
+        live ? Option.some(sink) : Option.none(),
+        fallback,
+      ),
+    );
+    expect(exit).toEqual(Exit.fail(missingExit));
+    expect(frames).toEqual(live ? [{ _tag: "stdout", chunk: payload, kind: "bytes" }] : []);
+    expect(flushed).toBe(false);
+  });
+
+  test.each([
+    { stream: Stream.empty, signal: AbortSignal.abort() },
+    { stream: Stream.fromEffect(Effect.interrupt) },
+  ])("preserves interruption without an exit", async ({ stream, signal }) => {
+    const exit = await Effect.runPromiseExit(
+      collectExecStream(stream, Option.none(), { ...fallback, signal }),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
   });
 });

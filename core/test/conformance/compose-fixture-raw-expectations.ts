@@ -1,8 +1,10 @@
 import { expect } from "bun:test";
 import { resolve } from "node:path";
 
-import { PortablePath, ServiceName, type ServicePlan } from "@lando/core/schema";
+import { AbsolutePath, PortablePath, ServiceName, type ServicePlan } from "@lando/core/schema";
+import { landoAppStoreName } from "@lando/sdk/schema";
 
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import {
   ComposeFixtureOutcomeError,
   type OutcomeContext,
@@ -61,6 +63,7 @@ const expectations = {
     expect(worker.environment).toEqual({
       // Realized for every service from the provider's declared host reachability.
       LANDO_HOST_IP: "host.lando.internal",
+      ...GIT_APP_MOUNT_TRUST,
       APP_ENV: "production",
       QUEUE: "critical",
       US476_WORKER_0: "fixture-0",
@@ -88,7 +91,7 @@ const expectations = {
     const web = servicePlan(context, "web");
     expect(web.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         port: 8080,
         protocol: "tcp",
         publication: { bindAddress: "127.0.0.1", hostPort: 8443 },
@@ -108,7 +111,7 @@ const expectations = {
     });
     expect(web.mounts).toContainEqual({
       type: "volume",
-      store: `${context.plan.name}-cache`,
+      store: landoAppStoreName(context.plan.slug, "cache"),
       origin: "authored",
       target: PortablePath.make("/var/cache/app"),
       readOnly: false,
@@ -124,6 +127,11 @@ const expectations = {
   },
   "corpus/runtime-knobs.compose.yaml": (context) => {
     const database = servicePlan(context, "database");
+    expect(database.init).toBe(true);
+    expect(valueAt(database.extensions.compose, "init")).toBeUndefined();
+    const optedOut = servicePlan(context, "opted_out");
+    expect(optedOut.init).toBe(false);
+    expect(valueAt(optedOut.extensions.compose, "init")).toBeUndefined();
     expect(database.mounts).toContainEqual({
       type: "tmpfs",
       target: PortablePath.make("/run"),
@@ -141,7 +149,7 @@ const expectations = {
       deploy: {
         resources: {
           limits: { cpus: "2.0", memory: 1_073_741_824, pids: 256 },
-          reservations: { cpus: "0.5", memory: 268_435_456 },
+          reservations: { memory: 268_435_456 },
         },
       },
     });
@@ -160,7 +168,7 @@ const expectations = {
   "corpus/udp-port.compose.yaml": (context) => {
     expect(servicePlan(context, "dns").endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         port: 5353,
         protocol: "udp",
         publication: { hostPort: 5353 },
@@ -192,8 +200,19 @@ const expectations = {
     ).toEqual([["mynetwork", ["entry", "target"]]]);
   },
   "upstream/simple_secretfile.compose.yaml": (context) => {
-    expect(valueAt(servicePlan(context, "entry").extensions.compose, "secrets")).toEqual([
-      { source: "test_secret", target: "/volumes/test_secret.txt" },
+    expect(servicePlan(context, "entry").secretFiles).toEqual([
+      {
+        name: "test_secret",
+        target: PortablePath.make("/volumes/test_secret.txt"),
+        uid: 0,
+        gid: 0,
+        mode: 0o444,
+        source: {
+          kind: "file",
+          path: AbsolutePath.make(resolve(context.appRoot, "test_secret.txt")),
+          relativeTo: "app",
+        },
+      },
     ]);
   },
   "upstream/simple_volume.compose.yaml": (context) => {
@@ -204,7 +223,7 @@ const expectations = {
     });
     expect(entry.endpoints).toEqual([
       {
-        _tag: "published",
+        kind: "published",
         port: 8080,
         protocol: "tcp",
         publication: { hostPort: 8080 },

@@ -5,8 +5,8 @@ import { makeAdvertisedProxyPortsCheck } from "../src/advertised-proxy-ports.ts"
 import { makeRouterBindAddressCheck } from "../src/doctor-bind-address.ts";
 import { buildTraefikServiceConfig, resolveTraefikPublication } from "../src/global-services/traefik.ts";
 import { persistPortAcquisition, readAcquisitionState } from "../src/port-acquisition-state.ts";
-import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
+import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { buildInstallScript } from "../src/socket-proxy-units.ts";
 import { acquisition, app, makeObserveFixture, route } from "./observe-routes-fixture.ts";
 import { makeHarness } from "./proxy-tls-harness.ts";
@@ -99,7 +99,8 @@ test.each(["prepare", "failed-start", "stale-runtime"])(
     const config = { defaultDomain: "lndo.site", router: { bindAddress: "127.0.0.1" } };
     if (stage === "prepare") {
       if (service.prepare === undefined) throw new Error("missing prepare");
-      await Effect.runPromise(Effect.scoped(service.prepare(config)));
+      const result = await Effect.runPromise(Effect.result(service.prepare(config)));
+      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProxySetupError" } });
     } else {
       const result = await Effect.runPromise(Effect.scoped(service.setup(config)).pipe(Effect.result));
       expect(result._tag).toBe(stage === "stale-runtime" ? "Success" : "Failure");
@@ -221,7 +222,7 @@ test.each(["192.0.2.24", "0.0.0.0"])(
         ),
     };
     const decision = await Effect.runPromise(persistPortAcquisition(dependencies));
-    expect(decision.mode).toBe("occupied-hop");
+    expect(decision.mode).toBe("fallback");
     expect(decision.httpPort).toBe(8080);
     expect(decision.httpsPort).toBe(8443);
     expect(decision.fingerprint.bindAddress).toBe(bindAddress);
@@ -232,8 +233,11 @@ test("helper unit forwarding retains a private backend", () => {
   const config = buildTraefikServiceConfig(
     resolveTraefikPublication(
       {
-        ...acquisition,
+        httpPort: acquisition.httpPort,
+        httpsPort: acquisition.httpsPort,
         mode: "socket-helper",
+        helperInstalled: true,
+        socketsActive: true,
         bindHttpPort: 38080,
         bindHttpsPort: 38443,
         fingerprint: { ...acquisition.fingerprint, bindAddress: "192.0.2.24" },
@@ -243,13 +247,14 @@ test("helper unit forwarding retains a private backend", () => {
   );
   expect(
     config.endpoints
-      ?.filter((endpoint) => endpoint._tag === "published")
+      ?.filter((endpoint) => endpoint.kind === "published")
       .map((endpoint) => endpoint.publication),
   ).toEqual([
     { bindAddress: "127.0.0.1", hostPort: 38080 },
     { bindAddress: "127.0.0.1", hostPort: 38443 },
   ]);
   const script = buildInstallScript({
+    userDataRoot: "/lando",
     user: "test",
     binary: "/usr/lib/systemd/systemd-socket-proxyd",
     serviceType: "notify",

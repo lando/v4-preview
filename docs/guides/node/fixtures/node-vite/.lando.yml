@@ -1,0 +1,12 @@
+name: node-vite
+primary: app
+services:
+  app:
+    type: "node:22"
+    port: 5173
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:5173/
+      intervalSeconds: 2
+      retries: 60

@@ -4,11 +4,11 @@ import { Effect } from "effect";
 import { makeAdvertisedProxyPortsCheck } from "../src/advertised-proxy-ports.ts";
 import { makeRouterBindAddressCheck } from "../src/doctor-bind-address.ts";
 import { buildTraefikServiceConfig, resolveTraefikPublication } from "../src/global-services/traefik.ts";
-import { type AcquisitionState, readAcquisitionState } from "../src/port-acquisition-state.ts";
 import { probeBind, probeForward } from "../src/port-acquisition.ts";
+import { type AcquisitionState, readAcquisitionState } from "../src/port-acquisition-state.ts";
+import { makeTraefikRouterService } from "../src/proxy.ts";
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import { assertAdvertisedForward } from "../src/proxy-setup.ts";
-import { makeTraefikRouterService } from "../src/proxy.ts";
 import { buildInstallScript } from "../src/socket-proxy-units.ts";
 import { certificatePem, privateKeyPem } from "./current-certificate-fixture.ts";
 import { makeHarness } from "./proxy-tls-harness.ts";
@@ -49,7 +49,6 @@ isolated("narrows live owned wildcard ports through prepare, recreation, readine
     mode: "direct",
     httpPort,
     httpsPort,
-    notices: [],
     fingerprint,
     appliedFingerprint: fingerprint,
   };
@@ -77,7 +76,7 @@ isolated("narrows live owned wildcard ports through prepare, recreation, readine
             readAcquisitionState(harness.dependencies.fileSystem, harness.dependencies.paths),
           );
           const config = buildTraefikServiceConfig(resolveTraefikPublication(desired, "127.0.0.1"));
-          const publications = config.endpoints?.filter((endpoint) => endpoint._tag === "published");
+          const publications = config.endpoints?.filter((endpoint) => endpoint.kind === "published");
           expect(publications?.map((endpoint) => endpoint.publication.bindAddress)).toEqual([
             "127.0.0.1",
             "127.0.0.1",
@@ -130,7 +129,6 @@ isolated.each(["127.0.0.2", "0:0:0:0:0:0:0:0"])(
         mode: "direct",
         httpPort: portOf(http),
         httpsPort: portOf(https),
-        notices: [],
         fingerprint: { http: [portOf(http)], https: [portOf(https)], bindAddress },
       };
       harness.files.set(acquisitionStateFile(harness.dependencies.paths), JSON.stringify(state));
@@ -161,6 +159,7 @@ isolated("rendered helper forwarding reaches loopback-only HTTP and HTTPS backen
   const frontends: Server[] = [];
   try {
     const script = buildInstallScript({
+      userDataRoot: "/lando",
       user: "test",
       binary: "/fixture/proxyd",
       serviceType: "simple",

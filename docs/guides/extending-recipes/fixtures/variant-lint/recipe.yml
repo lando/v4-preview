@@ -1,0 +1,24 @@
+id: variant-lint
+title: Optional docs
+description: Adds a webroot when docs are enabled.
+version: 1.0.0
+config:
+  runtime: 4
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+options:
+  docs:
+    type:
+      kind: boolean
+    default: false
+    prompt:
+      message: Docs
+variants:
+  - when: '{{ recipe.docs }}'
+    config:
+      services:
+        web:
+          webroot: public

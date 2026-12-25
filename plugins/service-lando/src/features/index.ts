@@ -1,7 +1,9 @@
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
 
+import { adminerServiceFeature } from "../services/adminer.ts";
 import { apacheServiceFeature } from "../services/apache.ts";
 import { composeServiceFeature } from "../services/compose.ts";
+import { desktopServiceFeature } from "../services/desktop.ts";
 import { dotnetServiceFeature } from "../services/dotnet.ts";
 import { elasticsearchServiceFeature } from "../services/elasticsearch.ts";
 import { goServiceFeature } from "../services/go.ts";
@@ -18,6 +20,7 @@ import { mssqlServiceFeature } from "../services/mssql.ts";
 import { mysqlServiceFeature } from "../services/mysql.ts";
 import { nginxServiceFeature } from "../services/nginx.ts";
 import { nodeServiceFeature } from "../services/node.ts";
+import { nodePackageCacheFeature } from "../services/node-package-cache.ts";
 import { opensearchServiceFeature } from "../services/opensearch.ts";
 import { phpServiceFeature } from "../services/php.ts";
 import { phpmyadminServiceFeature } from "../services/phpmyadmin.ts";
@@ -31,8 +34,8 @@ import { staticServiceFeature } from "../services/static.ts";
 import { tomcatServiceFeature } from "../services/tomcat.ts";
 import { valkeyServiceFeature } from "../services/valkey.ts";
 import { varnishServiceFeature } from "../services/varnish.ts";
+import { xhguiServiceFeature } from "../services/xhgui.ts";
 import { landoAppMountFeature } from "./app-mount.ts";
-import { landoBootFeature } from "./boot.ts";
 import { landoCertsFeature } from "./certs.ts";
 import { landoEnvFeature } from "./env.ts";
 import { landoGpgAgentFeature } from "./gpg-agent.ts";
@@ -41,12 +44,11 @@ import { landoHostProxyFeature } from "./host-proxy.ts";
 import { landoSecurityFeature } from "./security.ts";
 import { landoSshAgentFeature } from "./ssh-agent.ts";
 import { landoStorageFeature } from "./storage.ts";
-import { landoUserIdFeature } from "./user-id.ts";
 import { landoUserFeature } from "./user.ts";
+import { landoUserIdFeature } from "./user-id.ts";
 
 export {
   landoAppMountFeature,
-  landoBootFeature,
   landoCertsFeature,
   landoEnvFeature,
   landoGpgAgentFeature,
@@ -60,7 +62,6 @@ export {
 };
 
 const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
-  landoBootFeature,
   landoUserIdFeature,
   landoGpgAgentFeature,
   landoStorageFeature,
@@ -74,6 +75,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   landoUserFeature,
   apacheServiceFeature,
   composeServiceFeature,
+  desktopServiceFeature,
   dotnetServiceFeature,
   elasticsearchServiceFeature,
   goServiceFeature,
@@ -90,8 +92,10 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   mysqlServiceFeature,
   nginxServiceFeature,
   nodeServiceFeature,
+  nodePackageCacheFeature,
   opensearchServiceFeature,
   phpServiceFeature,
+  adminerServiceFeature,
   phpmyadminServiceFeature,
   postgresServiceFeature,
   pythonServiceFeature,
@@ -103,6 +107,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   tomcatServiceFeature,
   valkeyServiceFeature,
   varnishServiceFeature,
+  xhguiServiceFeature,
 ];
 
 export const serviceFeatures: ReadonlyMap<string, ServiceFeatureDefinition> = new Map(

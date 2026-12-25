@@ -2,9 +2,9 @@ import { expect } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DateTime, Effect } from "effect";
-
-import { bringDown, bringUp, exec, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import { bringDown, bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
 import {
   TRAEFIK_DIAGNOSTICS_COMMAND,
   TRAEFIK_DIAGNOSTICS_CONTAINER_DIR,
@@ -14,8 +14,6 @@ import {
   TRAEFIK_DIAGNOSTICS_IMAGE,
   TRAEFIK_DYNAMIC_CONFIG_DIR,
   TRAEFIK_IMAGE,
-  renderTraefikDiagnosticHtml,
-  renderTraefikDiagnosticNginxConfig,
   renderTraefikDynamicConfig,
   renderTraefikFallbackConfig,
 } from "@lando/proxy-traefik";
@@ -29,9 +27,12 @@ import {
   type RoutePlan,
   ServiceName,
   type ServicePlan,
+  appIdentityKey,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
-
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { NGINX_DEFAULT_IMAGE } from "@lando/service-lando/services/default-images";
+import { DateTime, Effect } from "effect";
 import {
   BACKEND_CONTENT,
   TRAEFIK_WEBSECURE_PORT,
@@ -42,7 +43,6 @@ import { currentTestPlan } from "./value-contracts.ts";
 
 const providerId = ProviderId.make("lando");
 const BACKEND_PORT = 31087;
-const BACKEND_IMAGE = "nginx:1.27";
 
 const metadata = {
   resolvedAt: DateTime.makeUnsafe("2026-09-13T00:00:00Z"),
@@ -54,22 +54,22 @@ type ServiceOverrides = Partial<
   Pick<ServicePlan, "command" | "mounts" | "endpoints" | "dependsOn" | "healthcheck">
 >;
 
-const servicePlan = (name: string, artifact: string, overrides: ServiceOverrides): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "compose",
-  provider: providerId,
-  primary: false,
-  artifact: { kind: "ref", ref: artifact },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-  ...overrides,
-});
+const servicePlan = (name: string, artifact: string, overrides: ServiceOverrides): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: artifact },
+    environment: {},
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+    ...overrides,
+  });
 
 const bindMount = (source: string, target: string, readOnly: boolean): ServicePlan["mounts"][number] => ({
   type: "bind",
@@ -80,7 +80,7 @@ const bindMount = (source: string, target: string, readOnly: boolean): ServicePl
 });
 
 const publishedHttp = (name: string, port: number, hostPort: number): ServicePlan["endpoints"][number] => ({
-  _tag: "published",
+  kind: "published",
   port: PortNumber.make(port),
   protocol: "http",
   name,
@@ -104,6 +104,8 @@ const traefikStartScript = [
   "--log.level=INFO",
   "--entrypoints.web.address=:80",
   "--entrypoints.websecure.address=:443",
+  "--entrypoints.web-published.address=127.0.0.1:8081",
+  "--entrypoints.websecure-published.address=127.0.0.1:8082",
   `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
   "--providers.file.watch=false",
 ].join(" ");
@@ -116,23 +118,20 @@ export interface ProxyDiagnosticsStack {
 }
 
 const writeProxyFiles = async (root: string, slug: string, routes: ReadonlyArray<RoutePlan>) => {
-  const diagnosticDir = join(root, "diagnostic");
   const dynamicDir = join(root, "dynamic");
-  await mkdir(diagnosticDir, { recursive: true });
   await mkdir(dynamicDir, { recursive: true });
-  await writeFile(join(diagnosticDir, "nginx.conf"), renderTraefikDiagnosticNginxConfig(), { mode: 0o644 });
-  await writeFile(join(diagnosticDir, "404.html"), renderTraefikDiagnosticHtml(), { mode: 0o644 });
   // The harness stays on the per-app bridge, where the diagnostic backend is
   // addressed by its service name instead of the global cross-app hostname.
   await writeFile(
     join(dynamicDir, "fallback.yml"),
     renderTraefikFallbackConfig().replace(TRAEFIK_DIAGNOSTICS_HOSTNAME, TRAEFIK_DIAGNOSTICS_ID),
   );
+  const owner = { id: AppId.make(slug), ownerKey: appIdentityKey("owner", root) };
   await writeFile(
-    join(dynamicDir, `routes-${slug}.yml`),
-    renderTraefikDynamicConfig(routes, AppId.make(slug)),
+    join(dynamicDir, `routes-${owner.ownerKey}.yml`),
+    renderTraefikDynamicConfig(routes, owner),
   );
-  return { diagnosticDir, dynamicDir };
+  return { dynamicDir };
 };
 
 export const startProxyDiagnosticsStack = async (socketPath: string): Promise<ProxyDiagnosticsStack> => {
@@ -153,13 +152,12 @@ export const startProxyDiagnosticsStack = async (socketPath: string): Promise<Pr
       backend: { ...backend, host: "web" },
     },
   ];
-  const { diagnosticDir, dynamicDir } = await writeProxyFiles(root, slug, routes);
+  const { dynamicDir } = await writeProxyFiles(root, slug, routes);
 
   const services = {
-    web: servicePlan("web", BACKEND_IMAGE, { command: ["sh", "-c", backendStartScript] }),
+    web: servicePlan("web", NGINX_DEFAULT_IMAGE, { command: ["sh", "-c", backendStartScript] }),
     [TRAEFIK_DIAGNOSTICS_ID]: servicePlan(TRAEFIK_DIAGNOSTICS_ID, TRAEFIK_DIAGNOSTICS_IMAGE, {
       command: [...TRAEFIK_DIAGNOSTICS_COMMAND],
-      mounts: [bindMount(diagnosticDir, TRAEFIK_DIAGNOSTICS_CONTAINER_DIR, true)],
       healthcheck: TRAEFIK_DIAGNOSTICS_HEALTHCHECK,
     }),
     traefik: servicePlan("traefik", TRAEFIK_IMAGE, {
@@ -199,10 +197,9 @@ export const startProxyDiagnosticsStack = async (socketPath: string): Promise<Pr
   };
 
   try {
-    for (const image of [BACKEND_IMAGE, TRAEFIK_DIAGNOSTICS_IMAGE, TRAEFIK_IMAGE]) {
-      await Effect.runPromise(pullImage(api, image));
-    }
-    const applied = await Effect.runPromise(bringUp(plan, { api }));
+    await Effect.runPromise(acquirePlanImages(plan, api));
+    const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+    const applied = await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
     expect(applied.changed).toBe(true);
     await waitForMatchedRoute(matchedHostname, 120_000);
   } catch (error) {
@@ -213,12 +210,13 @@ export const startProxyDiagnosticsStack = async (socketPath: string): Promise<Pr
 };
 
 export const expectEmittedConfigPassesNginxTest = async (stack: ProxyDiagnosticsStack): Promise<void> => {
+  const helperOptions = await Effect.runPromise(containerHelperTestOptions(stack.api));
   const result = await Effect.runPromise(
     exec(
       stack.plan,
       { app: stack.plan.id, service: ServiceName.make(TRAEFIK_DIAGNOSTICS_ID) },
       { command: ["nginx", "-t", "-c", `${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}/nginx.conf`] },
-      { api: stack.api },
+      { api: stack.api, ...helperOptions },
     ),
   );
   expect(result.stderr, result.stdout).toContain("test is successful");

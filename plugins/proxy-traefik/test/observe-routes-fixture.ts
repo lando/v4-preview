@@ -1,15 +1,21 @@
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, type RoutePlan, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type RoutePlan, ServiceName } from "@lando/sdk/schema";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type { AcquisitionState } from "../src/port-acquisition-state.ts";
+import { makeTraefikRouterService } from "../src/proxy.ts";
 import { acquisitionStateFile, defaultDomainFile } from "../src/proxy-paths.ts";
 import type { TraefikProxyDependencies } from "../src/proxy-types.ts";
-import { makeTraefikRouterService } from "../src/proxy.ts";
+import { routeObjectName, routeOwner } from "./route-owner-fixture.ts";
 
-export const app = AppId.make("demo");
+export const app = routeOwner("demo");
+export const demoNs7 = routeObjectName(app, 7);
+export const demoRouterHttp = `${demoNs7}-http@file`;
+export const demoRouterHttps = `${demoNs7}-https@file`;
+export const demoService = `${demoNs7}@file`;
 export const route: RoutePlan = {
   hostname: "demo.example.test",
   scheme: "both",
@@ -22,38 +28,37 @@ export const acquisition: AcquisitionState = {
   mode: "direct",
   httpPort: 38080,
   httpsPort: 38443,
-  notices: [],
   fingerprint: { bindAddress: "127.0.0.1", http: [38080], https: [38443] },
 };
 export const liveGraph = () => ({
   routers: {
-    "route-demo-7-http@file": {
+    [demoRouterHttp]: {
       rule: 'Host("demo.example.test") && PathPrefix("/api")',
-      service: "route-demo-7",
-      entryPoints: ["web"],
-      using: ["web"],
+      service: demoNs7,
+      entryPoints: ["web", "web-published"],
+      using: ["web", "web-published"],
       priority: 200000,
       status: "enabled",
     },
-    "route-demo-7-https@file": {
+    [demoRouterHttps]: {
       rule: 'Host("demo.example.test") && PathPrefix("/api")',
-      service: "route-demo-7",
-      entryPoints: ["websecure"],
-      using: ["websecure"],
+      service: demoNs7,
+      entryPoints: ["websecure", "websecure-published"],
+      using: ["websecure", "websecure-published"],
       priority: 200000,
       tls: {},
       status: "enabled",
     },
   },
   services: {
-    "route-demo-7@file": {
+    [demoService]: {
       loadBalancer: {
         servers: [{ url: "http://web.demo.internal:8080" }],
         passHostHeader: true,
         responseForwarding: { flushInterval: "100ms" },
       },
       status: "enabled",
-      usedBy: ["route-demo-7-http@file", "route-demo-7-https@file"],
+      usedBy: [demoRouterHttp, demoRouterHttps],
       serverStatus: { "http://web.demo.internal:8080": "UP" },
     },
   },
@@ -82,6 +87,7 @@ export const makeObserveFixture = (payload: unknown = liveGraph()) => {
       mutations.push(name);
     });
   const dependencies: TraefikProxyDependencies = {
+    stateStore: makeAckStore(mutations),
     paths,
     httpClient,
     certificateAuthority: makeTestCertificateAuthority(),
@@ -124,11 +130,12 @@ export const makeObserveFixture = (payload: unknown = liveGraph()) => {
 
 export const makeAckStore = (mutations: string[]): PluginStateStore => {
   const values = new Map<string, unknown>();
+  const store = makeTestStateStore().service;
   return {
-    withLock: (_key, body) =>
+    withLock: (key, body) =>
       Effect.sync(() => {
         mutations.push("lock");
-      }).pipe(Effect.andThen(body)),
+      }).pipe(Effect.andThen(store.withLock(`traefik-fixture/${key}`, body))),
     open: (spec) => {
       const current = () =>
         values.has(spec.key)
@@ -154,6 +161,8 @@ export const makeAckStore = (mutations: string[]): PluginStateStore => {
             values.set(spec.key, value);
             return value;
           }),
+        mutate: () => Effect.die("this fixture does not support mutate"),
+        transition: () => Effect.die("this fixture does not support transition"),
         modify: (f) =>
           Effect.sync(() => {
             mutations.push("ack:modify");

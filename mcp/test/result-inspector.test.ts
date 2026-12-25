@@ -1,8 +1,4 @@
 import { expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
-import { McpTransportError, SqlConfirmRequiredError } from "@lando/sdk/errors";
-
 import {
   MAX_ADDITIONAL_FAILURE_COUNT,
   inspectMcpCommandOutcome,
@@ -10,6 +6,8 @@ import {
 } from "@lando/mcp/result-inspector";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
 import { buildCommandResultEnvelope, identityRedactor } from "@lando/sdk/command-result";
+import { CommandConfirmationError, McpTransportError } from "@lando/sdk/errors";
+import { DateTime, Effect, Schema } from "effect";
 
 test("bounds the combined encoded error rather than each failure independently", () => {
   // Given: individually bounded failures whose combined encoding exceeds the limit.
@@ -117,12 +115,12 @@ test.each(["error-getter", "error-proxy", "array-getter", "array-proxy"] as cons
   },
 );
 
-test("retains SQL confirmation projection when a failure passes MCP inspection", () => {
-  const steps = [{ id: "reset", label: "Reset", target: "database", destructive: true }];
-  const error = new SqlConfirmRequiredError({
-    message: "Confirm reset",
-    service: "database",
-    steps,
+test("retains confirmation projection when a failure passes MCP inspection", () => {
+  const error = new CommandConfirmationError({
+    commandId: "app:destroy",
+    flag: "yes",
+    reason: "declined",
+    message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",
   });
   const envelope = Effect.runSync(
@@ -138,11 +136,12 @@ test("retains SQL confirmation projection when a failure passes MCP inspection",
     ),
   );
   expect(envelope.error).toEqual({
-    _tag: "SqlConfirmRequiredError",
-    message: "Confirm reset",
+    _tag: "CommandConfirmationError",
+    commandId: "app:destroy",
+    flag: "yes",
+    reason: "declined",
+    message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",
-    service: "database",
-    steps,
   });
 });
 
@@ -298,4 +297,44 @@ test("projects only plain descriptor-safe progress data", () => {
   expect(exoticFailure).toThrow(McpTransportError);
   expect(toJsonCalls).toBe(0);
   expect(ignoredGetterCalls).toBe(0);
+});
+
+test("keeps DateTime result values so their schema can encode them", async () => {
+  // Given: a successful result whose schema carries a DateTimeUtc, like a database snapshot listing.
+  const createdAt = DateTime.makeUnsafe("2026-10-31T07:40:30.583Z");
+  const resultSchema = Schema.Struct({
+    snapshots: Schema.Array(Schema.Struct({ createdAt: Schema.DateTimeUtcFromString })),
+  });
+  // When: the outcome passes through inspection and then envelope encoding.
+  const outcome = await Effect.runPromise(
+    inspectMcpCommandOutcome({ _tag: "success", value: { snapshots: [{ createdAt }] } }),
+  );
+  const envelope = await Effect.runPromise(
+    buildCommandResultEnvelope({
+      command: "db:snapshots",
+      resultSchema,
+      outcome,
+      redactor: identityRedactor,
+    }),
+  );
+  // Then: the timestamp survives inspection and encodes as ISO text.
+  expect(envelope).toMatchObject({
+    ok: true,
+    result: { snapshots: [{ createdAt: "2026-10-31T07:40:30.583Z" }] },
+  });
+});
+
+test("rejects objects that only imitate a DateTime", () => {
+  const forged = Object.assign(Object.create({ toString: () => "DateTime" }), { epochMillis: 0 });
+  const result = Effect.runSync(
+    Effect.result(inspectMcpCommandOutcome({ _tag: "success", value: { forged } })),
+  );
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpTransportError" } });
+});
+
+test("still rejects a root success value it cannot inspect", () => {
+  for (const value of [() => "result", Symbol("result")]) {
+    const result = Effect.runSync(Effect.result(inspectMcpCommandOutcome({ _tag: "success", value })));
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "McpTransportError" } });
+  }
 });

@@ -8,7 +8,14 @@ import {
   LandofileLoadOutsideRootError,
 } from "../errors/index.ts";
 import { type EnvironmentValue, normalizeEnvironmentValue } from "../schema/environment-value.ts";
-import type { ExpressionNode, ExpressionTemplate, PathSegment, ShellParamSegment } from "./ast.ts";
+import { numberText } from "../yaml/index.ts";
+import type {
+  ExpressionNode,
+  ExpressionTemplate,
+  PathExpressionNode,
+  PathSegment,
+  ShellParamSegment,
+} from "./ast.ts";
 import {
   bindingExpressionError,
   concatenateEnvironmentValues,
@@ -17,6 +24,7 @@ import {
   isEnvironmentBinding,
 } from "./bindings.ts";
 import type { ExpressionContext } from "./context.ts";
+import { isExpressionIdentifier } from "./identifier.ts";
 
 /** Opt-in limits for one evaluation, shared across all template interpolations. */
 export interface EvaluationBudget {
@@ -31,11 +39,13 @@ export interface EvaluationBudget {
 }
 
 export interface EvaluateExpressionOptions {
-  readonly path?: string | undefined;
+  readonly path?: ConfigExpressionError["path"] | undefined;
   readonly expression?: string | undefined;
   readonly filePath?: string | undefined;
   readonly helperOverrides?: Readonly<Record<string, ExpressionHelperOverride>> | undefined;
   readonly budget?: EvaluationBudget;
+  /** Diagnostic-only projection for callers that lower authored paths before evaluation. */
+  readonly authoredPath?: (path: PathExpressionNode) => PathExpressionNode | undefined;
 }
 
 export type ExpressionHelperOverride = (
@@ -50,13 +60,18 @@ export type LandofileExpressionEvaluationError =
   | LandofileLoadLimitError
   | LandofileLoadOutsideRootError;
 
-type MissingValue = typeof MISSING;
-type ResolvedValue = unknown | MissingValue;
+type ResolvedValue = unknown;
 type Helper = (args: ReadonlyArray<ResolvedValue>, state: EvaluationState) => ResolvedValue;
+
+type MissingRead = {
+  readonly value: typeof MISSING | undefined;
+  readonly path: PathExpressionNode;
+};
 
 interface EvaluationState {
   readonly context: ExpressionContext;
   readonly options: EvaluateExpressionOptions;
+  readonly missingReads: Map<symbol, MissingRead>;
   readonly budget?: BudgetState;
 }
 
@@ -67,10 +82,15 @@ interface BudgetState {
   depth: number;
 }
 
-const evaluationState = (context: ExpressionContext, options: EvaluateExpressionOptions): EvaluationState =>
-  options.budget === undefined
-    ? { context, options }
-    : { context, options, budget: { limits: options.budget, steps: 0, depth: 0 } };
+const evaluationState = (
+  context: ExpressionContext,
+  options: EvaluateExpressionOptions,
+): EvaluationState => ({
+  context,
+  options,
+  missingReads: new Map(),
+  ...(options.budget === undefined ? {} : { budget: { limits: options.budget, steps: 0, depth: 0 } }),
+});
 
 const checkBudget = (name: keyof EvaluationBudget, amount: number, state: EvaluationState): void => {
   if (state.budget !== undefined && amount > state.budget.limits[name]) {
@@ -146,14 +166,16 @@ const UNSUPPORTED_DECODERS = new Set([
   "jsonl",
   "fromJsonl",
 ]);
-const EVAL_REMEDIATION = "Check the expression and the context values available to the sandboxed evaluator.";
+const EVAL_REMEDIATION = "Check what values are available where this expression runs.";
 const FORBIDDEN_REMEDIATION =
   "Use a pre-materialized value from the expression context instead of this helper.";
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_LOOKUP = new Map([...BASE64_ALPHABET].map((char, index) => [char, index] as const));
 
-const isMissing = (value: ResolvedValue): value is MissingValue => value === MISSING;
-const isUnavailable = (value: ResolvedValue): boolean => isMissing(value) || value === undefined;
+const missingRead = (value: ResolvedValue, state: EvaluationState): MissingRead | undefined =>
+  typeof value === "symbol" ? state.missingReads.get(value) : undefined;
+const isUnavailable = (value: ResolvedValue, state: EvaluationState): boolean =>
+  value === MISSING || value === undefined || missingRead(value, state) !== undefined;
 const isRecordLike = (value: unknown): value is Record<string, unknown> => Predicate.isObjectOrArray(value);
 
 const optionalFilePath = (options: EvaluateExpressionOptions): { readonly filePath?: string } =>
@@ -165,6 +187,83 @@ const evalError = (message: string, options: EvaluateExpressionOptions): Landofi
     ...optionalFilePath(options),
     remediation: EVAL_REMEDIATION,
   });
+
+const pathText = (path: PathExpressionNode): string | undefined => {
+  let text = path.head;
+  for (const part of path.segments) {
+    switch (part.type) {
+      case "prop":
+        text += `.${part.name}`;
+        break;
+      case "key":
+        text += isExpressionIdentifier(part.key) ? `.${part.key}` : `[${JSON.stringify(part.key)}]`;
+        break;
+      case "index":
+        text += `[${numberText(part.index)}]`;
+        break;
+      case "dynamic":
+        return undefined;
+    }
+  }
+  return text;
+};
+
+const missingInvocationInput = (
+  path: PathExpressionNode | undefined,
+  context: ExpressionContext,
+): string | undefined => {
+  if (path?.head !== "flags" && path?.head !== "args") return undefined;
+  const [first] = path.segments;
+  if (first === undefined || first.type === "dynamic") return path.head;
+  const name = first.type === "prop" ? first.name : first.type === "key" ? first.key : String(first.index);
+  return Object.hasOwn(context[path.head] ?? {}, name) ? undefined : `${path.head}.${name}`;
+};
+
+const missingError = (value: ResolvedValue, state: EvaluationState): LandofileExpressionEvalError => {
+  const { options } = state;
+  const path = missingRead(value, state)?.path;
+  const authored =
+    path === undefined || options.authoredPath === undefined ? path : options.authoredPath(path);
+  const reference = authored === undefined ? undefined : pathText(authored);
+  const missingInput = missingInvocationInput(authored, state.context);
+  const [member] = authored?.segments ?? [];
+  const envName =
+    authored?.head === "env" && authored.segments.length === 1
+      ? member?.type === "prop"
+        ? member.name
+        : member?.type === "key" && isExpressionIdentifier(member.key)
+          ? member.key
+          : undefined
+      : undefined;
+  const [service, fact] = authored?.head === "services" ? authored.segments : [];
+  const readsConnectionUrl =
+    (fact?.type === "prop" && fact.name === "connectionUrl") ||
+    (fact?.type === "key" && fact.key === "connectionUrl");
+  const connectionUrlService =
+    authored === undefined || service === undefined || !readsConnectionUrl
+      ? undefined
+      : pathText({ ...authored, segments: [service] });
+  const credentialField = options.path?.[0] === "services" && options.path[2] === "creds";
+  return new LandofileExpressionEvalError({
+    message:
+      reference === undefined
+        ? "The expression needs a value that is not available."
+        : envName === undefined
+          ? `${reference} is not available.`
+          : `${reference} is not set.`,
+    ...optionalFilePath(options),
+    missingValue: reference ?? null,
+    ...(missingInput === undefined ? {} : { missingInput }),
+    remediation:
+      envName === undefined
+        ? connectionUrlService === undefined
+          ? EVAL_REMEDIATION
+          : `Check the service name. If its type has no connectionUrl, as with mssql, build the URL from ${connectionUrlService}.creds and ${connectionUrlService}.port.`
+        : credentialField
+          ? `Set ${envName} in the host environment.`
+          : `Set ${envName}, or give a default, such as default(${reference}, '0').`,
+  });
+};
 
 const forbiddenError = (
   helper: string,
@@ -195,7 +294,15 @@ const wrapUnknownEvaluationError = (
   cause: unknown,
 ): LandofileExpressionEvaluationError =>
   isEvaluationError(cause)
-    ? cause
+    ? cause instanceof ConfigExpressionError && cause.path.length === 0
+      ? new ConfigExpressionError({
+          ...cause,
+          message: cause.message,
+          path: options.path ?? [],
+          filePath: options.filePath ?? "",
+          expression: options.expression ?? "",
+        })
+      : cause
     : evalError("Failed to evaluate Landofile expression in the sandboxed evaluator.", options);
 
 const assertArgCount = (
@@ -223,14 +330,8 @@ const callNodeArg = (
   return node;
 };
 
-const requireResolved = (
-  value: ResolvedValue,
-  state: EvaluationState,
-  message = "Expression resolved to a missing value.",
-): unknown => {
-  if (isUnavailable(value)) {
-    throw evalError(message, state.options);
-  }
+const requireResolved = (value: ResolvedValue, state: EvaluationState): unknown => {
+  if (isUnavailable(value, state)) throw missingError(value, state);
   rejectUnsafeValue(value, state);
   return value;
 };
@@ -252,7 +353,7 @@ const ensureAllowedKey = (key: string, state: EvaluationState): void => {
 
 const readOwnEnumerable = (target: unknown, key: string, state: EvaluationState): ResolvedValue => {
   ensureAllowedKey(key, state);
-  if (isUnavailable(target as ResolvedValue)) return MISSING;
+  if (isUnavailable(target, state)) return MISSING;
   rejectUnsafeValue(target, state);
 
   if (Array.isArray(target) && /^\d+$/.test(key)) {
@@ -281,7 +382,7 @@ const readIndex = (target: unknown, index: number, state: EvaluationState): Reso
     throw evalError("Expression path index must be a non-negative integer.", state.options);
   }
 
-  if (isUnavailable(target as ResolvedValue)) return MISSING;
+  if (isUnavailable(target, state)) return MISSING;
   rejectUnsafeValue(target, state);
 
   if (Array.isArray(target)) {
@@ -299,11 +400,7 @@ const readDynamicSegment = (target: unknown, segment: PathSegment, state: Evalua
   if (segment.type === "key") return readOwnEnumerable(target, segment.key, state);
   if (segment.type === "index") return readIndex(target, segment.index, state);
 
-  const key = requireResolved(
-    resolveNode(segment.expr, state),
-    state,
-    "Dynamic path segment resolved to a missing value.",
-  );
+  const key = requireResolved(resolveNode(segment.expr, state), state);
   if (typeof key === "number") return readIndex(target, key, state);
   if (typeof key === "string") return readOwnEnumerable(target, key, state);
   throw evalError("Dynamic path segment must resolve to a string or number.", state.options);
@@ -313,21 +410,49 @@ const resolveSegments = (
   target: ResolvedValue,
   segments: ReadonlyArray<PathSegment>,
   state: EvaluationState,
+  environmentRoot = false,
 ): ResolvedValue => {
-  let current = target;
+  const read = missingRead(target, state);
+  let current = read === undefined ? target : read.value;
+  let atEnvironmentRoot = environmentRoot;
   for (const segment of segments) {
-    if (isMissing(current)) return MISSING;
+    if (current === MISSING) return MISSING;
+    if (!atEnvironmentRoot && isEnvironmentBinding(current))
+      throw bindingExpressionError("Member and index access cannot consume a binding.", state.options);
     current = readDynamicSegment(current, segment, state);
+    atEnvironmentRoot = false;
   }
   return current;
 };
 
-const resolvePath = (
-  node: Extract<ExpressionNode, { readonly kind: "Path" }>,
+const trackMissingRead = (
+  value: ResolvedValue,
+  node: ExpressionNode,
   state: EvaluationState,
 ): ResolvedValue => {
+  if (value !== MISSING && value !== undefined) return value;
+  const flatten = (subject: ExpressionNode): PathExpressionNode | undefined => {
+    if (subject.kind === "Path") return subject;
+    if (subject.kind !== "Access") return undefined;
+    const target = flatten(subject.target);
+    return target === undefined
+      ? undefined
+      : { ...target, segments: [...target.segments, ...subject.segments] };
+  };
+  const path = flatten(node);
+  if (path === undefined) return value;
+  // Keep the original sentinel or undefined for traversal; consumed missing reads use the authored path.
+  const token = Symbol();
+  state.missingReads.set(token, { value, path });
+  return token;
+};
+
+const resolvePath = (node: PathExpressionNode, state: EvaluationState): ResolvedValue => {
   const head = readOwnEnumerable(state.context, node.head, state);
+  // One secret-backed value elsewhere in the plan an event carries must not refuse every read.
+  const selectedOnly = node.head === "env" || node.head === "event";
   if (
+    !selectedOnly &&
     node.head !== "service" &&
     node.head !== "services" &&
     node.head !== "secrets" &&
@@ -337,7 +462,21 @@ const resolvePath = (
       "Untrusted expression scopes cannot supply reserved binding tags.",
       state.options,
     );
-  return resolveSegments(head, node.segments, state);
+  const resolved = resolveSegments(head, node.segments, state, node.head === "env");
+  // Environment values are strings; inspect only the selected member rather
+  // than enumerating the dependency-recording environment proxy.
+  if (selectedOnly && containsReservedBinding(resolved))
+    throw node.head === "event"
+      ? bindingExpressionError(
+          "This expression reads a secret, or an object that holds one, from the event.",
+          state.options,
+          "Read one plain value, such as event.app.id. For a secret-backed credential, use {{ services.<name>.creds.password }} in the step's command.",
+        )
+      : bindingExpressionError(
+          "Untrusted expression scopes cannot supply reserved binding tags.",
+          state.options,
+        );
+  return trackMissingRead(resolved, node, state);
 };
 
 const resolveObjectLiteral = (
@@ -382,16 +521,14 @@ const resolveNodeValue = (node: ExpressionNode, state: EvaluationState): Resolve
       return resolvePath(node, state);
     case "Access": {
       const target = resolveNode(node.target, state);
-      return resolveSegments(target, node.segments, state);
+      const value = trackMissingRead(resolveSegments(target, node.segments, state), node, state);
+      // A computed target that was already missing is the value to name, not the member after it.
+      return value === MISSING && missingRead(target, state) !== undefined ? target : value;
     }
     case "Call":
       return evaluateCall(node.callee, node.args, state);
     case "Conditional": {
-      const test = requireResolved(
-        resolveNode(node.test, state),
-        state,
-        "Conditional test resolved to a missing value.",
-      );
+      const test = requireResolved(resolveNode(node.test, state), state);
       if (containsReservedBinding(test))
         throw bindingExpressionError("Conditional tests cannot consume bindings.", state.options);
       return resolveNode(isTruthy(test) ? node.consequent : node.alternate, state);
@@ -437,7 +574,7 @@ const evaluateCall = (
     assertArgCount("default", nodes, state, 2);
     const value = resolveNode(callNodeArg("default", nodes, state, 0), state);
     argumentsHaveBindings([value]);
-    const result = isUnavailable(value)
+    const result = isUnavailable(value, state)
       ? requireResolved(resolveNode(callNodeArg("default", nodes, state, 1), state), state)
       : value;
     argumentsHaveBindings([result]);
@@ -513,7 +650,7 @@ const callHelperValue = (
 const isTruthy = (value: unknown): boolean => Boolean(value);
 
 const asString = (helper: string, value: ResolvedValue, state: EvaluationState): string => {
-  const resolved = requireResolved(value, state, `Helper "${helper}" received a missing value.`);
+  const resolved = requireResolved(value, state);
   if (typeof resolved !== "string") {
     throw evalError(`Helper "${helper}" expected a string value.`, state.options);
   }
@@ -521,7 +658,7 @@ const asString = (helper: string, value: ResolvedValue, state: EvaluationState):
 };
 
 const asNumber = (helper: string, value: ResolvedValue, state: EvaluationState): number => {
-  const resolved = requireResolved(value, state, `Helper "${helper}" received a missing value.`);
+  const resolved = requireResolved(value, state);
   if (typeof resolved !== "number" || Number.isNaN(resolved)) {
     throw evalError(`Helper "${helper}" expected a number value.`, state.options);
   }
@@ -537,7 +674,7 @@ const asInteger = (helper: string, value: ResolvedValue, state: EvaluationState)
 };
 
 const asArray = (helper: string, value: ResolvedValue, state: EvaluationState): ReadonlyArray<unknown> => {
-  const resolved = requireResolved(value, state, `Helper "${helper}" received a missing value.`);
+  const resolved = requireResolved(value, state);
   if (!Array.isArray(resolved)) {
     throw evalError(`Helper "${helper}" expected an array value.`, state.options);
   }
@@ -545,7 +682,7 @@ const asArray = (helper: string, value: ResolvedValue, state: EvaluationState): 
 };
 
 const asObject = (helper: string, value: ResolvedValue, state: EvaluationState): Record<string, unknown> => {
-  const resolved = requireResolved(value, state, `Helper "${helper}" received a missing value.`);
+  const resolved = requireResolved(value, state);
   if (!isRecordLike(resolved) || Array.isArray(resolved)) {
     throw evalError(`Helper "${helper}" expected an object value.`, state.options);
   }
@@ -553,7 +690,7 @@ const asObject = (helper: string, value: ResolvedValue, state: EvaluationState):
 };
 
 const optionalString = (value: ResolvedValue, state: EvaluationState, helper: string): string | undefined => {
-  if (isUnavailable(value)) return undefined;
+  if (isUnavailable(value, state)) return undefined;
   return asString(helper, value, state);
 };
 
@@ -707,8 +844,8 @@ const compareValues = (
   right: ResolvedValue,
   state: EvaluationState,
 ): number => {
-  const resolvedLeft = requireResolved(left, state, `Helper "${helper}" received a missing value.`);
-  const resolvedRight = requireResolved(right, state, `Helper "${helper}" received a missing value.`);
+  const resolvedLeft = requireResolved(left, state);
+  const resolvedRight = requireResolved(right, state);
 
   if (typeof resolvedLeft === "number" && typeof resolvedRight === "number") {
     return Math.sign(resolvedLeft - resolvedRight);
@@ -720,22 +857,19 @@ const compareValues = (
 };
 
 const stringifyForTemplate = (value: ResolvedValue, state: EvaluationState): string => {
-  if (isUnavailable(value)) {
-    throw evalError("Expression resolved to a missing value.", state.options);
-  }
-  rejectUnsafeValue(value, state);
-  if (containsReservedBinding(value))
+  const resolved = requireResolved(value, state);
+  if (containsReservedBinding(resolved))
     throw bindingExpressionError(
       "Structured bindings cannot be implicitly serialized into text.",
       state.options,
     );
-  if (value === null) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
-    return String(value);
+  if (resolved === null) return "";
+  if (typeof resolved === "string") return resolved;
+  if (typeof resolved === "number") return numberText(resolved);
+  if (typeof resolved === "boolean" || typeof resolved === "bigint") return String(resolved);
 
   try {
-    const encoded = JSON.stringify(value);
+    const encoded = JSON.stringify(resolved);
     return encoded === undefined ? "" : encoded;
   } catch {
     throw evalError("Expression value could not be rendered as a string.", state.options);
@@ -904,7 +1038,11 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
   const hostname = typeof value.hostname === "string" ? value.hostname : undefined;
   const host = typeof value.host === "string" ? value.host : undefined;
   const port =
-    typeof value.port === "string" || typeof value.port === "number" ? String(value.port) : undefined;
+    typeof value.port === "number"
+      ? numberText(value.port)
+      : typeof value.port === "string"
+        ? value.port
+        : undefined;
   const pathname = typeof value.pathname === "string" ? value.pathname : "";
   const hash = typeof value.hash === "string" ? value.hash : "";
   let search = typeof value.search === "string" ? value.search : "";
@@ -917,7 +1055,7 @@ const buildUrl = (value: Record<string, unknown>, state: EvaluationState): strin
         typeof queryValue === "number" ||
         typeof queryValue === "boolean"
       ) {
-        params.set(key, String(queryValue));
+        params.set(key, typeof queryValue === "number" ? numberText(queryValue) : String(queryValue));
       }
     }
     const encoded = params.toString();
@@ -1041,12 +1179,14 @@ const HELPERS: Record<string, Helper> = {
   },
   default: (args, state) => {
     assertArgCount("default", args, state, 2);
-    return isUnavailable(args[0]) ? requireResolved(args[1], state) : args[0];
+    return isUnavailable(args[0], state) ? requireResolved(args[1], state) : args[0];
   },
   required: (args, state) => {
     assertArgCount("required", args, state, 1, 2);
     const value = args[0];
-    if (isUnavailable(value) || value === null || value === "") {
+    const unavailable = isUnavailable(value, state);
+    if (unavailable && args.length === 1) throw missingError(value, state);
+    if (unavailable || value === null || value === "") {
       const message =
         args.length === 2 ? asString("required", args[1], state) : "Required expression value is missing.";
       throw evalError(message, state.options);
@@ -1091,8 +1231,8 @@ const HELPERS: Record<string, Helper> = {
   },
   contains: (args, state) => {
     assertArgCount("contains", args, state, 2);
-    const haystack = requireResolved(args[0], state, 'Helper "contains" received a missing value.');
-    const needle = requireResolved(args[1], state, 'Helper "contains" received a missing value.');
+    const haystack = requireResolved(args[0], state);
+    const needle = requireResolved(args[1], state);
     if (typeof haystack === "string" && typeof needle === "string") return haystack.includes(needle);
     if (Array.isArray(haystack))
       return haystack.some((value) => {
@@ -1117,7 +1257,7 @@ const HELPERS: Record<string, Helper> = {
   },
   number: (args, state) => {
     assertArgCount("number", args, state, 1);
-    const value = requireResolved(args[0], state, 'Helper "number" received a missing value.');
+    const value = requireResolved(args[0], state);
     if (typeof value === "number") return Number.isFinite(value) ? value : null;
     if (typeof value !== "string") return null;
     const text = value.trim();
@@ -1127,7 +1267,7 @@ const HELPERS: Record<string, Helper> = {
   },
   boolean: (args, state) => {
     assertArgCount("boolean", args, state, 1);
-    const value = requireResolved(args[0], state, 'Helper "boolean" received a missing value.');
+    const value = requireResolved(args[0], state);
     if (typeof value === "boolean") return value;
     if (typeof value === "number") return value === 1 ? true : value === 0 ? false : null;
     if (typeof value !== "string") return null;
@@ -1187,14 +1327,14 @@ const HELPERS: Record<string, Helper> = {
   },
   length: (args, state) => {
     assertArgCount("length", args, state, 1);
-    const value = requireResolved(args[0], state, 'Helper "length" received a missing value.');
+    const value = requireResolved(args[0], state);
     if (typeof value === "string" || Array.isArray(value)) return value.length;
     if (isRecordLike(value)) return safeObjectEntries("length", value, state).length;
     throw evalError('Helper "length" expected a string, array, or object value.', state.options);
   },
   slice: (args, state) => {
     assertArgCount("slice", args, state, 2, 3);
-    const value = requireResolved(args[0], state, 'Helper "slice" received a missing value.');
+    const value = requireResolved(args[0], state);
     const start = asInteger("slice", args[1], state);
     const end = args.length === 3 ? asInteger("slice", args[2], state) : undefined;
     if (typeof value === "string") return value.slice(start, end);
@@ -1223,10 +1363,10 @@ const HELPERS: Record<string, Helper> = {
   get: (args, state) => {
     assertArgCount("get", args, state, 2, 3);
     const fallback = args.length === 3 ? args[2] : null;
-    if (isUnavailable(args[0])) return fallback;
-    const key = requireResolved(args[1], state, 'Helper "get" key resolved to a missing value.');
+    if (isUnavailable(args[0], state)) return fallback;
+    const key = requireResolved(args[1], state);
     const result = resolveSegments(args[0], getPathSegments(key, state), state);
-    return isMissing(result) ? fallback : result;
+    return result === MISSING ? fallback : result;
   },
   merge: (args, state) => {
     if (args.length < 2)
@@ -1401,11 +1541,18 @@ const evaluateTemplateSync = (
       trimNextLiteral = false;
       if (segment.trimLeft) {
         if (typeof output === "string") output = output.replace(/\s+$/, "");
-        else if (output._tag === "BoundText") {
-          const parts = [...output.parts];
-          const last = parts[parts.length - 1];
-          if (typeof last === "string") parts[parts.length - 1] = last.replace(/\s+$/, "");
-          output = normalizeEnvironmentValue({ _tag: "BoundText", parts });
+        else if (output._tag === "BoundText" || output._tag === "RouteText") {
+          const trim = <A>(input: readonly (string | A)[]): (string | A)[] => {
+            const parts = [...input];
+            const last = parts.at(-1);
+            if (typeof last === "string") parts[parts.length - 1] = last.replace(/\s+$/, "");
+            return parts;
+          };
+          output = normalizeEnvironmentValue(
+            output._tag === "BoundText"
+              ? { _tag: "BoundText", parts: trim(output.parts) }
+              : { _tag: "RouteText", parts: trim(output.parts) },
+          );
         }
       }
       const value = resolveNode(segment.expression, state);
@@ -1431,9 +1578,35 @@ const evaluateTemplateSync = (
   return checkOutput(output, state);
 };
 
+/** The whole-file engine uses one counter even as lexical bindings change. */
+export const makeWholeFileExpressionEvaluator = (
+  limits: EvaluationBudget,
+  filePath: string,
+  helperOverrides?: EvaluateExpressionOptions["helperOverrides"],
+) => {
+  const budget: BudgetState = { limits, steps: 0, depth: 0 };
+  const options: EvaluateExpressionOptions = { filePath, budget: limits, helperOverrides };
+  return (
+    node: ExpressionNode,
+    context: ExpressionContext,
+    mode: "text" | "condition" | "collection",
+  ): Result.Result<unknown, LandofileExpressionEvaluationError> => {
+    const state: EvaluationState = { context, options, budget, missingReads: new Map() };
+    try {
+      const value = requireResolved(resolveNode(node, state), state);
+      if (mode === "text") return Result.succeed(checkOutput(stringifyForTemplate(value, state), state));
+      if (containsReservedBinding(value))
+        throw bindingExpressionError("Template blocks cannot consume bindings.", options);
+      return Result.succeed(mode === "condition" ? isTruthy(value) : checkOutput(value, state));
+    } catch (cause) {
+      return Result.fail(wrapUnknownEvaluationError(options, cause));
+    }
+  };
+};
+
 const renderShellParam = (segment: ShellParamSegment, state: EvaluationState): string => {
   const value = readOwnEnumerable(state.context.env ?? {}, segment.name, state);
-  const isSet = !isUnavailable(value);
+  const isSet = !isUnavailable(value, state);
   const stringValue = isSet ? asString("shell parameter", value, state) : "";
 
   if (segment.operator === "plain") return isSet ? stringValue : "";
@@ -1450,7 +1623,7 @@ const renderShellParam = (segment: ShellParamSegment, state: EvaluationState): s
 
 const renderSecretRef = (name: string, state: EvaluationState): EnvironmentValue => {
   const value = readOwnEnumerable(state.context.secrets ?? {}, name, state);
-  if (isUnavailable(value)) {
+  if (isUnavailable(value, state)) {
     throw evalError(`Secret "${name}" is not available in the expression context.`, state.options);
   }
   return isEnvironmentBinding(value) ? value : asString("secret", value, state);

@@ -1,0 +1,14 @@
+name: expressions-public-url-live
+primary: web
+services:
+  web:
+    type: nginx
+    routes:
+      - hostname: expressions-public-url.lndo.site
+        scheme: both
+    environment:
+      APP_URL: "{{ services.web.url }}"
+      APP_HOST: "{{ service.hostname }}"
+      APP_ORIGIN: "{{ service.origin }}"
+      APP_PORT: "{{ service.publicPort }}"
+      APP_SCHEME: "{{ service.scheme }}"

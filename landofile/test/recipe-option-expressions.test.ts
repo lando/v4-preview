@@ -1,11 +1,9 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option } from "effect";
-
 import { ServiceName } from "@lando/sdk/schema";
+import { Cause, Effect, Exit, Option } from "effect";
 import { loadLandofileFile, loadLandofileLayers } from "../src/service.ts";
 
 const withApp = async <A>(files: Readonly<Record<string, string>>, run: (appRoot: string) => Promise<A>) => {
@@ -111,7 +109,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
       await withApp(
         {
           ".lando.yml": "name: typed\n",
-          ".lando.base.yml": 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n',
+          ".lando.base.yml": 'services:\n  web:\n    init: "{{ recipe.flag }}"\n',
           [brokenFile]: "mounts:\n  - {a: 1}\n",
         },
         async (root) => {
@@ -128,7 +126,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
   );
 
   test.each([
-    { options: "    flag: false", field: 'primary: "{{ recipe.flag }}"', expected: { primary: false } },
+    { options: "    flag: false", field: 'init: "{{ recipe.flag }}"', expected: { init: false } },
     {
       options: "    args:\n      - node\n      - server.js",
       field: 'entrypoint: "{{ recipe.args }}"',
@@ -146,8 +144,8 @@ describe("recipe option expressions in a loaded Landofile", () => {
     },
     {
       options: "    flag: false",
-      field: 'database: "flag={{ recipe.flag }}"',
-      expected: { database: "flag=false" },
+      field: 'bucket: "flag={{ recipe.flag }}"',
+      expected: { bucket: "flag=false" },
     },
   ])("preserves the concrete result before decoding $field", async ({ options, field, expected }) => {
     // Given
@@ -185,14 +183,14 @@ describe("recipe option expressions in a loaded Landofile", () => {
       // Given
       await withApp(
         {
-          ".lando.yml": `name: typed\n${provenance("    flag: true")}\nservices:\n  web:\n    primary: "{{ default(recipe.flag, false) }}"\n`,
+          ".lando.yml": `name: typed\n${provenance("    flag: true")}\nservices:\n  web:\n    init: "{{ default(recipe.flag, false) }}"\n`,
           ".lando.local.yml": provenance(`    flag: ${directive}`),
         },
         async (root) => {
           // When
           const result = await Effect.runPromise(load(root));
           // Then
-          expect(result.services?.[ServiceName.make("web")]?.primary).toBe(false);
+          expect(result.services?.[ServiceName.make("web")]?.init).toBe(false);
         },
       );
     },
@@ -202,21 +200,21 @@ describe("recipe option expressions in a loaded Landofile", () => {
     // Given
     await withApp(
       {
-        ".lando.yml": `name: typed\n${provenance("    flag: false")}\nservices:\n  web:\n    primary: !override "{{ recipe.flag }}"\n`,
+        ".lando.yml": `name: typed\n${provenance("    flag: false")}\nservices:\n  web:\n    init: !override "{{ recipe.flag }}"\n`,
       },
       async (root) => {
         // When
         const result = await Effect.runPromise(load(root));
         // Then
-        expect(result.services?.[ServiceName.make("web")]?.primary).toBe(false);
+        expect(result.services?.[ServiceName.make("web")]?.init).toBe(false);
       },
     );
   });
 
   test.each([
-    ['primary: "{{ recipe.value }}"', "    value: wrong", undefined],
-    ['primary: "{{ app.name }}"', "    value: false", "plan-time scopes"],
-    ['primary: !override "{{ env.LANDO_TYPED_MISSING }}"', "    value: false", undefined],
+    ['init: "{{ recipe.value }}"', "    value: wrong", undefined],
+    ['init: "{{ app.name }}"', "    value: false", "plan-time scopes"],
+    ['init: !override "{{ env.LANDO_TYPED_MISSING }}"', "    value: false", undefined],
   ])("attributes invalid or unresolved %s to the authoring layer", async (field, options, suggestion) => {
     // Given
     await withApp(
@@ -235,7 +233,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
             failure: {
               _tag: "ConfigExpressionError",
               filePath: join(root, ".lando.base.yml"),
-              path: "services.web.primary",
+              path: ["services", "web", "init"],
               expression: "{{ env.LANDO_TYPED_MISSING }}",
             },
           });
@@ -245,7 +243,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
           throw new Error("Expected validation failure");
         expect(result.failure.file).toBe(join(root, ".lando.base.yml"));
         expect(result.failure.issues).toContainEqual(
-          expect.objectContaining({ path: ["services", "web", "primary"] }),
+          expect.objectContaining({ path: ["services", "web", "init"] }),
         );
         if (suggestion !== undefined) expect(result.failure.issues[0]?.suggestion).toContain(suggestion);
       },
@@ -353,7 +351,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
         expect(Exit.isFailure(exit)).toBe(true);
         expect(failureValue(exit)).toMatchObject({
           _tag: "ConfigExpressionError",
-          path: "services.appserver.type",
+          path: ["services", "appserver", "type"],
           filePath: join(appRoot, ".lando.yml"),
           expression: "php:{{ recipe.missing }}",
         });
@@ -382,7 +380,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
         expect(Exit.isFailure(exit)).toBe(true);
         expect(failureValue(exit)).toMatchObject({
           _tag: "ConfigExpressionError",
-          path: "services.appserver.type",
+          path: ["services", "appserver", "type"],
           filePath: join(appRoot, ".lando.yml"),
         });
         expect(failureMessage(exit)).toContain("records no recipe options");
@@ -495,7 +493,7 @@ describe("env expressions in a loaded Landofile", () => {
           expect(Exit.isFailure(exit)).toBe(true);
           expect(failureValue(exit)).toMatchObject({
             _tag: "ConfigExpressionError",
-            path: "services.web.image",
+            path: ["services", "web", "image"],
             filePath: join(appRoot, ".lando.yml"),
             expression: "node:{{ env.LANDO_MISSING_FIXTURE }}",
           });
@@ -524,7 +522,7 @@ describe("env expressions in a loaded Landofile", () => {
         expect(Exit.isFailure(exit)).toBe(true);
         expect(failureValue(exit)).toMatchObject({
           _tag: "ConfigExpressionError",
-          path: "services.web.image",
+          path: ["services", "web", "image"],
           filePath: join(appRoot, ".lando.yml"),
           expression: "{{ range(0, 50000) }}",
         });
@@ -674,7 +672,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
         expect(Exit.isFailure(exit)).toBe(true);
         expect(failureValue(exit)).toMatchObject({
           _tag: "ConfigExpressionError",
-          path: "tooling.scaffold.cmd",
+          path: ["tooling", "scaffold", "cmd"],
           filePath: join(appRoot, ".lando.yml"),
         });
       },
@@ -701,7 +699,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("Template expressions");
+      expect(failureMessage(exit)).toContain('Expression helper "which" does not run at this field.');
     });
   });
 
@@ -713,7 +711,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("Template expressions");
+      expect(failureMessage(exit)).toContain('Expression references unknown scope "nope".');
     });
   });
 
@@ -750,7 +748,7 @@ describe("braced shell forms stay unsupported on the load path", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("Configuration expressions");
+      expect(failureMessage(exit)).toContain("`${LANDO_FLAVOR}` is shell syntax Lando does not expand.");
     });
   });
 
@@ -770,7 +768,7 @@ describe("braced shell forms stay unsupported on the load path", () => {
 
         // Then
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(failureMessage(exit)).toContain("not supported");
+        expect(failureMessage(exit)).toContain("is shell syntax Lando does not expand");
       },
     );
   });
@@ -782,7 +780,7 @@ describe("braced shell forms stay unsupported on the load path", () => {
 
       // Then
       expect(Exit.isFailure(exit)).toBe(true);
-      expect(failureMessage(exit)).toContain("Configuration expressions");
+      expect(failureMessage(exit)).toBe("Secret references are not supported at services.appserver.type.");
     });
   });
 

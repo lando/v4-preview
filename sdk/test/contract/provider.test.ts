@@ -1,22 +1,38 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-
-import { Cause, Effect, Result, Schema, Stream } from "effect";
-
 import {
   NoProviderInstalledError,
   ProviderCapabilityError,
   ProviderUnavailableError,
+  VolumeOperationError,
 } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, LogSource, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
-import type { RuntimeProvider } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type EngineIdentity,
+  LogSource,
+  PortablePath,
+  ProviderId,
+  type ReclaimableStorageInventory,
+  type ReclaimableStorageItem,
+  type ReclaimableStorageItemOutcome,
+  type ReclaimableStorageRemoval,
+  ServiceName,
+  appIdentityKey,
+  landoSharedCrossAppNetworkName,
+} from "@lando/sdk/schema";
+import type { ContainerSecrets, RuntimeProvider } from "@lando/sdk/services";
 import {
   ContractFailure,
   type ContractMatrixCell,
   TestRuntimeProvider,
+  makeTestRuntimeProvider,
   runProviderContract,
   runProviderContractMatrix,
   runProviderDataPlaneContract,
 } from "@lando/sdk/test";
+import { Cause, Effect, Result, Schema, Stream } from "effect";
+import { testProviderPlan } from "./test-provider-plan.ts";
 
 const TEST_APP_ID = AppId.make("myapp");
 const TEST_SERVICE_NAME = ServiceName.make("web");
@@ -42,15 +58,104 @@ const expectContractFailure = async (
   expect(reason.error.assertion).toBe(assertion);
 };
 
+const contractReclaimEngine: EngineIdentity = {
+  fingerprint: "contract-reclaim-engine",
+  endpoint: "/contract/reclaim.sock",
+};
+
+const makeReclaimProvider = (options: {
+  readonly placement: "verified" | "unverified";
+  readonly seededItems?: ReadonlyArray<string>;
+  readonly ignoreFingerprint?: boolean;
+  readonly removalOutcome?: "removed" | "changed";
+  readonly deleteUnrequested?: boolean;
+  readonly unverifiedDeletes?: boolean;
+}) => {
+  const items = new Map<string, ReclaimableStorageItem>();
+  for (const id of options.seededItems ?? []) {
+    items.set(`anonymous-volume:${id}`, { kind: "anonymous-volume", id, name: id });
+  }
+  const base = makeTestRuntimeProvider();
+  const provider: typeof TestRuntimeProvider = {
+    ...base,
+    capabilities: { ...base.capabilities, privateStorageReclaim: true },
+    inspectReclaimableStorage: () =>
+      Effect.succeed(
+        (options.placement === "unverified"
+          ? {
+              placement: "unverified",
+              reason: "identity-unreadable",
+              detail: "Unverified reclaim contract fixture.",
+            }
+          : {
+              placement: "verified",
+              engine: contractReclaimEngine,
+              counts: { anonymousVolume: items.size, danglingImage: 0 },
+              reportOnlyVolumes: [],
+              items: [...items.values()],
+            }) satisfies ReclaimableStorageInventory,
+      ),
+    removeReclaimableStorage: (requested, expected) =>
+      Effect.sync((): ReclaimableStorageRemoval => {
+        if (options.placement === "unverified") {
+          if (options.unverifiedDeletes === true) {
+            return {
+              placement: "verified",
+              outcomes: requested.map((item) => ({
+                kind: item.kind,
+                id: item.id,
+                outcome: "removed",
+              })),
+            };
+          }
+          return {
+            placement: "unverified",
+            reason: "identity-unreadable",
+            detail: "Unverified reclaim contract fixture.",
+          };
+        }
+        if (!options.ignoreFingerprint && expected.fingerprint !== contractReclaimEngine.fingerprint) {
+          return {
+            placement: "unverified",
+            reason: "engine-changed",
+            detail: "The fixture engine fingerprint changed.",
+          };
+        }
+        if (options.deleteUnrequested === true && requested.length > 0) {
+          const requestedKeys = new Set(requested.map((item) => `${item.kind}:${item.id}`));
+          for (const key of items.keys()) if (!requestedKeys.has(key)) items.delete(key);
+        }
+        return {
+          placement: "verified",
+          outcomes: requested.map((item): ReclaimableStorageItemOutcome => {
+            const key = `${item.kind}:${item.id}`;
+            if (options.removalOutcome === "changed") {
+              return { kind: item.kind, id: item.id, outcome: "changed", reason: "forced" };
+            }
+            const exists = items.delete(key);
+            return {
+              kind: item.kind,
+              id: item.id,
+              outcome: exists ? "removed" : "absent",
+            };
+          }),
+        };
+      }),
+  };
+  return { provider, items };
+};
+
 describe("RuntimeProvider contract", () => {
   beforeEach(async () => {
-    await Effect.runPromise(TestRuntimeProvider.destroy({ app: TEST_APP_ID }, { volumes: false }));
+    await Effect.runPromise(
+      TestRuntimeProvider.bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: false }),
+    );
   });
 
   test("reads no secrets when the app has no containers", async () => {
     const target = { app: AppId.make("absent-secret-app") };
     const values = await Effect.runPromise(
-      TestRuntimeProvider.readAppEnvironment(target, { appserver: ["VALUE"] }),
+      TestRuntimeProvider.readContainerSecrets(target, { services: ["appserver"] }),
     );
     expect(values).toEqual([]);
   });
@@ -150,28 +255,74 @@ describe("RuntimeProvider contract", () => {
     await expect(Effect.runPromise(contract)).resolves.toBeUndefined();
   });
 
-  test("rejects an environment reader that returns no applied values", async () => {
+  test.each([
+    ["finds no container", () => [], "readContainerSecrets reads the requested service's container once"],
+    [
+      "hides that a value came from a secret",
+      (held) => held.map((container) => ({ ...container, secretVariables: [] })),
+      "readContainerSecrets names exactly the variables a secret supplied",
+    ],
+    [
+      "leaves out the environment",
+      (held) => held.map((container) => ({ ...container, environment: {} })),
+      "readContainerSecrets returns the environment the container was created with",
+    ],
+  ] satisfies ReadonlyArray<
+    readonly [string, (held: ReadonlyArray<ContainerSecrets>) => ReadonlyArray<ContainerSecrets>, string]
+  >)("rejects a container secret reader that %s", async (_label, change, assertion) => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: () => Effect.succeed([]),
+      readContainerSecrets: (target, request) =>
+        TestRuntimeProvider.readContainerSecrets(target, request).pipe(Effect.map(change)),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, assertion);
+  });
+
+  test("rejects a container secret reader that needs a service to be requested", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      readContainerSecrets: (target, request) =>
+        request.services.length === 0
+          ? Effect.succeed([])
+          : TestRuntimeProvider.readContainerSecrets(target, request),
     } satisfies typeof TestRuntimeProvider;
 
     await expectContractFailure(
       provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
+      "readContainerSecrets reads a container whose labels name a secret, once, when no service is requested",
     );
   });
 
-  test("rejects an environment reader that includes unrequested applied names", async () => {
+  test("rejects an apply preview that differs from what apply does", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: (target) =>
-        TestRuntimeProvider.readAppEnvironment(target, { web: ["REQUESTED", "UNREQUESTED"] }),
+      previewApply: () => Effect.succeed({ [TEST_SERVICE_NAME]: { change: { action: "keep" } } }),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "previewApply answers create before the first apply");
+  });
+
+  test("rejects an image build that ignores secrets the provider does not support", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      // Runs the authored steps the way an engine would: a step that needs the secret fails without it.
+      buildArtifact: ({ secrets: _ignored, ...spec }) =>
+        JSON.stringify(spec.plan.services).includes("/run/secrets/")
+          ? Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "test",
+                operation: "buildArtifact",
+                message: "The build step failed.",
+                remediation: "Fix the step.",
+              }),
+            )
+          : TestRuntimeProvider.buildArtifact(spec),
     } satisfies typeof TestRuntimeProvider;
 
     await expectContractFailure(
       provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
+      "buildArtifact refuses build secrets when buildSecrets is not declared",
     );
   });
 
@@ -263,16 +414,23 @@ describe("RuntimeProvider contract", () => {
   test("documents the Phase 1 provider assertions", async () => {
     expect(TestRuntimeProvider.capabilities.serviceExec).toBe(true);
     expect(TestRuntimeProvider.capabilities.serviceLogs).toBe(true);
-    expect(Effect.isEffect(TestRuntimeProvider.destroy({ app: TEST_APP_ID }, { volumes: true }))).toBe(true);
     expect(
       Effect.isEffect(
-        TestRuntimeProvider.removeObservedService({
-          app: TEST_APP_ID,
-          service: TEST_SERVICE_NAME,
-          providerId: TEST_PROVIDER_ID,
-          status: "running",
-          publications: { status: "unknown" },
-        }),
+        TestRuntimeProvider.bringDown({ app: TEST_APP_ID }, { containers: "remove", volumes: true }),
+      ),
+    ).toBe(true);
+    expect(
+      Effect.isEffect(
+        TestRuntimeProvider.bringDownObserved(
+          {
+            app: TEST_APP_ID,
+            service: TEST_SERVICE_NAME,
+            providerId: TEST_PROVIDER_ID,
+            status: "running",
+            publications: { status: "unknown" },
+          },
+          "stop",
+        ),
       ),
     ).toBe(true);
     expect(
@@ -346,8 +504,10 @@ describe("RuntimeProvider contract", () => {
       true,
     );
 
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(testProviderPlan, { reconcile: true })));
     const snapshot = await Effect.runPromise(
-      TestRuntimeProvider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }),
+      provider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }),
     );
 
     expect(snapshot).toMatchObject({
@@ -359,6 +519,8 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("TestRuntimeProvider merges implicit console and source-tagged follow logs", async () => {
+    const provider = makeTestRuntimeProvider();
+    await Effect.runPromise(Effect.scoped(provider.apply(testProviderPlan, { reconcile: true })));
     const followSource = Schema.decodeUnknownSync(LogSource)({
       id: "slow-query",
       path: "/var/log/app/slow.log",
@@ -367,13 +529,12 @@ describe("RuntimeProvider contract", () => {
     });
 
     const chunks = await Effect.runPromise(
-      TestRuntimeProvider.logs(
-        { app: TEST_APP_ID, service: TEST_SERVICE_NAME },
-        { follow: false, sources: [followSource] },
-      ).pipe(
-        Stream.runCollect,
-        Effect.map((chunk) => [...chunk]),
-      ),
+      provider
+        .logs({ app: TEST_APP_ID, service: TEST_SERVICE_NAME }, { follow: false, sources: [followSource] })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => [...chunk]),
+        ),
     );
 
     expect(chunks.some((chunk) => chunk.source === undefined)).toBe(true);
@@ -393,7 +554,7 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("fails with ContractFailure when a ProviderCapabilities field is missing", async () => {
-    const { copyMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
+    const { bindMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
     const incompleteProvider = {
       ...TestRuntimeProvider,
       capabilities: partialCapabilities,
@@ -402,15 +563,15 @@ describe("RuntimeProvider contract", () => {
     await expectContractFailure(incompleteProvider, "capability matrix decodes");
   });
 
-  test("fails with ContractFailure when getStatus omits the running boolean", async () => {
+  test("fails with ContractFailure when getStatus omits its state", async () => {
     const provider = {
       ...TestRuntimeProvider,
       getStatus: Effect.succeed({ message: "missing-running" } as unknown as {
-        readonly running: boolean;
+        readonly state: "running" | "idle";
       }),
     } as typeof TestRuntimeProvider;
 
-    await expectContractFailure(provider, "getStatus returns a running boolean");
+    await expectContractFailure(provider, "getStatus returns running or idle");
   });
 
   test("fails with ContractFailure when getVersions returns an empty provider string", async () => {
@@ -440,6 +601,112 @@ describe("RuntimeProvider contract", () => {
     await expectContractFailure(provider, "list returns an array of service runtime snapshots");
   });
 
+  test("fails when cleanup leaves a volume behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.plan === undefined || options.containers === "stop"
+            ? options
+            : { ...options, volumes: false },
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("fails when cleanup leaves the startup DNS container behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.app.startsWith("sdk-dns-") ? { containers: "stop" } : options,
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("never lists volumes for a provider without persistent storage", async () => {
+    let listed = 0;
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, persistentStorage: false },
+      listVolumes: () =>
+        Effect.suspend(() => {
+          listed += 1;
+          return Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "test",
+              operation: "listVolumes",
+              message: "This provider has no volumes.",
+              remediation: "Choose a provider with persistent storage.",
+            }),
+          );
+        }),
+    };
+
+    await Effect.runPromise(runProviderContract(provider));
+    expect(listed).toBe(0);
+  });
+
+  test("removes the fixture and its volume when an assertion fails", async () => {
+    const applied: AppPlan[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      apply: (plan: AppPlan, options: Parameters<typeof TestRuntimeProvider.apply>[1]) => {
+        applied.push(plan);
+        return TestRuntimeProvider.apply(plan, options);
+      },
+      exec: () => Effect.succeed({ exitCode: "not-a-number", stdout: "", stderr: "" }),
+    } as unknown as typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "exec result includes a numeric exitCode");
+    const app = applied[0]?.id;
+    if (app === undefined) throw new Error("expected the contract to apply its fixture");
+    expect(applied[0]?.stores).toHaveLength(1);
+    expect(await Effect.runPromise(TestRuntimeProvider.list({ app }))).toEqual([]);
+    expect(await Effect.runPromise(TestRuntimeProvider.listVolumes({ app }))).toEqual([]);
+  });
+
+  test("labels every fixture with the caller's identity, but with an app id and data of its own", async () => {
+    const appRoot = AbsolutePath.make("/tmp/contract-caller-app");
+    const identity = {
+      appRoot,
+      ownerKey: appIdentityKey("owner", appRoot),
+      dataRoot: AbsolutePath.make("/tmp/contract-caller-data"),
+    };
+    const run = async () => {
+      const applied: AppPlan[] = [];
+      const provider: typeof TestRuntimeProvider = {
+        ...TestRuntimeProvider,
+        apply: (plan, options) =>
+          Effect.suspend(() => {
+            applied.push(plan);
+            return TestRuntimeProvider.apply(plan, options);
+          }),
+      };
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { identity: { ...identity, dataName: "existing-data" } }),
+      );
+      return applied;
+    };
+    const first = await run();
+    const second = await run();
+
+    expect(first.length).toBeGreaterThan(0);
+    for (const plan of [...first, ...second]) {
+      expect(plan.identity).toEqual(identity);
+      expect(plan.networking?.sharedNetworkMembership?.name).toBe(
+        landoSharedCrossAppNetworkName(identity.dataRoot),
+      );
+    }
+    const firstIds = new Set(first.map((plan) => plan.id));
+    expect(second.some((plan) => firstIds.has(plan.id))).toBe(false);
+  });
+
   test("fails with ContractFailure when runStream is missing", async () => {
     const { runStream: _omitted, ...provider } = TestRuntimeProvider;
 
@@ -455,19 +722,28 @@ describe("RuntimeProvider contract", () => {
     );
   });
 
+  test("fails with ContractFailure when appNetworkAttach is declared without its operations", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, appNetworkAttach: true },
+    } as typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "appNetworkAttach requires reconcileAppNetworks");
+  });
+
   test("fails with ContractFailure when provider identity is empty", async () => {
     const provider = { ...TestRuntimeProvider, displayName: "" } as typeof TestRuntimeProvider;
 
     await expectContractFailure(provider, "provider exposes a non-empty displayName");
   });
 
-  test("fails with ContractFailure when start does not return an Effect", async () => {
+  test("fails with ContractFailure when bringDown does not return an Effect", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      start: () => "not-an-effect",
+      bringDown: () => "not-an-effect",
     } as unknown as typeof TestRuntimeProvider;
 
-    await expectContractFailure(provider, "start is Effect-typed");
+    await expectContractFailure(provider, "bringDown is Effect-typed");
   });
 
   test("matches the RuntimeProvider service shape", () => {
@@ -488,10 +764,8 @@ describe("RuntimeProvider contract", () => {
   test("fails with ContractFailure when setup does not return an Effect", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      setup: (
-        _plan: Parameters<typeof TestRuntimeProvider.setup>[0],
-        _options: Parameters<typeof TestRuntimeProvider.setup>[1],
-      ) => "not-an-effect" as unknown as Effect.Effect<void>,
+      setup: (_options: Parameters<typeof TestRuntimeProvider.setup>[0]) =>
+        "not-an-effect" as unknown as Effect.Effect<void>,
     } as typeof TestRuntimeProvider;
 
     await expectContractFailure(provider, "setup returns an Effect");
@@ -648,7 +922,22 @@ describe("RuntimeProvider contract", () => {
         ...TestRuntimeProvider.capabilities,
         volumeSnapshot: "native" as const,
       },
-      restoreVolume: () => Effect.void,
+      // Refuses a replaced target like a real provider, but never restores bytes.
+      restoreVolume: (spec: Parameters<typeof TestRuntimeProvider.restoreVolume>[0]) =>
+        TestRuntimeProvider.listVolumes({ app: spec.target.app, store: spec.target.store }).pipe(
+          Effect.flatMap((volumes) =>
+            volumes.some((volume) => volume.instanceId === spec.expectedTargetGeneration)
+              ? Effect.void
+              : Effect.fail(
+                  new VolumeOperationError({
+                    providerId: "broken-native-volume",
+                    operation: "restoreVolume",
+                    message: "The restore target volume was replaced.",
+                    remediation: "Retry against the current volume.",
+                  }),
+                ),
+          ),
+        ),
     } as typeof TestRuntimeProvider;
 
     const exit = await Effect.runPromiseExit(
@@ -667,6 +956,41 @@ describe("RuntimeProvider contract", () => {
     if (!Cause.isFailReason(reason)) return;
     expect(reason.error).toBeInstanceOf(ContractFailure);
     expect(reason.error.assertion).toBe("snapshot -> mutate -> restore restores volume bytes");
+  });
+
+  test("data-plane contract fails when native restore ignores the expected target generation", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      capabilities: {
+        ...TestRuntimeProvider.capabilities,
+        volumeSnapshot: "native" as const,
+      },
+      restoreVolume: (spec: Parameters<typeof TestRuntimeProvider.restoreVolume>[0]) =>
+        TestRuntimeProvider.listVolumes({ app: spec.target.app, store: spec.target.store }).pipe(
+          Effect.flatMap((volumes) =>
+            TestRuntimeProvider.restoreVolume({
+              ...spec,
+              expectedTargetGeneration: volumes[0]?.instanceId ?? spec.expectedTargetGeneration,
+            }),
+          ),
+        ),
+    } as typeof TestRuntimeProvider;
+
+    const exit = await Effect.runPromiseExit(
+      runProviderDataPlaneContract({
+        providerName: "generation-blind-native-volume",
+        factory: () => Effect.succeed(provider),
+      }),
+    );
+
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag !== "Failure") return;
+    const reason = exit.cause.reasons[0];
+    if (reason === undefined || !Cause.isFailReason(reason)) throw new Error("expected a typed failure");
+    expect(reason.error).toBeInstanceOf(ContractFailure);
+    expect(reason.error.assertion).toBe(
+      "restoreVolume refuses a target whose generation differs from the expected one",
+    );
   });
 
   test("data-plane contract fails with CapabilityError when ephemeral mounts are missing", async () => {
@@ -1014,4 +1338,105 @@ describe("runProviderContractMatrix", () => {
     expect(reason.error).toBeInstanceOf(ContractFailure);
     expect(reason.error.assertion).toBe("supported matrix cell declares a factory");
   });
+});
+
+describe("RuntimeProvider private storage reclaim contract", () => {
+  test("proves approved item removal and non-approved survival for a verified fixture", async () => {
+    const fixture = makeReclaimProvider({
+      placement: "verified",
+      seededItems: ["approved-volume", "retained-volume"],
+    });
+    await expect(
+      Effect.runPromise(
+        runProviderContract(fixture.provider, undefined, { privateStorageReclaim: "verified" }),
+      ),
+    ).resolves.toBeUndefined();
+    expect([...fixture.items.keys()]).toEqual(["anonymous-volume:retained-volume"]);
+  });
+
+  test("accepts an unverified fixture that refuses removal", async () => {
+    const fixture = makeReclaimProvider({ placement: "unverified" });
+    await expect(
+      Effect.runPromise(
+        runProviderContract(fixture.provider, undefined, { privateStorageReclaim: "unverified" }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("requires the harness to declare the expected placement", async () => {
+    const fixture = makeReclaimProvider({
+      placement: "verified",
+      seededItems: ["approved-volume", "retained-volume"],
+    });
+    const failure = await Effect.runPromise(runProviderContract(fixture.provider).pipe(Effect.flip));
+    expect(failure).toBeInstanceOf(ContractFailure);
+    expect(failure.details).toEqual({});
+  });
+
+  const cases = [
+    {
+      name: "ignores the engine fingerprint on removal",
+      fixture: { placement: "verified", ignoreFingerprint: true },
+      expectedPlacement: "verified",
+      details: { placement: "verified", outcomes: [{ id: "approved-volume", outcome: "removed" }] },
+    },
+    {
+      name: "does not remove the approved item",
+      fixture: { placement: "verified", removalOutcome: "changed" },
+      expectedPlacement: "verified",
+      details: {
+        approved: { id: "approved-volume" },
+        removed: { outcomes: [{ id: "approved-volume", outcome: "changed" }] },
+      },
+    },
+    {
+      name: "removes a non-approved item too",
+      fixture: { placement: "verified", deleteUnrequested: true },
+      expectedPlacement: "verified",
+      details: { other: { id: "retained-volume" }, after: { items: [] } },
+    },
+    {
+      name: "lists no reclaimable items",
+      fixture: { placement: "verified", seededItems: [] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [] },
+    },
+    {
+      name: "lists only one reclaimable item",
+      fixture: { placement: "verified", seededItems: ["approved-volume"] },
+      expectedPlacement: "verified",
+      details: { placement: "verified", items: [{ id: "approved-volume" }] },
+    },
+    {
+      name: "reports the wrong placement",
+      fixture: { placement: "unverified" },
+      expectedPlacement: "verified",
+      details: { placement: "unverified", reason: "identity-unreadable" },
+    },
+    {
+      name: "removes items despite unverified placement",
+      fixture: { placement: "unverified", unverifiedDeletes: true },
+      expectedPlacement: "unverified",
+      details: {
+        placement: "verified",
+        outcomes: [{ id: "contract-unverified-volume", outcome: "removed" }],
+      },
+    },
+  ] as const;
+
+  for (const { name, fixture, expectedPlacement, details } of cases) {
+    test(`rejects a provider that ${name}`, async () => {
+      const { provider } = makeReclaimProvider({
+        seededItems: ["approved-volume", "retained-volume"],
+        ...fixture,
+      });
+      const failure = await Effect.runPromise(
+        runProviderContract(provider, undefined, { privateStorageReclaim: expectedPlacement }).pipe(
+          Effect.flip,
+        ),
+      );
+      expect(failure).toBeInstanceOf(ContractFailure);
+      expect(failure.details).toMatchObject(details);
+    });
+  }
 });

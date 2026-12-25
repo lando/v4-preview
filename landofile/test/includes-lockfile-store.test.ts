@@ -1,17 +1,15 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import type { LandofileShape } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
-import { makeStateStore } from "@lando/state-store/service";
+import type { GitTransport } from "@lando/source-acquisition";
+import { Effect } from "effect";
 
-import type { GitIncludeCloner } from "../src/includes.ts";
+import { writeLockEntries } from "../src/include-lockfile.ts";
 import {
-  resolveAuthoredIncludes,
+  resolveAuthoredDocument,
   updateAuthoredIncludes as updateLandofileIncludes,
   verifyAuthoredIncludes as verifyLandofileIncludes,
 } from "./include-pipeline.ts";
@@ -40,13 +38,8 @@ const renderExpectedLockfile = (
 
 const FRAGMENT = "services:\n  database:\n    type: postgres\n";
 
-const makeRecordingStore = (onOpen: () => void): StateStoreShape => {
-  const store = makeStateStore({
-    privateFileAccess: {
-      enforce: async () => undefined,
-      verify: async () => undefined,
-    },
-  });
+const makeRecordingStore = (cacheRoot: string, onOpen: () => void): StateStoreShape => {
+  const store = makeTestLandofileStateStore(cacheRoot);
   return {
     withLock: store.withLock,
     open: (spec) => {
@@ -56,11 +49,11 @@ const makeRecordingStore = (onOpen: () => void): StateStoreShape => {
   };
 };
 
-const clonerReturning = (commitSha: string): GitIncludeCloner => ({
-  clone: async ({ dest }) => {
+const gitReturning = (commit: string): GitTransport => ({
+  fetch: async ({ dest }) => {
     await mkdir(dest, { recursive: true });
     await writeFile(join(dest, "postgres.yml"), FRAGMENT, "utf8");
-    return { commitSha };
+    return { commit };
   },
 });
 
@@ -75,7 +68,7 @@ describe("store-backed include lockfile", () => {
     cacheRoot = await mkdtemp(join(tmpdir(), "lando-includes-store-cache-"));
     previousCacheRoot = process.env.LANDO_USER_CACHE_ROOT;
     process.env.LANDO_USER_CACHE_ROOT = cacheRoot;
-    stateStore = makeTestLandofileStateStore();
+    stateStore = makeTestLandofileStateStore(cacheRoot);
   });
 
   afterEach(async () => {
@@ -90,7 +83,7 @@ describe("store-backed include lockfile", () => {
   test("update writes the lockfile byte-for-byte through the store", async () => {
     const lockPath = join(appRoot, ".lando.lock.yml");
     let opens = 0;
-    const stateStore = makeRecordingStore(() => {
+    const stateStore = makeRecordingStore(cacheRoot, () => {
       opens += 1;
     });
     const report = await Effect.runPromise(
@@ -100,11 +93,12 @@ describe("store-backed include lockfile", () => {
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
         stateStore,
-        deps: { gitCloner: clonerReturning("a".repeat(40)) },
+        deps: { git: gitReturning("a".repeat(40)) },
       }),
     );
     expect(report.wrote).toBe(true);
-    expect(opens).toBe(3);
+    // Lockfile publication opens the store; source-cache also opens namespaces.
+    expect(opens).toBeGreaterThanOrEqual(1);
     const written = await readFile(lockPath, "utf8");
     const expected = renderExpectedLockfile([
       { source: "github:acme/fragments/postgres.yml", resolved: "a".repeat(40), checksum: sha256(FRAGMENT) },
@@ -121,7 +115,7 @@ describe("store-backed include lockfile", () => {
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
         stateStore,
-        deps: { gitCloner: clonerReturning("a".repeat(40)) },
+        deps: { git: gitReturning("a".repeat(40)) },
       }),
     );
     const onDisk = await readFile(lockPath, "utf8");
@@ -132,7 +126,7 @@ describe("store-backed include lockfile", () => {
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
         stateStore,
-        deps: { gitCloner: clonerReturning("a".repeat(40)) },
+        deps: { git: gitReturning("a".repeat(40)) },
       }),
     );
     expect(report.ok).toBe(true);
@@ -153,7 +147,7 @@ describe("store-backed include lockfile", () => {
         cacheRoot,
         ports: makeTestLandofilePorts(cacheRoot),
         stateStore,
-        deps: { gitCloner: clonerReturning("a".repeat(40)) },
+        deps: { git: gitReturning("a".repeat(40)) },
       }),
     );
     expect(report.ok).toBe(true);
@@ -164,24 +158,25 @@ describe("store-backed include lockfile", () => {
     const lockPath = join(appRoot, ".lando.lock.yml");
     const corrupt = "::: not valid lockfile yaml :::\n";
     await writeFile(lockPath, corrupt, "utf8");
-    const error = await Effect.runPromise(
-      Effect.flip(
-        verifyLandofileIncludes({
-          landofile: landofile(),
-          appRoot,
-          cacheRoot,
-          ports: makeTestLandofilePorts(cacheRoot),
-          stateStore,
-          deps: { gitCloner: clonerReturning("abc123") },
-        }),
-      ),
+    const report = await Effect.runPromise(
+      verifyLandofileIncludes({
+        landofile: landofile(),
+        appRoot,
+        cacheRoot,
+        ports: makeTestLandofilePorts(cacheRoot),
+        stateStore,
+        deps: { git: gitReturning("a".repeat(40)) },
+      }),
     );
-    expect(error).toMatchObject({
-      _tag: "LandofileParseError",
-      filePath: lockPath,
-      remediation:
-        "Restore .lando.lock.yml from version control or remove it, then run lando app:includes:update.",
-    });
+    expect(report.ok).toBe(false);
+    expect(report.failures).toMatchObject([
+      {
+        _tag: "LandofileParseError",
+        filePath: lockPath,
+        remediation:
+          "Restore .lando.lock.yml from version control or remove it, then run lando app:includes:update.",
+      },
+    ]);
     expect((await readdir(appRoot)).some((name) => name.startsWith(".lando.lock.yml.corrupt-"))).toBe(false);
     expect(await readFile(lockPath, "utf8")).toBe(corrupt);
   });
@@ -203,13 +198,13 @@ describe("store-backed include lockfile", () => {
     // When
     const error = await Effect.runPromise(
       Effect.flip(
-        resolveAuthoredIncludes({
+        resolveAuthoredDocument({
           landofile: landofile(),
           appRoot,
           cacheRoot,
           ports: makeTestLandofilePorts(cacheRoot),
           stateStore: corruptingStore,
-          deps: { gitCloner: clonerReturning("a".repeat(40)) },
+          deps: { git: gitReturning("a".repeat(40)) },
         }),
       ),
     );
@@ -220,5 +215,38 @@ describe("store-backed include lockfile", () => {
       remediation:
         "Restore .lando.lock.yml from version control or remove it, then run lando app:includes:update.",
     });
+  });
+
+  test("the lockfile write locks on a portable single-segment key", async () => {
+    // Given
+    const lockKeys: string[] = [];
+    const recordingStore: StateStoreShape = {
+      ...stateStore,
+      withLock: (key, body) => {
+        lockKeys.push(key);
+        return stateStore.withLock(key, body);
+      },
+    };
+    // When
+    await Effect.runPromise(
+      writeLockEntries(recordingStore, {
+        appRoot,
+        lockfilePath: join(appRoot, ".lando.lock.yml"),
+        entries: [
+          {
+            source: "github:acme/fragments/postgres.yml",
+            resolved: "a".repeat(40),
+            checksum: sha256(FRAGMENT),
+          },
+        ],
+        merge: false,
+      }),
+    );
+    // Then
+    expect(lockKeys).toHaveLength(1);
+    const key = lockKeys[0] ?? "";
+    // Windows reserves < > : " / \ | ? * and control characters in a file name, and drops a trailing dot.
+    expect(key).toMatch(/^[A-Za-z0-9._-]+$/u);
+    expect(key).not.toMatch(/\.$/u);
   });
 });

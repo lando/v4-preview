@@ -3,20 +3,26 @@ id: wsl
 provider: test
 platforms: [linux, wsl]
 timeout: 60000
-tags: [beta, docs, installer, wsl]
+tags: [docs, installer, wsl]
 ---
 
 # Install Lando on WSL
 
-Download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub `v4.0.0-dev.N` prerelease and run it inside your WSL distro.
+WSL runs the Linux binary inside your distro. Install it with the POSIX installer, or download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub release. Windows `.exe` assets exist on the same release if you also want a native Windows CLI; that is a separate install.
 
-> **Alpha status:** WSL uses the Linux binary. Unsigned Windows `.exe` assets also exist on the same prerelease if you want a native Windows CLI. The POSIX installer at `https://get.lando.dev/install.sh` is not up yet. See [Alpha install and bug reports](../../alpha-install-and-bug-reports.md) for current install options.
+## Install with the installer
 
-## Download the Linux binary
+Work inside the WSL distro shell, not a Windows prompt:
 
-Work inside the WSL distro shell, not a Windows prompt.
+```sh
+curl -fsSL https://get.lando.dev/install.sh | sh
+```
 
-1. Open the [Releases page](https://github.com/AaronFeledy/core4/releases) and find the latest `v4.0.0-dev.N` prerelease.
+The installer verifies the signed checksum, installs `lando` under `~/.local/share/lando/bin`, prints the `shellenv` command that puts it on PATH, and offers to run setup. [Install with the POSIX installer](./posix-installer.mdx) covers channels and install directories. Skip to [Keep the app off /mnt/c](#keep-the-app-off-mntc) when it finishes.
+
+## Download the Linux binary by hand
+
+1. Open the [Releases page](https://github.com/lando/v4-preview/releases) and pick the latest release.
 2. Download `lando-linux-x64` (or `lando-linux-arm64`) and `SHA256SUMS`.
 3. Verify the checksum:
 
@@ -24,7 +30,7 @@ Work inside the WSL distro shell, not a Windows prompt.
 grep ' lando-linux-x64$' SHA256SUMS | sha256sum -c
 ```
 
-Use `lando-linux-arm64` in that grep if that is the asset you downloaded. `SHA256SUMS` lists every platform, so checking the whole file fails when the other binaries are missing. The piped command must report `OK` for the file you have. If it does not, delete both files and download them again from the same prerelease.
+Use `lando-linux-arm64` in that grep if that is the asset you downloaded. `SHA256SUMS` lists every platform, so checking the whole file fails when the other binaries are missing. The piped command must report `OK` for the file you have. If it does not, delete both files and download them again from the same release.
 
 4. Make it executable and put it on PATH:
 
@@ -38,11 +44,9 @@ Rename the downloaded binary to `lando` and put it in a directory on your distro
 lando --version
 ```
 
-Once `lando` is on PATH, `lando shellenv` prints a profile snippet you can append so new shells keep it.
+Once `lando` is on PATH, `lando shellenv` prints a profile snippet you can append so new shells keep it. The snippet also turns on [Tab completion](../cli/shell-completion.mdx) in bash, zsh, and fish.
 
 PATH is per distro. Installing in one WSL distro does not put `lando` on PATH in another distro or in Windows.
-
-Prefer the GitHub release. If no dev prerelease exists yet, download the `lando-<platform>` artifact from a successful main CI run. That needs a GitHub login. Extract the zip and verify the binary yourself.
 
 ## Keep the app off /mnt/c
 
@@ -71,7 +75,7 @@ lando doctor
 
 The default provider is `lando` (managed Podman). It does not need system Docker or Podman.
 
-Default setup may fail on Alpha. Host prerequisites can block the managed runtime. If setup names a host prerequisite, fix it and rerun `lando setup`.
+Host prerequisites can block the managed runtime. If setup names a host prerequisite, fix it and rerun `lando setup`.
 
 If the managed runtime still cannot install and you have working system Docker:
 
@@ -85,25 +89,34 @@ Lando starts Traefik when you start an app. You do not start Traefik by hand.
 
 ## Trust the CA in a Windows browser
 
-`lando setup` runs `mkcert -install` inside the WSL distro. That trusts the root CA in the distro Linux trust store, not in Windows. A proxied HTTPS site opened from a Windows browser still shows a warning until you trust the same CA on Windows.
+`lando setup` trusts the local CA inside the WSL distro. When it can verify the CA is missing from the Windows certificate store and a Windows desktop is open, it also offers to add the CA to your Windows user store. Approve the Security Warning to trust the CA in Edge and Chrome. `--yes` approves the setup change but can't answer the Windows dialog. If no desktop is open, setup does not wait on that dialog.
 
-Print the CAROOT directory from inside the distro:
+If you decline the Windows dialog or it times out, setup continues with a warning. To check whether Windows trusts your CA, run this in your WSL shell:
 
 ```sh
-mkcert -CAROOT
+lando doctor --section certificate-authority
 ```
 
-`rootCA.pem` in that directory is the certificate to trust on Windows. Windows can read files in the distro through `\\wsl.localhost\<distro>`, so PowerShell can reach `rootCA.pem` without copying it first.
+If doctor reports the CA is missing, rerun setup and approve the dialog, or copy the `certutil -user -addstore Root ...` command doctor prints into Windows PowerShell. The command adds the CA for your Windows user only, without an administrator prompt. Approve the Security Warning, then run doctor again to check the Windows store. Trust only the CA your own Lando setup created.
 
-From an elevated PowerShell prompt, change to the directory containing that `rootCA.pem`, or replace `rootCA.pem` below with its full Windows-accessible path. Trust only the CA generated by your own Lando setup:
-
-```powershell
-certutil -addstore -f "ROOT" rootCA.pem
-```
-
-Chrome and Edge trust the Windows store immediately. Firefox uses its own store, so import the same `rootCA.pem` in `about:preferences#privacy`.
+Edge and Chrome use the Windows store right away. Firefox on Windows may use its own store; if it still warns, import the same `rootCA.pem` in `about:preferences#privacy`.
 
 You do not need a Windows Lando install for this CA step. Native Windows binaries are a separate install path.
+
+## Debug PHP from a Windows IDE
+
+When PhpStorm or VS Code runs on Windows and the app runs in this distro, Xdebug must reach the Windows listener, not only the WSL VM. After setup, from the app directory:
+
+```sh
+lando config set debugger.host windows
+lando doctor
+lando start
+lando xdebug status
+```
+
+`windows` works on WSL 2 NAT networking. Other modes need an explicit IPv4 or IPv6 address instead. Allow inbound TCP 9003 on Windows with an elevated PowerShell rule, then follow [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx#reach-a-windows-ide-from-wsl).
+
+Doctor's `debugger-host` check reports configuration and Windows host discovery, not IDE reachability. Leaving `debugger.host` unset keeps the provider's host gateway even if doctor discovers a Windows address. To test the listener from the PHP service, start your IDE's debug listener and run explicit `lando xdebug status`. A reachable TCP listener does not prove a DBGp debug session; verify a breakpoint too. A failed connection prints its reason and conditional guidance without failing the status command.
 
 ## Verify
 

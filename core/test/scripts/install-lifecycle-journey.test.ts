@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
-import { renderInstallLifecycleWorkflow } from "../../../scripts/build-install-lifecycle-journey-workflow.ts";
 import { prepareLifecycleDistribution } from "../../../scripts/install-lifecycle-journey-install.ts";
 import {
   type LifecycleActions,
@@ -217,9 +216,11 @@ const Workflow = Schema.Struct({
 });
 
 describe("trusted install lifecycle evidence workflow", () => {
-  test("never admits PR or non-main dispatch code to any runner", () => {
-    // Given the emitted workflow contract.
-    const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(renderInstallLifecycleWorkflow()));
+  const workflowPath = resolve(import.meta.dirname, "../../../.github/workflows/install-lifecycle.yml");
+
+  test("never admits PR or non-main dispatch code to any runner", async () => {
+    // Given the committed workflow contract.
+    const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(await Bun.file(workflowPath).text()));
     // When each job's trust condition is evaluated for event/ref combinations.
     for (const job of Object.values(workflow.jobs)) {
       const allowed = new Function("github", `return (${job.if});`);
@@ -237,29 +238,24 @@ describe("trusted install lifecycle evidence workflow", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   });
 
-  test("runs precisely Ubuntu24.04 and existing Windows virtualization cells with required evidence", async () => {
-    // Given the generated workflow.
-    const rendered = renderInstallLifecycleWorkflow();
-    const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(rendered));
+  test("runs precisely the Ubuntu 24.04 linux-x64 cell with required evidence", async () => {
+    // Given the committed workflow.
+    const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(await Bun.file(workflowPath).text()));
     // When lifecycle jobs are selected.
     const jobs = Object.entries(workflow.jobs).filter(([name]) => name.startsWith("install-lifecycle-"));
-    // Then both cells drive the real script and require evidence even on failure.
+    // Then the Linux cell drives the real script and requires evidence even on failure.
     expect(jobs.map(([name, job]) => [name, job["runs-on"]])).toEqual([
       ["install-lifecycle-linux-x64", "ubuntu-24.04"],
-      ["install-lifecycle-windows-x64", ["self-hosted", "lando-virt", "Windows", "X64"]],
     ]);
     for (const [, job] of jobs) {
       expect(
         job.steps.some((step) => step.run?.includes("scripts/install-lifecycle-journey.ts --binary")),
       ).toBe(true);
-      expect(job.steps.find((step) => step.uses === "actions/upload-artifact@v6")).toMatchObject({
+      expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({
         if: "always()",
         with: { "if-no-files-found": "error" },
       });
       expect(job.steps.some((step) => step.run?.includes("poweroff"))).toBe(false);
     }
-    expect(
-      await Bun.file(resolve(import.meta.dirname, "../../../.github/workflows/install-lifecycle.yml")).text(),
-    ).toBe(rendered);
   });
 });

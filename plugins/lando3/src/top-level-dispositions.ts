@@ -64,15 +64,17 @@ export const TOP_LEVEL_DISPOSITIONS: Readonly<Record<string, Disposition>> = {
   proxyCustom: managed,
   networkBridge: managed,
   networkLimit: managed,
-  engineConfig: managed,
+  engineConfig: equivalent(
+    "the docker provider's engine with DOCKER_HOST (tcp://<host>:<port>) or a Docker context; for an engine that requires TLS client certificates, also set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory holding ca.pem, cert.pem, and key.pem",
+  ),
   dockerBin: managed,
   orchestratorVersion: managed,
   orchestratorBin: managed,
   composeBin: managed,
   orchestratorSeparator: managed,
   dockerSupportedVersions: managed,
-  appEnv: globalMap("appEnv", "environment"),
-  appLabels: globalMap("appLabels", "labels"),
+  appEnv: globalMap("serviceDefaults.environment", "environment"),
+  appLabels: globalMap("serviceDefaults.labels", "labels"),
   maxKeyWarning: managed,
   disablePlugins: managed,
   pluginConfig: registry,
@@ -137,6 +139,24 @@ export const TOP_LEVEL_DISPOSITIONS: Readonly<Record<string, Disposition>> = {
 
 export const hasTopLevelDisposition = (key: string): boolean => Object.hasOwn(TOP_LEVEL_DISPOSITIONS, key);
 
+export const orphanConfigDiagnostic = (
+  merged: MergedLegacyValue | undefined,
+  fallback: ConfigTranslateSourceId,
+): ReadonlyArray<ConfigTranslateDiagnostic> => {
+  if (merged?.kind !== "mapping" || !merged.entries.has("config")) return [];
+  const occurrence = occurrencesAt(merged, ["config"]).at(-1);
+  return [
+    {
+      kind: "unsupported",
+      sourceId: occurrence?.sourceId ?? fallback,
+      keyPath: ["config"],
+      ...spanOf(occurrence),
+      message: "config has no Lando 3 recipe to apply to.",
+      remediation: "Add a recipe, or remove config and author the Lando 4 services directly.",
+    },
+  ];
+};
+
 export const unknownKeyDiagnostics = (
   unknownKeys: readonly Lando3Path[],
   merged: MergedLegacyValue | undefined,
@@ -146,13 +166,15 @@ export const unknownKeyDiagnostics = (
     .filter((path) => !(path.length === 1 && typeof path[0] === "string" && hasTopLevelDisposition(path[0])))
     .map((keyPath) => {
       const occurrence = occurrencesAt(merged, keyPath).at(-1);
+      const authoredPath = occurrence?.keyPath ?? keyPath;
+      const displayPath = formatPath(authoredPath);
       return {
         kind: "dropped" as const,
         sourceId: occurrence?.sourceId ?? fallback,
-        keyPath: [...keyPath],
+        keyPath: [...authoredPath],
         ...spanOf(occurrence),
-        message: `${formatPath(keyPath)} is not a Lando 3 key and was ignored by Lando 3 as well.`,
-        remediation: `Remove ${formatPath(keyPath)}, or author the Lando 4 value you intended.`,
+        message: `${displayPath} is not a Lando 3 key and was ignored by Lando 3 as well.`,
+        remediation: `Remove ${displayPath}, or author the Lando 4 value you intended.`,
       };
     });
 

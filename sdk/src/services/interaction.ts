@@ -1,7 +1,6 @@
 import { Context, type Effect, type Redacted, type Scope } from "effect";
 
 import type {
-  ChoicesUnavailableError,
   InteractionCancelledError,
   InteractionRequiredError,
   InteractionUnavailableError,
@@ -14,8 +13,27 @@ export type InteractionError =
   | InteractionRequiredError
   | PromptValidationError
   | InteractionCancelledError
-  | ChoicesUnavailableError
   | InteractionUnavailableError;
+
+/**
+ * Classify an interaction failure for a confirmation prompt: a prompt that
+ * could not be presented is `"non-interactive"`; a cancelled or invalid
+ * answer is `"declined"`.
+ */
+export const interactionErrorConfirmationReason = (
+  error: InteractionError,
+): "declined" | "non-interactive" => {
+  switch (error._tag) {
+    case "InteractionRequiredError":
+    case "InteractionUnavailableError":
+      return "non-interactive";
+    case "InteractionCancelledError":
+    case "PromptValidationError":
+      return "declined";
+    default:
+      return error satisfies never;
+  }
+};
 
 type PromptScalar = string | number | boolean;
 

@@ -3,10 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Effect, Result } from "effect";
-
 import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
 import { resolveServiceConfigSources } from "../../src/planner/service-config-files.ts";
 
 const sha256 = (bytes: string | Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -91,7 +89,7 @@ describe("service config file sources", () => {
       expect(result.failure.issues.map((issue) => formatValidationIssuePath(issue.path))).toContain(
         `services.database.config.${key}`,
       );
-      expect(result.failure.file).toBe(`${appRoot}/.lando.yml`);
+      expect(result.failure.file).toBe(appRoot);
       expect(result.failure.message).toContain(`services.database.config.${key}`);
       expect(result.failure.issues.every((issue) => !issue.message.startsWith("services."))).toBe(true);
     }

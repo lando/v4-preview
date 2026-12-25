@@ -1,30 +1,55 @@
 import { dirname } from "node:path";
-
-import { Effect, Schema } from "effect";
-
-import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { LandofileShape, type LandofileShape as LandofileShapeType } from "@lando/sdk/schema";
-import { type GlobalAppPaths, GlobalAppService } from "@lando/sdk/services";
-
-import { editorFailedError, noEditorError, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
+import { describeConfigKey } from "@lando/engine/config-write/key-schema";
+import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
+import { selectConfigValue } from "@lando/engine/config-write/selector";
+import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
-import { readGlobalLandofile } from "@lando/engine/operations/global-plan";
-import { validationIssue } from "@lando/sdk/schema";
+import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
+import type { GlobalMutationServices } from "@lando/engine/global-app/placement";
+import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
+import { LandofileWriteValidationError } from "@lando/sdk/errors";
+import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
+import { GlobalAppService } from "@lando/sdk/services";
+import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
+import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
-import { renderConfigWriteResult } from "../config-write-render";
+import { CliInvocation } from "../../../runtime/invocation-context";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  uiDocumentResult,
+} from "../../renderer-boundary";
+import { presentConfigKeyDescription } from "../config-key-render";
+import { presentConfigWriteResult } from "../config-write-render";
+import { formatResolvedLandofileYaml } from "../config-yaml";
+import { countFooter } from "../panel-counts";
 import {
   compileGlobalConfigDocument,
-  decodeGlobalConfigDocument,
-  parseGlobalTree,
-  readGlobalText,
-  requireMutableGlobalLandofile,
-  writeGlobalText,
+  globalConfigDocument,
+  globalConfigStore,
+  type requireMutableGlobalLandofile,
 } from "./global-config-document";
+import type {
+  GlobalConfigResult,
+  GlobalConfigViewResultSchema,
+  GlobalConfigWriteResultSchema,
+} from "./global-config-result";
 
-export type GlobalConfigSubcommand = "view" | "set" | "unset" | "edit" | "validate";
+export const GLOBAL_CONFIG_SUBCOMMANDS = [
+  "view",
+  "get",
+  "set",
+  "unset",
+  "edit",
+  "validate",
+  "describe",
+] as const;
+export type GlobalConfigSubcommand = Exclude<(typeof GLOBAL_CONFIG_SUBCOMMANDS)[number], "describe">;
 
 export interface GlobalConfigOptions {
-  readonly subcommand?: GlobalConfigSubcommand;
+  /** `describe` is schema-only; `runGlobalConfig` dispatches it without the global app. */
+  readonly subcommand?: (typeof GLOBAL_CONFIG_SUBCOMMANDS)[number];
   readonly key?: string;
   readonly value?: string;
   readonly type?: ValueType;
@@ -36,133 +61,97 @@ export interface GlobalConfigOptions {
   readonly editorRunner?: EditorRunner;
 }
 
-export interface GlobalConfigResult {
-  readonly app?: string;
-  readonly source?: "global";
-  readonly materialized?: boolean;
-  readonly distLandofile?: string;
-  readonly userLandofile?: string;
-  readonly paths?: GlobalAppPaths;
-  readonly landofile?: LandofileShapeType;
-  readonly subcommand?: GlobalConfigSubcommand;
-  readonly key?: string;
-  readonly value?: unknown;
-  readonly changed?: boolean;
-  readonly dryRun?: boolean;
-  readonly valid?: boolean;
-  readonly issues?: ReadonlyArray<string>;
-  readonly filePath?: string;
-}
-
-export const GlobalAppPathsSchema = Schema.Struct({
-  root: Schema.String,
-  distLandofile: Schema.String,
-  userLandofile: Schema.String,
-});
-
-export const GlobalConfigResultSchema = Schema.Struct({
-  app: Schema.optionalKey(Schema.String),
-  source: Schema.optionalKey(Schema.Literal("global")),
-  materialized: Schema.optionalKey(Schema.Boolean),
-  distLandofile: Schema.optionalKey(Schema.String),
-  userLandofile: Schema.optionalKey(Schema.String),
-  paths: Schema.optionalKey(GlobalAppPathsSchema),
-  landofile: Schema.optionalKey(LandofileShape),
-  subcommand: Schema.optionalKey(Schema.Literals(["view", "set", "unset", "edit", "validate"])),
-  key: Schema.optionalKey(Schema.String),
-  value: Schema.optionalKey(Schema.Unknown),
-  changed: Schema.optionalKey(Schema.Boolean),
-  dryRun: Schema.optionalKey(Schema.Boolean),
-  valid: Schema.optionalKey(Schema.Boolean),
-  issues: Schema.optionalKey(Schema.Array(Schema.String)),
-  filePath: Schema.optionalKey(Schema.String),
-});
-
-type GlobalConfigReadError = Effect.Error<ReturnType<typeof readGlobalLandofile>>;
+type GlobalConfigReadError = Effect.Error<
+  ReturnType<typeof readGlobalLandofile | typeof registerResolvedLandofileRedaction>
+>;
 type GlobalConfigWriteError =
+  | import("@lando/sdk/errors").GlobalAppError
+  | import("@lando/sdk/errors").ConfigWriteConflictError
   | Effect.Error<ReturnType<typeof compileGlobalConfigDocument>>
   | Effect.Error<ReturnType<typeof requireMutableGlobalLandofile>>;
 
-type GlobalConfigServices = Effect.Services<ReturnType<typeof readGlobalLandofile>>;
+type GlobalConfigServices = Effect.Services<ReturnType<typeof readGlobalLandofile>> | GlobalMutationServices;
+type GlobalConfigWriteReturn = Effect.fn.Return<
+  Extract<typeof GlobalConfigWriteResultSchema.Type, { subcommand: "validate" }>,
+  GlobalConfigWriteError,
+  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>>
+>;
+type GlobalConfigMutationReturn = Effect.fn.Return<
+  Exclude<typeof GlobalConfigWriteResultSchema.Type, { subcommand: "validate" }>,
+  GlobalConfigWriteError,
+  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>> | GlobalMutationServices
+>;
 
-const emptyGlobalLandofile: LandofileShapeType = { name: "global", runtime: 4, services: {} };
+const emptyGlobalLandofile: LandofileShape = { name: "global", runtime: 4, services: {} };
 
 export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
   options: GlobalConfigOptions,
   filePath: string,
-): Effect.fn.Return<
-  GlobalConfigResult,
-  GlobalConfigWriteError,
-  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>>
-> {
-  yield* requireMutableGlobalLandofile(filePath, "set");
+): GlobalConfigMutationReturn {
   const key = options.key ?? options.path;
   const raw = options.value;
   if (key === undefined || raw === undefined) {
     return yield* Effect.fail(
       new LandofileWriteValidationError({
-        message: "`meta global config set` requires a <key.path> and a <value>.",
+        message: "`lando global:config set` requires a <key.path> and a <value>.",
         file: filePath,
         issues: [validationIssue([], "Missing key path or value.")],
-        remediation: "Usage: `lando meta global config set <key.path> <value> [--type ...]`.",
+        remediation: "Usage: `lando global:config set <key.path> <value> [--type ...]`.",
       }),
     );
   }
-  const outcome = yield* runSetVerb({
-    file: filePath,
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(
+    globalConfigStore(filePath, "set"),
+    { verb: "set", dryRun },
+    (attempt) =>
+      runSetVerb({ ...globalConfigDocument(filePath, "set", attempt), key, raw, type: options.type, dryRun }),
+  );
+  return {
+    subcommand: "set",
     key,
-    raw,
-    type: options.type,
-    dryRun: options.dryRun === true,
-    readText: readGlobalText(filePath),
-    parse: (text) => parseGlobalTree(filePath, text),
-    editCommand: "lando global:config edit",
-    decode: decodeGlobalConfigDocument(filePath),
-    writeText: writeGlobalText,
-  });
-  return { subcommand: "set", key, value: outcome.value, changed: true, dryRun: outcome.dryRun, filePath };
+    value: outcome.value,
+    affectedPaths: outcome.affectedPaths,
+    changed: outcome.changed,
+    dryRun: outcome.dryRun,
+    filePath,
+  };
 });
 
 export const globalConfigUnset = Effect.fn("GlobalConfig.unset")(function* (
   options: GlobalConfigOptions,
   filePath: string,
-): Effect.fn.Return<
-  GlobalConfigResult,
-  GlobalConfigWriteError,
-  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>>
-> {
-  yield* requireMutableGlobalLandofile(filePath, "unset");
+): GlobalConfigMutationReturn {
   const key = options.key ?? options.path;
   if (key === undefined) {
     return yield* Effect.fail(
       new LandofileWriteValidationError({
-        message: "`meta global config unset` requires a <key.path>.",
+        message: "`lando global:config unset` requires a <key.path>.",
         file: filePath,
         issues: [validationIssue([], "Missing key path.")],
-        remediation: "Usage: `lando meta global config unset <key.path>`.",
+        remediation: "Usage: `lando global:config unset <key.path>`.",
       }),
     );
   }
-  const outcome = yield* runUnsetVerb({
-    file: filePath,
+  const dryRun = options.dryRun === true;
+  const outcome = yield* mutateConfig(
+    globalConfigStore(filePath, "unset"),
+    { verb: "unset", dryRun },
+    (attempt) => runUnsetVerb({ ...globalConfigDocument(filePath, "unset", attempt), key, dryRun }),
+  );
+  return {
+    subcommand: "unset",
     key,
-    dryRun: options.dryRun === true,
-    readText: readGlobalText(filePath),
-    parse: (text) => parseGlobalTree(filePath, text),
-    editCommand: "lando global:config edit",
-    decode: decodeGlobalConfigDocument(filePath),
-    writeText: writeGlobalText,
-  });
-  return { subcommand: "unset", key, changed: outcome.changed, dryRun: outcome.dryRun, filePath };
+    affectedPaths: outcome.affectedPaths,
+    changed: outcome.changed,
+    dryRun: outcome.dryRun,
+    filePath,
+  };
 });
 
 export const globalConfigValidate = Effect.fn("GlobalConfig.validate")(function* (
   filePath: string,
-): Effect.fn.Return<
-  GlobalConfigResult,
-  GlobalConfigWriteError,
-  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>>
-> {
+): GlobalConfigWriteReturn {
   yield* compileGlobalConfigDocument(filePath);
   return { subcommand: "validate", valid: true, issues: [], filePath };
 });
@@ -170,72 +159,119 @@ export const globalConfigValidate = Effect.fn("GlobalConfig.validate")(function*
 export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   options: GlobalConfigOptions,
   filePath: string,
-): Effect.fn.Return<
-  GlobalConfigResult,
-  GlobalConfigWriteError,
-  Effect.Services<ReturnType<typeof compileGlobalConfigDocument>>
-> {
-  yield* requireMutableGlobalLandofile(filePath, "edit");
-  const content = yield* readGlobalText(filePath);
-  const seeded = content.trim() === "" ? "name: global\nruntime: 4\n" : content;
+): GlobalConfigMutationReturn {
+  const env = (yield* CliInvocation).env;
   const runner =
     options.editorRunner ??
     createDefaultEditorRunner(
       options.editor === undefined
-        ? {}
-        : { env: { ...process.env, EDITOR: options.editor, VISUAL: options.editor } },
+        ? { env }
+        : { env: { ...env, EDITOR: options.editor, VISUAL: options.editor } },
     );
-  const edited = yield* Effect.promise(() =>
-    runner({ name: "lando-global-config", content: seeded, cwd: dirname(filePath) }),
+  const dryRun = options.dryRun === true;
+  const outcome = yield* editConfig(
+    globalConfigStore(filePath, "edit"),
+    {
+      dryRun,
+      openEditor: (text) =>
+        runner({
+          name: "lando-global-config",
+          content: text.trim() === "" ? "name: global\nruntime: 4\n" : text,
+          cwd: dirname(filePath),
+        }),
+    },
+    (attempt) => {
+      const { edited } = attempt;
+      return runEditVerb({
+        ...globalConfigDocument(filePath, "edit", attempt),
+        dryRun,
+        openEditor: edited === undefined ? undefined : () => Effect.succeed(edited),
+      });
+    },
   );
-  if (edited.kind === "no-editor") {
-    return yield* Effect.fail(noEditorError(filePath));
+  return { subcommand: "edit", ...outcome, filePath };
+});
+
+export const presentGlobalConfigResult = (
+  result: GlobalConfigResult,
+  _format: "json" | "table" = "table",
+): UiDocumentResult | string => {
+  void _format;
+  if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
+  if (result.subcommand === "get" || "path" in result) {
+    const { value } = result;
+    if (value === undefined) return "";
+    return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
   }
-  if (edited.kind === "failed") {
-    return yield* Effect.fail(
-      editorFailedError(
-        filePath,
-        edited.reason,
-        "Re-run `lando meta global config edit` after resolving the editor error.",
-      ),
+  if (result.subcommand !== undefined) {
+    return (
+      presentConfigWriteResult({
+        file: result.filePath,
+        subcommand: result.subcommand,
+        key: "key" in result ? result.key : undefined,
+        changed: "changed" in result ? result.changed : undefined,
+        affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
+        dryRun: "dryRun" in result ? result.dryRun : undefined,
+        merged: "merged" in result ? result.merged : undefined,
+        editSavedLabel: "global-app Landofile",
+        value: "value" in result ? result.value : undefined,
+      }) ?? ""
     );
   }
-  yield* compileGlobalConfigDocument(filePath, edited.content);
-  yield* writeGlobalText(filePath, edited.content);
-  return { subcommand: "edit", changed: true, valid: true, filePath };
-});
+  const services = Object.keys(result.landofile.services ?? {});
+  const sourceLabel = result.materialized ? "generated" : "not installed";
+  const kv: UiKvItem[] = [
+    { label: "App", value: result.app },
+    { label: "Source", value: sourceLabel, tone: result.materialized ? "ok" : "skipped" },
+    { label: "Dist", value: result.distLandofile },
+    { label: "Overlay", value: result.userLandofile },
+    services.length === 0
+      ? { label: "Services", value: "(none)", muted: true }
+      : { label: "Services", value: services.join(", ") },
+  ];
+  const sections: UiSection[] = [];
+  if (result.materialized) {
+    const yaml = formatResolvedLandofileYaml(result.landofile);
+    if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
+  }
+  return uiDocumentResult(
+    uiDocument({
+      title: "Global config",
+      tone: "info",
+      blocks: [uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+      ...countFooter(services.length, "service"),
+    }),
+    () =>
+      [
+        `app\t${result.app}`,
+        `source\t${sourceLabel}`,
+        `dist\t${result.distLandofile}`,
+        `overlay\t${result.userLandofile}`,
+        `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
+      ].join("\n"),
+  );
+};
 
 export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
-  _format: "json" | "table" = "table",
-): string => {
-  void _format;
-  const writeResult = renderConfigWriteResult({
-    file: result.filePath ?? "",
-    subcommand: result.subcommand,
-    key: result.key,
-    changed: result.changed,
-    dryRun: result.dryRun,
-    editSavedLabel: "global-app Landofile",
-    value: result.value,
-  });
-  if (writeResult !== undefined) return writeResult;
-  const services = Object.keys(result.landofile?.services ?? {});
-  return [
-    `app\t${result.app ?? ""}`,
-    `source\t${result.materialized === true ? "generated" : "not installed"}`,
-    `dist\t${result.distLandofile ?? ""}`,
-    `overlay\t${result.userLandofile ?? ""}`,
-    `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
-  ].join("\n");
-};
+  format: "json" | "table" = "table",
+  ctx?: RenderContext,
+): string => renderDocumentOrText(presentGlobalConfigResult(result, format), ctx);
+
+/** Describes a global Landofile key from the Landofile schema; reads no global app state. */
+export const describeGlobalConfig = (options: Pick<GlobalConfigOptions, "key" | "path">) =>
+  describeConfigKey("global", options.key ?? options.path).pipe(
+    Effect.map((description) => ({ subcommand: "describe" as const, ...description })),
+  );
 
 const globalConfigView = Effect.fnUntraced(function* (): Effect.fn.Return<
-  GlobalConfigResult,
+  typeof GlobalConfigViewResultSchema.Type,
   GlobalConfigReadError,
   GlobalConfigServices
 > {
   const loaded = yield* readGlobalLandofile();
+  if (loaded.materialized) yield* registerResolvedLandofileRedaction(loaded.landofile);
   const { paths } = loaded;
   const landofile = loaded.materialized ? loaded.landofile.document : emptyGlobalLandofile;
 
@@ -251,14 +287,37 @@ const globalConfigView = Effect.fnUntraced(function* (): Effect.fn.Return<
 });
 
 export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
-  options: GlobalConfigOptions = {},
+  options: GlobalConfigOptions & { readonly subcommand?: GlobalConfigSubcommand } = {},
 ): Effect.fn.Return<
-  GlobalConfigResult,
+  Exclude<GlobalConfigResult, { subcommand: "describe" }>,
   GlobalConfigReadError | GlobalConfigWriteError,
   GlobalConfigServices
 > {
   const subcommand = options.subcommand ?? "view";
-  if (subcommand === "view") return yield* globalConfigView();
+  if (subcommand === "view") {
+    const view = yield* globalConfigView();
+    if (options.path === undefined) return view;
+    const value = yield* Effect.fromResult(
+      selectConfigValue(view.landofile, options.path, view.userLandofile),
+    );
+    return { source: "global", path: options.path, ...(value === undefined ? {} : { value }) };
+  }
+  if (subcommand === "get") {
+    const key = options.key ?? options.path;
+    if (key === undefined) {
+      return yield* Effect.fail(
+        new LandofileWriteValidationError({
+          message: "`lando global:config get` requires a selector.",
+          file: "",
+          issues: [validationIssue([], "Missing key path.")],
+          remediation: "Usage: `lando global:config get <key.path>`.",
+        }),
+      );
+    }
+    const { landofile, userLandofile } = yield* globalConfigView();
+    const value = yield* Effect.fromResult(selectConfigValue(landofile, key, userLandofile));
+    return { subcommand, key, ...(value === undefined ? {} : { value }) };
+  }
   let filePath = options.userLandofilePath;
   if (filePath === undefined) {
     const globalApp = yield* GlobalAppService;
@@ -269,12 +328,6 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
   if (subcommand === "unset") return yield* globalConfigUnset(options, filePath);
   if (subcommand === "edit") return yield* globalConfigEdit(options, filePath);
   if (subcommand === "validate") return yield* globalConfigValidate(filePath);
-  return yield* Effect.fail(
-    new LandofileWriteValidationError({
-      message: `Unknown \`meta global config\` subcommand: "${subcommand}".`,
-      file: filePath,
-      issues: [validationIssue([], `Unsupported subcommand: "${subcommand}".`)],
-      remediation: "Usage: `lando meta global config [view|set|unset|edit|validate]`.",
-    }),
-  );
+  const exhaustive: never = subcommand;
+  return exhaustive;
 });

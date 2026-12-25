@@ -1,19 +1,16 @@
 import { Schema } from "effect";
 
 import { DeprecationNotice } from "./deprecation.ts";
-import { ChoicesFrom, PromptChoice, PromptType, PromptValidate } from "./prompt.ts";
-import { RecipeId, RecipeVersion } from "./recipe-identity.ts";
+import { PromptChoice, PromptType, PromptValidate } from "./prompt.ts";
+import { RecipeId, RecipeOptionValue, RecipeVersion } from "./recipe-identity.ts";
 import { RecipeMigration, RecipeSnapshot } from "./recipe-snapshot.ts";
+import type { RecipeSource } from "./recipe-source.ts";
 
 export { RecipeId, RecipeVersion } from "./recipe-identity.ts";
 
 /** Recipe-prompt type — the generalized {@link PromptType} vocabulary. */
 export const RecipePromptType = PromptType;
 export type RecipePromptType = PromptType;
-
-/** Dynamic-choices source — the generalized {@link ChoicesFrom}. */
-export const RecipeChoicesFrom = ChoicesFrom;
-export type RecipeChoicesFrom = ChoicesFrom;
 
 /** Recipe-prompt choice — the generalized {@link PromptChoice}. */
 export const RecipePromptChoice = PromptChoice;
@@ -23,43 +20,13 @@ export type RecipePromptChoice = PromptChoice;
 export const RecipePromptValidate = PromptValidate;
 export type RecipePromptValidate = PromptValidate;
 
-/**
- * Where a secret answer is allowed to go. A prompt declares exactly one:
- * either the answer is an existing stored-secret reference recorded into the
- * named field, or it is delivered once at init time to a single named sink.
- * There is no third option, and neither form lets a raw value reach a
- * template, argv, an emitted file, provenance, or a diagnostic.
- */
-export const RecipeSecretDisposition = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("secret-store").annotate({
-      description: "Record an existing stored-secret reference instead of a value.",
-    }),
-    field: Schema.String.pipe(Schema.check(Schema.isMinLength(1))).annotate({
-      description: "Field that receives the approved stored-secret reference.",
-    }),
+/** The approved stored-secret reference destination for a recipe prompt. */
+export const RecipeSecretDisposition = Schema.Struct({
+  kind: Schema.Literal("secret-store"),
+  field: Schema.String.pipe(Schema.check(Schema.isMinLength(1))).annotate({
+    description: "Field that receives the approved stored-secret reference.",
   }),
-  Schema.Struct({
-    kind: Schema.Literal("init-only").annotate({
-      description: "Deliver the answer once to a named init-only sink and never persist it.",
-    }),
-    sink: Schema.Union([
-      Schema.Struct({
-        kind: Schema.Literal("stdin").annotate({
-          description: "Deliver on the post-init action's standard input.",
-        }),
-      }),
-      Schema.Struct({
-        kind: Schema.Literal("secretEnv").annotate({
-          description: "Deliver as one named post-init secret environment variable.",
-        }),
-        name: Schema.String.pipe(Schema.check(Schema.isMinLength(1))).annotate({
-          description: "Secret environment variable name receiving the answer.",
-        }),
-      }),
-    ]).annotate({ description: "The single init-only sink this answer may reach." }),
-  }),
-]);
+});
 export type RecipeSecretDisposition = typeof RecipeSecretDisposition.Type;
 
 /** Recipe prompt — {@link PromptSpec} fields plus the recipe-only `when:`/`deprecated:` keys. */
@@ -67,11 +34,10 @@ export const RecipePrompt = Schema.Struct({
   name: Schema.String,
   type: PromptType,
   message: Schema.String,
-  default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  default: Schema.optionalKey(RecipeOptionValue),
   when: Schema.optionalKey(Schema.String),
   validate: Schema.optionalKey(PromptValidate),
   choices: Schema.optionalKey(Schema.Array(PromptChoice)),
-  choicesFrom: Schema.optionalKey(ChoicesFrom),
   deprecated: Schema.optionalKey(DeprecationNotice),
   disposition: Schema.optionalKey(
     RecipeSecretDisposition.annotate({
@@ -108,26 +74,6 @@ export const RecipePrompt = Schema.Struct({
 );
 export type RecipePrompt = typeof RecipePrompt.Type;
 
-/** Binding that names which secret prompt feeds an init-only sink. Values never appear. */
-const RecipeSecretSinkBinding = Schema.Struct({
-  prompt: Schema.String.pipe(Schema.check(Schema.isMinLength(1))).annotate({
-    description: "Secret prompt whose answer the resolver delivers to this sink.",
-  }),
-});
-
-const secretSinkFields = {
-  stdin: Schema.optionalKey(
-    RecipeSecretSinkBinding.annotate({
-      description: "Secret prompt delivered on this action's standard input.",
-    }),
-  ),
-  secretEnv: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.String).annotate({
-      description: "Secret environment variable name to the prompt whose answer fills it.",
-    }),
-  ),
-} as const;
-
 /** Authoring-only prompt drop — consumed by flatten on raw objects before RecipeManifest decode. */
 export const RecipePromptDrop = Schema.Struct({
   name: Schema.String.annotate({
@@ -145,118 +91,17 @@ export const RecipeFile = Schema.Struct({
   dest: Schema.String,
   when: Schema.optionalKey(Schema.String),
   mode: Schema.optionalKey(Schema.String),
-  template: Schema.optionalKey(Schema.Boolean),
-  engine: Schema.optionalKey(Schema.String),
 });
 export type RecipeFile = typeof RecipeFile.Type;
 
-/** Recipe post-init `gitInit` action. */
-export const RecipePostInitGitInit = Schema.Struct({
-  type: Schema.Literal("gitInit"),
-  when: Schema.optionalKey(Schema.String),
-});
-
-/** Recipe post-init `message` action. */
-export const RecipePostInitMessage = Schema.Struct({
-  type: Schema.Literal("message"),
-  text: Schema.String,
-  when: Schema.optionalKey(Schema.String),
-});
-
-/** Recipe post-init `command` action — canonical Lando id from the recipe allowlist. */
-export const RecipePostInitCommand = Schema.Struct({
-  type: Schema.Literal("command"),
-  cmd: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun install` — resolve `package.json` and write `node_modules/` in `cwd:`. */
-const RecipePostInitBunInstall = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("install"),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun script` — run a recipe-bundled `.bun.sh` script resolved under the recipe source tree. */
-const RecipePostInitBunScript = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("script"),
-  script: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun add` — add explicit packages across dependency categories. */
-const RecipePostInitBunAdd = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("add"),
-  dependencies: Schema.optionalKey(Schema.Array(Schema.String)),
-  devDependencies: Schema.optionalKey(Schema.Array(Schema.String)),
-  peerDependencies: Schema.optionalKey(Schema.Array(Schema.String)),
-  optionalDependencies: Schema.optionalKey(Schema.Array(Schema.String)),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun create` — run `bun create <template> <dest>` into a path under the recipe destination. */
-const RecipePostInitBunCreate = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("create"),
-  template: Schema.String,
-  dest: Schema.optionalKey(Schema.String),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun run` — run a `package.json#scripts` entry from `cwd:`. */
-const RecipePostInitBunRun = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("run"),
-  script: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** `bun x` — run a one-shot package via `bun x <spec> [argv...]` (bunx-equivalent). */
-const RecipePostInitBunX = Schema.Struct({
-  type: Schema.Literal("bun"),
-  verb: Schema.Literal("x"),
-  spec: Schema.String,
-  argv: Schema.optionalKey(Schema.Array(Schema.String)),
-  cwd: Schema.optionalKey(Schema.String),
-  when: Schema.optionalKey(Schema.String),
-  ...secretSinkFields,
-});
-
-/** Recipe post-init `bun` action — one of the supported verbs. */
-export const RecipePostInitBun = Schema.Union([
-  RecipePostInitBunInstall,
-  RecipePostInitBunScript,
-  RecipePostInitBunAdd,
-  RecipePostInitBunCreate,
-  RecipePostInitBunRun,
-  RecipePostInitBunX,
-]);
-export type RecipePostInitBun = typeof RecipePostInitBun.Type;
-
-/** Recipe post-init action — discriminated by `type`. */
-export const RecipePostInitAction = Schema.Union([
-  RecipePostInitGitInit,
-  RecipePostInitMessage,
-  RecipePostInitCommand,
-  RecipePostInitBun,
-]);
-export type RecipePostInitAction = typeof RecipePostInitAction.Type;
+/** A next-step message emitted after successful recipe publication. */
+export const RecipeMessage = Schema.Struct({
+  text: Schema.String.annotate({ description: "Next-step message shown after publication." }),
+  when: Schema.optionalKey(
+    Schema.String.annotate({ description: "Optional boolean condition over recipe options." }),
+  ),
+}).annotate({ identifier: "RecipeMessage", description: "A message emitted after recipe publication." });
+export type RecipeMessage = typeof RecipeMessage.Type;
 
 /** Recipe requires — supported pre-conditions. */
 export const RecipeRequires = Schema.Struct({
@@ -268,23 +113,37 @@ export type RecipeRequires = typeof RecipeRequires.Type;
 /** Recipe manifest — the parsed `recipe.yml`. */
 export const RecipeManifest = Schema.Struct({
   id: RecipeId,
-  title: Schema.String,
-  description: Schema.String,
+  title: Schema.String.annotate({ description: "Human-readable recipe title." }),
+  description: Schema.String.annotate({ description: "Short summary of what this recipe sets up." }),
   version: RecipeVersion,
   extends: Schema.optionalKey(
     Schema.String.annotate({
       description: "Parent recipe id or path flattened into this recipe before validation.",
     }),
   ),
-  deprecated: Schema.optionalKey(DeprecationNotice),
-  authors: Schema.optionalKey(Schema.Array(Schema.String)),
-  tags: Schema.optionalKey(Schema.Array(Schema.String)),
-  requires: Schema.optionalKey(RecipeRequires),
-  runs: Schema.optionalKey(Schema.Array(Schema.String)),
-  fetchAllowlist: Schema.optionalKey(Schema.Array(Schema.String)),
-  prompts: Schema.optionalKey(Schema.Array(RecipePrompt)),
-  files: Schema.optionalKey(Schema.Array(RecipeFile)),
-  postInit: Schema.optionalKey(Schema.Array(RecipePostInitAction)),
+  deprecated: Schema.optionalKey(DeprecationNotice).annotate({
+    description: "Optional deprecation notice for this recipe.",
+  }),
+  authors: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Recipe authors or maintainers.",
+  }),
+  tags: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Searchable classification tags for this recipe.",
+  }),
+  requires: Schema.optionalKey(RecipeRequires).annotate({
+    description: "Plugin and runtime requirements for this recipe.",
+  }),
+  prompts: Schema.optionalKey(Schema.Array(RecipePrompt)).annotate({
+    description: "Interactive prompts collected during recipe initialization.",
+  }),
+  files: Schema.optionalKey(Schema.Array(RecipeFile)).annotate({
+    description: "Files materialized when initializing from this recipe.",
+  }),
+  messages: Schema.optionalKey(
+    Schema.Array(RecipeMessage).annotate({
+      description: "Ordered next-step messages shown after publication.",
+    }),
+  ),
   snapshot: Schema.optionalKey(
     RecipeSnapshot.annotate({
       description:
@@ -296,11 +155,13 @@ export const RecipeManifest = Schema.Struct({
       description: "Ordered declarative edges from earlier versioned identities to this one.",
     }),
   ),
+}).annotate({
+  description: "Compiled runtime manifest describing a Lando recipe, its prompts, files, and snapshot.",
 });
 export type RecipeManifest = typeof RecipeManifest.Type;
 
 /** Author-facing recipe value — what a programmatic `recipe.ts` default-exports. */
-export type Recipe = RecipeManifest;
+export type Recipe = RecipeSource;
 
 /** Context passed to a `recipe.ts` factory. */
 export interface RecipeContext {

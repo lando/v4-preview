@@ -1,0 +1,9 @@
+id: lamp-drop-php
+title: Lamp without PHP choice
+description: Drops an option that lamp's config still reads.
+version: 0.1.0
+extends: lamp
+options:
+  php:
+    drop: true
+config:

@@ -1,0 +1,9 @@
+name: app-lifecycle-reset
+primary: web
+services:
+  web:
+    type: "node:22"
+  db:
+    type: mysql
+  cache:
+    type: redis

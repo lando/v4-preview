@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Layer, Schema } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -19,7 +17,13 @@ import {
   SecretStore,
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { DateTime, Effect, Layer, Schema } from "effect";
 
 import { infoForPlan } from "../../src/operations/info.ts";
 
@@ -35,42 +39,38 @@ const metadata = {
 const makeService = (
   environment: Readonly<Record<string, string>>,
   connection?: DatabaseConnection,
-): ServicePlan => ({
-  name: ServiceName.make("postgres"),
-  type: "postgres",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "postgres:16-alpine" },
-  command: ["postgres"],
-  environment,
-  ...(connection === undefined ? {} : { connection }),
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make("postgres"),
+    type: "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "postgres:16-alpine" },
+    command: ["postgres"],
+    environment,
+    ...(connection === undefined ? {} : { connection }),
+    mounts: [],
+    endpoints: [],
+    routes: [],
+    dependsOn: [],
+    hostAliases: [],
+    metadata,
+    extensions: {},
+  });
 
 const makePlan = (
   environment: Readonly<Record<string, string>>,
   connection?: DatabaseConnection,
 ): AppPlan => {
   const service = makeService(environment, connection);
-  return {
+  return makeAppPlanFixture({
     id: AppId.make("info-creds-app"),
     name: "info-creds-app",
     slug: "info-creds-app",
     root: AbsolutePath.make("/tmp/info-creds-app"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: service.name,
+  });
 };
 
 const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"] = { status: "unknown" }) => {
@@ -88,12 +88,8 @@ const provide = (plan: AppPlan, publications: ServiceRuntimeInfo["publications"]
   };
   return Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      appliedPlansFor: () => Effect.succeed([]),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
@@ -134,14 +130,14 @@ describe("infoForPlan creds from connection facts", () => {
         },
       };
       const base = makePlan(environment);
-      const service: ServicePlan = {
+      const service: ServicePlan = makeServicePlanFixture({
         ...makeService(environment, hasFacts ? facts : undefined),
         endpoints: [
-          { _tag: "published", protocol: "tcp", port: 5544, publication: { hostPort: 6543 } },
-          { _tag: "published", protocol: "tcp", port: 7777, publication: { hostPort: 5544 } },
-          { _tag: "published", protocol: "udp", port: 5544, publication: { hostPort: 6544 } },
+          { kind: "published", protocol: "tcp", port: 5544, publication: { hostPort: 6543 } },
+          { kind: "published", protocol: "tcp", port: 7777, publication: { hostPort: 5544 } },
+          { kind: "published", protocol: "udp", port: 5544, publication: { hostPort: 6544 } },
         ],
-      };
+      });
       const plan = { ...base, services: { postgres: service } };
       const storeCalls: string[] = [];
       const store = Layer.succeed(
@@ -184,7 +180,7 @@ describe("infoForPlan creds from connection facts", () => {
       );
       // Then only the matching container listener receives canonical, password-free facts.
       const urls = result.services[0]?.connections.flatMap((row) =>
-        row.binding === "assigned" ? [row.url, ...row.alternateUrls] : [],
+        row.binding === "assigned" && row.url !== undefined ? [row.url, ...row.alternateUrls] : [],
       );
       expect(urls).toEqual([
         hasFacts ? "postgresql://canonical%20user@postgres:5544/canonical%2Fdb" : "tcp://postgres:5544",
@@ -274,5 +270,88 @@ describe("infoForPlan creds from connection facts", () => {
 
     expect(result.services[0]?.creds).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(SECRET_VALUE);
+  });
+
+  test("shows a published default password and root password literal", async () => {
+    const result = await infoForEnvironment(
+      {},
+      {
+        ...connection,
+        creds: { user: "lando", database: "appdb", password: "lando", rootPassword: "landolando" },
+      },
+    );
+
+    expect(result.services[0]?.creds).toEqual({
+      user: "lando",
+      password: "lando",
+      database: "appdb",
+      rootPassword: "landolando",
+    });
+    const encoded = Schema.encodeSync(ServiceInfo)(Schema.decodeUnknownSync(ServiceInfo)(result.services[0]));
+    expect(encoded.creds).toEqual(result.services[0]?.creds);
+  });
+
+  test("masks a non-default literal and every deferred password descriptor", async () => {
+    const result = await infoForEnvironment(
+      {},
+      {
+        ...connection,
+        creds: {
+          user: "app",
+          database: "appdb",
+          password: "hunter2-not-default",
+          rootPassword: { _tag: "BoundText", parts: ["https://", { reference: "ROOT", encoding: "raw" }] },
+        },
+      },
+    );
+
+    expect(result.services[0]?.creds).toEqual({
+      user: "app",
+      password: REDACTED,
+      database: "appdb",
+      rootPassword: REDACTED,
+    });
+    expect(JSON.stringify(result)).not.toContain("hunter2-not-default");
+    expect(JSON.stringify(result)).not.toContain("ROOT");
+  });
+
+  test.each([
+    ["lando", "lando"],
+    ["sekret-not-default", REDACTED],
+  ] as const)("projects Redis nonSqlCreds password %s as %s", async (password, expected) => {
+    const service: ServicePlan = makeServicePlanFixture({
+      name: ServiceName.make("redis"),
+      type: "redis",
+      provider: providerId,
+      artifact: { kind: "ref", ref: "redis:7" },
+      command: ["redis-server"],
+      nonSqlCreds: { user: "default", password, database: "0" },
+    });
+    const plan = { ...makePlan({}), services: { redis: service }, primaryService: service.name };
+    const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
+
+    expect(result.services[0]?.creds).toEqual({
+      user: "default",
+      password: expected,
+      database: "0",
+    });
+    const encoded = Schema.encodeSync(ServiceInfo)(Schema.decodeUnknownSync(ServiceInfo)(result.services[0]));
+    expect(encoded.creds).toEqual(result.services[0]?.creds);
+  });
+
+  test("shows sqlite engine and path instead of empty server credentials", async () => {
+    const { connection: _connection, nonSqlCreds: _nonSqlCreds, ...base } = makeService({});
+    const service: ServicePlan = makeServicePlanFixture({
+      ...base,
+      name: ServiceName.make("appserver"),
+      type: "php:8.3",
+      sqlite: { path: "data/site.sqlite" },
+    });
+    const plan = { ...makePlan({}), services: { appserver: service }, primaryService: service.name };
+    const result = await Effect.runPromise(infoForPlan(plan).pipe(Effect.provide(provide(plan))));
+
+    expect(result.services[0]?.creds).toEqual({ engine: "sqlite", path: "data/site.sqlite" });
+    const encoded = Schema.encodeSync(ServiceInfo)(Schema.decodeUnknownSync(ServiceInfo)(result.services[0]));
+    expect(encoded.creds).toEqual({ engine: "sqlite", path: "data/site.sqlite" });
   });
 });

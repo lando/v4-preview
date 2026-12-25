@@ -11,14 +11,19 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Result } from "effect";
 import { routerEnabledFrom } from "../config/router-config.ts";
+import { isEphemeralStep } from "../operations/event-step-availability.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
+import { compileSecretFiles, plannedSecretFiles } from "./authored-secret-files.ts";
+import { buildSecretCapabilityErrors } from "./build-secret-capabilities.ts";
 import {
+  type ProviderAlternative,
   appFeatureCapabilityError,
   assertAuthoredNetworksSupported,
   assertComposeKnobsSupported,
@@ -30,18 +35,23 @@ import {
 import type { ResolvedLandofile } from "./event-set.ts";
 import { mergeComposeExtension } from "./extensions.ts";
 import { normalizeNetworks } from "./networks.ts";
+import { servicePullPolicy } from "./pull-policy.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import {
   agentSocketCapabilityErrors,
+  assertEphemeralStepsSupported,
   assertRouteNetworkingSupported,
+  assertServiceInitSupported,
+  mountResourceIntent,
   publicationCapabilityError,
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
 } from "./resource-capabilities.ts";
+import { secretFileCapabilityErrors } from "./secret-file-capabilities.ts";
 
 type CapabilityIssue = PlannerIssue & { readonly severity?: "error" | "warning" };
 
-const capabilityPath = (
+export const capabilityPath = (
   error: CapabilityError | PublicationUnsupportedError,
   resolution: ResolvedLandofile,
 ): ValidationIssuePath => {
@@ -58,7 +68,7 @@ const capabilityPath = (
     }
     if (error.key === "depends_on.*.restart") {
       const service = resolution.services.find((seed) => seed.name === error.service);
-      const dependency = service?.service.dependsOn?.find((entry) => entry.restart !== undefined);
+      const dependency = service?.service.depends_on?.find((entry) => entry.restart !== undefined);
       return dependency === undefined
         ? [...prefix, "depends_on"]
         : [...prefix, "depends_on", dependency.service, "restart"];
@@ -67,28 +77,33 @@ const capabilityPath = (
   }
   const field = {
     artifactBuild: "build",
+    artifactPull: "pull_policy",
     bindMounts: "appMount",
     persistentStorage: "storage",
     sharedCrossAppNetwork: "routes",
+    serviceInit: "init",
   }[error.capability];
   return field === undefined ? prefix : [...prefix, field];
 };
 
 export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(function* (
   resolution: ResolvedLandofile,
+  alternatives: ReadonlyArray<ProviderAlternative>,
 ): Effect.fn.Return<readonly CapabilityIssue[]> {
-  const { capabilities, provider, landofile } = resolution;
-  if (capabilities === undefined)
+  const { placement, provider, landofile } = resolution;
+  if (placement === undefined)
     return [
       {
         rule: "landofile.capability",
         severity: "warning",
         path: ["provider"],
-        message: `Provider ${provider} has no offline capability declaration; capability checks run at lando start.`,
+        message: `Provider ${provider} has no offline capability declaration; final planning and capability checks run at lando start.`,
         suggestion:
           "Install or select a provider with an offline capability declaration, or run lando start to check runtime capabilities.",
       },
     ];
+  const { capabilities } = placement;
+  const context = { provider, capabilities, alternatives };
   const issues: CapabilityIssue[] = [];
   const ssh = resolveSshAgentIntent({ landofile, globalConfig: resolution.globalConfig });
   const gpg = resolveGpgAgentIntent({ landofile, globalConfig: resolution.globalConfig });
@@ -115,11 +130,25 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     if (Predicate.isObject(compose))
       for (const [key, value] of Object.entries(compose)) {
         const services = { [name]: { name, extensions: { compose: { [key]: value } } } };
-        yield* check(assertComposeKnobsSupported(provider, capabilities, services));
-        yield* check(assertComposeServiceFieldsSupported(provider, capabilities, services));
-        yield* check(assertComposePreservedPathsSupported(provider, capabilities, services));
+        yield* check(assertComposeKnobsSupported(context, services));
+        yield* check(assertComposeServiceFieldsSupported(context, services));
+        yield* check(assertComposePreservedPathsSupported(context, services));
       }
     const config = seed.resolution.normalizedConfig;
+    yield* check(
+      assertServiceInitSupported(provider, capabilities, {
+        [name]: { name, init: config.init },
+      }),
+    );
+    if (config.init === undefined && capabilities.serviceInit !== true)
+      issues.push({
+        rule: "landofile.capability",
+        severity: "warning",
+        path: ["services", name, "init"],
+        message: `Provider ${provider} does not declare native init support; effective init for service ${name} depends on feature contributions.`,
+        suggestion:
+          "Final planning validates effective init after earlier lint errors are resolved. Set init: false to explicitly opt out, or select a provider with native init support.",
+      });
     const compiledMounts = compileAuthoredMounts(
       {
         appRoot: resolution.appRoot,
@@ -130,13 +159,31 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       config,
       seed.service.storage,
     );
-    const mounts = compiledMounts instanceof LandofileValidationError ? [] : compiledMounts;
+    const mounts = compiledMounts instanceof LandofileValidationError ? [] : compiledMounts.mounts;
+    const secretFiles = compileSecretFiles(
+      { appRoot: resolution.appRoot, serviceName: name },
+      landofile.secrets,
+      seed.service.secrets,
+    );
+    if (!(secretFiles instanceof LandofileValidationError))
+      for (const error of secretFileCapabilityErrors(context, {
+        [name]: { name, extensions: view.extensions, mounts, ...plannedSecretFiles(secretFiles) },
+      }))
+        record(error);
+    const buildSecrets = compileBuildSecrets(
+      { appRoot: resolution.appRoot, serviceName: name },
+      landofile.secrets,
+      seed.service.build,
+    );
+    if (!(buildSecrets instanceof LandofileValidationError))
+      for (const error of buildSecretCapabilityErrors(context, { [name]: { name, buildSecrets } }))
+        record(error);
     const projection = resolution.endpointProjection.services.get(seed.name);
     const endpoints = projection?.endpoints;
     const publicationError = publicationCapabilityError(provider, capabilities, {
       name,
       published:
-        endpoints?._tag === "Available" && endpoints.value.some((endpoint) => endpoint._tag === "published"),
+        endpoints?._tag === "Available" && endpoints.value.some((endpoint) => endpoint.kind === "published"),
     });
     if (publicationError !== undefined)
       record(publicationError, ["services", name, config.ports === undefined ? "endpoints" : "ports"]);
@@ -156,24 +203,22 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       gpgForward: gpg.forward && seed.resolution.base === "lando",
     }))
       record(error, error.feature === "lando.gpg-agent" ? ["gpgAgent", "forward"] : ["sshAgent"]);
+    const pullPolicy = servicePullPolicy(config);
+    const mountIntent = mountResourceIntent(mounts);
     for (const error of serviceResourceCapabilityErrors(provider, capabilities, {
       name,
-      bindMounts:
-        (seed.resolution.base === "lando" && config.appMount !== false) ||
-        mounts.some((mount) => mount.type === "bind"),
+      bindMounts: (seed.resolution.base === "lando" && config.appMount !== false) || mountIntent.bindMounts,
       artifactBuild: config.build !== undefined && isComposeBuild(config.build),
-      persistentStorage: mounts.some((mount) => mount.type === "volume"),
+      persistentStorage: mountIntent.persistentStorage,
+      ...(pullPolicy === undefined ? {} : { pullPolicy }),
     }))
       record(error);
   }
-  for (const key of ["configs", "secrets"] as const) {
-    if (landofile[key] !== undefined)
-      yield* check(
-        assertComposeProjectFieldsSupported(provider, capabilities, { compose: { [key]: landofile[key] } }),
-      );
-  }
+  if (landofile.configs !== undefined)
+    yield* check(assertComposeProjectFieldsSupported(context, { compose: { configs: landofile.configs } }));
   const normalized = yield* normalizeNetworks({
     landofile,
+    provenance: resolution.provenance,
     services: Object.fromEntries(resolution.services.map((seed) => [seed.name, seed.service])),
     appRoot: resolution.appRoot,
     perAppBridge: resolution.appSlug !== "global",
@@ -199,6 +244,13 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       capabilities,
       routerEnabledFrom(resolution.globalConfig?.router, landofile.router) &&
         [...resolution.routes.values()].some((routes) => (routes?.length ?? 0) > 0),
+    ),
+  );
+  yield* check(
+    assertEphemeralStepsSupported(
+      provider,
+      capabilities,
+      Object.values(landofile.events ?? {}).some((steps) => (steps ?? []).some(isEphemeralStep)),
     ),
   );
   for (const { feature } of resolution.endpointProjection.preparedApp.activations) {

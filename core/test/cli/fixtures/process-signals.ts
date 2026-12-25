@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AppPlanCacheWriter } from "@lando/engine/cache/service";
+import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
-import { withHostDumpCompression } from "@lando/sql/compression";
-import { Effect, Layer, Schema } from "effect";
-import { CommandWarnings } from "../../../src/cli/command-warnings";
+import { prepareDumpFile } from "@lando/sql/dump-file";
+import { Deferred, Effect, Layer, Schema } from "effect";
 import { runWithProcessAbortSignal } from "../../../src/cli/compiled-runtime";
 import { runWithProcessSignalReraise } from "../../../src/cli/process-signals";
 import { runWithRendererHandling } from "../../../src/cli/renderer-boundary";
@@ -47,13 +48,12 @@ try {
       const io = createBufferedRendererIO();
       const operation = Effect.scoped(
         Effect.gen(function* () {
-          const warnings = yield* Effect.serviceOption(CommandWarnings);
+          const warnings = yield* CommandWarnings;
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
               record("finalizing");
               yield* Effect.sleep(180);
-              if (warnings._tag === "Some")
-                yield* warnings.value.addFailureNotice("Cleanup receipt retained");
+              if (warnings !== undefined) yield* warnings.addFailureNotice("Cleanup receipt retained");
               record("finalized");
               if (mode === "cleanup-error") {
                 return yield* Effect.die(
@@ -77,21 +77,41 @@ try {
             );
             const dump = join(directory, "fixture.sql.gz");
             writeFileSync(dump, Bun.gzipSync("select 1;"));
-            return yield* withHostDumpCompression({
-              path: dump,
-              direction: "import",
-              compression: "gzip",
-              transfer: (workingPath) =>
-                Effect.sync(() =>
-                  record("ready", {
-                    pid: process.pid,
-                    workingPath,
-                    raw: process.stdin.isRaw,
-                  }),
-                ).pipe(Effect.andThen(Effect.never)),
-            });
+            return yield* Effect.scoped(
+              prepareDumpFile({
+                file: dump,
+                stagingDir: join(directory, "staging"),
+                privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+              }).pipe(
+                Effect.flatMap((prepared) =>
+                  Effect.sync(() =>
+                    record("ready", {
+                      pid: process.pid,
+                      workingPath: prepared.path,
+                      raw: process.stdin.isRaw,
+                    }),
+                  ),
+                ),
+                Effect.andThen(Effect.never),
+              ),
+            );
           }
           record("ready", { pid: process.pid });
+          if (mode === "cache-wait" || mode === "cache-drain") {
+            const writer = yield* AppPlanCacheWriter;
+            const pending = yield* Deferred.make<void>();
+            yield* writer.submit(
+              join(directory, "plan.bin"),
+              Deferred.succeed(pending, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Effect.sync(() => record("cache-write-canceled"))),
+              ),
+            );
+            yield* Deferred.await(pending);
+            record("cache-write-started");
+            if (mode === "cache-wait") return yield* Effect.never;
+            return {};
+          }
           if (mode === "complete" || mode === "ignored") {
             yield* Effect.sleep(350);
             return {};
@@ -104,13 +124,13 @@ try {
       );
       const runtime = Layer.effectDiscard(
         Effect.gen(function* () {
-          yield* Effect.addFinalizer(() =>
+          yield* Effect.addFinalizer((exit) =>
             Effect.gen(function* () {
               if (mode.startsWith("boot")) {
                 record("runtime-finalizing");
                 yield* Effect.sleep(180);
               }
-              record("runtime-finalized");
+              record("runtime-finalized", exit._tag);
               if (mode === "boot-cleanup-error") {
                 return yield* Effect.die(
                   new CleanupError({
@@ -126,7 +146,7 @@ try {
             return yield* Effect.never;
           }
         }),
-      );
+      ).pipe(Layer.provideMerge(AppPlanCacheWriter.layer));
       await runWithRendererHandling(operation, {
         runtime,
         signal,

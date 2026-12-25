@@ -4,6 +4,8 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   AppId,
+  SNAPSHOT_INFO_VERSION,
+  ServiceName,
   type SnapshotHandle,
   SnapshotInfo,
   appIdentityKey,
@@ -185,7 +187,12 @@ test.each(["version", "json", "schema", "owner-hash", "owner-path", "store", "id
                   : data;
       const path = join(f.paths.ownerSnapshotsDir(f.owner.ownerKey), store.store, "snapshot.json");
       const bytes =
-        kind === "json" ? "broken" : JSON.stringify({ version: kind === "version" ? 2 : 1, data: modified });
+        kind === "json"
+          ? "broken"
+          : JSON.stringify({
+              version: kind === "version" ? SNAPSHOT_INFO_VERSION + 1 : SNAPSHOT_INFO_VERSION,
+              data: modified,
+            });
       await writeFile(path, bytes);
       // When scanning the catalog.
       const result = await run(f.mover().listSnapshots({}).pipe(Effect.result));
@@ -194,6 +201,63 @@ test.each(["version", "json", "schema", "owner-hash", "owner-path", "store", "id
       expect(await readFile(path, "utf8")).toBe(bytes);
     }),
 );
+
+test.each([
+  [1, "mariadb"],
+  [2, "mariadb"],
+  [2, "sqlite"],
+  [3, "mariadb"],
+  [3, "sqlite"],
+] as const)("reads version %d %s sidecar metadata unchanged", (version, family) =>
+  withCatalog(async (f) => {
+    const info = f.info();
+    await f.put(info);
+    const path = join(f.paths.ownerSnapshotsDir(f.owner.ownerKey), store.store, "snapshot.json");
+    const metadata =
+      family === "sqlite"
+        ? {
+            service: ServiceName.make("db"),
+            family,
+            path: "data/site.sqlite",
+            version: "3.51.1",
+            recoveryReason: "manual" as const,
+          }
+        : {
+            service: ServiceName.make("db"),
+            family,
+            version: "10.11.19",
+            volumeInstanceId: "original",
+            imageIdentity: "sha256:original",
+            recoveryReason: "import" as const,
+          };
+    await writeFile(
+      path,
+      JSON.stringify({ version, data: { ...Schema.encodeSync(SnapshotInfo)(info), metadata } }),
+    );
+
+    const infos = await run(f.mover().listSnapshots({}));
+
+    expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
+  }),
+);
+
+test("round-trips offline-volume snapshot metadata at the current sidecar version", () =>
+  withCatalog(async (f) => {
+    const metadata = {
+      capture: "offline-volume" as const,
+      service: ServiceName.make("db"),
+      volumeInstanceId: "vol-gen-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" as const },
+      recoveryReason: "upgrade" as const,
+    };
+    const info = { ...f.info(), metadata };
+    await f.put(info);
+
+    const infos = await run(f.mover().listSnapshots({}));
+
+    expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
+  }));
 
 test("a sidecar that vanishes after enumeration is absent", () =>
   withCatalog(async (f) => {
@@ -230,7 +294,7 @@ test("last removal removes its owner tree and listing never recreates it", () =>
 test("concurrent removals acquire the artifact only once", () =>
   withCatalog(async (f) => {
     // Given one durable snapshot and two simultaneous removers.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     // When both remove using the same owner-bound address.
     const results = await run(
       Effect.all(

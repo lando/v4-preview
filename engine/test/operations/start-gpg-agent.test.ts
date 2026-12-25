@@ -10,11 +10,12 @@ import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Stream } from "effect";
+import { startApp } from "../../src/operations/start.ts";
 import * as gpgAgentModule from "../../src/operations/start-gpg-agent.ts";
 import { startGpgAgentSession, withStartedGpgAgent } from "../../src/operations/start-gpg-agent.ts";
-import { startApp } from "../../src/operations/start.ts";
 import type { DetachedWorkerSpawnSpec } from "../../src/subsystems/detached-worker/process.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../../src/subsystems/gpg-agent/intent.ts";
 import type { AgentRelaySession } from "../../src/subsystems/ssh-agent/session.ts";
@@ -151,14 +152,19 @@ for (const exitCode of [0, 1]) {
     // Given
     const web = plan.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("missing web fixture");
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
         ...plan.services,
-        [web.name]: { ...web, user: "1001:1001" },
-        [ServiceName.make("worker")]: { ...web, name: ServiceName.make("worker"), user: "app" },
+        [web.name]: makeServicePlanFixture({ ...web, user: "1001:1001" }),
+        [ServiceName.make("worker")]: makeServicePlanFixture({
+          ...web,
+          name: ServiceName.make("worker"),
+          user: "app",
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     let closed = 0;
     const session: AgentRelaySession = {
@@ -174,7 +180,7 @@ for (const exitCode of [0, 1]) {
     };
     const initialize: RuntimeProviderShape["exec"] = (target, command) =>
       Effect.sync(() => {
-        calls.push(`${target.service}:${target.user}`);
+        calls.push(`${target.service}:${target.user ?? "container-default"}`);
         expect(target.app).toBe(plan.id);
         expect(command.command.slice(0, 2)).toEqual(["sh", "-c"]);
         expect(command.command[2]).toContain("--import-ownertrust");
@@ -189,11 +195,11 @@ for (const exitCode of [0, 1]) {
       {
         exec: initialize,
         startSession: () => Effect.succeed({ session, keyringDir: "/relay/keyring" }),
-        use: (_, prepareGpgHome) =>
+        use: (applied, prepareGpgHome) =>
           Effect.sync(() => {
             calls.push("apply");
           }).pipe(
-            Effect.andThen(prepareGpgHome),
+            Effect.andThen(prepareGpgHome(applied)),
             Effect.tap(() => Effect.sync(() => calls.push("routes"))),
           ),
       },
@@ -204,18 +210,18 @@ for (const exitCode of [0, 1]) {
     if (exitCode === 0) {
       expect(calls).toEqual([
         "apply",
-        "web:1001:1001",
-        "worker:app",
+        "web:container-default",
+        "worker:container-default",
         "routes",
         "apply",
-        "web:1001:1001",
-        "worker:app",
+        "web:container-default",
+        "worker:container-default",
         "routes",
       ]);
       expect(results.map((result) => result._tag)).toEqual(["Success", "Success"]);
       expect(closed).toBe(0);
     } else {
-      expect(calls).toEqual(["apply", "web:1001:1001", "apply", "web:1001:1001"]);
+      expect(calls).toEqual(["apply", "web:container-default", "apply", "web:container-default"]);
       for (const result of results) {
         expect(result).toMatchObject({
           _tag: "Failure",
@@ -349,16 +355,17 @@ test("startGpgAgentSession retains the recorded worker when the keyring export f
 for (const prepareExit of [0, 1]) {
   test(`full start prepares GNUPGHOME inside the apply transaction (exit ${prepareExit})`, async () => {
     // Given
-    const selected: AppPlan = {
+    const selected: AppPlan = makeAppPlanFixture({
       ...topology.plan,
       extensions: { [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true } },
       services: {
-        [topology.web.name]: {
+        [topology.web.name]: makeServicePlanFixture({
           ...topology.web,
           extensions: { [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: true } },
-        },
+        }),
       },
-    };
+      primaryService: topology.plan.primaryService,
+    });
     const calls: string[] = [];
     const harness = makeHarness({
       plannedApp: selected,
@@ -400,27 +407,34 @@ for (const prepareExit of [0, 1]) {
               plan: selected,
               root: selected.root,
               app: { kind: "user", id: selected.id, root: selected.root },
-              landofile: literalTestLandofile({
-                name: selected.name,
-                services: {},
-                gpgAgent: { forward: true },
-              }),
+              landofile: literalTestLandofile(
+                {
+                  name: selected.name,
+                  services: {},
+                  gpgAgent: { forward: true },
+                },
+                selected.root,
+              ),
             },
           ),
         ).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...harness.runtimeProviderRegistry,
-            select: () =>
-              Effect.succeed({
-                ...provider,
-                capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
-                exec: () =>
-                  Effect.sync(() => {
-                    calls.push("gpg-prepare");
-                    return { exitCode: prepareExit, stdout: "", stderr: "" };
-                  }),
-              }),
-          }),
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: harness.runtimeProviderRegistry,
+              select: () =>
+                Effect.succeed({
+                  ...provider,
+                  capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
+                  exec: () =>
+                    Effect.sync(() => {
+                      calls.push("gpg-prepare");
+                      return { exitCode: prepareExit, stdout: "", stderr: "" };
+                    }),
+                }),
+            }),
+          ),
+          Effect.provide(approvedAgentFixture(selected.root)),
           Effect.provide(harness.layer),
         ),
       );
@@ -443,4 +457,6 @@ for (const prepareExit of [0, 1]) {
     }
   });
 }
+
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";

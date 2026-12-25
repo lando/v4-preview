@@ -1,0 +1,2 @@
+INFO backup started
+ERROR backup failed

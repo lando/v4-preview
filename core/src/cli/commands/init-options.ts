@@ -1,0 +1,42 @@
+import type { LandoCommandWarning } from "@lando/sdk/schema";
+import type { ProgressEmitter } from "@lando/sdk/task-progress";
+import type { SourceSession, SourceStore } from "@lando/source-acquisition";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import type { Effect } from "effect";
+import type { RecipeInitReview } from "../../recipes/prepared-init-types";
+import type { RecipeRegistryClient } from "../../recipes/registry-source";
+import type { RecipeTsConsent } from "../../recipes/ts-consent";
+import type { ParsedInitSourceFlags } from "./init-source";
+
+export interface InitAppOptions extends ParsedInitSourceFlags {
+  readonly signal?: AbortSignal;
+  readonly cwd: string;
+  readonly recipe?: string;
+  readonly registryUrl?: string;
+  /**
+   * Caller-owned session kept open through acquisition, preparation, and
+   * publication. Otherwise initApp opens a session from recipeSourceStore.
+   */
+  readonly sources?: SourceSession;
+  /**
+   * Used when `sources` is omitted; defaults to the retained runtime store.
+   */
+  readonly recipeSourceStore?: SourceStore;
+  readonly registryClient?: RecipeRegistryClient;
+  readonly name?: string;
+  readonly answers?: Readonly<Record<string, string>>;
+  readonly answersFile?: string;
+  readonly yes?: boolean;
+  readonly nonInteractive?: boolean;
+  readonly onPrepared?: (review: RecipeInitReview) => Effect.Effect<void, unknown>;
+  /** Whether a local recipe.ts may run; build it with `recipeTsConsent`. */
+  readonly recipeTsConsent: RecipeTsConsent;
+  readonly privateFileAccess: PrivateFileAccess;
+  readonly onWarn?: (warning: LandoCommandWarning) => void | Promise<void>;
+  readonly events?: ProgressEmitter;
+  // Absolute render target; defaults to `<cwd>/<appName>` when omitted.
+  readonly destination?: string;
+  // Opt-in: write the Lando agent skill pack after a successful init. Default off.
+  readonly agentSkills?: boolean;
+  readonly userDataRoot?: string;
+}

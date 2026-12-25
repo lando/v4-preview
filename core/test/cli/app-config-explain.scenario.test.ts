@@ -1,22 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
-import { CommandResultEnvelope } from "@lando/sdk/schema";
-
 import { AppConfigExplainResultSchema } from "../../src/cli/commands/app-config-explain.ts";
-import { lampProducer } from "../../src/recipes/builtin/lamp/snapshot.ts";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
+import { type RunResult, runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
+const { producer: lampProducer } = bundledRecipe("lamp");
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-config-explain-scenario-")));
@@ -27,22 +20,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 /** A lamp Landofile with a chosen `php` and a taken-over `webroot` site. */
 const MANAGED_LANDOFILE = [
@@ -80,6 +59,59 @@ const decodeResult = (stdout: string) => {
 };
 
 describe("lando app:config:explain CLI", () => {
+  test.each(["rename", "delete", "insert", "reorder", "convert"] as const)(
+    "matches Drupal snapshot sites after %s",
+    async (edit) => {
+      await withTempCwd(async (dir) => {
+        const file = join(dir, ".lando.yml");
+        if (edit === "convert") {
+          await writeFile(file, "name: converted\nrecipe: drupal11\n");
+          const result = await runCli(["app:config:translate", "--from", "lando3", "--write"], dir);
+          expect(result.exitCode, result.stderr).toBe(0);
+        } else {
+          const init = await runCli(
+            ["init", ".", "--recipe=drupal", "--answer=webserver=nginx", "--name=example", "--yes"],
+            dir,
+          );
+          expect(init.exitCode, init.stderr).toBe(0);
+          const original = await readFile(file, "utf8");
+          const [base, apache, nginx, ...rest] = original.split("\n  - when:");
+          const edits = {
+            rename: original
+              .replace("recipe:\n", "recipe:\n  services:\n    edge: front\n")
+              .replace("        edge:", "        front:")
+              .replaceAll("services.edge.", "services.front."),
+            delete: [base, nginx, ...rest].join("\n  - when:"),
+            insert: [base, apache, " false\n    config:\n      x-custom: true", nginx, ...rest].join(
+              "\n  - when:",
+            ),
+            reorder: [base, nginx, apache, ...rest].join("\n  - when:"),
+          };
+          await writeFile(file, edits[edit]);
+        }
+        const migrate = await runCli(["app:config:migrate", "--dry-run", "--format=json"], dir);
+        expect(JSON.parse(migrate.stdout).result).toMatchObject({
+          status: "no-op",
+          noMutation: "already-current",
+          edges: [],
+        });
+        const explain = await runCli(["app:config:explain", "--format=json"], dir);
+        const report = decodeResult(explain.stdout);
+        expect(report.comparison.status).toBe("matched");
+        expect(
+          report.options.flatMap((option) => option.takenOver.map((site) => [site.path, site.currentValue])),
+        ).toEqual(edit === "delete" ? [["variants[0].when", "(absent)"]] : []);
+        if (edit === "rename") {
+          expect(report.services).toEqual([{ generated: "edge", current: "front" }]);
+          expect(
+            report.options.find((option) => option.name === "webroot")?.references.map((site) => site.path),
+          ).toContain("variants[1].config.services.front.webroot");
+        }
+      });
+    },
+    sourceCliTestTimeout(3),
+  );
+
   test("reports managed and taken-over sites through the machine envelope", async () => {
     await withTempCwd(async (dir) => {
       await writeFile(join(dir, ".lando.yml"), MANAGED_LANDOFILE);

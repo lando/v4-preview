@@ -10,8 +10,8 @@ import {
   type ProviderCapabilities,
   ServiceName,
 } from "@lando/sdk/schema";
-import { AppPlanner, FileSystem, PluginRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { FileSystem, PluginRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
@@ -20,6 +20,7 @@ import * as Plugins from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const withApp = async <A>(
   service: Record<string, unknown>,
@@ -46,11 +47,11 @@ const withApp = async <A>(
       root,
       plan: (capabilities = TestRuntimeProvider.capabilities) =>
         Effect.runPromise(
-          Effect.flatMap(AppPlanner, (planner) =>
-            planner.plan(literalTestLandofile(document, root), capabilities),
-          ).pipe(
+          planWithCapabilities(literalTestLandofile(document, root), capabilities).pipe(
             Effect.provide(
-              Planner.layer.pipe(Layer.provide(Layer.mergeAll(Plugins.layer, BunFileSystem.layer))),
+              Planner.layer.pipe(
+                Layer.provide(Layer.mergeAll(Plugins.layer, BunFileSystem.layer, pathsServiceLayer())),
+              ),
             ),
           ),
         ),
@@ -63,7 +64,7 @@ const withApp = async <A>(
                 declaredProviderCapabilities: () => capabilities,
               }),
             ),
-          ).pipe(Effect.provide(Plugins.layer)),
+          ).pipe(Effect.provide(Plugins.layer), Effect.provide(BunFileSystem.layer)),
         ),
     });
   } finally {
@@ -72,7 +73,7 @@ const withApp = async <A>(
 };
 
 test.each([undefined, "0440", 0o640])(
-  "configs compile default targets and mode %s into strict authored binds",
+  "configs compile default targets and mode %p into strict authored binds",
   async (mode) => {
     await withApp(
       { configs: [{ source: "first", ...(mode === undefined ? {} : { mode }) }] },
@@ -125,12 +126,7 @@ test.each([
     ],
   },
 ])("lint and planning reject duplicate Compose destinations $paths", async ({ volumes, configs, paths }) => {
-  // An empty list is omitted: Bun 1.4.2 serializes it on its own line, which the Landofile parser rejects.
-  const service = {
-    ...(volumes.length === 0 ? {} : { volumes }),
-    ...(configs.length === 0 ? {} : { configs }),
-  };
-  await withApp(service, async ({ plan, lint }) => {
+  await withApp({ volumes, configs }, async ({ plan, lint }) => {
     const expected = paths.map((path) => ["services", "web", ...path]);
     await expect(plan()).rejects.toMatchObject({
       _tag: "LandofileValidationError",
@@ -165,7 +161,7 @@ test.each([
       bindMounts: false,
       persistentStorage: false,
     });
-    expect(result.valid).toBe(!bindError);
+    expect(result.valid, JSON.stringify(result.violations)).toBe(!bindError);
     expect(result.violations.map(({ path }) => path)).toEqual(
       bindError ? [["services", "web", "appMount"]] : [],
     );
@@ -183,7 +179,7 @@ test("config grants retain service capability gating before provider action", as
 });
 
 test.each(["garbage", "0888", -1, 0o10000, 1.5])(
-  "invalid config mode %s fails lint and planning",
+  "invalid config mode %p fails lint and planning",
   async (mode) => {
     await withApp({ configs: [{ source: "first", mode }] }, async ({ plan, lint }) => {
       await expect(plan()).rejects.toMatchObject({ _tag: "LandofileValidationError" });
@@ -209,7 +205,7 @@ test.each([
     undefined,
   );
   if (mounts instanceof LandofileValidationError) throw mounts;
-  expect(mounts[0]?.type === "bind" ? mounts[0].relativeTo : undefined).toBe(relativeTo);
+  expect(mounts.mounts[0]?.type === "bind" ? mounts.mounts[0].relativeTo : undefined).toBe(relativeTo);
 });
 
 test("shared project config definitions are read once per plan rather than per service grant", async () => {

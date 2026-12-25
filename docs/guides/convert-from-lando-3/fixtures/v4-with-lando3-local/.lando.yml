@@ -1,6 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@services.db.portforward
 name: mixed-demo
 runtime: 4
+primary: web
 services:
   web:
     type: node:lts
-    primary: true

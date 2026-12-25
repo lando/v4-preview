@@ -4,11 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { DateTime, Effect, Layer, Stream } from "effect";
-
-import { renderStopAppResult, stopApp } from "@lando/core/cli/operations";
+import { join } from "node:path";
+import { buildStopAppDocument, renderStopAppResult, stopApp } from "@lando/core/cli/operations";
 import { FileSyncStopError, ProviderUnavailableError } from "@lando/core/errors";
+import type { FileSyncSessionInfo } from "@lando/core/schema";
 import {
   AbsolutePath,
   AppId,
@@ -20,41 +19,44 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/core/schema";
-import type { FileSyncSessionInfo } from "@lando/core/schema";
 import {
   AppPlanner,
   EventService,
   FileSyncEngine,
   LandofileService,
   PathsService,
+  RouterService,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/core/services";
 import { makeTestStateStore } from "@lando/core/testing";
-
+import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
+import * as BunFileSystemLayer from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
+import { DateTime, Effect, Layer, Stream } from "effect";
+import { type RunResult, runSource } from "./subprocess-support.ts";
+
 const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+
 import type {
   AppSelector,
   AppliedFileSyncInspection,
-  DestroyOptions,
+  BringDownOptions,
   FileSyncEngineShape,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -63,6 +65,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -71,7 +74,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -82,69 +84,57 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "stop.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  primary: name === "web",
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "test_stop_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ _tag: "internal" as const, port: 3000, protocol: "http" as const, name: "http" }]
-      : [{ _tag: "internal" as const, port: 5432, protocol: "tcp" as const, name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "test_stop_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "internal" as const, port: 3000, protocol: "http" as const, name: "http" }]
+        : [{ kind: "internal" as const, port: 5432, protocol: "tcp" as const, name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-stop-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-stop"),
   name: "test-stop",
   slug: "test-stop",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [{ kind: "data" as const, name: "test_stop_database_data", scope: "app" as const }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const testSessionSpec = (mountKey: string) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
@@ -165,34 +155,21 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeStopLayer = (
   plannedApp: AppPlan = plan,
   options: {
     readonly pathsService?: ReturnType<typeof makeLandoPaths>;
     readonly appliedFileSync?: AppliedFileSyncInspection;
+    readonly idle?: boolean;
   } = {},
 ) => {
   const currentPlan = currentTestPlan(plannedApp);
   const events: string[] = [];
   const publishedEvents: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
-  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: DestroyOptions }> = [];
+  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const stopped = new Set<ServiceName>();
   const volumes = new Set(plannedApp.stores.map((store) => store.name));
   const appliedFileSync = options.appliedFileSync;
@@ -208,7 +185,7 @@ const makeStopLayer = (
       : { inspectAppliedFileSync: () => Effect.succeed(appliedFileSync) }),
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: options.idle ? "idle" : "running" }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () =>
       Effect.fail(
@@ -228,17 +205,25 @@ const makeStopLayer = (
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: (target, options) =>
+    bringDown: (target, options) =>
       Effect.sync(() => {
         destroyCalls.push({ target, options });
+        if (options.containers === "remove")
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+        const containers = Object.values(plannedApp.services)
+          .reverse()
+          .map((service) => ({
+            service: service.name,
+            containerId: `${service.name}-container`,
+            action: stopped.has(service.name) ? ("already-stopped" as const) : ("stopped" as const),
+          }));
         for (const service of Object.values(plannedApp.services)) stopped.add(service.name);
-        return { kind: "destroyed" as const };
+        return { kind: "stopped" as const, containers };
       }),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
@@ -249,8 +234,7 @@ const makeStopLayer = (
         app: plannedApp.id,
         service: target.service,
         providerId,
-        status: stopped.has(target.service) ? "stopped" : "running",
-        state: stopped.has(target.service) ? "stopped" : "running",
+        status: stopped.has(target.service) ? ("exited" as const) : ("running" as const),
         publications: { status: "present", bindings: [] },
       }),
     list: () => Effect.succeed([]),
@@ -258,6 +242,7 @@ const makeStopLayer = (
 
   const layer = Layer.mergeAll(
     PrivateFileAccessService.layer,
+    BunFileSystemLayer.layer,
     testStateStoreLayer,
     Layer.succeed(
       LandofileService,
@@ -269,18 +254,22 @@ const makeStopLayer = (
     Layer.succeed(PathsService, options.pathsService ?? makeLandoPaths()),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentPlan) })),
     Layer.succeed(
+      RouterService,
+      RouterService.of({
+        ...TestRouterService,
+        removeRoutes: () => Effect.sync(() => void events.push("routes:withdraw")),
+      }),
+    ),
+    Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
         resolveTeardownEvidence: (root) =>
           Effect.succeed(
             root === plannedApp.root
               ? { kind: "applied" as const, plan: plannedApp }
               : { kind: "absent" as const },
           ),
-        appliedPlansFor: () => Effect.succeed([]),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -295,6 +284,7 @@ const makeStopLayer = (
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.die("not used"),
         query: () => Effect.succeed([]),
       }),
@@ -315,7 +305,19 @@ const expectMissingPath = async (path: string): Promise<void> => {
 };
 
 describe("lando stop", () => {
-  test("plans the app, destroys provider-lando without volumes, publishes stop events, and renders stopped services", async () => {
+  test("reports an idle runtime without claiming any services were stopped", async () => {
+    const harness = makeStopLayer(plan, { idle: true });
+    const result = await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
+    expect(result.servicesStopped).toEqual([]);
+    expect(harness.destroyCalls).toEqual([]);
+    expect(renderStopAppResult(result)).toBe("unchanged: test-stop (runtime idle; nothing was running)");
+    expect(buildStopAppDocument(result)).toMatchObject({
+      title: "Unchanged · test-stop",
+      subtitle: "nothing was running",
+    });
+    expect(buildStopAppDocument(result).footer).toBeUndefined();
+  });
+  test("plans the app, stops provider-lando containers without removing anything, publishes stop events, and renders stopped services", async () => {
     const harness = makeStopLayer();
     const result = await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
 
@@ -330,22 +332,29 @@ describe("lando stop", () => {
       "post-service-stop",
       "post-app-stop",
       "post-stop",
+      "routes:withdraw",
     ]);
     expect(harness.destroyCalls).toHaveLength(1);
     expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan: harness.currentPlan });
-    expect(harness.destroyCalls[0]?.options).toEqual({ volumes: false, removeState: false });
+    expect(harness.destroyCalls[0]?.options).toEqual({ containers: "stop" });
     expect(harness.volumes.has("test_stop_database_data")).toBe(true);
+    expect(result.outcome).toBe("stopped");
     expect(result.servicesStopped).toEqual(["database", "web"]);
+    expect(result.containers).toEqual([
+      { service: ServiceName.make("database"), containerId: "database-container", action: "stopped" },
+      { service: ServiceName.make("web"), containerId: "web-container", action: "stopped" },
+    ]);
     expect(renderStopAppResult(result)).toBe("stopped: test-stop - database, web");
   });
 
   test("uses the captured scratch AppRef when stopping a resolved scratch target", async () => {
     await withTempCwd(async (root) => {
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(root),
         identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeStopLayer(scratchPlan);
       const scratchRef = { kind: "scratch" as const, id: scratchPlan.id, root: scratchPlan.root };
 
@@ -391,18 +400,31 @@ describe("lando stop", () => {
     }
   });
 
-  test("succeeds when the app is already stopped", async () => {
+  test("a second stop is unchanged and keeps every container", async () => {
     const harness = makeStopLayer();
 
     await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
     const second = await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
 
-    expect(second.servicesStopped).toEqual(["database", "web"]);
-    expect(harness.destroyCalls).toHaveLength(2);
+    expect(second.outcome).toBe("unchanged");
+    expect(second.servicesStopped).toEqual([]);
+    expect(second.containers?.map((container) => container.action)).toEqual([
+      "already-stopped",
+      "already-stopped",
+    ]);
+    expect(harness.destroyCalls.map((call) => call.options)).toEqual([
+      { containers: "stop" },
+      { containers: "stop" },
+    ]);
+    expect(renderStopAppResult(second)).toBe("unchanged: test-stop - already stopped: database, web");
   });
 
   test("does not auto-stop global services when the app plan declares global requirements", async () => {
-    const planWithGlobalRequirement: AppPlan = { ...plan, requires: { globalServices: ["traefik"] } };
+    const planWithGlobalRequirement: AppPlan = makeAppPlanFixture({
+      ...plan,
+      requires: { globalServices: ["traefik"] },
+      primaryService: plan.primaryService,
+    });
     const harness = makeStopLayer(planWithGlobalRequirement);
 
     await Effect.runPromise(stopApp().pipe(Effect.provide(harness.layer)));
@@ -470,7 +492,7 @@ describe("lando stop", () => {
       capabilities,
       isAvailable: Effect.succeed(true),
       setup: () => Effect.void,
-      getStatus: Effect.succeed({ running: true }),
+      getStatus: Effect.succeed({ state: "running" as const }),
       getVersions: Effect.succeed({ provider: "0.0.0" }),
       buildArtifact: () =>
         Effect.fail(
@@ -490,16 +512,15 @@ describe("lando stop", () => {
             remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
           }),
         ),
-      removeArtifact: () => Effect.void,
+      removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+      listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: false }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: () =>
+      bringDown: () =>
         Effect.sync(() => {
           callLog.push("provider.destroy");
-          return { kind: "destroyed" as const };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
@@ -510,8 +531,7 @@ describe("lando stop", () => {
           app: plan.id,
           service: target.service,
           providerId,
-          status: "stopped",
-          state: "stopped",
+          status: "exited" as const,
           publications: { status: "present", bindings: [] },
         }),
       list: () => Effect.succeed([]),
@@ -519,6 +539,7 @@ describe("lando stop", () => {
     const layer = Layer.mergeAll(
       testStateStoreLayer,
       PrivateFileAccessService.layer,
+      BunFileSystemLayer.layer,
       Layer.succeed(
         LandofileService,
         LandofileService.of({
@@ -530,15 +551,12 @@ describe("lando stop", () => {
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveAppliedPlan: () => Effect.succeed(undefined),
+        makeTestRuntimeProviderRegistry({
           resolveTeardownEvidence: (root) =>
             Effect.succeed(
               root === plan.root ? { kind: "applied" as const, plan } : { kind: "absent" as const },
             ),
-          appliedPlansFor: () => Effect.succeed([]),
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(fakeProvider),
         }),
       ),
@@ -549,11 +567,12 @@ describe("lando stop", () => {
           subscribe: () => Stream.die("not used"),
           subscribeQueue: Effect.die("not used"),
           waitFor: () => Effect.die("not used"),
+          subscribeWithHistory: () => Effect.never,
           waitForAny: () => Effect.die("not used"),
           query: () => Effect.succeed([]),
         }),
       ),
-      Layer.succeed(FileSyncEngine, unavailableEngine),
+      FileSyncResolver.layerWithEngine(unavailableEngine, { platform: ["linux", "darwin", "win32"] }),
     );
 
     const result = await Effect.runPromise(stopApp().pipe(Effect.provide(layer)));
@@ -609,7 +628,10 @@ describe("lando stop", () => {
         sessions: [testSessionSpec("app-mount")],
       },
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const error = await Effect.runPromise(stopApp().pipe(Effect.provide(layer), Effect.flip));
 
@@ -682,7 +704,10 @@ describe("lando stop", () => {
         sessions: existing.map((session) => session.spec),
       },
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const error = await Effect.runPromise(stopApp().pipe(Effect.provide(layer), Effect.flip));
 
@@ -748,7 +773,7 @@ describe("lando stop", () => {
         }),
       isAvailable: Effect.succeed(true),
       setup: () => Effect.void,
-      getStatus: Effect.succeed({ running: true }),
+      getStatus: Effect.succeed({ state: "running" as const }),
       getVersions: Effect.succeed({ provider: "0.0.0" }),
       buildArtifact: () =>
         Effect.fail(
@@ -768,16 +793,15 @@ describe("lando stop", () => {
             remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
           }),
         ),
-      removeArtifact: () => Effect.void,
+      removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+      listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: false }),
-      start: () => Effect.void,
-      stop: () => Effect.void,
       restart: () => Effect.void,
       waitForExit: () => Effect.succeed({ exitCode: 0 }),
-      destroy: () =>
+      bringDown: () =>
         Effect.sync(() => {
           callLog.push("provider.destroy");
-          return { kind: "destroyed" as const };
+          return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
@@ -788,8 +812,7 @@ describe("lando stop", () => {
           app: plan.id,
           service: target.service,
           providerId,
-          status: "stopped",
-          state: "stopped",
+          status: "exited" as const,
           publications: { status: "present", bindings: [] },
         }),
       list: () => Effect.succeed([]),
@@ -797,6 +820,7 @@ describe("lando stop", () => {
     const layer = Layer.mergeAll(
       testStateStoreLayer,
       PrivateFileAccessService.layer,
+      BunFileSystemLayer.layer,
       Layer.succeed(
         LandofileService,
         LandofileService.of({
@@ -808,15 +832,12 @@ describe("lando stop", () => {
       Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
       Layer.succeed(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveAppliedPlan: () => Effect.succeed(undefined),
+        makeTestRuntimeProviderRegistry({
           resolveTeardownEvidence: (root) =>
             Effect.succeed(
               root === plan.root ? { kind: "applied" as const, plan } : { kind: "absent" as const },
             ),
-          appliedPlansFor: () => Effect.succeed([]),
           list: Effect.succeed([providerId]),
-          capabilities: Effect.succeed(capabilities),
           select: () => Effect.succeed(fakeProvider),
         }),
       ),
@@ -827,11 +848,12 @@ describe("lando stop", () => {
           subscribe: () => Stream.die("not used"),
           subscribeQueue: Effect.die("not used"),
           waitFor: () => Effect.die("not used"),
+          subscribeWithHistory: () => Effect.never,
           waitForAny: () => Effect.die("not used"),
           query: () => Effect.succeed([]),
         }),
       ),
-      Layer.succeed(FileSyncEngine, fakeEngine),
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
     );
 
     await Effect.runPromise(stopApp().pipe(Effect.provide(layer)));
@@ -850,4 +872,5 @@ describe("lando stop", () => {
     expect(callLog.lastIndexOf("listSessions")).toBeLessThan(flushIndex);
   });
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";

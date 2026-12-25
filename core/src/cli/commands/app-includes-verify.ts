@@ -1,25 +1,4 @@
 import { dirname } from "node:path";
-
-import { Effect, Schema } from "effect";
-
-import type {
-  ComposeKeyRejectedError,
-  Lando3LandofileDetected,
-  LandofileDialectMixError,
-  LandofileFormConflictError,
-  LandofileIncludeError,
-  LandofileLoadExpressionError,
-  LandofileLockMismatchError,
-  LandofileNotFoundError,
-  LandofileParseError,
-  LandofileSandboxError,
-  LandofileTimeoutError,
-  LandofileValidationError,
-  ManagedFileTransactionError,
-  NotImplementedError,
-} from "@lando/sdk/errors";
-import type { StateStore } from "@lando/sdk/services";
-
 import { scopedLandofileRuntimeInputs, verifyLandofileIncludes } from "@lando/engine/services/landofile-live";
 import { includeAcquisitionView } from "@lando/landofile/include-layer-overlays";
 import type {
@@ -30,6 +9,30 @@ import type {
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { prepareLandofileRootLayers, validatePreparedAuthoringLayers } from "@lando/landofile/root-compile";
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
+import type {
+  ComposeKeyRejectedError,
+  HostApprovalRequiredError,
+  Lando3LandofileDetected,
+  LandofileDialectMixError,
+  LandofileFormConflictError,
+  LandofileIncludeError,
+  LandofileLoadError,
+  LandofileLoadExpressionError,
+  LandofileLockMismatchError,
+  LandofileNotFoundError,
+  LandofileParseError,
+  LandofileSandboxError,
+  LandofileTimeoutError,
+  LandofileValidationError,
+  ManagedFileTransactionError,
+  NotImplementedError,
+} from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { TaggedErrorJson } from "@lando/sdk/schema";
+import type { StateStore } from "@lando/sdk/services";
+import { type UiRow, type UiSection, type UiTone, uiDocument, uiKv, uiRows, uiSection } from "@lando/sdk/ui";
+import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export type {
   IncludeVerifyEntry,
@@ -52,6 +55,7 @@ const IncludeVerifyEntrySchema = Schema.Struct({
   ]),
   expected: IncludeVerifyNullableStringSchema,
   actual: IncludeVerifyNullableStringSchema,
+  condition: Schema.optionalKey(Schema.Literal("disabled")),
 });
 
 const IncludeVerifyMismatchSchema = Schema.Struct({
@@ -68,6 +72,7 @@ export const AppIncludesVerifyResultSchema = Schema.Struct({
   lockfilePath: Schema.String,
   entries: Schema.Array(IncludeVerifyEntrySchema),
   mismatches: Schema.Array(IncludeVerifyMismatchSchema),
+  failures: Schema.Array(TaggedErrorJson),
   ok: Schema.Boolean,
 });
 
@@ -84,11 +89,13 @@ export type AppIncludesVerifyError =
   | ManagedFileTransactionError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | LandofileNotFoundError
   | LandofileParseError
   | LandofileValidationError
   | NotImplementedError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | ComposeKeyRejectedError
   | LandofileLoadExpressionError;
@@ -105,22 +112,32 @@ export const appIncludesVerify = Effect.fn("AppIncludesVerify.verify")(function*
   const { filePath } = yield* findDiscoveredLandofilePath(options.cwd);
   const appRoot = dirname(filePath);
   const inputs = yield* scopedLandofileRuntimeInputs;
-  const { prepared } = yield* prepareLandofileRootLayers(appRoot, inputs).pipe(
-    Effect.flatMap(validatePreparedAuthoringLayers),
-  );
-  const loadScope = yield* buildLandofileLoadScope(
-    prepared.map(({ layer, landofile }) => ({ file: layer.filePath, value: landofile })),
-  );
+  const root = yield* prepareLandofileRootLayers(appRoot, inputs);
+  const { prepared, runtime } = root;
+  const loadScope = {
+    ...(yield* buildLandofileLoadScope(
+      prepared.map(({ layer, landofile }) => ({
+        file: layer.filePath,
+        value: landofile.value,
+        provenance: landofile.provenance,
+      })),
+      runtime.compilationContext?.env,
+      runtime.pendingSites,
+    )),
+    recorder: runtime.recorder,
+  };
   const includes = [];
   const composeIncludes: string[] = [];
   for (const { landofile: overlay } of prepared) {
-    const landofile = includeAcquisitionView(overlay);
+    const landofile = includeAcquisitionView(overlay.value);
     includes.push(...(landofile.includes ?? []));
     composeIncludes.push(...(landofile.include ?? []));
   }
   return yield* verifyLandofileIncludes({
+    validate: validatePreparedAuthoringLayers(root, "all").pipe(Effect.asVoid),
     landofile: { includes, include: composeIncludes },
     loadScope,
+    layers: prepared,
     appRoot,
     ...(options.deps === undefined ? {} : { deps: options.deps }),
   });
@@ -146,19 +163,92 @@ const STATUS_GLYPH: Readonly<Record<IncludeVerifyStatus, string>> = {
   stale: "-",
 };
 
+const VERIFY_TONE: Readonly<Record<IncludeVerifyStatus, UiTone>> = {
+  ok: "ok",
+  mismatch: "error",
+  missing: "error",
+  stale: "warn",
+};
+
 export const renderIncludesVerifyResult = (
   report: IncludeVerifyReport,
   _format: AppIncludesVerifyFormat = "text",
+  ctx?: RenderContext,
 ): string => {
-  const lines = [summaryLine(report)];
-  for (const entry of report.entries) {
-    lines.push(`  ${STATUS_GLYPH[entry.status]} ${entry.source}: ${entry.status}`);
-  }
-  if (report.entries.length === 0) lines.push("  (no remote includes to verify)");
-  if (!report.ok) {
-    lines.push(
-      "Lockfile does not match the resolved includes. Run `lando app:includes:update` to refresh it.",
-    );
-  }
-  return lines.join("\n");
+  const counts: Record<IncludeVerifyStatus, number> = { ok: 0, mismatch: 0, missing: 0, stale: 0 };
+  for (const entry of report.entries) counts[entry.status] += 1;
+  const countParts = Object.entries(counts).flatMap(([status, count]) => {
+    if (count === 0) return [];
+    return [`${count} ${status === "mismatch" && count !== 1 ? "mismatches" : status}`];
+  });
+  const rows: UiRow[] = report.entries.map((entry) => {
+    const mismatch =
+      entry.condition === "disabled" && entry.status === "missing"
+        ? report.mismatches.find((item) => item.source === entry.source)
+        : undefined;
+    return {
+      label: escapeDiagnosticText(entry.source),
+      tone: VERIFY_TONE[entry.status],
+      value: entry.status,
+      ...(entry.condition === "disabled" ? { detail: "disabled by when in this environment" } : {}),
+      ...(mismatch === undefined ? {} : { remedy: escapeDiagnosticText(mismatch.remediation) }),
+    };
+  });
+  const sections: UiSection[] =
+    report.failures.length > 0
+      ? [
+          uiSection(
+            "Failures",
+            [
+              uiRows(
+                report.failures.map((failure) => ({
+                  label: escapeDiagnosticText(failure.message),
+                  tone: "error",
+                  remedy: escapeDiagnosticText(failure.remediation),
+                })),
+              ),
+            ],
+            { tone: "error" },
+          ),
+        ]
+      : [];
+  return renderUiResult(
+    uiDocument({
+      title: report.ok ? "Includes verified" : "Includes lockfile drift",
+      tone: report.ok ? "ok" : "error",
+      ...(countParts.length === 0 ? {} : { subtitle: countParts.join(", ") }),
+      blocks: [
+        uiKv([{ label: "Lockfile", value: report.lockfilePath }]),
+        uiRows(rows, { empty: "No remote includes to verify." }),
+      ],
+      ...(sections.length === 0 ? {} : { sections }),
+      ...(!report.ok ? { nextSteps: ["lando app:includes:update"] } : {}),
+    }),
+    ctx,
+    () => {
+      const lines = [summaryLine(report)];
+      for (const failure of report.failures)
+        lines.push(
+          `  ${escapeDiagnosticText(failure.message)}`,
+          `    fix: ${escapeDiagnosticText(failure.remediation)}`,
+        );
+      for (const entry of report.entries) {
+        lines.push(`  ${STATUS_GLYPH[entry.status]} ${escapeDiagnosticText(entry.source)}: ${entry.status}`);
+        if (entry.condition === "disabled") {
+          lines.push("    note: disabled by when in this environment");
+          if (entry.status === "missing") {
+            const mismatch = report.mismatches.find((item) => item.source === entry.source);
+            if (mismatch !== undefined) lines.push(`    fix: ${escapeDiagnosticText(mismatch.remediation)}`);
+          }
+        }
+      }
+      if (report.entries.length === 0) lines.push("  (no remote includes to verify)");
+      if (!report.ok) {
+        lines.push(
+          "Lockfile does not match the resolved includes. Run `lando app:includes:update` to refresh it.",
+        );
+      }
+      return lines.join("\n");
+    },
+  );
 };

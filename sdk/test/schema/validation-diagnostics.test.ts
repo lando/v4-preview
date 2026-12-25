@@ -5,16 +5,21 @@ import {
   LandofileAuthoringFragmentNative,
   LandofileShape,
   RecipeManifest,
+  type ValidationIssue,
   authoringExpressionSlot,
   deriveAuthoringAst,
   validationIssuesFromSchemaIssue,
 } from "@lando/sdk/schema";
 import { Result, Schema, SchemaAST, SchemaIssue } from "effect";
 
-const issues = (schema: Schema.ConstraintDecoder<unknown, never>, input: unknown) => {
+const issues = (
+  schema: Schema.ConstraintDecoder<unknown, never>,
+  input: unknown,
+): ReadonlyArray<Omit<ValidationIssue, "kind">> => {
   const result = Schema.decodeUnknownResult(schema)(input, { errors: "all", onExcessProperty: "error" });
   if (Result.isSuccess(result)) throw new Error("Expected schema failure");
-  return validationIssuesFromSchemaIssue(result.failure.issue);
+  // Kind classification has its own suite; these cases pin rendered diagnostics.
+  return validationIssuesFromSchemaIssue(result.failure.issue).map(({ kind: _kind, ...issue }) => issue);
 };
 
 test.each([
@@ -90,12 +95,12 @@ test.each([
 });
 
 test.each([
-  { type: "stripPrefix", prefix: 5 },
-  { type: "addPrefix", prefix: 5 },
-  { type: "requestHeader", header: "X-Test", value: 5 },
-  { type: "responseHeader", header: "X-Test", value: 5 },
-  { type: "redirect", to: 5 },
-  { type: "noSuchFilter" },
+  { kind: "stripPrefix", prefix: 5 },
+  { kind: "addPrefix", prefix: 5 },
+  { kind: "requestHeader", header: "X-Test", value: 5 },
+  { kind: "responseHeader", header: "X-Test", value: 5 },
+  { kind: "redirect", to: 5 },
+  { kind: "noSuchFilter" },
 ])("reports only the selected route-filter member for %j", (filter) => {
   // Given
   const input = { services: { web: { routes: [{ hostname: "web.test", filters: [filter] }] } } };
@@ -141,7 +146,7 @@ test("bounds a suspended expectation cycle without leaking its identifier", () =
   // When
   const messages = validationIssuesFromSchemaIssue(issue);
   // Then
-  expect(messages).toEqual([{ path: [], message: "Expected a value" }]);
+  expect(messages).toEqual([{ path: [], message: "Expected a value", kind: "type" }]);
 });
 
 test.each([

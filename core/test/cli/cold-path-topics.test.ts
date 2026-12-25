@@ -1,15 +1,14 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { allHelpPage, isHelpTopic, rootHelpPage, topicHelpPage } from "../../src/cli/cold-help.ts";
+import { COMMAND_TOPICS } from "../../src/cli/command-topics.ts";
+import { type HelpPage, renderHelpPage } from "../../src/cli/help-page.ts";
 
-import {
-  isHelpTopic,
-  renderColdAllHelp,
-  renderColdRootHelp,
-  renderColdTopicHelp,
-} from "../../src/cli/cold-path-output.ts";
-import { COMMAND_REGISTRY_MANIFEST } from "../../src/cli/generated/command-registry-manifest.ts";
+const render = (page: HelpPage, styled = false) => renderHelpPage(page, { styled });
+const renderTopic = (topic: string) => {
+  if (!isHelpTopic(topic)) throw new Error(`${topic} is not a help topic`);
+  return render(topicHelpPage(topic));
+};
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const expectedTopics = {
@@ -21,6 +20,8 @@ const expectedTopics = {
   "app:cache": { description: "App plan, tooling graph, and command index cache." },
   "app:config": { description: "Read/write the current app's Landofile." },
   "app:includes": { description: "Manage the app's includes lockfile." },
+  "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },
+  storage: { description: "Inspect, reset, and prune this app's data volumes." },
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
@@ -28,10 +29,14 @@ const expectedTopics = {
   "meta:events": { description: "Lifecycle event diagnostics." },
   "meta:snapshots": { description: "Inspect and clean up provider snapshot data." },
   snapshots: { description: "Inspect and clean up provider snapshot data." },
+  "meta:sources": { description: "Inspect and clean up the remote source cache." },
+  sources: { description: "Inspect and clean up the remote source cache." },
   "meta:global": { description: "Manage the host-level global Lando app." },
   global: { description: "Manage the host-level global Lando app." },
   "meta:plugin": { description: "Plugin install, remove, and authoring commands." },
   plugin: { description: "Plugin install, remove, and authoring commands." },
+  "meta:templates": { description: "Inspect project templates." },
+  templates: { description: "Inspect project templates." },
   "meta:recipes": { description: "Inspect canonical recipes shipped with Lando." },
   recipes: { description: "Inspect canonical recipes shipped with Lando." },
 } as const;
@@ -39,21 +44,24 @@ const expectedTopics = {
 const MORE_POINTERS = [
   "lando help app",
   "lando help apps",
+  "lando help meta",
   "lando help plugin",
   "lando help global",
   "lando help recipes",
+  "lando help storage",
+  "lando help agent",
   "lando help --all",
   "lando <command> --help",
 ] as const;
 
 describe("cold-path command topics", () => {
-  test("manifest embeds native command topic metadata", () => {
-    expect(COMMAND_REGISTRY_MANIFEST.topics).toEqual(expectedTopics);
+  test("native topic table defines all cold-path command topics", () => {
+    expect(COMMAND_TOPICS).toEqual(expectedTopics);
   });
 
   test("root help renders MORE pointers instead of a TOPICS dump", () => {
     // Given / When
-    const help = renderColdRootHelp(undefined, { style: false });
+    const help = render(rootHelpPage());
 
     // Then
     expect(help).toContain("MORE");
@@ -78,16 +86,6 @@ describe("cold-path command topics", () => {
     expect(nativeExists).toBe(true);
     expect(typeof oclif === "object" && oclif !== null && "topics" in oclif).toBe(false);
   });
-
-  test("cold-path source does not hardcode topic descriptions", async () => {
-    // Given / When
-    const source = await readFile(resolve(coreRoot, "src/cli/cold-path-output.ts"), "utf8");
-
-    // Then
-    for (const { description } of Object.values(expectedTopics)) {
-      expect(source).not.toContain(description);
-    }
-  });
 });
 
 describe("cold-path topic and all help", () => {
@@ -101,57 +99,70 @@ describe("cold-path topic and all help", () => {
     expect(isHelpTopic("global")).toBe(true);
     expect(isHelpTopic("recipes")).toBe(true);
     expect(isHelpTopic("scratch")).toBe(true);
-    expect(isHelpTopic("meta")).toBe(false);
+    expect(isHelpTopic("meta")).toBe(true);
     expect(isHelpTopic("nope")).toBe(false);
   });
 
-  test("renderColdTopicHelp lists non-common app commands and omits COMMON start", () => {
+  test("topic help lists non-common app commands and omits COMMON start", () => {
     // Given / When
-    const help = renderColdTopicHelp("app", { style: false });
+    const help = renderTopic("app");
 
     // Then
     expect(help).toContain("config");
     expect(help).not.toMatch(/^\s+start\s/m);
-    expect(help).not.toContain("meta:plugin:login");
+    expect(help).not.toContain("meta:events:follow");
   });
 
-  test("renderColdTopicHelp puts authoring plugin commands under AUTHORING and omits deferred login", () => {
+  test("topic help puts authoring plugin commands under AUTHORING and omits deferred login", () => {
     // Given / When
-    const help = renderColdTopicHelp("plugin", { style: false });
+    const help = renderTopic("plugin");
 
     // Then
     expect(help).toContain("plugin:add");
     expect(help).toContain("AUTHORING");
-    expect(help).toContain("plugin:new");
-    expect(help).not.toContain("plugin:login");
+    expect(help).not.toContain("plugin:new");
+    expect(help).toContain("plugin:build");
+    expect(help).not.toContain("meta:events:follow");
   });
 
-  test("renderColdTopicHelp returns empty for an unknown topic", () => {
-    // Given / When
-    const help = renderColdTopicHelp("nope", { style: false });
+  test.each([
+    ["storage", ["storage:list", "storage:prune", "storage:reset"]],
+    ["agent", ["agent:skills:install", "agent:skills:remove", "agent:skills:update"]],
+  ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
+    // Given a namespace formed only by top-level aliases of built-in commands
+    // When its topic help renders
+    const help = renderTopic(topic);
 
-    // Then
-    expect(help).toBe("");
+    // Then it is a topic whose rows are exactly those commands
+    expect(isHelpTopic(topic)).toBe(true);
+    const [, rows = ""] = help.split(`\n${topic.toUpperCase()}\n`);
+    expect(rows.split("\n").flatMap((line) => line.match(/^ {2}(\S+)/u)?.[1] ?? [])).toEqual([...commands]);
+    // The longest name still leaves two spaces before its summary.
+    expect(rows.split("\n").filter((line) => line.startsWith("  "))).toEqual(
+      commands.map(() => expect.stringMatching(/^ {2}\S+ {2,}\S/u)),
+    );
   });
 
-  test("renderColdAllHelp includes deferred built-ins and omits a TOPICS dump", () => {
+  test("all help includes deferred built-ins and omits a TOPICS dump", () => {
     // Given / When
-    const help = renderColdAllHelp({ style: false });
+    const help = render(allHelpPage());
 
     // Then
-    expect(help).toContain("plugin:login");
-    expect(help).toContain("meta:plugin:login");
+    expect(help).toContain("events:follow");
+    expect(help).toContain("meta:events:follow");
     expect(help).not.toContain("TOPICS");
   });
 
   test("forced style wraps headers in SGR and style false stays plain", () => {
     // Given / When
-    const styled = renderColdRootHelp(undefined, { style: true });
-    const plain = renderColdRootHelp(undefined, { style: false });
+    const styled = render(rootHelpPage(), true);
+    const plain = render(rootHelpPage());
 
     // Then
-    expect(styled).toContain("\x1b[");
-    expect(styled).toContain("COMMON");
+    expect(styled).toContain("\x1b[2mCOMMON\x1b[0m");
+    expect(styled).toContain("\x1b[36mstart");
+    expect(styled).toContain("\x1b[0m    Start the current Lando app. \x1b[2m(app:start)\x1b[0m");
+    expect(Bun.stripANSI(styled)).toBe(plain);
     expect(plain).not.toContain("\x1b[");
     expect(plain).toContain("COMMON");
   });

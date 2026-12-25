@@ -8,6 +8,7 @@ import {
   type LandofileShape,
   ProviderId,
   ServiceName,
+  type ServicePlan,
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -17,18 +18,26 @@ import {
   LandofileService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProvider,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { execApp } from "../../src/operations/exec.ts";
 import { infoApp } from "../../src/operations/info.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
-const fixture = () => {
+const fixture = (
+  options: { readonly projectUser?: ServicePlan["projectUser"]; readonly applied?: boolean } = {},
+) => {
   const metadata = {
     resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
     source: "captured",
@@ -36,20 +45,20 @@ const fixture = () => {
   };
   const name = ServiceName.make("web");
   const providerId = ProviderId.make("test");
-  const plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("captured"),
     name: "captured",
     slug: "captured",
     root: AbsolutePath.make(process.cwd()),
     provider: providerId,
+    primaryService: name,
     services: {
-      [name]: {
+      [name]: makeServicePlanFixture({
         name,
         type: "node",
         provider: providerId,
-        primary: true,
         environment: {},
+        ...(options.projectUser === undefined ? {} : { projectUser: options.projectUser }),
         mounts: [],
         endpoints: [],
         routes: [],
@@ -57,14 +66,9 @@ const fixture = () => {
         hostAliases: [],
         metadata,
         extensions: {},
-      },
+      }),
     },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
   let loads = 0;
   let live: LandofileShape = {
     name: "captured",
@@ -74,14 +78,18 @@ const fixture = () => {
   let failure: LandofileParseError | undefined;
   let global = Schema.decodeUnknownSync(GlobalConfig)({});
   const calls: CommandSpec[] = [];
+  const targets: ExecTarget[] = [];
   const provider = {
-    ...TestRuntimeProvider,
-    execStream: (_target: ExecTarget, spec: CommandSpec) => {
+    ...makeTestRuntimeProvider(),
+    execStream: (target: ExecTarget, spec: CommandSpec) => {
+      targets.push(target);
       calls.push(spec);
       return Stream.make({ exitCode: 0 });
     },
   };
+  Effect.runSync(Effect.scoped(provider.apply(plan, { reconcile: true })));
   const layer = Layer.mergeAll(
+    BunProcessRunner.layer,
     testEnvironmentResolverLayer,
     PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
@@ -101,12 +109,10 @@ const fixture = () => {
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
+        resolveAppliedPlan: () => Effect.succeed(options.applied === true ? plan : undefined),
+        readAppliedPlanStrict: () => Effect.succeed(options.applied === true ? plan : undefined),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () => Effect.succeed(provider),
       }),
     ),
@@ -120,6 +126,7 @@ const fixture = () => {
     layer,
     target,
     calls,
+    targets,
     loads: () => loads,
     setLive: (value: LandofileShape) => {
       live = value;
@@ -138,6 +145,22 @@ const operations = {
   deep: (target?: ResolvedAppTarget) => infoApp({ deep: true }, target).pipe(Effect.asVoid),
   tooling: (target?: ResolvedAppTarget) => runTooling({ name: "probe" }, target).pipe(Effect.asVoid),
 } as const;
+
+test("exec keeps the container default when the applied plan is unreadable", async () => {
+  const f = fixture({ projectUser: { name: "www-data", uid: 33, gid: 33 } });
+  await Effect.runPromise(execApp({ command: ["env"] }, f.target).pipe(Effect.provide(f.layer)));
+  expect(f.targets).toHaveLength(1);
+  expect(f.calls).toHaveLength(1);
+  expect(f.targets[0]?.user).toBeUndefined();
+  expect(f.calls[0]?.env?.LANDO_USER).toBeUndefined();
+});
+
+test("exec uses the applied plan's realized project user", async () => {
+  const f = fixture({ projectUser: { name: "www-data", uid: 33, gid: 33 }, applied: true });
+  await Effect.runPromise(execApp({ command: ["env"] }, f.target).pipe(Effect.provide(f.layer)));
+  expect(f.targets[0]?.user).toBe("www-data");
+  expect(f.calls[0]?.env?.LANDO_USER).toBe("www-data");
+});
 
 test("direct tooling instantiates authored vars without activating copied data and normalizes env scalars", async () => {
   // Given

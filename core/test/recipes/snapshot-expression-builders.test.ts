@@ -1,13 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  arr,
-  call,
-  cond,
-  defaultRoute,
-  lit,
-  obj,
-  toolNode,
-} from "../../src/recipes/builtin/snapshot-expression.ts";
+import { arr, call, cond, lit, obj, toolNode } from "../../src/recipes/builtin/snapshot-expression.ts";
 
 describe("snapshot expression builders", () => {
   test.each(["text", 42, true, null])("preserves literal value %j", (value) => {
@@ -15,33 +7,6 @@ describe("snapshot expression builders", () => {
     const node = lit(value);
     // Then the value and kind are unchanged.
     expect(node).toEqual({ kind: "Literal", value });
-  });
-
-  test("preserves the default route's ordered AST", () => {
-    // Given the bundled route convention; when building it.
-    const route = defaultRoute();
-    // Then it matches the original literal, including entry order.
-    expect(route).toEqual({
-      kind: "ObjectLiteral",
-      entries: [
-        { key: "hostname", value: { kind: "Literal", value: "{{ app.name }}.{{ proxy.defaultDomain }}" } },
-        { key: "scheme", value: { kind: "Literal", value: "both" } },
-      ],
-    });
-  });
-
-  test("allocates independent route subtrees for repeated calls", () => {
-    // Given one route.
-    const first = defaultRoute();
-    // When building another route.
-    const second = defaultRoute();
-    // Then neither the root nor its entries or children are shared.
-    expect(second).not.toBe(first);
-    expect(second.entries).not.toBe(first.entries);
-    for (const [index, entry] of second.entries.entries()) {
-      expect(entry).not.toBe(first.entries[index]);
-      expect(entry.value).not.toBe(first.entries[index]?.value);
-    }
   });
 
   test("preserves numeric-looking object key order", () => {

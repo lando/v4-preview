@@ -1,0 +1,11 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.php.command.2 landofile.expression@services.raw.command.1
+name: broken-service-ports
+services:
+  raw:
+    type: lando
+    image: busybox:1.37
+    command: [sleep, "{{ service.port }}"]
+  php:
+    type: php:8.4
+    via: cli
+    command: [php, -S, "0.0.0.0:{{ service.port }}"]

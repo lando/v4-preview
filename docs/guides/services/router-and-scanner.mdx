@@ -2,7 +2,7 @@
 id: router-and-scanner
 provider: test
 timeout: 120000
-tags: [beta, docs, services, router, scanner]
+tags: [docs, services, router, scanner]
 ---
 
 # Turn the router off and tune the post-start URL scanner
@@ -13,10 +13,10 @@ Lando starts a shared router for every app that has routes and, once the app is 
 name: router-and-scanner-demo
 router:
   enabled: false
+primary: web
 services:
   web:
     type: "nginx"
-    primary: true
     scanner:
       path: /healthz
 proxy:
@@ -32,7 +32,7 @@ lando start
 lando info
 ```
 
-With `router.enabled: false`, the Host connections `lando info` prints for `web` are the host ports it publishes, and its App Network address, `http://web:80`, is still listed for other services in the app. The `web.router-and-scanner-demo.lndo.site` route stays in the Landofile and still appears as a route connection, marked inactive and not published, with no hyperlink. Lando does not publish it while the router is off.
+The human `lando info` output groups published host ports and exact routes under Host. In `lando info --format=json`, `connections` contains the published ports and app-network listeners, and `routes` is separate. With `router.enabled: false`, the `web.router-and-scanner-demo.lndo.site` route is reported as inactive, with no hyperlink. The App Network address `http://web:80` still lets other services in the app reach `web`.
 
 ## Turn the router off
 
@@ -41,9 +41,9 @@ router:
   enabled: false
 ```
 
-When the router is off, Lando skips two things at start: it doesn't launch the shared router, and it doesn't hand the app's routes to it. Everything else runs as usual. Services still get their host ports, `lando ssh` and `lando exec` still work, and `lando info` still prints the host ports and App Network addresses that exist. What you lose is the `*.lndo.site` hostnames: their route connections stay listed so you can see what is configured, but they are inactive and nobody serves them.
+When the router is off, Lando skips two things at start: it doesn't launch the shared router, and it doesn't hand the app's routes to it. Everything else runs as usual. Services still get their host ports, `lando ssh` and `lando exec` still work, and `lando info` still prints the host ports and App Network addresses that exist. What you lose is the `*.lndo.site` hostnames: their routes stay listed so you can see what is configured, but they are inactive and not published, and nobody serves them.
 
-`lando open` and `lando share` follow the same rule. Neither hands you a hostname nobody serves: they reach for a published host port instead, and when there is nothing left to reach, `lando open` says the router is off rather than telling you to declare the route you already declared.
+Bare `lando open` can fall back to an active published HTTP port. `lando open <hostname>` requires a matching published route of this app. If the router is off and there's no eligible address, `lando open` reports that the declared routes aren't published.
 
 The routes you declared in `services.<name>.routes` or top-level `proxy:` aren't deleted or rewritten. They're simply never published. Set `enabled: true` (or remove the key) and the next `lando start` publishes them again.
 
@@ -53,8 +53,8 @@ The rest of the `router:` block works the same whether or not you touch `enabled
 | --- | --- |
 | `enabled` | Start the shared router and publish this app's routes. Default `true`. |
 | `bindAddress` | Host address the router listens on. Global-only (`config.yml` or `LANDO_ROUTER_BIND_ADDRESS`); a Landofile value is ignored and lint warns. |
-| `httpPort` | Host port for plain HTTP. |
-| `httpsPort` | Host port for HTTPS. |
+| `httpPort` | Host port for plain HTTP. Cannot be `443` or equal to `httpsPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
+| `httpsPort` | Host port for HTTPS. Cannot be `80` or equal to `httpPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
 | `httpFallbacks` | Extra HTTP ports to try when `httpPort` is taken. |
 | `httpsFallbacks` | Extra HTTPS ports to try when `httpsPort` is taken. |
 
@@ -66,11 +66,10 @@ lando info
 
 Open the complete URL it prints, including a fallback port such as `:8443`.
 Shorthand routes and object routes without `scheme` publish **HTTPS only**.
-An HTTP request to that hostname on the HTTP listener (for example `:8080`)
-receives the diagnostic HTTP 404 when no HTTP route matches. That is expected,
-not a broken backend. Use the HTTPS URL, or explicitly set `scheme: http` or
-`scheme: both` if the app should accept plain HTTP. Lando does not implicitly
-redirect an HTTPS-only route from HTTP.
+An HTTP request to an HTTPS-only route is redirected (302 for GET, 307 otherwise)
+to the same host, path, and query on the published HTTPS port whenever no HTTP
+route matches. Set `scheme: http` or `scheme: both` if the app should serve plain
+HTTP directly.
 
 ```yaml
 services:
@@ -95,7 +94,7 @@ The value resolves through normal config precedence. Last one wins:
 
 So a global `router.enabled: false` turns the router off for every app on the machine, and a single app can opt back in with `router.enabled: true` in its own Landofile. The reverse works too: leave the global default alone and disable the router for the one app that doesn't want it.
 
-You don't need any of that for an app with no routes. A database-only, worker, or build app never starts the router, and its `lando start` only withdraws routes it published earlier.
+You don't need any of that for an app with no routes. A database-only, worker, or build app never starts the router, and its `lando start` only withdraws routes it published earlier. If the router can't withdraw them, the start still succeeds and warns that the app's old URLs may still resolve. Global services are stricter; see [Recover a failed global service](../global/install-and-bundled-services.mdx#recover-a-failed-global-service).
 
 ## Tune the scanner per service
 
@@ -105,47 +104,145 @@ The app check has its own progress tree, with one row per URL. Each row spins wh
 its probe runs and shows the attempt number and reason while retrying. Settled
 rows show the HTTP status or failure reason. A `•` row is your app's own answer,
 not a Lando warning. A `!` row with `unreachable` identifies a Lando-side problem;
-a web-server error row says what the web server returned without adding a command warning.
-The tree finishes with the number of URLs that answered, or counts of errors and unreachable URLs.
-Full `lando restart` and `lando rebuild` show the same scan progress. Services with
+a web-server error row says what the web server returned without adding a command
+warning, unless a routed 502 or 504 turns out to be a missing listener (see below).
+The tree finishes with the number of URLs that answered, or counts of errors,
+unreachable URLs, and `expected` checks. `expected` is neither a success nor an
+error. If a Node, Python, Ruby, Go, or .NET service is running its default idle
+command and has nothing listening on its planned port, Lando reports `expected`
+on the first attempt. Start your server (for example, `lando npm start` for Node)
+or set `command:` in the Landofile; the check's `next` carries that instruction,
+and its `detail` says what was observed. A server configured with `command:` still
+gets the normal retries if it hasn't started listening.
+Full `lando restart` and `lando rebuild` show the same scan progress. `lando restart -s`
+and `lando rebuild -s` check only the services they relaunched. Services with
 `scanner: false` get no scan row, and an app with no scan targets gets no empty tree.
 
-The scanner skips `tcp://`, `udp://`, and database connections; `lando info` still lists them. A Compose port mapping such as `9080:9080` describes the transport, not the application protocol, so Lando reports it as `tcp` rather than guessing HTTP. If you know that port serves HTTP, declare it with `protocol: http` in an explicit `endpoints:` entry so the scanner and `lando open` pick it up, or check it directly:
+Lando doesn't follow redirects. A redirect such as `302 → /admin/` counts as
+`ready` because it stays on the same origin (scheme, host, and port). A redirect
+from HTTP to HTTPS also counts as `ready` if it keeps the same hostname and uses
+an HTTPS port Lando publishes and checks for the app. Lando checks the HTTPS URL
+separately, so any error there still shows up.
+
+Every other redirect is `app-error` unless you accept its status in `okCodes`. If
+the redirect goes back to HTTP or drops an HTTPS fallback port like `:8443`, set
+the app's base URL to the URL Lando lists. If it names another host, check the
+app's configured domain. For example, an imported WordPress database may still
+redirect to the production domain.
+Use `lando start --format=json` to read each verdict in `checks`.
+
+The scanner skips `tcp://`, `udp://`, and database connections; `lando info` still lists them. A Compose port mapping such as `9080:9080` describes the transport, not the application protocol, so Lando reports it as `tcp` rather than guessing HTTP. If you know that port serves HTTP and you want it routed and scanned, declare an authoritative listener list:
+
+```yaml
+services:
+  web:
+    type: compose
+    image: example/app
+    endpoints:
+      - http:9080
+```
+
+`endpoints: [http:9080]` is the HTTP listener the scanner and `lando open` use. An explicit list replaces anything inferred from `ports:` or `expose:`. To check a direct published TCP mapping on the host instead, keep the mapping and probe it yourself:
 
 ```sh
 curl --fail http://localhost:9080/
 ```
 
-The default probe hits `/`, accepts any 2xx, retries twice after the first attempt, and gives up on a URL after 20 seconds. Change that under `services.<name>.scanner`:
+Without an endpoint-specific default, the probe hits `/` and accepts any 2xx.
+Service features can supply different paths for different HTTP listeners: for
+example, MinIO's API uses `/minio/health/live` while its console uses `/`. This
+avoids treating a normal unauthenticated S3 root response as a failed health
+probe. The scanner does not accept `401` or `403` globally.
+
+Explicit global settings override endpoint defaults, and explicit service
+settings override global values. Setting `path: /` or `okCodes: []` is an
+override too, not an omitted value. The default retry budget remains two retries
+after the first attempt, with a 20-second deadline per URL. Change those settings
+under `services.<name>.scanner`:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     scanner:
       path: /healthz
       okCodes: [200, 204]
       retries: 1
-      timeout: 2000
+      timeoutMs: 2000
 ```
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `path` | `/` | Path appended to each scanned URL before probing. A route's own `pathPrefix` stays in front of it. |
-| `okCodes` | none | Extra HTTP statuses to accept beyond 2xx. Handy for a `301` on `/` or a `401` behind basic auth. |
+| `path` | Endpoint default, otherwise `/` | Explicit path used for every scanned HTTP listener in this service. A route's own `pathPrefix` stays in front of it. |
+| `okCodes` | Endpoint default, otherwise none | Extra HTTP statuses to accept beyond 2xx. An explicit empty list clears endpoint/global extras. |
 | `retries` | `2` | Retries after the first attempt, so the default is three tries. |
-| `timeout` | `20000` | Deadline in milliseconds for the whole probe of one URL, retries included. |
+| `timeoutMs` | `20000` | Deadline in milliseconds for the whole probe of one URL, retries included. |
 
 Every key is optional. Set only the one you need. A `retries` below `0` fails lint before anything starts, so you find out at `lando app:config:lint` rather than after a start.
 
 Run `lando start`, then `lando info` to check the published URLs after changing these settings.
 
-The scanner sends GET requests but reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
+The scanner sends GET requests with the `User-Agent` `Lando URL check`, so you can tell them apart in your access log. It reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
 
 Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect directly instead of going through an outbound HTTP proxy. Other targets follow the normal proxy and `NO_PROXY` settings, with the same custom CA trust. A `*.lndo.site` name isn't a blanket proxy bypass: configure `NO_PROXY` for local route names if your proxy shouldn't receive them.
 
 If a probe fails, the message Lando prints has already been through redaction, so a URL with credentials in it won't leak them into your terminal or logs.
+
+When a check fails, Lando says why when it can. With `--format=json`, only a `lando-error` verdict produces a `LANDO_URL_UNREACHABLE` command warning. Its `context.url` is the URL and `message` explains the failure and any listener finding. `context.cause` is present when Lando could tell what went wrong, and `remediation` is present when it has advice that fits. A `lando-error` check carries that advice as `next`, and an `expected` check carries its own next step, so reading the checks gives you the next step even when the warning list is truncated.
+
+| `context.cause` | What happened | Advice, when Lando has some |
+| --- | --- | --- |
+| `dns` | The hostname did not resolve | A name under `lndo.site` relies on public DNS, which fails when the machine is offline or its resolver drops loopback answers (DNS-rebinding protection): add a local DNS rule (dnsmasq or your OS resolver) for `*.lndo.site`, or a hosts entry. A custom `proxy.defaultDomain` gets a local DNS rule for its wildcard or hosts entries, because Lando writes no host DNS. Any other name gets a hosts entry or local DNS rule. `lando doctor` checks only the configured default domain. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
+| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS, the router (`lando doctor`), and `NO_PROXY`. On a published port, check the service's listener. |
+| `proxy` | The outbound proxy required authentication or refused the tunnel | Check proxy credentials, or add the host to `network.proxy.noProxy` / `NO_PROXY`. |
+| `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `network.ca.certs` or `LANDO_NETWORK_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
+| `timeout` | An attempt or the whole scan ran out of time | Check the service's listener when the timeout is on its own port. Raise `scanner.timeoutMs` if the overall deadline cuts retries short; it does not increase the five-second limit per attempt. |
+| `upstream` | The router reported an unreachable service, or a gateway error coincided with a missing or loopback-only listener | Make the service listen where the router expects it. |
+| `no-route` | The router matched no route for the hostname | None. The row names the hostname. |
+| absent | Lando could not tell | Any available listener advice. |
+
+A blocked network path is reported without a cause. The warning still carries the network-path advice, and Lando does not read the service's listener for it.
+
+A route hostname must also be one a browser can open; see [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx#the-last-label-cannot-be-a-number). An address no URL parser can carry is reported as `unreachable`, names the address, and is never probed.
+
+Traefik leaves its gateway 502 and 504 responses unmarked. Unless the check already accepted the response or classified it as expected, Lando warns only when the expected listener is missing or loopback-only. Otherwise it keeps the web-server result without guessing who generated it.
+
+When the router's 502 turns out to be a missing listener, the warning reads:
+
+```text
+Lando could not reach http://dead.scan-upstream.lndo.site:8888/: HTTP 502 from the router. No TCP listener observed on 3000; observed ports: none. Make dead listen on 3000. Make your server listen on 0.0.0.0:3000; your application owns this listener and Lando sets `PORT` to 3000.
+```
+
+The router's port depends on your host, so yours may differ.
+
+Lando reads listener evidence at most once per service per scan. It does so for a terminal, unmarked routed 502 or 504 whose check is a web-server error, a timeout, a connection failure on a published port, a router marker for an unreachable service, or a reported unreachable failure with neither a cause nor a marker. It doesn't use evidence from one port to diagnose another. Listener findings don't block start. In JSON output, look for `listener`, `cause`, and `next` on the affected `checks` entries. See [Inspect a failed start](./wait-for-your-app.mdx#inspect-a-failed-start) for the listener findings and what to do about them.
+
+## Re-run the checks
+
+Once the app is running, `lando check` runs its URL checks again without restarting anything. Use it after you fix a listener or a route to see the new verdicts in seconds:
+
+```sh
+lando check
+```
+
+It shows the same progress rows as `lando start`, and an `unreachable` row still prints its `LANDO_URL_UNREACHABLE` warning with the advice. The command exits `0` whatever the verdicts, so read them from the rows or from `checks` in `lando check --format=json`.
+
+`lando check` takes its URLs from the configuration Lando last applied (at the last `lando start`, `restart`, or `rebuild`), not from your current Landofile, and it never rebuilds, restarts, or changes the app. A `scanner:` or route edit takes effect at the next `lando start`. Only running services are checked: a stopped service has no check, and JSON output lists it under `servicesDown`. A [parked](./park-a-service.mdx) service has no check either, because its own process isn't running; `lando check --only` with one of its ids fails with `CheckNotFoundError` and says the service is parked.
+
+Each check has an id, `http:<service>:<url>`. List them, then pass `--only` once per check you want:
+
+```sh
+lando check --format=json --jq '.result.checks[].id'
+lando check --only http:web:https://web.myapp.lndo.site/
+```
+
+Two errors stop the command before it requests any URL, and both exit `1`:
+
+- `AppNotRunningError` when Lando has never started the app (`reason` is `not-started`) or every service is stopped (`stopped`). Run `lando start`.
+- `CheckNotFoundError` when an `--only` id names no check of the running app. Its message and `available` list the ids the app has.
+
+`check` is a built-in command, so `lando check` runs these checks even when your Landofile has a tooling task named `check`. Rename that task, for example to `lint`, to keep running it. A `.lando/scripts/check.bun.sh` script needs a new name too: until you rename it, Lando can't rebuild the app's command list and fails with `CommandAliasConflictError`.
 
 ## Turn scanning off
 
@@ -164,9 +261,116 @@ Skip every service on this machine by setting the same key in your global config
 scanner: false
 ```
 
-Per-service `scanner:` settings override the global one. A global `false` turns scanning off unless a service authors an object to opt back in. Pick this for a service that has no HTTP surface worth probing, or when you deliberately want to skip the post-start HTTP check.
+Global `scanner: false` disables scanning for every service. A service object or
+an endpoint default cannot opt back in while that global switch is off. Remove
+the global `false` to resume scanning, then use service-level `scanner: false`
+for individual exceptions. This keeps an app's configuration from silently
+re-enabling requests you disabled for the whole machine.
 
 <Guide>
+  <Scenario id="redirects-and-idle-listener" layer="e2e" render={false} reason="Real routed responses distinguish same-origin redirects, HTTPS upgrades, other hosts, and the idle Node listener">
+    <Step name="classify-checks">
+      <UseFixture name="redirects-and-idle-listener" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/local/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://redirects[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/external/\",\"verdict\":\"app-error\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"http://upgrade[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\",\"verdict\":\"ready\",\"statusCode\":302)(?=[\\s\\S]*\"url\":\"https://upgrade[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\",\"verdict\":\"ready\",\"statusCode\":200)(?=[\\s\\S]*\"verdict\":\"expected\")[\\s\\S]+$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.verdict == "expected") | .detail + " | " + .next][0]'`} expect={{ stdout: { regex: "^\\s*nothing is listening on port [0-9]+ yet \\| Start your server or set `command:` in your Landofile[.]\\s*$" } }} />
+    </Step>
+    <Step name="warn-for-unresolvable-route">
+      <Run command="lando app:config:set services.idle.routes '[{hostname: idle.scan-verdicts.invalid}]' --type yaml" />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE") | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*dns \\| (?=[\\s\\S]*hosts-file)(?=[\\s\\S]*local DNS)(?=[\\s\\S]*idle[.]scan-verdicts[.]invalid)[\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.verdict == "lando-error" and .cause == "dns" and (.listener == null))] | length'`} expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="unreachable-upstream" layer="e2e" render={false} reason="Real routed 502s tell a loopback-only listener apart from a service that answers 502 itself">
+    <Step name="scaffold-unreachable-upstream">
+      <UseFixture name="unreachable-upstream" />
+    </Step>
+    <Step name="attribute-routed-502">
+      <Verify command={`lando start --jq '[.result.checks[] | .service + ":" + .verdict + ":" + (.cause // "none") + ":" + (.listener.state // "none") + ":" + ((.statusCode // "none") | tostring)] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*dead:lando-error:upstream:not-listening:502,gateway:service-error:none:none:502,loopback:lando-error:upstream:loopback-only:502\\s*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE" and (.context.url | contains("loopback"))) | .context.cause + " | " + .remediation] | join(";")'`} expect={{ stdout: { regex: "^\\s*upstream \\| (?=[\\s\\S]*0[.]0[.]0[.]0)(?=[\\s\\S]*loopback)[\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.service == "loopback") | .next][0]'`} expect={{ stdout: { regex: "^\\s*Bind it to all interfaces [(]0[.]0[.]0[.]0[)] instead of loopback[.][\\s\\S]*$" } }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_URL_UNREACHABLE" and (.context.url | contains("dead.scan-upstream.lndo.site"))) | .message][0]'`} expect={{ stdout: { regex: "^\\s*Lando could not reach http://dead[.]scan-upstream[.]lndo[.]site(?::[0-9]+)?/: HTTP 502 from the router[.] No TCP listener observed on 3000; observed ports: none[.]\\s*$" } }} />
+      <Verify command={`lando start --jq '[.result.checks[] | select(.service == "dead") | .next][0]'`} expect={{ stdout: { regex: "^\\s*Make dead listen on 3000[.] Make your server listen on 0[.]0[.]0[.]0:3000;[\\s\\S]*$" } }} />
+    </Step>
+    <Step name="cleanup-unreachable-upstream">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="redirects-and-idle-plan" render={false} reason="The test provider verifies the cached listener intent, the retained route, and the coded warning for a URL that reports no response">
+    <Step name="plan-idle-route">
+      <UseFixture name="redirects-and-idle-listener" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"owner\":\\s*\"application\"[^}]*\"keepAlive\":\\s*true" } }} />
+    </Step>
+    <Step name="unanswered-url-warning">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_URL_UNREACHABLE\",\\s*\"message\":\\s*\"Lando could not reach (https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/): [^\"]+\",\\s*\"context\":\\s*\\{\\s*\"url\":\\s*\"\\1\"\\s*\\}" } }} />
+    </Step>
+    <Step name="cleared-entrypoint-stays-idle">
+      <Run command="lando app:config:set services.idle.entrypoint '[]' --type yaml" />
+      <Run command="lando start --format=json" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "idle") | .listenerAuthority | [.owner, (.keepAlive | tostring)] | join(" ")'`} expect={{ stdout: { regex: "^\\s*application true\\s*$" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recheck-errors" render={false} reason="lando check refuses an app that is not running and an --only id it does not have, and returns one check per id">
+    <Step name="check-before-start">
+      <UseFixture name="redirects-and-idle-listener" />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" expect={{ regex: "\"reason\":\\s*\"not-started\"" }} />
+    </Step>
+    <Step name="built-in-wins-over-a-check-task">
+      <Run command={`lando app:config:set tooling.check '{cmd: echo mine, service: ":host"}' --type yaml`} />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.tooling" and .severity == "warning" and .reason == "built-in-command-id") | .path | join(".")] | join(",")'`} expect={{ stdout: { regex: "^\\s*tooling[.]check\\s*$" } }} />
+    </Step>
+    <Step name="check-after-start">
+      <Run command="lando start --format=json" />
+      <Run command="lando check --only http:nope:http://nope.invalid/ --format=json" expectExit={1} />
+      <Verify errorTag="CheckNotFoundError" expect={{ regex: "http:idle:https://idle[.]scan-verdicts[.]lndo[.]site" }} />
+      <Run command="lando check --format=json" capture={{ name: "checkId", json: "checks.0.id" }} />
+      <Verify command="lando check --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"command\":\\s*\"app:check\")(?=[\\s\\S]*\"id\":\\s*\"http:idle:https://idle[.]scan-verdicts[.]lndo[.]site(?::[0-9]+)?/\")[\\s\\S]+$" } }} />
+      <Verify command="lando check --only {{capture:checkId}} --jq '.result.checks | length'" expect={{ stdout: { regex: "^\\s*1\\s*$" } }} />
+    </Step>
+    <Step name="check-after-stop">
+      <Run command="lando stop" />
+      <Run command="lando check --format=json" expectExit={1} />
+      <Verify errorTag="AppNotRunningError" expect={{ regex: "\"reason\":\\s*\"stopped\"" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="check-script-conflict" render={false} reason="A .lando/scripts/check.bun.sh script collides with the built-in check command, so the command list cannot be rebuilt">
+    <Step name="refuse-check-script">
+      <UseFixture name="check-script" />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="CommandAliasConflictError" expect={{ regex: "app:check" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recheck-after-fix" layer="e2e" render={false} reason="lando check sees a listener fix without a restart: the same container answers once the server binds every interface">
+    <Step name="start-on-loopback">
+      <UseFixture name="recheck-listener" />
+      <Verify command={`lando start --jq '[.result.checks[] | .verdict + ":" + (.listener.state // "none")] | join(",")'`} expect={{ stdout: { regex: "^\\s*lando-error:loopback-only\\s*$" } }} />
+      <Verify command={`lando check --jq '[.result.checks[] | .verdict + ":" + (.listener.state // "none")] | join(",")'`} expect={{ stdout: { regex: "^\\s*lando-error:loopback-only\\s*$" } }} />
+    </Step>
+    <Step name="recheck-after-rebind">
+      <Run command="lando exec web -- touch /app/listen-all" />
+      <Verify command={`lando check --jq '[.result.checks[] | .verdict + ":" + ((.statusCode // "none") | tostring)] | join(",")'`} expect={{ stdout: { regex: "^\\s*ready:200\\s*$" } }} />
+      <Verify command={`lando check --jq '[.warnings[]? | select(.code == "LANDO_URL_UNREACHABLE")] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+    </Step>
+    <Step name="cleanup-recheck">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="router-disabled" render>
     <Step name="scaffold-disabled">
       <UseFixture name="router-and-scanner-disabled" />

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { LandofileShape } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
-import { resolveAuthoredIncludes } from "./include-pipeline.ts";
+import { resolveAuthoredDocument } from "./include-pipeline.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
 let root = "";
@@ -19,7 +19,7 @@ afterEach(async () => {
 const resolveFailure = (landofile: LandofileShape, maxDepth?: number) =>
   Effect.runPromise(
     Effect.flip(
-      resolveAuthoredIncludes({
+      resolveAuthoredDocument({
         landofile,
         appRoot: root,
         cacheRoot: root,
@@ -51,7 +51,13 @@ describe("include entry error attribution", () => {
     // When
     const error = await resolveFailure({ includes });
     // Then
-    expect(error).toMatchObject({ path: ["includes", 1], file: join(root, ".lando.yml") });
+    expect(error).toMatchObject({
+      _tag: "LandofileLoadError",
+      failures: [
+        { path: ["includes", 1], file: join(root, ".lando.yml") },
+        { path: ["includes", 0], file: join(root, ".lando.yml") },
+      ],
+    });
   });
 
   test("keeps the innermost fragment's entry and physical file", async () => {
@@ -137,6 +143,7 @@ describe("include entry error attribution", () => {
     expect(result.violations).toEqual([
       expect.objectContaining({
         rule: "landofile.load",
+        reason: "LandofileIncludeError",
         path: ["includes", 0],
         source: { file: join(root, "fragment.yml"), layer: "local", path: ["includes", 0] },
       }),
@@ -168,6 +175,7 @@ describe("include entry error attribution", () => {
       expect(result.violations).toEqual([
         expect.objectContaining({
           rule: "landofile.load",
+          reason: "LandofileIncludeError",
           path: ["includes", 1],
           source: {
             file: join(root, nested ? "fragment.yml" : ".lando.yml"),

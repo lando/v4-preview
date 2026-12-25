@@ -3,7 +3,7 @@
  *
  * Read by:
  *   - `scripts/build-bundled-plugins.ts` (regenerates `src/plugins/generated/*`)
- *   - `scripts/build-bundled-recipes.ts` (regenerates `src/recipes/bundled.ts`)
+ *   - `scripts/build-bundled-recipes.ts` (regenerates the two tables in `scaffold/src/generated/`)
  *   - `scripts/build-bundled-plugin-templates.ts`
  *   - `scripts/codegen.ts` (the orchestrator)
  *   - `scripts/release.ts` (the release pipeline)
@@ -21,7 +21,11 @@ export interface BundledPluginEntry {
     /** Named factory export on the plugin package used instead of its `plugin` export. */
     readonly factoryExport: string;
     /** Module + export supplying the factory's single argument. */
-    readonly ports: { readonly module: string; readonly export: string };
+    readonly ports: {
+      readonly module: string;
+      readonly export: string;
+      readonly arguments?: readonly { readonly module: string; readonly export: string }[];
+    };
   };
   /** Contribution summary embedded in the bundled manifest. */
   readonly contributes?: {
@@ -111,33 +115,36 @@ export const buildConfig: BuildConfig = {
       contributes: { secretStores: ["1password"] },
     },
     {
-      name: "@lando/template-handlebars",
-      path: "plugins/template-handlebars",
-      contributes: { templateEngines: ["handlebars"] },
-    },
-    {
       name: "@lando/template-mustache",
       path: "plugins/template-mustache",
       contributes: { templateEngines: ["mustache"] },
     },
     { name: "@lando/sql", path: "plugins/sql" },
+    { name: "@lando/schedule", path: "plugins/schedule" },
+    { name: "@lando/github-actions", path: "plugins/github-actions" },
     { name: "@lando/lando4", path: "plugins/lando4" },
     {
       name: "@lando/lando3",
       path: "plugins/lando3",
       compose: {
         factoryExport: "makeLando3Plugin",
-        ports: { module: "../../recipes/lando3-ports.ts", export: "loadLando3TranslatorPorts" },
+        ports: {
+          module: "../../recipes/lando3-ports.ts",
+          export: "loadLando3TranslatorPorts",
+          arguments: [{ module: "@lando/service-lando", export: "serviceTypeFacts" }],
+        },
       },
     },
   ],
   bundledRecipes: [
     { id: "node-postgres" },
     { id: "wordpress" },
+    { id: "bedrock" },
     { id: "laravel" },
     { id: "symfony" },
     { id: "lamp" },
     { id: "backdrop" },
+    { id: "craft" },
     { id: "joomla" },
     { id: "lemp" },
     { id: "node-api" },
@@ -148,6 +155,8 @@ export const buildConfig: BuildConfig = {
     { id: "django" },
     { id: "drupal" },
     { id: "drupal-cms" },
+    { id: "drupal-contrib" },
+    { id: "wordpress-plugin" },
     { id: "fastapi" },
     { id: "rails" },
     { id: "jekyll" },

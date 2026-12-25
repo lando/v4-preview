@@ -1,8 +1,10 @@
 import { Schema } from "effect";
 
-import { DomainName } from "./hostname.ts";
+import { DomainName, RouteHostname, domainWithoutNumericLastLabel } from "./hostname.ts";
 import { RoutePlan } from "./networking.ts";
 import { AppId, PortNumber } from "./primitives.ts";
+import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
+import { type ValidationIssue, validationIssue } from "./validation-issue.ts";
 
 // ============================================================================
 // Proxy service contracts
@@ -16,30 +18,105 @@ export const DEFAULT_ROUTER_HTTPS_PORTS = [443, 8443, 4443, 4433, 4444, 444, 184
 export const ROUTER_LAST_RESORT_HTTP_PORT = 38080;
 export const ROUTER_LAST_RESORT_HTTPS_PORT = 38443;
 
+/**
+ * Checks whether an HTTP/HTTPS host-port pair can work together, filling unset
+ * ports with their defaults (80 and 443). Equal ports are reported on `equalPortsKey`.
+ */
+export const routerPortPairIssues = (
+  pair: {
+    readonly httpPort?: number | undefined;
+    readonly httpsPort?: number | undefined;
+  },
+  equalPortsKey: "httpPort" | "httpsPort" = "httpsPort",
+): ReadonlyArray<ValidationIssue> => {
+  const httpPort = pair.httpPort ?? DEFAULT_ROUTER_HTTP_PORTS[0];
+  const httpsPort = pair.httpsPort ?? DEFAULT_ROUTER_HTTPS_PORTS[0];
+  const issues: ValidationIssue[] = [];
+  if (httpPort === DEFAULT_ROUTER_HTTPS_PORTS[0]) {
+    issues.push(
+      validationIssue(
+        ["router", "httpPort"],
+        "router.httpPort cannot be 443: inside app networks the router always serves HTTPS (router.httpsPort) there.",
+        "Choose a port other than 443 for router.httpPort.",
+      ),
+    );
+  }
+  if (httpsPort === DEFAULT_ROUTER_HTTP_PORTS[0]) {
+    issues.push(
+      validationIssue(
+        ["router", "httpsPort"],
+        "router.httpsPort cannot be 80: inside app networks the router always serves plain HTTP (router.httpPort) there.",
+        "Choose a port other than 80 for router.httpsPort.",
+      ),
+    );
+  }
+  if (httpPort === httpsPort && issues.length === 0) {
+    issues.push(
+      validationIssue(
+        ["router", equalPortsKey],
+        `router.httpPort and router.httpsPort cannot both be ${httpPort}.`,
+        "Choose distinct ports for router.httpPort and router.httpsPort.",
+      ),
+    );
+  }
+  return issues;
+};
+
 export const RouterPortPair = Schema.Struct({ httpPort: PortNumber, httpsPort: PortNumber });
 export type RouterPortPair = typeof RouterPortPair.Type;
 
-const LAST_FALLBACK: RouterPortPair = {
-  httpPort: ROUTER_LAST_RESORT_HTTP_PORT,
-  httpsPort: ROUTER_LAST_RESORT_HTTPS_PORT,
-};
-const isPortNumber = Schema.is(PortNumber);
+export const RouterFallbackReason = Schema.Literals(["occupied", "permission-denied", "unknown", "retained"]);
+export type RouterFallbackReason = typeof RouterFallbackReason.Type;
 
-export const routerPortPairFromAcquisition = (value: unknown): RouterPortPair => {
-  if (typeof value !== "object" || value === null) return LAST_FALLBACK;
-  const bindHttpPort = "bindHttpPort" in value ? value.bindHttpPort : undefined;
-  const bindHttpsPort = "bindHttpsPort" in value ? value.bindHttpsPort : undefined;
-  if (isPortNumber(bindHttpPort) && isPortNumber(bindHttpsPort)) {
-    return { httpPort: bindHttpPort, httpsPort: bindHttpsPort };
-  }
-  if ("mode" in value && value.mode === "socket-helper") return LAST_FALLBACK;
-  const httpPort = "httpPort" in value ? value.httpPort : undefined;
-  const httpsPort = "httpsPort" in value ? value.httpsPort : undefined;
-  if (isPortNumber(httpPort) && isPortNumber(httpsPort)) {
-    return { httpPort, httpsPort };
-  }
-  return LAST_FALLBACK;
-};
+export const RouterPortMode = Schema.Literals(["direct", "fallback", "needs-helper", "helper"]);
+export type RouterPortMode = typeof RouterPortMode.Type;
+
+export const RouterSchemeSelection = Schema.Struct({
+  port: PortNumber.annotateKey({ description: "Selected externally visible host port." }),
+  preferredPort: PortNumber.annotateKey({ description: "First-choice host port for this scheme." }),
+  fallbackReason: Schema.optionalKey(RouterFallbackReason).annotateKey({
+    description: "Reason the selected port differs from the preferred port; absent when they match.",
+  }),
+  refusedBy: Schema.optionalKey(Schema.Literals(["host", "engine"])).annotateKey({
+    description: "Source of the preferred port refusal, when known.",
+  }),
+});
+export type RouterSchemeSelection = typeof RouterSchemeSelection.Type;
+
+export const RouterPortSelection = Schema.Struct({
+  mode: RouterPortMode.annotateKey({ description: "How the router selected its public ports." }),
+  bindAddress: Schema.String.annotateKey({ description: "Host bind address used for port selection." }),
+  http: RouterSchemeSelection.annotateKey({ description: "Recorded HTTP port selection." }),
+  https: RouterSchemeSelection.annotateKey({ description: "Recorded HTTPS port selection." }),
+});
+export type RouterPortSelection = typeof RouterPortSelection.Type;
+
+// ==== App route ownership (rename-stable key for durable router artifacts)
+
+/**
+ * Rename-stable owner of one app's durable router artifacts.
+ *
+ * `id` is the current app identity (may change on rename); `ownerKey` is the
+ * lowercase SHA-256 ownership key derived from the canonical app root via
+ * {@link appIdentityKey} / {@link planAppIdentity}, and is the only key the
+ * router uses to replace or withdraw that app's routes and certificates.
+ */
+export const AppRouteOwner = Schema.Struct({
+  id: AppId.annotate({
+    description: "Current application identity associated with these routes.",
+  }),
+  ownerKey: patternString(SHA256_HEX_PATTERN, {
+    message: "Expected a lowercase SHA-256 hex digest.",
+    toJsonSchema: () => ({ pattern: SHA256_HEX_PATTERN.source }),
+  }).annotate({
+    description: "Rename-stable ownership key derived from the canonical app root.",
+  }),
+}).annotate({
+  identifier: "AppRouteOwner",
+  title: "App Route Owner",
+  description: "Rename-stable owner of durable router artifacts for one application.",
+});
+export type AppRouteOwner = typeof AppRouteOwner.Type;
 
 export const ProxyCapabilities = Schema.Struct({
   wildcardHostnames: Schema.Boolean.annotateKey({
@@ -77,12 +154,15 @@ export const RouterConfig = Schema.Struct({
 export type RouterConfig = typeof RouterConfig.Type;
 
 export const ProxyConfig = Schema.Struct({
-  defaultDomain: DomainName.annotateKey({
+  defaultDomain: DomainName.pipe(Schema.check(domainWithoutNumericLastLabel)).annotateKey({
     description:
-      "Plain DNS domain used when routes omit a custom domain, without a scheme, port, path, or wildcard.",
+      "Plain DNS domain used when routes omit a custom domain, without a scheme, port, path, or wildcard; its last label cannot be a number.",
   }),
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "Shared host-router bind address and port policy.",
+  }),
+  portHelper: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether installation policy allows the host router's port helper. Defaults to true.",
   }),
   routerPin: Schema.optionalKey(
     Schema.Struct({
@@ -103,7 +183,7 @@ export const ProxyAuthority = Schema.Struct({
   scheme: Schema.Literals(["http", "https"]).annotateKey({
     description: "Externally visible authority scheme.",
   }),
-  hostname: Schema.String.annotateKey({
+  hostname: RouteHostname.annotateKey({
     description: "Externally visible authority hostname.",
   }),
   port: PortNumber,
@@ -146,7 +226,7 @@ export type RouteEvidence = typeof RouteEvidence.Type;
 
 export const ProxyApplyResult = Schema.Struct({
   app: AppId.annotateKey({
-    description: "App whose durable route set was replaced.",
+    description: "Current app id from the route owner whose durable route set was replaced.",
   }),
   appliedRoutes: Schema.Array(RoutePlan).annotateKey({
     description: "Complete route set accepted by the proxy.",

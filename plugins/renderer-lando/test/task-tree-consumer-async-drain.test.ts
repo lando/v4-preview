@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
+import { resolve } from "node:path";
+import * as LandoEventService from "@lando/engine/services/event-service";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { TaskStartEvent, TaskTreeStartEvent } from "@lando/sdk/events";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-
-import * as LandoEventService from "@lando/engine/services/event-service";
-import { createBufferedRendererIO } from "@lando/renderer/io";
+import { Effect, Layer, Schema } from "effect";
 import { createLiveRegionController } from "../src/opentui/live-region-controller.ts";
 import type { LiveRegionSpoolFactory } from "../src/opentui/live-region-spool.ts";
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
@@ -16,7 +15,7 @@ const timestamp = "2026-07-17T12:00:00.000Z";
 const deferredBody = (prefix: string): string =>
   Array.from({ length: 3_000 }, (_, index) => `${prefix}-${index}-${"x".repeat(100)}`).join("\n");
 
-test("collapse drains deferred output before later output and scope close awaits spool disposal", async () => {
+const verifyAsyncDrain = async (): Promise<void> => {
   // given
   const firstSpoolAppend = Promise.withResolvers<void>();
   const firstSpoolRead = Promise.withResolvers<void>();
@@ -26,6 +25,14 @@ test("collapse drains deferred output before later output and scope close awaits
   const allowSecondSpoolRemove = Promise.withResolvers<void>();
   let secondSpoolRemoved = false;
   const writes: string[] = [];
+  const runningFrame = Promise.withResolvers<void>();
+  let observedRunningFrame = false;
+  const observePaint = (): void => {
+    // The pending tree also displays the task label; wait for the running frame itself.
+    if (observedRunningFrame || !writes.join("").includes("1/1 running")) return;
+    observedRunningFrame = true;
+    runningFrame.resolve();
+  };
   const fixture = makeLiveRegionFixture();
   const spoolFactory: LiveRegionSpoolFactory = (() => {
     let spoolCount = 0;
@@ -71,7 +78,7 @@ test("collapse drains deferred output before later output and scope close awaits
             _tag: "task.tree.start",
             parentId: "build",
             label: "Building",
-            children: ["web"],
+            children: [{ id: "web", label: "web" }],
             timestamp,
           }),
         );
@@ -85,15 +92,7 @@ test("collapse drains deferred output before later output and scope close awaits
             timestamp,
           }),
         );
-        yield* Effect.promise(() =>
-          (async () => {
-            for (let attempt = 0; attempt < 400; attempt += 1) {
-              if (controller !== undefined && writes.join("").includes("web")) return;
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            throw new Error("timed out waiting for inline running frame");
-          })(),
-        );
+        yield* Effect.promise(() => runningFrame.promise).pipe(Effect.timeout("4 seconds"));
         const live = controller;
         if (live === undefined) throw new Error("live region controller was not created");
         yield* Effect.promise(() => live.enterFullTail());
@@ -116,7 +115,7 @@ test("collapse drains deferred output before later output and scope close awaits
             makeLandoEventConsumer(io, {
               createLiveRegion: async (options) => {
                 const created = await createLiveRegionController(
-                  { ...options, stdout: createCapturingStdout(writes) },
+                  { ...options, stdout: createCapturingStdout(writes, observePaint) },
                   {
                     loadModule: async () => fixture.module,
                     createRenderer: async () => fixture.renderer,
@@ -146,4 +145,28 @@ test("collapse drains deferred output before later output and scope close awaits
   expect(newIndex).toBeGreaterThan(oldIndex);
   expect(closedBeforeRemove).toBe(false);
   expect(secondSpoolRemoved).toBe(true);
+};
+
+test("collapse drains deferred output before later output and scope close awaits spool disposal", async () => {
+  if (process.env.LANDO_TEST_ASYNC_DRAIN_CHILD === "1") {
+    await verifyAsyncDrain();
+    return;
+  }
+
+  // A previous test can cache the real OpenTUI module in this process. The
+  // fixture injects a fake module and needs a fresh process for that contract.
+  const child = Bun.spawn({
+    cmd: [process.execPath, "--no-orphans", "test", import.meta.path],
+    cwd: resolve(import.meta.dirname, "../../.."),
+    env: { ...process.env, LANDO_TEST_ASYNC_DRAIN_CHILD: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
+  expect(stderr).toMatch(/1 pass\s*\n\s*0 fail/u);
 });

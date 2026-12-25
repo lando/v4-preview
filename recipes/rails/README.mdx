@@ -7,7 +7,7 @@ tags: [recipe, rails, ruby]
 
 # Start a Rails project
 
-Create a Rails development stack with PostgreSQL, Redis, and `rails`,
+Create a Rails development stack with PostgreSQL or SQLite, Redis, and `rails`,
 `bundle`, and `rake` tooling. The recipe writes a Landofile and a minimal
 Gemfile; create the Rails project and install its dependencies before running
 the server.
@@ -24,9 +24,33 @@ lando start
 lando info
 ```
 
-The named init creates `my-rails-app/`. Change into it before app commands. `lando start` keeps the web container running for project setup; it does not start a Rails server. After creating your Rails project and installing its bundle, run `lando rails server -b 0.0.0.0` and open the route shown by `lando info`.
+The named init creates `my-rails-app/`. Change into it before app commands.
+`lando start` keeps the web container running for project setup; it does not
+start a Rails server. Generate Rails with the PostgreSQL adapter below.
+`--force` replaces the recipe's minimal Gemfile with generated application files,
+so run these commands only in a new app:
 
-The generated Landofile keeps `framework: rails` and writes `webroot: public`, port `3000`, `RAILS_ENV: development`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. Edit those fields directly. `webroot` is Ruby service context, not Rails server configuration.
+```sh
+lando rails new . --database=postgresql --force
+lando rails db:prepare
+lando rails server -b 0.0.0.0
+```
+
+Rails adds `pg` to the application's Gemfile.
+Open the HTTPS route shown by `lando info` after the server starts. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `database` | `postgres`, `sqlite` | `postgres` |
+
+With `--answer=database=sqlite`, generate Rails with `--database=sqlite3`
+instead. Rails adds the `sqlite3` gem and uses `storage/development.sqlite3`.
+Lando declares that file on `web` and omits the database service. SQLite uses the
+generated `config/database.yml`; the recipe does not set `PG*` or `DATABASE_URL`
+variables for it.
+See [Use SQLite](../../docs/guides/recipes/rails-workflow.mdx#use-sqlite).
+
+The generated Landofile keeps `framework: rails` and writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` unset so Rails defaults to `development` while tests select `test`. Edit those fields directly. `port:` sets the endpoint and `PORT`; the Rails preset defaults `BINDING=0.0.0.0`. `rails server` reads both, so it needs no bind flags. An authored `PORT` must equal the planned port or planning fails; `BINDING` remains overridable. `webroot` is Ruby service context, not Rails server configuration.
 
 After start, run app tooling inside the web service:
 
@@ -36,17 +60,19 @@ lando bundle
 lando rake
 ```
 
-`web` starts with `DATABASE_URL` pointing at the `database` service and `REDIS_URL` pointing at `cache`. ActiveRecord reads `DATABASE_URL` on its own, so `lando rake db:create db:migrate` connects without a `database.yml` edit. The URL is built from the database service's resolved credentials and its planned port, with the user, password, and database name each percent-encoded, so it follows an authored `creds:` block or `port:` on `database`. A `creds.password` written as a `${secret:...}` reference resolves when `web` is created, never into the plan. `lando info` shows the user and database name and redacts the rest.
+`lando rake` runs the Rake your app's bundle locks. Once `rails new` has written `Gemfile.lock`, it goes through `bundle exec`, so `lando rake db:migrate` uses the same Rake version as the app. Before that, with only the recipe's minimal Gemfile, it runs the image's own Rake. `lando rails` and `lando bundle` run those commands directly.
 
-`lando destroy -y` removes the app containers and networks and keeps its named volumes. See [Keep data across stop, restart, and destroy](https://aaronfeledy.github.io/core4/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+With PostgreSQL, `web` starts with libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSWORD`) pointing at the `database` service and `REDIS_URL` pointing at `cache`, while `database` uses `creds.database: app_development`. Because `DATABASE_URL` stays unset, `config/database.yml` keeps `app_development` for development and `app_test` for tests, so `lando rails db:prepare`, `lando rails test`, and `lando psql` work without a `database.yml` edit. `PGUSER`, `PGPASSWORD`, and `PGPORT` follow an authored `creds:` block or `port:` on `database`. A `creds.password` written as a `${secret:...}` reference resolves when `web` is created, never into the plan. `lando info` shows the user and database name (`app_development`) and redacts non-default or secret passwords; the published development default (`lando`) prints as-is.
 
-For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](/guides/recipes/rails-workflow/).
+To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
+
+For day-to-day tooling and DB/Redis hosts, see [Run the Rails recipe](../../docs/guides/recipes/rails-workflow.mdx). For test database isolation, see [Run Rails tests](../../docs/guides/recipes/rails-testing.mdx).
 
 ## Choose Redis persistence
 
 Redis keeps data across restarts by default. For disposable caches, set `persist: false` on your Redis service and rebuild. That disables its durable data store, AOF, and RDB snapshots. Don't use it for queues or data you need to keep.
 
-Set `password:` on the same service to require authentication. Configure your Rails Redis client with the matching password; `lando redis-cli` authenticates automatically. Verify the change with `lando redis-cli ping` after `lando rebuild`. See [Add Redis](../../docs/guides/services/redis.mdx) for persistence, port, and restart checks.
+Set `creds.password` on the same service to require authentication. Configure your Rails Redis client with the matching password; `lando redis-cli` authenticates automatically. Verify the change with `lando redis-cli ping` after `lando rebuild`. See [Add Redis](../../docs/guides/services/redis.mdx) for persistence, port, and restart checks.
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -57,8 +83,11 @@ Set `password:` on the same service to require authentication. Configure your Ra
     <Step name="inspect-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"RAILS_ENV\":\\s*\"development\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"(RAILS_ENV|DATABASE_URL)\"" } } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"RAILS_LOG_TO_STDOUT\":\\s*\"true\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGHOST\":\\s*\"database\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"app_development\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"rake\":\\s*\\{[^}]*\"cmd\":\\s*\\[\\s*\":ruby-local\",\\s*\"rake\"\\s*\\]" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -70,6 +99,16 @@ Set `password:` on the same service to require authentication. Configure your Ra
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="sqlite-options" render>
+    <Step name="init">
+      <Run command="lando init --recipe rails --name=rails-sqlite --answer=database=sqlite --yes" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sqlite\":\\s*\\{\\s*\"path\":\\s*\"storage/development.sqlite3\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{)[\\s\\S]*$" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
   </Scenario>
 </Guide>

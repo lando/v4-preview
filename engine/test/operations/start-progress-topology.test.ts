@@ -1,17 +1,28 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  FileSyncSessionRef,
+  type FileSyncSessionSpec,
+  PortablePath,
+  ServiceName,
+} from "@lando/sdk/schema";
+import { AppPlanner, ConfigService, FileSystem, GlobalAppService } from "@lando/sdk/services";
+import { startChildTaskId } from "@lando/sdk/task-progress";
+import { TestFileSyncEngine, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Fiber, Stream } from "effect";
 
-import { type AppPlan, FileSyncSessionRef, type FileSyncSessionSpec, PortablePath } from "@lando/sdk/schema";
-import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestFileSyncEngine } from "@lando/sdk/test";
-
+import { makeGlobalAppService } from "../../src/global-app/service.ts";
+import { startApp } from "../../src/operations/start.ts";
 import {
   applyTreeId,
   startFileSyncTreeId,
   startHostProxyTreeId,
   startRoutesTreeId,
 } from "../../src/operations/start-progress.ts";
-import { startApp } from "../../src/operations/start.ts";
 import {
   byTag,
   makeHarness,
@@ -21,10 +32,22 @@ import {
   web,
 } from "./start-progress-topology-support.ts";
 
-const planWithFileSync: AppPlan = {
+test("the start harness uses one user fixture for plan lookup, placement and teardown", async () => {
+  const appliedState = () => Effect.succeed({ kind: "absent" as const });
+  const resolveAppliedPlan = () => Effect.succeed(plan);
+  type Options = Parameters<typeof makeHarness>[0];
+  expectTypeOf({ resolveAppliedPlan, resolveTeardownEvidence: appliedState }).not.toExtend<Options>();
+  expectTypeOf({ resolveAppliedPlan, appliedState }).not.toExtend<Options>();
+  const { runtimeProviderRegistry: registry } = makeHarness({ appliedState });
+  expect(await Effect.runPromise(registry.resolveAppliedPlan(plan.root))).toBeUndefined();
+  expect(await Effect.runPromise(registry.appliedPlansFor(plan.root))).toEqual([]);
+  expect(await Effect.runPromise(registry.resolveTeardownEvidence(plan.root))).toEqual({ kind: "absent" });
+});
+
+const planWithFileSync: AppPlan = makeAppPlanFixture({
   ...plan,
   services: {
-    [web.name]: {
+    [web.name]: makeServicePlanFixture({
       ...web,
       mounts: [
         {
@@ -39,7 +62,7 @@ const planWithFileSync: AppPlan = {
           mountKey: "app-mount",
         },
       ],
-    },
+    }),
   },
   fileSync: [
     {
@@ -55,20 +78,22 @@ const planWithFileSync: AppPlan = {
       },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 describe("start progress topology", () => {
   test("passes resolved service secrets only through transient provider options", async () => {
     // Given
-    const secretPlan: AppPlan = {
+    const secretPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...web,
           environment: { PLAIN: "visible", TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" } },
-        },
+        }),
       },
-    };
+      primaryService: plan.primaryService,
+    });
     let applied: { readonly plan: AppPlan; readonly environment: unknown } | undefined;
     const harness = makeHarness({
       plannedApp: secretPlan,
@@ -115,7 +140,7 @@ describe("start progress topology", () => {
   });
 
   test("emits a routes tree only when routes exist and settles it after apply", async () => {
-    const routedPlan: AppPlan = {
+    const routedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       routes: [
         {
@@ -127,16 +152,89 @@ describe("start progress topology", () => {
           backend: { service: web.name, protocol: "http", port: 3000 },
         },
       ],
+      primaryService: plan.primaryService,
+    });
+    const owned: import("@lando/sdk/services").ServiceRuntimeInfo[] = [];
+    const harness = makeHarness({
+      plannedApp: routedPlan,
+      providerOverrides: { list: (filter) => Effect.succeed(filter.app === "global" ? owned : []) },
+      inspect: (target) =>
+        Effect.succeed({
+          app: target.app,
+          service: target.service,
+          providerId: routedPlan.provider,
+          status: "running" as const,
+          publications: { status: "unknown" },
+        }),
+      onApply: (applied) => {
+        if (applied.id === "global")
+          owned.push(
+            ...Object.values(applied.services).map((service) => ({
+              app: applied.id,
+              appRoot: applied.root,
+              service: service.name,
+              providerId: applied.provider,
+              containerId: `owned-${service.name}`,
+              status: "running" as const,
+              publications: { status: "unknown" as const },
+            })),
+          );
+      },
+    });
+    const dependencies = await Effect.runPromise(
+      Effect.all({ config: ConfigService, fileSystem: FileSystem }).pipe(Effect.provide(harness.layer)),
+    );
+    const globalRoot = AbsolutePath.make(join(harness.userDataRoot, "global"));
+    await mkdir(globalRoot);
+    await writeFile(join(globalRoot, ".lando.yml"), "services:\n  test:\n    type: node\n");
+    const config: typeof ConfigService.Service = {
+      ...dependencies.config,
+      load: dependencies.config.load.pipe(
+        Effect.map((value) => ({ ...value, userDataRoot: AbsolutePath.make(harness.userDataRoot) })),
+      ),
+      get: (key) => config.load.pipe(Effect.map((value) => value[key])),
     };
-    const harness = makeHarness({ plannedApp: routedPlan });
-    await runStart(harness, routedPlan);
+    const global = makeGlobalAppService(config, dependencies.fileSystem);
+    const globalPlan: AppPlan = makeAppPlanFixture({
+      ...plan,
+      id: AppId.make("global"),
+      name: "global",
+      root: globalRoot,
+      services: {
+        [ServiceName.make("test")]: makeServicePlanFixture({ ...web, name: ServiceName.make("test") }),
+      },
+      routes: [],
+      primaryService: plan.primaryService,
+    });
+    await Effect.runPromise(
+      startApp(
+        {},
+        {
+          plan: routedPlan,
+          root: routedPlan.root,
+          app: { kind: "user", id: routedPlan.id, root: routedPlan.root },
+        },
+      ).pipe(
+        Effect.provideService(GlobalAppService, global),
+        Effect.provideService(AppPlanner, {
+          plan: (landofile) =>
+            Effect.succeed({
+              ...(landofile.document.name === "global" ? globalPlan : routedPlan),
+              valueModel: 1 as const,
+            }),
+        }),
+        Effect.provide(harness.layer),
+      ),
+    );
 
     const parentId = startRoutesTreeId(String(plan.id));
-    const treeStarts = byTag(harness.events, "task.tree.start");
+    const treeStarts = byTag(harness.events, "task.tree.start").filter((event) =>
+      [applyTreeId(String(plan.id)), parentId].includes(event.parentId),
+    );
     expect(treeStarts.map((event) => event.parentId)).toEqual([applyTreeId(String(plan.id)), parentId]);
     expect(treeStarts[1]).toMatchObject({
       parentId,
-      children: [startChildTaskId(parentId, "apply")],
+      children: [{ id: startChildTaskId(parentId, "apply"), label: "Apply routes" }],
     });
     const applyCompleteIndex = harness.events.findIndex(
       (event) => event._tag === "task.tree.complete" && event.parentId === applyTreeId(String(plan.id)),
@@ -146,10 +244,11 @@ describe("start progress topology", () => {
     );
     expect(applyCompleteIndex).toBeGreaterThan(-1);
     expect(routesStartIndex).toBeGreaterThan(applyCompleteIndex);
-    expect(byTag(harness.events, "task.tree.complete").map((event) => event.parentId)).toEqual([
-      applyTreeId(String(plan.id)),
-      parentId,
-    ]);
+    expect(
+      byTag(harness.events, "task.tree.complete")
+        .map((event) => event.parentId)
+        .filter((id) => [applyTreeId(String(plan.id)), parentId].includes(id)),
+    ).toEqual([applyTreeId(String(plan.id)), parentId]);
   });
 
   test("owns file-sync detail with matching tree and task ids", async () => {
@@ -186,7 +285,6 @@ describe("start progress topology", () => {
 
     const parentId = startFileSyncTreeId(String(plan.id));
     const setupId = startChildTaskId(parentId, "setup");
-    const tags = harness.events.map((event) => event._tag);
     const treeStart = harness.events.findIndex(
       (event) => event._tag === "task.tree.start" && event.parentId === parentId,
     );
@@ -207,8 +305,10 @@ describe("start progress topology", () => {
     expect(detail).toBeGreaterThan(taskStart);
     expect(taskComplete).toBeGreaterThan(detail);
     expect(treeComplete).toBeGreaterThan(taskComplete);
-    expect(tags.filter((tag) => tag === "task.tree.start").length).toBeGreaterThan(1);
-    expect(startOwnedParentIds(harness.events).every((id) => id === parentId)).toBe(true);
+    expect(byTag(harness.events, "task.tree.start").map((event) => event.parentId)).toEqual([
+      parentId,
+      applyTreeId(String(plan.id)),
+    ]);
   });
 
   test("fails before apply when the live adapter becomes unavailable", async () => {
@@ -249,7 +349,8 @@ describe("start progress topology", () => {
       ),
     ).toMatchObject({
       summary: "test-start file-sync failed",
-      failed: 2,
+      failed: 1,
+      outcome: "failure",
     });
   });
 
@@ -277,7 +378,7 @@ describe("start progress topology", () => {
     const parentId = applyTreeId(String(plan.id));
     expect(byTag(harness.events, "task.tree.start")[0]).toMatchObject({
       parentId,
-      children: ["web"],
+      children: [{ id: "web", label: "Apply service web" }],
     });
     expect(byTag(harness.events, "task.start").map((event) => event.taskId)).toContain("web");
     expect(byTag(harness.events, "task.fail").map((event) => event.taskId)).toContain("web");

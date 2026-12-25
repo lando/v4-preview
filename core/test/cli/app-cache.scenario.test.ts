@@ -1,26 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { Cause, DateTime, Effect, Layer, Result } from "effect";
-
+import { dirname, join } from "node:path";
 import { refreshAppCache, renderAppCacheRefreshResult } from "@lando/core/cli/operations";
-import { AbsolutePath, AppId, type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type ProviderCapabilities,
+  ProviderId,
+  ServiceName,
+} from "@lando/core/schema";
 import { AppPlanner, LandofileService, PluginRegistry, RuntimeProviderRegistry } from "@lando/core/services";
-import { CacheError } from "@lando/sdk/errors";
-
 import { appCommandCachePath } from "@lando/engine/cache/paths";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
+import { CacheError, LandofileValidationError } from "@lando/sdk/errors";
+import { ValidationIssue } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, DateTime, Effect, Layer, Result, Schema } from "effect";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -29,6 +29,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -37,7 +38,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -48,6 +48,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
@@ -69,22 +71,68 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
+
+describe("app cache refresh capability source", () => {
+  test.each(["declared-first", "live"] as const)("plans with the %s capability source", async (source) => {
+    await withTempCwd(async (dir) => {
+      // Given a planner that records the source it is asked for and then stops refresh
+      await writeFile(join(dir, ".lando.yml"), "name: capability-source\n");
+      const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
+      const asked: unknown[] = [];
+      const invalid = new LandofileValidationError({
+        message: "Landofile has invalid values.",
+        file: join(dir, ".lando.yml"),
+        issues: [],
+        remediation: "Fix the Landofile and retry.",
+      });
+      const layer = Layer.mergeAll(
+        Layer.succeed(
+          LandofileService,
+          LandofileService.of({
+            discover: Effect.succeed(literalLandofile({ name: "capability-source", services: {} }, dir)),
+          }),
+        ),
+        Layer.succeed(
+          AppPlanner,
+          AppPlanner.of({
+            plan: (_landofile, options) => {
+              asked.push(options?.capabilities);
+              return Effect.fail(invalid);
+            },
+          }),
+        ),
+        Layer.succeed(
+          PluginRegistry,
+          PluginRegistry.of({
+            list: Effect.succeed([]),
+            load: () => Effect.die("plugin load must not run"),
+            loadServiceType: () => Effect.die("service type load must not run"),
+            loadServiceFeature: () => Effect.die("service feature load must not run"),
+            loadAppFeature: () => Effect.die("service feature load must not run"),
+          }),
+        ),
+        Layer.succeed(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      );
+      try {
+        // When
+        const failure = await Effect.runPromise(
+          Effect.flip(
+            refreshAppCache({ capabilities: source, purpose: "create", cwd: dir, cacheRoot }).pipe(
+              Effect.provide(layer),
+            ),
+          ),
+        );
+        // Then
+        expect(failure).toBe(invalid);
+        expect(asked).toEqual([source]);
+      } finally {
+        await rm(cacheRoot, { recursive: true, force: true });
+      }
+    });
   });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+});
 
 describe("lando app:cache:refresh", () => {
   test("rebuilds app and plugin command index without contacting the provider", async () => {
@@ -98,12 +146,30 @@ describe("lando app:cache:refresh", () => {
       try {
         const plan: AppPlan = attachEffectiveTooling(
           {
+            events: {},
             id: AppId.make("test-app-cache"),
             name: "test-app-cache",
             slug: "test-app-cache",
             root: AbsolutePath.make(dir),
             provider: providerId,
-            services: {},
+            services: {
+              [ServiceName.make("web")]: {
+                name: ServiceName.make("web"),
+                type: "node",
+                provider: providerId,
+                artifact: { kind: "ref", ref: "node:22-alpine", digest: "sha256:abc", origin: "build" },
+                command: ["node"],
+                environment: {},
+                processUser: { source: "image" },
+                mounts: [],
+                endpoints: [],
+                routes: [],
+                dependsOn: [],
+                hostAliases: [],
+                metadata,
+                extensions: {},
+              },
+            },
             routes: [],
             stores: [],
             fileSync: [],
@@ -138,6 +204,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -146,12 +213,8 @@ describe("lando app:cache:refresh", () => {
           ),
           Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
+            makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
               select: () => {
                 selectCalls += 1;
                 return Effect.die("provider must not be selected");
@@ -161,20 +224,27 @@ describe("lando app:cache:refresh", () => {
         );
 
         const result = await Effect.runPromise(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared-first", purpose: "create", cwd: dir, cacheRoot }).pipe(
+            Effect.provide(layer),
+          ),
         );
 
         expect(selectCalls).toBe(0);
         expect(result.app).toBe("test-app-cache");
         expect(result.commandsCompiled).toBe(2);
+        expect(result.services).toEqual([
+          {
+            service: "web",
+            type: "node",
+            artifact: { kind: "ref", ref: "node:22-alpine", digest: "sha256:abc" },
+          },
+        ]);
         expect(result.appCommandCachePath).toMatch(/apps\/test-app-cache-[a-f0-9]{12}\/commands\.bin$/u);
-        expect(result.pluginCommandCachePath).toContain("plugin-command-cache.bin");
+        expect(result).not.toHaveProperty("pluginCommandCachePath");
         expect(renderAppCacheRefreshResult(result)).toBe("refreshed: test-app-cache (2 commands)");
 
         const appStat = await stat(result.appCommandCachePath ?? "");
         expect(appStat.size).toBeGreaterThan(0);
-        const pluginStat = await stat(result.pluginCommandCachePath ?? "");
-        expect(pluginStat.size).toBeGreaterThan(0);
       } finally {
         await rm(cacheRoot, { recursive: true, force: true });
       }
@@ -190,19 +260,14 @@ describe("lando app:cache:refresh", () => {
       const cacheRoot = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-root-")));
 
       try {
-        const plan: AppPlan = {
+        const plan: AppPlan = makeAppPlanFixture({
           id: AppId.make("strict-app-cache"),
           name: "strict-app-cache",
           slug: "strict-app-cache",
           root: AbsolutePath.make(dir),
           provider: providerId,
           services: {},
-          routes: [],
-          stores: [],
-          fileSync: [],
-          metadata,
-          extensions: {},
-        };
+        });
         const layer = Layer.mergeAll(
           Layer.succeed(
             LandofileService,
@@ -224,6 +289,7 @@ describe("lando app:cache:refresh", () => {
             PluginRegistry,
             PluginRegistry.of({
               list: Effect.succeed([]),
+              declaredProviderCapabilities: () => capabilities,
               load: () => Effect.die("plugin load must not run"),
               loadServiceType: () => Effect.die("service type load must not run"),
               loadServiceFeature: () => Effect.die("service feature load must not run"),
@@ -232,12 +298,8 @@ describe("lando app:cache:refresh", () => {
           ),
           Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
+            makeTestRuntimeProviderRegistry({
               list: Effect.succeed([providerId]),
-              capabilities: Effect.succeed(capabilities),
               select: () => Effect.die("provider must not be selected"),
             }),
           ),
@@ -248,7 +310,9 @@ describe("lando app:cache:refresh", () => {
         await writeFile(blockedPath, "not a directory");
 
         const exit = await Effect.runPromiseExit(
-          refreshAppCache({ cwd: dir, cacheRoot }).pipe(Effect.provide(layer)),
+          refreshAppCache({ capabilities: "declared-first", purpose: "create", cwd: dir, cacheRoot }).pipe(
+            Effect.provide(layer),
+          ),
         );
 
         expect(exit._tag).toBe("Failure");
@@ -272,4 +336,74 @@ describe("lando app:cache:refresh", () => {
     });
   });
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";
+
+describe("node package-manager planning", () => {
+  const landofile = (type: string) =>
+    `name: node-package-manager\nprimary: app\nservices:\n  app:\n    type: "${type}"\n    endpoints: []\n`;
+
+  test("refreshes the cache for an explicit Node type with a devEngines-only pin", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), landofile("node:lts"));
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({
+          private: true,
+          devEngines: { packageManager: { name: "pnpm", version: "9.15.0", onFail: "error" } },
+        }),
+      );
+
+      const result = await runCli(["app:cache:refresh", "--format=json"], dir);
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain('"ok":true');
+      expect(result.stdout).toContain('"app":"node-package-manager"');
+    });
+  });
+
+  test("names the manifest in the summary when its declaration is invalid", async () => {
+    await withTempCwd(async (dir) => {
+      await writeFile(join(dir, ".lando.yml"), landofile("node:22"));
+      await writeFile(join(dir, "package.json"), JSON.stringify({ packageManager: "pnpm@^9" }));
+
+      const json = await runCli(["app:cache:refresh", "--format=json"], dir);
+
+      expect(json.exitCode).toBe(1);
+      expect(json.stdout).toContain("package.json has invalid values");
+      expect(json.stdout).not.toContain("Landofile has invalid values");
+      expect(json.stdout).toContain("LandofileValidationError");
+      expect(json.stdout).toContain(join(dir, "package.json").replaceAll("\\", "\\\\"));
+      expect(json.stdout).toContain('"packageManager"');
+      expect(json.stdout).toContain("must pin an exact version");
+      expect(json.stdout).not.toContain("packageManager in package.json");
+    });
+  });
+
+  test("attributes a conflicting pnpm global to the authored Landofile key", async () => {
+    await withTempCwd(async (dir) => {
+      const file = join(dir, ".lando.yml");
+      await writeFile(file, `${landofile("node:lts")}    globals:\n      pnpm: "10.19.0"\n`);
+      await writeFile(join(dir, "package.json"), JSON.stringify({ packageManager: "pnpm@9.15.0" }));
+
+      const result = await runCli(["app:cache:refresh", "--format=json"], dir);
+
+      expect(result.exitCode).toBe(1);
+      const envelope = Schema.decodeUnknownSync(
+        Schema.Struct({
+          error: Schema.Struct({ message: Schema.String, issues: Schema.Array(ValidationIssue) }),
+        }),
+      )(JSON.parse(result.stdout));
+      expect(envelope.error).toMatchObject({
+        issues: [
+          {
+            path: ["services", "app", "globals", "pnpm"],
+            source: { layer: "canonical", file, path: ["services", "app", "globals", "pnpm"] },
+          },
+        ],
+      });
+      expect(envelope.error.message).toStartWith("Landofile has invalid values");
+      expect(envelope.error.issues[0]?.message).toContain("package.json packageManager pins pnpm@9.15.0");
+    });
+  });
+});

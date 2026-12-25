@@ -2,9 +2,11 @@ import { resolve } from "node:path";
 
 import { buildDrupalJourneyPlan, classifyDrupalJourney } from "./drupal-journey.ts";
 import { buildRailsJourneyPlan, classifyRailsJourney } from "./rails-journey.ts";
-import type {
-  WorkflowPerformanceCommand,
-  WorkflowPerformanceCommandResult,
+import {
+  DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS,
+  DRUPAL_JOURNEY_START_TIMEOUT_MS,
+  type WorkflowPerformanceCommand,
+  type WorkflowPerformanceCommandResult,
 } from "./workflow-performance-command.ts";
 import type { WorkflowPerformanceStepId } from "./workflow-performance-identifiers.ts";
 import type { WorkflowPerformanceLanePlan } from "./workflow-performance-plan.ts";
@@ -46,7 +48,7 @@ export const buildMeasuredCommands = (input: {
 }): readonly WorkflowPerformanceCommand[] => {
   const { lane, binary, appRoot, fixturePath, env } = input;
   const diagnosticEnv = withWorkflowPerformanceDiagnostics(env);
-  if (lane.id === "cold-first-start")
+  if (lane.id === "cold-first-start" || lane.id === "noop-start")
     return [performanceCommand("start", [binary, "start"], appRoot, diagnosticEnv)];
   if (lane.id === "warm-stop-start") {
     return [
@@ -83,9 +85,22 @@ export const buildMeasuredCommands = (input: {
       ? buildDrupalJourneyPlan({ binary, name })
       : buildRailsJourneyPlan({ binary, name });
   const parent = resolve(appRoot, "..");
-  return plan.map((step) =>
-    performanceCommand(step.id, step.argv, step.id === "init" ? parent : appRoot, diagnosticEnv),
-  );
+  return plan.map((step) => {
+    const command = performanceCommand(
+      step.id,
+      step.argv,
+      step.id === "init" ? parent : appRoot,
+      diagnosticEnv,
+    );
+    // Drupal start runs the recipe scaffold build.app step; raise only that command's budget.
+    if (lane.id === "drupal-journey" && step.id === "start") {
+      return { ...command, timeoutMs: DRUPAL_JOURNEY_START_TIMEOUT_MS };
+    }
+    if (lane.id === "drupal-journey" && step.id === "site-install") {
+      return { ...command, timeoutMs: DRUPAL_JOURNEY_SITE_INSTALL_TIMEOUT_MS };
+    }
+    return command;
+  });
 };
 
 export const validateJourneyResults = (input: {

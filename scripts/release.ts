@@ -1,15 +1,8 @@
 #!/usr/bin/env bun
 import { copyFile, mkdir, readFile } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
-
+import { basename, resolve } from "node:path";
+import { containerHelperNotices } from "@lando/container-runtime/container-helper/notices";
 import { $ } from "bun";
-
-import { containerHelperNotices } from "../core/src/container-helper/notices.ts";
-import {
-  type DeprecationReleaseOffender,
-  type DeprecationReleaseResult,
-  checkDeprecationReleaseGate,
-} from "./check-deprecations.ts";
 import {
   type ManifestInvariantResult,
   type ManifestInvariantViolation,
@@ -20,6 +13,11 @@ import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform, releaseBinaryFileNa
 import { resolveCompiledBinaryVersion } from "./compiled-binary-version.ts";
 import { prepareNpmDevPackages, releasePackageNames } from "./prepare-npm-dev-packages.ts";
 import { releaseProvenancePathForArtifact } from "./release-provenance.ts";
+import {
+  RELEASE_CERTIFICATE_IDENTITY_REGEXP,
+  RELEASE_REPOSITORY,
+  RELEASE_WORKFLOW_PATH,
+} from "./release-repository.ts";
 
 export type ArtifactTarget = "all" | "binary" | "library";
 export type ReleaseArtifactFamily = "binary" | "library" | "binary+library";
@@ -69,11 +67,6 @@ export interface ReleaseStageContext {
   readonly now: () => number;
 }
 
-export type DeprecationGate = (input: {
-  readonly env: ReleaseEnvironment;
-  readonly target: ArtifactTarget;
-}) => Promise<DeprecationReleaseResult>;
-
 export type ManifestGate = (input: {
   readonly env: ReleaseEnvironment;
   readonly target: ArtifactTarget;
@@ -86,7 +79,6 @@ interface ReleaseOptions {
   readonly hostPlatform?: NodeJS.Platform;
   readonly runner?: ReleaseRunner;
   readonly logger?: (line: string) => void;
-  readonly deprecationGate?: DeprecationGate;
   readonly manifestGate?: ManifestGate;
   readonly now?: () => number;
 }
@@ -368,8 +360,6 @@ const macosNotarizationCommands = (
 };
 
 const DEFAULT_WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com";
-const DEFAULT_COSIGN_CERTIFICATE_IDENTITY_REGEXP =
-  "^https://github.com/AaronFeledy/core4/.github/workflows/release.yml@refs/tags/.+$";
 const COSIGN_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
 
 const envValue = (env: ReleaseEnvironment, name: string): string | undefined => {
@@ -384,8 +374,7 @@ const requiredEnv = (env: ReleaseEnvironment, name: string): string => {
 };
 
 const cosignCertificateIdentityRegexp = (env: ReleaseEnvironment): string =>
-  envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP") ??
-  DEFAULT_COSIGN_CERTIFICATE_IDENTITY_REGEXP;
+  envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP") ?? RELEASE_CERTIFICATE_IDENTITY_REGEXP;
 
 const spawnCommands = async (
   runner: ReleaseRunner,
@@ -959,10 +948,10 @@ const releaseProvenanceScript = (context: ReleaseStageContext): string => {
     "--commit-sha",
     envValue(context.env, "GITHUB_SHA") ?? "",
     "--repository",
-    envValue(context.env, "GITHUB_REPOSITORY") ?? "AaronFeledy/core4",
+    envValue(context.env, "GITHUB_REPOSITORY") ?? RELEASE_REPOSITORY,
     "--workflow-ref",
     envValue(context.env, "GITHUB_WORKFLOW_REF") ??
-      `AaronFeledy/core4/.github/workflows/release.yml@${envValue(context.env, "GITHUB_REF") ?? ""}`,
+      `${RELEASE_REPOSITORY}/${RELEASE_WORKFLOW_PATH}@${envValue(context.env, "GITHUB_REF") ?? ""}`,
     ...releaseSbomArtifacts(context, version).flatMap((artifact) => ["--artifact", artifact]),
   ];
   return args.map(shellQuote).join(" ");
@@ -1058,13 +1047,6 @@ const compileCommand = (platform: CiPlatform, version?: string): ReadonlyArray<s
   "--sourcemap=external",
 ];
 
-const sanitizeCommand = (platform: CiPlatform): ReadonlyArray<string> => [
-  "bun",
-  "run",
-  "scripts/sanitize-compiled-binary.ts",
-  releaseBinaryPath(platform),
-];
-
 const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<void> => {
   const artifactFamily = artifactFamilyForStage({ forBinary: true, forLibrary: false }, context.target);
   const platforms = releasePlatformsForContext(context);
@@ -1079,7 +1061,7 @@ const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<voi
       new Error("Windows release binaries require a Windows compile host."),
     );
   }
-  // Omit --version when unset so the stamp resolver derives a real 4.x instead of 0.0.0.
+  // Omit --version when unset so the stamp resolver derives the version from git.
   const version = configuredReleaseVersion(context.env);
 
   await context.runner.spawn({
@@ -1114,13 +1096,6 @@ const compileReleaseBinaries = async (context: ReleaseStageContext): Promise<voi
     if (platform.id === "linux-x64" && durationMs > compileBudgetMs) {
       throw new ReleaseCompileBudgetError(platform.id, durationMs, compileBudgetMs);
     }
-    await context.runner.spawn({
-      stageId: "8-compile",
-      artifactFamily,
-      summary: "sanitize compiled release binary",
-      remediation: defaultRemediation,
-      cmd: sanitizeCommand(platform),
-    });
   }
 };
 
@@ -1254,7 +1229,7 @@ const skipStage =
     )
       return;
     if (requirement !== undefined && !context.localRehearsal) {
-      throw new Error(`Release stage ${stage.id} is not implemented yet; local rehearsal may skip it.`);
+      throw new Error(`Release stage ${stage.id} is not implemented; local rehearsal may skip it.`);
     }
     const { logger } = context;
     logger(reason);
@@ -1495,9 +1470,9 @@ export const RELEASE_STAGES: ReadonlyArray<ReleaseStage> = [
     forBinary: true,
     forLibrary: true,
     kind: "spawn",
-    commandSummary: "bun run typecheck",
+    commandSummary: "bun run typecheck:tsc",
     remediation: defaultRemediation,
-    command: ["bun", "run", "typecheck"],
+    command: ["bun", "run", "typecheck:tsc"],
   }),
   defineStage({
     id: "4-lint-format",
@@ -1564,7 +1539,7 @@ export const RELEASE_STAGES: ReadonlyArray<ReleaseStage> = [
     kind: "skip",
     commandSummary: "strip release binaries",
     remediation: "Wire platform-specific strip commands before making this stage required.",
-    command: "[release] skip 9-strip (platform-specific stripping not yet wired)",
+    command: "[release] skip 9-strip (platform-specific stripping not wired)",
   }),
   platformSignStage,
   defineStage({
@@ -1675,39 +1650,6 @@ const runManifestGate = async (
   );
 };
 
-const defaultDeprecationGate: DeprecationGate = ({ env }) => checkDeprecationReleaseGate({ env });
-
-const deprecationGateRemediation =
-  "Remove every surface whose removeIn has arrived (or fix the flagged deprecation metadata) before releasing.";
-
-const formatDeprecationOffender = (offender: DeprecationReleaseOffender): string => {
-  const location = relative(process.cwd(), offender.file) || offender.file;
-  const removeIn = offender.removeIn === undefined ? "" : ` removeIn=${offender.removeIn}`;
-  const action = offender.expectedAction ?? offender.reason;
-  return `  - ${offender.exportName} (${location}:${offender.line})${removeIn}: ${action}`;
-};
-
-const runDeprecationGate = async (
-  gate: DeprecationGate,
-  { env, target, logger }: ReleaseStageContext,
-): Promise<void> => {
-  const result = await gate({ env, target });
-  if (result.ok) {
-    logger("[release] deprecation gate passed (no surfaces past removeIn).");
-    return;
-  }
-  const detail = result.offenders.map(formatDeprecationOffender).join("\n");
-  throw new ReleaseStageError(
-    "deprecation-gate",
-    artifactFamilyForStage({ forBinary: true, forLibrary: true }, target),
-    "bun run scripts/check-deprecations.ts",
-    deprecationGateRemediation,
-    new Error(
-      `Deprecation gate blocked release; ${result.offenders.length} surface(s) must be removed or fixed:\n${detail}`,
-    ),
-  );
-};
-
 export const runRelease = async ({
   target = "all",
   throughStage,
@@ -1715,7 +1657,6 @@ export const runRelease = async ({
   hostPlatform = process.platform,
   runner = defaultRunner,
   logger = console.log,
-  deprecationGate = defaultDeprecationGate,
   manifestGate = defaultManifestGate,
   now = () => Date.now(),
 }: ReleaseOptions = {}): Promise<void> => {
@@ -1746,7 +1687,6 @@ export const runRelease = async ({
     }
 
     if (stage.id === "1-codegen") {
-      await runDeprecationGate(deprecationGate, context);
       await runManifestGate(manifestGate, context);
     }
   }

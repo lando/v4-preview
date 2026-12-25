@@ -2,15 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Effect, Layer } from "effect";
-
 import { Telemetry } from "@lando/core/services";
 import {
   cliRuntimeOptions,
   resolveCliTelemetryState,
   resolveEffectiveCliBootstrap,
 } from "@lando/engine/runtime/cli-options";
-import { readConfigCliGlobals } from "../../src/cli/renderer-mode-resolution.ts";
+import { Context, Effect, Layer } from "effect";
+import { readConfigCliGlobals } from "../../src/cli/config-cli-globals.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
 const withEnv = async <T>(vars: Record<string, string>, run: (dir: string) => Promise<T>): Promise<T> => {
@@ -43,6 +42,11 @@ const readCliTelemetry = async (): Promise<boolean> => {
 };
 
 describe("CLI runtime telemetry precedence", () => {
+  test("the test preload disables telemetry in the CLI runtime", async () => {
+    expect(resolveCliTelemetryState()).toEqual({ enabled: false, source: "env" });
+    await expect(readCliTelemetry()).resolves.toBe(false);
+  });
+
   test("cold telemetry reads honor config.d", async () => {
     await withEnv({}, async (dir) => {
       // Given conflicting main-file and drop-in telemetry settings.
@@ -82,6 +86,12 @@ describe("CLI runtime telemetry precedence", () => {
       // Then notification subscribers get the required commands bootstrap tier.
       expect(bootstrap).toBe("minimal");
       expect(resolveEffectiveCliBootstrap("meta:version", "none")).toBe("none");
+    });
+  });
+  test("uncertain notify policy does not promote even meta:update", async () => {
+    await withEnv({}, async (dir) => {
+      await writeFile(join(dir, "config.yml"), "notify: [\n");
+      expect(resolveEffectiveCliBootstrap("meta:update", "minimal")).toBe("minimal");
     });
   });
   test("defaults CLI telemetry on when config and env are absent", async () => {
@@ -142,10 +152,10 @@ describe("CLI runtime telemetry precedence", () => {
     });
   });
 
-  test("malformed config.yml without an explicit telemetry env keeps the CLI default on", async () => {
+  test("malformed config.yml without an explicit telemetry env keeps CLI telemetry off", async () => {
     await withEnv({}, async (dir) => {
       await writeFile(join(dir, "config.yml"), "telemetry:\n  enabled: [\n");
-      expect(resolveCliTelemetryState()).toMatchObject({ enabled: true, source: "default" });
+      expect(resolveCliTelemetryState()).toMatchObject({ enabled: false, source: "config" });
       await expect(readCliTelemetry()).rejects.toMatchObject({
         _tag: "ConfigError",
         path: join(dir, "config.yml"),

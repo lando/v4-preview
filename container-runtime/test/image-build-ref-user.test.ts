@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import {
   AbsolutePath,
@@ -10,42 +8,31 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("ref-user-build-app");
 const serviceName = ServiceName.make("web");
 const tag = "lando-build-docker-web-user-key";
-const baseTag = `${tag}-base`;
+const baseTag = "sha256:base-image";
 const runtimeUser = "runtime-only";
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-01T00:00:00Z"),
-  source: "image-build-ref-user.test.ts",
-  runtime: 4 as const,
-};
 
 const plan = (withRootStep: boolean): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "node",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "debian:12", digest: "sha256:resolved-parent" },
     user: runtimeUser,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
     extensions: {
       "@lando/core/service-features": {
         buildSteps: withRootStep
           ? [
               {
-                id: "lando.boot",
+                id: "root-setup",
                 phase: "build",
-                command: "mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs",
+                command: "mkdir -p /opt/app/cache",
                 user: "root",
               },
               { id: "later", phase: "build", command: "compile-as-app" },
@@ -53,20 +40,15 @@ const plan = (withRootStep: boolean): AppPlan => {
           : [{ id: "later", phase: "build", command: "compile-as-app" }],
       },
     },
-  };
-  return {
+  });
+  return makeAppPlanFixture({
     id: appId,
     name: "Ref User Build App",
     slug: "ref-user-build-app",
     root: AbsolutePath.make("/tmp/ref-user-build-app"),
     provider: providerId,
     services: { [serviceName]: service },
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+  });
 };
 
 const collect = async (stdin: AsyncIterable<Uint8Array> | undefined): Promise<Uint8Array> => {
@@ -86,8 +68,9 @@ const run = async (withRootStep: boolean, inheritedUser = "app:staff") => {
   const requests: ContainerBuildHttpRequest[] = [];
   const request = (entry: ContainerBuildHttpRequest) => {
     requests.push(entry);
-    if (entry.method === "POST") return Effect.succeed({ status: 200, body: "" });
-    if (entry.path === `/images/${baseTag}/json`) {
+    if (entry.method === "POST")
+      return Effect.succeed({ status: 200, body: JSON.stringify({ aux: { ID: baseTag } }) });
+    if (entry.path === "/images/base-image/json") {
       return Effect.succeed({ status: 200, body: JSON.stringify({ Config: { User: inheritedUser } }) });
     }
     if (entry.path.includes("debian")) {
@@ -97,7 +80,14 @@ const run = async (withRootStep: boolean, inheritedUser = "app:staff") => {
   };
   await Effect.runPromise(
     buildContainerArtifact(
-      { app: appId, service: serviceName, plan: plan(withRootStep), buildKey: "user-key" },
+      {
+        app: appId,
+        service: serviceName,
+        plan: plan(withRootStep),
+        buildKey: "user-key",
+        ref: tag,
+        labels: { "dev.lando.test": "ref-user" },
+      },
       { providerId, api: { request }, sourceEnv: {} },
     ),
   );
@@ -115,15 +105,15 @@ test("materializes a digest-pinned base before inherited-user inspection", async
 
   // Then
   expect(first.paths).toEqual([
-    `POST /build?t=${baseTag}&dockerfile=Dockerfile&forcerm=true`,
-    `GET /images/${baseTag}/json`,
-    `GET /images/${baseTag}/json`,
-    `POST /build?t=${tag}&dockerfile=Dockerfile&forcerm=true`,
+    "POST /build?dockerfile=Dockerfile&forcerm=true",
+    "GET /images/base-image/json",
+    "GET /images/base-image/json",
+    `POST /build?t=${tag}&labels=%7B%22dev.lando.test%22%3A%22ref-user%22%7D&dockerfile=Dockerfile&forcerm=true`,
     `GET /images/${tag}/json`,
   ]);
   expect(first.dockerfiles).toEqual([
     "FROM debian:12@sha256:resolved-parent\n",
-    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER runtime-only\nRUN compile-as-app\n`,
+    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER runtime-only\nRUN compile-as-app\n`,
   ]);
   expect(first.dockerfiles[1]?.match(/^USER .+$/gmu)?.at(-1)).toBe(`USER ${runtimeUser}`);
   expect(repeated).toEqual(first);
@@ -136,7 +126,7 @@ test("distinguishes root with a group and restores the final service user", asyn
   // Then
   expect(result.dockerfiles).toEqual([
     "FROM debian:12@sha256:resolved-parent\n",
-    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /etc/lando /etc/lando/env.d /etc/lando/certs\nUSER runtime-only\nRUN compile-as-app\n`,
+    `FROM ${baseTag}\nUSER root\nRUN mkdir -p /opt/app/cache\nUSER runtime-only\nRUN compile-as-app\n`,
   ]);
   expect(result.dockerfiles[0]).not.toContain("USER");
   expect(result.dockerfiles[1]?.match(/^USER .+$/gmu)).toEqual(["USER root", `USER ${runtimeUser}`]);
@@ -148,10 +138,10 @@ test("inspects a referenced parent for an authored service user even without ste
 
   // Then
   expect(result.paths).toEqual([
-    `POST /build?t=${baseTag}&dockerfile=Dockerfile&forcerm=true`,
-    `GET /images/${baseTag}/json`,
-    `GET /images/${baseTag}/json`,
-    `POST /build?t=${tag}&dockerfile=Dockerfile&forcerm=true`,
+    "POST /build?dockerfile=Dockerfile&forcerm=true",
+    "GET /images/base-image/json",
+    "GET /images/base-image/json",
+    `POST /build?t=${tag}&labels=%7B%22dev.lando.test%22%3A%22ref-user%22%7D&dockerfile=Dockerfile&forcerm=true`,
     `GET /images/${tag}/json`,
   ]);
   expect(result.dockerfiles).toEqual([

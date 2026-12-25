@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { SERVICE_FEATURE_IDS, serviceFeatures } from "../src/index.ts";
 
 const EXPECTED_PRIORITIES: ReadonlyArray<readonly [string, number]> = [
-  ["lando.boot", 100],
   ["lando.user-id", 300],
   ["lando.storage", 500],
   ["lando.env", 700],
@@ -21,11 +20,12 @@ const EXPECTED_PRIORITIES: ReadonlyArray<readonly [string, number]> = [
 const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.apache": 600,
   "service-lando.compose": 600,
+  "service-lando.desktop": 600,
   "service-lando.dotnet": 600,
   "service-lando.elasticsearch": 600,
   "service-lando.go": 600,
   "service-lando.lando": 600,
-  "service-lando.localstack": 750,
+  "service-lando.localstack": 600,
   "service-lando.mailhog": 600,
   "service-lando.mailpit": 600,
   "service-lando.mariadb": 600,
@@ -37,8 +37,10 @@ const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.mysql": 600,
   "service-lando.nginx": 600,
   "service-lando.node": 600,
+  "service-lando.node-package-cache": 750,
   "service-lando.opensearch": 600,
   "service-lando.php": 600,
+  "service-lando.adminer": 600,
   "service-lando.phpmyadmin": 600,
   "service-lando.postgres": 600,
   "service-lando.python": 600,
@@ -50,6 +52,7 @@ const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.tomcat": 600,
   "service-lando.valkey": 600,
   "service-lando.varnish": 600,
+  "service-lando.xhgui": 600,
 };
 
 describe("@lando/service-lando built-in feature modules", () => {

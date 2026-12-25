@@ -1,10 +1,76 @@
 import { describe, expect, test } from "bun:test";
-import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
+import { REDACTED, type TieredRedactionValues, createPayloadRedactor } from "@lando/sdk/secrets";
 
 const encoder = new TextEncoder();
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 describe("payload byte redaction", () => {
+  test("whole-token output is invariant across every two- and three-chunk split", () => {
+    const values = { substring: [], wholeToken: ["wordpress"] };
+    const input = encoder.encode("PASSWORD=wordpress\nwordpress-seo\n");
+    for (let first = 0; first <= input.length; first += 1) {
+      for (let second = first; second <= input.length; second += 1) {
+        const redactor = createPayloadRedactor(() => values);
+        const chunks = [
+          redactor.write(input.subarray(0, first)),
+          redactor.write(input.subarray(first, second)),
+          redactor.write(input.subarray(second)),
+          redactor.flush(),
+        ];
+        expect(decode(new Uint8Array(chunks.flatMap((chunk) => [...chunk])))).toBe(
+          "PASSWORD=[redacted]\nwordpress-seo\n",
+        );
+      }
+    }
+  });
+
+  test("a held prefix survives the caller reusing its Buffer before the next write", () => {
+    const redactor = createPayloadRedactor(() => ["split-secret"]);
+    const chunk = Buffer.from("split-");
+
+    const first = redactor.write(chunk);
+    chunk.fill(0x41);
+    const rest = [redactor.write(encoder.encode("secret")), redactor.flush()];
+
+    expect(decode(first)).toBe("");
+    expect(rest.map(decode).join("")).toBe(REDACTED);
+  });
+
+  test.each(["x", "\u00a0", "/", "[redacted]"])(
+    "raw left context survives empty writes and registrations: %s",
+    (prefix) => {
+      let values: TieredRedactionValues = { substring: [], wholeToken: [] };
+      const redactor = createPayloadRedactor(() => values);
+      const first = redactor.write(encoder.encode(prefix));
+      redactor.write(new Uint8Array(0));
+      values = { substring: [], wholeToken: ["foo"] };
+      const output = redactor.write(encoder.encode("foo!"));
+      expect(decode(first)).toBe(prefix);
+      expect(decode(output)).toBe(prefix === "[redacted]" ? "[redacted]!" : "foo!");
+    },
+  );
+
+  test("whole-token values await lookahead and upgrade held tails to substring", () => {
+    let values: TieredRedactionValues = { substring: [], wholeToken: ["foo"] };
+    const redactor = createPayloadRedactor(() => values);
+    const first = redactor.write(encoder.encode("foo"));
+    values = { substring: ["foo"], wholeToken: ["foo"] };
+    const output = redactor.write(encoder.encode("bar!"));
+    expect(first.length).toBe(0);
+    expect(decode(output)).toBe("[redacted]bar!");
+  });
+
+  test("whole-token EOF and covered overlaps use raw neighbours", () => {
+    const values = { substring: ["ab"], wholeToken: ["bc", "foo"] };
+    const redactor = createPayloadRedactor(() => values);
+    const chunks = [
+      redactor.write(encoder.encode("ab")),
+      redactor.write(encoder.encode("c foo")),
+      redactor.flush(),
+    ];
+    expect(chunks.map(decode).join("")).toBe("[redacted]c [redacted]");
+  });
+
   test("masks a secret amid invalid bytes at every split position", () => {
     // Given
     const values = ["hunter22"];
@@ -122,5 +188,106 @@ describe("payload byte redaction", () => {
     // Then
     expect(output).toEqual(input);
     expect(redactor.flush().length).toBe(0);
+  });
+});
+
+describe("payload expiry for a live surface", () => {
+  test("commits a held prefix as masked and keeps the matcher state", () => {
+    // Given a registered value whose newline is withheld with its prefix.
+    const values = ["left\nright"];
+    const redactor = createPayloadRedactor(() => values);
+    // When the caller's clock runs out before the continuation arrives.
+    const first = redactor.write(encoder.encode("before left\n"));
+    expect(redactor.holdsPending()).toBe(true);
+    expect(redactor.retainedBytes()).toBe(encoder.encode("left\n").length);
+    const expiry = redactor.expire();
+    // Then the prefix is committed masked, including the held newline.
+    expect(decode(first)).toBe("before ");
+    expect(decode(expiry.bytes)).toBe(REDACTED);
+    expect(expiry.heldNewline).toBe(true);
+    expect(redactor.holdsPending()).toBe(false);
+    // When the value completes after the commit.
+    const rest = redactor.write(encoder.encode("right after\n"));
+    // Then only the uncovered continuation flows.
+    expect(decode(rest)).toBe(" after\n");
+    expect(decode(redactor.flush())).toBe("");
+  });
+
+  test("flows a divergent continuation after the commit", () => {
+    // Given a held proper prefix.
+    const values = ["secret"];
+    const redactor = createPayloadRedactor(() => values);
+    expect(decode(redactor.write(encoder.encode("before sec")))).toBe("before ");
+    // When expiry commits the prefix and unrelated bytes follow.
+    expect(redactor.expire().heldNewline).toBe(false);
+    // Then the unrelated continuation is not swallowed.
+    expect(decode(redactor.write(encoder.encode("tion")))).toBe("tion");
+  });
+
+  test("reports no newline and emits nothing when the region is already covered", () => {
+    // Given a committed prefix.
+    const values = ["secret"];
+    const redactor = createPayloadRedactor(() => values);
+    redactor.write(encoder.encode("sec"));
+    expect(redactor.expire()).toEqual({ bytes: encoder.encode(REDACTED), heldNewline: false });
+    // When expiry runs again before any new bytes arrive.
+    const again = redactor.expire();
+    // Then nothing is emitted twice.
+    expect(again.bytes.length).toBe(0);
+    expect(again.heldNewline).toBe(false);
+  });
+});
+
+describe("payload boundary where another surface wrote", () => {
+  // "barrier" is what a surface does when other text is shown: commit a held prefix, then mark the boundary.
+  const run = (steps: ReadonlyArray<string>, values: TieredRedactionValues): string => {
+    const redactor = createPayloadRedactor(() => values);
+    const out: Uint8Array[] = [];
+    for (const step of steps) {
+      if (step === "boundary") redactor.boundary();
+      else if (step === "barrier") {
+        out.push(redactor.expire().bytes);
+        redactor.boundary();
+      } else out.push(redactor.write(encoder.encode(step)));
+    }
+    out.push(redactor.flush());
+    return decode(new Uint8Array(out.flatMap((chunk) => [...chunk])));
+  };
+
+  test("a whole-token value may start right after the boundary whatever byte came before", () => {
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", "boundary", "wordpress\n"], values)).toBe(`prefix${REDACTED}\n`);
+    expect(run(["prefix", "wordpress\n"], values)).toBe("prefixwordpress\n");
+  });
+
+  test("the boundary applies only at its own byte, not later in the chunk", () => {
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", "boundary", "xwordpress\n"], values)).toBe("prefixxwordpress\n");
+  });
+
+  test("a held substring prefix keeps matching across the boundary", () => {
+    const values = { substring: ["split-secret"], wholeToken: [] };
+
+    expect(run(["split-", "boundary", "secret\n"], values)).toBe(`${REDACTED}\n`);
+  });
+
+  test.each(["boundary", "barrier"])("every %s inside a held prefix stays in effect", (mark) => {
+    // "word" starts a match only because of the first mark; the second must not erase it.
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(["prefix", mark, "word", mark, "press\n"], values)).toBe(`prefix${REDACTED}\n`);
+  });
+
+  test.each([
+    { steps: ["x word", "boundary", "wordpress\n"] },
+    { steps: ["x word", "boundary", "wor", "dpress\n"] },
+  ])("the boundary stays at its byte while a prefix held before it is retained: $steps", ({ steps }) => {
+    // "word" is held as a possible start of "wordpress" when the boundary arrives. The
+    // continuation diverges and releases it, and "wordpress" then starts right at the boundary.
+    const values = { substring: [], wholeToken: ["wordpress"] };
+
+    expect(run(steps, values)).toBe(`x word${REDACTED}\n`);
   });
 });

@@ -1,8 +1,8 @@
 ---
 id: mariadb
 provider: test
-timeout: 90000
-tags: [beta, docs, mariadb, service, database]
+timeout: 300000
+tags: [docs, mariadb, service, database]
 ---
 
 # Add MariaDB
@@ -16,16 +16,14 @@ services:
     type: mariadb
 ```
 
-Set `creds:` when you want explicit values. By default, the username and password are both `lando`, the database is named after the app, and the root password is generated. `creds.user` is the database username. Container `user:` is not.
+Set a member under `creds:` when you want an explicit value. A member you leave out keeps its default. By default, the username, password, and root password are `lando`, and the database is named after the app. An app named after a MariaDB system database, such as `mysql`, gets `mysql_db` instead. `lando info` prints those published defaults. `creds.user` is the database username. Container `user:` is not.
 
 ```yaml
 services:
   db:
     type: mariadb
     creds:
-      user: lando
-      password: lando
-      database: mariadb-demo
+      database: shop
       rootPassword: secret
 ```
 
@@ -38,9 +36,47 @@ Start it. Lando puts the database on the app network:
       <Run command="lando start" />
       <Verify event="post-start" />
     </Step>
+    <Hidden reason="The client task presents as the MariaDB client even though it resolves the binary through a shell (issue 2808)">
+      <Step name="client-help">
+        <Verify command="lando help mariadb" expect={{ stdout: { regex: "Runs `mariadb` in db[.]" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="system-name-default-database" render={false} reason="An app named after a MariaDB system database gets a _db default database">
+    <Step name="scaffold">
+      <UseFixture name="mariadb-demo" />
+      <Run command="lando app:config:set name mysql" />
+      <Run command="lando app:cache:refresh" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"mysql_db\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="mariadb-11-8-php-db-client" render={false} reason="Catalog mariadb:11.8 plans with stock PHP dbClient auto and explicit mariadb:11.8">
+    <Step name="scaffold">
+      <UseFixture name="mariadb-demo" />
+      <Run command="lando app:config:set services.db.type mariadb:11.8" />
+      <Run command="lando app:config:set services.app.type php:8.3" />
+      <Run command="lando app:config:set services.app.dbClient auto" />
+    </Step>
+    <Step name="auto">
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"service":\\s*"db"[^}]*"ref":\\s*"mariadb:11\\.8"' } }} />
+    </Step>
+    <Step name="explicit">
+      <Run command="lando app:config:set services.app.dbClient mariadb:11.8" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 
@@ -51,17 +87,23 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | Setting | Value |
 | --- | --- |
 | Host | `db` |
-| Database | the app name (`mariadb-demo`); override with `database:` under `services.db` |
+| Database | the folder's data name (here `mariadb-demo`, the name this folder's data was first created under); override with `creds.database` under `services.db` |
 | User | `lando` |
 | Password | `lando` |
 
-MariaDB also exports the `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` env names, so MySQL clients and frameworks connect unchanged. From inside the app network the connection URL is:
+MariaDB also exports the `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` env names, so MySQL clients and frameworks connect unchanged. Hand the consuming service the connection URL:
 
-```
-mysql://lando:lando@db:3306/mariadb-demo
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mariadb
 ```
 
-MariaDB speaks the MySQL wire protocol, so that's the right scheme. That URL uses the default port; use your authored `port:` in application connection URLs.
+That's `mysql://lando:lando@db:3306/mariadb-demo` here. MariaDB speaks the MySQL wire protocol, so that's the right scheme. The URL follows `creds:` and `port:` when you set them.
 
 ## Open the client
 
@@ -71,17 +113,103 @@ The `mariadb` type ships the client task. After start:
 lando mariadb
 ```
 
+The readiness probe pings the server without requiring a working application login. See [Recover when credentials don't match](#recover-when-credentials-dont-match).
+
 The generated client supplies its password for each invocation. Lando scopes the client-only `MYSQL_PWD` variable to client and healthcheck processes, not the database server's initialization environment.
 
-Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). You can also pipe a plain SQL file directly into the client. This executes the statements in the dump against the database, so back up any data you need first:
+The generated client, the healthcheck, and the `lando db:*` commands connect to the server from inside its own container, so they turn off server-certificate verification explicitly. TLS stays enabled, so a server that requires secure transport still accepts them.
+
+Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). Don't pipe a mariadb-dump file into the client: it removes comments, and with them the code between two comments in a dumped trigger, without an error.
+
+A SQL file you wrote yourself can go straight into the client. This runs its statements against the database, so back up any data you need first:
 
 ```sh
-lando mariadb < dump.sql
+lando mariadb < changes.sql
 ```
 
-## Add server config
+## Change server settings
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set server options under `cnf:` on the service. Each key is the option name as `my.cnf` spells it, written directly under `cnf:`. Leave out the `[mysqld]` section:
+
+```yaml
+services:
+  db:
+    type: mariadb
+    cnf:
+      max_allowed_packet: 256M
+      sql_mode: ""
+```
+
+Or set one option at a time from the app directory on your host:
+
+```sh
+lando app:config:set services.db.cnf.max_allowed_packet 256M
+lando app:config:set services.db.cnf.sql_mode ''
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
+```
+
+The first column is `268435456`, which is 256M in bytes, and the second is empty.
+
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest.
+
+`lando app:config:lint` and `lando start` refuse a `[mysqld]`-style section under `cnf:`, the options Lando manages (`port`, `socket`, `datadir`, `bind_address`, `skip_networking`, `skip_grant_tables`), and one option under two spellings such as `max_allowed_packet` and `max-allowed-packet`. Lint also warns about options that have to keep the value the database was created with, such as `lower_case_table_names`. The MySQL guide lists [every check and its fix](./mysql.mdx#fix-a-setting-lando-or-the-server-refuses). They're the same here, except that MariaDB doesn't use `MYSQL_HOME`.
+
+Lando doesn't know which options your MariaDB version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message, such as `unknown variable 'max_alowed_packet=256M'`. Correct the option and run it again. An existing database keeps its data.
+
+  <Scenario id="server-settings" layer="e2e" timeout={300000} render={false} reason="Set two cnf options, read them from the running server, change one, and apply it with restart without losing data">
+    <Step name="set-and-start">
+      <UseFixture name="mariadb-demo" />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.sql_mode ''" />
+      <Run command="lando start" />
+      <Verify command="lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^268435456\\t\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando mariadb -e "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 64M" />
+      <Run command="lando restart" />
+      <Verify command="lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^67108864\\t\\s*$" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+    </Step>
+    <Hidden reason="A changed password reaches the existing database through Lando's launcher with cnf set">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="log_bin: true turns binary logging on, which MariaDB leaves off by default">
+      <Step name="binary-logging">
+        <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin true" />
+        <Run command="lando restart" />
+        <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="With binary logging on, the app user gets error 1419 for a trigger until log_bin_trust_function_creators is on">
+      <Step name="trigger-with-binary-logging">
+        <Verify command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true" />
+        <Run command="lando restart" />
+        <Run command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Use a whole option file
+
+Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
@@ -93,9 +221,49 @@ services:
 
 Lando mounts that file read-only at `/etc/mysql/conf.d/99-lando.cnf`. The server reads it as a drop-in on startup, after its own defaults. It has to be a regular file, not a directory.
 
-Lando's planned port, `port:` or the default, beats a port line in your config file. An authored `command:` or `entrypoint:` owns the daemon's flags instead.
-
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+
+Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
+
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends flags to the server's command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
+
+```yaml
+services:
+  db:
+    type: mariadb
+    extraArgs:
+      - --max-connections=77
+```
+
+Lando keeps the planned port and any `config.server` handling, then appends
+your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
+or use `command:` for a custom launcher. With `config.server`, Lando still
+reads the database version from `/var/lib/mysql`, the default data directory.
+Images other than the official `mariadb` one and Compose builds reject `extraArgs:`.
+
+## Know which setting wins
+
+When more than one place sets an option, the later one in this list wins:
+
+1. The image's own defaults.
+2. Your `config.server` file.
+3. `cnf:`, which Lando mounts read-only at `/etc/mysql/conf.d/zz-lando-settings.cnf`.
+4. The port Lando's launcher passes.
+5. `extraArgs:`.
+
+## Turn on binary logging
+
+MariaDB starts with binary logging off. To turn it on, set `log_bin: true` under `cnf:` and restart:
+
+```sh
+lando app:config:set services.db.cnf.log_bin true
+lando restart
+```
+
+Check it with `lando mariadb -N -e 'SELECT @@log_bin'`, which prints `1`. `log_bin: false` turns it off again, and any other text is the base name of the log files. With binary logging on, the `lando` app user can't create triggers or stored functions until you also set `log_bin_trust_function_creators: true`. See [the MySQL guide](./mysql.mdx#turn-on-binary-logging) for the error and the fix, which are the same on MariaDB.
 
 ## Change the port
 
@@ -110,7 +278,7 @@ services:
 
 Other services now connect to `db:3307`. Lando sets `MYSQL_TCP_PORT` for the server and in-container clients, and publishes the same value as `LANDO_DB_PORT`. `lando mariadb` and `lando db:*` commands use that planned port.
 
-An authored `MYSQL_TCP_PORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.<name>.environment.MYSQL_TCP_PORT`. With `config.server`, Lando pins `port:` or the default on its command line. If you author `command:` or `entrypoint:`, you own the daemon's flags; pass `--port=3307` yourself if the option file sets another port.
+An authored `MYSQL_TCP_PORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.<name>.environment.MYSQL_TCP_PORT`. If you replace `command:` or `entrypoint:` and the option file sets another port, pass `--port={{ service.port }}` in your launcher. The [port expression](../landofile/expressions.mdx#your-services-own-port) supplies the value; you supply the flag.
 
 Apply the change with `lando rebuild`, then check the running server:
 
@@ -118,15 +286,198 @@ Apply the change with `lando rebuild`, then check the running server:
 lando mariadb -N -e 'SELECT @@port'
 ```
 
+## Recover when credentials don't match
+
+After editing `creds`, run `lando start`. Lando applies the settings to the catalog server without dropping or renaming existing users or databases. For these updates, Lando connects over the container's Unix socket as `lando_admin`, an account restricted to `localhost`. Its password is derived from a private key and the volume identity. Lando never prints it.
+
+If start warns that it couldn't update the credentials, follow [Keep database credentials in sync](../tooling/db-creds-apply.mdx) to preview and apply a repair with `lando db:creds:apply`. If Lando needs a fallback password, supply the current root password, not the new one.
+
+`LANDO_DATABASE_ADMIN_SEED_UNAVAILABLE` means Lando skipped adopting `lando_admin` and tried the previous or desired root password instead. The warning names the path Lando refused and the fix. See [how to restore access to the seed](../tooling/db-creds-apply.mdx#preview-and-apply-a-repair-if-start-cant-authenticate).
+
 ## Pin a version
 
-Set `image:` when `mariadb:11.4` isn't the version you want. For example, the 10.11 LTS line:
+`type: mariadb` defaults to 11.4. To pin another catalog series, set `type: mariadb:10.11` or `type: mariadb:11.8`. For example, to pin 10.11:
 
 ```yaml
 services:
   db:
-    type: mariadb
-    image: mariadb:10.11
+    type: mariadb:10.11
 ```
+
+For a version outside the catalog, use `type: mariadb` with an `image:` override. Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher) for these images, but it doesn't apply credential changes.
+
+```yaml fixture="mariadb-legacy-image/.lando.yml"
+name: mariadb-legacy
+services:
+  db:
+    type: mariadb
+    image: mariadb:10.3
+```
+
+Official images older than 10.4, such as `mariadb:10.3`, ship their tools only under the MySQL names: `mysqld`, `mysql`, `mysqladmin`, and `mysqldump`. Lando looks inside the container and uses the MariaDB name when the image has it and the MySQL name when it doesn't, so the healthcheck, `lando mariadb`, `lando db:export`, and `lando db:import` work on those images. The task is still called `lando mariadb`. Clients that old don't know sandbox mode, so they [import dumps from current `mariadb-dump` releases](../tooling/db-import-export.mdx#import-a-dump-from-another-mysql-or-mariadb-server) without its restrictions on client commands.
+
+## Change versions
+
+Changing the MariaDB version keeps the data volume. Lando sets `MARIADB_AUTO_UPGRADE=1` on every `mariadb` service, so the official image runs `mariadb-upgrade` on the existing data when the version changes. To move from `mariadb:10.11` to `mariadb:11.4`, run these commands from the app directory on your host.
+
+1. Set the service type to the newer catalog version:
+
+   ```sh
+   lando app:config:set services.db.type mariadb:11.4
+   ```
+
+2. Start the app. Lando stops the database for the copy, saves a restore point, and prints its ID. With automatic upgrades enabled, the image backs up its system tables and runs `mariadb-upgrade` before the service reports ready:
+
+   ```sh
+   lando start
+   ```
+
+3. Check the running server version:
+
+   ```sh
+   lando mariadb -N -e 'SELECT VERSION()'
+   ```
+
+   It should report 11.4. Run your app's tests to check that its queries still work.
+
+On later starts with the same version, the image skips the upgrade. To stop the image from running `mariadb-upgrade` automatically, override Lando's default with `MARIADB_AUTO_UPGRADE: "0"` under the service's `environment:`. If you run `lando start --format=json` for the upgrade, the final result's `dataVersionChanges[0].restorePoint` identifies the snapshot. The transition itself doesn't prove that the image rewrote any files. An unchanged version record doesn't prove a downgrade is safe.
+
+Use `--no-snapshot` only if you have another backup or accept upgrading without one. Automatic retention leaves [upgrade restore points](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) in place. Use `lando db:snapshots:prune --recovery` to remove them.
+
+## Go back to the old version
+
+List the restore points for `db` and note the ID of the `upgrade` point for 10.11:
+
+```sh
+lando db:snapshots --service db
+```
+
+If the point is listed as unverified, see [how to restore an unverified point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) before continuing.
+
+Pin the old series and restore the point. Replace `<id>` with the ID from the list. Restoring replaces the current database files, including changes made since the upgrade.
+
+```sh
+lando app:config:set services.db.type mariadb:10.11
+lando db:restore <id> --service db
+lando start
+lando mariadb -N -e 'SELECT VERSION()'
+```
+
+`db:restore` leaves the database stopped, and `lando start` brings it up on 10.11. Check that the server reports 10.11 and that your app can read the recovered data. The restore also saves the newer data it replaced and prints the commands that [undo the restore](../tooling/db-import-export.mdx#restore-points-before-version-upgrades). To keep the upgraded data instead, restore the newer `type:` or your previous `image:` without running `db:restore`.
+
+If you run `lando start` on the old series before restoring, Lando refuses with `ServiceDataVersionError`, leaves the newer data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. Listing and restoring the point work in that state too, so you don't need a running database first.
+
+If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. The official image's Lando launcher still checks the files before starting MariaDB, and that refusal appears as `ServiceNotReadyError` (or `ServiceStartError` when a dependent service is blocked). A custom `command:`, `entrypoint:`, or `build:` skips the launcher check.
+
+If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while the old server is running. The export holds the configured database, not other databases or user accounts. Importing a dump made on the newer version into the older version isn't guaranteed to work.
+
+Verify the export before resetting: Lando deletes `db`'s data volume without a snapshot. With `type:` set to the old version, reset `db` and import the export:
+
+```sh
+lando storage:reset -s db -y
+lando db:import before-upgrade.sql.gz --service db --yes
+```
+
+Other services keep their data. See [Give one service fresh storage](../tutorial/app-lifecycle.mdx#give-one-service-fresh-storage).
+
+  <Scenario id="upgrade" layer="e2e" timeout={600000} tags={['@smoke']} render>
+    <Step name="scaffold"><UseFixture name="mariadb-pinned" /></Step>
+    <Hidden reason="Start on the pinned 10.11 and seed a row to carry across">
+      <Step name="seed">
+        <Run command="lando start" />
+        <Run command={`lando mariadb -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+      </Step>
+    </Hidden>
+    <Step name="upgrade">
+      <Run command="lando app:config:set services.db.type mariadb:11.4" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"dataVersionChanges":\\[\\{"service":"db","from":"10[.]11","to":"11[.]4","restorePoint":"[a-f0-9-]{36}"\\}\\]' } }} />
+    </Step>
+    <Step name="check">
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^11[.]4[.]" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="upgrade-rollback" layer="e2e" timeout={600000} render={false} reason="Restore a named upgrade point on an older desired series">
+    <Step name="upgrade">
+      <UseFixture name="mariadb-pinned" />
+      <Run command="lando start" />
+      <Verify command="lando exec db -- printenv MARIADB_AUTO_UPGRADE" expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Run command={`lando mariadb -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('still here');"`} />
+      <Run command="lando app:config:set services.db.type mariadb:11.4" />
+      <Run command='lando app:config:set events.post-restart "[\"exit 7\"]"' />
+      <Verify command="lando restart --format=json" expectExit={1} expect={{ stdout: { regex: '"error":\\{"_tag":"LandofileEventStepFailedError"[^\\n]*"context":\\{"restorePointIds":\\["[a-f0-9-]{36}"\\]\\}' } }} />
+      <Run command="lando app:config:unset events.post-restart" />
+      <Verify command="lando exec db -- cat /var/lib/mysql/mariadb_upgrade_info" expect={{ stdout: { regex: "^11[.]4[.]" } }} />
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
+      <Run command="lando db:snapshots --service db --format=json" capture={{ name: "restoreId", json: "snapshots.0.id" }} />
+    </Step>
+    <Step name="refused">
+      <Run command="lando app:config:set services.db.type mariadb:10.11" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*lando db:restore [a-f0-9-]{36} --service db)' } }} />
+    </Step>
+    <Step name="roll-back">
+      <Verify command="lando db:restore {{capture:restoreId}} --service db --yes --format=json" expect={{ stdout: { regex: '"nextStep":"Run `lando start`' } }} />
+      <Run command="lando start" />
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]11[.]" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "still here" } }} />
+    </Step>
+    <Step name="prune">
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: '"recoveryReason":"upgrade"' } }} />
+      <Run command="lando db:snapshots:prune --service db --recovery --keep-latest 0 --yes" />
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { not: { regex: '"recoveryReason":"upgrade"' } } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="upgrade-opt-out" layer="e2e" timeout={600000} render={false} reason="Check automatic upgrade opt-out, backup, and the stopped-container refusal">
+    <Step name="opt-out">
+      <UseFixture name="mariadb-pinned" />
+      <Run command="lando start" />
+      <Run command="lando db:export before-upgrade.sql.gz --service db" />
+      <Run command="lando app:config:set services.db.environment.MARIADB_AUTO_UPGRADE 0" />
+      <Run command="lando app:config:set services.db.type mariadb:11.4" />
+      <Verify command="lando start --no-snapshot --format=json" expect={{ stdout: { not: { regex: '"restorePoint":' } } }} />
+      <Verify command="lando logs --service db" expect={{ stdout: { regex: "skipped due to [$]MARIADB_AUTO_UPGRADE setting" } }} />
+    </Step>
+    <Step name="enable-upgrade">
+      <Run command="lando app:config:unset services.db.environment.MARIADB_AUTO_UPGRADE" />
+      <Run command="lando start" />
+      <Verify command="lando exec db -- ls /var/lib/mysql" expect={{ stdout: { regex: "system_mysql_backup_" } }} />
+      <Run command="lando restart" />
+      <Verify command="lando logs --service db" expect={{ stdout: { regex: "MariaDB upgrade not required" } }} />
+    </Step>
+    <Step name="guard">
+      <Run command="lando stop" />
+      <Run command="lando app:config:set services.db.type mariadb:10.11" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: '(?=.*"_tag":"ServiceDataVersionError")(?=.*"direction":"downgrade")(?=.*"dataVersion":"11[.]4")(?=.*"imageVersion":"10[.]11")(?=.*"evidence":"record")' } }} />
+    </Step>
+    <Step name="fallback">
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: '"store":\\s*"[^"]*db--mariadb-data"(?:(?!"store")[\\s\\S])*?"previous":\\s*"removed",\\s*"fresh":\\s*"created"' } }} />
+      <Run command="lando db:import before-upgrade.sql.gz --service db --yes" />
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]11[.]" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="legacy-image-tools" layer="e2e" timeout={600000} render={false} reason="An official image older than 10.4 ships only the MySQL-named tools (issue 2808)">
+    <Step name="start">
+      <UseFixture name="mariadb-legacy-image" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify command={`lando exec db -- sh -c "command -v mariadb-admin || echo absent"`} expect={{ stdout: { regex: "^absent\\s*$" } }} />
+    </Step>
+    <Step name="client">
+      <Verify command="lando mariadb -N -e 'SELECT VERSION()'" expect={{ stdout: { regex: "^10[.]3[.]" } }} />
+      <Run command={`lando mariadb -e "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('legacy tools');"`} />
+    </Step>
+    <Step name="export-and-import">
+      <Verify command="lando db:export legacy.sql --service db --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify file="mariadb-legacy-image/legacy.sql" expect={{ regex: "legacy tools" }} />
+      <Verify command="lando db:import legacy.sql --service db --yes --format=json" expect={{ stdout: { regex: '"ok":\\s*true' } }} />
+      <Verify command="lando mariadb -N -e 'SELECT body FROM notes'" expect={{ stdout: { regex: "legacy tools" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
 
 </Guide>

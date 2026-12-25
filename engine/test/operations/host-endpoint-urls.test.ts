@@ -14,15 +14,15 @@ test.each([
     const service = {
       ...web,
       endpoints: [
-        { _tag: "internal", protocol: "tcp", port: 15432 },
+        { kind: "internal", protocol: "tcp", port: 15432 },
         {
-          _tag: "published",
+          kind: "published",
           protocol: "tcp",
           port: 15432,
           publication: { bindAddress: BindAddress.make("::1") },
         },
-        { _tag: "internal", protocol: "udp", port: 15432 },
-        { _tag: "internal", protocol: "unix", socketPath: PortablePath.make("/run/db.sock") },
+        { kind: "internal", protocol: "udp", port: 15432 },
+        { kind: "internal", protocol: "unix", socketPath: PortablePath.make("/run/db.sock") },
       ],
     } satisfies typeof web;
     const rows = projectServiceConnections({
@@ -30,7 +30,6 @@ test.each([
       service,
       state: "running",
       publications,
-      routes: [],
     });
     expect(rows.filter((row) => row.scope === "app").map((row) => row.url)).toEqual([
       "tcp://web:15432",
@@ -43,12 +42,15 @@ test.each([
   },
 );
 
-test.each(["::1"])("brackets %s once in scalar configured URL formatting", (address) => {
-  const url = publishedEndpointUrl({
-    _tag: "published",
-    protocol: "http",
-    port: 8080,
-    publication: { bindAddress: BindAddress.make(address), hostPort: 49152 },
-  });
-  expect(url).toBe("http://[::1]:49152");
-});
+test.each(["::1", "0:0:0:0:0:0:0:1", "::", "0:0:0:0:0:0:0:0"])(
+  "brackets %s once, as the IPv6 loopback, in scalar configured URL formatting",
+  (address) => {
+    const url = publishedEndpointUrl({
+      kind: "published",
+      protocol: "http",
+      port: 8080,
+      publication: { bindAddress: BindAddress.make(address), hostPort: 49152 },
+    });
+    expect(url).toBe("http://[::1]:49152");
+  },
+);

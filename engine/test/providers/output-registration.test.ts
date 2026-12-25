@@ -5,12 +5,16 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { PluginLoadError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
-  AppPlan,
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
   GlobalConfig,
   PluginManifest,
   PortablePath,
   ProviderId,
   ServiceName,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -25,33 +29,34 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { Effect, Layer, Redacted, Schema, type Scope, Stream } from "effect";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Layer, Schema, type Scope, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { providerMemberPolicy } from "../../src/providers/output-policy.ts";
 import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
+import { containerHolding } from "../../src/testing/output-provider.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
-const plan = Schema.decodeUnknownSync(AppPlan)({
-  id: "output-boundary",
+const plan = makeAppPlanFixture({
+  id: AppId.make("output-boundary"),
   name: "output-boundary",
   slug: "output-boundary",
-  root: "/tmp/output-boundary",
-  provider: "test",
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  extensions: {},
-  metadata: { resolvedAt: "2026-10-21T00:00:00Z", source: "test", runtime: 4 },
+  root: AbsolutePath.make("/tmp/output-boundary"),
+  services: {
+    [ServiceName.make("web")]: makeServicePlanFixture({ type: "node" }),
+  },
 });
 const target = { app: plan.id, service: ServiceName.make("web") };
 const command = { command: ["printenv"] };
 const spec = { owner: target, image: "test", command: ["printenv"] };
 const canary = "registry-environment-private";
-const registryLayer = (provider: RuntimeProviderShape, redaction = makeRedactionService()) => {
+const registryLayer = (
+  provider: RuntimeProviderShape,
+  redaction = makeRedactionService(),
+  appliedPlans: ReadonlyArray<AppliedAppPlan> = [appliedPlanRecord(plan)],
+) => {
   const id = ProviderId.make(provider.id);
   const manifest = Schema.decodeUnknownSync(PluginManifest)({
     name: "@test/output",
@@ -68,7 +73,19 @@ const registryLayer = (provider: RuntimeProviderShape, redaction = makeRedaction
           id,
           {
             id,
-            appliedPlans: () => Effect.succeed([plan]),
+            appliedStateInventory: () =>
+              Effect.succeed({
+                plans: appliedPlans,
+                unreadable: [
+                  {
+                    appId: AppId.make("unrelated"),
+                    reason: "unreadable" as const,
+                    path: "/state/unrelated.json",
+                  },
+                ],
+              }),
+            readAppliedPlanStrict: (_ctx: unknown, appId: string) =>
+              Effect.succeed(appliedPlans.find((plan) => plan.id === appId)),
             make: () => Effect.succeed(provider),
           },
         ],
@@ -109,7 +126,7 @@ const registryLayer = (provider: RuntimeProviderShape, redaction = makeRedaction
           makeLandoPaths({ userDataRoot: `/tmp/output-boundary-${crypto.randomUUID()}` }),
         ),
         Layer.succeed(StateStore, makeTestStateStore().service),
-        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => value }),
+        Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -155,10 +172,10 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
   };
   const provider: RuntimeProviderShape = {
     ...outputProvider(emit),
-    readAppEnvironment: () =>
+    readContainerSecrets: () =>
       Effect.sync(() => {
         reads++;
-        return [Redacted.make(canary)];
+        return containerHolding([canary]);
       }),
   };
   await Effect.runPromise(
@@ -173,8 +190,8 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
 });
 
 test.each(Object.entries(calls))(
-  "%s fails closed on read failure with no output",
-  async (_member, invoke) => {
+  "%s shows a container's output only after reading it, and a helper's own without",
+  async (member, invoke) => {
     let outputs = 0;
     const emit = () => {
       outputs++;
@@ -182,14 +199,14 @@ test.each(Object.entries(calls))(
     };
     const provider: RuntimeProviderShape = {
       ...outputProvider(emit),
-      readAppEnvironment: () =>
+      readContainerSecrets: () =>
         Effect.fail(
           new ProviderUnavailableError({
             providerId: "test",
-            operation: "readAppEnvironment",
+            operation: "readContainerSecrets",
             message: "Read denied",
             remediation:
-              "Install or start the `test` provider and confirm it can perform `readAppEnvironment`.",
+              "Install or start the `test` provider and confirm it can perform `readContainerSecrets`.",
           }),
         ),
     };
@@ -202,19 +219,116 @@ test.each(Object.entries(calls))(
         ),
       ).pipe(Effect.provide(registryLayer(provider))),
     );
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
-    });
-    expect(outputs).toBe(0);
+    // Helpers print what they are given, which is registered where it is resolved.
+    const helper = member === "run" || member === "runStream";
+    expect(result).toMatchObject(
+      helper
+        ? { _tag: "Success" }
+        : {
+            _tag: "Failure",
+            failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
+          },
+    );
+    expect(outputs).toBe(helper ? 1 : 0);
   },
 );
+
+test("output registration retains readable plan secrets beside unrelated protected state", async () => {
+  const redaction = makeRedactionService();
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
+  const base = Object.values(plan.services)[0];
+  if (base === undefined) throw new TypeError("the test plan has no service");
+  const recorded = { ...plan, services: { [base.name]: { ...base, environment: { DB_PASSWORD: canary } } } };
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const registry = yield* RuntimeProviderRegistry;
+      const provider = yield* registry.select(plan.provider);
+      return (yield* provider.exec(target, command)).stdout;
+    }).pipe(
+      Effect.provide(
+        registryLayer(
+          {
+            ...outputProvider(() => redactor.redactString(canary)),
+            readContainerSecrets: () => Effect.succeed([]),
+          },
+          redaction,
+          [appliedPlanRecord(recorded)],
+        ),
+      ),
+    ),
+  );
+  expect(observed).toBe("[redacted]");
+});
+
+test("buildArtifact registers the spec's app and plan before building", async () => {
+  // Given a plan only the dispatched build spec carries.
+  const canary = "build-registration-canary";
+  const baseService = Object.values(plan.services)[0];
+  if (baseService === undefined) throw new TypeError("the test plan has no service");
+  const specPlan: AppPlan = makeAppPlanFixture({
+    ...plan,
+    id: AppId.make("output-boundary-spec"),
+    slug: "output-boundary-spec",
+    services: {
+      [baseService.name]: makeServicePlanFixture({
+        ...baseService,
+        environment: { DB_PASSWORD: canary, STORED: { _tag: "SecretRef", reference: "STORED" } },
+      }),
+    },
+    primaryService: plan.primaryService,
+  });
+  const redaction = makeRedactionService();
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
+  const order: string[] = [];
+  const apps: string[] = [];
+  const observations: string[] = [];
+  const buildProvider: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    readContainerSecrets: (selector) =>
+      Effect.sync(() => {
+        order.push("register");
+        apps.push(String(selector.app));
+        return [];
+      }),
+    buildArtifact: () =>
+      Effect.sync(() => {
+        order.push("buildArtifact");
+        observations.push(redactor.redactString(canary));
+        return { providerId: ProviderId.make("test"), ref: "built" };
+      }),
+  };
+
+  // When
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.flatMap(RuntimeProviderRegistry, (registry) =>
+        registry.select(plan).pipe(
+          Effect.flatMap((selected) =>
+            selected.buildArtifact({
+              labels: { "dev.lando.test": "output-registration" },
+              app: specPlan.id,
+              service: baseService.name,
+              plan: specPlan,
+              buildKey: "registration",
+              ref: "built",
+            }),
+          ),
+        ),
+      ),
+    ).pipe(Effect.provide(registryLayer(buildProvider, redaction, []))),
+  );
+
+  // Then
+  expect(order).toEqual(["register", "buildArtifact"]);
+  expect(apps).toEqual([String(specPlan.id)]);
+  expect(observations).toEqual(["[redacted]"]);
+});
 
 test("metadata and lifecycle members never read app environment", async () => {
   let reads = 0;
   const provider = {
     ...TestRuntimeProvider,
-    readAppEnvironment: () =>
+    readContainerSecrets: () =>
       Effect.sync(() => {
         reads++;
         return [];
@@ -232,12 +346,10 @@ test("metadata and lifecycle members never read app environment", async () => {
         yield* selected.isAvailable;
         yield* selected.getStatus;
         yield* selected.getVersions;
+        yield* selected.apply(plan, { reconcile: true });
         yield* selected.list({});
         yield* selected.inspect(target);
-        yield* selected.start(target);
-        yield* selected.stop(target);
         yield* selected.restart(target);
-        yield* selected.apply(plan, { reconcile: true });
         yield* selected.run({ image: "test", command: ["true"] });
         yield* Stream.runDrain(selected.runStream({ image: "test", command: ["true"] }));
       }),

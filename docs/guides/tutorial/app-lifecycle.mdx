@@ -1,8 +1,7 @@
 ---
 id: app-lifecycle
 provider: test
-timeout: 300000
-tags: [beta, docs, tutorial, lifecycle]
+tags: [docs, tutorial, lifecycle]
 ---
 
 # Start, inspect, and tear down an app
@@ -11,10 +10,10 @@ Start a Node and Postgres environment, inspect it, run a command inside Node, th
 
 ```yaml
 name: app-lifecycle-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
   db:
     type: postgres
 ```
@@ -25,6 +24,8 @@ The primary service is the default target whenever a command omits
 ## Run the everyday loop
 
 From the directory containing `.lando.yml`, run `lando start`, then `lando info`. Check that both `app` and `db` appear before continuing. The Node service supplies a development environment; this example does not launch a web application.
+
+If Git tracks a local or user override or doesn't ignore it, `lando start` warns once per file and continues. Starting one service checks the same files. With `--format=json`, look for `LANDO_LOCAL_OVERRIDE_GIT` in the final frame's `envelope.warnings`. See [Keep local overrides out of Git](../landofile/config-lint.mdx#keep-local-overrides-out-of-git) for the fix.
 
 Keep the app running for the inspection and shell commands below. Use `lando stop` when you finish working, or follow [Tear down](#tear-down) when you want to remove its containers and networks.
 
@@ -51,6 +52,29 @@ lando logs --service app --follow
 lando app:config --format=json
 ```
 
+If `lando` commands you run inside a service can't reach your host, `lando info` gives the reason under **Host proxy**.
+
+Look for `process user` (`processUser` in JSON) to see who runs the service itself. If the row says `image default`, the image sets the user. This can differ from the account that `lando exec` uses. See [Who owns your app files](../services/file-ownership.mdx#see-the-services-project-user).
+
+  <Scenario id="info-process-user" render>
+    <Step name="inspect">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"processUser\":\\s*\\{\\s*\"source\":\\s*\"image\"\\s*\\}" } }} />
+    </Step>
+  </Scenario>
+
+### Check app status in a browser
+
+Run `lando info --web` from the app directory on your host to open a snapshot alongside the usual terminal output. Check the status and reported health of `app` and `db`. The [readiness policy](../services/wait-for-your-app.mdx) tells you what Lando checks at startup, not whether the service is ready now.
+
+If your app publishes a web address, follow a link in the report to visit it. The report leaves out addresses with paths, queries, or credentials. For a route like `/shop`, check the full URL in the terminal instead.
+
+Next time you start the app, use `lando start --web` to see the result in a browser tab. The tab refreshes for up to 10 minutes while it waits for startup to finish or fail. Neither report keeps watching the app. Run `lando info --web` again for a fresh snapshot.
+
+Lando saves each report as a private HTML file in your local cache. It doesn't run a dashboard server. When you use `--web` again, Lando removes unchanged reports at least 24 hours old.
+
+Lando prints the file path on stderr so you can open it yourself if no browser opens. If Lando can't save the report safely, it continues in the terminal and warns you with the path it refused, the reason, and the fix. Lando refuses a cache directory, or a directory above it, that another user could write to. When the problem is the permissions on your cache directory itself or its `web-reports` directory, and the cache directory sits at its default location, the warning ends with "Or run `lando doctor --section lando-roots --fix`", which [lets Lando fix the permissions](../subsystems/doctor-walkthrough.mdx#let-lando-fix-its-own-directories) after asking you. For a cache directory you moved with `LANDO_USER_CACHE_ROOT` or config, or a directory above those, run the command the warning gives, such as `chmod g-w '<dir>'`. A report can also become unsafe to update after the command finishes, for example while the `lando start --web` tab waits for the final result. That later warning gives only the reason and asks you to run `lando doctor --section lando-roots`. To find out before you use `--web`, read the [`web-report-storage` check](../subsystems/doctor-walkthrough.mdx#check-that-landos-storage-is-private) in `lando doctor`. Omit `--web` in scripts. Lando rejects it with machine-readable output such as `--format=json` before starting the app.
+
 ## Work inside the app
 
 Run one-off commands in a service, or open a shell:
@@ -70,50 +94,651 @@ lando ssh --service db
 ```
 
 Tooling aliases declared under `tooling:` run inside their target service.
-`lando npm install`, `lando psql`, and so on.
+`lando npm install`, `lando psql`, and so on. If that service is stopped, the
+command starts it first. A task that declares `whenStopped: park`, such as the
+Node service's `lando npm`, starts it [parked](../services/park-a-service.mdx)
+instead, so it works before the service's own `command` can.
+
+If a service's `command` keeps it from starting, `lando start -s app --park`
+starts its container without that command so you can work inside it.
+
+## Start one service
+
+If you only need Postgres, start `db` from the app directory. Repeat `-s` (or `--service`) to name more than one service. Lando also starts their prerequisites and sidecars.
+
+```sh
+lando start -s db --format=json
+lando info --format=json
+lando start
+```
+
+On a fresh app, `result.servicesStarted` lists `db`, and `result.servicesStayedDown` lists `app`. In `lando info`, `app` still appears with status `stopped`. The last command brings up the rest of the app. Start `db` alone again and the running `app` stays running, so there is no `servicesStayedDown` field. See [Start one service in the CLI guide](../cli/everyday-commands.mdx#start-one-service) for hook and file-sync behavior.
+
+  <Scenario id="start-one-service" render>
+    <Step name="start-db">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando start -s db --format=json" expect={{ stdout: { regex: "\"servicesStarted\":\\s*\\[\\s*\\{\\s*\"name\":\\s*\"db\"[\\s\\S]*\"servicesStayedDown\":\\s*\\[\\s*\"app\"\\s*\\]" } }} />
+      <Verify event="post-start" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Step name="start-rest">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"app\"" } }} />
+    </Step>
+    <Step name="keep-running-sibling">
+      <Verify command="lando start -s db --format=json" expect={{ stdout: { not: { regex: "\"servicesStayedDown\"" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="start-local-override-warning" render={false} reason="Whole and selected starts check the current Git state of local overrides">
+    <Step name="check-git-state">
+      <Run runtime="library" displayCode="lando start --format=json" code={`{
+const { realpathSync } = yield* Effect.promise(() => import("node:fs"));
+const app = realpathSync.native(yield* context.fixtures.use("app-lifecycle-demo"));
+const env = { GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: context.testDir };
+const git = (...args: string[]) => {
+  const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, ...env } });
+  expect(result.exitCode).toBe(0);
+};
+const local = join(app, ".lando.local.yml");
+const user = join(app, ".lando.user.ts");
+yield* Effect.promise(() => Bun.write(local, "name: personal\n"));
+const start = Effect.fnUntraced(function* (command: string) {
+  const run = yield* context.runCli(command, { env });
+  expect(run.exitCode).toBe(0);
+  const { envelope } = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "{}");
+  return (envelope.warnings ?? []).filter((warning: { code: string }) => warning.code === "LANDO_LOCAL_OVERRIDE_GIT");
+});
+expect(yield* start("lando start --format=json")).toEqual([]);
+git("init", "-q");
+yield* Effect.promise(() => Bun.write(user, "export default {};\n"));
+git("add", "app-lifecycle-demo/.lando.user.ts");
+const approval = yield* context.runCli("lando app:trust --format=json", { env });
+expect(approval.exitCode, approval.stdout).toBe(0);
+yield* Effect.promise(() => Bun.write(join(app, ".gitignore"), ".lando.user.ts\n"));
+expect(yield* start("lando start --format=json")).toEqual([
+  expect.objectContaining({ context: { file: local, layer: "local", reason: "local-file-not-ignored" } }),
+  expect.objectContaining({ context: { file: user, layer: "user", reason: "local-file-tracked" }, remediation: expect.stringContaining("git rm --cached .lando.user.ts") }),
+]);
+yield* Effect.promise(() => Bun.file(user).delete());
+expect(yield* start("lando start -s db --format=json")).toEqual([
+  expect.objectContaining({ context: { file: local, layer: "local", reason: "local-file-not-ignored" }, remediation: expect.stringContaining(".gitignore") }),
+]);
+yield* Effect.promise(() => Bun.write(join(app, ".gitignore"), ".lando.local.yml\n"));
+expect(yield* start("lando start --format=json")).toEqual([]);
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="start-unknown-service" render={false} reason="Reject service names absent from the Landofile">
+    <Step name="unknown-service">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando start -s missing --format=json" expectExit={1} expect={{ stdout: { regex: "ServiceNotFoundError" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="start-scoped-hook-skip" render={false} reason="A post-start hook targeting the stopped primary service is skipped">
+    <Step name="configure-hook">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command='lando app:config:set events.post-start "[\"echo post-start\"]" --format=json' />
+    </Step>
+    <Step name="start-db">
+      <Verify command="lando start -s db --format=json" expect={{ stdout: { regex: "Skipped events\\.post-start\\[0\\]: service app is not running" } }} />
+      <Verify event="post-start" />
+    </Step>
+  </Scenario>
+
+## Stop one service
+
+Stop `db` while `app` keeps running. Repeat `-s` (or `--service`) to name more than one service. Lando stops only those containers and keeps them; the rest keep running, and named volumes and the applied state stay.
+
+```sh
+lando start
+lando stop -s db --format=json
+lando info --format=json
+lando start -s app --format=json
+lando start
+```
+
+`result.servicesStopped` names `db`, and `result.servicesKeptRunning` names `app`. `lando info` reports `db` as `stopped`, and the later `start -s app` names `db` in `servicesStayedDown`. Running `lando stop -s db` again reports an empty `servicesStopped`. The last command brings `db` back without restarting `app`. See [Stop one service in the CLI guide](../cli/everyday-commands.mdx#stop-one-service) for what Lando leaves in place.
+
+  <Scenario id="stop-one-service" render>
+    <Step name="start-app">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando start --format=json" />
+    </Step>
+    <Step name="stop-db">
+      <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"servicesStopped\":\\s*\\[\\s*\"db\"\\s*\\][\\s\\S]*\"servicesKeptRunning\":\\s*\\[\\s*\"app\"\\s*\\]" } }} />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Step name="stop-again">
+      <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"servicesStopped\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+    <Hidden reason="An unknown service name fails before anything stops">
+      <Step name="stop-unknown-service">
+        <Verify command="lando stop -s nope --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceNotFoundError\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="start-app-only">
+      <Verify command="lando start -s app --format=json" expect={{ stdout: { regex: "\"servicesStayedDown\":\\s*\\[\\s*\"db\"\\s*\\]" } }} />
+    </Step>
+    <Step name="start-rest">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"servicesStarted\":[\\s\\S]*\"name\":\\s*\"db\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="stop-dependency-warning" render={false} reason="Stopping a service that a running service depends on succeeds with a coded warning">
+    <Step name="depend-on-db">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando app:config:set services.app.depends_on '[db]' --type yaml" />
+      <Verify command="lando start --format=json" />
+    </Step>
+    <Step name="stop-db">
+      <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_DEPENDENCY_STOPPED\",\\s*\"message\":\\s*\"app is still running and depends on db, which was stopped[.]\",\\s*\"remediation\":\\s*\"Stop it too, or start the services it depends on[.]\",\\s*\"context\":\\s*\\{\\s*\"service\":\\s*\"app\",\\s*\"dependencies\":\\s*\"db\"\\s*\\}" } }} />
+    </Step>
+    <Step name="stop-again">
+      <Verify command="lando stop -s db --format=json" expect={{ stdout: { not: { regex: "LANDO_DEPENDENCY_STOPPED" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="idle-stop-unchanged" render={false} faults={["provider.idle-when-stopped"]}
+    reason="Stop against an idle runtime reports unchanged and runs no container work">
+    <Step name="start-then-stop">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Step name="stop-while-idle">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"runtimeState\":\\s*\"idle\"" } }} />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+  </Scenario>
+
 
 ## Restart and rebuild
 
 `lando rebuild` and `lando destroy` ask for confirmation first. Pass `-y` to skip the prompt in scripts.
 
-Bare `restart` stops then starts, so it removes and recreates containers. It is not an in-place process restart. `lando start` applies Landofile changes such as command, environment, image, and mounts, and keeps unchanged containers and named volumes. Reach for `rebuild` when you need a forced image pull or a forced rerun of build steps whose command text did not change. `start` does not take `-y`.
+`lando stop` stops the app's containers and keeps them. The next `lando start` starts each one again in place, so files written inside a container, its anonymous volumes, and its `build.app` results are still there, and those steps report as cached. `lando start` also applies Landofile changes such as command, environment, image, and mounts: it replaces only a container whose settings changed, prints the reason, and names any anonymous volume the new container no longer uses. Bare `restart` is the same `stop` then `start` in one step, with the same replacement notices. Reach for `rebuild` when you need a forced image pull, fresh containers, or a forced rerun of build steps. `start` does not take `-y`.
+
+A service that reads [secret files](../config/secret-files.mdx#change-a-value) gets a new container when one of their values changed, so starting a stopped app needs each secret's store, host file, or host variable to be available.
+
+Because a stopped container stays in place, a service with a Compose `restart: always` policy can start again on its own when the container runtime or your machine restarts. Use `restart: unless-stopped` to keep a stopped app stopped.
+
+`lando restart --service web` (or `-s`, repeatable) restarts only the services you name and brings each one back the way `lando start` would. An unchanged container restarts in place; a container whose settings changed, or that is missing, is replaced or created, and Lando prints why, naming any anonymous volume the new container no longer uses. Route changes on the named services publish with the restart. It refuses only when the app was never started or was destroyed. See [Restart or rebuild one service](../cli/everyday-commands.mdx#restart-or-rebuild-one-service) for the full rules and the `--format=json` fields.
+
+`lando stop` withdraws the app's published hostnames when it stops the containers, and the next `lando start` publishes them again. `lando restart` and `lando rebuild` keep them published, even when the start that follows fails. A selected `restart -s` or `rebuild -s` publishes route changes on the services it applies and leaves the other running services' published routes untouched. `lando stop -s db` stops only `db`; `app` keeps running, named volumes stay, and the next `lando start` brings `db` back without restarting `app`.
 
 ```sh
-# Stop the app's containers but keep named volumes and state
+# Stop the app's containers and keep them, their data, and named volumes
 lando stop
 
 # Bring the app up and apply create-config changes. Named volumes stay
 lando start
 
-# Stop then start in one step
+# Stop then start in one step, keeping unchanged containers
 lando restart
 
 # Force a pull and build refresh, then recreate containers
 lando rebuild
 ```
 
+To change one service without touching the rest, edit it and restart just that service. Here the `app` service gets a new environment variable, so its container is replaced while `db` keeps running:
+
+```sh
+# Add an environment variable to the app service
+lando app:config:set services.app.environment.GREETING hello
+
+# Replace only the app container and print why
+lando restart -s app
+
+# Read the new value inside the replaced container
+lando exec app -- printenv GREETING
+```
+
+  <Scenario id="restart-one-service" layer="e2e" timeout={300000} render>
+    <Step name="start">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando start" expect={{ stdout: { regex: "ready: app-lifecycle-demo" } }} />
+    </Step>
+    <Step name="restart-in-place">
+      <Verify command="lando restart -s app --format=json" expect={{ stdout: { regex: "\"action\":\\s*\"started\"" } }} />
+    </Step>
+    <Step name="change">
+      <Run command="lando app:config:set services.app.environment.GREETING hello" />
+    </Step>
+    <Step name="replace">
+      <Verify command="lando restart -s app" expect={{ stderr: { regex: "Lando replaced app.s container because its configuration changed" } }} />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando exec app -- printenv GREETING" expect={{ stdout: { regex: "hello" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Remove a service
+
+Delete the service from `.lando.yml`, or let Lando edit the file for you with `lando app:config:unset`, then run `lando start`:
+
+```sh
+# Remove the db service from the Landofile
+lando app:config:unset services.db
+
+# Remove the db container and keep the rest of the app running
+lando start
+```
+
+Before you run `lando start`, `lando info` marks services removed from the Landofile whose containers still exist (`removedFromLandofile: true` in JSON). Services whose containers are already gone no longer appear, and requesting one explicitly with `lando info -s` returns a service-not-found error. If Lando can't resolve the current Landofile, info still shows the last applied services without marking any as removed.
+
+`lando start` removes the container of every service the Landofile no longer defines, prints a notice naming those services, and stops publishing their URLs. `lando restart` and `lando rebuild` remove them too and print the same notice. With `--format=json`, all three commands list the removed services under `result.servicesRemoved`: the field is present and empty when nothing was removed, and a selected `-s` operation that removed nothing omits it. Run `lando info` and check that the removed service no longer appears.
+
+The service's named volumes stay, so if you add the service back later with the same storage, it starts with its old data. The notice names the retained data volumes, distinguishes those still in use by the app, and points you to `lando storage:prune` for app- or service-scoped data volumes your Landofile no longer declares. Global data volumes stay and aren't eligible for prune. See [Remove volumes your Landofile no longer uses](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
+
+If the removed service was the last one that used `lando` from inside a container, SSH agent forwarding, or GPG agent forwarding, the same command also stops the background worker that served it.
+
+Lando removes a container only when its labels prove it belongs to this app. If a container for a removed service carries labels that say otherwise, such as another provider's, `lando start` stops before removing anything and names that container. Inspect it with your container runtime and remove it yourself if it is a leftover, then run `lando start` again.
+
+  <Scenario id="remove-a-service" layer="e2e" timeout={300000} render>
+    <Step name="start">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando start" expect={{ stdout: { regex: "ready: app-lifecycle-demo" } }} />
+    </Step>
+    <Step name="remove">
+      <Run command="lando app:config:unset services.db" />
+    </Step>
+    <Step name="converge">
+      <Verify command="lando start" expect={{ stderr: { regex: "db is no longer defined in the Landofile, so Lando removed its container[\\s\\S]*lando storage:prune" } }} />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"db\"" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="info-removed-service" render={false} reason="Report a stopped container whose service was removed from the Landofile.">
+    <Step name="start">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+      <Run command="lando stop -s db" />
+    </Step>
+    <Step name="remove">
+      <Run command="lando app:config:unset services.db" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"(?:(?!\"service\")[\\s\\S])*?\"removedFromLandofile\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="info-absent-removed-service" render={false} reason="Remove a container independently of the applied record and verify info selection.">
+    <Step name="inspect-absent-container">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run runtime="library" displayCode="" code={`const [{ makeTestRuntimeProvider, TestRouterService }, { runCli }, { Layer }, { ServiceName }, { RouterService }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/sdk/test"), import("@lando/core/cli"), import("effect"), import("@lando/core/schema"), import("@lando/core/services")]),
+);
+const cwd = join(context.testDir, "app-lifecycle-demo");
+const memory = makeTestRuntimeProvider();
+const { appliedPlanRecord } = yield* Effect.promise(() => import("@lando/core/schema"));
+const applied = new Map<string, import("@lando/core/schema").AppliedAppPlan>();
+const provider = LandoCore.RuntimeProvider.of({
+  ...memory,
+  apply: (plan, options) => memory.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => applied.set(plan.root, appliedPlanRecord(plan)))),
+  ),
+});
+const registry = LandoTesting.makeTestRuntimeProviderRegistry({
+  select: (target) => Effect.succeed({
+    ...provider,
+    id: typeof target === "string" ? target : target?.provider ?? provider.id,
+  }),
+  appliedPlansFor: (root) => Effect.sync(() => [...applied.values()].filter((plan) => plan.root === root)),
+  resolveAppliedPlan: (root) => Effect.sync(() => applied.get(root)),
+  appliedStateInventory: () => Effect.sync(() => ({ plans: [...applied.values()], unreadable: [] })),
+});
+const run = (argv: readonly string[]) => Effect.promise(async () => {
+  const io = LandoTesting.createBufferedRendererIO({ stdin: "" });
+  let exitCode = 0;
+  await runCli({
+    argv: [...argv, "--format=json"],
+    rootUrl: "",
+    context: {
+      cwd,
+      env: {
+        LANDO_USER_CONF_ROOT: join(context.testDir, "conf"),
+        LANDO_USER_DATA_ROOT: join(context.testDir, "data"),
+        LANDO_USER_CACHE_ROOT: join(context.testDir, "cache"),
+      },
+      io,
+      providerRegistry: Layer.succeed(LandoCore.RuntimeProviderRegistry, registry),
+      serviceLayers: [Layer.succeed(RouterService, { ...TestRouterService, id: "traefik" })],
+      setExitCode: (code) => { exitCode = code; },
+    },
+  });
+  return { exitCode, stdout: io.stdout() };
+});
+const started = yield* run(["start"]);
+expect(started.exitCode, started.stdout.trim().split(String.fromCharCode(10)).at(-1)).toBe(0);
+expect((yield* run(["stop", "-s", "db"])).exitCode).toBe(0);
+expect((yield* run(["app:config:unset", "services.db"])).exitCode).toBe(0);
+const retained = yield* run(["info", "-s", "db"]);
+expect(retained.exitCode).toBe(0);
+expect(JSON.parse(retained.stdout)).toMatchObject({
+  ok: true, result: { services: [{ service: "db", status: "stopped", removedFromLandofile: true }] },
+});
+const plan = [...applied.values()].find((plan) => plan.name === "app-lifecycle-demo");
+if (plan === undefined) throw new Error("Expected recorded app plan.");
+const db = yield* memory.inspect({ app: plan.id, service: ServiceName.make("db"), plan });
+expect(yield* memory.bringDownObserved(db, "remove")).toMatchObject({ action: "removed" });
+const info = yield* run(["info"]);
+expect(info.exitCode).toBe(0);
+expect(JSON.parse(info.stdout)).toMatchObject({ ok: true, result: { services: [{ service: "app" }] } });
+const selected = yield* run(["info", "-s", "db"]);
+expect(selected.exitCode).toBe(1);
+expect(JSON.parse(selected.stdout)).toMatchObject({
+  ok: false, error: { _tag: "ServiceNotFoundError", service: "db", details: { available: ["app"] } },
+});`} />
+    </Step>
+  </Scenario>
+
+## Read what stop reports
+
+`lando stop` sends each container its stop signal and kills any processes still running after the grace period. The `stopped:` line shows the exit code the runtime reported for each container, for example `app (exit 0)`. `lando destroy` reports the same information in its `destroyed:` line after it removes the containers.
+
+| Reported | What the runtime said |
+| --- | --- |
+| `exit 0` | The process exited with status 0. |
+| `exit 143` | Conventionally 128 + 15 for SIGTERM, but an application can also return 143 itself. |
+| `exit 137` | Conventionally 128 + 9 for SIGKILL, but an application can also return 137 itself. The code alone cannot distinguish an expired grace period, an OOM kill, an external signal, or an application-selected status. |
+| `exit 137, OOMKilled` | The runtime explicitly reported an out-of-memory kill. Lando also prints a warning on stderr, with code `LANDO_SERVICE_OOM_KILLED` in `--format=json`. |
+| `container absent`, `state unavailable`, `not exited`, `inspect failed` | No terminal state was available: the container was already gone, its state could not be read, it was not in an exited state, or inspection failed. Only `inspect failed` prints a warning, with code `LANDO_SHUTDOWN_STATE_UNKNOWN` in `--format=json`. The stop or removal still proceeds. |
+
+After a stop request, a [supervised command](../services/stop-cleanly.mdx#read-the-exit-code-after-a-stop) can report a wrapper's exit status rather than your server's. To verify that a shutdown handler finished, have it write a log line or a file in a named volume. If the provider reports neither exit details nor a stop time, Lando lists just the service name; the `stopped` or `destroyed` outcome is the same.
+
+Stop an app that is already stopped and Lando reports `unchanged: app-lifecycle-demo - already stopped: app, db`. With `--format=json`, `result.outcome` is `unchanged` and `result.containers` lists what happened to each container: `action` is `stopped`, `already-stopped`, or `absent` when the service had no container, with the service name and the `containerId` it acted on.
+
+A stopped container runs nothing, so `lando exec`, `lando ssh`, and database commands fail with an error that says `Service app is not running` and tell you to run `lando start`. If the service's command failed on its own instead, the error also names its exit code and the logs to check first. A tooling command starts the service it runs in first; see [Work inside the app](#work-inside-the-app). `lando info` still lists each stopped service with status `stopped`, and `lando logs` still shows what the containers printed before they stopped.
+
+`lando stop --format=json` and `lando destroy -y --format=json` carry the same facts under `result.shutdownObservations`. Each entry names the `appId`, `providerId`, and `service`, the exact `containerId` when it was known, and a `status`: `exited` with an optional integer `exitCode`, or `unknown` with a `reason` of `container-absent`, `state-unavailable`, `not-exited`, or `inspect-failed`. A missing `exitCode` means the runtime did not report one; it is never read as `0`. `oomKilled` appears only when the runtime reported it. The field is omitted entirely when the provider supplied no observations.
+
+The `stopped:` and `destroyed:` rows show how long each stop request took and the container's grace period when the runtime reports it. With `--format=json`, look for `result.containers[].stopRequest` (`elapsedMs` and, when known, `gracePeriodSeconds`). Timing is omitted if the container was already stopped or gone, or the stop request failed. A stop that takes the full grace period usually means something was still running at the deadline, but timing alone can't tell you why. Check that your app handles the stop signal, or increase `stop_grace_period` if it needs more time.
+
+Lando can stop independent services at the same time. If `web` uses `db` during shutdown, list `db` under `web`'s `depends_on` so Lando stops `web` first. Once all services that depend on `db` have stopped and a stop slot is free, `db` can stop without waiting for unrelated services. For services that Lando has already applied, shutdown follows those recorded dependencies, not unapplied Landofile edits or the order in which you list services. Whole-app `lando restart`, `lando rebuild`, and `lando destroy` use the same dependency order for shutdown.
+
+If Lando can't stop a service, it leaves that service's dependencies alone and continues stopping unrelated services. The error names the failed service. Use `--format=json` to see skipped services in `error.details.notAttemptedServices`. `lando stop -s` stops only the services you name, one at a time.
+
+### Check the stop signal and grace period
+
+`lando info --format=json` reports the stop signal and grace period of each service's container under `services[].stop`. Lando reads them from the container inspection `info` already performs, so they describe the container that exists now, not your Landofile. Take this service:
+
+```yaml fixture="app-lifecycle-stop-settings/.lando.yml"
+name: app-lifecycle-stop-settings
+services:
+  worker:
+    type: compose
+    image: docker.io/library/busybox:1.37
+    command: tail -f /dev/null
+    stop_signal: SIGINT
+    stop_grace_period: 3s
+```
+
+After `lando start`, ask `info` for the `worker` service's stop settings:
+
+```sh
+lando info --jq '.result.services[] | select(.service == "worker") | .stop'
+```
+
+The result has `signal` set to `SIGINT` and `gracePeriodSeconds` set to `3`. Lando reports the signal by name, such as `SIGINT`, even when the runtime stores it as a number, as Podman does, and shows a signal it doesn't recognize as the runtime reports it. A value the runtime doesn't report is left out, and a service that has no container yet has no `stop` at all. The human `lando info` view shows the same facts on a `stop` line, such as `SIGINT, 3s grace`.
+
+Change `stop_grace_period` and `info` keeps reporting `3` until `lando start` replaces the container with one that has the new setting:
+
+```sh
+lando app:config:set services.worker.stop_grace_period 5s
+
+# Still 3: the running container was created with the old value
+lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'
+
+# Replace the container, then read 5
+lando start
+lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'
+```
+
+`lando info` still reports on your app if you set a `stop_signal` Lando can't deliver. Commands that create containers, such as `lando start`, report the field you need to fix.
+
+See [Set the signal and grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period) for what the two settings do.
+
+  <Scenario id="info-stop-settings" layer="e2e" timeout={300000} render>
+    <Step name="start">
+      <UseFixture name="app-lifecycle-stop-settings" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="observe">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop'`} expect={{ stdout: { regex: "\"signal\":\\s*\"SIGINT\",\\s*\"gracePeriodSeconds\":\\s*3\\s*\\}" } }} />
+    </Step>
+    <Step name="edit">
+      <Run command="lando app:config:set services.worker.stop_grace_period 5s" />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'`} expect={{ stdout: { regex: "^\\s*3\\s*$" } }} />
+    </Step>
+    <Step name="apply">
+      <Verify command="lando start" expect={{ stderr: { regex: "Lando replaced worker.s container because its configuration changed" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .stop.gracePeriodSeconds'`} expect={{ stdout: { regex: "^\\s*5\\s*$" } }} />
+    </Step>
+    <Hidden reason="A desired-only service has no container, so info reports no stop settings">
+      <Step name="desired-only">
+        <Run command="lando app:config:set services.extra '{type: compose, image: docker.io/library/busybox:1.37}' --type yaml" />
+        <Verify command={`lando info --jq '.result.services[] | select(.service == "extra") | has("stop")'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+### Check restarts and the last start time
+
+`lando info --format=json` reports how many times the container runtime restarted each service under its `restart:` policy (`result.services[].restartCount`) and when the current container last started (`result.services[].startedAt`). Use them to spot a worker that keeps crashing while `lando info` still says `running`. Take this service:
+
+```yaml fixture="app-lifecycle-restarts/.lando.yml"
+name: app-lifecycle-restarts
+services:
+  worker:
+    type: lando
+    image: docker.io/library/busybox:1.37
+    command: sleep 3600
+    restart: unless-stopped
+```
+
+After the worker's process exits and the runtime restarts the container once, ask `info` for the observed values:
+
+```sh
+lando info --jq '.result.services[] | select(.service == "worker") | [.restartCount, .startedAt]'
+```
+
+The result is a two-element list with `restartCount` set to `1` and `startedAt` set to the container's start time in UTC. `restartCount` counts restarts the runtime performed under the service's restart policy. It's `0` when the runtime hasn't restarted the container. Either field is absent when there's no container yet or the runtime didn't report a usable value. The count is the runtime's own: `lando stop` keeps it, and `lando start` or `lando restart` resets it to `0` when it starts the container again, on Podman and Docker alike. `startedAt` changes on every start, including a manual restart.
+
+The human `lando info` view adds a `restarts` row only when the count is above zero. JSON and `--jq` include `restartCount` and `startedAt` when they were observed.
+
+When a container has exited, `result.services[].exitCode` is the code its command exited with, whatever ended it. It's absent while the container runs, or when the runtime didn't report a code. `oomKilled` is `true` when the runtime reported that the container ran out of memory. The human view shows the code next to the status, such as `stopped (exit code 4)`, only when the command failed: a code of `0`, `143`, or `137`, or the code of the container's own [stop signal](../services/stop-cleanly.mdx), reads as plain `stopped`. A run-to-completion job that exited with `0` reads `completed`. An out-of-memory kill always shows its code.
+
+  <Scenario id="info-restart-fields" layer="e2e" timeout={300000} render={false} reason="Info reports the observed restart count and start time of a live service container, and the exit code of one whose command failed">
+    <Step name="start">
+      <UseFixture name="app-lifecycle-restarts" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="observe">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | .restartCount'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "worker") | has("startedAt")'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
+    <Step name="failed-command">
+      <Run command="lando app:config:set services.crash '{type: compose, image: docker.io/library/busybox:1.37, appMount: false, command: [sh, -c, exit 4]}' --type yaml" />
+      <Run command="lando start -s crash" expectExit={1} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "crash") | .exitCode'`} expect={{ stdout: "4\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stop-order" layer="e2e" timeout={900000} render={false} reason="Concurrent bring-down keeps dependency order and reports every halt">
+    <Step name="stop">
+      <UseFixture name="app-lifecycle-stop-order" />
+      <Verify command="lando start --format=json" />
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\"service\":\\s*\"web\"[^{}]*\"stopRequest\":\\s*\\{[^{}]*\"elapsedMs\":\\s*\\d+\\s*[,}])" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=1 sigterm t=\\d+\\ngen=1 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="restart">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando restart --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=2 sigterm t=\\d+\\ngen=2 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="rebuild">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando rebuild -y --format=json" />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=3 sigterm t=\\d+\\ngen=3 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="destroy">
+      <Verify command="lando start --format=json" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"left\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"right\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"web\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})(?=[\\s\\S]*\\{(?=[^{}]*\"service\":\\s*\"db\")(?=[^{}]*\"status\":\\s*\"exited\")(?=[^{}]*\"exitCode\":\\s*0\\s*[,}])[^{}]*\\})" } }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/left.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/right.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/web.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+      <Verify file="app-lifecycle-stop-order/.stop-probe/db.log" expect={{ regex: "gen=4 sigterm t=\\d+\\ngen=4 exit=0 t=\\d+\\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
 ## Keep data across stop, restart, and destroy
 
-Database data stores, persistent homes, `node_modules` and `vendor` shadows, and caches use named volumes. The app lifecycle commands retain that storage unless you request its removal with `--volumes`, `--purge`, or `--purge-caches`. Bind mounts keep their files on the host instead.
+Database data stores, persistent homes, and excluded directories such as `node_modules` use named data volumes. `lando stop`, `lando restart`, and `lando rebuild` keep those volumes. `lando destroy` deletes them by default. Use `lando destroy --keep-data` to remove the app's containers and networks but keep its named data volumes. Bind mounts keep their files on the host.
 
-An image that declares a `VOLUME` path you never mapped gets an anonymous volume instead. The runtime creates it with the container, and Lando asks the runtime to drop it whenever it removes that container: `lando stop`, `lando destroy`, bare `lando restart`, `lando rebuild`, and a `lando start` that recreates a changed container. The runtime keeps one that another live container still uses. `lando restart --service <name>` restarts in place and keeps the container's volumes. A failed start retains established resources for inspection rather than rolling them back.
+Shared cache volumes survive destroy by default. Lando also keeps the newest image it built for each service for up to seven days, so the next `lando start` can reuse it without building. Add `--purge-caches` to remove caches and built images that aren't in use, with or without `--keep-data`.
 
-To keep data at such a path, name it. A bare container path under `volumes:` becomes a named store Lando owns:
+Some images store files in a path they mark as a `VOLUME`, such as `/data` in the Redis image. If your Landofile gives that path no storage, the container runtime creates an anonymous volume for it: storage with no name you chose, tied to that one container. `lando stop` and `lando restart` keep an unchanged container, so its files stay. They can be lost when Lando removes the container: on `lando destroy`, on `lando rebuild`, when you remove the service from the Landofile, and on a `lando start` or `lando restart` that replaces a changed container.
+
+Lando warns you before that matters. The first `lando start` names the service and path, and shows the lines to add if you want to keep the files:
+
+```text
+⚠ Service cache has no lasting storage for /data. Files there can be lost when Lando replaces or removes its container, such as on `lando rebuild`, `lando destroy`, or a `lando start` after you change the service. To keep them, add this to your Landofile:
+services:
+  cache:
+    storage:
+      - "/data"
+Add it before you store anything important, because it doesn't move files already in /data. If you don't need to keep them, change nothing.
+```
+
+If the files can be recreated, as a cache can, do nothing. Starting an unchanged app doesn't repeat the warning. Lando warns again just before a start, restart, or rebuild removes a container that has such a volume, because its files may be lost. The command doesn't wait for an answer, so export anything you need before you run `lando rebuild` or change the service. `lando destroy` and removing a service from the Landofile give no separate warning, and neither does cleaning up a container left under the app's older name. With `--format=json`, look for `LANDO_IMAGE_VOLUME_UNMAPPED` in `warnings`: `context.service` and `context.target` name the service and path, and `context.action` is `created` for a new container or `replaced` for one Lando is about to remove.
+
+A service type that sets up its own storage, such as `postgres`, `mongodb`, or `redis`, has already chosen where its data lives, so Lando gives no first-start warning or `storage:` advice for it. PostgreSQL 18 and later, for example, mark `/var/lib/postgresql` as a `VOLUME`, and Lando keeps the database in `/var/lib/postgresql/data` below it. Don't add storage for the parent path. If you switch a plain image to one of these types, Lando does warn: the new type starts with its own empty storage, and the old container's files don't move to it.
+
+Storage you add yourself covers only its own path. If you store `/data/db` and the image marks `/data`, Lando still warns about `/data`. You can list both. For a service that uses [`from:`](../services/derived-services.mdx), add the entry to the service it names.
+
+To keep data at an image's `VOLUME` path, list the path under `storage:`:
 
 ```yaml
 services:
   search:
     type: compose
     image: getmeili/meilisearch:v1.12
-    volumes:
-      - /meili_data
+    storage:
+      - "/meili_data"
 ```
 
-`lando app:config:lint` confirms the Landofile is valid, and from then on only `--volumes` or `--purge` removes that store. Declaring the store does not migrate existing data: the next `lando start` recreates the container on the named store, and whatever the anonymous volume held leaves with the old container. Export anything you need first, for example with [Import and export app databases](../tooling/db-import-export.mdx). Lando only drops the anonymous volumes of the container it is removing; it never prunes unlabeled volumes left behind by anything else.
+`lando app:config:lint` confirms the Landofile is valid. Once the store exists, `lando destroy --keep-data` preserves it. Declaring the store does not migrate existing data: the next `lando start` recreates the container on the named store, and files in the old anonymous volume don't move to it. Export anything you need first, for example with [Import and export app databases](../tooling/db-import-export.mdx). When Lando removes a container, it asks the runtime to drop only that container's anonymous volumes, and the runtime keeps one that another container still uses. Lando never prunes unlabeled volumes left behind by anything else.
+
+This app gives `app` a `build.app` step that counts its runs in `build-runs.log`, and adds a `cache` service whose image declares a `VOLUME`, so the first start warns about `/data`. Write a file inside each container, then see what each command keeps. After `lando stop` and `lando start`, and after `lando restart`, `lando start` reports `app` as `started` in place, the file is still there, and the step has run once. `lando rebuild` and `lando destroy` give `app` a new container: the file is gone and the step runs again.
+
+```yaml
+name: app-lifecycle-keep
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      app:
+        - echo run >> /app/build-runs.log
+  cache:
+    type: compose
+    image: docker.io/library/redis:7-alpine
+    appMount: false
+```
+
+  <Scenario id="stop-keeps-containers" layer="e2e" timeout={600000} render>
+    <Step name="start">
+      <UseFixture name="app-lifecycle-keep-containers" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"created\"" } }} />
+      <Run command={`lando exec app -- sh -c 'echo kept > /var/tmp/stop-keeps'`} />
+      <Verify command="lando exec app -- grep -c run /app/build-runs.log" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Hidden reason="Write into the image VOLUME of the cache service">
+      <Step name="write-cache-volume">
+        <Run command={`lando exec cache -- sh -c 'echo kept > /data/stop-keeps'`} />
+      </Step>
+    </Hidden>
+    <Step name="stop">
+      <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"stopped\"[\\s\\S]*\"action\":\\s*\"stopped\"" } }} />
+    </Step>
+    <Hidden reason="A second stop changes nothing, and commands inside a stopped service fail with start remediation">
+      <Step name="stop-again">
+        <Verify command="lando stop --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"[\\s\\S]*\"action\":\\s*\"already-stopped\"" } }} />
+        <Verify command="lando exec app -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
+        <Verify command="lando ssh -- true" expectExit={1} expect={{ stderr: { regex: "Service app is not running" } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"(?:(?!\"service\")[\\s\\S])*?\"status\":\\s*\"stopped\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="start-after-stop">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"started\"" } }} />
+      <Verify command="lando exec app -- cat /var/tmp/stop-keeps" expect={{ stdout: { regex: "kept" } }} />
+      <Verify command="lando exec app -- grep -c run /app/build-runs.log" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Hidden reason="The image VOLUME survives stop and start with its container">
+      <Step name="cache-volume-kept">
+        <Verify command="lando exec cache -- cat /data/stop-keeps" expect={{ stdout: { regex: "kept" } }} />
+      </Step>
+    </Hidden>
+    <Step name="restart">
+      <Verify command="lando restart --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"started\"" } }} />
+      <Verify command="lando exec app -- cat /var/tmp/stop-keeps" expect={{ stdout: { regex: "kept" } }} />
+      <Verify command="lando exec app -- grep -c run /app/build-runs.log" expect={{ stdout: { regex: "^1\\s*$" } }} />
+    </Step>
+    <Step name="rebuild">
+      <Verify command="lando rebuild -y --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"replaced\"" } }} />
+      <Verify command="lando exec app -- ls /var/tmp" expect={{ stdout: { not: { regex: "stop-keeps" } } }} />
+      <Verify command="lando exec app -- grep -c run /app/build-runs.log" expect={{ stdout: { regex: "^2\\s*$" } }} />
+    </Step>
+    <Step name="destroy-then-start">
+      <Run command={`lando exec app -- sh -c 'echo kept > /var/tmp/stop-keeps'`} />
+      <Run command="lando destroy -y" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"created\"" } }} />
+      <Verify command="lando exec app -- ls /var/tmp" expect={{ stdout: { not: { regex: "stop-keeps" } } }} />
+      <Verify command="lando exec app -- grep -c run /app/build-runs.log" expect={{ stdout: { regex: "^3\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
 ### Check what a service mounts
 
-`lando info --format=json` lists each service's mounts under `services[].mounts` and its application source mount under `services[].appMount`. Ordinary `info` reads the one container inspection it already performs per service; it does not query images or volumes, so it reports evidence rather than guesses:
+`lando info --format=json` lists each service's mounts under `services[].mounts` and its application source mount under `services[].appMount`. Ordinary `info` builds these rows from the one container inspection it already performs per service, not from image or volume queries, so it reports evidence rather than guesses:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -126,48 +751,191 @@ services:
 
 The human view labels each retained mount by its role, so a persisted home reads `/home/node (home)` beside the stores you declared, and the JSON carries the same fact as `services[].home` with a `state` of `persisted`, `authored`, `disabled`, or `unknown`. A service whose home Lando can't place gets a `home` row in the human view that says why and names the `home.path` key to set. See [Keep a service home across rebuilds](../services/home-and-host.mdx#check-what-lando-keeps).
 
-A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
+A runtime-only volume with `lifetime: unknown` is unverified, not proven anonymous. Lando does not infer lifetime from a volume name, so decide from the image: if the path is an image `VOLUME` you have not declared, declare it as above. When the service type set up its own storage, as `postgres` and `mongodb` do, don't declare the other paths: `lando info` names what Lando keeps and says other files may be lost. The agent-forwarding and host-proxy mounts Lando adds for its own SSH, GPG, and `lando` integration are not user data and need no declaration.
+
+## See the container Lando will create
+
+`lando info --create-config` adds a `createConfig` block to each service: the container create request the next `lando start` would send for it, read from your current Landofile. Use it to check what a Landofile change will do before you start, or to see exactly how Lando runs your command.
+
+Take this service, which sets a command, a stop signal, a native healthcheck, a port published on IPv6 loopback, and two environment variables:
+
+```yaml fixture="app-lifecycle-create-config/.lando.yml"
+name: app-lifecycle-create-config
+services:
+  web:
+    type: node:22
+    command: node server.mjs
+    stop_signal: SIGINT
+    stop_grace_period: 5s
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1001ms
+    ports:
+      - target: 3000
+        host_ip: "0:0:0:0:0:0:0:1"
+    environment:
+      GREETING: hello
+      API_TOKEN: ${secret:CC_API_TOKEN}
+```
+
+From the app directory on your host, run:
+
+```bash
+lando info --create-config --format=json
+```
+
+The app doesn't need to be running. Read `services[].createConfig`. For `web` it reports:
+
+- `entrypointSource: "supervised"`. Lando starts your command through its `lando-service-run` supervisor, and `entrypoint` shows the supervisor's arguments: the stop signal as a number (`2` for `SIGINT`), the grace period in seconds, then `--`. Because the Landofile sets no entrypoint, `supervision.wraps` is `image`, and Lando appends the image's own entrypoint after `--` when it creates the container. `command` is your command as the container receives it: `["sh", "-c", "node server.mjs"]`.
+- `stop` is `SIGINT` with a 5 second grace period, `enforcedBy: "lando-service-run"`. See [Stop a service cleanly](../services/stop-cleanly.mdx).
+- `healthcheck.interval` is `{ "seconds": 1.001, "nanoseconds": 1001000000 }`. Container engines count healthcheck durations in nanoseconds, so you see both. The probe's command text is never shown.
+- `ports` lists `{ "bindAddress": "::1", "containerPort": 3000, "hostPort": "assigned-at-start" }`. Lando writes the expanded address in its canonical form, and the engine picks the host port when the container starts.
+- `environment` lists `GREETING` as `literal` and `API_TOKEN` as `secret`, beside the `LANDO_*` variables Lando sets. Names only: Lando never prints a value here, and it doesn't read a secret store to build this view.
+
+Some facts exist only when `lando start` creates the container: the image's own entrypoint or user, resolved secret values, the supervisor's helper bind, ports the engine assigns, private copies of file mounts, and, on the Windows machine Lando manages, the machine-specific network names. `completedAtStart` names the ones that apply instead of guessing them. Labels appear as the names you set plus a count of the labels Lando adds. A label you set under a name Lando uses itself carries Lando's value, so it counts as Lando's. Mounts follow the same rules as `services[].mounts`, without the mounts Lando adds for its own integrations; a file mount Lando copies at start shows `delivery: "staged-copy"`.
+
+`createConfig.status` is one of:
+
+| `status` | Meaning |
+| --- | --- |
+| `described` | What the next `lando start` would create. `source` is always `desired`: Lando reads your current Landofile and never re-derives the request from the state it last applied. |
+| `invalid` | The service has a value no container create request can hold. `field`, `reason`, and `remediation` say what to fix; `lando start` refuses the app before it changes anything. |
+| `unavailable` | Lando can't describe the request. `reason` is `removed-from-landofile`, `landofile-unavailable` (the Landofile doesn't plan), or `provider-unsupported`. |
+
+Plain `lando info` doesn't build this view. With `--create-config`, info still makes only its usual container inspections: no image reads, secret lookups, or writes. In the human view, each service gains compact rows (`entrypoint`, `command`, `healthcheck`, `stop`, and so on) after its other details; `entrypoint` reads `none` when the request clears the image's entrypoint. MCP clients pass the same option to the `app:info` tool as `flags: { "create-config": true }`.
+
+  <Scenario id="create-config" render>
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config" />
+      <Run command="lando info --create-config --format=json" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | [.status, .source, .entrypointSource, .supervision.wraps, .entrypoint[3], .entrypoint[5], .entrypoint[-1], (.command | join(" "))] | join(" | ")'`} expect={{ stdout: { regex: "^\\s*described \\| desired \\| supervised \\| image \\| 2 \\| 5 \\| -- \\| sh -c node server[.]mjs\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.stop | "\\(.signal) \\(.gracePeriodSeconds) \\(.enforcedBy)"'`} expect={{ stdout: { regex: "^\\s*SIGINT 5 lando-service-run\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.healthcheck | "\\(.source) \\(.interval.seconds) \\(.interval.nanoseconds)"'`} expect={{ stdout: { regex: "^\\s*plan 1[.]001 1001000000\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.ports[0] | "\\(.bindAddress) \\(.containerPort) \\(.hostPort)"'`} expect={{ stdout: { regex: "^\\s*::1 3000 assigned-at-start\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[0].createConfig.environment[] | select(.name == "GREETING" or .name == "API_TOKEN") | "\\(.name)=\\(.kind)"] | join(",")'`} expect={{ stdout: { regex: "^\\s*API_TOKEN=secret,GREETING=literal\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.completedAtStart | join(",")'`} expect={{ stdout: { regex: "^\\s*image-entrypoint,environment-values,helper-bind,assigned-host-ports,private-file-copies\\s*$" } }} />
+    </Step>
+    <Hidden reason="Values never reach the view, and plain info does not build it">
+      <Step name="values-and-default">
+        <Verify command="lando info --create-config --format=json" expect={{ stdout: { not: { regex: "hello" } } }} />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "stop\\tSIGINT, 5s grace [(]enforced by lando-service-run[)]" } }} />
+        <Verify command={`lando info --jq '[.result.services[] | has("createConfig")] | any'`} expect={{ stdout: { regex: "^\\s*false\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="The entrypoint row names a cleared entrypoint instead of printing nothing">
+      <Step name="cleared-entrypoint-row">
+        <Run command="lando app:config:set services.web.entrypoint '[]' --type yaml" />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "web\\tentrypoint\\tlando-service-run\\n" } }} />
+        <Run command="lando app:config:unset services.web.command" />
+        <Verify command="lando info --create-config" expect={{ stdout: { regex: "web\\tentrypoint\\tnone\\n" } }} />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+  <Scenario id="create-config-invalid" render={false} reason="A value the engine API cannot take is reported as an invalid create request">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-invalid" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | "\\(.status) \\(.source) \\(.field)"'`} expect={{ stdout: { regex: "^\\s*invalid desired logging\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.reason'`} expect={{ stdout: { regex: "passthrough" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-redaction" render={false} reason="A registered secret value in command argv is redacted in JSON and text output">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-secret" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.environment[] | select(.name == "API_TOKEN") | "\\(.name)=\\(.kind)"'`} env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { regex: "^\\s*API_TOKEN=secret\\s*$" } }} />
+      <Verify command="lando info --create-config --format=json" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { regex: "\"command\":\\s*\\[\"sh\",\\s*\"-c\",\\s*\"node server[.]mjs (?!cc-registered)" } }} />
+      <Verify command="lando info --create-config --format=json" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { not: { regex: "cc-registered-value-4821" } } }} />
+      <Verify command="lando info --create-config" env={{ LANDO_SECRET_CC_TOKEN: "cc-registered-value-4821" }} expect={{ stdout: { not: { regex: "cc-registered-value-4821" } } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-label-collision" render={false} reason="A label the Landofile sets under a name Lando sets counts as Lando's">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config-labels" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig.labels.user | join(",")'`} expect={{ stdout: { regex: "^\\s*com[.]example[.]team\\s*$" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="create-config-real-provider" layer="e2e" timeout={300000} render={false} reason="The real provider describes the request with its own engine dialect">
+    <Step name="describe">
+      <UseFixture name="app-lifecycle-create-config" />
+      <Verify command={`lando info --create-config --jq '.result.services[0].createConfig | "\\(.status) \\(.source) \\(.entrypointSource) \\(.stop.signal) \\(.stop.enforcedBy) \\(.healthcheck.interval.nanoseconds) \\(.ports[0].bindAddress) \\(.ports[0].hostPort)"'`} expect={{ stdout: { regex: "^\\s*described desired supervised SIGINT lando-service-run 1001000000 ::1 assigned-at-start\\s*$" } }} />
+      <Verify command="lando info --create-config --format=json" expect={{ stdout: { not: { regex: "hello" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Give one service fresh storage
+
+Run `lando storage:reset -s db` to replace `db`'s resettable volumes and start it on fresh storage.
+Lando deletes those volumes without a snapshot. Export any data you need first.
+See [Reset service storage](../cli/storage.mdx) to choose what to reset and check what Lando keeps.
 
 ## Tear down
 
-`destroy` removes the app's containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`. The `-y` flag is required in non-interactive contexts:
+Run `lando destroy` from the app directory when you no longer need its containers, networks, or app and service data volumes. **This deletes any databases stored in those volumes without taking a snapshot.** [Export your database](../tooling/db-import-export.mdx) first if you need it later. Existing snapshots survive, but you can't restore them into a replacement volume.
 
 ```sh
-lando destroy -y
+lando destroy
 ```
 
-Snapshots survive plain `destroy` and `--volumes`. **`lando destroy --purge -y` also deletes this folder's catalogued snapshots**, including native data through the provider that recorded each snapshot. It works when an earlier destroy left only ownership inventory. Snapshots belong to the source volume's canonical owner root, so other app folders keep theirs even if they share this app's name. See [Import and export app databases](../tooling/db-import-export.mdx) before moving a database between apps or providers.
+To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion. The next `lando start` reuses the kept data. If Lando finds that a kept database holds data newer than the version you select now, start refuses before it creates a container. To go back to the older version, see [MySQL](../services/mysql.mdx#go-back-to-the-old-version) or [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version).
+
+**Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.
+
+**`lando destroy --purge` also deletes this folder's catalogued snapshots.** Even with `--provider`, purge can delete snapshots on other providers. Lando removes native snapshot data through the provider that recorded it. Other app folders keep their snapshots even if they share this app's name.
 
 If a selected volume is still in use, the removal error names the containers holding it when the runtime can report them. Holder lookup is best effort; unavailable details do not make the removal succeed.
 
-Wait for any data operation to finish, then inspect the named container before removing it and retrying. Lando does not automatically reclaim leftover data helpers. A stopped container or a data-helper label does not prove that the operation has released it; an import, export or output drain may still need it.
+If the holder is a database import, export, or snapshot that is still running, let it finish, then run the same `destroy` again. You don't need to remove Lando's data helper containers yourself. Lando removes each helper when its command ends, and tries to remove it right away if creating it fails. If a helper is still left, for example because a `lando` command was killed, Lando removes it once it confirms the process that started it has exited: during a later database import, snapshot, or restore, or when the helper blocks `destroy --volumes`. Helpers started from another machine or container that shares the engine are left for that `lando` to clean up. If Lando couldn't record which process started a helper, it waits until the helper has been stopped for 10 minutes instead.
 
 Changing providers doesn't move an applied app. If `lando start` fails with `AppPlacementError`, retire the old copy explicitly:
 
 ```sh
-lando destroy --provider=lando --yes
+lando destroy --provider=lando --keep-data --yes
 ```
 
-Only the selected provider's state and resources are touched. See [Recover an app left on another provider](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider).
+This keeps the selected provider's named data volumes in place; it doesn't copy them to the new provider. See [Recover an app left on another provider](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider).
 
-`stop` and `destroy` use the provider's last applied plan when the Landofile is
-missing or invalid. That means you can still tear down an app after deleting its
-directory or breaking its config. Lando verifies the stored app root, owner, and
-provider before it touches anything.
+`stop` and `destroy` use the provider's last applied record for what is running, so you can still tear down an app after deleting its directory or breaking its config. They take hooks from the Landofile at that root when it is there and still describes the app; otherwise they skip those steps with the notice described in [Run tasks at app lifecycle events](../landofile/events.mdx#change-stop-and-destroy-hooks). Lando verifies the stored app root, owner, and provider before it touches anything.
+
+If the folder is gone, use `lando destroy --root <path>` with the app path reported by `lando doctor`. Add `--keep-data` to preserve named data and any retained file-sync copies, which may be your only remaining copy of the project files.
 
 If that saved state is damaged or unreadable, `start`, `stop`, `restart`, and
-`destroy` refuse to change anything and name the state file, while `info` and
-`logs` keep working. Restore the file from a backup if you have one. Otherwise
-move it aside and run `lando destroy` again: Lando then finds the app's
-containers and volumes by their ownership labels. On Windows with accelerated
-file sync, changes that had not synced back yet can be lost that way.
+`destroy` refuse to change anything and name the state file. Restore the file
+from a backup if you have one. Otherwise move it aside and run `lando destroy --keep-data`
+again: Lando then finds the app's containers and volumes by their ownership
+labels. On Windows with accelerated file sync, changes that had not synced
+back yet can be lost that way.
+
+If a newer Lando wrote that state in a format this binary cannot read, those
+same commands refuse with a version error that names the file and the stored
+and supported format versions. Run that newer Lando, or upgrade this one, and
+leave the file in place. Moving it aside or destroying it throws away ownership
+state the newer Lando still needs.
+
+`info` and `logs` keep working either way. When the saved state is damaged or
+newer-format, `info --format=json` adds an optional `appliedStateIssue` with
+the reason, path, message, and remediation (plus format versions for a
+newer-format record). Readable and missing state omit that field. If you use
+file sync, its applied settings are unknown until Lando can read the record.
 
 Teardown looks at what is actually running before it reads your config. An app
 that was never started reports `unchanged` and exits 0, even when its Landofile
-does not validate. If a plain `destroy` kept your named data volumes, a later
-`lando destroy -y --volumes` still removes them and tells you what it removed.
+does not validate. If `lando destroy --keep-data` kept your named data volumes, a later
+`lando destroy` still removes them and tells you what it removed.
 
-The next commands affect the whole host, not just this tutorial app. Poweroff also removes scratch apps and their disposable data unless you pass `--keep-scratch`. Run it only when you mean to stop all targeted apps:
+After `lando destroy --keep-data`, the app behaves like one that never started, apart from
+the named volumes it kept. `lando info` lists each service as `stopped` and still
+shows those volumes under `services[].mounts` with `lifetime: retained`.
+`lando logs` succeeds with no lines, and `lando stop -s <service>` reports
+`unchanged`. Run `lando destroy --keep-data` again and both its result and its progress line say `unchanged`.
+
+The next commands affect the whole host, not just this tutorial app. Poweroff also deletes scratch apps and their data. It lists them and asks first; pass `--keep-scratch` to keep them. Run it only when you mean to stop all targeted apps:
 
 ```sh
 # List every Lando app known on this host and its status
@@ -188,7 +956,71 @@ lando apps:poweroff
     </Step>
     <Step name="cleanup">
       <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-twice" render={false} reason="Destroy outcomes: a never-started app and a repeated destroy report unchanged">
+    <Step name="never-started">
+      <UseFixture name="app-lifecycle-demo" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+    <Step name="destroy-then-destroy">
+      <Run command="lando start" />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"dataVolumesRemoved\":\\s*true" } }} />
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-keep-data" render={false} reason="Conflicting data flags leave the running app intact; explicit retention survives teardown">
+    <Step name="start">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="refuse-conflicts">
+      <Verify command="lando app:destroy --keep-data --volumes -y --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"[\\s\\S]*\"reason\":\\s*\"conflict\"" } }} />
+      <Verify command="lando destroy --keep-data --purge --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"[\\s\\S]*\"reason\":\\s*\"conflict\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"running\"" } }} />
+    </Step>
+    <Step name="retain-data">
+      <Verify command="lando app:destroy --keep-data -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"dataVolumesRemoved\":\\s*false" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"stopped\"(?:(?!\"service\":)[\\s\\S])*?\"lifetime\":\\s*\"retained\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-purge" layer="e2e" timeout={300000} render={false} reason="Default destroy keeps a catalogued snapshot, and purge removes it even after the containers are gone, along with a leftover archive that has no catalog entry">
+    <Step name="snapshot">
+      <UseFixture name="app-lifecycle-demo" />
+      <Run command="lando start" />
+      <Run command="lando db:snapshot --service db --label before-destroy" />
+      <Verify command="lando db:snapshots --service db --format=json" expect={{ stdout: { regex: "\"label\":\\s*\"before-destroy\"" } }} />
+    </Step>
+    <Step name="destroy">
+      <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"dataVolumesRemoved\":\\s*true[\\s\\S]*\"snapshotsRemoved\":\\s*0" } }} />
+    </Step>
+    <Step name="purge">
+      <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"snapshotsRemoved\":\\s*1" } }} />
+      <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"snapshotsRemoved\":\\s*0" } }} />
+    </Step>
+    <Step name="purge-leftover">
+      <Run command="lando config get userDataRoot --format=json" capture={{ name: "dataRoot", json: "value" }} />
+      <Run
+        command={`lando bun -e 'const root = require("fs").realpathSync("."); const owner = new Bun.CryptoHasher("sha256").update("owner\\0" + root).digest("hex"); const file = process.argv.at(-1) + "/snapshots/" + owner + "/database/11111111-1111-4111-8111-111111111111.tar.zst"; await Bun.write(file, "partial copy"); await Bun.write("leftover.txt", file)' {{capture:dataRoot}}`}
+      />
+      <Verify command="lando destroy --purge -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"snapshotsRemoved\":\\s*0" } }} />
+      <Verify command={`lando bun -e 'console.log("exists", await Bun.file(await Bun.file("leftover.txt").text()).exists())'`} expect={{ stdout: { regex: "exists false" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy --purge -y" />
     </Step>
   </Scenario>
 
@@ -198,7 +1030,7 @@ The same loop, end to end, against the default `lando` provider. `start`
 reports the app ready, `info` shows both services `running`, `stop` names what
 it stopped. Results stay on stdout; progress goes to stderr:
 
-  <Scenario id="real-provider-loop" layer="e2e" tags={["@smoke"]} render>
+  <Scenario id="real-provider-loop" layer="e2e" timeout={300000} tags={["@smoke"]} render>
     <Step name="start">
       <UseFixture name="app-lifecycle-demo" />
       <Verify command="lando start" expect={{ stdout: { regex: "ready: app-lifecycle-demo" }, stderr: { regex: "complete" } }} />
@@ -209,9 +1041,40 @@ it stopped. Results stay on stdout; progress goes to stderr:
     <Step name="stop">
       <Verify command="lando stop" expect={{ stdout: { regex: "stopped: app-lifecycle-demo" }, stderr: "" }} />
     </Step>
+    <Hidden reason="Start one service on the real provider, then the rest without touching it">
+      <Step name="start-one-service">
+        <Verify command="lando start -s db --format=json" expect={{ stdout: { regex: "\"servicesStayedDown\":\\s*\\[\\s*\"app\"\\s*\\]" } }} />
+      </Step>
+      <Step name="start-the-rest">
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"db\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"kept\"" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Stop one service on the real provider, then bring it back without touching the other">
+      <Step name="stop-one-service">
+        <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"servicesStopped\":\\s*\\[\\s*\"db\"\\s*\\][\\s\\S]*\"servicesKeptRunning\":\\s*\\[\\s*\"app\"\\s*\\]" } }} />
+      </Step>
+      <Step name="stopped-service-info">
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\"[^}]*\"status\":\\s*\"running\"[\\s\\S]*\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"stopped\"" } }} />
+      </Step>
+      <Step name="restore-stopped-service">
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"(?:(?!\"name\")[\\s\\S])*?\"action\":\\s*\"kept\"" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Destroy with --keep-data retains volumes without leaving running services">
+      <Step name="destroy-keeps-data">
+        <Verify command="lando destroy --keep-data -y --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"destroyed\"[\\s\\S]*\"dataVolumesRemoved\":\\s*false" } }} />
+        <Verify command="lando destroy --keep-data -y --format=json --renderer=verbose" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" }, stderr: { regex: "\"summary\":\\s*\"app-lifecycle-demo unchanged\"" } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"db\"[^}]*\"status\":\\s*\"stopped\"(?:(?!\"service\":)[\\s\\S])*?\"lifetime\":\\s*\"retained\"" } }} />
+        <Verify command="lando logs --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"lines\":\\s*\\[\\s*\\]" } }} />
+        <Verify command="lando stop -s db --format=json" expect={{ stdout: { regex: "\"outcome\":\\s*\"unchanged\"" } }} />
+      </Step>
+      <Step name="destroy-retained-data">
+        <Verify command="lando destroy -y --format=json" expect={{ stdout: { regex: "\"dataVolumesRemoved\":\\s*true" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

@@ -2,7 +2,7 @@
 id: meilisearch
 provider: test
 timeout: 90000
-tags: [beta, docs, meilisearch, service, search, node]
+tags: [docs, meilisearch, service, search, node]
 ---
 
 # Index and search with Meilisearch
@@ -19,12 +19,12 @@ Save this as `.lando.yml` in your app directory:
 
 ```yaml
 name: meilisearch-demo
+primary: app
 services:
   search:
     type: meilisearch
   app:
     type: "node:22"
-    primary: true
     endpoints: []
 tooling:
   meili:
@@ -157,7 +157,7 @@ Check that the output includes `status: available` and `Casablanca` in `hits`. K
 
 ## Use a private key
 
-For anything beyond the disposable demo, generate a random master key of at least 16 bytes. Add `.lando.local.yml` to `.gitignore` before saving a real key there. Use this local override, replacing the placeholder with your generated value:
+For anything beyond the disposable demo, generate a random master key of at least 16 bytes. Add `.lando.local.yml` to `.gitignore` before saving a real key there; in a git repository, `lando app:config:lint` warns while git would still keep it. Use this local override, replacing the placeholder with your generated value:
 
 ```yaml
 services:
@@ -173,6 +173,8 @@ Use the master key to manage API keys, then give backend code an admin or narrow
 ## Inspect the server and diagnose requests
 
 The service type uses `getmeili/meilisearch:v1.11`, listens on `7700`, and stores index data under `/meili_data`. It sets `MEILI_ENV=development`, `MEILI_NO_ANALYTICS=true`, and the default `MEILI_MASTER_KEY=lando` unless you override them.
+
+Set the service's `port:` to change its listener; Lando derives `MEILI_HTTP_ADDR` and the healthcheck from that port. If you also set `MEILI_HTTP_ADDR`, including through an env file or `serviceDefaults.environment`, it must use `:port`, `0.0.0.0:port`, or `[::]:port` with the same port. Lando preserves accepted text, but rejects malformed, loopback, or mismatched binds before starting containers. Remove the conflicting variable and set `port:` instead.
 
 Check the running server's actual release rather than assuming the patch version behind the image tag:
 
@@ -242,10 +244,10 @@ These checks exercise the declared services, tooling, and app plan. They don't v
 
 ## Keep or remove the index data
 
-`lando destroy -y` removes app containers and networks but keeps the `<app>-meilisearch-data` volume, so the index remains available after the next start:
+`lando destroy --keep-data` removes app containers and networks but keeps the `lando-<data-name>--<service>--meilisearch-data` volume, so the index remains available after the next start:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Only add `--volumes` when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.
+Omit `--keep-data` only when you intend to delete the app's persistent volumes, including its indexes and the Node dependency volume. Back up anything you need first. Your source files stay on the host.

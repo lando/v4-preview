@@ -1,6 +1,6 @@
+import { mapFailures } from "@lando/sdk/command-result";
+import { PluginOperationError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
-
-import { NotImplementedError } from "@lando/sdk/errors";
 import { validatePluginManifest } from "../operations/plugin-install.ts";
 import { inspectInstalledPluginRegistry } from "../plugins/installed-registry.ts";
 import { withPluginMutationLock } from "../plugins/mutation-lock.ts";
@@ -58,8 +58,8 @@ export const guardCoreReplacement = <A, E, R>(
     "meta:update",
     checkCoreReplacement(input).pipe(Effect.andThen(body)),
   ).pipe(
-    Effect.mapError((error) =>
-      error instanceof NotImplementedError
+    mapFailures((error) =>
+      error instanceof PluginOperationError
         ? new UpdatePermissionError({ message: error.message, remediation: error.remediation })
         : error,
     ),

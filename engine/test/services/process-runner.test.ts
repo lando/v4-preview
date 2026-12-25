@@ -1,13 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Cause, type Context, Effect, Exit, Layer, Queue, Stream } from "effect";
-
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
+import type { LandoEvent, ProcessStreamChunk } from "@lando/sdk/services";
 import { EventService, ProcessRunner } from "@lando/sdk/services";
-import type { LandoEvent } from "@lando/sdk/services";
+import { Cause, type Context, Effect, Exit, Layer, Queue, Stream } from "effect";
+import * as processExecution from "../../src/services/process-execution";
 import * as BunProcessRunner from "../../src/services/process-runner";
 import { awaitSinkResult, resolveProcessCgroup } from "../../src/services/process-runner";
 
@@ -23,6 +24,7 @@ const captureEventsLayer = (events: LandoEvent[]) =>
       subscribe: () => Stream.empty,
       subscribeQueue: Queue.unbounded<never>(),
       waitFor: () => Effect.never,
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.never,
       query: () => Effect.succeed([]),
     } satisfies Context.Service.Shape<typeof EventService>),
@@ -71,7 +73,7 @@ describe("BunProcessRunner.layer", () => {
     expect(stdout).toBe(expected);
   });
 
-  for (const mode of ["interrupt", "timeout"] as const) {
+  for (const mode of ["interrupt", "signal", "timeout"] as const) {
     test(`kills and reaps a SIGTERM-resistant child on ${mode}`, async () => {
       const ready = Promise.withResolvers<number>();
       const controller = new AbortController();
@@ -91,20 +93,25 @@ describe("BunProcessRunner.layer", () => {
             `process.on("SIGTERM", () => {}); setTimeout(() => process.exit(0), 5000); await fetch(${JSON.stringify(server.url.href)}, {method:"POST",body:String(process.pid)});`,
           ],
           ...(mode === "timeout" ? { timeoutMs: 300 } : {}),
+          ...(mode === "signal" ? { signal: controller.signal } : {}),
         }),
       ).pipe(Effect.provide(BunProcessRunner.layer));
-      const completion = Effect.runPromiseExit(program, { signal: controller.signal });
+      const completion = Effect.runPromiseExit(
+        program,
+        mode === "signal" ? {} : { signal: controller.signal },
+      );
       let pid: number | undefined;
       try {
         const childPid = await Effect.runPromise(
           Effect.promise(() => ready.promise).pipe(Effect.timeout("2 seconds")),
         );
         pid = childPid;
-        if (mode === "interrupt") controller.abort();
+        if (mode === "interrupt" || mode === "signal") controller.abort();
         const exit = await Effect.runPromise(
           Effect.promise(() => completion).pipe(Effect.timeout("1 second")),
         );
         expect(Exit.isFailure(exit)).toBe(true);
+        if (mode === "signal") expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
         if (Exit.isFailure(exit) && mode === "timeout") {
           const error = Cause.findErrorOption(exit.cause);
           expect(error._tag === "Some" && error.value instanceof ProcessTimeoutError).toBe(true);
@@ -122,6 +129,59 @@ describe("BunProcessRunner.layer", () => {
         await server.stop(true);
       }
     }, 4000);
+  }
+  for (const mode of ["interrupt", "timeout"] as const) {
+    test(`settles a captured run on ${mode} while a descendant still holds its pipes`, async () => {
+      const ready = Promise.withResolvers<number>();
+      const controller = new AbortController();
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: async (request) => {
+          ready.resolve(Number(await request.text()));
+          return new Response("ready");
+        },
+      });
+      // The descendant inherits stdout/stderr and outlives the killed child, like git's remote helpers.
+      const descendant = `setTimeout(() => {}, 10000); await fetch(${JSON.stringify(server.url.href)}, {method:"POST",body:String(process.pid)});`;
+      const program = Effect.flatMap(ProcessRunner, (runner) =>
+        runner.run({
+          cmd: process.execPath,
+          args: [
+            "-e",
+            `Bun.spawn([process.execPath, "-e", ${JSON.stringify(descendant)}], { detached: true, stdout: "inherit", stderr: "inherit" }); await new Promise(() => {});`,
+          ],
+          capture: true,
+          ...(mode === "timeout" ? { timeoutMs: 300 } : {}),
+        }),
+      ).pipe(Effect.provide(BunProcessRunner.layer));
+      const completion = Effect.runPromiseExit(program, { signal: controller.signal });
+      let descendantPid: number | undefined;
+      try {
+        descendantPid = await Effect.runPromise(
+          Effect.promise(() => ready.promise).pipe(Effect.timeout("2 seconds")),
+        );
+        if (mode === "interrupt") controller.abort();
+        const exit = await Effect.runPromise(
+          Effect.promise(() => completion).pipe(Effect.timeout("2 seconds")),
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit) && mode === "timeout") {
+          const error = Cause.findErrorOption(exit.cause);
+          expect(error._tag === "Some" && error.value instanceof ProcessTimeoutError).toBe(true);
+        }
+      } finally {
+        controller.abort();
+        if (descendantPid !== undefined) {
+          try {
+            process.kill(descendantPid, "SIGKILL");
+          } catch (cause) {
+            expect(cause).toMatchObject({ code: "ESRCH" });
+          }
+        }
+        await server.stop(true);
+      }
+    }, 6000);
   }
   test("observes a late sink failure after exit without waiting for a stuck sink", async () => {
     const lateFailure = new Promise<number>((_, reject) => {
@@ -349,36 +409,153 @@ describe("BunProcessRunner.layer", () => {
     ).rejects.toThrow("EPIPE");
   });
 
-  test("streamWithExit applies output backpressure when the consumer pauses", async () => {
+  test.each([
+    { pipes: ["stdout"] as const },
+    { pipes: ["stderr"] as const },
+    { pipes: ["stdout", "stderr"] as const },
+  ])("streamWithExit applies output backpressure when the consumer pauses: %j", async ({ pipes }) => {
+    const child = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text();"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const count = 64;
+    const active = new Set<ProcessStreamChunk["kind"]>(pipes);
+    // One consumer event, sixteen queued events, and one held read per pipe.
+    const readAheadLimit = 17 + pipes.length;
+    let reads = 0;
+    let closed = 0;
+    const atCapacity = Promise.withResolvers<void>();
+    const expected = { stdout: createHash("sha256"), stderr: createHash("sha256") };
+    const actual = { stdout: createHash("sha256"), stderr: createHash("sha256") };
+    // Preserve real child lifetime semantics while controlling transport chunk sizes.
+    const spawn = spyOn(Bun, "spawn").mockReturnValue(child);
+    let paused = false;
+    let exitCode: number | undefined;
+    try {
+      for (const kind of ["stdout", "stderr"] as const) {
+        let index = 0;
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              if (!active.has(kind) || index === count) {
+                controller.close();
+                if (active.has(kind) && ++closed === pipes.length) await child.stdin.end();
+                return;
+              }
+              const size = index % 3 === 0 ? 1 : index % 3 === 1 ? 65536 : 262144;
+              const chunk = new Uint8Array(size).fill(index++);
+              expected[kind].update(chunk);
+              controller.enqueue(chunk);
+              if (++reads === readAheadLimit) atCapacity.resolve();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        Object.defineProperty(child, kind, { value: stream });
+      }
+      await Effect.runPromise(
+        Effect.flatMap(ProcessRunner, (runner) =>
+          runner.streamWithExit({ cmd: process.execPath, args: [] }).pipe(
+            Stream.runForEach((event) => {
+              if ("exitCode" in event) {
+                exitCode = event.exitCode;
+                return Effect.void;
+              }
+              actual[event.kind].update(event.chunk);
+              if (paused) return Effect.void;
+              paused = true;
+              return Effect.promise(async () => {
+                await atCapacity.promise;
+                // Let runnable producer microtasks settle without relying on a timer duration.
+                await new Promise<void>((resolve) => setImmediate(resolve));
+                expect(reads).toBe(readAheadLimit);
+              });
+            }),
+          ),
+        ).pipe(Effect.provide(BunProcessRunner.layer), Effect.timeout("2 seconds")),
+      );
+      expect(paused).toBe(true);
+      expect(reads).toBe(count * pipes.length);
+      expect(exitCode).toBe(0);
+      for (const kind of pipes) expect(actual[kind].digest("hex")).toBe(expected[kind].digest("hex"));
+    } finally {
+      spawn.mockRestore();
+      child.kill("SIGKILL");
+      await child.exited;
+    }
+  });
+
+  test("streamWithExit preserves every output byte and exit after a child startup barrier", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lando-process-backpressure-"));
     const marker = join(directory, "finished");
-    let checked = false;
+    const ready = new TextEncoder().encode("ready\n");
+    const output = new Uint8Array(65536 * 128).fill(65);
+    const expected = createHash("sha256").update(ready).update(output).digest("hex");
+    const actual = createHash("sha256");
+    let bytes = 0;
+    let started = false;
+    let exitCode: number | undefined;
+    const barrier = Promise.withResolvers<void>();
+    async function* stdin() {
+      await barrier.promise;
+      yield new Uint8Array([1]);
+    }
+    const program = String.raw`
+      const fs = require("node:fs");
+      let written = 0, calls = 0;
+      function writeAll(buffer) {
+        let offset = 0;
+        while (offset < buffer.length) {
+          const count = fs.writeSync(1, buffer, offset, buffer.length - offset);
+          if (count <= 0) throw new Error("stdout made no progress");
+          offset += count;
+          written += count;
+          calls++;
+        }
+      }
+      writeAll(Buffer.from("ready\n"));
+      await Bun.stdin.text();
+      const chunk = Buffer.alloc(65536, 65);
+      for (let i = 0; i < 128; i++) writeAll(chunk);
+      fs.writeFileSync(process.argv[1], JSON.stringify({ written, calls }));
+      process.exitCode = 23;
+    `;
     try {
       await Effect.runPromise(
         Effect.flatMap(ProcessRunner, (runner) =>
           runner
             .streamWithExit({
               cmd: process.execPath,
-              args: [
-                "-e",
-                'const fs = require("node:fs"); const chunk = Buffer.alloc(65536, 65); for (let i = 0; i < 128; i++) fs.writeSync(1, chunk); fs.writeFileSync(process.argv[1], "done");',
-                marker,
-              ],
+              args: ["-e", program, marker],
+              stdinStream: stdin(),
             })
             .pipe(
               Stream.runForEach((event) => {
-                if ("exitCode" in event || checked) return Effect.void;
-                checked = true;
+                if ("exitCode" in event) {
+                  exitCode = event.exitCode;
+                  return Effect.void;
+                }
+                actual.update(event.chunk);
+                bytes += event.chunk.length;
+                if (started || bytes < ready.length) return Effect.void;
+                expect(bytes).toBe(ready.length);
+                started = true;
                 return Effect.promise(async () => {
-                  await Bun.sleep(200);
                   expect(await Bun.file(marker).exists()).toBe(false);
+                  barrier.resolve();
                 });
               }),
             ),
         ).pipe(Effect.provide(BunProcessRunner.layer)),
       );
-      expect(checked).toBe(true);
-      expect(await Bun.file(marker).exists()).toBe(true);
+      expect(started).toBe(true);
+      expect(bytes).toBe(ready.length + output.length);
+      expect(actual.digest("hex")).toBe(expected);
+      expect(exitCode).toBe(23);
+      const writer = await Bun.file(marker).json();
+      expect(writer.written).toBe(bytes);
+      expect(writer.calls).toBeGreaterThanOrEqual(129);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -434,7 +611,7 @@ describe("BunProcessRunner.layer", () => {
   test("timeout fails with ProcessTimeoutError", async () => {
     const exit = await Effect.runPromiseExit(
       Effect.flatMap(ProcessRunner, (processRunner) =>
-        processRunner.run({ cmd: "bun", args: ["-e", "await new Promise(() => {})"], timeoutMs: 50 }),
+        processRunner.run({ cmd: "bun", args: ["-e", "await Bun.sleep(1000)"], timeoutMs: 50 }),
       ).pipe(Effect.provide(BunProcessRunner.layer)),
     );
 
@@ -459,7 +636,7 @@ describe("BunProcessRunner.layer", () => {
         Effect.flatMap(ProcessRunner, (processRunner) =>
           processRunner.run({
             cmd: bunLink,
-            args: ["-e", "await new Promise(() => {})"],
+            args: ["-e", "await Bun.sleep(1000)"],
             cwd,
             timeoutMs: 50,
           }),
@@ -596,4 +773,41 @@ describe("BunProcessRunner.layer cgroup", () => {
       }
     }
   });
+});
+
+test("stream preserves and redacts the primary process error when child cleanup also defects (#3014)", async () => {
+  const openSpy = spyOn(processExecution, "openProcessStream").mockImplementation(() => ({
+    iterable: {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error("stream failed with topsecret")),
+      }),
+    },
+    close: () => Promise.reject(new Error("close-cleanup-defect")),
+  }));
+
+  try {
+    const exit = await Effect.runPromiseExit(
+      Effect.flatMap(ProcessRunner, (runner) =>
+        runner
+          .stream({
+            cmd: process.execPath,
+            args: ["-e", "topsecret"],
+          })
+          .pipe(Stream.runDrain),
+      ).pipe(Effect.provide(Layer.mergeAll(BunProcessRunner.layer, redactionLayer))),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) return;
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome).toMatchObject({
+      kind: "typed",
+      error: {
+        _tag: "ProcessExecError",
+      },
+      additionalErrors: [{ role: "cleanup" }],
+    });
+    expect(JSON.stringify(outcome.error)).not.toContain("topsecret");
+  } finally {
+    openSpy.mockRestore();
+  }
 });

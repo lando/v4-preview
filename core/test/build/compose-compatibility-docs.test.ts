@@ -1,14 +1,11 @@
-import { resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
-
-import { COMPOSE_TOP_LEVEL_ACCEPTED_DISPLAY } from "@lando/sdk/schema";
-
+import { resolve } from "node:path";
 import {
   composeServiceDispositions,
   composeTagDispositions,
   composeTopLevelDispositions,
 } from "@lando/sdk/landofile";
+import { COMPOSE_TOP_LEVEL_ACCEPTED_DISPLAY } from "@lando/sdk/schema";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
@@ -91,7 +88,7 @@ describe("Compose compatibility matrix", () => {
     expect(primary).toContain("extra_hosts");
     expect(primary).toContain("published");
     expect(primary).toContain("8080");
-    expect(primary).toContain("dependsOn");
+    expect(primary).toContain("depends_on");
     expect(primary).toContain("service_started");
     expect(applyRemediation).not.toContain('<Run command="lando app:config --format=json"');
     expect(applyRemediation).toContain(

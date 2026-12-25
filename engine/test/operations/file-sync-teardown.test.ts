@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { FileSyncStopError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -11,10 +9,13 @@ import {
   PortablePath,
   ServiceName,
 } from "@lando/sdk/schema";
-import { FileSyncEngine } from "@lando/sdk/services";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestFileSyncEngine } from "@lando/sdk/test";
-
-import { terminateFileSyncSessions } from "../../src/operations/file-sync.ts";
+import { DateTime, Effect } from "effect";
+import { prepareDestroyFileSync } from "../../src/operations/destroy-file-sync.ts";
+import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "../../src/operations/file-sync.ts";
+import { provideFileSyncEngine } from "../file-sync-engine.ts";
+import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const app: AppRef = {
   kind: "user",
@@ -42,6 +43,36 @@ const session: FileSyncSessionInfo = {
 };
 
 describe("file-sync teardown", () => {
+  test("stop coverage skips paused or missing sessions of services without containers", () => {
+    const paused = { ...session, status: "paused" as const };
+    expect(hasStopFileSyncCoverage([spec], [paused], new Set(["web"]))).toBe(true);
+    expect(hasStopFileSyncCoverage([spec], [], new Set(["web"]))).toBe(true);
+    expect(hasStopFileSyncCoverage([spec], [], new Set())).toBe(false);
+    expect(hasStopFileSyncCoverage([spec], [session], new Set())).toBe(true);
+  });
+
+  test("terminate skips a paused session whose service container is already gone", async () => {
+    const calls: string[] = [];
+    const paused = { ...session, status: "paused" as const };
+    const engine = {
+      ...TestFileSyncEngine,
+      id: "mutagen",
+      listSessions: () => Effect.succeed([paused]),
+      flushSession: () =>
+        Effect.sync(() => {
+          calls.push("flush");
+        }),
+      terminateSession: () =>
+        Effect.sync(() => {
+          calls.push("terminate");
+        }),
+    };
+    await Effect.runPromise(
+      terminateFileSyncSessions(app, [paused], new Set(["web"])).pipe(provideFileSyncEngine(engine)),
+    );
+    expect(calls).toEqual([]);
+  });
+
   test("a flush failure leaves the session running for recovery", async () => {
     let terminated = false;
     const failure = new FileSyncStopError({
@@ -62,7 +93,7 @@ describe("file-sync teardown", () => {
         }),
     };
     const error = await Effect.runPromise(
-      terminateFileSyncSessions(app).pipe(Effect.provideService(FileSyncEngine, engine), Effect.flip),
+      terminateFileSyncSessions(app).pipe(provideFileSyncEngine(engine), Effect.flip),
     );
     expect(error).toBe(failure);
     expect(terminated).toBe(false);
@@ -84,10 +115,7 @@ describe("file-sync teardown", () => {
         }),
     };
     const error = await Effect.runPromise(
-      terminateFileSyncSessions(app, [session]).pipe(
-        Effect.provideService(FileSyncEngine, engine),
-        Effect.flip,
-      ),
+      terminateFileSyncSessions(app, [session]).pipe(provideFileSyncEngine(engine), Effect.flip),
     );
     expect(error._tag).toBe("FileSyncStopError");
     expect(calls).toEqual([]);
@@ -108,9 +136,30 @@ describe("file-sync teardown", () => {
         }),
     };
     const error = await Effect.runPromise(
-      terminateFileSyncSessions(app).pipe(Effect.provideService(FileSyncEngine, engine), Effect.flip),
+      terminateFileSyncSessions(app).pipe(provideFileSyncEngine(engine), Effect.flip),
     );
     expect(error._tag).toBe("FileSyncStopError");
     expect(calls).toEqual([]);
+  });
+});
+
+test("unknown applied file sync state reports a command-neutral remediation", async () => {
+  const harness = makeHarness({
+    providerOverrides: {
+      inspectAppliedFileSync: () => Effect.succeed({ status: "unknown" as const }),
+    },
+  });
+  const error = await Effect.runPromise(
+    Effect.gen(function* () {
+      const provider = yield* (yield* RuntimeProviderRegistry).select(plan);
+      return yield* prepareDestroyFileSync(
+        { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+        provider,
+      );
+    }).pipe(Effect.provide(harness.layer), Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "FileSyncStopError",
+    remediation: "Repair the file sync sessions and provider cleanup hooks, then run the same command again.",
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { RendererSelectionError } from "@lando/sdk/errors";
-
 import {
   DEFAULT_RESULT_FORMAT,
   OPT_IN_RESULT_FORMATS,
@@ -9,11 +8,20 @@ import {
   UNIVERSAL_RESULT_FORMATS,
   extractFormatFlags,
   isResultFormat,
-  parseJsonFieldList,
   resolveJsonControl,
   resolveResultFormat,
-  universalFormatFlagDefs,
 } from "../../src/cli/format-flags.ts";
+import { universalFormatFlagDefs } from "../../src/cli/spec/format-capabilities.ts";
+
+const expectRendererError = (run: () => unknown): RendererSelectionError => {
+  try {
+    run();
+    expect.unreachable();
+  } catch (error) {
+    if (!(error instanceof RendererSelectionError)) throw error;
+    return error;
+  }
+};
 
 describe("format-flags constants", () => {
   test("RESULT_FORMATS lists supported command result formats", () => {
@@ -49,29 +57,23 @@ describe("format-flags constants", () => {
   });
 });
 
-describe("parseJsonFieldList", () => {
+describe("--json field lists", () => {
   test("splits and trims comma-separated field names", () => {
-    expect(parseJsonFieldList("app,services")).toEqual(["app", "services"]);
-    expect(parseJsonFieldList(" app , services ")).toEqual(["app", "services"]);
+    expect(extractFormatFlags(["--json=app,services"]).jsonFields).toEqual(["app", "services"]);
+    expect(extractFormatFlags(["--json= app , services "]).jsonFields).toEqual(["app", "services"]);
   });
 
   test("accepts a single equals-form identifier", () => {
-    expect(parseJsonFieldList("echo")).toEqual(["echo"]);
+    expect(extractFormatFlags(["--json=echo"]).jsonFields).toEqual(["echo"]);
   });
 
   test("accepts a dotted field name", () => {
-    expect(parseJsonFieldList("app.services")).toEqual(["app.services"]);
+    expect(extractFormatFlags(["--json=app.services"]).jsonFields).toEqual(["app.services"]);
   });
 
   test("rejects empty segments with tagged error", () => {
-    expect(() => parseJsonFieldList("")).toThrow(RendererSelectionError);
-    expect(() => parseJsonFieldList("app,")).toThrow(RendererSelectionError);
-    expect(() => parseJsonFieldList(",app")).toThrow(RendererSelectionError);
-    try {
-      parseJsonFieldList("app,");
-      expect.unreachable();
-    } catch (error) {
-      const tagged = error as RendererSelectionError;
+    for (const value of ["", "app,", ",app"]) {
+      const tagged = expectRendererError(() => extractFormatFlags([`--json=${value}`]));
       expect(tagged._tag).toBe("RendererSelectionError");
       expect(tagged.source).toBe("flag");
     }
@@ -202,6 +204,24 @@ describe("extractFormatFlags", () => {
       expect(tagged.source).toBe("flag");
       expect(tagged.value).toBe("");
     }
+  });
+
+  test("accepts an adjacent empty --jq value", () => {
+    const result = extractFormatFlags(["info", "--jq", ""]);
+    expect(result.jq).toBe("");
+    expect(result.json).toBe(true);
+    expect(result.remainingArgv).toEqual(["info"]);
+  });
+
+  test("rejects an attached empty --format= value as missing", () => {
+    const error = expectRendererError(() => extractFormatFlags(["info", "--format="]));
+    expect(error.message).toContain("--format requires a value");
+  });
+
+  test("rejects an adjacent empty --format value as unsupported", () => {
+    const error = expectRendererError(() => extractFormatFlags(["info", "--format", ""]));
+    expect(error.message).toContain("Unsupported result format value");
+    expect(error.value).toBe("");
   });
 
   test("tracks explicit --format and --json while stripping both", () => {
@@ -371,12 +391,12 @@ describe("resolveResultFormat", () => {
 
 describe("resolveJsonControl", () => {
   test("maps extract results onto off, list, and keys modes", () => {
-    expect(resolveJsonControl(extractFormatFlags(["info"]), "text")).toEqual({ mode: "off" });
-    expect(resolveJsonControl(extractFormatFlags(["info", "--json"]), "json")).toEqual({ mode: "list" });
-    expect(resolveJsonControl(extractFormatFlags(["info", "--json=app,services"]), "json")).toEqual({
+    expect(resolveJsonControl(extractFormatFlags(["info"]))).toEqual({ mode: "off" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "--json"]))).toEqual({ mode: "list" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "--json=app,services"]))).toEqual({
       mode: "keys",
       keys: ["app", "services"],
     });
-    expect(resolveJsonControl(extractFormatFlags(["info", "-j"]), "json")).toEqual({ mode: "off" });
+    expect(resolveJsonControl(extractFormatFlags(["info", "-j"]))).toEqual({ mode: "off" });
   });
 });

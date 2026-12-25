@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
-import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
-
 import { followLogsApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
@@ -19,11 +16,14 @@ import {
   type ServicePlan,
 } from "@lando/core/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/core/services";
+import { LogsAppResult } from "@lando/engine/operations/logs";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { EmptyResultSchema } from "../../src/cli/spec/command-base.ts";
 
 const SECRET_VALUE = "supersecret-log-canary-9f3a";
 
@@ -36,6 +36,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -44,7 +45,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -55,31 +55,21 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "logs-redaction.test",
-  runtime: 4 as const,
-};
-
-const database: ServicePlan = {
+const database: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("database"),
   type: "postgres",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "postgres:16-alpine" },
   command: ["postgres"],
-  environment: {},
-  mounts: [],
-  endpoints: [{ _tag: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
+  endpoints: [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
   logSources: [
     Schema.decodeUnknownSync(LogSource)({
       id: "slow-query",
@@ -88,25 +78,23 @@ const database: ServicePlan = {
       strategy: "follow",
     }),
   ],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-logs-redaction"),
   name: "test-logs-redaction",
   slug: "test-logs-redaction",
   root: AbsolutePath.make("/tmp/test-logs-redaction"),
   provider: providerId,
   services: { [database.name]: database },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
-const makeLayer = (rawLine: string) => {
+const makeLayer = (
+  rawLines: string | readonly string[],
+  providerValues: readonly string[] = [SECRET_VALUE],
+) => {
+  const lines = typeof rawLines === "string" ? [rawLines] : rawLines;
   const provider: RuntimeProviderShape = {
     id: "lando",
     displayName: "Lando Runtime Provider",
@@ -114,9 +102,8 @@ const makeLayer = (rawLine: string) => {
     platform: "linux",
     capabilities,
     isAvailable: Effect.succeed(true),
-    planSetup: () => Effect.succeed({ providerId, changes: [] }),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () =>
       Effect.fail(
@@ -136,30 +123,34 @@ const makeLayer = (rawLine: string) => {
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: () => Effect.succeed({ kind: "destroyed" as const }),
-    removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([Redacted.make(SECRET_VALUE)]),
+    bringDown: () =>
+      Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+    bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
+    readContainerSecrets: () => Effect.succeed(containerHolding(providerValues)),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     runStream: () => Stream.die("not used"),
     logs: (target: LogTarget): Stream.Stream<LogChunk, never> =>
-      Stream.fromIterable([
-        { service: target.service, source: LogSourceId.make("slow-query"), stream: "stderr", line: rawLine },
-      ]),
+      Stream.fromIterable(
+        lines.map((line) => ({
+          service: target.service,
+          source: LogSourceId.make("slow-query"),
+          stream: "stderr" as const,
+          line,
+        })),
+      ),
     inspect: () =>
       Effect.succeed({
         app: plan.id,
         service: ServiceName.make("database"),
         providerId,
         status: "running",
-        state: "running",
         publications: { status: "present", bindings: [] },
       }),
     list: () => Effect.succeed([]),
@@ -167,10 +158,13 @@ const makeLayer = (rawLine: string) => {
     removeVolumeSnapshot: () => Effect.die("not used"),
     restoreVolume: () => Effect.die("not used"),
     locateVolume: () => Effect.die("not used"),
+    volumeHolders: () => Effect.die("not used"),
     listVolumes: () => Effect.succeed([]),
-    removeVolume: () => Effect.void,
+    removeVolume: () => Effect.succeed({ outcome: "removed" as const }),
     copyToService: () => Effect.die("not used"),
     copyFromService: () => Stream.die("not used"),
+    exportVolume: () => Stream.empty,
+    importVolume: () => Effect.void,
     exportArtifact: () => Stream.die("not used"),
     importArtifact: () => Effect.die("not used"),
   };
@@ -185,12 +179,8 @@ const makeLayer = (rawLine: string) => {
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
       }),
     ),
@@ -207,7 +197,6 @@ describe("lando logs redaction boundary", () => {
 
   afterEach(() => {
     if (previous === undefined) {
-      // biome-ignore lint/performance/noDelete: env cleanup must remove the key (Bun coerces undefined to "undefined")
       delete process.env.LANDO_SECRET_LOG_PASSWORD;
     } else {
       process.env.LANDO_SECRET_LOG_PASSWORD = previous;
@@ -223,13 +212,13 @@ describe("lando logs redaction boundary", () => {
     try {
       const textIo = createBufferedRendererIO({ isTTY: false });
       await runWithRendererHandling(
-        followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+        followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
         {
           runtime: makeLayer(rawLine),
           rendererMode: "plain",
           resultFormat: "text",
           command: "app:logs",
-          resultSchema: EmptyResultSchema,
+          resultSchema: LogsAppResult,
           streaming: StreamFrame,
           streamingMode: "live",
           io: textIo,
@@ -244,13 +233,13 @@ describe("lando logs redaction boundary", () => {
 
       const jsonIo = createBufferedRendererIO({ isTTY: false });
       await runWithRendererHandling(
-        followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+        followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
         {
           runtime: makeLayer(rawLine),
           rendererMode: "json",
           resultFormat: "json",
           command: "app:logs",
-          resultSchema: EmptyResultSchema,
+          resultSchema: LogsAppResult,
           streaming: StreamFrame,
           streamingMode: "live",
           io: jsonIo,
@@ -284,14 +273,14 @@ describe("lando logs redaction boundary", () => {
     Reflect.deleteProperty(process.env, "LANDO_SECRET_LOG_PASSWORD");
     const io = createBufferedRendererIO({ isTTY: false });
     await runWithRendererHandling(
-      followLogsApp({ follow: true, service: "database", source: "slow-query" }),
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
       {
         runtime: makeLayer(`value ${SECRET_VALUE}`),
         io,
         rendererMode: "plain",
         resultFormat: "text",
         command: "app:logs",
-        resultSchema: EmptyResultSchema,
+        resultSchema: LogsAppResult,
         streaming: StreamFrame,
         streamingMode: "live",
         formatError: ({ error }) => String(error),
@@ -301,5 +290,73 @@ describe("lando logs redaction boundary", () => {
     expect(io.stderr()).toBe("database stderr [slow-query]: value [redacted]\n");
     expect(io.stdout() + io.stderr()).not.toContain(SECRET_VALUE);
   });
+
+  test("masks a quoted value that spans followed records for text and JSON", async () => {
+    const textIo = createBufferedRendererIO({ isTTY: false });
+    await runWithRendererHandling(
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
+      {
+        runtime: makeLayer(['password="first', 'second"']),
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "app:logs",
+        resultSchema: LogsAppResult,
+        streaming: StreamFrame,
+        streamingMode: "live",
+        io: textIo,
+        formatError: ({ error }) => String(error),
+      },
+    );
+    expect(textIo.stdout()).toBe("");
+    expect(textIo.stderr()).toBe("database stderr [slow-query]: password=[redacted]\n");
+
+    const jsonIo = createBufferedRendererIO({ isTTY: false });
+    await runWithRendererHandling(
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
+      {
+        runtime: makeLayer(['password="first', 'second"']),
+        rendererMode: "json",
+        resultFormat: "json",
+        command: "app:logs",
+        resultSchema: LogsAppResult,
+        streaming: StreamFrame,
+        streamingMode: "live",
+        io: jsonIo,
+        formatError: ({ error }) => String(error),
+      },
+    );
+    expect(
+      jsonIo
+        .stdout()
+        .trim()
+        .split("\n")
+        .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line))),
+    ).toContainEqual({
+      _tag: "stderr",
+      chunk: "password=[redacted]\n",
+      service: "database",
+      source: "slow-query",
+    });
+  });
+
+  test("masks a registered multi-line value across followed records", async () => {
+    const io = createBufferedRendererIO({ isTTY: false });
+    await runWithRendererHandling(
+      followLogsApp({ follow: true, services: [ServiceName.make("database")], source: "slow-query" }),
+      {
+        runtime: makeLayer(["before left", "right after"], ["left\nright"]),
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "app:logs",
+        resultSchema: LogsAppResult,
+        streaming: StreamFrame,
+        streamingMode: "live",
+        io,
+        formatError: ({ error }) => String(error),
+      },
+    );
+    expect(io.stderr()).toBe("database stderr [slow-query]: before [redacted] after\n");
+  });
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";

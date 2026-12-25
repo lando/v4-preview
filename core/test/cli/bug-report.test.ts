@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   CapabilityError,
+  CommandConfirmationError,
   ConfigExpressionError,
   GlobalAppError,
   GlobalAutoStartError,
@@ -10,6 +11,7 @@ import {
   ProviderUnavailableError,
   ProxySetupError,
   ServiceStartError,
+  TemplatePolicyError,
 } from "@lando/sdk/errors";
 
 import {
@@ -18,8 +20,8 @@ import {
   renderJsonBugReport,
   renderPlainBugReport,
 } from "../../src/cli/bug-report.ts";
-import { commandErrorMessage } from "../../src/cli/compiled-session.ts";
-import { dimBugReportDetails } from "../../src/cli/diagnostic-text.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
+import { dimBugReportDetails } from "../../src/cli/diagnostic-report.ts";
 
 const CACHE_ROOT = "/tmp/lando-test-cache";
 
@@ -31,6 +33,73 @@ const ctx = (overrides: Partial<{ commandId: string; appId: string; providerId: 
 });
 
 describe("buildBugReport: envelope extraction", () => {
+  test.each([
+    [
+      "a cause fragment within a longer sentence",
+      "Download failed: connection reset",
+      " connection reset ",
+      "Retry.",
+      "Retry.",
+      "Download failed: connection reset\n connection reset ",
+      "Retry.",
+    ],
+    [
+      "contained message sentences",
+      "Download failed. Connection reset. Check the proxy.",
+      " Connection   reset.\nCheck the proxy. ",
+      "Retry.",
+      "Retry.",
+      "Download failed. Connection reset. Check the proxy.",
+      "Retry.",
+    ],
+    [
+      "contained remediation",
+      "Setup failed",
+      "CA failed",
+      "Fix the CA. Then rerun setup.",
+      " Fix the CA. ",
+      "Setup failed\nCA failed",
+      "Fix the CA. Then rerun setup.",
+    ],
+    [
+      "distinct texts",
+      "Setup failed",
+      "Download failed",
+      "Retry setup.",
+      "Check the proxy.",
+      "Setup failed\nDownload failed",
+      "Retry setup. Check the proxy.",
+    ],
+    [
+      "download advice followed by the managed artifact repair command",
+      "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
+      "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
+    ],
+  ])(
+    "keeps outer-first failure text for %s",
+    (_name, message, causeMessage, remediation, causeRemediation, body, expectedRemediation) => {
+      const report = buildBugReport({
+        error: {
+          _tag: "OuterError",
+          message,
+          remediation,
+          cause: {
+            _tag: "InnerError",
+            message: causeMessage,
+            remediation: causeRemediation,
+          },
+        },
+        context: ctx(),
+      });
+      expect(report.body).toBe(body);
+      expect(report.remediation).toBe(expectedRemediation);
+    },
+  );
+
   test("renders attributed issue paths and separate remediation", () => {
     const report = buildBugReport({
       error: {
@@ -40,7 +109,7 @@ describe("buildBugReport: envelope extraction", () => {
         remediation: "Set a portable path.",
         issues: [
           {
-            path: ["services", "web", "workingDirectory"],
+            path: ["services", "web", "working_dir"],
             message: "Expected string.",
             source: {
               file: "/app/.lando.local.yml",
@@ -48,13 +117,23 @@ describe("buildBugReport: envelope extraction", () => {
               path: ["services", "web", "working_dir"],
             },
           },
+          {
+            path: ["services", "web", "environment", "REGION"],
+            message: "Expected string.",
+            source: {
+              file: "/app/.lando.local.yml",
+              layer: "local",
+              path: ["services", "web", "environment", 0],
+            },
+          },
         ],
       },
       context: ctx(),
     });
     const plain = renderPlainBugReport(report);
-    expect(plain).toContain("/app/.lando.local.yml: services.web.workingDirectory: Expected string.");
-    expect(plain).toContain("authored services.web.working_dir");
+    expect(plain).toContain("/app/.lando.local.yml: services.web.working_dir: Expected string.");
+    expect(plain).not.toContain("authored services.web.working_dir");
+    expect(plain).toContain("authored services.web.environment[0]");
     expect(report.remediation).toBe("Set a portable path.");
   });
   test("escapes generic terminal controls when an arbitrary tagged error renders", () => {
@@ -108,7 +187,7 @@ describe("buildBugReport: envelope extraction", () => {
   test("preserves expression fields when plain and JSON bug reports render", () => {
     const error = new ConfigExpressionError({
       message: "Missing expression value",
-      path: "services.appserver.environment.GREETING",
+      path: ["services", "appserver", "environment", "GREETING"],
       expression: "hi-{{ app.nope }}",
       filePath: "/app/.lando.yml",
       remediation: "Fix expression",
@@ -122,6 +201,7 @@ describe("buildBugReport: envelope extraction", () => {
       ["filePath", "/app/.lando.yml"],
     ])
       expect(plain).toContain(`${key}: ${value}`);
+    // The diagnostic record flattens extra fields to their display text; the envelope keeps the array.
     expect(json).toMatchObject({
       expression: "hi-{{ app.nope }}",
       path: "services.appserver.environment.GREETING",
@@ -243,6 +323,46 @@ describe("buildBugReport: envelope extraction", () => {
     expect(env.extra.map(([key]) => key)).not.toContain("logTail");
   });
 
+  test("renders tabs in log tails and output tails as spaces, not escapes", () => {
+    const plain = renderPlainBugReport(
+      buildBugReport({
+        error: new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "db",
+          message: "Service db could not start.",
+          logTail: {
+            service: "db",
+            lines: ["\tcommand was: mariadbd --port=3306", "ab\tcd\u001b[31m"],
+            truncated: false,
+          },
+          remediation: "Run `lando logs -s db`.",
+        }),
+        context: ctx({ commandId: "app:start" }),
+      }),
+    );
+    const step = renderPlainBugReport(
+      buildBugReport({
+        error: new LandofileEventStepFailedError({
+          message: "Event post-start step 1 failed.",
+          event: "post-start",
+          index: 0,
+          kind: "cmd",
+          exitCode: 1,
+          outputTail: "make:\terror",
+          remediation: "Fix post-start step 1, then rerun the lifecycle command.",
+        }),
+        context: ctx(),
+      }),
+    );
+
+    expect(plain).toContain("        command was: mariadbd --port=3306");
+    expect(plain).toContain("ab      cd\\u001b[31m");
+    expect(plain).not.toContain("\\u0009");
+    expect(step).toContain("make:   error");
+    expect(step).not.toContain("\\u0009");
+  });
+
   test("omits an empty ServiceStartError log tail", () => {
     const env = buildBugReport({
       error: new ServiceStartError({
@@ -269,7 +389,7 @@ describe("buildBugReport: envelope extraction", () => {
         capability: "composeSpec",
         providerId: "lando",
         remediation:
-          "Remove shm_size from service web, choose a provider that declares composeKnobs support for shm_size, or move the intent under providers.<id>.",
+          "Remove shm_size from service web, or use a provider that supports it: docker (`lando setup --provider=docker`).",
       }),
       context: ctx(),
     });
@@ -526,7 +646,7 @@ describe("renderPlainBugReport: stable multi-line output", () => {
         error: new NotImplementedError({
           message: "deferred",
           commandId: "meta:plugin:trust",
-          remediation: "not available yet",
+          remediation: "not available",
         }),
         context: ctx({ commandId: "meta:plugin:trust" }),
       }),
@@ -546,7 +666,7 @@ describe("renderPlainBugReport: stable multi-line output", () => {
           capability: "composeSpec",
           providerId: "lando",
           remediation:
-            "Remove shm_size from service web, choose a provider that declares composeKnobs support for shm_size, or move the intent under providers.<id>.",
+            "Remove shm_size from service web, or use a provider that supports it: docker (`lando setup --provider=docker`).",
         }),
         context: ctx(),
       }),
@@ -688,7 +808,7 @@ describe("renderJsonBugReport: single NDJSON line", () => {
           capability: "composeSpec",
           providerId: "lando",
           remediation:
-            "Remove shm_size from service web, choose a provider that declares composeKnobs support for shm_size, or move the intent under providers.<id>.",
+            "Remove shm_size from service web, or use a provider that supports it: docker (`lando setup --provider=docker`).",
         }),
         context: ctx(),
       }),
@@ -716,5 +836,101 @@ describe("formatBugReport: dispatches on renderer mode", () => {
     expect(plain.includes("\n")).toBe(true);
     expect(lando).toBe(plain);
     expect(plain.includes(String.fromCharCode(27))).toBe(false);
+  });
+});
+
+describe("a refused confirmation in human output", () => {
+  const refused = (
+    reason: "declined" | "non-interactive",
+    steps: ReadonlyArray<string>,
+    rendererMode: "plain" | "lando" | "json" = "plain",
+  ) =>
+    formatBugReport({
+      error: new CommandConfirmationError({
+        commandId: "db:reset",
+        flag: "yes",
+        reason,
+        message: "This command requires confirmation.",
+        remediation: "Pass --yes.",
+        steps,
+      }),
+      context: ctx({ commandId: "db:reset" }),
+      rendererMode,
+      additionalErrors: [],
+    });
+
+  test.each(["plain", "lando"] as const)(
+    "%s output lists what would have happened between the message and the fix",
+    (mode) => {
+      const report = refused("non-interactive", ["Snapshot database", "Reset\ndatabase\u001b[2J"], mode);
+      expect(report.split("\n").slice(0, 5)).toEqual([
+        "This command requires confirmation.",
+        "This would:",
+        "  - Snapshot database",
+        "  - Reset database\\u001b[2J",
+        "  ↳ Pass --yes.",
+      ]);
+      expect(report).not.toContain("steps:");
+    },
+  );
+
+  test("a person who declined just read the steps, so they are not repeated", () => {
+    const report = refused("declined", ["Reset database"]);
+    expect(report).not.toContain("This would:");
+    expect(report).not.toContain("Reset database");
+  });
+
+  test("the list stays short however many steps the command names", () => {
+    const report = refused(
+      "non-interactive",
+      Array.from({ length: 50 }, () => "x".repeat(5_000)),
+    );
+    expect(report).toContain("  - and 30 more\n");
+    expect(report.length).toBeLessThan(8_000);
+  });
+
+  test("the json renderer keeps its steps field", () => {
+    expect(JSON.parse(refused("non-interactive", ["Reset database"], "json"))).toMatchObject({
+      steps: "Reset database",
+    });
+  });
+});
+
+describe("a template's host exposure in a human report", () => {
+  const report = (location: string) =>
+    Bun.stripANSI(
+      formatBugReport({
+        error: new TemplatePolicyError({
+          message: "The Lando part requires project approval for its host exposure.",
+          remediation: "Review the listed declarations before applying the fragment.",
+          hostExposures: [location],
+        }),
+        additionalErrors: [],
+        context: ctx({ commandId: "apps:create" }),
+        rendererMode: "plain",
+      }),
+    );
+
+  test.each([
+    "secret-file: services.<redacted>.secrets",
+    "secret-file: services.<redacted>.secrets.0",
+    "secret-file: services.<redacted>.build.secrets",
+    "secret-file: services.<redacted>.build.secrets.0",
+    "secret-file: secrets.<redacted>.file",
+    "bind-mount: configs.<redacted>.file",
+  ])("names %s", (location) => {
+    expect(report(location)).toContain(`  - ${location}`);
+    expect(report(location)).not.toContain("Additional exposure locations omitted.");
+  });
+
+  test.each([
+    "secret-file: secrets.deploy-key.file",
+    "bind-mount: configs.deploy-key.file",
+    "secret-file: secrets.<redacted>.file.deploy-key",
+    "secret-file: services.<redacted>.secrets.deploy-key",
+    "secret-file: secrets.<redacted>.file: /home/me/deploy-key",
+  ])("leaves out %s, which holds a real name", (location) => {
+    expect(report(location)).not.toContain("deploy-key");
+    expect(report(location)).toContain("Additional exposure locations omitted.");
   });
 });

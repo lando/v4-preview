@@ -71,16 +71,17 @@ test.each(["$${BROKEN}", "{{{{", "${secret:X}", "{{ malformed ("])(
   },
 );
 
-test("registers mixed, credential, Redis and tooling binding sites without store access", async () => {
+test("registers mixed, credential, Redis, tooling and event binding sites without store access", async () => {
   const compiled = await load({
     services: {
       db: {
         creds: { user: "lando", database: "app", password: "${secret:DB}" },
         environment: { URL: "prefix-${secret:DB}" },
       },
-      cache: { password: "${secret:CACHE}" },
+      cache: { creds: { password: "${secret:CACHE}" } },
     },
     tooling: { task: { cmd: "echo", env: { TOKEN: "${secret:TOKEN}" } } },
+    events: { "post-start": [{ cmd: "echo", service: "db", env: { HOOK: "${secret:HOOK}" } }] },
   });
   expect(compiled.document.services?.[ServiceName.make("db")]?.creds?.password).toEqual({
     _tag: "SecretRef",
@@ -90,11 +91,14 @@ test("registers mixed, credential, Redis and tooling binding sites without store
     _tag: "BoundText",
     parts: ["prefix-", { reference: "DB", encoding: "raw" }],
   });
-  expect(compiled.document.services?.[ServiceName.make("cache")]?.password).toEqual({
+  expect(compiled.document.services?.[ServiceName.make("cache")]?.creds?.password).toEqual({
     _tag: "SecretRef",
     reference: "CACHE",
   });
   expect(compiled.document.tooling?.task?.env?.TOKEN).toEqual({ _tag: "SecretRef", reference: "TOKEN" });
+  expect(compiled.document.events?.["post-start"]?.[0]).toMatchObject({
+    env: { HOOK: { _tag: "SecretRef", reference: "HOOK" } },
+  });
   expect(compiled.pendingSites).toEqual([]);
 });
 
@@ -150,11 +154,7 @@ test("rebases keyed arrays and aliases through includes, override and reset", as
         templates: { modules: [] },
       }),
     );
-    expect(compiled.pendingSites.map((site) => site.path)).toContainEqual([
-      "services",
-      "web",
-      "workingDirectory",
-    ]);
+    expect(compiled.pendingSites.map((site) => site.path)).toContainEqual(["services", "web", "working_dir"]);
     expect(compiled.pendingSites.map((site) => site.path)).toContainEqual([
       "services",
       "web",
@@ -273,11 +273,11 @@ test("uses the same captured environment for mixed-scope sites", async () => {
 
 test("maps schema-transform destinations from surviving origins rather than equal string contents", async () => {
   const compiled = await load({
-    env_file: "{{ app.name }}",
+    serviceDefaults: { env_file: "{{ app.name }}" },
     services: {
       web: {
         appMount: "{{ app.name }}",
-        envFile: "{{ app.name }}",
+        env_file: "{{ app.name }}",
         healthcheck: { test: ["CMD-SHELL", "echo {{ app.name }}"] },
         security: { cas: "{{ app.name }}" },
         configs: ["{{ app.name }}"],
@@ -285,9 +285,9 @@ test("maps schema-transform destinations from surviving origins rather than equa
     },
   });
   expect(compiled.pendingSites.map((site) => site.path)).toEqual([
-    ["env_file", 0],
+    ["serviceDefaults", "env_file", 0],
     ["services", "web", "appMount", "target"],
-    ["services", "web", "envFile", 0],
+    ["services", "web", "env_file", 0],
     ["services", "web", "healthcheck", "command"],
     ["services", "web", "security", "ca", 0],
     ["services", "web", "configs", 0, "source"],

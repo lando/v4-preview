@@ -7,9 +7,8 @@
  * renderer preset → library renderer mode, and validation of host-supplied
  * plugin layers. No layer composition happens here.
  */
-import { Layer, Result, Schema } from "effect";
 
-import { LandoRuntimeBootstrapError } from "@lando/sdk/errors";
+import { type HostApprovalRequiredError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import {
   EmbeddingPluginPolicy,
   type GlobalConfig,
@@ -18,11 +17,11 @@ import {
   ResolvedPluginInput,
   type ResolvedPluginInput as ResolvedPluginInputType,
 } from "@lando/sdk/schema";
-import type { RootOverrides } from "@lando/sdk/services";
+import { Layer, Result, Schema } from "effect";
 
 import type { LoggerMode } from "../logging/service.ts";
-import type { BootstrapLayerPluginDiscovery } from "./bootstrap-layer-support.ts";
 import { BootstrapLevel } from "./bootstrap.ts";
+import type { BootstrapLayerPluginDiscovery } from "./bootstrap-layer-support.ts";
 
 // Differences from CLI defaults:
 // - logger: "silent" in library mode (CLI: "none" unless --log-level)
@@ -97,6 +96,15 @@ export const resolveRuntimeLogging = (
   return { loggerMode: "pretty", logLevel, structured };
 };
 
+/** The host receives verified source locations, with no authored command text or secrets. */
+export type HostProjectApproval = (
+  request: Pick<HostApprovalRequiredError, "appRoot" | "items">,
+) => boolean | Promise<boolean>;
+
+const HostProjectApproval = Schema.declare<HostProjectApproval>(
+  (input): input is HostProjectApproval => typeof input === "function",
+);
+
 /** Runtime options bag. */
 export const LandoRuntimeOptions = Schema.Struct({
   /** Bootstrap depth. Default `"app"` for embedding. */
@@ -121,6 +129,8 @@ export const LandoRuntimeOptions = Schema.Struct({
   telemetry: Schema.optionalKey(Schema.Boolean),
   /** Default prompt interactivity. Library mode defaults to `non-interactive`. */
   interaction: Schema.optionalKey(Schema.Literals(["auto", "interactive", "non-interactive"])),
+  /** Optional decision callback for project host access. */
+  projectHostApproval: Schema.optionalKey(HostProjectApproval),
   /** Cache root override. Defaults to `<userCacheRoot>/lando`. */
   cacheRoot: Schema.optionalKey(Schema.String),
   /** Signal handling: the host owns SIGINT/SIGTERM by default. Set true to install the same handler the CLI uses. */
@@ -163,7 +173,10 @@ export interface NormalizedPluginPolicy {
   readonly externalImports: boolean;
 }
 
-export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined): NormalizedPluginPolicy => {
+export const normalizePluginPolicy = (
+  plugins: RuntimePluginOptions | undefined,
+  configDisables: readonly string[] = [],
+): NormalizedPluginPolicy => {
   const rawPolicy = plugins?.policy;
   const policy =
     rawPolicy === undefined ? undefined : typeof rawPolicy === "string" ? { mode: rawPolicy } : rawPolicy;
@@ -171,7 +184,7 @@ export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined)
     policy?.mode ??
     (policy?.discovery === undefined && plugins?.discovery === undefined ? "explicit" : "discovery");
   const discovery = policy?.discovery ?? plugins?.discovery;
-  const disables = [...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
+  const disables = [...configDisables, ...(plugins?.disable ?? []), ...(policy?.disable ?? [])];
   const system = mode === "discovery" ? (discovery?.system ?? true) : false;
   const user = mode === "discovery" ? (discovery?.user ?? true) : false;
   const app = mode === "discovery" ? (discovery?.app ?? true) : false;
@@ -191,14 +204,4 @@ export const normalizePluginPolicy = (plugins: RuntimePluginOptions | undefined)
   };
 };
 
-type GlobalConfigOverrides = typeof GlobalConfigOverrides.Type;
-
-export const rootOverridesFromConfig = (config: GlobalConfigOverrides | undefined): RootOverrides => {
-  if (config === undefined) return {};
-  return {
-    ...(config.userConfRoot === undefined ? {} : { userConfRoot: config.userConfRoot }),
-    ...(config.userCacheRoot === undefined ? {} : { userCacheRoot: config.userCacheRoot }),
-    ...(config.userDataRoot === undefined ? {} : { userDataRoot: config.userDataRoot }),
-    ...(config.systemPluginRoot === undefined ? {} : { systemPluginRoot: config.systemPluginRoot }),
-  };
-};
+export { runtimeConfigInputs } from "./config-inputs.ts";

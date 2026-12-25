@@ -17,21 +17,21 @@ export const table = {
     { name: "false disables the probe", input: false, expected: false },
     { name: "bare NONE is an executable", input: ["NONE"], expected: { kind: "command", command: ["NONE"] } },
     {
-      name: "none drops probe targets and timings",
+      name: "none drops executable fields but preserves normalized settings",
       input: {
         kind: "none",
         command: "x",
         url: "http://x",
         port: 80,
         intervalSeconds: 2,
-        startInterval: "5s",
+        startIntervalSeconds: 5,
       },
-      expected: false,
+      expected: { kind: "none", intervalSeconds: 2, startIntervalSeconds: 5 },
     },
     {
-      name: "disable ignores test and timings",
+      name: "disable drops the test but preserves normalized settings",
       input: { disable: true, test: "x", interval: "5s", start_interval: "1s" },
-      expected: false,
+      expected: { kind: "none", intervalSeconds: 5, start_interval: "1s" },
     },
     {
       name: "string is a shell command",
@@ -63,7 +63,11 @@ export const table = {
       input: { test: ["CMD-SHELL", "echo ready"] },
       expected: { kind: "command", command: "echo ready" },
     },
-    { name: "NONE test disables the probe", input: { test: ["NONE"], interval: "5s" }, expected: false },
+    {
+      name: "NONE test disables the probe",
+      input: { test: ["NONE"], interval: "5s" },
+      expected: { kind: "none", intervalSeconds: 5 },
+    },
     {
       name: "Compose disable true",
       input: { disable: true, test: "x" },
@@ -90,9 +94,9 @@ export const table = {
       input: { port: 8080 },
       expected: { port: 8080 },
     },
-    { name: "start_interval stays raw", input: { start_interval: "5s" }, expected: { startInterval: "5s" } },
+    { name: "start_interval stays raw", input: { start_interval: "5s" }, expected: { start_interval: "5s" } },
     {
-      name: "none discards valid Compose and shared fields",
+      name: "none retains valid shared fields under Lando precedence",
       input: {
         test: ["CMD", "x"],
         disable: false,
@@ -103,7 +107,7 @@ export const table = {
         retries: "3",
         start_interval: "5s",
       },
-      expected: false,
+      expected: { kind: "none", retries: 3, start_interval: "5s" },
     },
     {
       name: "command selects Lando precedence over disable",
@@ -134,6 +138,11 @@ export const table = {
       name: "startPeriodSeconds selects Lando precedence",
       input: { ...ignoredComposeKeys, startPeriodSeconds: 9 },
       expected: { startPeriodSeconds: 9 },
+    },
+    {
+      name: "startIntervalSeconds is the Lando start interval",
+      input: { startIntervalSeconds: 2 },
+      expected: { startIntervalSeconds: 2 },
     },
     { name: "boolean true disables", input: { disable: true }, expected: false },
     { name: "string true disables", input: { disable: "true" }, expected: false },

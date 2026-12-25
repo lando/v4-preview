@@ -2,7 +2,7 @@
 id: ruby
 provider: test
 timeout: 90000
-tags: [beta, docs, ruby, service, runtime]
+tags: [docs, ruby, service, runtime]
 ---
 
 # Add Ruby
@@ -10,14 +10,16 @@ tags: [beta, docs, ruby, service, runtime]
 Add `type: ruby:3.3` to your primary service in `.lando.yml` at the root of your Ruby project. Ruby has no bare `type: ruby` alias, so pin a version.
 Lando currently supports `ruby:3.3`, and the default image is
 `ruby:3.3-slim`. Your repository is bind-mounted read-write at `/app` by
-default, which is also the working directory:
+default, which is also the working directory. `.bundle` and `vendor/bundle`
+are volumes that belong to the service, so Bundler's settings and installed
+gems stay out of your project directory:
 
 ```yaml
 name: ruby-demo
+primary: app
 services:
   app:
     type: "ruby:3.3"
-    primary: true
 ```
 
 <Guide>
@@ -38,33 +40,146 @@ services:
 ## Run the app
 
 The default keep-alive command holds the container open so you can install
-gems and run your app. The commands below assume an existing Rails project and a `bundle` tooling alias targeting `app`; the Ruby service alone does not declare that alias:
+gems and run your app. The Ruby service adds no tooling by itself, so declare
+the commands you want. This Landofile is for an existing Rails project. It adds
+`framework: rails`, so the service receives the host default described below,
+plus `lando bundle` and `lando rails`:
 
-```sh
-# Declare a bundle tooling alias to install gems inside the service
-lando bundle install
-
-# Run a Rails server with lando exec; bind to 0.0.0.0 so the proxy can reach it
-lando exec app -- bundle exec rails server -b 0.0.0.0
+```yaml
+name: ruby-demo
+primary: app
+services:
+  app:
+    type: "ruby:3.3"
+    framework: rails
+tooling:
+  bundle:
+    service: app
+    cmd: [bundle]
+    wrapper: true
+  rails:
+    service: app
+    cmd: [":ruby-local", "rails"]
+    wrapper: true
 ```
 
-Ruby publishes its port endpoint but has no default healthcheck, even with an authored `command:`. Add `healthcheck:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running.
+Run these from the app directory on your host:
+
+```sh
+lando start
+lando bundle install
+lando rails server
+```
+
+`lando rails server` runs the Rails your `Gemfile.lock` pins and uses the
+preset's `PORT` and `BINDING`.
+
+If you configure Rails as the service's `command:`, see [how `lando stop` delivers the signal](./stop-cleanly.mdx#how-lando-delivers-the-signal).
+
+### Run commands through your bundle
+
+`:ruby-local` is a launcher that every Ruby service declares. Put it first in
+an argv-list `cmd`, then the command. It decides how to run that command each
+time, from the directory the command runs in:
+
+| What Bundler finds | `lando rails server` runs |
+| --- | --- |
+| A `Gemfile` or `gems.rb` with its lockfile | `bundle exec rails server` |
+| No Gemfile, or a Gemfile with no lockfile yet | `rails server` |
+
+Bundler looks in the working directory first and then in each parent
+directory. Set `BUNDLE_GEMFILE` to point somewhere else, and `:ruby-local`
+uses that file. If it names a file that doesn't exist, the command fails.
+
+When a lockfile exists, Bundler owns the result. A missing gem or a version
+conflict is reported as Bundler printed it, and Lando doesn't retry with the
+system copy of the tool. Run `lando bundle install` and try again.
+
+The same marker works as the first item of an argv-list service `command`.
+[Run a command through the project's toolchain](../tooling/flags-and-args.mdx#run-a-command-through-the-projects-toolchain)
+covers where markers are recognized and how a bad one fails.
+
+  <Scenario id="ruby-local-tooling" render={false} reason="A :ruby-local task lowers to the Ruby service launcher and other services do not declare it">
+    <Step name="start-with-ruby-local-task">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: ruby-local-demo\nprimary: app\nservices:\n  app:\n    type: \"ruby:3.3\"\n    framework: rails\n  assets:\n    type: node:lts\ntooling:\n  bundle:\n    service: app\n    cmd: [bundle]\n    wrapper: true\n  rails:\n    service: app\n    cmd: [\":ruby-local\", \"rails\"]\n    wrapper: true\n  serve:\n    service: app\n    cmd: [\":ruby-local\", \"ruby\", \"app.rb\", \"-o\", \"0.0.0.0\"]\n  misplaced:\n    service: assets\n    cmd: [\":ruby-local\", \"rails\"]\n"));
+lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
+    </Step>
+    <Step name="rails-runs-through-the-launcher">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json rails server");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"ruby -e [\s\S]*exec\(\\"bundle\\", \\"exec\\", \*ARGV\)[\s\S]* -- rails server\\n"/);
+lastRun = yield* context.runCli("lando --format=json serve");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/ -- ruby app\.rb -o 0\.0\.0\.0\\n"/);
+lastRun = yield* context.runCli("lando --format=json bundle install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"bundle install\\n"/);`} displayCode={`lando --format=json rails server`} />
+    </Step>
+    <Step name="node-service-does-not-declare-it">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando misplaced --format=json");
+expect(lastRun.exitCode).toBe(1);
+expect(lastRun.stdout).toMatch(/ToolingCompileError[\s\S]*Launcher :ruby-local is not declared for service assets \(node:lts\)/);`} displayCode={`lando misplaced --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ruby-local-offline" layer="e2e" render={false} reason="Exercise bare and locked Ruby plus a missing Gemfile override without fetching gems">
+    <Step name="start">
+      <UseFixture name="ruby-local-offline" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="lock-locally">
+      <Verify command="lando --format=json bundle-mode" expect={{ stdout: { regex: "\"stdout\":\"bare\\\\n\"" } }} />
+      <Run command="lando bundle lock --local" />
+      <Verify command="lando --format=json bundle-mode" expect={{ stdout: { regex: "\"stdout\":\"bundled\\\\n\"" } }} />
+    </Step>
+    <Step name="reject-missing-gemfile">
+      <Verify command="lando missing-gemfile" expectExit={1} expect={{ stdout: "", stderr: { regex: "ruby-local: BUNDLE_GEMFILE points to a missing path: /app/missing.rb" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+## Pass `port:` to your Ruby server
+
+See the [Ruby listener reference](../../reference/service-listeners.mdx#ruby) for default ports, variables, and host defaults. Rails reads `PORT` and `BINDING`; Sinatra reads `PORT`, and custom code can read `ENV["PORT"]`.
+
+Set `port:` to change the internal HTTP endpoint and `PORT` together. An authored `environment.PORT` must be a literal integer equal to the planned port; malformed or unequal values fail planning at `services.app.environment.PORT`, including inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. `BINDING` is an overridable host default, not a port setting.
+
+Set `framework: sinatra` to use Sinatra's conventional port 4567 instead of Ruby's default 3000. For Sinatra in development, pass `-o 0.0.0.0` (or `set :bind, "0.0.0.0"`) when starting the app. Sinatra reads `PORT` but otherwise binds localhost in development, and non-Rails servers don't gain Rails' `BINDING` behavior. If Sinatra starts bound only to loopback, Lando's listener diagnostics report that bind hint on `lando start`, `lando check`, and `lando doctor --app`. A tooling task keeps the flag in one place:
+
+```yaml
+services:
+  app:
+    type: "ruby:3.3"
+    framework: sinatra
+tooling:
+  serve:
+    service: app
+    cmd: [":ruby-local", "ruby", "app.rb", "-o", "0.0.0.0"]
+```
+
+`lando serve` then starts `app.rb` with the gems your lockfile pins.
+
+Ruby publishes its port endpoint but has no default healthcheck or readiness probe, even with an authored `command:`. Add `readiness:` when you want start to wait for application readiness; use `healthcheck:` separately for native ongoing monitoring. Without an effective readiness command, Lando checks that the process stays running.
 
 ## Set the Ruby webroot context
 
 Run `lando start` after adding `framework: rails` and your `webroot:` to the service:
 
 ```yaml
+primary: app
 services:
   app:
     type: "ruby:3.3"
-    primary: true
     framework: rails
     webroot: frontend/public
 ```
 
-Rails defaults to `webroot: public`; without a framework, Ruby defaults to `.`.
-Your `webroot:` wins in either case. Relative paths resolve against
+`framework: rails` defaults to `webroot: public`; `framework: sinatra` and plain Ruby (`framework: none` or omitted) default to `.`.
+Your `webroot:` wins in every case. Relative paths resolve against
 `appMount.target` (default `/app`), so this sets `LANDO_WEBROOT` to
 `/app/frontend/public`. Set `appMount: /site` to get
 `/site/frontend/public`, or use an absolute container path such as `/srv/www`.
@@ -78,8 +193,10 @@ lando exec app -- printenv LANDO_WEBROOT
 ```
 
 The webroot doesn't move the working directory or start a Rails server.
-Use `workingDirectory:` and `command:` for those. The Rails preset supplies
-development environment defaults; an authored environment value still wins.
+Use `working_dir:` and `command:` for those. The Rails preset supplies
+`RAILS_LOG_TO_STDOUT`, `PORT`, `BINDING`, and `webroot` defaults without
+exporting `RAILS_ENV`, so Rails defaults to `development` while test helpers can
+still select `test`; authored values for those defaults still win.
 With `appMount: false`, Ruby omits its implicit webroot context. If you explicitly
 set a relative or absolute `webroot:`, planning fails instead of silently dropping it.
 Remove `webroot:` or enable the app mount. A plugin can also supply a feature
@@ -91,6 +208,86 @@ Check planning without starting services:
 ```sh
 lando app:cache:refresh --format=json
 ```
+
+  <Scenario id="rails-preset-defaults" render={false} reason="The framework: rails preset sets RAILS_LOG_TO_STDOUT, BINDING, PORT, and webroot without exporting RAILS_ENV">
+    <Step name="verify-preset">
+      <Run runtime="library" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = context.testDir;
+yield* Effect.promise(() => Bun.write(join(appRoot, ".lando.yml"), "name: ruby-rails-preset\nprimary: app\nservices:\n  app:\n    type: \"ruby:3.3\"\n    framework: rails\n  staging:\n    type: \"ruby:3.3\"\n    framework: rails\n    environment:\n      RAILS_ENV: staging\n"));
+const previousCwd = process.cwd();
+process.chdir(appRoot);
+try {
+  const layer = LandoCore.makeLandoRuntime({
+    bootstrap: "app",
+    plugins: { policy: "bundled-only" },
+    cwd: appRoot,
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const plan = yield* Effect.gen(function* () {
+    const landofile = yield* Effect.flatMap(LandoCore.LandofileService, (service) => service.discover);
+    const planner = yield* LandoCore.AppPlanner;
+    return yield* planner.plan(landofile, { purpose: "create" });
+  }).pipe(Effect.provide(layer));
+  const appEnv = plan.services[ServiceName.make("app")]?.environment;
+  const stagingEnv = plan.services[ServiceName.make("staging")]?.environment;
+  expect(appEnv?.RAILS_ENV).toBeUndefined();
+  expect(appEnv?.RAILS_LOG_TO_STDOUT).toBe("true");
+  expect(appEnv?.BINDING).toBe("0.0.0.0");
+  expect(appEnv?.PORT).toBe("3000");
+  expect(appEnv?.LANDO_WEBROOT).toBe("/app/public");
+  expect(stagingEnv?.RAILS_ENV).toBe("staging");
+} finally {
+  process.chdir(previousCwd);
+}
+}`} displayCode={`# Planned framework: rails environment omits RAILS_ENV and preserves authored overrides.`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="sinatra-preset" render={false} reason="Full planner applies Sinatra's default port and projects PORT from an explicit port override">
+    <Step name="plan-sinatra">
+      <UseFixture name="sinatra-preset" />
+      <Run runtime="library" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = join(context.testDir, "sinatra-preset");
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: appRoot,
+    plugins: { policy: "bundled-only" },
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const web = plan.services[ServiceName.make("web")];
+const custom = plan.services[ServiceName.make("custom")];
+expect(web?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 4567, primary: true }));
+expect(web?.environment.PORT).toBe("4567");
+expect(web?.environment.LANDO_WEBROOT).toBe("/app");
+expect(web?.environment.BINDING).toBeUndefined();
+expect(web?.environment.RAILS_ENV).toBeUndefined();
+expect(web?.environment.RACK_ENV).toBeUndefined();
+expect(web?.environment.RAILS_LOG_TO_STDOUT).toBeUndefined();
+expect(custom?.endpoints).toContainEqual(expect.objectContaining({ kind: "internal", protocol: "http", port: 8081, primary: true }));
+expect(custom?.environment.PORT).toBe("8081");
+}`} displayCode={`# Plan Sinatra defaults and explicit port`} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
   <Scenario id="rejects-unmounted-explicit-root" render={false} reason="Full planner rejects explicit Ruby context without an app mount">
     <Step name="reject">

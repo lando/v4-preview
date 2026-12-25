@@ -1,0 +1,146 @@
+---
+id: desktop
+provider: test
+timeout: 90000
+tags: [docs, desktop, service]
+---
+
+# Show a virtual desktop in a browser tab
+
+Add `type: desktop` under `services` in `.lando.yml` to start an X display at `:0` that other services draw on, and open it in your host browser at the URL `lando info` lists. Use it for headed browser tests, `playwright codegen`, Cypress open mode, Selenium debugging, or any X11 app.
+
+You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman).
+
+## Add the display and a consumer
+
+Save this as `.lando.yml` in your app directory:
+
+```yaml fixture="desktop-demo/.lando.yml"
+name: desktop-demo
+services:
+  desktop:
+    type: desktop
+```
+
+The `desktop` service starts Xvfb on display `:0`, the fluxbox window manager, x11vnc on a loopback port, and a lighttpd server for noVNC. Its HTTP endpoint defaults to port `6080`, and Lando adds a default route to it. `lando start` waits until both the X display and the noVNC HTTP port answer, so a service can launch an X11 app as soon as start completes.
+
+Lando does not set `DISPLAY` on other services. On the service that runs your GUI app, set `DISPLAY` to `desktop:0`:
+
+```yaml
+services:
+  app:
+    environment:
+      DISPLAY: desktop:0
+```
+
+Here `desktop:0` names the `desktop` service on the app network and display `:0`, which is TCP port `6000`. For browser test setups that use this display, see [Run Playwright end-to-end tests against your app](./node-playwright.mdx) and [Run Cypress end-to-end tests against your app](./node-cypress.mdx).
+
+From the app directory on your host, start the app and find the desktop URL:
+
+```sh
+lando start
+lando info
+```
+
+The first `lando start` builds the desktop image, downloading Debian packages and unpacking noVNC from its pinned release archive, so it takes longer than later starts; later starts reuse the built image. Open the URL from `lando info`. The noVNC client connects without a query string or password, scales the desktop to the tab, and reconnects when the connection drops.
+
+With the tab open, launch an X client in the desktop service from another host terminal:
+
+```sh
+lando exec desktop -- env DISPLAY=desktop:0 xmessage -timeout 10 "hello from lando"
+```
+
+The window appears on the desktop and closes after 10 seconds.
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <UseFixture name="desktop-demo" />
+    </Step>
+    <Step name="confirm-config">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"desktop\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="display-live" layer="e2e" timeout={300000} render>
+    <Step name="scaffold">
+      <UseFixture name="desktop-demo" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Step name="inspect">
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"desktop\"" } }} />
+      <Fetch url="{{route:desktop}}/" expect={{ status: 200, body: { regex: "noVNC_loading" } }} />
+      <Fetch url="{{route:desktop}}/defaults.json" expect={{ status: 200, body: { regex: "\"autoconnect\":\\s*true" } }} />
+    </Step>
+    <Step name="show-window">
+      <Run command={`lando exec desktop -- env DISPLAY=desktop:0 xmessage -timeout 10 "hello from lando"`} />
+    </Step>
+    <Hidden reason="Check the app-network viewer, clean desktop, TCP X display, and logs on the real provider">
+      <Step name="app-network-viewer">
+        <Verify command={`lando exec desktop -- bash -c 'exec 3<>/dev/tcp/desktop/6080; printf "GET / HTTP/1.0\\r\\nHost: desktop\\r\\n\\r\\n" >&3; cat <&3'`} expect={{ stdout: { regex: "noVNC_loading" } }} />
+      </Step>
+      <Step name="clean-desktop">
+        <Verify command={`lando exec desktop -- sh -c 'if DISPLAY=:0 xwininfo -root -tree | grep -q xmessage; then echo xmessage-open; exit 1; fi; echo desktop-clean'`} expect={{ stdout: { regex: "desktop-clean" } }} />
+      </Step>
+      <Step name="x-client">
+        <Run command={`lando exec desktop -- sh -c 'DISPLAY=desktop:0 nohup timeout 30 xmessage -title lando-desktop-proof "hello from lando" >/dev/null 2>&1 &'`} />
+        <Verify command={`lando exec desktop -- sh -c 'i=0; while [ "$i" -lt 25 ]; do if DISPLAY=desktop:0 xwininfo -root -tree 2>/dev/null | grep lando-desktop-proof; then exit 0; fi; i=$((i + 1)); sleep 0.2; done; exit 1'`} expect={{ stdout: { regex: "lando-desktop-proof" } }} />
+      </Step>
+      <Step name="logs">
+        <Run command="lando logs -s desktop" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## What runs inside
+
+- **Xvfb** serves display `:0` for apps and accepts TCP connections on port `6000` from the app network.
+- **fluxbox** is the window manager.
+- **x11vnc** exports display `:0` on loopback port `5900` with no password.
+- **lighttpd** serves noVNC from `/usr/share/novnc` on the HTTP endpoint and proxies `/websockify` to x11vnc. `/` serves the client, and `defaults.json` enables autoconnect, local scaling, and automatic reconnect.
+
+If any child process exits, the launcher stops the others and reports the failure in `lando logs -s desktop`.
+
+The image is built from `debian:13-slim`. Lando installs Xvfb, x11vnc, lighttpd, fluxbox, and `x11-utils` with apt, then unpacks noVNC from its pinned `1.6.0` release tarball. A custom `image:` must be based on the same Debian distribution, because the build steps use apt.
+
+The desktop service does not mount your app code by default. Set `appMount: /workspace` when GUI apps in the container need your project files; Lando mounts the app at that target.
+
+## Choose the noVNC port
+
+Set `port:` to move the noVNC HTTP listener, its endpoint, route target, healthcheck, and readiness check together. The default is `6080`.
+
+```yaml
+services:
+  desktop:
+    type: desktop
+    port: 16080
+```
+
+The X display stays on `:0` over TCP port `6000`, and x11vnc stays on loopback port `5900`. Those two ports are fixed: setting `port:` to `6000` or `5900` fails planning before a container starts. Only the noVNC HTTP port is declared as an endpoint and routed.
+
+## Access and security
+
+X access control is off and the noVNC viewer has no password, so anything that can reach the display or viewer can control it. Lando's router binds `127.0.0.1` by default and `desktop` publishes no host port; keep that loopback bind and use the desktop for local development.
+
+## Troubleshoot the desktop
+
+If `lando start` fails, the viewer does not connect, or an X11 app cannot open a window, read the service logs:
+
+```sh
+lando logs -s desktop
+```
+
+The log shows which process exited and why. If `lando start` fails during the image build, check that the host can reach Debian's apt repositories. For a running service, `lando info` lists the desktop route and the `ui` HTTP connection on the app network.

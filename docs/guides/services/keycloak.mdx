@@ -1,0 +1,287 @@
+---
+id: keycloak
+provider: test
+timeout: 900000
+tags: [docs, keycloak, compose, service, oidc, sso]
+---
+
+# Add a Keycloak login server
+
+Testing "Log in with SSO" locally needs an OpenID Connect provider you can throw away and reseed. Keycloak's official image runs as a Compose service, imports a realm file when it starts, and hands your app tokens over the app network.
+
+Run every command on this page from the app directory on your host.
+
+## Add Keycloak and a realm
+
+Save this as `.lando.yml` in an empty directory:
+
+```yaml
+name: keycloak-demo
+services:
+  keycloak:
+    type: compose
+    image: quay.io/keycloak/keycloak:26.8
+    command: start-dev --import-realm
+    appMount: false
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-development-only
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: "{{ service.url }}"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      APP_URL: "{{ services.app.url }}"
+    volumes:
+      - ./realm:/opt/keycloak/data/import:ro
+    endpoints:
+      - http:8080
+    readiness:
+      kind: http
+      url: http://localhost:9000/health/ready
+      intervalSeconds: 5
+      retries: 40
+  app:
+    type: "node:22"
+    environment:
+      OIDC_ISSUER: "{{ services.keycloak.url }}/realms/demo"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+```
+
+- Keycloak publishes minor tags such as `26.8`, not a bare `26`, so pin a minor and bump it on purpose.
+- `start-dev` runs Keycloak in development mode on plain HTTP port `8080` with a file database inside the container. `--import-realm` loads the realm files in `/opt/keycloak/data/import` at startup.
+- `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` create the admin account for the `master` realm. Keep these values local.
+- `KC_HOSTNAME` is the URL your browser uses. Keycloak puts it in login redirects and in the `iss` claim of every token. When Lando starts the service, it fills in `{{ service.url }}` from the URL the router actually publishes, including any fallback port. If the URL changes, `lando start` recreates the container with the new URL.
+- `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` lets your app call Keycloak at `http://keycloak:8080` over the app network for tokens and signing keys, while tokens still name the browser URL as their issuer.
+- `KC_PROXY_HEADERS: xforwarded` tells Keycloak to read the `X-Forwarded-*` headers the Lando proxy sends, so it knows browser requests arrive over HTTPS. Without it, Keycloak logs `Non-secure context detected` and issues cookies that browsers leave out of cross-origin POST requests.
+- `APP_URL` and `OIDC_ISSUER` use `{{ services.<name>.url }}` to give each service the other's browser URL. The realm file reads `APP_URL`, and your app checks tokens against `OIDC_ISSUER`.
+- `http:8080` under `endpoints` declares Keycloak's HTTP listener, so Lando routes `https://keycloak.keycloak-demo.lndo.site` to port `8080`. The management port, `9000`, stays off the router.
+- `KC_HEALTH_ENABLED` turns on `/health/ready` on Keycloak's management port. The image has no `curl`, and `kind: http` doesn't need it: Lando's helper inside the container sends the request. `lando start` waits for it, and `depends_on` with `condition: service_healthy` holds `app` until it passes.
+- `./realm` is bind-mounted read-only, so the realm file stays in your repo. `appMount: false` keeps the rest of your source out of the Keycloak container.
+- `app` stands in for your application. A `node:22` service with no `command:` stays idle so you can run scripts in it, and `lando start` reports that nothing listens on its port yet. Your PHP, Python, or Node app reaches Keycloak at the same URLs.
+
+Keep [service URL expressions](../landofile/expressions.mdx#read-a-services-public-url) in the map form of `environment`, as shown above. If you use a secret reference, put it in a separate variable from the URL.
+
+Create `realm/demo-realm.json` next to `.lando.yml`. It defines a `demo` realm, a confidential `demo-app` client, and one user, `alice`, whose password is `alice`:
+
+```json
+{
+  "realm": "demo",
+  "enabled": true,
+  "clients": [
+    {
+      "clientId": "demo-app",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "local-development-only",
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["${APP_URL}/*"],
+      "webOrigins": ["${APP_URL}"]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Example",
+      "credentials": [{ "type": "password", "value": "alice", "temporary": false }]
+    }
+  ]
+}
+```
+
+`standardFlowEnabled` and `redirectUris` are for your app's browser login. Keycloak replaces `${APP_URL}` with the environment variable when it imports the realm, so the redirect URIs follow your app's URL and port. `directAccessGrantsEnabled` lets a script trade a username and password for a token, which the check below uses. Leave it off for clients that only log in through the browser.
+
+## Start it and check the realm
+
+```sh
+lando start
+lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only
+```
+
+`kcadm.sh` is Keycloak's admin CLI, and it ships in the image. The second command signs in as the bootstrap admin and lists the users in the `demo` realm. Seeing `"username" : "alice"` proves the realm file was imported and the admin credentials work. It doesn't prove your app can reach Keycloak; the next sections do.
+
+If `lando start` stops with `dependency gate keycloak:healthy was not satisfied`, see [Fix a Keycloak start failure](#fix-a-keycloak-start-failure).
+
+## Open the admin console
+
+Run `lando info` and open the `keycloak` URL with `/admin/` on the end, for example `https://keycloak.keycloak-demo.lndo.site/admin/`. Sign in as `admin` with the password from the Landofile, then switch to the `demo` realm to manage clients and users. If the browser warns about the certificate, see [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx).
+
+Keycloak keeps its database inside the container. `lando stop` and `lando restart` keep the container, so users and clients you add in the console are still there after the next start. `--import-realm` skips a realm that already exists, so an edit to `realm/demo-realm.json` takes effect only in a fresh database: run `lando rebuild -y` to load it. Rebuild and `lando destroy` replace the container and discard what you added in the console, so put anything you want to keep in the realm file.
+
+## Get a token from your app
+
+Save this as `check-token.mjs` next to `.lando.yml`. It does what an OpenID Connect client library does: read the discovery document, request a token for `alice`, and check the token's issuer:
+
+```js
+const discoveryUrl = "http://keycloak:8080/realms/demo/.well-known/openid-configuration";
+const discovery = await (await fetch(discoveryUrl)).json();
+
+const response = await fetch(discovery.token_endpoint, {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "password",
+    client_id: "demo-app",
+    client_secret: "local-development-only",
+    username: "alice",
+    password: "alice",
+  }),
+});
+if (!response.ok) {
+  console.error(`token request failed: ${response.status} ${await response.text()}`);
+  process.exit(1);
+}
+
+const { access_token } = await response.json();
+const claims = JSON.parse(Buffer.from(access_token.split(".")[1], "base64url").toString());
+console.log(`browser login: ${discovery.authorization_endpoint}`);
+console.log(`token endpoint: ${discovery.token_endpoint}`);
+console.log(`signing keys: ${discovery.jwks_uri}`);
+console.log(`user: ${claims.preferred_username}`);
+console.log(`issuer: ${claims.iss}`);
+if (claims.iss !== process.env.OIDC_ISSUER) {
+  console.error(`issuer does not match OIDC_ISSUER (${process.env.OIDC_ISSUER})`);
+  process.exit(1);
+}
+console.log("issuer matches OIDC_ISSUER");
+```
+
+Run it in the `app` service, which mounts your app directory at `/app`:
+
+```sh
+lando exec app -- node check-token.mjs
+```
+
+The output shows the split that `KC_HOSTNAME_BACKCHANNEL_DYNAMIC` sets up:
+
+- `browser login` is on the Keycloak URL from `lando info`, so your app redirects browsers through the proxy.
+- `token endpoint` and `signing keys` are on `http://keycloak:8080`, so your app's server-side calls stay on the app network.
+- `issuer` is the Keycloak URL plus `/realms/demo`, the same value as `OIDC_ISSUER`, even though the token came from `keycloak:8080`. Configure your OIDC library with `OIDC_ISSUER`.
+
+`user: alice` proves the client secret and the user's password are right. This script decodes the token without checking its signature; your OIDC library does that with the keys from the discovery document's `jwks_uri`.
+
+## Fix a Keycloak start failure
+
+If Keycloak exits before it is ready and won't restart, `lando start` stops waiting for it. The error names the `keycloak:healthy` dependency gate, shows Keycloak's exit code, and includes the end of its log. Fix the option the log names in `.lando.yml`, then run `lando start` again. Run `lando logs -s keycloak` to read the whole startup.
+
+## Check the plan
+
+The `happy-path` scenario checks the resolved image, endpoint, readiness probe, URL references, and dependency gate. The `login` scenario starts the app, checks that the proxy serves Keycloak and that `lando info` reports its URL, opens the admin console through the proxy, lists `alice` with `kcadm.sh`, and runs `check-token.mjs`. The `startup-failure` scenario breaks a Keycloak option, sees `lando start` fail with Keycloak's exit and log, then restores it. The `console-changes-survive` scenario checks that a user added with `kcadm.sh` is still there after `lando stop` and `lando start` and after `lando restart`, and is gone after `lando rebuild`.
+
+<Guide>
+  <Scenario id="happy-path" render>
+    <Step name="scaffold">
+      <UseFixture name="keycloak-demo" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"quay\\.io/keycloak/keycloak:26\\.8\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"internal\",\\s*\"protocol\":\\s*\"http\",\\s*\"port\":\\s*8080" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\\{\\s*\"kind\":\\s*\"http\",\\s*\"url\":\\s*\"http://localhost:9000/health/ready\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"condition\":\\s*\"service_healthy\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="login" layer="e2e" tags={["@smoke"]} render>
+    <Step name="scaffold">
+      <UseFixture name="keycloak-demo" />
+    </Step>
+    <Step name="start">
+      <Verify command="lando start" expect={{ stdout: { regex: "ready: keycloak-demo" } }} />
+    </Step>
+    <Hidden reason="Prove the proxy serves Keycloak without a redirect error, the idle app is expected, and lando info reports the Keycloak URL.">
+      <Step name="route">
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?=[\\s\\S]*\"service\":\\s*\"keycloak\",\\s*\"url\":\\s*\"https://keycloak\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?/\",\\s*\"verdict\":\\s*\"ready\")(?=[\\s\\S]*\"service\":\\s*\"app\",\\s*\"url\":\\s*\"https://app\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?/\",\\s*\"verdict\":\\s*\"expected\")" } }} />
+        <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"url\":\\s*\"https://keycloak\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="admin-console">
+      <Fetch url="{{route:keycloak}}/admin/" expect={{ status: 302, headers: { location: { regex: "^https://keycloak\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?/admin/master/console/$" } } }} />
+      <Fetch url="{{route:keycloak}}/admin/master/console/" expect={{ status: 200, body: { regex: "<title>Keycloak Administration Console</title>" } }} />
+    </Step>
+    <Step name="realm-imported">
+      <Verify command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" expect={{ stdout: { regex: "\"username\" : \"alice\"" } }} />
+    </Step>
+    <Step name="token">
+      <Verify command="lando exec app -- node check-token.mjs" expect={{ stdout: { regex: "browser login: https://keycloak\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?/realms/demo/protocol/openid-connect/auth[\\s\\S]*token endpoint: http://keycloak:8080/realms/demo/protocol/openid-connect/token[\\s\\S]*signing keys: http://keycloak:8080/realms/demo/protocol/openid-connect/certs[\\s\\S]*user: alice[\\s\\S]*issuer: https://keycloak\\.keycloak-demo\\.lndo\\.site(:[0-9]+)?/realms/demo[\\s\\S]*issuer matches OIDC_ISSUER" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="startup-failure" layer="e2e" render={false} reason="Prove a Keycloak boot failure stops lando start with its exit and log, and the start after the fix succeeds">
+    <Step name="scaffold">
+      <UseFixture name="keycloak-demo" />
+    </Step>
+    <Hidden reason="Break a Keycloak option, verify the startup failure, and remove the option again.">
+      <Step name="break-option">
+        <Run command="lando app:config:set services.keycloak.environment.KC_DB not-a-database" />
+      </Step>
+      <Step name="failed-start">
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "^(?=[\\s\\S]*\"_tag\":\\s*\"ServiceStartError\")(?=[\\s\\S]*\"dependencyExit\":\\s*\\{(?=[^}]*\"service\":\\s*\"keycloak\")(?=[^}]*\"gate\":\\s*\"keycloak:healthy\")(?=[^}]*\"status\":\\s*\"exited\")(?=[^}]*\"exitCode\":\\s*[1-9]))(?=[\\s\\S]*Invalid value for option .KC_DB.: not-a-database)" } }} />
+      </Step>
+      <Step name="fix">
+        <Run command="lando app:config:unset services.keycloak.environment.KC_DB" />
+        <Verify command="lando start" expect={{ stdout: { regex: "ready: keycloak-demo" } }} />
+      </Step>
+    </Hidden>
+    <Step name="token-after-fix">
+      <Verify command="lando exec app -- node check-token.mjs" expect={{ stdout: { regex: "issuer matches OIDC_ISSUER" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="console-changes-survive" layer="e2e" render={false} reason="Console changes survive stop and start and a bare restart because both keep the Keycloak container (#2535)">
+    <Step name="scaffold">
+      <UseFixture name="keycloak-demo" />
+    </Step>
+    <Step name="start">
+      <Verify command="lando start" expect={{ stdout: { regex: "ready: keycloak-demo" } }} />
+    </Step>
+    <Step name="add-user">
+      <Run command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh create users -r demo -s username=carol -s enabled=true --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" />
+      <Verify command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" expect={{ stdout: { regex: "\"username\" : \"carol\"" } }} />
+    </Step>
+    <Step name="stop-and-start">
+      <Run command="lando stop" />
+      <Verify command="lando start" expect={{ stdout: { regex: "ready: keycloak-demo" } }} />
+      <Verify command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" expect={{ stdout: { regex: "\"username\" : \"carol\"" } }} />
+    </Step>
+    <Step name="restart">
+      <Verify command="lando restart" expect={{ stdout: { regex: "restarted: keycloak-demo" } }} />
+      <Verify command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" expect={{ stdout: { regex: "\"username\" : \"carol\"" } }} />
+    </Step>
+    <Step name="rebuild-resets">
+      <Verify command="lando rebuild -y" expect={{ stdout: { regex: "rebuilt: keycloak-demo" } }} />
+      <Verify command="lando exec keycloak -- /opt/keycloak/bin/kcadm.sh get users -r demo --fields username --no-config --server http://localhost:8080 --realm master --user admin --password local-development-only" expect={{ stdout: { regex: "\"username\" : \"alice\"", not: { regex: "carol" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Add a Compose service](./compose-passthrough.mdx) for the keys `type: compose` accepts
+- [Make start wait for your app](./wait-for-your-app.mdx) for readiness timing and probe forms
+- [Reach services by name](../subsystems/service-dns.mdx) for app network hostnames
+- [Trust local HTTPS certificates](../subsystems/certificates-mkcert.mdx) for the admin console's certificate

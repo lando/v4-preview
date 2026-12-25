@@ -2,12 +2,12 @@
 id: nginx
 provider: test
 timeout: 90000
-tags: [beta, docs, nginx, service, webserver]
+tags: [docs, nginx, service, webserver]
 ---
 
 # Add nginx
 
-Add `type: nginx` under `services` in `.lando.yml`. Lando pulls `nginx:1.26-alpine` and listens on `80`. Your repository is mounted at `/app` and served as the document root:
+Add `type: nginx` under `services` in `.lando.yml`. Lando pulls `nginx:1.30-alpine` and listens on `80`. Your repository is mounted at `/app` and served as the document root:
 
 ```yaml
 name: nginx-demo
@@ -24,6 +24,7 @@ services:
     <Step name="start">
       <Run command="lando start" />
       <Verify event="post-start" />
+      <Verify command={`lando info --jq '.result.services[0].logSources | map([.id, .strategy, .stream] | join("/")) | sort | join(",")'`} expect={{ stdout: { regex: "access/console/stdout,error/console/stderr" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -31,9 +32,61 @@ services:
     </Step>
   </Scenario>
 
+Stock nginx does not need an image build just to redirect its logs. Docker may still build an image to map the worker’s user and group. Use `lando logs -s web --source access` for requests or `lando logs -s web --source error` for nginx errors.
+
 ## Open the URL
 
 Lando derives an HTTPS hostname from the nginx service's HTTP endpoint, such as `web.<app>.lndo.site`. Use the URL reported by `lando info`, including any fallback port. You only need a `proxy:` block to customize hostnames.
+
+Redirects nginx sends on its own, such as adding the trailing slash to a directory URL, are relative. The browser stays on the HTTPS URL and port it used.
+
+Hidden paths, meaning any path segment that starts with `.` such as `/.git/config` or `/.env`, get Lando's 403 page, so your repository's dotfiles stay private even though the app root is the default webroot. `/.well-known/` stays served.
+
+## Serve files only you can read
+
+On Linux providers that support [project-user mapping](./file-ownership.mdx), the stock nginx launcher maps its `nginx` workers to your host user. The workers can read files you own in a private checkout without changing the files' owner or permissions. The master still starts as root and the listener port stays the same. This also applies when nginx serves files in front of PHP-FPM.
+
+Run `lando info --format=json` from your app directory and check `projectUser` for the `web` service. When it names `nginx`, user commands such as `lando exec` use that account by default too. Lando doesn't persist `/var/cache/nginx` as a home. If the provider can't map the worker, `projectUserExplanation` tells you why; the service may not be able to read private files.
+
+An existing container keeps its applied command identity until you run `lando start` to apply the new plan. If that switches your default commands from root to `nginx`, see [Recover an old nginx root home](./home-and-host.mdx#recover-an-old-nginx-root-home) before removing any volumes.
+
+On an engine that renumbers image accounts, the default worker keeps its container identity if your host UID or GID is `0`. Lando never renumbers the worker to either zero ID.
+
+Set `projectUser: false` on the service to opt out. If you supply your own `command:` or `entrypoint:`, Lando doesn't assume your launcher uses the stock worker. If you supply a different image or a replacement build, it doesn't assume that image has the stock account or IDs.
+
+## Mount your project read-only
+
+`type: nginx` mounts your project read-write by default, regardless of whether it serves static files or sends PHP requests to a backend. When Lando maps the `nginx` worker to your host user, both the worker and commands run with `lando exec` as that account can write wherever your host user can write on the mount. This is filesystem access, not permission to upload files over HTTP. [The `static` and `static:nginx` types](./static.mdx) mount the project read-only by default.
+
+To make only the nginx service's project mount read-only, add `appMount` to its block in `.lando.yml`. Keep `target: /app` to leave the mount and relative webroot in their usual places:
+
+```yaml
+services:
+  web:
+    type: nginx
+    appMount:
+      target: /app
+      readOnly: true
+```
+
+From the app directory, run `lando app:config:lint`, then `lando start` to apply the change. In `lando info --format=json`, check that the `web` service's `/app` mount has `readOnly: true`. This doesn't make mounts on other services read-only. Configure those on the services that use them.
+
+  <Scenario id="read-only-app-mount" render={false} reason="Check that the documented nginx appMount block plans a read-only mount at the same target">
+    <Step name="plan-default-mount">
+      <UseFixture name="nginx-demo" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\\{(?=[^{}]*\"type\":\\s*\"bind\")(?=[^{}]*\"target\":\\s*\"/app\")[^{}]*\"readOnly\":\\s*false\\b" } }} />
+    </Step>
+    <Step name="plan-read-only-mount">
+      <Run command={`lando app:config:set services.web.appMount '{"target":"/app","readOnly":true}' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\\{(?=[^{}]*\"type\":\\s*\"bind\")(?=[^{}]*\"target\":\\s*\"/app\")[^{}]*\"readOnly\":\\s*true\\b" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 ## Pair nginx with PHP
 
@@ -51,9 +104,89 @@ services:
     via: fpm
 ```
 
+The generated FastCGI configuration passes `HTTPS=on` to PHP when the browser reached the proxy over HTTPS, so PHP apps build `https://` URLs; see [Get HTTPS URLs through the proxy](./php.mdx#get-https-urls-through-the-proxy). It runs PHP only for lowercase `.php` names and answers `.PHP` and other case variants with Lando's 403 page, so a case-insensitive app mount on macOS or Windows can't serve PHP source.
+
+The generated server block sets `client_max_body_size 0`, leaving request size limits to PHP. See [Change upload size limits](./php-upload-limits.mdx). An nginx service without `backend:` keeps nginx's own 1 MB default.
+
+FastCGI also receives `REQUEST_SCHEME` and `SERVER_PORT`, so `$_SERVER` agrees with `HTTPS`, and `SERVER_NAME` is the requested host, so frameworks that compare the `Host` header with it accept routed requests. The router supplies the public value through `X-Forwarded-Proto` and `X-Forwarded-Port`; a valid forwarded port from `1` to `65535` is used as-is, while a missing, malformed, comma-separated, or out-of-range value falls back to `443` for `https`, `80` for `http`, or nginx's own listener port when the scheme is unknown. A direct request to the container without forwarded headers reports nginx's own scheme and listener port. The router replaces client-supplied `X-Forwarded-*` headers, so a browser cannot spoof these values through the proxy.
+
+## Stop PHP in upload directories
+
+Set `uploadDirs:` on the nginx service in front of PHP-FPM, not on the FPM service. Lando's generated PHP location blocks execution from these webroot-relative directories:
+
+```yaml
+services:
+  web:
+    type: nginx
+    backend: app
+    uploadDirs:
+      - sites/*/files
+      - uploads
+  app:
+    type: "php:8.3"
+    via: fpm
+```
+
+The nginx service needs a non-empty `backend` and Lando's generated launcher, with no authored `command:` or `entrypoint:`. Leave the webroot out of each entry: with `webroot: web`, write `app/uploads`, not `web/app/uploads`. See [Keep PHP out of upload directories](./php.mdx#keep-php-out-of-upload-directories) for syntax, recipe defaults, Apache support, and how to check or clear the setting.
+
+  <Scenario id="authored-upload-dirs" render>
+    <Step name="scaffold">
+      <UseFixture name="nginx-upload-dirs" />
+    </Step>
+    <Step name="inspect">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"sites/\\*/files\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="upload-dirs-repeat-webroot" render={false} reason="An uploadDirs entry that repeats the webroot is a lint warning naming the entry to write instead">
+    <Step name="repeated-webroot">
+      <UseFixture name="nginx-upload-dirs" />
+      <Run command="lando app:config:set services.web.webroot web" />
+      <Run command={`lando app:config:set services.web.uploadDirs '["web2/files","web/app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "services.web.uploadDirs.1\n" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"reason\":\\s*\"upload-dirs\\.repeats-webroot\",\\s*\"severity\":\\s*\"warning\"[\\s\\S]*web/app/uploads protects /app/web/web/app/uploads[\\s\\S]*\"suggestion\":\\s*\"Write app/uploads instead" } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="webroot-relative">
+      <Run command={`lando app:config:set services.web.uploadDirs '["app/uploads"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.settings") | .path | map(tostring) | join(".")] | join(",")'`} expect={{ stdout: "\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="rejects-upload-dirs-injection" render={false} reason="Regression for uploadDirs allowlist">
+    <Step name="scaffold">
+      <UseFixture name="nginx-upload-dirs-inject" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"uploadDirs\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-unsupported-upload-dirs" render={false} reason="Reject protection that nginx cannot generate">
+    <Step name="lint">
+      <UseFixture name="nginx-upload-dirs-unsupported" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"valid\":\\s*false" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"uploadDirs\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 ## Serve a subdirectory
 
-Set `webroot:` to a path relative to the app mount at `/app`. For example, `public` serves `/app/public`. Omit it or use `.` to serve the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path. Set `port:` to move nginx's listener, endpoint, and healthcheck together:
+Set `webroot:` to a path relative to the app mount at `/app`. For example, `public` serves `/app/public`. Omit it or use `.` to serve the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. Inside the container, `LANDO_WEBROOT` is always the resolved absolute path. The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you. Set `port:` to move nginx's listener, endpoint, and healthcheck together:
 
 ```yaml
 services:
@@ -72,6 +205,11 @@ services:
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8080" } }} />
     </Step>
+    <Hidden reason="Serving a subdirectory leaves the nginx process in the app mount">
+      <Step name="check-working-directory">
+        <Verify command="lando app:info --format=json" expect={{ stdout: { regex: "\"workingDirectory\":\\s*\"/app\"" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -79,7 +217,7 @@ services:
 
 ## Run as a non-root user
 
-Set `user: nginx` to run nginx as the image's own `nginx` account, with or without a PHP backend. Lando writes its whole nginx configuration to `/tmp/lando-nginx.conf`, points the PID file and temp directories at `/tmp` too, and starts the daemon with `nginx -c /tmp/lando-nginx.conf`, so nothing gets written into the image's root-owned config tree at start:
+Set `user: nginx` only if you want to run the master itself as the image's `nginx` account, with or without a PHP backend. This isn't needed for the default worker mapping. Lando writes its whole nginx configuration to `/tmp/lando-nginx.conf`, points the PID file and temp directories at `/tmp` too, and starts the daemon with `nginx -c /tmp/lando-nginx.conf`, so nothing gets written into the image's root-owned config tree at start:
 
 ```yaml
 services:
@@ -91,11 +229,27 @@ services:
 
 Lando plans no home store for the `nginx` account, whose home on this image is its cache directory; set `home.path:` when you want a directory to survive a rebuild. A non-root process can't bind below 1024 on the default `lando` provider, so pick something at or above `1024`.
 
-If you set your own `command:` or `entrypoint:`, your startup owns nginx's configuration. Lando does not generate a launcher or remove the image's default site.
+If you set your own `command:` or `entrypoint:`, your startup owns nginx's
+configuration. Lando never appends listen directives or flags to an authored
+launcher, and it does not generate a config or replace the image's default site.
+Match the daemon to `port:` yourself.
+If startup fails with this override, Lando includes a hint naming the required
+`listen <port>;` directive with your planned port number.
+
+The generated launcher writes its main configuration to `/tmp/lando-nginx.conf`
+and keeps the image's `include /etc/nginx/conf.d/*.conf;` line, so your own
+`conf.d` drop-ins still load. Lando turns off only the image's default site, by
+mounting a comment-only `/etc/nginx/conf.d/default.conf` read-only, and mounts
+its shared 403 and 404 pages read-only under `/usr/share/lando/errors`. Changing
+`port:` or `webroot` recreates the container without rebuilding an image. To
+replace the default site or an error page, mount your own file at the same path
+or at a directory above it; Lando skips its mount there and the launcher reads
+yours. A `build.artifact` step can't change these files because they're
+read-only mounts.
 
 ## Pin a version
 
-Set `image:` when `nginx:1.26-alpine` isn't the version you want:
+Set `image:` when `nginx:1.30-alpine` isn't the version you want:
 
 ```yaml
 services:
@@ -114,6 +268,29 @@ services:
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="default-conf-dropin-and-override" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="Lando replaces only default.conf with a comment-only inline mount, another conf.d drop-in still loads, and an authored mount at default.conf replaces Lando's file">
+    <Step name="start-stock">
+      <UseFixture name="nginx-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="verify-default-conf">
+      <Verify command={`lando exec web -- cat /etc/nginx/conf.d/default.conf`} expect={{ stdout: { regex: "^# " } }} />
+      <Fetch url="{{route:web}}/missing.html" expect={{ status: 404, body: { regex: "404 · Lando web server" } }} />
+      <Verify command="lando logs -s web --source access" expect={{ stdout: { regex: "GET /missing[.]html HTTP/[^ ]+ 404 " } }} />
+      <Verify command="lando logs -s web --source error" expect={{ stdout: { regex: "start worker processes" } }} />
+    </Step>
+    <Step name="mount-dropin-and-override">
+      <Run command={`lando app:config:set services.web.mounts '[{"source":"./config/extra.conf","target":"/etc/nginx/conf.d/zz-extra.conf","readOnly":true},{"source":"./config/default.conf","target":"/etc/nginx/conf.d/default.conf","readOnly":true}]' --type json`} />
+      <Run command="lando start" />
+      <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8080/" expect={{ stdout: { regex: "nginx dropin ok" } }} />
+      <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8081/" expect={{ stdout: { regex: "nginx default override" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

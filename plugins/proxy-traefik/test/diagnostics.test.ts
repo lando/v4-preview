@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { ROUTE_PRIORITY_WILDCARD_BASE } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
-import { renderTraefikDiagnosticNginxConfig } from "../src/diagnostics.ts";
+import { renderTraefikDiagnosticNginxConfig, renderTraefikFallbackConfig } from "../src/diagnostics.ts";
 
 // Decodes the emitted `map` regex exactly as nginx reads a double-quoted
 // configuration token: the token spans `"~*` to the closing `"` before the
@@ -64,5 +66,24 @@ describe("diagnostic nginx Accept negotiation", () => {
     // mime.types maps the .txt/.html internal URIs, so only a server-level charset
     // keeps both fallback responses labelled utf-8 like Traefik's own 404.
     expect(config).toMatch(/^\s*charset utf-8;$/m);
+  });
+});
+
+const FallbackRouters = Schema.Struct({
+  http: Schema.Struct({
+    routers: Schema.Record(Schema.String, Schema.Struct({ priority: Schema.Number })),
+  }),
+});
+
+describe("diagnostic fallback routers", () => {
+  test("rank below every app route, so any route that matches wins over the fallback", () => {
+    // Given the fallback dynamic config the router loads
+    const config = Bun.YAML.parse(renderTraefikFallbackConfig());
+    // When its routers' priorities are read
+    const { routers } = Schema.decodeUnknownSync(FallbackRouters)(config).http;
+    const priorities = Object.values(routers).map(({ priority }) => priority);
+    // Then both entry points' fallbacks sit below the lowest app route rank
+    expect(priorities).toHaveLength(2);
+    for (const priority of priorities) expect(priority).toBeLessThan(ROUTE_PRIORITY_WILDCARD_BASE);
   });
 });

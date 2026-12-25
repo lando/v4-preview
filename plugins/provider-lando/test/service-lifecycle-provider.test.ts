@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, DateTime, Effect, Exit } from "effect";
-
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeRuntimeProvider, persistAppliedPlan } from "@lando/provider-lando";
@@ -15,10 +13,13 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  landoServiceContainerName,
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
+import { Cause, Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+
 const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
@@ -30,47 +31,29 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("lifecycle-app");
 const serviceName = ServiceName.make("web");
-const containerName = "lando-lifecycle-app-web";
-const lifecycleActions = ["start", "stop", "restart"] as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-lando/service-lifecycle.test.ts",
-  runtime: 4 as const,
-};
+const containerName = "lando-lifecycle-app--web";
+const lifecycleActions = ["restart"] as const;
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
   root: AbsolutePath.make("/tmp/lifecycle-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName, plan };
 const missingPlanTarget = { app: appId, service: serviceName };
@@ -82,10 +65,30 @@ const makeFakeApi = (response: EngineHttpResponse, inspectedPlan: AppPlan = plan
     ping: Effect.void,
     request: (input) => {
       calls.push(input);
+      if (input.method === "GET" && input.path.startsWith("/containers/json?")) {
+        return Effect.succeed({
+          status: 200,
+          body: JSON.stringify(
+            Object.values(inspectedPlan.services).map((service) => {
+              const name = landoServiceContainerName(inspectedPlan.slug, service.name);
+              return {
+                Id: `${name}-id`,
+                Names: [`/${name}`],
+                State: "running",
+                Labels: {
+                  "dev.lando.app": inspectedPlan.id,
+                  "dev.lando.app-root": inspectedPlan.root,
+                  "dev.lando.service": service.name,
+                },
+              };
+            }),
+          ),
+        });
+      }
       if (input.method === "GET" && input.path.startsWith("/containers/")) {
         const reference = decodeURIComponent(input.path.slice("/containers/".length).split("/")[0] ?? "");
         const service = Object.values(inspectedPlan.services).find((service) => {
-          const name = `lando-${inspectedPlan.slug}-${service.name}`;
+          const name = landoServiceContainerName(inspectedPlan.slug, service.name);
           return reference === name || reference === `${name}-id`;
         });
         return Effect.succeed(
@@ -94,7 +97,7 @@ const makeFakeApi = (response: EngineHttpResponse, inspectedPlan: AppPlan = plan
             : {
                 status: 200,
                 body: JSON.stringify({
-                  Id: `lando-${inspectedPlan.slug}-${service.name}-id`,
+                  Id: `${landoServiceContainerName(inspectedPlan.slug, service.name)}-id`,
                   Config: {
                     Labels: {
                       "dev.lando.app": inspectedPlan.id,
@@ -202,7 +205,17 @@ describe("provider-lando service lifecycle", () => {
                         },
                       },
                     ]
-                  : { Id: "planned", State: { Running: true } },
+                  : {
+                      Id: "planned",
+                      State: { Running: true },
+                      Config: {
+                        Labels: {
+                          "dev.lando.app": appId,
+                          "dev.lando.app-root": plan.root,
+                          "dev.lando.service": "web",
+                        },
+                      },
+                    },
               ),
             });
           },
@@ -221,6 +234,11 @@ describe("provider-lando service lifecycle", () => {
         const plannedRoot = result.find((snapshot) => snapshot.containerId === "planned")?.appRoot;
         if (ids.includes("planned")) {
           expect(plannedRoot === "/relabeled").toBe(filter.includeUnplanned === true);
+          expect(result.find((snapshot) => snapshot.containerId === "planned")?.labels).toEqual({
+            "dev.lando.app": appId,
+            "dev.lando.app-root": plan.root,
+            "dev.lando.service": "web",
+          });
         }
         expect(calls.some((call) => call.path.startsWith("/containers/json?"))).toBe(
           filter.includeUnplanned === true,
@@ -236,11 +254,12 @@ describe("provider-lando service lifecycle", () => {
     try {
       const store = makePluginStateStore(makeStateStore(), AbsolutePath.make(directory));
       const oldServiceName = ServiceName.make("old-worker");
-      const oldService = { ...service, name: oldServiceName, primary: false };
-      const appliedPlan: AppPlan = {
+      const oldService = { ...service, name: oldServiceName };
+      const appliedPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         services: { ...plan.services, [oldServiceName]: oldService },
-      };
+        primaryService: plan.primaryService,
+      });
       await Effect.runPromise(persistAppliedPlan(store, plan));
       const fake = makeFakeApi({ status: 204, body: "" }, appliedPlan);
       const provider = await Effect.runPromise(
@@ -256,12 +275,24 @@ describe("provider-lando service lifecycle", () => {
       await Effect.runPromise(quiesce({ app: plan.id, plan }));
       fake.calls.length = 0;
       await Effect.runPromise(persistAppliedPlan(store, appliedPlan));
-      await Effect.runPromise(quiesce({ app: plan.id, plan }));
+      const receipt = await Effect.runPromise(quiesce({ app: plan.id, plan }));
+      expect(receipt.shutdownObservations).toEqual(
+        expect.arrayContaining([
+          {
+            appId: plan.id,
+            providerId,
+            service: oldServiceName,
+            containerId: "lando-lifecycle-app--old-worker-id",
+            status: "unknown",
+            reason: "state-unavailable",
+          },
+        ]),
+      );
       const stopped = fake.calls.filter((call) => call.method === "POST" && call.path.endsWith("/stop"));
       expect(stopped.map((call) => call.path)).toContain(
-        "/containers/lando-lifecycle-app-old-worker-id/stop",
+        "/containers/lando-lifecycle-app--old-worker-id/stop",
       );
-      expect(stopped.map((call) => call.path)).toContain("/containers/lando-lifecycle-app-web-id/stop");
+      expect(stopped.map((call) => call.path)).toContain("/containers/lando-lifecycle-app--web-id/stop");
       expect(fake.calls.some((call) => call.path.startsWith("/volumes/"))).toBe(false);
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -278,11 +309,11 @@ describe("provider-lando service lifecycle", () => {
       await Effect.runPromise(provider[action](target));
 
       // Then
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.method).toBe("POST");
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
-      expect(fake.calls[0]?.path.includes(containerName)).toBe(true);
-      expect(fake.calls.some((call) => call.method === "DELETE")).toBe(false);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
+      expect(mutations[0]?.path.includes(containerName)).toBe(true);
     });
 
     test(`treats HTTP 304 as success for ${action}`, async () => {
@@ -295,8 +326,10 @@ describe("provider-lando service lifecycle", () => {
 
       // Then
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
     });
 
     test(`fails with ServiceNotFoundError when ${action} returns HTTP 404`, async () => {

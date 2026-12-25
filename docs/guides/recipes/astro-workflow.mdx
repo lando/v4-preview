@@ -2,7 +2,7 @@
 id: astro-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, astro, node, postgres, mariadb]
+tags: [docs, recipes, astro, node, postgres, mariadb]
 ---
 
 # Run the Astro recipe
@@ -15,7 +15,7 @@ cd astro-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts and no database. First start builds `web`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Defaults are Node lts and no database. First start builds `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Astro, then run it
 
@@ -46,13 +46,16 @@ lando astro --help
 lando npm --version
 ```
 
-Serve through the proxy with an all-interfaces bind on the recipe's port, `4321`. Pass your app hostname to `--allowed-hosts` (swap `astro-demo` for your app name) so Vite accepts the Traefik `Host` header:
+Serve through the proxy with the recipe's `dev` task:
 
+{/* lando-lint: not-e2e the dev server runs in the foreground until interrupted */}
 ```sh
-lando astro dev --host 0.0.0.0 --port 4321 --allowed-hosts astro-demo.lndo.site
+lando dev
 ```
 
-Open the URL `lando info` prints. Prefer Node 22 with Postgres at init?
+It runs `astro dev --host 0.0.0.0 --port 4321 --allowed-hosts <hostname>`. The all-interfaces bind and the recipe's port let the proxy reach Astro, and `--allowed-hosts` makes Vite accept the proxy's `Host` header. The hostname comes from `{{ services.web.hostname }}`, the address Lando applied for `web` at the last `lando start`, so you don't copy it from `lando info`. See [Use the URL in tooling and events](../landofile/expressions.mdx#use-the-url-in-tooling-and-events).
+
+Open the URL `lando info` prints. Prefer Node 22 with Postgres? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe astro --name=astro-pg --yes \
@@ -73,11 +76,11 @@ Init writes only `.lando.yml`; it does not create the Astro application. Follow 
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `4321`, `ASTRO_TELEMETRY_DISABLED=1` |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `4321`, `ASTRO_TELEMETRY_DISABLED=1` |
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
-| Tooling | `lando astro` (`npx astro`) and `lando npm` on `web` |
+| Tooling | `lando astro` on `web`, which runs your project's installed `astro` binary. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a database and `web` waits on that service.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service.
 
 ## Init, start, and tear down
 
@@ -92,8 +95,9 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a 
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*4321" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"port\":\\s*3000" } } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"astro\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dev\":\\s*\\{[^}]*\"--allowed-hosts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "ASTRO_TELEMETRY_DISABLED" } }} />
     </Step>
     <Step name="start">
@@ -118,7 +122,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a 
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "dependsOn" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "depends_on" } }} />
     </Step>
   </Scenario>
 </Guide>
@@ -130,7 +134,7 @@ When you pick `database=postgres`, the app network hostname is `database`:
 | Setting | Value |
 | --- | --- |
 | Host | `database` |
-| Port | `5432` |
+| Default port | `5432` |
 | Database | app name (here `astro-pg`) |
 | User | `lando` |
 | Password | generated when omitted; read it with `{{ services.database.creds.password }}` |
@@ -141,10 +145,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
 ```
 
-Then `lando start`. Read `process.env.DATABASE_URL` in your app code, so the password never lands in a committed file. `lando info` redacts it. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 
@@ -155,14 +159,14 @@ lando psql -c 'SELECT version();'
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
-- [Astro recipe](/recipes/astro/)
+- [Astro recipe](../../../recipes/astro/README.mdx)
 - [Add Node](../services/node.mdx)
 - [Add PostgreSQL](../services/postgres.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

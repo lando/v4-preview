@@ -2,12 +2,12 @@
 id: compose-passthrough
 provider: test
 timeout: 90000
-tags: [beta, docs, compose, service]
+tags: [docs, compose, service]
 ---
 
 # Add a Compose service
 
-Add `type: compose` under `services` in `.lando.yml` to run a third-party image outside the catalog. Compose ports use the short form, which maps to the container port. The app root is mounted at `/app` by default:
+Add `type: compose` under `services` in `.lando.yml` to run a third-party image outside the catalog. A numeric route picks the hostname and the HTTP backend in one line. Use an endpoint alone when you want the default HTTPS hostname. The app root is mounted at `/app` by default:
 
 ```yaml
 name: compose-passthrough-demo
@@ -15,18 +15,81 @@ services:
   whoami:
     type: compose
     image: traefik/whoami:v1.10
-    ports:
-      - 80:80
+    routes:
+      - whoami.{{ app.name }}.lndo.site:80
 ```
 
-Because the image comes from your Landofile, Lando plans no home store for it. The example publishes host port `80`, which must be free; choose another host-side port in `ports:` if needed and use it in the probe below.
+The `:80` selects container port 80 as the HTTP backend. When the service has no declared network listener there, Lando adds an unnamed internal HTTP listener on that port. It does not publish a host port. Because the image comes from your Landofile, Lando plans no home store for it.
 
-Start it. Lando puts the passthrough service on the app network:
+For the default HTTPS hostname without choosing a custom host, declare the listener only:
+
+```yaml
+services:
+  whoami:
+    type: compose
+    image: traefik/whoami:v1.10
+    endpoints:
+      - http:80
+```
+
+`endpoints: [http:80]` is shorthand for an internal HTTP listener on container port 80. Lando gives the service the default HTTPS URL on the shared router.
+
+Save the Landofile in your app directory, then lint, start, and read the URL:
+
+```sh
+lando app:config:lint
+lando start
+lando info
+```
+
+`lando info` prints the HTTPS URL for `whoami`. Open that URL in a browser. The [whoami image](https://github.com/traefik/whoami/blob/v1.10.0/Dockerfile) returns request headers; its `Hostname:` line shows the container name, `lando-compose-passthrough-demo--whoami`.
+
+Name a listener when a route should target it, or when several listeners share a service:
+
+```yaml
+services:
+  whoami:
+    type: compose
+    image: traefik/whoami:v1.10
+    endpoints:
+      - ui=http:80
+    routes:
+      - hostname: whoami.{{ app.name }}.lndo.site
+        endpoint: ui
+```
+
+`ui=http:80` is the same internal listener with alias `ui`. Shorthand covers only internal network listeners as `protocol:port` or `name=protocol:port`. Protocols are lowercase `http`, `https`, `tcp`, and `udp`. Ports are decimal 1 through 65535 with no leading zero. There is no host-port, Unix socket, `primary`, or `appProtocol` shorthand.
+
+Use a `kind` object when you need those fields, a Unix socket, or an explicit host publication:
+
+```yaml
+endpoints:
+  - kind: internal
+    protocol: http
+    port: 80
+    primary: true
+  - kind: published
+    protocol: tcp
+    port: 9000
+    publication:
+      bindAddress: 127.0.0.1
+      hostPort: 9000
+```
+
+`kind: internal` stays on the app network. `kind: published` with `publication` is how you bind a host port. An explicit `endpoints:` list, including `endpoints: []`, replaces type and app-feature declarations and anything inferred from `ports:` or `expose:`. Valid numeric routes can still declare internal HTTP listeners, but they do not bind a host port.
+
+An existing HTTP(S) listener still works beside an independent UDP listener on the same port. Without HTTP(S), a known TCP or UDP listener blocks the numeric route. Clearing a service type's or feature's endpoints with `endpoints: []` does not change the protocol the service is known to speak. Declare `http:N` or `https:N` if the backend speaks that protocol. A Compose UDP publication alone does not block an implied HTTP listener.
+
+For LAN binds and short-syntax ports, see [Reach an app from another device](../subsystems/external-access.mdx). For named endpoints, filters, and routes, see [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx).
 
 <Guide>
   <Scenario id="happy-path" render>
     <Step name="scaffold">
       <UseFixture name="compose-passthrough-demo" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -35,6 +98,22 @@ Start it. Lando puts the passthrough service on the app network:
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="whoami-route" layer="e2e" tags={["@smoke"]} render>
+    <Step name="scaffold-e2e">
+      <UseFixture name="compose-passthrough-demo" />
+    </Step>
+    <Hidden reason="whoami HTTPS route answers ready with status 200">
+      <Step name="route-ready">
+        <Verify command={`lando start --jq '[.result.checks[] | select(.service == "whoami" and .verdict == "ready" and .statusCode == 200) | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://whoami[.]compose-passthrough-demo[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+        <Verify command={`lando info --jq '[.result.services[] | select(.service == "whoami") | .routes[] | select(.hostMatch == "exact" and .protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://whoami[.]compose-passthrough-demo[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-e2e">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -55,30 +134,108 @@ services:
 
 That becomes `["sh", "-c", "printf ready && exec sleep infinity"]`. Malformed quotes fail planning with `LandofileValidationError`. Only `type: compose` splits strings this way; other service types run a string `command` as a shell script.
 
-## Probe the service
+## Choose an init process
 
-From your host terminal, curl the published HTTP port after the service starts:
+A `type: compose` service leaves init unspecified unless you configure it, preserving the container runtime's default. Set `init: true` when the image's process does not handle SIGTERM as PID 1 or leaves zombie children behind, and Lando runs the runtime's init as PID 1, forwarding the stop signal to your command and reaping orphans. Set `init: false` to explicitly disable the runtime's init, even if the runtime enables it by default.
 
-```sh
-curl -sf http://localhost:80/
+```yaml
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    init: true
+    command: sleep infinity
 ```
 
-Use your chosen host port if you changed the mapping. The response includes a `Hostname:` line. The [whoami image](https://github.com/traefik/whoami/blob/v1.10.0/Dockerfile) contains a standalone binary, not a shell or curl, so probe it from the host rather than running those tools inside the service.
+Init forwards the stop signal to the process it started. With `sh -c '...'`, that process is the shell; use `exec` so your program takes its place. Compose services don't get the command supervision that Lando services do. See [Stop a service cleanly](./stop-cleanly.mdx).
+
+## Control when the image is pulled
+
+Without `pull_policy`, `lando start` pulls an image only when your provider does not have it yet, and `lando rebuild` pulls it again so an updated tag takes effect. If that rebuild pull fails, Lando warns and keeps the local copy. Set `pull_policy` on the service to choose a different rule. It applies to `lando start`, `lando rebuild`, scratch commands, and `lando global:start` alike:
+
+| `pull_policy` | Start | Rebuild |
+| --- | --- | --- |
+| omitted, `missing`, or `if_not_present` | Pull only a missing image | Pull again; keep the local copy if the pull fails |
+| `always` | Pull every time; a failed pull fails the command | Same as start |
+| `never` | Use the local image only; a missing image fails the command | Same as start |
+| `build` | Run the service's `build:` every time | Same as start |
+
+```yaml
+services:
+  api:
+    type: compose
+    image: ghcr.io/example/api:latest
+    pull_policy: always
+```
+
+`always` and `never` win over the command. `lando rebuild` does not pull a `never` service, and it does not fall back to a local copy for an `always` service. With `never`, put the image into your provider first, for example by building or loading it, or the command fails and names the image. When the service also sets `platform:`, Lando pulls that platform.
+
+An image Lando builds, from a `build:` section or from build steps on top of an image, exists only in your provider, so Lando never pulls it, whatever the policy. If it disappears, for example after you prune images, the next start fails, names the service and the image, and tells you to run `lando rebuild -s <service>` to build it again.
+
+`build` needs a Compose `build:` section, and `always` and `never` cannot be combined with one, because the build replaces the image. `build` reruns the build even when its inputs are unchanged, but the build still reuses cached layers and pulls the Dockerfile's `FROM` image only as the builder normally would. The timed Compose policies `daily`, `weekly`, `every_<interval>`, and `refresh` fail planning; use `always`, or run `lando rebuild` when you want a fresh image. `lando app:config:lint` reports both mistakes at `pull_policy`, and its suggestion names the fix.
+
+  <Scenario id="pull-policy-lint" render>
+    <Step name="reject-timed-policy">
+      <UseFixture name="compose-pull-policy-daily" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"api\",\\s*\"pull_policy\"\\s*\\][\\s\\S]*\"suggestion\":\\s*\"Set pull_policy: always" } }} />
+    </Step>
+    <Step name="reject-always-with-build">
+      <UseFixture name="compose-pull-policy-always-build" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"api\",\\s*\"pull_policy\"\\s*\\][\\s\\S]*\"suggestion\":\\s*\"Set pull_policy: build" } }} />
+    </Step>
+    <Step name="cleanup-pull-policy">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 ## See which Compose keys work
 
-The compose passthrough only accepts a subset of Compose service keys. The
-generated key matrix at `docs/reference/compose-key-matrix.mdx` publishes
-every accepted, preserved, and rejected key. If a key is rejected, the
-remediation is to move unsupported provider-specific config under
-`providers.<id>`, or open an issue to grow the subset.
+The compose passthrough accepts a subset of Compose service keys. The
+generated [Compose key matrix](../../reference/compose-key-matrix.mdx) lists
+every accepted, preserved, and rejected key. A rejected key fails
+`lando app:config:lint` and `lando start` with a remediation that names its
+replacement when Lando has one: `mem_limit`, for example, points you to
+`deploy.resources.limits.memory`.
+
+Compose `configs:` and `secrets:` both work. Lando delivers a secret as a
+file it copies into the container before the container first starts; see
+[Paste Compose secrets](../config/compose-service-block.mdx#paste-compose-secrets)
+for what differs from Compose.
+
+Some preserved keys also need the provider to support them. Resource limits
+under `deploy.resources` work on the `docker` and `podman` providers, and on
+the default `lando` provider on Linux with a systemd user session. GPU
+requests work on `docker` only. When the selected
+provider can't apply a key, planning fails with `CapabilityError`, and the
+remediation names each installed provider that can, with the
+`lando setup --provider=<id>` command that switches to it. See
+[Limit memory, CPU, and processes](../config/compose-service-block.mdx#limit-memory-cpu-and-processes)
+and [Give a service a GPU](../config/compose-service-block.mdx#give-a-service-a-gpu).
+
+Compose `hostname` and `domainname` are rejected. Lando sets each container's
+hostname to its container name, `lando-<app>--<service>`. To give a service
+another name that other services can use, add a `hostnames:` alias. See
+[Reach services by name](../subsystems/service-dns.mdx).
 
 ## Know what Lando adds
 
 Lando injects none of its app identity or app-path `LANDO_*` variables into a
-compose service. The only one it adds is `LANDO_HOST_IP`, the host alias
-`host.lando.internal`, when the provider can reach your host. Set anything
-else the image needs with `environment:` or `env_file:`.
+compose service. It adds only these variables:
+
+- `LANDO_HOST_IP`, the host alias `host.lando.internal`, when the provider can
+  reach your host.
+- `LANDO_LOCAL_CA_CERT`, the path of the local Lando CA certificate, when the
+  app has an HTTPS route or a service with `certs: true`. See
+  [Trust the local CA inside services](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+- `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, and `GIT_CONFIG_VALUE_<n>`, when the
+  service mounts the app, so git works there as any user. Your own
+  `GIT_CONFIG_*` settings still apply. See
+  [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available).
+
+Set anything else the image needs with `environment:` or `env_file:`.
 
 Lando still bind-mounts the app source at `/app`, or at `appMount.target`
 when you set one, and joins the service to the per-app network `lando-<slug>`

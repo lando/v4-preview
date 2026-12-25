@@ -1,4 +1,5 @@
 import { Arbitrary, Context, Effect, Layer, type Schema } from "effect";
+import { mapFailures } from "../command-result/failure.ts";
 
 import { LandoEvent } from "../events/union.ts";
 import {
@@ -8,12 +9,18 @@ import {
   narrationIO,
 } from "../renderer/index.ts";
 import { EventService, Renderer } from "../services/index.ts";
+import { uiDocument, uiRows } from "../ui/index.ts";
 import { ContractFailure, requireContract } from "./_shared.ts";
 
 export interface RendererContractHarness {
   readonly contribution: RendererContribution;
   readonly expectedCapabilities: (narrationTTY: boolean) => RendererCapabilities;
 }
+
+const chromaticSGR = new RegExp(
+  `${String.fromCharCode(27)}\\[(?:\\d+;)*(?:3[0-7]|9[0-7]|4[0-7]|10[0-7]|38;[\\d;]+|48;[\\d;]+)(?:;\\d+)*m`,
+  "u",
+);
 
 export const runRendererContract = Effect.fnUntraced(function* (harness: RendererContractHarness) {
   const events = yield* EventService;
@@ -25,7 +32,7 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
       count: 1,
       size: 1,
     }).pipe(
-      Effect.mapError(
+      mapFailures(
         (details) =>
           new ContractFailure({
             message: "Cannot sample built-in renderer event",
@@ -36,7 +43,13 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
     );
     fixtures.push(...samples);
   }
-  for (const isTTY of [false, true]) {
+  for (const { isTTY, colorMode } of [
+    { isTTY: false, colorMode: "auto" },
+    { isTTY: true, colorMode: "auto" },
+    { isTTY: false, colorMode: "never" },
+    { isTTY: true, colorMode: "never" },
+  ] as const) {
+    const monochrome = colorMode === "never";
     for (const stdoutIsTTY of [false, true]) {
       let stdout = "";
       let stderr = "";
@@ -44,6 +57,7 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
       const stderrBytes: number[] = [];
       const io: RendererIO = {
         isTTY,
+        colorMode,
         stdoutIsTTY,
         terminalColumns: 60,
         terminalRows: 20,
@@ -70,11 +84,13 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
           );
           yield* requireContract(Object.isFrozen(initial), "capability snapshots are immutable");
           yield* requireContract(
-            (["color", "interactive", "animation", "notifications"] as const).every(
-              (key) => initial[key] === expected[key],
-            ),
-            "capabilities depend on the narration terminal, not stdout",
-            { initial, isTTY, stdoutIsTTY },
+            monochrome
+              ? initial.color === false
+              : (["color", "interactive", "animation", "notifications"] as const).every(
+                  (key) => initial[key] === expected[key],
+                ),
+            "capabilities honor color mode never and depend on narration, not stdout",
+            { initial, isTTY, stdoutIsTTY, colorMode },
           );
           yield* Effect.scoped(
             Effect.gen(function* () {
@@ -95,7 +111,16 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
             stdout,
           });
           yield* requireContract(stderr.length > 0, "narration reaches stderr");
+          if (monochrome) {
+            yield* requireContract(
+              !chromaticSGR.test(stderr + new TextDecoder().decode(Uint8Array.from(stderrBytes))),
+              "color mode never suppresses chromatic SGR in every sampled event's narration",
+              { isTTY, stdoutIsTTY },
+            );
+          }
           const current = renderer.capabilities;
+          if (monochrome)
+            yield* requireContract(current.color === false, "color mode never survives narration");
           yield* requireContract(Object.isFrozen(current), "updated capability snapshots remain immutable");
           yield* requireContract(
             (!initial.color || current.color) &&
@@ -137,6 +162,44 @@ export const runRendererContract = Effect.fnUntraced(function* (harness: Rendere
               bytes.every((byte, index) => stderrBytes[index] === byte),
             "stderr preserves invalid UTF-8 and final partial bytes without text conversion",
           );
+          const beforeDocStdout = stdout;
+          const beforeDocStderr = stderr;
+          yield* renderer.output.document(
+            uiDocument({
+              title: "Contract surface",
+              tone: "ok",
+              blocks: [uiRows([{ label: "service", tone: "ok", value: "running" }])],
+              footer: "1 service",
+            }),
+          );
+          const docStdout = stdout.slice(beforeDocStdout.length);
+          yield* requireContract(
+            docStdout.includes("Contract surface") &&
+              docStdout.includes("service") &&
+              docStdout.endsWith("\n"),
+            "output.document renders declarative UI to stdout with trailing newline",
+            { docStdout },
+          );
+          yield* requireContract(stderr === beforeDocStderr, "default output.document does not write stderr");
+          if (monochrome) {
+            yield* requireContract(
+              !chromaticSGR.test(docStdout),
+              "color mode never suppresses chromatic SGR in output.document",
+              { isTTY, stdoutIsTTY, docStdout },
+            );
+          }
+          if (!stdoutIsTTY) {
+            const beforePlainDoc = stdout;
+            yield* renderer.output.document(uiDocument({ title: "Contract surface", tone: "ok" }), {
+              plain: "contract-plain-fallback",
+            });
+            const plainDocStdout = stdout.slice(beforePlainDoc.length);
+            yield* requireContract(
+              plainDocStdout === "contract-plain-fallback\n",
+              "undecorated output.document honors explicit plain fallback",
+              { isTTY, stdoutIsTTY, colorMode, plainDocStdout },
+            );
+          }
         }),
       );
     }

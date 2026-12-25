@@ -1,17 +1,29 @@
-import { unreadableAppliedStateError } from "@lando/container-runtime/applied-state";
-import { Context, Effect, Layer, Result, Schema } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
-import { GlobalConfigSources } from "../services/config.ts";
-
+import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
+import {
+  hasResourceOwnershipRecords,
+  listResourceOwnershipRecords,
+} from "@lando/container-runtime/provider-assembly";
+import { redactProviderError } from "@lando/redaction/provider-error";
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   NoProviderInstalledError,
   PluginDescriptorMismatchError,
   ProviderUnavailableError,
 } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { AbsolutePath, type AppPlan, type PluginManifest, ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlanBase,
+  type AppRef,
+  type PluginManifest,
+  ProviderId,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
+  type AppliedPlanLookup,
   ConfigService,
   ContainerHelperAssets,
   Downloader,
@@ -19,26 +31,51 @@ import {
   ManagedFileService,
   PathsService,
   PluginRegistry,
+  type PruneAppliedPlanTarget,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
 import { bundledPluginModules } from "../composition.ts";
 import { makePublishRender } from "../lifecycle/publish-render.ts";
+import { pendingStartAtRoot } from "../operations/accelerated-start-record.ts";
+import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
+import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
+import { GlobalConfigSources } from "../services/config.ts";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
+import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { TeardownProvider } from "./app-placement.ts";
 import {
   observeProviderRuntime,
   resolveAppliedPlanEvidence,
   resolveTeardownEvidence,
 } from "./applied-state-resolution.ts";
-import { redactProviderError } from "./error-redaction.ts";
+import { EngineRecords, makeEngineRecords } from "./engine-records.ts";
 import { hostProviderId } from "./host-provider.ts";
 import { makeProviderFactory } from "./make-provider.ts";
 import { makeAppliedStateProvider } from "./registry-evidence.ts";
+
+const isPluginModule = (candidate: unknown): candidate is LandoPluginModule =>
+  typeof candidate === "object" &&
+  candidate !== null &&
+  "name" in candidate &&
+  typeof candidate.name === "string" &&
+  "manifest" in candidate &&
+  typeof candidate.manifest === "object" &&
+  candidate.manifest !== null &&
+  (!("runtimeProviders" in candidate) || candidate.runtimeProviders instanceof Map);
+
+const extractPluginModule = (raw: unknown): LandoPluginModule | undefined => {
+  if (isPluginModule(raw)) return raw;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  if ("default" in raw && isPluginModule(raw.default)) return raw.default;
+  if ("plugin" in raw && isPluginModule(raw.plugin)) return raw.plugin;
+  return undefined;
+};
 
 const manifestProviderIds = (manifest: PluginManifest): ReadonlyArray<ProviderId> =>
   (manifest.contributes?.providers ?? []).map((entry) =>
@@ -52,7 +89,7 @@ const toProviderUnavailable = (cause: unknown) =>
     message: "Unable to list runtime provider plugins.",
     cause,
     remediation:
-      "Run lando plugin:list and repair the provider plugin manifest or import reported by the cause before retrying.",
+      "Run lando doctor and repair the provider plugin manifest or import reported by the cause before retrying.",
   });
 
 export const makeRuntimeProviderRegistry = (
@@ -61,19 +98,22 @@ export const makeRuntimeProviderRegistry = (
 ) => {
   const capabilityIndex = makePluginCapabilityIndex(modules);
 
-  return Layer.effect(
-    RuntimeProviderRegistry,
+  return Layer.unwrap(
     Effect.gen(function* () {
       const configService = yield* ConfigService;
       const captured = yield* Effect.serviceOption(GlobalConfigSources);
+      const graph = yield* Effect.serviceOption(PluginContributionGraph);
       const pluginRegistry = yield* PluginRegistry;
       const eventService = yield* Effect.serviceOption(EventService);
       const downloader = yield* Downloader;
       const containerHelperAssets = yield* ContainerHelperAssets;
       const managedFileService = yield* ManagedFileService;
       const paths = yield* PathsService;
+      const capturedEnv = yield* resolveScopedHostEnv(
+        captured._tag === "Some" ? captured.value.env : undefined,
+      );
       const redaction = yield* Effect.serviceOption(RedactionService);
-      const redactorOptions = { sourceEnv: { ...process.env } };
+      const redactorOptions = { sourceEnv: { ...(capturedEnv ?? process.env) } };
       const errorRedactor =
         redaction._tag === "Some"
           ? yield* redaction.value.forProfile("secrets", redactorOptions)
@@ -81,10 +121,26 @@ export const makeRuntimeProviderRegistry = (
       const redactFailure = (error: ProviderUnavailableError) => redactProviderError(error, errorRedactor);
       const appPlanSanitizer = yield* AppPlanSanitizer;
       const stateStore = yield* StateStore;
+      const journalSlots = Effect.fnUntraced(function* (root: AbsolutePath) {
+        const reads = yield* Effect.forEach(["user", "global", "scratch"] as const, (kind) =>
+          stateStore.open(pendingStartAtRoot(kind, root)).pipe(
+            Effect.flatMap((bucket) => bucket.get),
+            Effect.result,
+          ),
+        );
+        return reads.flatMap((read) =>
+          Result.isSuccess(read) &&
+          read.success !== null &&
+          read.success.appRoot === root &&
+          read.success.phase !== "completed"
+            ? [{ provider: read.success.providerId, id: AppId.make(read.success.appId) }]
+            : [],
+        );
+      });
       const httpClient = yield* HttpClient.HttpClient;
 
       const providerManifests = pluginRegistry.list.pipe(
-        Effect.mapError((cause) => redactFailure(toProviderUnavailable(cause))),
+        mapFailures((cause) => redactFailure(toProviderUnavailable(cause))),
       );
       const providerIds = providerManifests.pipe(
         Effect.map((manifests) => manifests.flatMap(manifestProviderIds)),
@@ -111,29 +167,84 @@ export const makeRuntimeProviderRegistry = (
           );
         }
 
-        if (Result.isFailure(capabilityIndex)) return yield* Effect.die(capabilityIndex.failure);
-        const contribution = capabilityIndex.success.runtimeProviders.get(providerId);
-        const module = modules.find(
-          (candidate) => candidate.runtimeProviders?.get(providerId) === contribution,
-        );
+        let module: LandoPluginModule | undefined;
+        let contribution: ReturnType<NonNullable<LandoPluginModule["runtimeProviders"]>["get"]>;
+        const graphPlugin = Option.isSome(graph)
+          ? graph.value.plugins.find((entry) => entry.manifest.name === manifest.name)
+          : undefined;
+        if (graphPlugin !== undefined) {
+          if (graphPlugin.loadFailure !== undefined) {
+            return yield* Effect.fail(
+              redactFailure(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "load-contribution",
+                  message: graphPlugin.loadFailure.message,
+                  remediation: graphPlugin.loadFailure.remediation,
+                  cause: graphPlugin.loadFailure,
+                }),
+              ),
+            );
+          }
+          module =
+            graphPlugin.entry ??
+            ("module" in graphPlugin ? extractPluginModule(graphPlugin.module) : undefined);
+          contribution = module?.runtimeProviders?.get(providerId);
+        } else {
+          if (Result.isFailure(capabilityIndex)) return yield* Effect.die(capabilityIndex.failure);
+          contribution = capabilityIndex.success.runtimeProviders.get(providerId);
+          module = modules.find((candidate) => candidate.runtimeProviders?.get(providerId) === contribution);
+        }
         if (contribution === undefined || module === undefined) {
-          const manifestModule = modules.find((candidate) => candidate.name === manifest.name);
-          return yield* Effect.die(
-            new PluginDescriptorMismatchError({
-              pluginName: manifest.name,
-              kind: "providers",
-              declared: [providerIdText],
-              provided: [...(manifestModule?.runtimeProviders?.keys() ?? [])].map(String),
-              message: `Plugin ${manifest.name} manifest and descriptor disagree for providers.`,
-              remediation: `Align ${manifest.name}'s manifest providers ids with its descriptor providers ids.`,
-            }),
+          const manifestModule = module ?? modules.find((candidate) => candidate.name === manifest.name);
+          const mismatch = new PluginDescriptorMismatchError({
+            pluginName: manifest.name,
+            kind: "providers",
+            declared: [providerIdText],
+            provided: [...(manifestModule?.runtimeProviders?.keys() ?? [])].map(String),
+            message: `Plugin ${manifest.name} manifest and descriptor disagree for providers.`,
+            remediation: `Align ${manifest.name}'s manifest providers ids with its descriptor providers ids.`,
+          });
+          if (
+            graphPlugin?.source === "user" ||
+            graphPlugin?.source === "system" ||
+            graphPlugin?.source === "app"
+          ) {
+            return yield* Effect.fail(
+              redactFailure(
+                new ProviderUnavailableError({
+                  providerId: providerIdText,
+                  operation: "load-contribution",
+                  message: `Plugin ${manifest.name} declares runtime provider ${providerIdText} in its manifest but does not export a matching runtimeProviders contribution.`,
+                  remediation: `Align ${manifest.name}'s manifest providers ids with its exported runtimeProviders map, or disable/reinstall ${manifest.name}.`,
+                  cause: mismatch,
+                }),
+              ),
+            );
+          }
+          return yield* Effect.die(mismatch);
+        }
+
+        if (
+          typeof contribution.appliedStateInventory !== "function" ||
+          typeof contribution.readAppliedPlanStrict !== "function"
+        ) {
+          return yield* Effect.fail(
+            redactFailure(
+              new ProviderUnavailableError({
+                providerId,
+                operation: "load-contribution",
+                message: `Runtime provider ${providerId} does not implement the required applied-state inventory and strict read callbacks.`,
+                remediation: `Update the ${module.name} plugin to a version that implements appliedStateInventory and readAppliedPlanStrict.`,
+              }),
+            ),
           );
         }
 
         const pluginStateRoot = yield* Schema.decodeUnknownEffect(AbsolutePath)(
           paths.pluginStateDir(module.name),
         ).pipe(
-          Effect.mapError(
+          mapFailures(
             (cause) =>
               new ProviderUnavailableError({
                 providerId: providerIdText,
@@ -143,7 +254,7 @@ export const makeRuntimeProviderRegistry = (
                 cause,
               }),
           ),
-          Effect.mapError(redactFailure),
+          mapFailures(redactFailure),
         );
         const publishRender =
           eventService._tag === "Some" && redaction._tag === "Some"
@@ -159,22 +270,46 @@ export const makeRuntimeProviderRegistry = (
           ...(publishRender === undefined ? {} : { publishRender }),
         });
         const resourceOwnership = contribution.resourceOwnership;
+        const pruneAppliedPlan = contribution.pruneAppliedPlan;
         return {
           contribution: {
             ...contribution,
-            appliedPlans: (ctx) => contribution.appliedPlans(ctx).pipe(Effect.mapError(redactFailure)),
+            appliedStateInventory: (ctx, scope?) =>
+              contribution
+                .appliedStateInventory(ctx, scope)
+                .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
+            readAppliedPlanStrict: (ctx, appId) =>
+              contribution
+                .readAppliedPlanStrict(ctx, appId)
+                .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
+            ...(pruneAppliedPlan === undefined
+              ? {}
+              : {
+                  pruneAppliedPlan: (ctx, target) =>
+                    pruneAppliedPlan
+                      .call(contribution, ctx, target)
+                      .pipe(
+                        mapFailures((error) =>
+                          error._tag === "StateStoreError"
+                            ? error
+                            : redactProviderError(error, errorRedactor),
+                        ),
+                      ),
+                }),
             ...(resourceOwnership === undefined
               ? {}
               : {
                   resourceOwnership: (ctx, root) =>
-                    resourceOwnership.call(contribution, ctx, root).pipe(Effect.mapError(redactFailure)),
+                    resourceOwnership.call(contribution, ctx, root).pipe(mapFailures(redactFailure)),
                 }),
           } satisfies typeof contribution,
           context,
+          pluginStateRoot,
         };
       });
 
       const makeProvider = makeProviderFactory({
+        hostProbeRunners: yield* captureHostProbeRunners,
         paths,
         downloader,
         containerHelperAssets,
@@ -183,9 +318,11 @@ export const makeRuntimeProviderRegistry = (
         redaction,
         privateFileAccess,
         errorRedactor,
+        errorRedactorEnv: redactorOptions.sourceEnv,
+        ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 
-      const providerFor = (providerId: ProviderId, desired?: AppPlan) =>
+      const providerFor = (providerId: ProviderId, desired?: AppPlanBase) =>
         contributionFor(providerId).pipe(Effect.flatMap((descriptor) => makeProvider(descriptor, desired)));
 
       const activeProvider = Effect.flatMap(configuredProviderId, providerFor);
@@ -199,58 +336,144 @@ export const makeRuntimeProviderRegistry = (
           (id) =>
             contributionFor(id).pipe(
               Effect.flatMap((descriptor) =>
-                makeAppliedStateProvider(id, descriptor, { makeProvider, paths }),
+                makeAppliedStateProvider(id, descriptor, { makeProvider, paths }).pipe(
+                  Effect.map((provider) => ({ ...provider, journalSlots })),
+                ),
               ),
             ),
         );
       });
 
-      const resolveAppliedPlan = Effect.fn("RuntimeProviderRegistry.resolveAppliedPlan")(
-        (root: AbsolutePath) =>
-          appliedStateProviders.pipe(
-            Effect.flatMap((providers) => resolveAppliedPlanEvidence(root, providers)),
-          ),
-      );
-
-      const resolveTeardown = Effect.fn("RuntimeProviderRegistry.resolveTeardownEvidence")(
-        (root: AbsolutePath) =>
-          appliedStateProviders.pipe(Effect.flatMap((providers) => resolveTeardownEvidence(root, providers))),
-      );
-
-      return RuntimeProviderRegistry.of({
-        assertAppliedStateReadable: Effect.fn("RuntimeProviderRegistry.assertAppliedStateReadable")(
-          function* (plan) {
-            const { contribution, context } = yield* contributionFor(plan.provider);
-            if (contribution.appliedStateInventory === undefined) return;
-            const inventory = yield* contribution
-              .appliedStateInventory(context)
-              .pipe(Effect.provideService(PathsService, paths));
-            const issue = inventory.unreadable.find(
-              (entry) => entry.appId === undefined || entry.appId === plan.id,
-            );
-            if (issue !== undefined)
-              return yield* Effect.fail(
-                unreadableAppliedStateError({
-                  providerId: plan.provider,
-                  path: issue.path,
-                  layout: issue.appId === undefined ? "record" : "per-app",
-                }),
-              );
-          },
+      const currentDataRoot = canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
+        mapFailures(
+          (cause) =>
+            new ProviderUnavailableError({
+              providerId: "runtime",
+              operation: "data-root",
+              message: "Cannot establish the current Lando data root.",
+              remediation: "Restore access to the configured Lando data root before retrying cleanup.",
+              cause,
+            }),
         ),
-        list: providerIds,
-        appliedPlansFor: Effect.fn("RuntimeProviderRegistry.appliedPlansFor")(function* (root) {
-          const ids = yield* providerIds;
-          const plans = yield* Effect.forEach(ids, (id) =>
-            contributionFor(id).pipe(
-              Effect.flatMap(({ contribution, context }) => contribution.appliedPlans(context)),
-              Effect.provideService(PathsService, paths),
-            ),
-          );
-          return plans.flat().filter((plan) => plan.identity?.appRoot === root);
+      );
+
+      const resolveAppliedPlan = Effect.fn("RuntimeProviderRegistry.resolveAppliedPlan")(function* (
+        root: AbsolutePath,
+        app?: Pick<AppRef, "kind" | "id">,
+        lookup?: AppliedPlanLookup,
+      ) {
+        return yield* resolveAppliedPlanEvidence(
+          root,
+          yield* appliedStateProviders,
+          app,
+          lookup,
+          yield* currentDataRoot,
+        );
+      });
+
+      const resolveTeardown = Effect.fn("RuntimeProviderRegistry.resolveTeardownEvidence")(function* (
+        root: AbsolutePath,
+        app?: Pick<AppRef, "kind" | "id">,
+      ) {
+        return yield* resolveTeardownEvidence(
+          root,
+          yield* appliedStateProviders,
+          app,
+          yield* currentDataRoot,
+        );
+      });
+
+      const registry = RuntimeProviderRegistry.of({
+        appliedStateInventory: Effect.fn("RuntimeProviderRegistry.appliedStateInventory")(function* (
+          providerId: ProviderId,
+        ) {
+          const { contribution, context } = yield* contributionFor(providerId);
+          return yield* contribution
+            .appliedStateInventory(context)
+            .pipe(Effect.provideService(PathsService, paths));
         }),
-        capabilities: Effect.map(activeProvider, (provider) => provider.capabilities),
-        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlan | ProviderId) {
+        readAppliedPlanStrict: Effect.fn("RuntimeProviderRegistry.readAppliedPlanStrict")(function* ({
+          id,
+          provider,
+        }) {
+          const { contribution, context } = yield* contributionFor(provider);
+          return yield* contribution
+            .readAppliedPlanStrict(context, id)
+            .pipe(Effect.provideService(PathsService, paths));
+        }),
+        pruneAppliedPlan: Effect.fn("RuntimeProviderRegistry.pruneAppliedPlan")(function* (
+          providerId: ProviderId,
+          target: PruneAppliedPlanTarget,
+        ) {
+          const { contribution, context } = yield* contributionFor(providerId);
+          if (contribution.pruneAppliedPlan === undefined) return { status: "kept" as const };
+          return yield* contribution.pruneAppliedPlan(context, target);
+        }),
+        list: providerIds,
+        hasRecordedOwnership: Effect.fn("RuntimeProviderRegistry.hasRecordedOwnership")((id: ProviderId) =>
+          contributionFor(id).pipe(
+            Effect.flatMap(({ pluginStateRoot }) =>
+              hasResourceOwnershipRecords(id, pluginStateRoot).pipe(mapFailures(redactFailure)),
+            ),
+          ),
+        ),
+        listResourceOwnership: Effect.fn("RuntimeProviderRegistry.listResourceOwnership")((id: ProviderId) =>
+          contributionFor(id).pipe(
+            Effect.flatMap(({ context, pluginStateRoot }) =>
+              listResourceOwnershipRecords(id, pluginStateRoot, context.stateStore).pipe(
+                mapFailures(redactFailure),
+              ),
+            ),
+          ),
+        ),
+        appliedPlansFor: Effect.fn("RuntimeProviderRegistry.appliedPlansFor")(function* (
+          root: AbsolutePath,
+          options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
+        ) {
+          const providerId = options?.providerId;
+          const scope = options?.appId === undefined ? undefined : { appId: options.appId };
+          const ids = providerId === undefined ? yield* providerIds : [providerId];
+          const recordedSlots = yield* Effect.cached(journalSlots(root));
+          const plans = yield* Effect.forEach(
+            ids,
+            Effect.fnUntraced(function* (id) {
+              const { contribution, context } = yield* contributionFor(id);
+              const inventory = yield* contribution
+                .appliedStateInventory(context, scope)
+                .pipe(Effect.provideService(PathsService, paths));
+              const matching = inventory.plans.filter(
+                (plan) =>
+                  plan.provider === id &&
+                  plan.identity?.appRoot === root &&
+                  (scope === undefined || plan.id === scope.appId),
+              );
+              if (options?.observe === true || inventory.unreadable.length === 0) return matching;
+              const ownership = yield* contribution.resourceOwnership?.(context, root) ??
+                Effect.succeed(undefined);
+              const owned =
+                ownership?.appRoot === root &&
+                ownership.providerId === id &&
+                ownership.ownerKey === appIdentityKey("owner", root)
+                  ? ownership.appIds
+                  : [];
+              const pending = (yield* recordedSlots).filter((slot) => slot.provider === id);
+              for (const appId of new Set([
+                ...owned,
+                ...matching.map((plan) => plan.id),
+                ...pending.map((slot) => slot.id),
+              ])) {
+                const issue = inventory.unreadable.find((entry) => inventoryProtectsApp(entry, appId));
+                if (issue !== undefined)
+                  return yield* Effect.fail(
+                    redactProviderError(protectedSlotError(id, issue, appId), errorRedactor),
+                  );
+              }
+              return matching;
+            }),
+          );
+          return plans.flat();
+        }),
+        select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlanBase | ProviderId) {
           if (target === undefined) return yield* activeProvider;
           if (typeof target === "string") return yield* providerFor(target);
           return yield* providerFor(target.provider, target);
@@ -268,6 +491,15 @@ export const makeRuntimeProviderRegistry = (
         resolveTeardownEvidence: resolveTeardown,
         observeRuntime: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
       });
+      // The records service shares this closure so one layer build evaluates each provider once.
+      const engineRecords = makeEngineRecords({
+        providers: appliedStateProviders,
+        observeProviders: appliedStateProviders.pipe(Effect.flatMap(observeProviderRuntime)),
+      });
+      return Layer.mergeAll(
+        Layer.succeed(RuntimeProviderRegistry, registry),
+        Layer.succeed(EngineRecords, engineRecords),
+      );
     }),
   );
 };

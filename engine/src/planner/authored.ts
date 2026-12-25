@@ -1,12 +1,35 @@
+import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
+import {
+  dockerfileBody,
+  isDockerFrontend,
+  syntaxFrontend,
+} from "@lando/container-runtime/dockerfile-frontend";
+import { mapFailures } from "@lando/sdk/command-result";
+import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
+import {
+  type LandofileShape,
+  type ServiceConfig,
+  canonicalSqlitePath,
+  isValidImageReference,
+  sameImageReference,
+  serviceAppMount,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { Effect } from "effect";
-
-import { LandofileValidationError } from "@lando/sdk/errors";
-import type { ServiceConfig, ServicePlan } from "@lando/sdk/schema";
-
+import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
 import { mergeComposeKnobs } from "../services/compose-knobs.ts";
+import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
+import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
+import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
+import type { MountAuthoringContext } from "./authored-mount-entry.ts";
+import { compileAuthoredMounts } from "./authored-mounts.ts";
+import { applyAuthoredHealthcheck } from "./authored-probes.ts";
+import { compileSecretFiles } from "./authored-secret-files.ts";
+import { resolveServiceDotenv } from "./dotenv.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
   mergeComposeExtension,
@@ -15,9 +38,14 @@ import {
   serviceFeatureExtension,
   toAppFeatureDraft,
 } from "./extensions.ts";
+import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
+import { servicePullPolicy } from "./pull-policy.ts";
+import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
+
+export { applyAuthoredHealthcheck } from "./authored-probes.ts";
 
 export const validateAuthoredAppMount = (
   service: ServiceConfig,
@@ -46,46 +74,98 @@ export const validateAuthoredAppMount = (
   });
 };
 
-export const applyAuthoredHealthcheck = (servicePlan: ServicePlan, service: ServiceConfig): ServicePlan => {
-  const authored = service.healthcheck;
-  if (authored === undefined) return servicePlan;
-  const existing = servicePlan.healthcheck;
-  if (authored === false)
-    return {
-      ...servicePlan,
-      readiness: { kind: "none", intervalSeconds: 10, timeoutSeconds: 5, retries: 5 },
-      healthcheck: {
-        kind: "none",
-        intervalSeconds: existing?.intervalSeconds ?? 10,
-        timeoutSeconds: existing?.timeoutSeconds ?? 5,
-        retries: existing?.retries ?? 5,
-      },
-    };
-  const command = authored.command ?? existing?.command;
-  const url = authored.url ?? existing?.url;
-  const port = authored.port ?? existing?.port;
-  const startPeriodSeconds = authored.startPeriodSeconds ?? existing?.startPeriodSeconds;
-  const merged: ServicePlan["healthcheck"] = {
-    kind: authored.kind ?? existing?.kind ?? "command",
-    intervalSeconds: authored.intervalSeconds ?? existing?.intervalSeconds ?? 10,
-    timeoutSeconds: authored.timeoutSeconds ?? existing?.timeoutSeconds ?? 5,
-    retries: authored.retries ?? existing?.retries ?? 5,
-    ...(command !== undefined ? { command } : {}),
-    ...(url !== undefined ? { url } : {}),
-    ...(port !== undefined ? { port } : {}),
-    ...(startPeriodSeconds !== undefined ? { startPeriodSeconds } : {}),
-    ...(authored.command === undefined && existing?.target !== undefined ? { target: existing.target } : {}),
-  };
-  if (merged.kind === "command" && merged.command === undefined) return servicePlan;
-  return { ...servicePlan, healthcheck: merged, readiness: merged };
-};
+export const applyAuthoredSqlite = Effect.fnUntraced(function* (
+  servicePlan: PreFinalizationServicePlan,
+  service: ServiceConfig,
+  appRoot: string,
+): Effect.fn.Return<PreFinalizationServicePlan, LandofileValidationError> {
+  if (service.sqlite === undefined) return servicePlan;
+  const conflict = servicePlan.connection !== undefined || servicePlan.nonSqlCreds !== undefined;
+  if (conflict || serviceAppMount(servicePlan) === undefined) {
+    const message = conflict
+      ? "SQLite cannot coexist with database connections or non-SQL credentials."
+      : "SQLite requires an app mount on the service.";
+    const suggestion = conflict
+      ? "Move sqlite to a separate app service without published credentials."
+      : "Enable an app mount on this service, or move sqlite to a service that mounts the app.";
+    return yield* Effect.fail(
+      new LandofileValidationError({
+        message,
+        file: appRoot,
+        remediation: suggestion,
+        issues: [{ ...validationIssue(["services", servicePlan.name, "sqlite"], message), suggestion }],
+      }),
+    );
+  }
+  const { connection: _connection, nonSqlCreds: _nonSqlCreds, ...filePlan } = servicePlan;
+  return { ...filePlan, sqlite: { path: canonicalSqlitePath(service.sqlite.path) } };
+});
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 
+const hasDockerfileFrom = (inline: string): boolean => {
+  const source = dockerfileBody(inline);
+  // Another syntax frontend defines its own grammar, which may not have FROM.
+  const frontend = syntaxFrontend(source);
+  if (frontend !== undefined && !isDockerFrontend(frontend)) return true;
+  const backtickEscape =
+    /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
+      source,
+    );
+  const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;
+  const instructions = source.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
+  // This is an instruction-presence check, not a parser. Ambiguous heredoc lines stay builder-owned.
+  return /^[ \t]*FROM[ \t]+\S/imu.test(instructions);
+};
+
+/** Validate materialized build text before a cached plan can bypass authored checks. */
+export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
+  services: readonly ResolvedService[],
+  file: string,
+): Effect.fn.Return<void, LandofileValidationError> {
+  const missing = services.flatMap(({ name, service: { build } }) => {
+    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) return [];
+    const inline = build.dockerfileInline;
+    if (hasDockerfileFrom(inline)) return [];
+    const ref = inline.trim();
+    const image = isValidImageReference(ref) ? `image: ${ref}` : undefined;
+    const message =
+      image === undefined
+        ? "The inline Dockerfile has no FROM instruction."
+        : `The inline Dockerfile has no FROM instruction. Use ${image} to run that image directly.`;
+    const remediation =
+      image === undefined
+        ? "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."
+        : `Set ${image} on the service. Remove its build block, or keep only artifact, prepare, and app steps.`;
+    return [{ name, message, remediation }];
+  });
+  const [first, ...others] = missing;
+  if (first === undefined) return;
+  return yield* new LandofileValidationError({
+    message:
+      others.length === 0
+        ? first.message
+        : `The inline Dockerfiles of these services have no FROM instruction: ${missing.map(({ name }) => name).join(", ")}.`,
+    file,
+    remediation:
+      others.length === 0
+        ? first.remediation
+        : "Fix each listed service: name a base image with FROM, or use image.",
+    issues: missing.map(({ name, message, remediation }) => ({
+      ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
+      rule: "landofile.validation",
+      reason: "build.dockerfile-missing-from",
+    })),
+  });
+});
+
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
+  readonly landofilePath?: string;
+  readonly landofile: Pick<LandofileShape, "secrets">;
   readonly resolvedServices: ReadonlyArray<ResolvedService>;
-  readonly appRoot: string;
+  readonly mountContext: Omit<MountAuthoringContext, "serviceName">;
 }): Effect.fn.Return<ReadonlyArray<PlannedServiceDraft>, LandofileValidationError> {
+  const { appRoot } = input.mountContext;
   const plannedServiceDrafts: PlannedServiceDraft[] = [];
   for (const {
     name,
@@ -94,6 +174,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     serviceType,
     resolution,
     logSources,
+    plannedPort,
     prepared,
     endpointContributions,
     applicationConfigs,
@@ -101,33 +182,122 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     resolvedArtifactTag,
     configSourceInputs,
   } of input.resolvedServices) {
+    const extensionError = validateAuthoredProviderExtensions({
+      appRoot,
+      serviceName: name,
+      providers: service.providers,
+    });
+    if (extensionError !== undefined) return yield* extensionError;
+    const mounts = compileAuthoredMounts(
+      { ...input.mountContext, serviceName: name },
+      resolution.normalizedConfig,
+      service.storage,
+    );
+    if (mounts instanceof LandofileValidationError) return yield* Effect.fail(mounts);
     const composition = yield* applyPreparedService({
       prepared,
       endpointContributions,
       applicationConfigs,
+      authoredMounts: mounts.mounts,
+      ...(service.extraArgs?.length
+        ? { launcherFeatures: new Set(resolution.features.map((feature) => feature.id)) }
+        : {}),
     }).pipe(
-      Effect.mapError((error) =>
-        servicePlanError(
-          input.appRoot,
-          name,
-          error.cause instanceof LandofileValidationError ? error.cause : error,
-        ),
+      mapFailures((error) =>
+        servicePlanError({
+          appRoot,
+          serviceName: name,
+          cause: error.cause instanceof LandofileValidationError ? error.cause : error,
+        }),
       ),
     );
+    const extraArgsProcess = yield* appendExtraArgs({
+      location: { name, file: input.landofilePath ?? appRoot },
+      config: service,
+      type: serviceType,
+      process: composition.plan,
+      launcher: composition.extraArgsLauncher,
+    });
+    const processPlan =
+      extraArgsProcess === undefined
+        ? composition.plan
+        : { ...composition.plan, command: extraArgsProcess.command };
+    const dataVersionProcess = dataVersionProcessWithExtraArgs(
+      composition.dataVersionProcess,
+      composition.plan,
+      extraArgsProcess,
+    );
     const authoredServicePlanWithoutLabels = applyAuthoredDependencies(
-      applyAuthoredHealthcheck(composition.plan, service),
+      yield* applyAuthoredSqlite(applyAuthoredHealthcheck(processPlan, service), service, appRoot),
       service,
     );
-    const authoredServicePlan = mergeComposeKnobs(
+    const mergedServicePlan = mergeComposeKnobs(
       mergeComposeExtension(authoredServicePlanWithoutLabels, service),
       service,
     );
+    const source = mergedServicePlan.artifact;
+    const family = resolution.connection?.family;
+    const catalogRefs =
+      resolvedArtifactTag === undefined ? Object.values(serviceType.artifacts ?? {}) : [resolvedArtifactTag];
+    const catalog =
+      source?.kind === "ref" &&
+      family !== undefined &&
+      (serviceType.id === family ||
+        (resolvedArtifactTag !== undefined && serviceType.id.split(":", 1)[0] === family)) &&
+      catalogRefs.some(
+        (ref) =>
+          sameImageReference(ref, source.ref) &&
+          (service.image === undefined || sameImageReference(ref, service.image)),
+      ) &&
+      service.command === undefined &&
+      service.entrypoint === undefined &&
+      service.config === undefined &&
+      service.build === undefined &&
+      extraArgsProcess === undefined &&
+      !service.storage?.length &&
+      !Object.keys(service.environment ?? {}).some((key) =>
+        /^(?:PGDATA|POSTGRES_(?:HOST_AUTH_METHOD|INITDB_ARGS)|(?:MYSQL|MARIADB)_(?:ALLOW_EMPTY|RANDOM_ROOT|.*_FILE)|MONGO_INITDB_.*_FILE)$/u.test(
+          key,
+        ),
+      );
+    const authoredServicePlan = catalog
+      ? {
+          ...mergedServicePlan,
+          extensions: { ...mergedServicePlan.extensions, [catalogDatabaseKey]: source.ref },
+        }
+      : mergedServicePlan;
+    const dotenv =
+      service.dotenv === undefined
+        ? undefined
+        : yield* resolveServiceDotenv({
+            landofilePath: input.landofilePath ?? appRoot,
+            name,
+            config: service.dotenv,
+          });
+    const secretFiles = compileSecretFiles(
+      { appRoot, serviceName: name },
+      input.landofile.secrets,
+      service.secrets,
+    );
+    if (secretFiles instanceof LandofileValidationError) return yield* secretFiles;
     const build = service.build;
+    const buildSecrets = compileBuildSecrets({ appRoot, serviceName: name }, input.landofile.secrets, build);
+    if (buildSecrets instanceof LandofileValidationError) return yield* buildSecrets;
+    const sourceConflict = authoredSourceConflict({
+      file: input.landofilePath ?? appRoot,
+      serviceName: name,
+      artifact: build?.artifact,
+    });
+    if (sourceConflict !== undefined) return yield* sourceConflict;
+    const composeArtifact =
+      build !== undefined && isComposeBuild(build) ? composeBuildToArtifact(build, appRoot) : undefined;
     const authoredArtifact =
-      build !== undefined && isComposeBuild(build) ? composeBuildToArtifact(build, input.appRoot) : undefined;
-    const artifactScripts = authoredArtifact === undefined ? normalizeBuildScripts(build?.artifact) : [];
-    const appScripts = authoredArtifact === undefined ? normalizeBuildScripts(build?.app) : [];
-    const servicePlan: ServicePlan =
+      composeArtifact ??
+      (service.image === undefined ? undefined : { kind: "ref" as const, ref: service.image });
+    const artifactScripts = normalizeBuildScripts(build?.artifact);
+    const appScripts = normalizeBuildScripts(build?.app);
+    const prepareScripts = normalizeBuildScripts(build?.prepare);
+    const servicePlan: PreFinalizationServicePlan =
       artifactScripts.length === 0 && appScripts.length === 0
         ? authoredServicePlan
         : {
@@ -139,26 +309,52 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
                 buildSteps: [
                   ...serviceFeatureBuildSteps(authoredServicePlan.extensions),
                   ...artifactScripts.map((script, index) => ({
-                    id: `authored-artifact:${index + 1}`,
+                    id: `${AUTHORED_BUILD_STEP_PREFIX}artifact:${index + 1}`,
                     phase: "build" as const,
-                    command: ["sh", "-lc", script.run],
+                    command: ["sh", "-c", script.run],
                     ...(script.user === undefined ? {} : { user: script.user }),
+                    ...(script.sources === undefined
+                      ? {}
+                      : { acquisitions: authoredGitAcquisitions(script.sources, index + 1) }),
                   })),
                   ...appScripts.map((script, index) => ({
-                    id: `authored-app:${index + 1}`,
+                    id: `${AUTHORED_BUILD_STEP_PREFIX}app:${index + 1}`,
                     phase: "app" as const,
-                    command: { command: ["sh", "-lc", script.run] },
+                    command: { command: ["sh", "-c", script.run] },
                     ...(script.user === undefined ? {} : { user: script.user }),
                   })),
                 ],
               },
             },
           };
+    // App-feature drafts carry original declarations, not synthesized publications.
+    const draft = toAppFeatureDraft({
+      name,
+      servicePlan: { ...servicePlan, endpoints: composition.endpointContributions },
+      serviceResolution: resolution,
+      featureIds: composition.featureIds,
+      primary: prepared.facts.base.primary,
+    });
+    if (draft instanceof ServiceFeatureError)
+      return yield* servicePlanError({ appRoot, serviceName: name, cause: draft });
     plannedServiceDrafts.push({
       name,
+      ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),
+      ...(dataVersionProcess === undefined ? {} : { dataVersionProcess }),
+      // Recorded before composition is finalized: the author's command, not a
+      // catalog default, and not whatever a feature writes afterwards.
+      ...(service.command === undefined
+        ? {}
+        : { authoredCommand: { runsAs: "command", argv: resolution.normalizedConfig.command } }),
+      dependencyEnvironments: composition.dependencyEnvironments,
+      ...(prepareScripts.length === 0 ? {} : { buildPrepare: prepareScripts }),
+      ...(composition.routeHostnameEnv.length === 0
+        ? {}
+        : { routeHostnameEnv: composition.routeHostnameEnv }),
       authoredStorage: service.storage,
       hostnames: service.hostnames ?? [],
       authoredArtifact,
+      pullPolicy: servicePullPolicy(service),
       authored,
       homeIntent: serviceHomeIntent({
         service: {
@@ -171,14 +367,13 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
         identity: serviceType.identity,
         pinnedArtifactTag: resolvedArtifactTag,
       }),
-      // App-feature drafts carry original declarations, not synthesized publications.
-      draft: toAppFeatureDraft(
-        name,
-        { ...servicePlan, endpoints: composition.endpointContributions },
-        resolution,
-        composition.featureIds,
-      ),
+      draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },
       logSources,
+      plannedPort,
+      keyValueEndpoint: resolution.keyValueEndpoint,
+      ...(dotenv === undefined ? {} : { dotenv }),
+      ...(secretFiles.length === 0 ? {} : { secretFiles }),
+      ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
       extensions:
         configSourceInputs.length === 0

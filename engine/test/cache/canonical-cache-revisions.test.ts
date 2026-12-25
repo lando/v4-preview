@@ -5,40 +5,30 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serialize } from "node:v8";
 import { AbsolutePath, AppId, AppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { readCachedAppPlan } from "../../src/cache/app-plan.ts";
+import { decodeAppCommandIndex } from "../../src/cache/command-index.ts";
 import {
   readFreshAppCommandCacheForCwd,
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
-import { decodeAppCommandIndex, decodePluginCommandIndex } from "../../src/cache/command-index.ts";
 import { appPlanCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
 import { CORE_VERSION } from "../../src/version.ts";
 
-test.each([17, 18, 19, 28, 29, 30])("rejects matching revision-%i persisted plans", async (revision) => {
+test.each([17, 18, 19, 28, 29, 30])("rejects matching revision-%d persisted plans", async (revision) => {
   const cacheRoot = await mkdtemp(join(tmpdir(), "lando-canonical-plan-"));
   try {
     const appRoot = "/workspace/canonical-app";
     const appName = "canonical-app";
     const key = "matching-key";
-    const plan: AppPlan = {
-      valueModel: 1,
+    const plan: AppPlan = makeExecutableAppPlanFixture({
       id: AppId.make(appName),
       name: appName,
       slug: appName,
       root: AbsolutePath.make(appRoot),
       provider: ProviderId.make("lando"),
       services: {},
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-10-02T00:00:00Z"),
-        source: `${appRoot}/.lando.yml`,
-        runtime: 4,
-      },
-      extensions: {},
-    };
+    });
     const body = serialize({
       schemaVersion: revision,
       landoVersion: CORE_VERSION,
@@ -63,29 +53,25 @@ test.each([17, 18, 19, 28, 29, 30])("rejects matching revision-%i persisted plan
   }
 });
 
-for (const magic of ["LCAC", "LCPC"]) {
-  test(`rejects revision-3 ${magic} bytes when the old payload is otherwise valid`, () => {
-    const header = Buffer.alloc(12);
-    header.write(magic);
-    header.writeBigUInt64LE(3n, 4);
-    const bytes = Buffer.concat([
-      header,
-      serialize({
-        schemaVersion: 3,
-        landoVersion: CORE_VERSION,
-        appName: "app",
-        sourceFile: "/app/.lando.yml",
-        sourceMtimeMs: 0,
-        sourceSize: 0,
-        pluginNames: [],
-        generatedAtMs: 1,
-        entries: [],
-      }),
-    ]);
-    const decoded = magic === "LCAC" ? decodeAppCommandIndex(bytes) : decodePluginCommandIndex(bytes);
-    expect(decoded).toBeNull();
-  });
-}
+test("rejects revision-3 LCAC bytes when the old payload is otherwise valid", () => {
+  const header = Buffer.alloc(12);
+  header.write("LCAC");
+  header.writeBigUInt64LE(3n, 4);
+  const bytes = Buffer.concat([
+    header,
+    serialize({
+      schemaVersion: 3,
+      landoVersion: CORE_VERSION,
+      appName: "app",
+      sourceFile: "/app/.lando.yml",
+      sourceMtimeMs: 0,
+      sourceSize: 0,
+      generatedAtMs: 1,
+      entries: [],
+    }),
+  ]);
+  expect(decodeAppCommandIndex(bytes)).toBeNull();
+});
 
 test("fresh command reader rejects revision-3 artifacts without recomputing fingerprints", async () => {
   const cacheRoot = await mkdtemp(join(tmpdir(), "lando-canonical-command-"));
@@ -93,7 +79,16 @@ test("fresh command reader rejects revision-3 artifacts without recomputing fing
     const appRoot = join(cacheRoot, "app");
     await mkdir(appRoot);
     await writeFile(join(appRoot, ".lando.yml"), "name: app\n");
-    const entries = [{ id: "app:hello", summary: "Hello", hidden: false }];
+    const entries = [
+      {
+        id: "app:hello",
+        summary: "Hello",
+        _tag: "Ready" as const,
+        sourceKind: "tooling" as const,
+        visibility: "public" as const,
+        input: emptyToolingInput,
+      },
+    ];
     await Effect.runPromise(
       writeAppCommandCacheStrict({ cwd: appRoot, cacheRoot, landofile: { name: "app" }, entries }),
     );
@@ -112,3 +107,9 @@ test("fresh command reader rejects revision-3 artifacts without recomputing fing
     await rm(cacheRoot, { recursive: true, force: true });
   }
 });
+
+import { normalizeToolingInput as fixtureToolingInput } from "@lando/landofile/tooling-input-normalize";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Result as FixtureResult } from "effect";
+
+const emptyToolingInput = FixtureResult.getOrThrowWith(fixtureToolingInput("fixture", {}), (error) => error);

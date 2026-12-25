@@ -17,15 +17,16 @@ import {
 } from "@lando/sdk/schema";
 import {
   PathsService,
-  RuntimeProviderRegistry,
   type RuntimeProviderShape,
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { DateTime, Effect, Layer } from "effect";
 import { openSnapshot } from "../src/snapshot-catalog.ts";
+import { privateFileAccess } from "./private-file-access.ts";
 import { fixtureVolume } from "./support.ts";
 
 export const store = { app: AppId.make("catalog-app"), store: "database" };
@@ -94,12 +95,8 @@ const catalogFixture = async (root: string) => {
     ...overrides,
   });
   const recording = provider();
-  const registry = RuntimeProviderRegistry.of({
-    appliedPlansFor: () => Effect.succeed([]),
-    resolveAppliedPlan: () => Effect.succeed(undefined),
-    resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+  const registry = makeTestRuntimeProviderRegistry({
     list: Effect.succeed([ProviderId.make("A")]),
-    capabilities: Effect.succeed(recording.capabilities),
     select: (id) =>
       id === "A"
         ? Effect.succeed(recording)
@@ -113,11 +110,16 @@ const catalogFixture = async (root: string) => {
             }),
           ),
   });
-  const mover = (selected = recording, storage: StateStoreShape = stateStore, providers = registry) =>
+  const mover = (
+    selected = recording,
+    storage: StateStoreShape = stateStore,
+    providers = registry,
+    access: PrivateFileAccess = privateFileAccess,
+  ) =>
     makeDataMoverService(
       Effect.succeed(selected),
       { publish: () => Effect.void, redactText: (text) => text },
-      { paths, stateStore: storage, providerRegistry: providers },
+      { paths, stateStore: storage, providerRegistry: providers, privateFileAccess: access },
     );
   const info = (id = "snapshot"): SnapshotInfo => ({
     owner,

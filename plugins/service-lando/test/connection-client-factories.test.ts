@@ -4,7 +4,6 @@ import { serviceTypes } from "../src/index.ts";
 
 test.each([
   ["mysql", "mysql", "mysql", "MYSQL_PWD"],
-  ["mysql:8.4", "mysql", "mysql", "MYSQL_PWD"],
   ["mariadb", "mariadb", "mariadb", "MYSQL_PWD"],
   ["postgres", "postgres", "psql", "PGPASSWORD"],
   ["mongodb", "mongodb", "mongosh", "MONGO_URI"],
@@ -38,6 +37,11 @@ test.each([
     if (family !== "mssql") {
       expect(task?.cmd).toContain("applied-user");
       expect(task?.cmd).toContain("applied-db");
+    }
+    if (family === "mariadb") {
+      expect(task?.cmd).toContain("--skip-ssl-verify-server-cert");
+    } else {
+      expect(task?.cmd ?? []).not.toContain("--skip-ssl-verify-server-cert");
     }
   }
   expect(

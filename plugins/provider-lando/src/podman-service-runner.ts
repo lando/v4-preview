@@ -1,16 +1,28 @@
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname } from "node:path";
-
-import { Effect } from "effect";
-
+import {
+  isManagedPodmanLaunchStage,
+  isManagedPodmanSocketArg,
+  managedPodmanChildEnv,
+  managedPodmanScopeArgv,
+  managedPodmanScopeLauncherEnv,
+} from "@lando/container-runtime/podman/managed-invocation";
+import {
+  type ManagedRuntimeDirPreparation,
+  prepareManagedRuntimeDir,
+} from "@lando/container-runtime/podman/managed-runtime-dir";
+import { readProcessDescendant } from "@lando/container-runtime/podman/managed-status-io";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import type { PodmanServiceSpec } from "./podman-service-args.ts";
+import { isXdgRuntimeDirFailure } from "./rootless-preflight.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
-export { buildPodmanServiceArgs, type PodmanServiceSpec } from "./podman-service-args.ts";
+export { type PodmanServiceSpec, buildPodmanServiceArgs } from "./podman-service-args.ts";
 
 const launchRemediation =
   "The Lando runtime service failed to launch. Run `lando doctor` to inspect the runtime, then rerun the command; run `lando setup` if the runtime is not installed.";
@@ -47,19 +59,28 @@ const readPodmanServiceLogTailSync = (socketPath: string): string | undefined =>
 
 const stderrFromCause = (cause: unknown): string | undefined => {
   if (typeof cause !== "object" || cause === null || !("stderr" in cause)) return undefined;
-  const stderr = (cause as { readonly stderr?: unknown }).stderr;
+  const stderr = cause.stderr;
   return typeof stderr === "string" ? stderr : undefined;
 };
 
 export class RuntimeLaunchError extends ProviderUnavailableError {
   constructor(message: string, cause?: unknown, stderr?: string) {
+    const runtimeDirFailure = isXdgRuntimeDirFailure(cause) ? cause : undefined;
+    const failureDetails = runtimeDirFailure?.details;
+    const launchStderr = stderr ?? stderrFromCause(cause);
     super({
       providerId: "lando",
       operation: "setup",
       message,
-      remediation: launchRemediation,
+      remediation: runtimeDirFailure?.remediation ?? launchRemediation,
       cause,
-      details: redactDetails({ stderr: stderr ?? stderrFromCause(cause) }, hostSecretsRedactor()),
+      details: redactDetails(
+        {
+          ...(failureDetails ?? {}),
+          ...(launchStderr === undefined ? {} : { stderr: launchStderr }),
+        },
+        hostSecretsRedactor(),
+      ),
     });
   }
 
@@ -72,18 +93,33 @@ export class RuntimeLaunchError extends ProviderUnavailableError {
     if (typeof this.details !== "object" || this.details === null || !("stderr" in this.details)) {
       return undefined;
     }
-    const stderr = (this.details as { readonly stderr?: unknown }).stderr;
+    const stderr = this.details.stderr;
     return typeof stderr === "string" ? stderr : undefined;
   }
 }
 
+/** Launch the service inside a delegated `systemd-run --user --scope` so containers get cgroups. */
+export interface PodmanServiceScope {
+  /** Absolute host `systemd-run`. */
+  readonly systemdRun: string;
+  /** The user's real runtime dir, where the user manager listens on `systemd/private`. */
+  readonly userRuntimeDir: string;
+}
+
 export interface PodmanServiceRunner {
-  readonly launch: (spec: PodmanServiceSpec) => Effect.Effect<number, RuntimeLaunchError>;
+  readonly launch: (
+    spec: PodmanServiceSpec,
+    scope?: PodmanServiceScope,
+    /** The base resolution ensure already chose; preparation must not resolve another base. */
+    resolvedPrivateRuntimeDir?: ManagedRuntimeDirPreparation,
+  ) => Effect.Effect<number, RuntimeLaunchError>;
   readonly isAlive: (pid: number) => Effect.Effect<boolean>;
   readonly isServiceProcess?: (pid: number, spec: PodmanServiceSpec) => Effect.Effect<boolean>;
+  readonly isDescendant?: (pid: number, ancestor: number) => Effect.Effect<boolean | undefined>;
   readonly findMatchingServicePids?: (spec: PodmanServiceSpec) => Effect.Effect<ReadonlyArray<number>>;
   readonly findManagedServicePids?: (spec: PodmanServiceSpec) => Effect.Effect<ReadonlyArray<number>>;
   readonly terminate: (pid: number) => Effect.Effect<void>;
+  readonly waitForExit?: (pid: number) => Effect.Effect<number>;
 }
 
 export interface PodmanServiceLaunchOptions {
@@ -97,6 +133,7 @@ export interface PodmanServiceLaunchOptions {
 export interface PodmanServiceProcess {
   readonly pid: number;
   readonly unref?: () => void;
+  readonly exited?: Promise<number>;
 }
 
 export type PodmanServiceSpawn = (
@@ -107,6 +144,26 @@ export type PodmanServiceSpawn = (
 const defaultPodmanServiceSpawn: PodmanServiceSpawn = (argv, options) =>
   Bun.spawn([...argv], { ...options, windowsHide: true });
 
+/** systemd major version from `systemd-run --version`; launch-time only, never on routine commands. */
+export type SystemdVersionReader = (systemdRun: string) => Effect.Effect<number | undefined>;
+
+const SYSTEMD_EXPAND_ENVIRONMENT_VERSION = 254;
+
+const defaultSystemdVersion: SystemdVersionReader = (systemdRun) =>
+  Effect.tryPromise({
+    try: async () => {
+      const proc = Bun.spawn([systemdRun, "--version"], { env: {}, stdout: "pipe", stderr: "ignore" });
+      const text = await new Response(proc.stdout).text();
+      await proc.exited;
+      const version = /^systemd (\d+)/u.exec(text)?.[1];
+      return version === undefined ? undefined : Number(version);
+    },
+    catch: () => undefined,
+  }).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+
 const readProcessArgv = (pid: number): Effect.Effect<ReadonlyArray<string>> =>
   Effect.tryPromise({
     try: async () => {
@@ -115,9 +172,6 @@ const readProcessArgv = (pid: number): Effect.Effect<ReadonlyArray<string>> =>
     },
     catch: () => [],
   }).pipe(Effect.catch((argv) => Effect.succeed(argv)));
-
-const sameArgv = (actual: ReadonlyArray<string>, expected: ReadonlyArray<string>): boolean =>
-  actual.length === expected.length && actual.every((arg, index) => arg === expected[index]);
 
 const argvFlagValue = (argv: ReadonlyArray<string>, flag: string): string | undefined => {
   const index = argv.indexOf(flag);
@@ -146,8 +200,7 @@ export const isManagedPodmanServiceArgv = (argv: ReadonlyArray<string>, spec: Po
   }
 
   const socketBind = argv.at(-1);
-  const expectedSocket = `unix://${spec.socketPath}`;
-  return socketBind === expectedSocket;
+  return socketBind !== undefined && isManagedPodmanSocketArg(socketBind, spec.socketPath);
 };
 
 const listProcPids = (): Effect.Effect<ReadonlyArray<number>> =>
@@ -159,15 +212,17 @@ const listProcPids = (): Effect.Effect<ReadonlyArray<number>> =>
     catch: () => [] as number[],
   }).pipe(Effect.catch(() => Effect.succeed([] as number[])));
 
+const isServiceLaunchStage = (argv: ReadonlyArray<string>, spec: PodmanServiceSpec): boolean =>
+  isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args], spec.env?.XDG_RUNTIME_DIR, spec.socketPath);
+
 const findMatchingServicePidsOnHost = Effect.fnUntraced(function* (
   spec: PodmanServiceSpec,
 ): Effect.fn.Return<ReadonlyArray<number>> {
-  const expected = [spec.command, ...spec.args];
   const pids = yield* listProcPids();
   const matching: number[] = [];
   for (const pid of pids) {
     const argv = yield* readProcessArgv(pid);
-    if (sameArgv(argv, expected)) matching.push(pid);
+    if (isServiceLaunchStage(argv, spec)) matching.push(pid);
   }
   return matching;
 });
@@ -186,58 +241,127 @@ const findManagedPodmanServicePidsOnHost = Effect.fnUntraced(function* (
 
 export const makeSystemPodmanServiceRunner = (
   spawn: PodmanServiceSpawn = defaultPodmanServiceSpawn,
-): PodmanServiceRunner => ({
-  launch: (spec) =>
-    Effect.try({
-      try: () => {
-        const logPath = podmanServiceLogPath(spec.socketPath);
-        mkdirSync(dirname(logPath), { recursive: true });
-        if (spec.cwd !== undefined) mkdirSync(spec.cwd, { recursive: true });
-        const logFile = openSync(logPath, "w");
-        const proc = (() => {
-          try {
-            return spawn([spec.command, ...spec.args], {
-              env: { ...process.env, ...spec.env },
-              stdout: logFile,
-              stderr: logFile,
-              detached: true,
-              ...(spec.cwd === undefined ? {} : { cwd: spec.cwd }),
-            });
-          } finally {
-            closeSync(logFile);
-          }
-        })();
-        proc.unref?.();
-        return proc.pid;
-      },
-      catch: (cause) =>
-        cause instanceof RuntimeLaunchError
-          ? cause
-          : new RuntimeLaunchError(
-              "Failed to launch the Lando runtime service.",
-              cause,
-              readPodmanServiceLogTailSync(spec.socketPath),
-            ),
+  prepare: (
+    runtimeDir: string,
+    resolved: ManagedRuntimeDirPreparation,
+  ) => Effect.Effect<string, ProviderUnavailableError> = (runtimeDir, resolved) =>
+    prepareManagedRuntimeDir(runtimeDir, {}, resolved),
+  systemdVersion: SystemdVersionReader = defaultSystemdVersion,
+  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+): PodmanServiceRunner => {
+  const exits = new Map<number, Promise<number>>();
+  return {
+    launch: Effect.fn("ProviderLando.launchPodmanService")(function* (
+      spec: PodmanServiceSpec,
+      scope?: PodmanServiceScope,
+      resolvedPrivateRuntimeDir?: ManagedRuntimeDirPreparation,
+    ) {
+      const runRoot = argvFlagValue(spec.args, "--runroot");
+      const preparation = resolvedPrivateRuntimeDir ?? {
+        privateRuntimeDir: spec.env?.XDG_RUNTIME_DIR,
+      };
+      const privateRuntimeDir =
+        runRoot === undefined
+          ? undefined
+          : yield* prepare(dirname(runRoot), preparation).pipe(
+              mapFailures((cause) => new RuntimeLaunchError(cause.message, cause)),
+            );
+      const childEnv = managedPodmanChildEnv(
+        {
+          ...spec.env,
+          ...(privateRuntimeDir === undefined ? {} : { XDG_RUNTIME_DIR: privateRuntimeDir }),
+        },
+        hostEnv,
+      );
+      const podmanArgv = [spec.command, ...spec.args];
+      const launch =
+        scope === undefined
+          ? { argv: podmanArgv, env: childEnv }
+          : privateRuntimeDir === undefined
+            ? yield* Effect.fail(
+                new RuntimeLaunchError(
+                  "A delegated runtime launch needs the managed private runtime directory.",
+                ),
+              )
+            : {
+                argv: managedPodmanScopeArgv(
+                  {
+                    systemdRun: scope.systemdRun,
+                    expandEnvironmentFlag:
+                      ((yield* systemdVersion(scope.systemdRun)) ?? 0) >= SYSTEMD_EXPAND_ENVIRONMENT_VERSION,
+                    privateRuntimeDir,
+                  },
+                  podmanArgv,
+                ),
+                env: managedPodmanScopeLauncherEnv(childEnv, scope.userRuntimeDir),
+              };
+      return yield* Effect.try({
+        try: () => {
+          const logPath = podmanServiceLogPath(spec.socketPath);
+          mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+          if (spec.cwd !== undefined) mkdirSync(spec.cwd, { recursive: true, mode: 0o700 });
+          const logFile = openSync(logPath, "w", 0o644);
+          const proc = (() => {
+            try {
+              return spawn(launch.argv, {
+                env: launch.env,
+                stdout: logFile,
+                stderr: logFile,
+                detached: true,
+                ...(spec.cwd === undefined ? {} : { cwd: spec.cwd }),
+              });
+            } finally {
+              closeSync(logFile);
+            }
+          })();
+          proc.unref?.();
+          if (proc.exited !== undefined) exits.set(proc.pid, proc.exited);
+          return proc.pid;
+        },
+        catch: (cause) =>
+          cause instanceof RuntimeLaunchError
+            ? cause
+            : new RuntimeLaunchError(
+                "Failed to launch the Lando runtime service.",
+                cause,
+                readPodmanServiceLogTailSync(spec.socketPath),
+              ),
+      });
     }),
-  isAlive: (pid) =>
-    Effect.sync(() => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    }),
-  isServiceProcess: (pid, spec) =>
-    readProcessArgv(pid).pipe(Effect.map((argv) => sameArgv(argv, [spec.command, ...spec.args]))),
-  findMatchingServicePids: findMatchingServicePidsOnHost,
-  findManagedServicePids: findManagedPodmanServicePidsOnHost,
-  terminate: (pid) =>
-    Effect.sync(() => {
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch {
-        return;
-      }
-    }),
-});
+    waitForExit: (pid) =>
+      Effect.suspend(() => {
+        const exited = exits.get(pid);
+        return exited === undefined
+          ? Effect.never
+          : Effect.promise(() => exited).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  exits.delete(pid);
+                }),
+              ),
+            );
+      }),
+    isDescendant: readProcessDescendant,
+    isAlive: (pid) =>
+      Effect.sync(() => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    isServiceProcess: (pid, spec) =>
+      readProcessArgv(pid).pipe(Effect.map((argv) => isServiceLaunchStage(argv, spec))),
+    findMatchingServicePids: findMatchingServicePidsOnHost,
+    findManagedServicePids: findManagedPodmanServicePidsOnHost,
+    terminate: (pid) =>
+      Effect.sync(() => {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {
+          return;
+        }
+      }),
+  };
+};

@@ -1,24 +1,20 @@
 import { describe, expect, test } from "bun:test";
-
-import type { FileFormat } from "@lando/sdk/schema";
-
 import {
   commentPrefix,
   composeFileContent,
   hasFileMarker,
   stripFileMarker,
 } from "@lando/managed-file/marker";
+import type { FileFormat } from "@lando/sdk/schema";
 
 describe("managed-file marker — commentPrefix", () => {
   test.each([
     ["javascript", "//"],
     ["typescript", "//"],
-    ["ini", ";"],
     ["text", "#"],
     ["env", "#"],
     ["yaml", "#"],
     ["landofile", "#"],
-    ["toml", "#"],
   ] as ReadonlyArray<readonly [FileFormat, string]>)(
     "%s uses the %p line-comment prefix",
     (format, prefix) => {

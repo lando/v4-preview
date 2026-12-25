@@ -1,32 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { runConfigTranslator } from "@lando/landofile/config-translate";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { ConfigTranslateInput, type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { ConfigTranslateInput, type RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { DRUPAL_CMS_SCAFFOLD_COMMAND } from "../../src/recipes/builtin/drupal-cms/commands.ts";
-import { drupalCmsDecomposer } from "../../src/recipes/builtin/drupal-cms/decomposer.ts";
-import { drupalCmsRecipeYaml } from "../../src/recipes/builtin/drupal-cms/manifest.ts";
-import {
-  DRUPAL_CMS_PHP_INI,
-  DRUPAL_CMS_PHP_INI_PATH,
-  DRUPAL_CMS_PHP_INI_TARGET,
-} from "../../src/recipes/builtin/drupal-cms/php-config.ts";
-import {
-  DRUPAL_CMS_CONTENT_DIGEST,
-  DRUPAL_CMS_MYSQL_INSTALL_COMMAND,
-  DRUPAL_CMS_PGSQL_INSTALL_COMMAND,
-  drupalCmsDefaults,
-  drupalCmsProducer,
-  drupalCmsSnapshot,
-} from "../../src/recipes/builtin/drupal-cms/snapshot.ts";
-import { DRUSH_TOOLING_COMMAND } from "../../src/recipes/builtin/drush-command.ts";
+import { drupalCmsInstallCommand } from "../../src/recipes/builtin/drupal-cms/commands.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: drupalCmsDecomposer,
+  defaults: drupalCmsDefaults,
+  producer: drupalCmsProducer,
+  snapshot: drupalCmsSnapshot,
+  contentDigest: DRUPAL_CMS_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("drupal-cms");
+
 import { makeRecipeConfigTranslator } from "../../src/recipes/config-translator.ts";
 
 const defaults = { ...drupalCmsDefaults };
@@ -45,14 +36,10 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalCmsProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(drupalCmsRecipeYaml));
 
 describe("drupal-cms decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -77,106 +64,114 @@ describe("drupal-cms decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
-          framework: "drupal",
+          environment: {
+            LANDO_DRUPAL_CMS_DB_URL:
+              '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
+          },
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
           allowOverride: true,
+          uploadDirs: ["sites/*/files"],
           port: 80,
-          dependsOn: ["database"],
-          mounts: [
-            { source: `./${DRUPAL_CMS_PHP_INI_PATH}`, target: DRUPAL_CMS_PHP_INI_TARGET, readOnly: true },
-          ],
+          depends_on: ["database"],
           build: {
             artifact: [
               { run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" },
             ],
+            app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
-        database: { type: "{{ recipe.database }}", database: "{{ app.name }}" },
+        database: { type: "{{ recipe.database }}" },
       },
       tooling: {
         drush: {
           service: "appserver",
           description: "Run Drush inside the appserver service.",
-          cmds: [DRUSH_TOOLING_COMMAND],
+          cmd: [":drupal-local", "drush"],
+          wrapper: true,
+        },
+        dr: {
+          service: "appserver",
+          description: "Run dr inside the appserver service.",
+          cmd: [":drupal-local", "dr"],
+          wrapper: true,
         },
         composer: {
           service: "appserver",
           description: "Run Composer inside the appserver service.",
           cmds: ["composer"],
+          wrapper: true,
         },
-        "drupal-cms-scaffold": {
+        phpcs: {
           service: "appserver",
-          description: "Scaffold Drupal CMS 2 and project-local Drush into the mounted app root.",
-          arguments: false,
-          cmd: DRUPAL_CMS_SCAFFOLD_COMMAND,
+          cmd: [":drupal-local", "phpcs"],
+          wrapper: true,
+          description: "Run PHP_CodeSniffer inside the appserver service.",
+        },
+        phpcbf: {
+          service: "appserver",
+          cmd: [":drupal-local", "phpcbf"],
+          wrapper: true,
+          description: "Run phpcbf inside the appserver service.",
+        },
+        phpstan: {
+          service: "appserver",
+          cmd: [":drupal-local", "phpstan"],
+          wrapper: true,
+          description: "Run PHPStan inside the appserver service.",
         },
         "drupal-cms-install": {
           service: "appserver",
-          description: "Install Drupal CMS 2 using the drupal_cms_starter recipe.",
+          dir: "/app",
+          description:
+            "Install Drupal CMS 2 with the drupal_cms_starter recipe, replacing any existing site database.",
+          destructive: true,
           arguments: false,
-          cmd: DRUPAL_CMS_MYSQL_INSTALL_COMMAND,
+          cmd: drupalCmsInstallCommand,
         },
       },
     });
   });
 
   test("selects the PostgreSQL install command and the nginx edge for nondefault options", () => {
-    const authoring = authoringOf(alternatives) as {
-      services: Record<string, unknown>;
-      tooling: { "drupal-cms-install": { cmd: string } };
-    };
-    expect(Object.keys(authoring.services)).toEqual(["appserver", "edge", "database"]);
-    expect(authoring.services.appserver).toMatchObject({
-      primary: true,
+    const { primary, services: authoredServices } = authoringOf(alternatives);
+    const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(authoredServices);
+    expect(primary).toBe("appserver");
+    expect(Object.keys(services).sort()).toEqual(["appserver", "database", "edge"]);
+    expect(services.appserver).toMatchObject({
       via: "fpm",
       build: {
         artifact: [{ run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" }],
       },
     });
-    expect(authoring.services.edge).not.toHaveProperty("primary");
-    expect(authoring.services.edge).toHaveProperty("routes");
-    expect(authoring.tooling["drupal-cms-install"].cmd).toBe(DRUPAL_CMS_PGSQL_INSTALL_COMMAND);
-    expect(authoring.tooling["drupal-cms-install"].cmd).toContain('--db-url="pgsql://lando:');
-    expect(authoring.tooling["drupal-cms-install"].cmd).toContain("{{ app.name }}");
+    expect(services.edge).not.toHaveProperty("primary");
+    expect(services.edge).toHaveProperty("routes");
+    expect(services.edge).toMatchObject({ uploadDirs: ["sites/*/files"] });
+    expect(services.appserver).toMatchObject({
+      environment: {
+        LANDO_DRUPAL_CMS_DB_URL:
+          '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}',
+      },
+    });
   });
 
-  test("includes an editable PHP memory limit asset and mount for Apache and FPM", () => {
-    expect(DRUPAL_CMS_PHP_INI).toBe("memory_limit = 512M\n");
-    expect(DRUPAL_CMS_PHP_INI_TARGET < "/usr/local/etc/php/conf.d/zz-custom.ini").toBe(true);
-    expect(manifest.files).toContainEqual({
-      src: "assets/drupal-cms.ini",
-      dest: DRUPAL_CMS_PHP_INI_PATH,
-      template: false,
-    });
-
+  test("routes the site through the appserver for Apache and the edge for FPM", () => {
     for (const options of [defaults, alternatives]) {
       const authoring = authoringOf(options) as {
         services: {
-          appserver: {
-            primary?: boolean;
-            routes?: ReadonlyArray<unknown>;
-            mounts: ReadonlyArray<{ source: string; target: string; readOnly: boolean }>;
-          };
-          edge?: { primary?: boolean; routes?: ReadonlyArray<unknown> };
+          appserver: { routes?: ReadonlyArray<unknown> };
+          edge?: { routes?: ReadonlyArray<unknown> };
         };
       };
-      expect(authoring.services.appserver.mounts).toContainEqual({
-        source: `./${DRUPAL_CMS_PHP_INI_PATH}`,
-        target: DRUPAL_CMS_PHP_INI_TARGET,
-        readOnly: true,
-      });
-      expect(authoring.services.appserver.primary).toBe(true);
       if (options.webserver === "nginx") {
         expect(authoring.services.appserver.routes).toBeUndefined();
-        expect(authoring.services.edge?.primary).toBeUndefined();
         expect(authoring.services.edge?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
         ]);
       } else {
         expect(authoring.services.appserver.routes).toHaveLength(1);
@@ -191,20 +186,18 @@ describe("drupal-cms decomposition", () => {
     };
     const command = authoring.tooling["drupal-cms-install"].cmd;
 
-    expect(command).toBe(DRUPAL_CMS_MYSQL_INSTALL_COMMAND);
-    expect(command).toStartWith("mkdir -p web/sites/default/files && vendor/bin/drush site:install");
+    expect(command).toBe(drupalCmsInstallCommand);
+    expect(command).toContain('mkdir -p -- "$lando_public" && vendor/bin/drush site:install');
     expect(command).toContain(
       'php:eval \'if (!\\Drupal::service("file.htaccess_writer")->write("public://", FALSE))',
     );
     expect(command).toContain('if test "$LANDO_HOST_OS" = win32; then');
     expect(command).toContain('test ! -L "$lando_path"');
-    expect(command).toContain('test "$lando_public" = "$lando_root/web/sites/default/files"');
+    expect(command).toContain('test "$(realpath -m -- "$lando_public")" = "$lando_public"');
     expect(command).toContain('if test "$lando_mount_uid" -ne 0 && test "$lando_mount_gid" -ne 0; then');
     expect(command).toContain('test "$lando_worker_uid:$lando_worker_gid" = "$lando_mount_owner"');
 
-    expect(command).toContain(
-      'chown -hR -P -- "$lando_worker_user:$lando_worker_group" web/sites/default/files',
-    );
+    expect(command).toContain('chown -hR -P -- "$lando_worker_user:$lando_worker_group" "$lando_public"');
   });
   test("parses generated install tooling through the recipe translator", async () => {
     const translator = makeRecipeConfigTranslator({
@@ -224,26 +217,40 @@ describe("drupal-cms decomposition", () => {
     const authoring = translated.outputs[0]?.fragment as {
       tooling: { "drupal-cms-install": { cmd: string } };
     };
-    expect(authoring.tooling["drupal-cms-install"].cmd).toBe(DRUPAL_CMS_MYSQL_INSTALL_COMMAND);
+    expect(authoring.tooling["drupal-cms-install"].cmd).toBe(drupalCmsInstallCommand);
   });
 
   test.skipIf(process.platform === "win32")(
     "keeps install tooling valid when the dispatcher appends forwarded arguments",
     () => {
       // The tooling dispatcher adds this suffix when the command has no positional references.
-      const compiled = [DRUPAL_CMS_MYSQL_INSTALL_COMMAND, '"$@"'].join(" ");
+      const compiled = [drupalCmsInstallCommand, '"$@"'].join(" ");
       const result = Bun.spawnSync(["sh", "-n", "-c", compiled, "lando-tooling"]);
       expect(result.exitCode, result.stderr.toString()).toBe(0);
     },
   );
 
-  test("keeps the multiline scaffold command intact through snapshot encoding", () => {
+  test("keeps the container helper scaffold command through snapshot encoding", () => {
     const rendered = Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, defaults)) as {
-      tooling: { "drupal-cms-scaffold": { cmd: string } };
+      services: {
+        appserver: {
+          build: {
+            artifact: ReadonlyArray<unknown>;
+            app: ReadonlyArray<{ run: string; user?: string }>;
+          };
+        };
+      };
+      tooling: Record<string, unknown>;
     };
-    expect(rendered.tooling["drupal-cms-scaffold"].cmd).toBe(DRUPAL_CMS_SCAFFOLD_COMMAND);
-    expect(DRUPAL_CMS_SCAFFOLD_COMMAND).toContain('"$app_root"');
-    expect(DRUPAL_CMS_SCAFFOLD_COMMAND.split("\n").length).toBeGreaterThan(10);
+    expect(rendered.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
+    ]);
+    expect(rendered.services.appserver.build.app).toHaveLength(1);
+    expect(rendered.services.appserver.build.app[0]).not.toHaveProperty("user");
+    expect(rendered.services.appserver.build.artifact).toEqual([
+      { run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" },
+    ]);
+    expect(rendered.tooling["drupal-cms-scaffold"]).toBeUndefined();
   });
 
   test.each([
@@ -266,30 +273,21 @@ describe("drupal-cms decomposition", () => {
     }
   });
 
-  test("publishes the PHP ini asset with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-      { src: "assets/drupal-cms.ini", dest: DRUPAL_CMS_PHP_INI_PATH, template: false },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes declared messages and no auxiliary files", () => {
+    expect(manifest.files ?? []).toEqual([]);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual(drupalCmsSnapshot.assets);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(
-      DRUPAL_CMS_CONTENT_DIGEST,
-    );
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(DRUPAL_CMS_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(drupalCmsSnapshot);
     expect(drupalCmsSnapshot.identity.contentDigest).toBe(DRUPAL_CMS_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(drupalCmsSnapshot, options, decompose(options)),
   );
 });

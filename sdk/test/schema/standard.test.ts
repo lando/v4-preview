@@ -61,6 +61,26 @@ describe("Standard Schema views", () => {
     }
   });
 
+  test("reports a nested deprecation schedule error after applying its default", async () => {
+    const input = {
+      tooling: {
+        old: {
+          service: "web",
+          cmd: "echo old",
+          deprecated: { since: "4.2.0", removeIn: "4.1.0", note: "Use new instead." },
+        },
+      },
+    };
+    expect(await LandofileStandardSchema["~standard"].validate(input)).toEqual({
+      issues: [
+        {
+          path: ["tooling", "old", "deprecated"],
+          message: "removeIn must be a later release than since.",
+        },
+      ],
+    });
+  });
+
   test("returns Standard Schema issue objects for every wrapper", async () => {
     // Given an excess property on each otherwise valid contract.
     for (const { schema, input } of contracts) {
@@ -81,14 +101,14 @@ describe("Standard Schema views", () => {
   test.each([
     ["plain text", "maybe"],
     ["native override", override("maybe")],
-  ])("normalizes a wrong-type boolean supplied as %s", async (_name, primary) => {
+  ])("normalizes a wrong-type boolean supplied as %s", async (_name, allowOverride) => {
     // Given a wrong-type value at a boolean authoring site.
-    const input = { services: { api: { primary } } };
+    const input = { services: { api: { allowOverride } } };
     // When a Standard Schema consumer validates it.
     const result = await LandofileStandardSchema["~standard"].validate(input);
     // Then the issue describes the contract, not authoring alternatives or wrapper paths.
     expect(result).toEqual({
-      issues: [{ path: ["services", "api", "primary"], message: "Expected boolean" }],
+      issues: [{ path: ["services", "api", "allowOverride"], message: "Expected boolean" }],
     });
   });
 
@@ -131,11 +151,26 @@ describe("Standard Schema views", () => {
     }
   });
 
-  test("uses the closed editor input document for Standard JSON Schema", () => {
+  test("keeps YAML registration metadata out of the shared Standard input documents", () => {
     const input = LandofileStandardJSONSchema["~standard"].jsonSchema.input({ target: "draft-07" });
-    expect(input).toEqual(getEditorJsonSchema("LandofileShape"));
+    const { "x-lando-yaml-tags": tags, ...editorInput } = getEditorJsonSchema("LandofileShape");
+    expect(tags).toBeDefined();
+    expect(input).toEqual(editorInput);
     expect(input.additionalProperties).toBe(false);
+    expect(
+      LandofileStandardJSONSchema["~standard"].jsonSchema.input({ target: "draft-2020-12" }),
+    ).not.toHaveProperty("x-lando-yaml-tags");
   });
+
+  test.each([LandofileStandardJSONSchema, GlobalConfigStandardJSONSchema])(
+    "serializes each Standard input draft deterministically",
+    (view) => {
+      for (const target of ["draft-07", "draft-2020-12"] as const) {
+        const { input } = view["~standard"].jsonSchema;
+        expect(JSON.stringify(input({ target }))).toBe(JSON.stringify(input({ target })));
+      }
+    },
+  );
 
   test("imports concrete schema and diagnostic modules rather than the barrel", async () => {
     // Given the subpath source, when collecting its module dependencies.
@@ -151,5 +186,33 @@ describe("Standard Schema views", () => {
       "./validation-issue.ts",
       "effect",
     ]);
+  });
+
+  test.each([
+    { endpoints: ["http:80"], ok: true },
+    { endpoints: ["{{ env.EP }}"], ok: true },
+    { endpoints: ["http:{{ env.PORT }}"], ok: true },
+    { endpoints: ["${EP}"], ok: false },
+    { endpoints: [{ kind: "internal", protocol: "http", port: 8080 }], ok: true },
+    { endpoints: [{ _tag: "internal", protocol: "http", port: 8080 }], ok: false },
+    { endpoints: ["http:0"], ok: false },
+  ] as const)("Standard Schema endpoint wire %j", async ({ endpoints, ok }) => {
+    const input = { name: "demo", services: { web: { endpoints: [...endpoints] } } };
+    const result = await LandofileStandardSchema["~standard"].validate(input);
+    if (ok) expect(result).toHaveProperty("value");
+    else expect(result.issues?.some((issue) => issue.path?.[0] === "services")).toBe(true);
+  });
+
+  test.each([
+    { filters: [{ kind: "addPrefix", prefix: "/v1" }], ok: true },
+    { filters: [{ type: "addPrefix", prefix: "/v1" }], ok: false },
+  ] as const)("Standard Schema route filter wire %j", async ({ filters, ok }) => {
+    const input = {
+      name: "demo",
+      services: { web: { routes: [{ hostname: "app.test", filters: [...filters] }] } },
+    };
+    const result = await LandofileStandardSchema["~standard"].validate(input);
+    if (ok) expect(result).toHaveProperty("value");
+    else expect(result.issues?.length ?? 0).toBeGreaterThan(0);
   });
 });

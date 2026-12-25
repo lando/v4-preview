@@ -1,27 +1,23 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
+import { persistAppliedPlan } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   type FileSyncSessionSpec,
   PortablePath,
   ProviderId,
-  ServiceName,
   type ServicePlan,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
-
-import { persistAppliedPlan } from "@lando/provider-lando";
+import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "../src/applied-file-sync.ts";
-
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const makePluginStateStore = (
@@ -31,30 +27,15 @@ const makePluginStateStore = (
 const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
 
 const providerId = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "applied-file-sync.test",
-  runtime: 4 as const,
-};
 
-const web: ServicePlan = {
-  name: ServiceName.make("web"),
+const web: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath): AppPlan => {
+const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath) => {
   const id = AppId.make("applied-sync");
   const session: FileSyncSessionSpec = {
     app: { kind: "user", id, root: sessionRoot },
@@ -69,14 +50,14 @@ const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath): AppPlan
     mode: "two-way-safe",
     excludes: ["node_modules", ".git"],
   };
-  return {
+  return makeAppliedAppPlanFixture({
     id,
     name: "applied-sync",
     slug: "applied-sync",
     root,
     provider: providerId,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         mounts: [
           {
@@ -87,18 +68,15 @@ const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath): AppPlan
             readOnly: false,
             realization: "accelerated",
             excludes: ["node_modules", "vendor"],
-            includes: ["vendor"],
+            includes: ["vendor", "./.git/"],
             mountKey: "app-mount",
           },
         ],
-      },
+      }),
     },
-    routes: [],
-    stores: [],
     fileSync: [{ engineId: "mutagen", session }],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 describe("verifiedFileSyncSessions", () => {
@@ -122,17 +100,17 @@ describe("verifiedFileSyncSessions", () => {
     }
   });
 
-  test("accepts volume overlays when their relative targets are ignored", () => {
-    // Given a session covering node_modules without an app-mount exclude.
+  test("accepts a session recorded before a mount's pattern was anchored to the root", () => {
+    // Given a volume overlay whose recorded pattern is the bare name `node_modules`, not `/node_modules`.
     const prior = acceleratedPlan(AbsolutePath.make("/repo"), AbsolutePath.make("/repo"));
     const service = prior.services[web.name];
     if (service === undefined) throw new Error("Expected service");
     const appBind = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
     if (appBind === undefined || appBind.type !== "bind") throw new Error("Expected app mount");
-    const stored: AppPlan = {
+    const stored: AppliedAppPlan = makeAppliedAppPlanFixture({
       ...prior,
       services: {
-        [web.name]: {
+        [web.name]: makeServicePlanFixture({
           ...service,
           mounts: [
             {
@@ -147,12 +125,13 @@ describe("verifiedFileSyncSessions", () => {
               readOnly: false,
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: prior.primaryService,
+    });
     // When verifying the persisted sessions.
     const sessions = verifiedFileSyncSessions(stored);
-    // Then the volume overlay is recognized as covered via bindSyncIgnores.
+    // Then stop and destroy can still act on the recorded session.
     expect(sessions).toEqual(prior.fileSync.map(({ session }) => session));
   });
 
@@ -192,6 +171,105 @@ describe("verifiedFileSyncSessions", () => {
       await rm(legacy, { force: true });
       await rm(canonical, { recursive: true, force: true });
       await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("verifiedFileSyncSessions exclusion coverage", () => {
+  const patternsPlan = () => acceleratedPlan(AbsolutePath.make("/repo"), AbsolutePath.make("/repo"));
+
+  test("accepts historical exact-pattern entries and rejects omitted filters", () => {
+    const base = patternsPlan();
+    const patterns = {
+      ...base,
+      fileSync: base.fileSync.map((entry) => ({ ...entry, session: { ...entry.session } })),
+    };
+    const unfiltered = {
+      ...base,
+      fileSync: base.fileSync.map((entry) => ({
+        ...entry,
+        session: { ...entry.session, excludes: [] },
+      })),
+    };
+    const historical = base;
+
+    expect(verifiedFileSyncSessions(patterns)).toEqual(patterns.fileSync.map(({ session }) => session));
+    expect(verifiedFileSyncSessions(unfiltered)).toBeUndefined();
+    expect(verifiedFileSyncSessions(historical)).toEqual(historical.fileSync.map(({ session }) => session));
+  });
+
+  test("rejects excludes, source, target, mode, permissions, id, duplicate, missing, and orphan tampering", () => {
+    const base = patternsPlan();
+    const session = base.fileSync[0]?.session;
+    if (session === undefined) throw new Error("expected session");
+
+    const withSession = (next: FileSyncSessionSpec): AppliedAppPlan =>
+      makeAppliedAppPlanFixture({
+        ...base,
+        fileSync: [
+          {
+            engineId: "mutagen",
+            session: next,
+          },
+        ],
+        primaryService: base.primaryService,
+      });
+
+    expect(verifiedFileSyncSessions(withSession({ ...session, excludes: ["node_modules"] }))).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions(withSession({ ...session, excludes: [...session.excludes].reverse() })),
+    ).toBeUndefined();
+    expect(verifiedFileSyncSessions(withSession({ ...session, excludes: [] }))).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions(withSession({ ...session, source: AbsolutePath.make("/other") })),
+    ).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions(
+        withSession({
+          ...session,
+          target: { _tag: "volume", name: "wrong", path: PortablePath.make("/app") },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(verifiedFileSyncSessions(withSession({ ...session, mode: "one-way-safe" }))).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions(withSession({ ...session, permissions: { owner: "node" } })),
+    ).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions(withSession({ ...session, app: { ...session.app, id: AppId.make("other") } })),
+    ).toBeUndefined();
+    expect(
+      verifiedFileSyncSessions({
+        ...base,
+        fileSync: [
+          { engineId: "mutagen", session },
+          { engineId: "mutagen", session: { ...session } },
+        ],
+      }),
+    ).toBeUndefined();
+    expect(verifiedFileSyncSessions({ ...base, fileSync: [] })).toBeUndefined();
+    expect(verifiedFileSyncSessions(withSession({ ...session, mountKey: "orphan-mount" }))).toBeUndefined();
+  });
+
+  test("preserves sameRealpath equivalence for coverage", async () => {
+    const canonical = AbsolutePath.make(await realpath(await mkdtemp(join(tmpdir(), "lando-cov-sync-"))));
+    const legacy = AbsolutePath.make(`${canonical}-short`);
+    await symlink(canonical, legacy);
+    try {
+      const patterns = acceleratedPlan(canonical, legacy);
+      const unfiltered: AppliedAppPlan = makeAppliedAppPlanFixture({
+        ...patterns,
+        fileSync: patterns.fileSync.map((entry) => ({
+          ...entry,
+          session: { ...entry.session, excludes: [] },
+        })),
+        primaryService: patterns.primaryService,
+      });
+      expect(verifiedFileSyncSessions(patterns)).toEqual(patterns.fileSync.map(({ session }) => session));
+      expect(verifiedFileSyncSessions(unfiltered)).toBeUndefined();
+    } finally {
+      await rm(legacy, { force: true });
+      await rm(canonical, { recursive: true, force: true });
     }
   });
 });

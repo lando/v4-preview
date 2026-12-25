@@ -1,6 +1,5 @@
-import { Effect, Layer, Queue, Stream } from "effect";
-
 import { type EventFor, EventService, type EventServiceShape, type LandoEvent } from "@lando/sdk/services";
+import { Effect, Layer, Queue, Stream } from "effect";
 
 type RecordingHarness = {
   readonly events: Array<LandoEvent>;
@@ -21,6 +20,7 @@ export const makeRecordingHarness = (): RecordingHarness => {
       return queue;
     }),
     waitFor: () => Effect.never,
+    subscribeWithHistory: () => Effect.never,
     waitForAny: () => Effect.never,
     query: <Name extends string>() => Effect.succeed<ReadonlyArray<EventFor<Name>>>([]),
   });

@@ -1,44 +1,29 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import { LandofileShape, PortablePath, ServiceName, serviceAppMount } from "@lando/sdk/schema";
-import { AppPlanner, CacheService, FileSystem, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalTestLandofile } from "../compiled-landofile.ts";
-
+import { CacheService, FileSystem, PathsService } from "@lando/sdk/services";
+import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import * as AppCacheService from "../../src/cache/service.ts";
 import { canShadowHostPath } from "../../src/planner/shadow-host-checks.ts";
+import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 
-test.each([
-  ["vendor", "vendor/"],
-  ["vendor/", "./vendor"],
-  ["vendor/", "vendor/"],
-])("plans one canonical shadow for equivalent authored excludes %j", async (...excludes) => {
-  // Given equivalent excludes, with default excludes explicitly included instead.
+const planAppMount = async (appMount: { readonly includes: string[]; readonly excludes: string[] }) => {
   const appRoot = await mkdtemp(join(tmpdir(), "lando-planner-shadow-"));
   try {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "shadowapp",
       runtime: 4,
       services: {
-        web: {
-          type: "node:22",
-          home: false,
-          appMount: {
-            target: "/app",
-            includes: ["node_modules", ".git", "tmp", ...(excludes.includes("vendor") ? [] : ["vendor"])],
-            excludes,
-          },
-        },
+        web: { type: "compose", image: "alpine", home: false, appMount: { target: "/app", ...appMount } },
       },
     });
     const planner = AppPlannerLayer.layer.pipe(
@@ -50,25 +35,58 @@ test.each([
         ),
       ),
     );
-
-    // When the production planner assembles the app.
-    const appPlan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (service) =>
-        service.plan(literalTestLandofile(landofile, appRoot), TestRuntimeProvider.capabilities),
-      ).pipe(Effect.provide(planner)),
+    return await Effect.runPromise(
+      planWithCapabilities(literalTestLandofile(landofile, appRoot), TestRuntimeProvider.capabilities).pipe(
+        Effect.provide(planner),
+      ),
     );
-
-    // Then canonical identity produces exactly one store and one mount.
-    const store = "shadowapp-web-app-vendor-64784057";
-    expect(appPlan.stores).toEqual([{ name: store, scope: "service", kind: "data" }]);
-    expect(
-      appPlan.services[ServiceName.make("web")]?.mounts.filter((mount) => mount.type === "volume"),
-    ).toEqual([
-      { type: "volume", store, target: PortablePath.make("/app/vendor"), readOnly: false, origin: "derived" },
-    ]);
   } finally {
     await rm(appRoot, { recursive: true, force: true });
   }
+};
+
+test.each([
+  ["vendor", "vendor/"],
+  ["vendor/", "./vendor"],
+  ["vendor/", "vendor/"],
+])("plans one canonical shadow for equivalent authored excludes %j", async (first, second) => {
+  // Given equivalent authored spellings of one vendor exclude.
+  // When the production planner assembles the app.
+  const appPlan = await planAppMount({
+    includes: [],
+    excludes: [first, second],
+  });
+
+  // Then canonical identity produces exactly one store and one mount.
+  const store = "lando-shadowapp--web--shadow--app-vendor-64784057";
+  expect(appPlan.stores).toEqual([{ name: store, scope: "service", kind: "data" }]);
+  expect(
+    appPlan.services[ServiceName.make("web")]?.mounts.filter((mount) => mount.type === "volume"),
+  ).toEqual([
+    {
+      type: "volume",
+      store,
+      target: PortablePath.make("/app/vendor"),
+      readOnly: false,
+      origin: "derived",
+      initialization: { owner: "user", mode: 0o755 },
+    },
+  ]);
+});
+
+test("an include cancels every spelling of the exclude it names", async () => {
+  // Given an include and an exclude that name the same directory differently.
+  // When the production planner assembles the app.
+  const appPlan = await planAppMount({
+    includes: ["./vendor/"],
+    excludes: ["vendor/"],
+  });
+
+  // Then the include wins: no shadow store or volume is planned for that directory.
+  expect(appPlan.stores).toEqual([]);
+  expect(
+    appPlan.services[ServiceName.make("web")]?.mounts.filter((mount) => mount.type === "volume"),
+  ).toEqual([]);
 });
 
 test.each([
@@ -139,7 +157,8 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
         runtime: 4,
         services: {
           web: {
-            type: "node:22",
+            type: "compose",
+            image: "alpine",
             home: false,
             appMount: {
               target: "/app",
@@ -152,6 +171,10 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
         Layer.provide(
           Layer.mergeAll(
             PluginRegistryLayer.layer,
+            FileSyncResolver.layerWithEngine(
+              { ...TestFileSyncEngine, id: "mutagen" },
+              { platform: ["linux", "darwin", "win32"] },
+            ),
             BunFileSystem.layer,
             Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", home: appRoot, env: {} })),
           ),
@@ -160,12 +183,11 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
 
       // When planning with accelerated bind mounts.
       const plan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (service) =>
-          service.plan(literalTestLandofile(landofile, appRoot), {
-            ...TestRuntimeProvider.capabilities,
-            bindMountPerformance: "slow",
-          }),
-        ).pipe(Effect.provide(planner)),
+        planWithCapabilities(literalTestLandofile(landofile, appRoot), {
+          ...TestRuntimeProvider.capabilities,
+          bindMountPerformance: "slow",
+          fileSyncTargets: "prepared-volume",
+        }).pipe(Effect.provide(planner)),
       );
 
       // Then only directories (and missing paths) get volumes, without dropping ignores.
@@ -186,8 +208,13 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
         web?.mounts.some((mount) => mount.type === "bind" && mount.source === "/elsewhere/.git/worktrees/x"),
       ).toBe(false);
       expect(
-        web?.mounts.some((mount) => mount.type === "volume" && String(mount.target) === "/app/node_modules"),
-      ).toBe(true);
+        web?.mounts.some(
+          (mount) =>
+            mount.type === "volume" &&
+            String(mount.target) !== `/app/${effectiveExclude}` &&
+            String(mount.target).startsWith("/app/"),
+        ),
+      ).toBe(false);
       expect(plan.fileSync.some(({ session }) => session.excludes.includes(effectiveExclude))).toBe(true);
     } finally {
       await rm(appRoot, { recursive: true, force: true });
@@ -197,16 +224,17 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
 
 test("invalidates cached Git mounts when .git changes between directory and gitfile", async () => {
   // Given a cache-enabled planner and a normal checkout.
-  const appRoot = await mkdtemp(join(tmpdir(), "lando-shadow-cache-"));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "lando-shadow-cache-")));
+  const appRoot = join(folder, "app");
   const previousCacheRoot = process.env.LANDO_USER_CACHE_ROOT;
   process.env.LANDO_USER_CACHE_ROOT = join(appRoot, "cache");
   try {
-    await mkdir(join(appRoot, ".git"));
+    await mkdir(join(appRoot, ".git"), { recursive: true });
     const landofile = literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "shadowapp",
         runtime: 4,
-        services: { web: { type: "node:22", home: false } },
+        services: { web: { type: "compose", image: "alpine", home: false } },
       }),
       appRoot,
     );
@@ -230,9 +258,7 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
     );
     const runPlan = () =>
       Effect.runPromise(
-        Effect.flatMap(AppPlanner, (service) =>
-          service.plan(landofile, TestRuntimeProvider.capabilities),
-        ).pipe(Effect.provide(planner)),
+        planWithCapabilities(landofile, TestRuntimeProvider.capabilities).pipe(Effect.provide(planner)),
       );
     const first = await runPlan();
     expect(
@@ -242,10 +268,13 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
     ).toBe(false);
     await runPlan();
     expect(writes).toBe(1);
-    const metadata = join(appRoot, "worktree-meta");
+    const metadata = join(folder, "repo", ".git");
+    const gitDir = join(metadata, "worktrees", "app");
     await Bun.write(join(metadata, "HEAD"), "ref: refs/heads/main\n");
+    await Bun.write(join(gitDir, "commondir"), "../..\n");
+    await Bun.write(join(gitDir, "gitdir"), `${join(appRoot, ".git")}\n`);
     await rm(join(appRoot, ".git"), { recursive: true });
-    await Bun.write(join(appRoot, ".git"), `gitdir: ${metadata}\n`);
+    await Bun.write(join(appRoot, ".git"), `gitdir: ${gitDir}\n`);
 
     // When the same app is planned after only the host entry changes.
     const second = await runPlan();
@@ -281,6 +310,6 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
   } finally {
     if (previousCacheRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CACHE_ROOT");
     else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
-    await rm(appRoot, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   }
 });

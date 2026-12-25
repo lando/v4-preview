@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { runPluginContract } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
+import packageJson from "../package.json";
 
 describe("@lando/provider-lando package", () => {
   test("exports the package skeleton", async () => {
@@ -16,7 +16,7 @@ describe("@lando/provider-lando package", () => {
     ).toBe(true);
     expect(plugin.manifest).toMatchObject({
       name: "@lando/provider-lando",
-      version: "0.0.0",
+      version: packageJson.version,
       api: 4,
       contributes: { providers: ["lando"] },
     });

@@ -1,29 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { drupalDecomposer } from "../../src/recipes/builtin/drupal/decomposer.ts";
-import { drupalRecipeYaml } from "../../src/recipes/builtin/drupal/manifest.ts";
-import { drupalScaffoldCommand } from "../../src/recipes/builtin/drupal/scaffold-command.ts";
-import {
-  DRUPAL_CONTENT_DIGEST,
-  drupalDefaults,
-  drupalProducer,
-  drupalSnapshot,
-} from "../../src/recipes/builtin/drupal/snapshot.ts";
-import { DRUSH_TOOLING_COMMAND } from "../../src/recipes/builtin/drush-command.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { bundledSimpletestBaseUrl } from "../_support/drupal-testing.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: drupalDecomposer,
+  defaults: drupalDefaults,
+  producer: drupalProducer,
+  snapshot: drupalSnapshot,
+  contentDigest: DRUPAL_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("drupal");
 
 const defaults = { ...drupalDefaults };
 const alternatives = {
-  drupal: "10",
-  php: "8.1",
+  drupal: "11",
+  php: "8.3",
   webserver: "nginx",
   database: "postgres:16",
   composer: "2.7.7",
@@ -37,20 +34,13 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(drupalRecipeYaml));
-
-const scaffoldTooling = {
-  service: "appserver",
-  description: "Scaffold Drupal and project-local Drush into the mounted app root.",
-  arguments: false,
-  cmd: drupalScaffoldCommand("{{ recipe.drupal }}"),
+const scaffoldAppStep = {
+  run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}',
 };
 
 describe("drupal decomposition", () => {
@@ -76,17 +66,18 @@ describe("drupal decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
-          framework: "drupal",
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
           allowOverride: true,
+          uploadDirs: ["sites/*/files"],
           port: 80,
-          dependsOn: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["database"],
+          build: { app: [scaffoldAppStep] },
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -94,44 +85,128 @@ describe("drupal decomposition", () => {
         drush: {
           service: "appserver",
           description: "Run Drush inside the appserver service.",
-          cmds: [DRUSH_TOOLING_COMMAND],
+          cmd: [":drupal-local", "drush"],
+          wrapper: true,
+        },
+        dr: {
+          service: "appserver",
+          description: "Run dr inside the appserver service.",
+          cmd: [":drupal-local", "dr"],
+          wrapper: true,
         },
         composer: {
           service: "appserver",
           description: "Run Composer inside the appserver service.",
           cmds: ["composer"],
+          wrapper: true,
         },
-        "drupal-scaffold": scaffoldTooling,
+        phpcs: {
+          service: "appserver",
+          cmd: [":drupal-local", "phpcs"],
+          wrapper: true,
+          description: "Run PHP_CodeSniffer inside the appserver service.",
+        },
+        phpcbf: {
+          service: "appserver",
+          cmd: [":drupal-local", "phpcbf"],
+          wrapper: true,
+          description: "Run phpcbf inside the appserver service.",
+        },
+        phpstan: {
+          service: "appserver",
+          cmd: [":drupal-local", "phpstan"],
+          wrapper: true,
+          description: "Run PHPStan inside the appserver service.",
+        },
       },
     });
   });
 
   test("adds the nginx edge service when nondefault options select nginx", () => {
-    const authoring = authoringOf(alternatives) as { services: Record<string, unknown> };
-    expect(Object.keys(authoring.services)).toEqual(["appserver", "edge", "database"]);
-    expect(authoring.services.appserver).toEqual({
+    const { primary, services: authoredServices } = authoringOf(alternatives);
+    const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(authoredServices);
+    expect(primary).toBe("appserver");
+    expect(Object.keys(services).sort()).toEqual(["appserver", "database", "edge"]);
+    expect(services.appserver).toEqual({
       type: "php:{{ recipe.php }}",
-      primary: true,
-      framework: "drupal",
       via: "fpm",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
-      dependsOn: ["database"],
+      depends_on: ["database"],
+      build: {
+        app: [
+          {
+            run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}',
+          },
+        ],
+      },
     });
-    expect(authoring.services.edge).toEqual({
+    expect(services.edge).toEqual({
       type: "nginx",
       backend: "appserver",
       webroot: "{{ recipe.webroot }}",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      uploadDirs: ["sites/*/files"],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     });
   });
 
-  test("defers the Drupal major version to the recipe option scope in the scaffold command", () => {
-    const authoring = authoringOf(alternatives) as { tooling: { "drupal-scaffold": { cmd: string } } };
-    const command = authoring.tooling["drupal-scaffold"].cmd;
-    expect(command).toContain("composer create-project 'drupal/recommended-project:^{{ recipe.drupal }}'");
-    expect(command.split("\n").length).toBeGreaterThan(10);
-    expect(command).toBe(drupalScaffoldCommand("{{ recipe.drupal }}"));
+  test("pins the chosen major and enables testing in the generated scaffold", async () => {
+    const options = { ...alternatives, testing: true };
+    const authoring = authoringOf(options) as {
+      services: {
+        appserver: {
+          build: { app: ReadonlyArray<{ run: string; user?: string }> };
+        };
+        chrome: { type: string };
+        edge: { type: string };
+      };
+      tooling: Record<string, unknown>;
+    };
+    expect(authoring.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
+    ]);
+    expect(authoring.services.appserver.build.app).toHaveLength(1);
+    expect(authoring.services.appserver.build.app[0]).not.toHaveProperty("user");
+    expect(authoring.tooling["drupal-scaffold"]).toBeUndefined();
+    expect(authoring.services.chrome.type).toBe("compose");
+    expect(authoring.tooling.phpunit).toMatchObject({
+      service: "appserver",
+      user: "www-data",
+      wrapper: true,
+    });
+    expect(await bundledSimpletestBaseUrl("drupal", options)).toBe("http://edge:80");
+    expect(authoring.services.edge.type).toBe("nginx");
+  });
+
+  test("applies the same testing overlay for Drupal 12", async () => {
+    const options = {
+      ...defaults,
+      drupal: "12",
+      php: "8.5",
+      webserver: "apache",
+      testing: true,
+    };
+    const authoring = authoringOf(options) as {
+      services: {
+        appserver: {
+          build: { app: ReadonlyArray<{ run: string }> };
+          environment: { MINK_DRIVER_ARGS_WEBDRIVER: string };
+        };
+        chrome: { type: string };
+      };
+      tooling: { phpunit: { cmd: ReadonlyArray<string> } };
+    };
+    expect(authoring.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
+    ]);
+    expect(authoring.services.chrome.type).toBe("compose");
+    expect(authoring.tooling.phpunit.cmd).toEqual([
+      "/app/vendor/bin/phpunit",
+      "-c",
+      '{{ path.resolve("/app", recipe.webroot) }}/core',
+    ]);
+    expect(await bundledSimpletestBaseUrl("drupal", options)).toBe("http://appserver:80");
+    expect(authoring.services.appserver.environment.MINK_DRIVER_ARGS_WEBDRIVER).toContain('"w3c":true');
   });
 
   test.each([
@@ -156,25 +231,37 @@ describe("drupal decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
+  test("selects Drupal 12 and postgres:18 without changing the default major or database", () => {
+    expect(defaults.drupal).toBe("11");
+    expect(defaults.database).toBe("mariadb:11.4");
+    const authoring = authoringOf({
+      ...defaults,
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:18",
+    }) as {
+      services: { appserver: { build: { app: ReadonlyArray<{ run: string }> } }; database: { type: string } };
+    };
+    expect(authoring.services.appserver.build.app).toEqual([
+      { run: 'lando-drupal-scaffold {{ recipe.drupal }} "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(authoring.services.database.type).toBe("{{ recipe.database }}");
+  });
+
+  test("publishes an explicit empty auxiliary inventory", () => {
+    expect(manifest.files).toEqual([]);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(DRUPAL_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(DRUPAL_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(drupalSnapshot);
     expect(drupalSnapshot.identity.contentDigest).toBe(DRUPAL_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(drupalSnapshot, options, decompose(options)),
   );
 });

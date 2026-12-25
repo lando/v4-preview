@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
+import { ConfigService, GlobalAppService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { plugin as serviceLando } from "@lando/service-lando";
 import { Effect, Layer, Schema } from "effect";
 
+import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
+import { loadGlobalPlan } from "../../src/global-app/catalog.ts";
+import { publishGlobalRoutes } from "../../src/global-app/routing.ts";
 import * as GlobalAppLayer from "../../src/global-app/service.ts";
-import { loadGlobalPlan } from "../../src/operations/global-plan.ts";
-import { publishGlobalRoutes } from "../../src/operations/global-routes.ts";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as PlannerLayer from "../../src/services/planner.ts";
@@ -23,21 +26,25 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
     load: Effect.sync(() => config),
     get: (key) => Effect.sync(() => config[key]),
   });
-  const infrastructure = Layer.mergeAll(configLayer, BunFileSystem.layer);
+  const infrastructure = Layer.mergeAll(
+    configLayer,
+    BunFileSystem.layer,
+    Layer.succeed(PathsService, makeLandoPaths()),
+  );
   const registry = PluginRegistryLayer.layerWith({ user: false, app: false }, [serviceLando]);
   const layer = Layer.mergeAll(
+    registry,
+    infrastructure,
     makeTestStateStore().layer,
     GlobalAppLayer.layer.pipe(Layer.provide(infrastructure)),
     PlannerLayer.layer.pipe(Layer.provide(Layer.mergeAll(registry, infrastructure))),
     BunFileSystem.layer,
-    Layer.succeed(RuntimeProviderRegistry, {
-      appliedPlansFor: () => Effect.succeed([]),
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-      select: () => Effect.succeed(TestRuntimeProvider),
-    }),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
+      }),
+    ),
   );
   const mail = ServiceName.make("mailpit");
   const contribution = serviceLando.globalServices?.get("mailpit");
@@ -50,7 +57,9 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
         yield* globalApp.regenerateDist({ services: { mailpit } });
       }).pipe(Effect.provide(layer)),
     );
-    const initial = await Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+    const initial = await Effect.runPromise(
+      loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)),
+    );
     if (!initial.materialized) throw new Error("Global app was not materialized");
     expect(initial.landofile.document.services?.[mail]?.routes).toEqual([
       { hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 },
@@ -62,20 +71,24 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
     });
 
     // When: the unchanged dist file is planned and published with the new global domain.
-    const changed = await Effect.runPromise(loadGlobalPlan().pipe(Effect.provide(layer)));
+    const changed = await Effect.runPromise(
+      loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(layer)),
+    );
     if (!changed.materialized) throw new Error("Global app was not materialized");
     const router = makeTestRouterService();
-    const urls = await Effect.runPromise(
+    const outcome = await Effect.runPromise(
       publishGlobalRoutes(router, TestRuntimeProvider, changed.plan, {
         started: new Set([mail]),
         failed: new Set(),
-      }),
+      }).pipe(withGlobalActivationScope),
     );
 
     // Then: planning and publication use the new domain without regenerating global YAML.
     expect(changed.plan.routes.map((route) => route.hostname)).toEqual(["mailpit.custom.test"]);
-    expect(router.routesByApp.get(changed.plan.id)).toEqual(changed.plan.routes);
-    expect(urls).toBeUndefined();
+    expect(await Effect.runPromise(router.readRoutes(routeOwnerFromPlan(changed.plan)))).toEqual(
+      changed.plan.routes,
+    );
+    expect(outcome).toMatchObject({ kind: "replaced", routes: [{ hostname: "mailpit.custom.test" }] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

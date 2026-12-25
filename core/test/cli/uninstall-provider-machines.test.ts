@@ -1,17 +1,38 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Effect } from "effect";
-
-import { buildUninstallPlan, uninstall as uninstallEffect } from "@lando/engine/operations/uninstall";
+import {
+  type UninstallOptions,
+  type UninstallResult,
+  buildUninstallPlan,
+  uninstall as uninstallEffect,
+} from "@lando/engine/operations/uninstall";
 import type { ManagedProviderMachineClassification } from "@lando/engine/runtime/managed-provider-machine";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
 import { formatUninstallResult } from "../../src/cli/commands/uninstall.ts";
 
 const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
   uninstallEffect(options).pipe(Effect.provide(PrivateFileAccessService.layer));
+
+const machineEngine = {
+  provider: "lando",
+  placement: "created-machine",
+  endpoint: "\\\\.\\pipe\\podman-lando",
+  inspection: {
+    status: "inspected",
+    counts: { container: 0, pod: 0, volume: 0, network: 0, image: 0 },
+  },
+  scope: "private-storage",
+} satisfies NonNullable<UninstallResult["engines"]>[number];
+
+const machineCleanup: NonNullable<UninstallOptions["prepareResourceCleanup"]> = async () => ({
+  apps: [],
+  detail: "machine fixture",
+  engines: () => [machineEngine],
+  cleanup: async () => "cleaned",
+});
 
 const makeRoots = () => {
   const root = mkdtempSync(join(tmpdir(), "lando-uninstall-machine-"));
@@ -29,7 +50,6 @@ describe("uninstall managed provider machines", () => {
       const plan = await buildUninstallPlan({
         userDataRoot,
         userCacheRoot,
-        cgroupsDelegatePath: join(root, "delegate.conf"),
         shellProfilePath: join(root, ".profile"),
         exists: () => false,
         readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
@@ -83,10 +103,10 @@ describe("uninstall managed provider machines", () => {
         uninstall({
           yes: true,
           purge: true,
+          prepareResourceCleanup: machineCleanup,
           listDiscoveredApps: async () => [],
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
@@ -106,6 +126,17 @@ describe("uninstall managed provider machines", () => {
       expect(teardownRoots).toEqual([userDataRoot]);
       expect(removed).not.toContain("lando");
       expect(result.failed).toBe(false);
+      expect(result.engines).toEqual([
+        {
+          ...machineEngine,
+          result: {
+            action: "removed-with-machine",
+            removed: ["machine lando"],
+            retained: [],
+            failed: [],
+          },
+        },
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -120,10 +151,10 @@ describe("uninstall managed provider machines", () => {
         uninstall({
           yes: true,
           purge: true,
+          prepareResourceCleanup: machineCleanup,
           listDiscoveredApps: async () => [],
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "not-owned", name: "lando" }),
@@ -139,6 +170,7 @@ describe("uninstall managed provider machines", () => {
       expect(step).toMatchObject({ status: "user-owned", outcome: "manual" });
       expect(teardownCalled).toBe(false);
       expect(formatUninstallResult(result)).toContain("not created by Lando");
+      expect(result.engines).toEqual([machineEngine]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -156,7 +188,6 @@ describe("uninstall managed provider machines", () => {
           listDiscoveredApps: async () => [],
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "ambiguous" }),
@@ -185,7 +216,6 @@ describe("uninstall managed provider machines", () => {
         {
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "absent" }),
@@ -208,10 +238,10 @@ describe("uninstall managed provider machines", () => {
         uninstall({
           yes: true,
           purge: true,
+          prepareResourceCleanup: machineCleanup,
           listDiscoveredApps: async () => [],
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
@@ -225,6 +255,12 @@ describe("uninstall managed provider machines", () => {
       expect(result.steps.find((s) => s.id === "managed-provider-machines")).toMatchObject({
         outcome: "completed",
       });
+      expect(result.engines).toEqual([
+        {
+          ...machineEngine,
+          result: { action: "none", removed: [], retained: [], failed: [] },
+        },
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -237,13 +273,14 @@ describe("uninstall managed provider machines", () => {
         uninstall({
           yes: true,
           purge: true,
+          prepareResourceCleanup: machineCleanup,
           listDiscoveredApps: async () => [],
           userDataRoot,
           userCacheRoot,
-          cgroupsDelegatePath: join(root, "delegate.conf"),
           shellProfilePath: join(root, ".profile"),
           exists: () => false,
           readManagedProviderMachine: classifyingAs({ ownership: "owned", name: "lando" }),
+          reportFallbackDir: root,
           teardownProviderMachines: async () => {
             throw new Error("Run 'podman machine rm --force lando' manually. (exit 1: boom)");
           },
@@ -255,6 +292,19 @@ describe("uninstall managed provider machines", () => {
       const step = result.steps.find((s) => s.id === "managed-provider-machines");
       expect(step).toMatchObject({ outcome: "failed" });
       expect(step?.error).toContain("podman machine rm");
+      expect(result.engines).toEqual([
+        {
+          ...machineEngine,
+          result: {
+            action: "failed",
+            attempted: "machine-removal",
+            error: "Run 'podman machine rm --force lando' manually. (exit 1: boom)",
+          },
+        },
+      ]);
+      const reportPath = result.reportPath;
+      if (reportPath === undefined) throw new Error("expected a failure report");
+      expect(JSON.parse(readFileSync(reportPath, "utf8")).engines).toEqual(result.engines);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

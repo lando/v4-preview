@@ -1,0 +1,8 @@
+name: process-user-writes
+primary: app
+services:
+  app:
+    type: php:8.3
+    via: cli
+    routes: []
+    command: ["sh", "-c", "touch /app/command-wrote.txt; exec sleep 600"]

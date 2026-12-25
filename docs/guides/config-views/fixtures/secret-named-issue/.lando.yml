@@ -1,0 +1,7 @@
+# lando-lint: expect-invalid environment.null-value
+name: config-views-secret-named-issue
+services:
+  web:
+    image: alpine
+    environment:
+      API_TOKEN: null

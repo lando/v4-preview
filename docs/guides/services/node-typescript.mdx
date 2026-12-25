@@ -2,21 +2,21 @@
 id: node-typescript
 provider: test
 timeout: 90000
-tags: [beta, docs, node, typescript, tooling, service]
+tags: [docs, node, typescript, tooling, service]
 ---
 
 # Run TypeScript on a Node service
 
-Pin `node:22`, add `npm` / `node` / `npx` tooling, then typecheck, test, and serve with the same CLIs you use on a laptop.
+Pin `node:22`, then typecheck, test, and serve with `lando npm`, `lando npx`, and `lando node`, the same CLIs you use on a laptop.
 
 You need Lando 4 with a ready runtime. Save this as `.lando.yml` in your app directory:
 
 ```yaml
 name: node-typescript-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 3000
 tooling:
   npm:
@@ -43,9 +43,9 @@ lando info
 
 With the default proxy domain, `lando info` lists `app` at `https://app.node-typescript-demo.lndo.site`. The default Node command keeps the container running without starting a server. The URL won't serve your app until something listens on `3000`.
 
-The image has Node, npm, and npx, but the Node service type doesn't add their Lando tooling aliases. Declare them as above. `service: app` selects the container; `dir: /app` runs at the mounted app root even when you invoke tooling from a subdirectory. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: true` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
+The Node service adds `lando npm` and `lando npx` without a tooling block. This Landofile declares them anyway for one reason: `dir: /app` runs them at the mounted app root even when you invoke them from a subdirectory. `lando node` isn't added for you, so it needs its entry. `service: app` selects the container. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: app` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
 
-If something else owns 80 or 443, Lando picks the next free port (usually `:8080` / `:8443`) and `lando info` shows it.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Drop a tiny TypeScript app
 
@@ -141,13 +141,13 @@ lando npx tsx -e 'import { greet } from "./src/greet.ts"; console.log(greet("tsx
 
 ## Serve TypeScript without a build step
 
-After installing dependencies, replace the `app` service block with this one. Load `tsx` directly in Node so the server runs without an npm wrapper or a `sh -lc` shell:
+After installing dependencies, replace the `app` service block with this one to load `tsx` directly in Node:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 3000
     command:
       - node
@@ -156,7 +156,7 @@ services:
       - src/server.ts
 ```
 
-The sample handles SIGTERM so the server can stop cleanly when it runs as the container's main process.
+The sample handles SIGTERM so the server can finish in-flight work before it stops.
 
 Start after you change `command:`:
 
@@ -165,25 +165,73 @@ lando start
 lando info
 ```
 
-Open the `app` URL from `lando info`. The sample server answers `hello lando` with HTTP 200. Lando sets `PORT` from `port:` (default `3000`); an explicit `environment.PORT` overrides that environment value but doesn't change the endpoint. Keep the listener and `port:` aligned. You don't need `ports:` or `proxy:` for the generated URL: the Node service contributes an internal HTTP endpoint and Lando routes it automatically.
+Open the `app` URL from `lando info`. The sample server answers `hello lando` with HTTP 200. You don't need `ports:` or `proxy:` for the generated URL: the Node service contributes an internal HTTP endpoint and Lando routes it automatically.
+
+## Pass `port:` to your TypeScript server
+
+Lando derives `PORT` from `port:`; see the [service listener reference](../../reference/service-listeners.mdx#node) for defaults and variables. Next.js, Nuxt, and Remix read it, as does the sample's `process.env.PORT`.
+
+The sample reads `PORT` and binds `0.0.0.0`, so changing `port:` changes both its listener and Lando's endpoint. An authored `environment.PORT` must be a literal integer equal to that port; otherwise planning fails at `services.app.environment.PORT`. This also applies to inherited `serviceDefaults.environment` and env-file values. Change `port:` rather than overriding `PORT`.
+
+Vite ignores `PORT`: pass `--host 0.0.0.0 --port 3000` to Vite for this Landofile, or configure its host and port explicitly.
 
 For watch mode during edits, keep the original idle service block and run `lando npm run dev` in a second terminal. `tsx watch` reruns the server when imported files change. Stop that foreground process before starting the service-managed server, or both will try to bind port `3000`.
 
 ## Prefer pnpm
 
-Node 22 bundles [Corepack](https://nodejs.org/docs/latest-v22.x/api/corepack.html), but pnpm isn't installed as a ready-to-use command in the official image. Use Corepack directly so you don't need to enable shims:
+npm is the default path on this page. To use pnpm instead, declare the exact
+release in `package.json`. Lando installs it into the `app` image when it
+builds the service and adds `lando pnpm` and `lando pnpx`, so you don't run
+Corepack or add anything to the Landofile:
 
-```sh
-lando exec app -- corepack pnpm@9.15.0 --version
-lando exec app -- corepack pnpm@9.15.0 install
-lando exec app -- corepack pnpm@9.15.0 test
+```json
+{
+  "name": "node-typescript-demo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0"
+}
 ```
 
-Run those commands from the app root. Corepack downloads and caches the selected pnpm release, so the first invocation needs network access. Use this as an alternative to the npm install path, not a second package manager for the same lockfile. If your project sets `packageManager`, keep it aligned with `pnpm@9.15.0`.
+Keep your existing `scripts` and `devDependencies`; only the `packageManager`
+line is new. Run `lando start` so Lando rebuilds the image with that release:
 
-For `lando pnpm`, add a tooling entry with `service: app`, `dir: /app`, and `cmd: [corepack, pnpm@9.15.0]`.
+```sh
+lando start
+```
 
-`corepack enable pnpm` is another option, but it writes shims beside the Node binaries. The default Node service runs as root, so it can write there; an authored `user: node` cannot. Those container changes are lost on rebuild. Corepack is no longer bundled in Node 25 and later, so don't assume it exists if you override the image.
+Then run each of these from the app directory on your host. They're separate
+commands, and they prove different things:
+
+```sh
+lando pnpm --version
+```
+
+That prints `9.15.0`. pnpm itself is in the image, so this works with no
+network.
+
+```sh
+lando pnpm install
+```
+
+This downloads your dependencies, so it needs network access.
+
+```sh
+lando pnpm test
+```
+
+Use pnpm as an alternative to the npm install path, not a second package
+manager for the same lockfile. To move to another pnpm release, edit
+`packageManager` and run `lando start` again.
+
+`lando pnpm` starts in the directory that matches where you ran it. To pin it
+to the app root like the npm entries above, add a `pnpm` tooling entry with
+`service: app`, `dir: /app`, `cmd: [pnpm]`, and `wrapper: true`. You can then
+delete the `npm` and `npx` entries.
+
+[Use your project's package manager](./node.mdx#use-your-projects-package-manager)
+covers Yarn, the `devEngines` form, and which `package.json` wins in a
+monorepo.
 
 ## Check the config and tear down
 
@@ -200,12 +248,14 @@ For `lando pnpm`, add a tooling entry with `service: app`, `dir: /app`, and `cmd
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"primary\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"primary\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npx\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\"npm\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dir\":\\s*\"/app\"" } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
 
@@ -223,16 +273,17 @@ For `lando pnpm`, add a tooling entry with `service: app`, `dir: /app`, and `cmd
   </Scenario>
 </Guide>
 
-When you're finished, `lando destroy -y` removes the app containers and app-owned networks. Data volumes stay unless you pass `--volumes` or `--purge`; `--purge-caches` removes cache volumes. None of those flags deletes your source files.
+When you're finished, `lando destroy --keep-data` removes the app containers and app-owned networks. Without `--keep-data`, Lando deletes the app's data volumes. Add `--purge-caches` to remove cache volumes and the built images Lando otherwise keeps for reuse. Lando reports and keeps shared caches that are still in use. None of those flags deletes your source files.
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
 ## Keep developing with Node
 
-- [Add Node.js](./node.mdx) for version inference, `globals`, and `packageRoot`
+- [Add Node.js](./node.mdx) for version inference, package managers, `globals`, and `packageRoot`
 - [Run Playwright end-to-end tests against your app](./node-playwright.mdx) for browser tests from an `e2e` service
+- [Run Cypress end-to-end tests against your app](./node-cypress.mdx) for headless and interactive Cypress runs from an `e2e` service
 - [Run the Node API recipe](../recipes/node-api-workflow.mdx) when you want Express, Fastify, or Hono with an optional database
 - [Run a TanStack Start app on Postgres](./node-tanstack-start.mdx) for a full-stack React app with Drizzle and a server function
-- [Start a Node app with environment expressions](/recipes/node-ts/) for a Landofile that reads `LANDO_NODE_VERSION` and `NODE_ENV`
+- [Start a Node app with environment expressions](../../../recipes/node-ts/README.mdx) for a Landofile that reads `LANDO_NODE_VERSION` and `LOG_LEVEL`

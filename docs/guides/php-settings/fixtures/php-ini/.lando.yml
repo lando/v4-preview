@@ -1,0 +1,9 @@
+name: php-settings
+services:
+  appserver:
+    type: php:8.4
+    ini:
+      upload_max_filesize: 256M
+      post_max_size: 300M
+      date.timezone: America/New_York
+      display_errors: true

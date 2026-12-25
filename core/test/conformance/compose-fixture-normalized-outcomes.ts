@@ -3,9 +3,10 @@ import { resolve } from "node:path";
 
 import type { ServiceConfig, ServicePlan } from "@lando/core/schema";
 import { ServiceName } from "@lando/core/schema";
-
 import type { ComposeDispositionMatch } from "@lando/landofile/compose/rejections";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
+import { landoAppStoreName, landoServiceStorageName } from "@lando/sdk/schema";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import {
   COMPOSE_FIXTURE_ASSERTIONS,
   type ComposePlanAssertion,
@@ -24,7 +25,7 @@ import {
 } from "./compose-fixture-source-values.ts";
 
 type ServiceOutcomeContext = {
-  readonly appName: string;
+  readonly appSlug: string;
   readonly appRoot: string;
   readonly match: ComposeDispositionMatch;
   readonly planService: ServicePlan;
@@ -54,7 +55,8 @@ const expectedEnvironment = (serviceName: string, service: ServiceConfig) => ({
   // capability, so the plan carries the host alias variable alongside the
   // authored environment.
   LANDO_HOST_IP: "host.lando.internal",
-  ...Object.fromEntries((service.envFile ?? []).map((_, index) => fixtureEnvEntry(serviceName, index))),
+  ...GIT_APP_MOUNT_TRUST,
+  ...Object.fromEntries((service.env_file ?? []).map((_, index) => fixtureEnvEntry(serviceName, index))),
   ...(service.environment ?? {}),
 });
 
@@ -64,7 +66,7 @@ const expectedEndpoints = (
 ): ServicePlan["endpoints"] =>
   assertion === "published-endpoints"
     ? (service.ports ?? []).map((port) => ({
-        _tag: "published" as const,
+        kind: "published" as const,
         port: port.target,
         protocol: port.protocol === "udp" ? "udp" : "tcp",
         publication: {
@@ -74,7 +76,7 @@ const expectedEndpoints = (
         ...(port.name === undefined ? {} : { name: port.name }),
         ...(port.appProtocol === undefined ? {} : { appProtocol: port.appProtocol }),
       }))
-    : (service.expose ?? []).map((port) => ({ _tag: "internal" as const, port, protocol: "tcp" as const }));
+    : (service.expose ?? []).map((port) => ({ kind: "internal" as const, port, protocol: "tcp" as const }));
 
 const assertArtifact = (
   assertion: "artifact-build" | "artifact-ref",
@@ -105,7 +107,7 @@ const assertArtifact = (
 };
 
 const assertVolumes = (context: ServiceOutcomeContext): void => {
-  const { appName, appRoot, planService, service } = context;
+  const { appSlug, appRoot, planService, service } = context;
   for (const volume of matchedVolumes(context.match, service)) {
     switch (volume.type) {
       case "bind": {
@@ -128,8 +130,8 @@ const assertVolumes = (context: ServiceOutcomeContext): void => {
           origin: "authored",
           store:
             volume.source === undefined
-              ? `${appName}-${String(planService.name)}-${volume.target.split("/").filter(Boolean).join("-")}`
-              : `${appName}-${volume.source}`,
+              ? landoServiceStorageName(appSlug, String(planService.name), volume.target)
+              : landoAppStoreName(appSlug, volume.source),
           target: volume.target,
           readOnly: volume.readOnly,
           ...(volume.subpath === undefined ? {} : { subpath: volume.subpath }),
@@ -183,7 +185,7 @@ export const assertNormalizedMatch = (match: ComposeDispositionMatch, context: O
   if (planService === undefined)
     throw new ComposeFixtureOutcomeError(`Missing planned service ${match.service}`);
   const serviceContext: ServiceOutcomeContext = {
-    appName: context.plan.name,
+    appSlug: context.plan.slug,
     appRoot: context.appRoot,
     match,
     planService,
@@ -213,6 +215,20 @@ export const assertNormalizedMatch = (match: ComposeDispositionMatch, context: O
         });
       }
       return true;
+    case "secrets": {
+      const files = (service.secrets ?? []).map(({ source, target }) => {
+        const name = typeof source === "string" ? source : "";
+        const file = context.landofile.secrets?.[name]?.file;
+        if (file === undefined) throw new ComposeFixtureOutcomeError("Missing file-backed secret");
+        return expect.objectContaining({
+          name,
+          target: resolve("/run/secrets", target ?? name),
+          source: { kind: "file", path: resolve(context.appRoot, file), relativeTo: "app" },
+        });
+      });
+      expect(planService.secretFiles).toEqual(files);
+      return true;
+    }
     case "networks":
       for (const [key, attachment] of Object.entries(service.networks ?? {})) {
         if (key === "default") {
@@ -237,7 +253,7 @@ export const assertNormalizedMatch = (match: ComposeDispositionMatch, context: O
     case "dependencies":
       requireProducedValue(planService.dependsOn, match, "ServicePlan.dependsOn");
       expect<unknown>(planService.dependsOn).toEqual(
-        (service.dependsOn ?? []).map((dependency) => ({
+        (service.depends_on ?? []).map((dependency) => ({
           service: dependency.service,
           condition: dependency.condition ?? "service_started",
           required: dependency.required ?? true,

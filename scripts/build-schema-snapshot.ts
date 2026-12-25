@@ -5,7 +5,8 @@
  * Scope:
  *   - JSON Schema output for the public `@lando/sdk/schema` registry
  *   - gitignored derived standalone schema artifacts from that registry
- *   - standalone result schemas for every canonical command
+ *   - standalone result schemas for every canonical command, built-in and
+ *     contributed by a bundled plugin
  *   - byte-identical `core/dist/{schemas,command-schemas}` package mirrors for npm packaging
  *   - decoded manifests for the in-binary bundled plugins only
  *
@@ -15,10 +16,11 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { Schema } from "effect";
-import { assertLayerMergeCompleteness } from "../sdk/src/landofile/layer-merge-trie.ts";
-
-import { builtInCommandEntries } from "../core/src/cli/built-in-command-registry.ts";
+import { loadAllBuiltInCommandSpecs } from "../core/src/cli/built-in-command-registry.ts";
+import { HelpCatalogResult, HelpTargetResult } from "../core/src/cli/help-catalog.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
+import { assertLayerMergeCompleteness } from "../sdk/src/landofile/layer-merge-trie.ts";
+import { assertEditorSchemaNaming } from "../sdk/src/schema/editor-naming.ts";
 import {
   IncludeEntry,
   JSON_SCHEMA_NAMES,
@@ -57,7 +59,7 @@ const stable = (value: unknown): unknown => {
   );
 };
 
-const generateJsonSchema = (schemaName: (typeof JSON_SCHEMA_NAMES)[number]): unknown => {
+const generateJsonSchema = (schemaName: (typeof JSON_SCHEMA_NAMES)[number]) => {
   try {
     return getJsonSchema(schemaName);
   } catch (cause) {
@@ -73,6 +75,9 @@ const commandSchemaArtifactFilename = (commandId: string): string => {
   if (slug.length === 0) {
     throw new Error(`Command id ${JSON.stringify(commandId)} does not produce a filename-safe slug.`);
   }
+  if (slug === "index") {
+    throw new Error(`Command id ${JSON.stringify(commandId)} collides with the command-schema index.`);
+  }
   return `${slug}.json`;
 };
 
@@ -82,22 +87,43 @@ type CommandResultSchemaArtifact = {
   readonly schema: unknown;
 };
 
-const generateCommandResultSchemas = (): ReadonlyArray<CommandResultSchemaArtifact> => {
-  const artifacts = builtInCommandEntries.map(({ spec }) => {
-    const commandId = spec.id;
-    if (spec.resultSchema === undefined || spec.resultSchema === null) {
-      throw new Error(`Command ${commandId} does not declare a resultSchema.`);
+const commandResultSchemaArtifact = (
+  commandId: string,
+  resultSchema: Schema.Top | undefined | null,
+): CommandResultSchemaArtifact => {
+  if (resultSchema === undefined || resultSchema === null) {
+    throw new Error(`Command ${commandId} does not declare a resultSchema.`);
+  }
+  try {
+    const filename = commandSchemaArtifactFilename(commandId);
+    return {
+      commandId,
+      artifactPath: `dist/command-schemas/${filename}`,
+      schema: stable(getJsonSchemaWithDeprecations(resultSchema)),
+    };
+  } catch (cause) {
+    throw new Error(`Failed to generate command result JSON Schema for ${commandId}.`, { cause });
+  }
+};
+
+const generateCommandResultSchemas = async (): Promise<ReadonlyArray<CommandResultSchemaArtifact>> => {
+  const loaded = await loadAllBuiltInCommandSpecs();
+  const artifacts = loaded.map(({ spec }) => commandResultSchemaArtifact(spec.id, spec.resultSchema));
+  for (const plugin of BUNDLED_PLUGIN_MODULES) {
+    for (const [commandId, load] of plugin.commands ?? []) {
+      const spec = await load();
+      if (spec.id !== commandId) {
+        throw new Error(
+          `Bundled plugin ${plugin.name} registers command ${commandId} but its spec id is ${spec.id}.`,
+        );
+      }
+      artifacts.push(commandResultSchemaArtifact(spec.id, spec.resultSchema));
     }
-    try {
-      const filename = commandSchemaArtifactFilename(commandId);
-      return {
-        commandId,
-        artifactPath: `dist/command-schemas/${filename}`,
-        schema: stable(getJsonSchemaWithDeprecations(spec.resultSchema)),
-      };
-    } catch (cause) {
-      throw new Error(`Failed to generate command result JSON Schema for ${commandId}.`, { cause });
-    }
+  }
+  artifacts.push({
+    commandId: "cli:help",
+    artifactPath: `dist/command-schemas/${commandSchemaArtifactFilename("cli:help")}`,
+    schema: stable(getJsonSchemaWithDeprecations(Schema.Union([HelpCatalogResult, HelpTargetResult]))),
   });
   const commandIdByPath = new Map<string, string>();
   for (const artifact of artifacts) {
@@ -114,7 +140,10 @@ const generateCommandResultSchemas = (): ReadonlyArray<CommandResultSchemaArtifa
 
 const renderJson = (value: unknown): string => `${JSON.stringify(stable(value), null, 2)}\n`;
 
-const main = async (): Promise<void> => {
+export const buildSchemaSnapshot = async (): Promise<{
+  readonly sdkSchemas: number;
+  readonly commandSchemas: number;
+}> => {
   for (const root of [
     LandofileShape,
     ServiceConfig,
@@ -122,20 +151,26 @@ const main = async (): Promise<void> => {
     IncludeEntry,
   ])
     assertLayerMergeCompleteness(root);
-  assertPublicSchemaAnnotations();
   assertPublicSchemaContractCoverage(REPO_ROOT);
 
   const sdkSchemas = JSON_SCHEMA_NAMES.map((schemaName) => ({
     schemaName,
-    jsonSchema: stable(generateJsonSchema(schemaName)),
+    jsonSchema: generateJsonSchema(schemaName),
   }));
+  const sdkArtifacts = new Map(sdkSchemas.map(({ schemaName, jsonSchema }) => [schemaName, jsonSchema]));
+  assertPublicSchemaAnnotations(undefined, undefined, sdkArtifacts);
+  const editorSchemas = {
+    LandofileShape: getEditorJsonSchema("LandofileShape"),
+    GlobalConfig: getEditorJsonSchema("GlobalConfig"),
+  };
+  assertEditorSchemaNaming(editorSchemas);
   for (const { schemaName, jsonSchema } of sdkSchemas) {
     const invalidPaths = assertJsonSchemaDeprecationsValid(jsonSchema);
     if (invalidPaths.length > 0) {
       throw new Error(`${schemaName} emits invalid x-deprecation payloads at ${invalidPaths.join(", ")}`);
     }
   }
-  const commandResultSchemas = generateCommandResultSchemas();
+  const commandResultSchemas = await generateCommandResultSchemas();
   const bundledPluginManifests = BUNDLED_PLUGIN_MODULES.map((plugin) => ({
     name: plugin.name,
     manifest: stable(Schema.encodeSync(PluginManifest)(plugin.manifest)),
@@ -150,7 +185,8 @@ const main = async (): Promise<void> => {
     ["LandofileShape", "landofile.schema.json"],
     ["GlobalConfig", "global-config.schema.json"],
   ] as const) {
-    await Bun.write(resolve(EDITOR_SCHEMA_DIR, filename), renderJson(getEditorJsonSchema(name)));
+    const editorSchema = editorSchemas[name];
+    await Bun.write(resolve(EDITOR_SCHEMA_DIR, filename), renderJson(editorSchema));
   }
   const metadataIndexPath = resolve(SCHEMA_ARTIFACT_DIR, "index.json");
   await Bun.write(metadataIndexPath, renderJson(publicSchemaMetadataIndex));
@@ -184,7 +220,11 @@ const main = async (): Promise<void> => {
     if (!commandSchemaArtifactPaths.has(path)) await rm(path);
   }
 
-  const referencePages = renderPublicSchemaReferencePages();
+  const referencePages = renderPublicSchemaReferencePages((name) => {
+    const artifact = sdkArtifacts.get(name);
+    if (artifact === undefined) throw new Error(`Missing generated schema for ${name}.`);
+    return artifact;
+  });
   const referencePaths = new Set(referencePages.map((page) => resolve(REPO_ROOT, page.docsPath)));
   for (const entry of await readdir(SCHEMA_REFERENCE_DIR, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".mdx")) continue;
@@ -208,9 +248,12 @@ const main = async (): Promise<void> => {
   ]);
   await mirrorSchemaArtifacts({ repoRoot: REPO_ROOT });
 
-  console.log(
-    `[build-schema-snapshot] wrote ${sdkSchemas.length} SDK schemas and ${commandResultSchemas.length} command schemas`,
-  );
+  return { sdkSchemas: sdkSchemas.length, commandSchemas: commandResultSchemas.length };
 };
 
-await main();
+if (import.meta.main) {
+  const written = await buildSchemaSnapshot();
+  console.log(
+    `[build-schema-snapshot] wrote ${written.sdkSchemas} SDK schemas and ${written.commandSchemas} command schemas`,
+  );
+}

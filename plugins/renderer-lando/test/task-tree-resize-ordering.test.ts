@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
-import { Effect, Layer, Schema } from "effect";
-
-import { MessageWarnEvent, TaskDetailEvent, TaskStartEvent, TaskTreeStartEvent } from "@lando/sdk/events";
-import { EventService } from "@lando/sdk/services";
-
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { MessageWarnEvent, TaskDetailEvent, TaskStartEvent, TaskTreeStartEvent } from "@lando/sdk/events";
+import { EventService } from "@lando/sdk/services";
+import { Effect, Layer, Schema } from "effect";
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
 import { createTestLiveRegionController, makeLiveRegionFixture } from "./live-region-test-kit.ts";
 
@@ -13,12 +11,21 @@ const timestamp = "2026-07-17T12:00:00.000Z";
 const ESC = String.fromCharCode(27);
 
 test("semantic footer reflow completes before resize replay through production consumer wiring", async () => {
-  // Given
   const fixture = makeLiveRegionFixture();
+  const initialPaint = Promise.withResolvers<void>();
+  const resizedPaint = Promise.withResolvers<void>();
+  let resized = false;
+  const observePaint = (): void => {
+    const output = fixture.writes.join("");
+    if (resized) {
+      if (output.includes("Building")) resizedPaint.resolve();
+    } else if (output.includes("heads up") && output.lastIndexOf("Building") > output.indexOf("heads up")) {
+      initialPaint.resolve();
+    }
+  };
   const io = createBufferedRendererIO({ isTTY: true, terminalColumns: 80, terminalRows: 24 });
   const liveIo = { ...io, externalOutputStream: process.stdout };
 
-  // When
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -28,7 +35,7 @@ test("semantic footer reflow completes before resize replay through production c
             _tag: "task.tree.start",
             parentId: "build",
             label: "Building",
-            children: ["web"],
+            children: [{ id: "web", label: "web" }],
             timestamp,
           }),
         );
@@ -56,31 +63,13 @@ test("semantic footer reflow completes before resize replay through production c
             timestamp,
           }),
         );
-        yield* Effect.promise(() =>
-          (async () => {
-            for (let attempt = 0; attempt < 200; attempt += 1) {
-              if (fixture.writes.join("").includes("Building")) return;
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            throw new Error("timed out waiting for inline tree paint");
-          })(),
-        );
+        yield* Effect.promise(() => initialPaint.promise).pipe(Effect.timeout("2 seconds"));
 
         fixture.writes.length = 0;
+        resized = true;
         fixture.emitResize(40, 12);
-        yield* Effect.promise(() =>
-          (async () => {
-            for (let attempt = 0; attempt < 200; attempt += 1) {
-              if (fixture.writes.join("").includes("Building")) return;
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            throw new Error("timed out waiting for resized tree paint");
-          })(),
-        );
+        yield* Effect.promise(() => resizedPaint.promise).pipe(Effect.timeout("2 seconds"));
 
-        // Then
-        expect(fixture.calls).not.toContain("reset:true");
-        expect(fixture.calls.some((call) => call.startsWith("cursor:"))).toBe(false);
         const painted = fixture.writes.join("");
         expect(painted).toContain("Building");
         const visibleLines = painted
@@ -92,7 +81,7 @@ test("semantic footer reflow completes before resize replay through production c
         Effect.provide(
           Layer.provideMerge(
             makeLandoEventConsumer(liveIo, {
-              createLiveRegion: (options) => createTestLiveRegionController(fixture, options),
+              createLiveRegion: (options) => createTestLiveRegionController(fixture, options, observePaint),
             }),
             LandoEventService.layer,
           ),

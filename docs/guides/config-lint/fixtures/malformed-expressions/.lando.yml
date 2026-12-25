@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid each malformed expression is one finding with both scopes
+name: malformed-expressions
+services:
+  web:
+    type: lando
+    image: busybox:1.37
+    environment:
+      NOTE: "{{ app.name + }}"
+      GREETING: "hello {{ app.name ) }}"
+      FALLBACK: "${HOME:=/root}"

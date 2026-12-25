@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import * as events from "@lando/sdk/events";
 import { ServiceName } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 const start = Schema.decodeUnknownSync(events.PreStartEvent)({
   _tag: "pre-start",
@@ -18,6 +17,7 @@ const start = Schema.decodeUnknownSync(events.PreStartEvent)({
     routes: [],
     stores: [],
     fileSync: [],
+    events: {},
     metadata: { resolvedAt: "2026-05-11T07:30:00Z", source: "/app/.lando.yml", runtime: 4 },
     extensions: {},
   },

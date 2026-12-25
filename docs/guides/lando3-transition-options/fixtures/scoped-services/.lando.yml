@@ -1,12 +1,14 @@
 name: scoped-services
+router:
+  enabled: false
+primary: frontend
 services:
   frontend:
     type: "node:22"
-    primary: true
   database:
     type: postgres
   api:
     type: "node:22"
-    dependsOn:
+    depends_on:
       database:
         condition: service_started

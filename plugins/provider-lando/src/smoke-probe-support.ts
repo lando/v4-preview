@@ -1,15 +1,15 @@
-import { buildContainerRemoveRequest } from "@lando/container-runtime/engine-api";
-import { annotateFailureRole, failureDefectCause } from "@lando/sdk/command-result";
-import { Duration, Effect } from "effect";
-
+import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { buildContainerRemoveRequest } from "@lando/container-runtime/engine-api";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
+import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
+import { Duration, Effect, type Schema } from "effect";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
@@ -20,7 +20,7 @@ export const defaultSmokeRetryPolicy: RetryPolicy = {
   timeout: Duration.seconds(30),
 };
 
-export type SmokeOperation = "base-image" | "run" | "build" | "health";
+export type SmokeOperation = "base-image" | "run" | "build" | "health" | "resource-limits";
 
 export class ProviderLandoSmokeError extends ProviderUnavailableError {
   readonly smokeOperation: SmokeOperation;
@@ -29,7 +29,7 @@ export class ProviderLandoSmokeError extends ProviderUnavailableError {
     readonly smokeOperation: SmokeOperation;
     readonly message: string;
     readonly remediation: string;
-    readonly details?: unknown;
+    readonly details?: Schema.Json;
     readonly cause?: unknown;
   }) {
     super({
@@ -50,6 +50,13 @@ export interface SmokeProbeDeps {
   readonly podmanApi: PodmanApiClient;
   readonly baseImage?: string;
   readonly retryPolicy?: RetryPolicy;
+  /** Verify `deploy.resources` mappings inside a container; set when the provider declares the knob. */
+  readonly resourceLimits?: boolean;
+  /**
+   * The runtime service schedules healthchecks itself, so the health probe waits for it instead of
+   * triggering the check, which proves the scheduling.
+   */
+  readonly scheduledHealth?: boolean;
 }
 
 export const smokeRemediation = (operation: SmokeOperation): string => {
@@ -62,6 +69,8 @@ export const smokeRemediation = (operation: SmokeOperation): string => {
       return "Check container namespace, exec, and healthcheck support, then rerun `lando setup --smoke`.";
     case "run":
       return "Check the OCI runtime and cgroup configuration, then rerun `lando setup --smoke`.";
+    case "resource-limits":
+      return "Containers did not get their own cgroup limits. Run `lando doctor` to inspect where the managed runtime places containers; if the runtime still runs containers started before it moved to a delegated systemd user scope, run `lando poweroff`, then rerun `lando setup --smoke`.";
   }
 };
 
@@ -80,13 +89,13 @@ export const smokeApiRequest = (
     );
   }
   return deps.podmanApi.request(input).pipe(
-    Effect.mapError(
+    mapFailures(
       (cause) =>
         new ProviderLandoSmokeError({
           smokeOperation: operation,
           message: `The provider-lando ${operation} smoke operation could not call the Podman API.`,
           remediation: smokeRemediation(operation),
-          details: cause,
+          details: redactDetails(cause, hostSecretsRedactor()),
           cause,
         }),
     ),
@@ -105,7 +114,7 @@ export const expectSmokeSuccess = (
           smokeOperation: operation,
           message,
           remediation: smokeRemediation(operation),
-          details: response,
+          details: redactDetails(response, hostSecretsRedactor()),
         }),
       );
 
@@ -138,19 +147,28 @@ export const ensureSmokeBaseImage = Effect.fn("ProviderLando.ensureSmokeBaseImag
 
 export const removeSmokeResource = (
   deps: SmokeProbeDeps,
-  operation: "run" | "build" | "health",
+  operation: "run" | "build" | "health" | "resource-limits",
   path: `/${string}`,
 ) => smokeApiRequest(deps, operation, { method: "DELETE", path }).pipe(Effect.ignore);
 
 export const acquireSmokeContainer = (
   deps: SmokeProbeDeps,
-  input: { readonly operation: "run" | "health"; readonly name: string; readonly body: unknown },
+  input: {
+    readonly operation: "run" | "health" | "resource-limits";
+    readonly name: string;
+    readonly body: Readonly<Record<string, unknown>> & {
+      readonly HostConfig?: Readonly<Record<string, unknown>>;
+    };
+  },
 ) =>
   Effect.acquireRelease(
     smokeApiRequest(deps, input.operation, {
       method: "POST",
       path: `/containers/create?name=${encodeURIComponent(input.name)}`,
-      body: input.body,
+      body: {
+        ...input.body,
+        HostConfig: { ...input.body.HostConfig, LogConfig: libpodLifecycleDialect.defaultLogConfig },
+      },
     }).pipe(
       Effect.flatMap((response) =>
         expectSmokeSuccess(
@@ -180,13 +198,15 @@ export const acquireSmokeContainer = (
               );
           }
         }),
-        Effect.catchCause((cause) =>
-          Effect.failCause(failureDefectCause(annotateFailureRole(cause, "cleanup"))),
-        ),
+        orDieWithRole("cleanup"),
       ),
   );
 
-export const startSmokeContainer = (deps: SmokeProbeDeps, operation: "run" | "health", name: string) =>
+export const startSmokeContainer = (
+  deps: SmokeProbeDeps,
+  operation: "run" | "health" | "resource-limits",
+  name: string,
+) =>
   smokeApiRequest(deps, operation, {
     method: "POST",
     path: `/containers/${encodeURIComponent(name)}/start`,

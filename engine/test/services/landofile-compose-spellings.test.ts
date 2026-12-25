@@ -2,12 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { PortablePath, ServiceName } from "@lando/sdk/schema";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { PortablePath, ServiceName, formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
+import { Cause, Effect, Exit } from "effect";
 import * as TestLandofileServiceLayer from "./landofile-layer.ts";
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -62,8 +60,8 @@ describe("LandofileService layer — Compose service spellings", () => {
       expect(Exit.isSuccess(exit)).toBe(true);
       if (!Exit.isSuccess(exit)) return;
       const web = exit.value.services?.[ServiceName.make("web")];
-      expect(web?.workingDirectory).toBe(PortablePath.make("/app"));
-      expect(web?.dependsOn).toEqual([{ service: "database", condition: "service_healthy", restart: true }]);
+      expect(web?.working_dir).toBe(PortablePath.make("/app"));
+      expect(web?.depends_on).toEqual([{ service: "database", condition: "service_healthy", restart: true }]);
       expect(web?.environment).toEqual({ NODE_ENV: "development" });
       expect(web?.labels).toEqual({ "com.example.tier": "web" });
     });
@@ -115,17 +113,14 @@ describe("LandofileService layer — Compose service spellings", () => {
           "    healthcheck:",
           "      test:",
           "        - NONE",
-          "  mixed:",
+          "  checked:",
           "    image: node:lts",
           "    healthcheck:",
-          "      command:",
+          "      test:",
+          "        - CMD",
           "        - echo",
           "        - lando",
-          "      disable: true",
-          "      test:",
-          "        - NONE",
           "      interval: 30s",
-          "      intervalSeconds: 12",
           '      retries: "3"',
           "      start_interval: 5s",
           "",
@@ -141,12 +136,35 @@ describe("LandofileService layer — Compose service spellings", () => {
       if (!Exit.isSuccess(exit)) return;
       expect(exit.value.services?.[ServiceName.make("disabled")]?.healthcheck).toBe(false);
       expect(exit.value.services?.[ServiceName.make("none")]?.healthcheck).toBe(false);
-      expect(exit.value.services?.[ServiceName.make("mixed")]?.healthcheck).toEqual({
+      expect(exit.value.services?.[ServiceName.make("checked")]?.healthcheck).toEqual({
         kind: "command",
         command: ["echo", "lando"],
-        intervalSeconds: 12,
+        intervalSeconds: 30,
         retries: 3,
-        startInterval: "5s",
+        start_interval: "5s",
+      });
+    });
+  });
+
+  test("rejects mixed probe timings before normalization", async () => {
+    await withTempCwd(async (dir) => {
+      await write(
+        dir,
+        "name: mixed\nruntime: 4\nservices:\n  web:\n    image: node:lts\n    healthcheck:\n      interval: 30s\n      intervalSeconds: 12\n",
+      );
+      process.chdir(dir);
+
+      const exit = await discoverExit();
+
+      if (!Exit.isFailure(exit)) throw new Error("Expected conflicting timings to fail loading");
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          expect.objectContaining({
+            rule: "healthcheck.mixed-dialects",
+            path: ["services", "web", "healthcheck", "interval"],
+          }),
+        ],
       });
     });
   });

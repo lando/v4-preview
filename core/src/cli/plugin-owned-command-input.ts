@@ -1,53 +1,41 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { helpArgToken, helpFlagToken } from "./cli-help";
-import { type OclifFlagDefinition, parseFlagsAndPositionals, setParsedFlag } from "./compiled-argv";
-import { normalizeCliFlagTokens, validateCommandCliFlags } from "./flag-value-validation";
-import { universalFormatFlagDefs } from "./format-flags";
-import { yesFlag } from "./spec/confirmation-flag";
-
-export const pluginFlagDefinitions = (
-  spec: Pick<ExecutableCommandSpec, "flags">,
-): Readonly<Record<string, OclifFlagDefinition>> => {
-  const flags: Record<string, OclifFlagDefinition> = { ...universalFormatFlagDefs };
-  for (const [name, definition] of Object.entries(spec.flags ?? {})) {
-    if (name === "yes") {
-      flags[name] = yesFlag(definition.description);
-      continue;
-    }
-    flags[name] = {
-      name,
-      type: definition.type === "boolean" ? "boolean" : "option",
-      ...(definition.valueType === undefined ? {} : { valueType: definition.valueType }),
-      ...(definition.description === undefined ? {} : { description: definition.description }),
-      ...(definition.multiple === undefined ? {} : { multiple: definition.multiple }),
-      ...(definition.options === undefined ? {} : { options: definition.options }),
-    };
-  }
-  return flags;
-};
+import { type CommandHelpOptions, type CommandHelpSpec, commandHelpPage } from "./cli-help";
+import { typeableName } from "./cold-help";
+import {
+  bindCommandPositionals,
+  parseCommandTokens,
+  setParsedFlag,
+  validateCommandCliFlags,
+} from "./command-input";
+import type { DestructivePolicy } from "./destructive-policy";
+import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
+import type { HelpPage } from "./help-page";
+import { type CommandTokens, specTailKind } from "./invocation-parse";
+import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
 export const pluginOwnedCliFlagError = (
-  spec: Pick<ExecutableCommandSpec, "id" | "flags" | "strict">,
-  argv: ReadonlyArray<string>,
+  spec: Pick<ExecutableCommandSpec, "id" | "flags" | "strict" | "args">,
+  tokens: CommandTokens,
 ) =>
   validateCommandCliFlags({
-    commandId: spec.id,
-    argv,
+    tokens,
     definitions: pluginFlagDefinitions(spec),
     allowUnknownFlags: spec.strict === false,
+    ...(specTailKind(spec) === "command" ? { commandTail: { commandName: spec.id } } : {}),
   });
 
 export const pluginOwnedCommandInputFromArgv = (
   spec: Pick<ExecutableCommandSpec, "flags" | "args" | "strict">,
-  argv: ReadonlyArray<string>,
+  tokens: CommandTokens,
+  /** Lando's selected result format; a spec that declares `format` or `json` reads it there. */
+  resultFormat?: ResultFormat,
 ): {
   readonly flags: Readonly<Record<string, unknown>>;
   readonly args: Readonly<Record<string, unknown>>;
   readonly raw: ReadonlyArray<string>;
 } => {
   const flagDefinitions = pluginFlagDefinitions(spec);
-  const normalizedArgv = normalizeCliFlagTokens(argv, flagDefinitions);
-  const { flags, positionals } = parseFlagsAndPositionals(normalizedArgv, flagDefinitions, {
+  const { flags, positionals } = parseCommandTokens(tokens, flagDefinitions, {
     strict: spec.strict !== false,
     storeValue: (target, flagName, value, definition) => {
       const specFlag = spec.flags?.[flagName];
@@ -59,35 +47,40 @@ export const pluginOwnedCommandInputFromArgv = (
       setParsedFlag(target, flagName, value, definition);
     },
   });
-  const argNames = Object.keys(spec.args ?? {});
-  const args: Record<string, unknown> = {};
-  const raw: string[] = [];
-  for (const [index, value] of positionals.entries()) {
-    const name = argNames[index];
-    if (name === undefined) raw.push(value);
-    else args[name] = value;
+  if (resultFormat !== undefined) {
+    if (spec.flags?.format !== undefined) flags.format = resultFormat;
+    if (spec.flags?.json !== undefined) flags.json = resultFormat === "json";
   }
-  return { flags, args, raw };
+  return { flags, ...bindCommandPositionals(positionals, spec.args) };
 };
 
-export const renderPluginOwnedCommandHelp = (spec: ExecutableCommandSpec): string => {
-  const argEntries = Object.entries(spec.args ?? {});
-  const repeatable = spec.strict === false && argEntries.length === 1;
-  const usageArgs = argEntries.map(([name, definition]) =>
-    helpArgToken(
+export const pluginCommandHelpPage = (
+  spec: ExecutableCommandSpec & { readonly destructive?: DestructivePolicy },
+  options?: CommandHelpOptions & { readonly aliases?: readonly string[] },
+): HelpPage => {
+  const args: CommandHelpSpec["args"] = Object.fromEntries(
+    Object.entries(spec.args ?? {}).map(([name, definition]) => [
       name,
-      definition.required === undefined ? {} : { required: definition.required },
-      repeatable,
-    ),
+      {
+        type: "option",
+        ...(definition.description === undefined ? {} : { description: definition.description }),
+        ...(definition.stdio === undefined ? {} : { stdio: definition.stdio }),
+        ...(definition.options === undefined ? {} : { options: definition.options }),
+        ...(definition.required === undefined ? {} : { required: definition.required }),
+        ...(definition.multiple === undefined ? {} : { multiple: definition.multiple }),
+      },
+    ]),
   );
-  const usage = usageArgs.length === 0 ? spec.id : `${spec.id} ${usageArgs.join(" ")}`;
-  const flagEntries = Object.entries(pluginFlagDefinitions(spec)).sort(([left], [right]) =>
-    left.localeCompare(right),
-  );
-  const lines = [spec.summary, "", "USAGE", `  $ lando ${usage}`];
-  if (flagEntries.length > 0) {
-    lines.push("", "FLAGS");
-    for (const [name, definition] of flagEntries) lines.push(`  ${helpFlagToken(name, definition)}`);
-  }
-  return lines.join("\n");
+  const advertisedFormats = advertisedOptInFormats(spec);
+  const helpSpec: CommandHelpSpec = {
+    id: spec.id,
+    summary: spec.summary ?? "",
+    args,
+    flags: pluginFlagDefinitions(spec),
+    ...(spec.strict === undefined ? {} : { strict: spec.strict }),
+    ...(spec.destructive === undefined ? {} : { destructive: spec.destructive }),
+    ...(advertisedFormats.length === 0 ? {} : { advertisedFormats }),
+  };
+  const names = typeableName({ canonicalId: spec.id, builtInAliases: options?.aliases ?? [] });
+  return commandHelpPage(helpSpec, names, options);
 };

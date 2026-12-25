@@ -1,0 +1,4 @@
+services:
+  app:
+    environment:
+      GITHUB_TOKEN: ghp_local_example

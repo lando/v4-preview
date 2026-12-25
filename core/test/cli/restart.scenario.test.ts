@@ -2,9 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { Cause, DateTime, Effect, Exit, Layer, Option, Stream } from "effect";
-
+import { join } from "node:path";
 import { renderRestartAppResult, restartApp } from "@lando/core/cli/operations";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
@@ -15,6 +13,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -28,14 +27,6 @@ import {
   StateStore,
   ToolingEngine,
 } from "@lando/core/services";
-import type {
-  AppSelector,
-  DestroyOptions,
-  RouterServiceShape,
-  RuntimeProviderShape,
-} from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
-
 import { makeTestStateStore } from "@lando/core/testing";
 import * as GlobalAppServiceLayer from "@lando/engine/global-app/service";
 import {
@@ -45,27 +36,35 @@ import {
 } from "@lando/engine/planner/effective-events";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import * as BunShellRunner from "@lando/engine/services/shell-runner";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import type {
+  AppSelector,
+  BringDownOptions,
+  RouterServiceShape,
+  RuntimeProviderShape,
+} from "@lando/sdk/services";
 import { ContainerHelperAssets } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
-import "../../src/runtime/engine-composition.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
+import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
+import * as BunShellRunner from "../_support/shell-runner.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
+const testStateStoreLayer = Layer.succeed(StateStore, makeTestStateStore().service);
+
+import "../../src/runtime/engine-composition.ts";
+
 const providerId = ProviderId.make("lando");
 const shellRunnerLive = BunShellRunner.layer(() => {
   throw new TypeError("Interactive shell IO is not used by restart scenarios.");
 });
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -74,6 +73,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -82,7 +82,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -93,54 +92,39 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "restart.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "node:22-alpine" },
-  command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
-  endpoints: [
-    { _tag: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
-  ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "node",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "node:22-alpine" },
+    command: ["node", "server.js"],
+    endpoints: [
+      { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
+    ],
+  });
 
 const web = servicePlan("web");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-restart-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-restart"),
   name: "test-restart",
   slug: "test-restart",
   root: AbsolutePath.make(testAppRoot),
   provider: providerId,
   services: { [web.name]: web },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-restart-scenario-")));
@@ -151,22 +135,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
   Layer.mergeAll(
@@ -176,7 +146,6 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
       ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
     ),
     PrivateFileAccessService.layer,
-    TestLandofileLayers.layerTransactionGuard,
     LandoConfigService.layer,
     BunFileSystem.layer,
     GlobalAppServiceLayer.layer.pipe(
@@ -199,16 +168,17 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
 
 const makeRestartLayer = (
   options: {
-    readonly buildEffect?: Effect.Effect<AppPlan, ProviderUnavailableError>;
+    readonly buildEffect?: Effect.Effect<never, ProviderUnavailableError>;
     readonly plannedApp?: AppPlan;
   } = {},
 ) => {
   const plannedApp = options.plannedApp ?? plan;
+  // A started app as a provider reports it: every lookup answers the same record, without Landofile events.
+  const appliedRecord = appliedPlanRecord(currentTestPlan(plannedApp));
   const events: string[] = [];
-  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: DestroyOptions }> = [];
+  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
   const applyCalls: Array<{
     readonly reconcile: boolean;
-    readonly forbidRecreate?: boolean;
     readonly services: ReadonlyArray<string>;
     readonly recordedServices: ReadonlyArray<string>;
   }> = [];
@@ -221,7 +191,7 @@ const makeRestartLayer = (
       Effect.sync(() => {
         routeApplies.push(routes.length);
       }).pipe(Effect.andThen(TestRouterService.applyRoutes(routes, app))),
-    removeRoutes: (app) => Effect.sync(() => void routeRemovals.push(String(app))),
+    removeRoutes: (app) => Effect.sync(() => void routeRemovals.push(String(app.id))),
   };
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
@@ -233,21 +203,31 @@ const makeRestartLayer = (
       Effect.sync(() => {
         applyCalls.push({
           reconcile: applyOptions.reconcile ?? false,
-          ...(applyOptions.forbidRecreate === undefined
-            ? {}
-            : { forbidRecreate: applyOptions.forbidRecreate }),
           services: Object.keys(appliedPlan.services),
           recordedServices: Object.keys((applyOptions.recordedPlan ?? appliedPlan).services),
         });
       }).pipe(Effect.as({ changed: true })),
-    stop: (target) =>
+    list: () =>
+      Effect.succeed(
+        Object.values(plannedApp.services).map((service) => ({
+          app: plannedApp.id,
+          appRoot: plannedApp.identity?.appRoot ?? plannedApp.root,
+          service: service.name,
+          providerId: plannedApp.provider,
+          containerId: `cid-${String(service.name)}`,
+          status: "running" as const,
+          publications: { status: "unknown" as const },
+        })),
+      ),
+    bringDownObserved: (observed) =>
       Effect.sync(() => {
-        stopCalls.push(target.service);
+        stopCalls.push(observed.service);
+        return { service: observed.service, action: "stopped" as const };
       }),
-    destroy: (target, options) =>
+    bringDown: (target, options) =>
       Effect.sync(() => {
         destroyCalls.push({ target, options });
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
     inspect: (target) =>
       Effect.succeed({
@@ -255,12 +235,11 @@ const makeRestartLayer = (
         service: target.service,
         providerId,
         status: "running",
-        state: "running",
         containerId: `cid-${String(target.service)}`,
         publications: {
           status: "present",
           bindings: (plannedApp.services[target.service]?.endpoints ?? []).flatMap((endpoint) =>
-            endpoint._tag === "published"
+            endpoint.kind === "published"
               ? [
                   {
                     port: endpoint.port,
@@ -301,20 +280,20 @@ const makeRestartLayer = (
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (appPlan) => options.buildEffect ?? Effect.succeed(appPlan),
+        build: (appPlan) =>
+          options.buildEffect?.pipe(Effect.map((plan) => ({ plan, artifacts: new Map() }))) ??
+          Effect.succeed({ plan: appPlan, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
     requiredStartServicesLayer(proxy),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
+        appliedState: () => Effect.succeed({ kind: "applied" as const, plan: appliedRecord }),
+        appliedPlansFor: () => Effect.succeed([appliedRecord]),
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(plannedApp),
       }),
     ),
     Layer.succeed(
@@ -338,6 +317,7 @@ const makeRestartLayer = (
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.die("not used"),
         query: () => Effect.succeed([]),
       }),
@@ -376,7 +356,7 @@ describe("lando restart", () => {
     ).toEqual(["pre-restart", "pre-stop", "post-stop", "pre-start", "post-start", "post-restart"]);
     expect(harness.events.filter((event) => event === "task.detail")).toHaveLength(6);
   });
-  test("destroys then applies provider-lando and publishes stop+start events", async () => {
+  test("stops then applies provider-lando and publishes stop+start events", async () => {
     const harness = makeRestartLayer();
     const result = await Effect.runPromise(restartApp().pipe(Effect.provide(harness.layer)));
 
@@ -405,7 +385,7 @@ describe("lando restart", () => {
       "post-restart",
     ]);
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls).toMatchObject([{ options: { volumes: false, removeState: false } }]);
+    expect(harness.destroyCalls).toMatchObject([{ options: { containers: "stop" } }]);
     expect(harness.applyCalls).toEqual([{ reconcile: false, services: ["web"], recordedServices: ["web"] }]);
     expect(result.servicesStarted.map((service) => [service.name, service.state])).toEqual([
       ["web", "running"],
@@ -447,22 +427,25 @@ describe("lando restart", () => {
     expect(harness.routeApplies).toEqual([]);
     expect(harness.applyCalls).toEqual([]);
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls).toMatchObject([{ options: { volumes: false, removeState: false } }]);
+    expect(harness.destroyCalls).toMatchObject([{ options: { containers: "stop" } }]);
     expect(harness.events).toContain("post-app-stop");
     expect(harness.events).toContain("pre-app-start");
     expect(harness.events).not.toContain("post-app-start");
     expect(harness.events).not.toContain("post-restart");
   });
 
-  test("restarts one named service without destroying others or applying routes", async () => {
-    const redis: ServicePlan = {
+  test("restarts one named service without destroying others and publishes its composed route set", async () => {
+    const redis: ServicePlan = makeServicePlanFixture({
       ...web,
       name: ServiceName.make("redis"),
       type: "redis",
-      primary: false,
-      endpoints: [{ _tag: "published", port: 6379, protocol: "tcp", name: "redis", publication: {} }],
-    };
-    const plannedApp: AppPlan = { ...plan, services: { [web.name]: web, [redis.name]: redis } };
+      endpoints: [{ kind: "published", port: 6379, protocol: "tcp", name: "redis", publication: {} }],
+    });
+    const plannedApp: AppPlan = makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: web, [redis.name]: redis },
+      primaryService: plan.primaryService,
+    });
     const harness = makeRestartLayer({ plannedApp });
 
     const result = await Effect.runPromise(
@@ -472,10 +455,11 @@ describe("lando restart", () => {
     expect(harness.destroyCalls).toEqual([]);
     expect(harness.stopCalls).toEqual([redis.name]);
     expect(harness.applyCalls).toEqual([
-      { reconcile: false, forbidRecreate: true, services: ["redis"], recordedServices: ["web", "redis"] },
+      { reconcile: false, services: ["redis"], recordedServices: ["redis"] },
     ]);
+    // The composed table is empty, so publication withdraws this owner's route set.
     expect(harness.routeApplies).toEqual([]);
-    expect(harness.routeRemovals).toEqual([]);
+    expect(harness.routeRemovals).toEqual([String(plan.id)]);
     expect(harness.events.filter((event) => event === "pre-stop" || event === "pre-start")).toEqual([]);
     expect(result.servicesStarted.map((service) => service.name)).toEqual(["redis"]);
   });
@@ -494,4 +478,5 @@ describe("lando restart", () => {
     expect(harness.destroyCalls).toEqual([]);
   });
 });
+
 import { currentTestPlan, environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";

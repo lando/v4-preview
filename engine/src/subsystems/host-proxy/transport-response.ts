@@ -55,7 +55,7 @@ export const writeTransportResponse = (
     "content-type": "application/x-ndjson",
     ...(options.close === true ? { connection: "close" } : {}),
   });
-  if (payload._tag === "error" || "envelope" in payload) response.end(encodeNdjsonFrame(payload));
+  if (payload._tag === "error" || "stdout" in payload) response.end(encodeNdjsonFrame(payload));
 };
 
 export const writeJsonResponse = (response: ServerResponse, status: number, payload: unknown): void => {
@@ -151,18 +151,34 @@ export const handleControlPlane = (
       protocolVersion: options.control.protocolVersion,
       configDigest: options.control.configDigest,
       pid: options.control.pid,
+      bridge: options.control.bridgeState(),
     });
     return true;
   }
   if (pathname === "/_lando/host-proxy/configure") {
     void (async () => {
       try {
-        const body = JSON.parse(await bodyText(request, options.bodyReadTimeoutMs, 16 * 1024 * 1024));
+        const read = await bodyText(request, options.bodyReadTimeoutMs, 16 * 1024 * 1024);
+        if (read.outcome === "cancelled") {
+          response.destroy();
+          return;
+        }
+        if (read.outcome === "invalid") throw new TypeError("Invalid host-proxy request.");
+        const body: unknown = JSON.parse(read.text);
         if (options.control.configure === undefined) {
           writeJsonResponse(response, 400, invalidRequestResponse);
           return;
         }
-        await options.control.configure(body);
+        try {
+          await options.control.configure(body);
+        } catch {
+          writeJsonResponse(response, 503, {
+            _tag: "error",
+            tag: "HostProxyTransportUnavailableError",
+            message: "Host-proxy configuration refresh failed; the previous configuration remains active.",
+          });
+          return;
+        }
         writeJsonResponse(response, 200, { configured: true });
       } catch {
         // Invalid or incomplete control input must never echo plan contents or credentials.

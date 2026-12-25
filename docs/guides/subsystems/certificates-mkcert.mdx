@@ -3,12 +3,12 @@ id: certificates-mkcert
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, subsystems, certs, mkcert, ca]
+tags: [docs, subsystems, certs, mkcert, ca]
 ---
 
 # Trust local HTTPS certificates
 
-Run `lando setup` so Lando installs mkcert and trusts the local CA on this machine. After that, browsers trust the HTTPS URLs Traefik serves.
+Run `lando setup` once so Lando installs mkcert, creates the local CA, and trusts it on this machine. After that, browsers trust the HTTPS URLs Traefik serves, and apps that use `certs: true` can start.
 
 ```sh
 lando setup
@@ -49,7 +49,88 @@ services:
 
 The object form requires both `cert` and `key`. Custom paths must stay inside the app root and be readable.
 
-With `certs: true`, Lando issues a leaf that covers the service name, its internal alias, `hostnames:`, proxied hostnames, `localhost`, and `127.0.0.1`. Each `hostnames:` entry must be a plain DNS name: letters, digits, and hyphens in each label, no scheme, port, path, or wildcard. `lando app:config:lint` and `lando start` both reject anything else at `services.<name>.hostnames[<index>]`.
+With `certs: true`, Lando issues a leaf when the app starts, so run `lando setup` once before the first start. The leaf covers the service name, its internal alias (`<service>.<app>.internal`), `hostnames:` entries, certificate-mapped route hostnames, `localhost`, and `127.0.0.1`. HTTP-only routes contribute a name when it is certificate-coverable; deep wildcards do not. Each `hostnames:` entry must be a plain DNS name: letters, digits, and hyphens in each label, no scheme, port, path, or wildcard. `lando app:config:lint` and `lando start` both reject anything else at `services.<name>.hostnames[<index>]`.
+
+### Map route hostnames to certificate names
+
+HTTPS and `both` routes must be certificate-coverable. Lando maps each route hostname to a certificate name before it asks mkcert to issue:
+
+| Route hostname | Certificate name on the leaf |
+| --- | --- |
+| `app.lndo.site` | `app.lndo.site` |
+| `*.app.lndo.site` | `*.app.lndo.site` |
+| `*-app.lndo.site` | `*.lndo.site` |
+| `api*.app.lndo.site` | `*.app.lndo.site` |
+| `*.localhost` | none (wildcards need at least two domain labels) |
+| `wild.*.app.lndo.site` | none (not certificate-coverable) |
+
+A partial leftmost wildcard expands to `*.` plus the rest of the hostname after that label. That SAN is broader than the route: the certificate for `*-app.lndo.site` is `*.lndo.site`, so a client that trusts the leaf will also accept `other.lndo.site` even though the route only matches names ending in `-app.lndo.site`. Prefer an exact hostname or a full leftmost `*.rest` when you want the SAN and the route to line up. Deep wildcards (a `*` outside the leftmost label) and wildcards over a single-label domain (such as `*.localhost` or `api-*.localhost`) cannot be covered by a TLS certificate, because TLS clients require at least two domain labels after `*.`. Write those routes with `scheme: http`, use an exact hostname such as `app.localhost`, or add a second label such as `*.app.localhost`. Lint and start report `landofile.route` for an HTTPS or `both` route that cannot map. See [Write routes as shorthand strings and add filters](../proxy/route-shorthand.mdx).
+
+The proxy issues one app certificate whose SANs are the mapped HTTPS route hostnames for that app. Service leaves from `certs: true` use the same mapping for their route-derived names.
+
+Check the route names before starting the app:
+
+<Guide>
+  <Scenario id="certificate-coverable-routes" render>
+    <Step name="configure">
+      <UseFixture name="certificate-routes" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="reject-deep-https-wildcard" render={false} reason="Validate HTTPS certificate coverage before asking the CA to issue">
+    <Step name="configure">
+      <UseFixture name="invalid-certificate-route" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "landofile.route" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="reject-single-label-https-wildcard" render={false} reason="Reject single-label wildcard HTTPS routes such as *.localhost at lint time">
+    <Step name="configure">
+      <UseFixture name="single-label-wildcard-route" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "landofile\\.route" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="local-ca-trust-planned" render={false} reason="Every service of an app with an HTTPS route gets the local CA file and LANDO_LOCAL_CA_CERT, a lando service also NODE_EXTRA_CA_CERTS, and planning it needs no CA">
+    <Step name="describe">
+      <UseFixture name="local-ca-trust" />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .service + ":" + ([.createConfig.environment[] | select(.name == "LANDO_LOCAL_CA_CERT" or .name == "NODE_EXTRA_CA_CERTS") | .name] | sort | join("+"))] | sort | join(",")'`} expect={{ stdout: { regex: "^\\s*edge:LANDO_LOCAL_CA_CERT,web:LANDO_LOCAL_CA_CERT[+]NODE_EXTRA_CA_CERTS\\s*$" } }} />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .service + ":" + ([.createConfig.mounts[] | select(.target == "/etc/lando/certs/lando-local-ca.pem") | "\\(.provenance) \\(.readOnly)"] | join(","))] | sort | join(";")'`} expect={{ stdout: { regex: "^\\s*edge:derived true;web:derived true\\s*$" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="plan-without-certificate-authority" render={false} reason="Planning a certs: true app must not need mkcert or the local CA">
+    <Step name="configure">
+      <UseFixture name="certificate-routes" />
+    </Step>
+    <Step name="plan">
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="leaf-mounted-in-unbuilt-service" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Leaf mounts on an unbuilt image, with non-root access to the certificate">
+    <Step name="start-leaf">
+      <UseFixture name="certificate-leaf" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read-leaf">
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "cache") | .artifact.ref'`} expect={{ stdout: { regex: "redis", not: { regex: "lando-build-" } } }} />
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_CERT"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]crt\\n$" } }} />
+      <Verify command={`lando exec cache -- sh -c 'echo "$LANDO_SERVICE_KEY" && test -s "$LANDO_SERVICE_KEY"'`} expect={{ stdout: { regex: "^/etc/lando/certs/leaf/cache[.]key\\n$" } }} />
+      <Verify command="lando exec --user redis cache -- head -n 1 /etc/lando/certs/leaf/cache.crt" expect={{ stdout: { regex: "^-----BEGIN CERTIFICATE-----\\n$" } }} />
+    </Step>
+    <Step name="cleanup-leaf">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
 
 After starting the app, the service receives these certificate-path environment
 variables (`<service>` is its service name):
@@ -61,15 +142,88 @@ LANDO_SERVICE_KEY=/etc/lando/certs/leaf/<service>.key
 
 `certs: false` leaves both unset.
 
+## When Lando issues the certificate
+
+`lando start`, `lando restart`, and `lando rebuild` check the leaf and issue a new one only when it's needed. Commands that only read your config or plan the app, such as `lando app:config`, `lando app:config:lint`, and `lando app:cache:refresh`, never contact the certificate authority, so they work before `lando setup`.
+
+Lando keeps each app's leaf in its own folder under the Lando data directory and reuses it from one start to the next. You get a new certificate when:
+
+- you add a hostname or route the certificate doesn't cover yet
+- the certificate is within 30 days of expiring (or one third of its lifetime for a leaf that lives less than 90 days)
+- the local CA is no longer the one that signed it
+- the certificate or key file is missing, damaged, or the two don't match
+
+Removing a hostname doesn't trigger a new certificate. The one you have still covers the names that remain.
+
+When the certificate does change, the next `lando start` recreates that service so it mounts the new files. `lando restart --service <name>` does the same for the services you name. An unchanged certificate never recreates a service. `lando destroy` deletes the app's leaf.
+
+The router keeps separate certificates for HTTPS routes. Whenever Lando publishes an app's HTTPS routes, it checks that app's router certificate and the shared default certificate against the current CA and the same renewal margin. It replaces stale pairs and reloads them automatically, even when the route names haven't changed. Apps that start at the same time take turns, so they cannot mix the shared default certificate and key from separate issuances. You don't need to delete certificates or restart the shared router yourself. On Windows, Lando handles the restart needed to load changed routes or certificates, or confirm a previously unfinished reload.
+
+Before `lando start` or `lando restart` reports success, Lando connects to the router and confirms it serves a current certificate for each of the app's HTTPS hostnames and for the shared default. That happens on every start, including one that changes nothing, and a healthy router answers right away. For a wildcard route, Lando checks one sample hostname that matches the pattern, not every name the wildcard could match. If another app's current certificate also covers a hostname, the router may serve either one. This confirms the route and its certificate, not your app: an app that answers 500 still has working HTTPS.
+
+If only the router's saved issuer certificate is missing or stale, Lando repairs that file while keeping valid leaf certificates. When nothing else needs to be loaded or confirmed, this repair does not restart the router. HTTPS publication still needs a readable CA root. A root-read or issuance failure leaves the previous publication in place and reports `ProxyApplyError` with the authority's remediation. So does a new certificate Lando can't use. If the router doesn't serve a current certificate in time, the start fails with the same error and tells you what to inspect. Follow the error or `lando doctor` remediation, then run `lando start` again. HTTP-only publication and route withdrawal don't need the CA.
+
+These checks run when Lando applies certificates or routes. There is no background renewal, and publishing one app's routes doesn't renew other apps' router certificates. Start or restart each routed app to check its certificates. Router certificate reload does not recreate your app's services; the service-certificate recreation rule above applies to `certs: true`.
+
+Starting an app never installs mkcert or creates the local CA. Only `lando setup` does, and it keeps a CA you already have. If mkcert isn't installed when the app starts, the start fails and names the service:
+
+```text
+Unable to issue the certificate for service appserver.
+mkcert v1.4.4 is not installed at <path>.
+  ↳ Run `lando setup` to download mkcert and install the local CA.
+```
+
+When mkcert is installed but the local CA is missing, the second line reads `mkcert has no local CA in <path>.` The fix is the same.
+
+## Trust the local CA inside services
+
+When the router serves an app's HTTPS routes, or a service in the app uses `certs: true`, the app presents certificates the local CA signed. Lando gives every service in that app the local CA, so a client in one container can verify the router or another service's certificate without `-k` or `--insecure`. You don't configure anything, and there is no setting to turn it off.
+
+When the app starts, Lando copies the CA certificate, never its key, into the app's certificate folder under the Lando data directory, mounts it read-only in each service, and sets `LANDO_LOCAL_CA_CERT` to its path. A `type: lando` service, which includes Lando's own types such as `php`, `node`, and `nginx`, also gets `NODE_EXTRA_CA_CERTS`:
+
+```text
+LANDO_LOCAL_CA_CERT=/etc/lando/certs/lando-local-ca.pem
+NODE_EXTRA_CA_CERTS=/etc/lando/certs/lando-local-ca.pem
+```
+
+Node.js reads `NODE_EXTRA_CA_CERTS`, so it trusts the CA as well as its usual public roots. Lando sets it unless the service's `environment:` sets it, so a value the image sets with `ENV` is replaced. To keep your own value, set `NODE_EXTRA_CA_CERTS` under the service's `environment:` and include the local CA in that file. A `type: lando` service that also receives [corporate CAs](../config/corporate-network-trust.mdx) gets `NODE_EXTRA_CA_CERTS=/etc/lando/certs/lando-node-extra-ca.pem` instead. Lando writes that file on the host before the container starts, with the local CA and the service's corporate CAs, so Node.js trusts both from its first start. Raw Compose services (`type: compose`) get only the file and `LANDO_LOCAL_CA_CERT`, so their image's own settings stay as they are. Give clients that don't trust the CA the file directly, for example when a service with `certs: true` serves HTTPS on its internal name:
+
+```sh
+curl --cacert "$LANDO_LOCAL_CA_CERT" https://web.myapp.internal
+```
+
+A `type: lando` service rarely needs that flag. Once Lando creates its container, Lando adds the CA to the container's system trust store, so curl, PHP, Python, Ruby, and other clients that read that store trust it as they are. The step runs as root, once per container, outside the start's progress output, with the image's own `update-ca-certificates` or `update-ca-trust`. It runs right after the container starts, so a client that reads the store when it connects, such as `curl` or a command you run with `lando exec`, trusts the CA. A process that loaded its trust before the step finished, such as the service's own server reading the store once as it boots, trusts the CA only once it reads its trust again, usually after that process restarts. Node.js doesn't depend on the step, because the file `NODE_EXTRA_CA_CERTS` names exists before the container starts. An image with neither tool has no trust store to update, so Lando skips the step without a warning; the mounted file and the variables above still apply, so point those clients at `$LANDO_LOCAL_CA_CERT`. If the tool runs and fails, for example on a read-only root filesystem, the start goes on and warns with `LANDO_SERVICE_CA_TRUST_NOT_INSTALLED`, `lando logs --build` shows the step's output, and Lando tries the step again on the next start. An image with no `sh`, such as a distroless `image:`, can't run the step at all, so it warns the same way on every start. Raw Compose services never get this step, because Lando doesn't run its own commands in them; only a client you give `--cacert "$LANDO_LOCAL_CA_CERT"` (or the equivalent setting) trusts the CA there.
+
+The CA never becomes part of a service image. Lando checks the copy on every start and rewrites it only when the CA changed, which also recreates the app's services so they mount the new copy. An unchanged CA recreates nothing. `lando destroy` deletes the copy with the app's other certificates. Commands that only plan the app never read the CA. When there's no local CA yet, for example before you run `lando setup`, an app whose services don't use `certs: true` still starts: its services get no CA file, variables, or trust-store step, and a later start adds them once the CA exists. An app with a `certs: true` service needs the CA to start either way.
+
 ## Skip host trust
 
 ```sh
 lando setup --skip-install-ca
 ```
 
-That provisions mkcert without writing to the host trust store. Browsers will warn on HTTPS until you trust the CA yourself.
+That installs mkcert and still creates the local CA, but doesn't add it to any trust store. Apps with `certs: true` start as usual. Lando's own URL check trusts that CA, so it does not report the route as unreachable. If the check uses the local CA and the system store doesn't trust it, `lando start --format=json` reports `LANDO_LOCAL_CA_UNTRUSTED`. Browsers may warn until you run `lando setup` without `--skip-install-ca`.
 
-If `certs: true` runs before setup, the command fails and tells you to run `lando setup`.
+## Check which trust stores include the CA
+
+Browsers and command-line tools don't all read the same list of trusted certificates. `lando setup` updates each trust store it manages and ends with one line per store, naming the store and the file it checked when there is one, and saying whether that store now includes the local CA and whether this run changed it:
+
+- **System trust store.** The macOS System keychain, your Windows user's certificate store, or your Linux distribution's CA bundle. Browsers on macOS and Windows and most command-line tools read it. Adding the CA is one of the host changes setup lists before it changes anything, so it asks once with the others, `--yes` approves it, and `lando setup --dry-run` shows the exact commands. When the store already includes the CA, setup plans nothing for it, so running it again doesn't ask for your password.
+- **Browser certificate databases on Linux.** Chrome and Chromium read their own NSS database at `~/.pki/nssdb` (or `${XDG_DATA_HOME:-~/.local/share}/pki/nssdb` on newer Chromium), and Firefox reads one per profile from `~/.mozilla/firefox` or `${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox` (Lando checks both, including profiles created with Firefox's profile switcher). Lando also checks Snap (Firefox, Chromium) and Flatpak (Firefox, Chromium, Google Chrome) installations. If a database exists but NSS's `certutil` is missing, setup offers to install the package on supported distributions. If you approve, setup checks the databases again and adds the CA where it's missing, then tells you to restart the browser. If setup can't install the package automatically, as on NixOS or ostree systems, install NSS's `certutil` using your distribution's package instructions and rerun setup. A browser you haven't opened yet has no database; open it once, then run setup. Setup never overrides a CA you've distrusted in the browser's certificate settings.
+- **Homebrew CA bundle.** Homebrew's `openssl` and the formulae built on it, including `curl` on Linux, read `$(brew --prefix)/etc/ca-certificates/cert.pem` instead of the system store. Homebrew builds that bundle from the system store when it installs `ca-certificates`, so a bundle built before you ran `lando setup` lacks the CA and Homebrew `curl` fails with `curl: (60)`. When setup finds Homebrew through `HOMEBREW_PREFIX` or the `brew` on your `PATH`, it rebuilds a bundle that lacks the CA with `brew postinstall ca-certificates`, running as you. Later rebuilds, such as after `brew upgrade ca-certificates`, keep the CA on their own.
+- **Windows certificate store under WSL.** Edge and Chrome on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
+
+Setup warns when a store still doesn't trust the CA, for example if you decline the Windows Security Warning or a Homebrew rebuild fails. An approved package install that fails stops setup. Fix the package manager error it reports and rerun `lando setup`.
+
+Setup adds the CA to the system store with fixed commands it runs through its one `sudo` session, never by running mkcert as root. It first checks that `rootCA.pem` holds exactly one CA certificate, never its private key, then passes those bytes to the command on standard input:
+
+- On Linux, it writes `lando-local-ca.crt` or `lando-local-ca.pem` into your distribution's anchor directory, such as `/usr/local/share/ca-certificates` on Debian and Ubuntu or `/etc/pki/ca-trust/source/anchors` on Fedora, and rebuilds the bundle with `update-ca-certificates`, `update-ca-trust extract`, or `trust extract-compat`.
+- On macOS, it copies the CA to `/Library/Application Support/Lando/local-ca.pem` and trusts that copy in the System keychain with `security add-trusted-cert`. macOS then asks you to approve the trust setting in its own dialog, so run setup from a desktop session. Over SSH, rerun with `--skip-install-ca` and trust the CA yourself.
+- On Windows, mkcert adds the CA to your user's store as you, and Windows shows a Security Warning that you approve. `--yes` can't answer it.
+
+If the CA changes between planning and that step, setup changes nothing, reports the system store as untrusted, and asks you to run `lando setup` again.
+
+With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
 
 ## Verify
 
@@ -77,4 +231,6 @@ If `certs: true` runs before setup, the command fails and tells you to run `land
 lando doctor
 ```
 
-The certs check should pass after setup.
+When every trust store includes the local CA, the certs check passes. When the system trust store doesn't, doctor warns with `certsReason` set to `untrusted` and tells you to run `lando setup` without `--skip-install-ca`, followed by a fix for each other store that also lacks the CA. When the system store includes the CA but another store doesn't, `certsReason` is `store-untrusted`; when Lando couldn't inspect a store, it's `store-unknown`. Each affected store gets its own fix, and `details.trustStores` in JSON lists every store with its state. When mkcert is missing or the CA was never created, doctor warns with that authority's own remediation. Doctor does not install the CA or update a trust store for you, including with `--fix`. In JSON, `certsTrusted` is `"true"` or `"false"` for the system trust store. A finding that Lando couldn't select or load a certificate authority is separate. Follow the remediation it prints.
+
+To check the result end to end, start an app with an HTTPS route and open its URL: a trusted padlock means the CA is installed and trusted.

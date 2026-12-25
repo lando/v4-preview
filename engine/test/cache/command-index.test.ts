@@ -1,66 +1,98 @@
 import { describe, expect, test } from "bun:test";
 
-import { type LandofileShape, PortablePath } from "@lando/sdk/schema";
-
+import { type LandofileShape, PortablePath, ToolingInputRevision } from "@lando/sdk/schema";
 import {
   APP_COMMAND_MAGIC,
+  type AppCommandIndexPayload,
   COMMAND_INDEX_SCHEMA_VERSION,
-  PLUGIN_COMMAND_MAGIC,
+  commandEnvironmentHash,
   decodeAppCommandIndex,
-  decodePluginCommandIndex,
-  deriveAppCommandToolingFingerprint,
   encodeAppCommandIndex,
-  encodePluginCommandIndex,
 } from "../../src/cache/command-index.ts";
+import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index-derive.ts";
 
 describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
-  test("uses version five when encoding script routing fingerprints", () => {
-    // Given / When / Then
-    expect(COMMAND_INDEX_SCHEMA_VERSION).toBe(5n);
-  });
-
-  test.each([2n, 3n, 4n])("returns a cache miss for an old payload with header %s", (headerVersion) => {
-    // Given
-    const bytes = encodeAppCommandIndex({
-      schemaVersion: Number(headerVersion),
-      landoVersion: "0.0.0",
-      appName: "old",
-      sourceFile: "/app/.lando.yml",
-      sourceMtimeMs: 0,
-      sourceSize: 0,
-      generatedAtMs: 0,
-      entries: [],
-    });
-    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(4, headerVersion, true);
-    // When
-    const decoded = decodeAppCommandIndex(bytes);
-    // Then
-    expect(decoded).toBeNull();
-  });
+  test.each([2n, 3n, 4n, 5n, 6n, 16n, 22n])(
+    "returns a cache miss for an old payload with header %p",
+    (headerVersion) => {
+      // Given
+      const bytes = encodeAppCommandIndex({
+        schemaVersion: Number(headerVersion),
+        landoVersion: "0.0.0",
+        appName: "old",
+        services: [],
+        sourceFile: "/app/.lando.yml",
+        sourceProjectFiles: [],
+        sourceEnvironment: {
+          _tag: "Names" as const,
+          names: [],
+          hash: commandEnvironmentHash({ _tag: "Names", names: [] }, {}),
+        },
+        sourceMtimeMs: 0,
+        sourceSize: 0,
+        versionConstraints: [],
+        generatedAtMs: 0,
+        entries: [],
+      });
+      new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(4, headerVersion, true);
+      // When
+      const decoded = decodeAppCommandIndex(bytes);
+      // Then
+      expect(decoded).toBeNull();
+    },
+  );
 
   test("roundtrips an app command index payload", () => {
     const payload = {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "myapp",
+      services: ["app"],
       sourceFile: "/tmp/test/.lando.yml",
+      sourceProjectFiles: [],
+      sourceEnvironment: {
+        _tag: "Names" as const,
+        names: [],
+        hash: commandEnvironmentHash({ _tag: "Names", names: [] }, {}),
+      },
       sourceMtimeMs: 1_700_000_000_000,
       sourceSize: 256,
       versionConstraints: [],
       generatedAtMs: 1_700_000_100_000,
       entries: [
-        { id: "app:composer", summary: "Run Composer", hidden: false, service: "appserver" },
+        {
+          id: "app:composer",
+          summary: "Run Composer",
+          _tag: "Ready" as const,
+          sourceKind: "tooling" as const,
+          visibility: "public" as const,
+          input: emptyToolingInput,
+          service: "appserver",
+        },
         {
           id: "app:test",
           summary: "Run tests",
-          hidden: false,
+          _tag: "Ready" as const,
+          sourceKind: "tooling" as const,
+          visibility: "public" as const,
           input: {
-            flags: [{ name: "name", alias: "n", boolean: false, default: "world", required: false }],
-            args: [{ name: "target", order: 0, choices: ["dev", "prod"], required: true }],
+            flags: [
+              {
+                name: "name",
+                alias: "n",
+                boolean: false,
+                default: "world",
+                required: false,
+                sensitive: false,
+              },
+            ],
+            args: [{ name: "target", order: 0, choices: ["dev", "prod"], required: true, sensitive: false }],
+            acceptsArguments: true,
+            revision: ToolingInputRevision.make("fixture-revision"),
           },
         },
       ],
-    };
+    } satisfies AppCommandIndexPayload;
 
     const bytes = encodeAppCommandIndex(payload);
     const decoded = decodeAppCommandIndex(bytes);
@@ -72,7 +104,14 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "n",
+      services: [],
       sourceFile: "/x/.lando.yml",
+      sourceProjectFiles: [],
+      sourceEnvironment: {
+        _tag: "Names" as const,
+        names: [],
+        hash: commandEnvironmentHash({ _tag: "Names", names: [] }, {}),
+      },
       sourceMtimeMs: 0,
       sourceSize: 0,
       versionConstraints: [],
@@ -89,15 +128,29 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
     expect(view.getBigUint64(4, true)).toBe(COMMAND_INDEX_SCHEMA_VERSION);
   });
 
-  test("decodeAppCommandIndex returns null for the plugin magic (cache type mismatch)", () => {
-    const pluginBytes = encodePluginCommandIndex({
+  test("decodeAppCommandIndex returns null for a non-app magic (cache type mismatch)", () => {
+    const bytes = encodeAppCommandIndex({
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
-      pluginNames: [],
+      appName: "n",
+      services: [],
+      sourceFile: "/x/.lando.yml",
+      sourceProjectFiles: [],
+      sourceEnvironment: {
+        _tag: "Names" as const,
+        names: [],
+        hash: commandEnvironmentHash({ _tag: "Names", names: [] }, {}),
+      },
+      sourceMtimeMs: 0,
+      sourceSize: 0,
+      versionConstraints: [],
       generatedAtMs: 0,
       entries: [],
     });
-    expect(decodeAppCommandIndex(pluginBytes)).toBeNull();
+    // Flip first magic byte so the header no longer matches APP_COMMAND_MAGIC.
+    const wrong = new Uint8Array(bytes);
+    wrong[0] = 0x00;
+    expect(decodeAppCommandIndex(wrong)).toBeNull();
   });
 
   test("decodeAppCommandIndex returns null for truncated bytes", () => {
@@ -111,7 +164,14 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
       schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
       landoVersion: "0.0.0",
       appName: "n",
+      services: [],
       sourceFile: "/x/.lando.yml",
+      sourceProjectFiles: [],
+      sourceEnvironment: {
+        _tag: "Names" as const,
+        names: [],
+        hash: commandEnvironmentHash({ _tag: "Names", names: [] }, {}),
+      },
       sourceMtimeMs: 0,
       sourceSize: 0,
       versionConstraints: [],
@@ -121,56 +181,6 @@ describe("encodeAppCommandIndex / decodeAppCommandIndex", () => {
     const bytes = encodeAppCommandIndex(payload);
     new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(4, 999n, true);
     expect(decodeAppCommandIndex(bytes)).toBeNull();
-  });
-});
-
-describe("encodePluginCommandIndex / decodePluginCommandIndex", () => {
-  test("roundtrips a plugin command index payload", () => {
-    const payload = {
-      schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
-      landoVersion: "0.0.0",
-      pluginNames: ["@lando/provider-lando", "@lando/service-lando"],
-      pluginListSha: "a".repeat(64),
-      commandsByPlugin: {
-        "@lando/provider-lando": ["meta:setup"],
-        "@lando/service-lando": ["meta:service:list"],
-      },
-      generatedAtMs: 1_700_000_000_000,
-      entries: [
-        { id: "meta:plugin:add", summary: "", hidden: false },
-        { id: "meta:plugin:remove", summary: "", hidden: false },
-      ],
-    };
-    const bytes = encodePluginCommandIndex(payload);
-    expect(decodePluginCommandIndex(bytes)).toEqual(payload);
-  });
-
-  test("writes the plugin magic identifier at the file head", () => {
-    const bytes = encodePluginCommandIndex({
-      schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
-      landoVersion: "0.0.0",
-      pluginNames: [],
-      generatedAtMs: 0,
-      entries: [],
-    });
-    for (let i = 0; i < PLUGIN_COMMAND_MAGIC.length; i++) {
-      expect(bytes[i]).toBe(PLUGIN_COMMAND_MAGIC[i] as number);
-    }
-  });
-
-  test("decodePluginCommandIndex returns null for the app magic (cache type mismatch)", () => {
-    const appBytes = encodeAppCommandIndex({
-      schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
-      landoVersion: "0.0.0",
-      appName: "n",
-      sourceFile: "/x/.lando.yml",
-      sourceMtimeMs: 0,
-      sourceSize: 0,
-      versionConstraints: [],
-      generatedAtMs: 0,
-      entries: [],
-    });
-    expect(decodePluginCommandIndex(appBytes)).toBeNull();
   });
 });
 
@@ -189,9 +199,9 @@ describe("deriveAppCommandToolingFingerprint", () => {
     } satisfies LandofileShape;
 
     // When
-    const noDefaultsFingerprint = deriveAppCommandToolingFingerprint(withoutDefaults);
-    const defaultsFingerprint = deriveAppCommandToolingFingerprint(withDefaults);
-    const restoredFingerprint = deriveAppCommandToolingFingerprint(withoutDefaults);
+    const noDefaultsFingerprint = deriveAppCommandToolingFingerprint(withoutDefaults, undefined);
+    const defaultsFingerprint = deriveAppCommandToolingFingerprint(withDefaults, undefined);
+    const restoredFingerprint = deriveAppCommandToolingFingerprint(withoutDefaults, undefined);
 
     // Then
     expect(defaultsFingerprint).not.toBe(noDefaultsFingerprint);
@@ -218,6 +228,13 @@ describe("deriveAppCommandToolingFingerprint", () => {
     };
 
     // When / Then
-    expect(deriveAppCommandToolingFingerprint(first)).toBe(deriveAppCommandToolingFingerprint(second));
+    expect(deriveAppCommandToolingFingerprint(first, undefined)).toBe(
+      deriveAppCommandToolingFingerprint(second, undefined),
+    );
   });
 });
+
+import { normalizeToolingInput as fixtureToolingInput } from "@lando/landofile/tooling-input-normalize";
+import { Result as FixtureResult } from "effect";
+
+const emptyToolingInput = FixtureResult.getOrThrowWith(fixtureToolingInput("fixture", {}), (error) => error);

@@ -2,12 +2,12 @@
 id: node-playwright
 provider: test
 timeout: 90000
-tags: [beta, docs, node, playwright, testing, tooling, service]
+tags: [docs, node, playwright, testing, tooling, service]
 ---
 
 # Run Playwright end-to-end tests against your app
 
-Run your browser tests in an `e2e` service, with Playwright's browsers and system dependencies already installed. The browser reaches your app by service name, and you run the suite with `lando playwright test`.
+Run your browser tests in an `e2e` service, with Playwright's browsers and system dependencies already installed. The browser reaches your app by service name, and you run the suite with `lando playwright test`. You open the HTML report and UI mode from URLs in `lando info` and watch headed runs on a desktop service, without installing anything on your host.
 
 You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Use a new app directory for this demo; in an existing project, merge the examples instead of replacing your files.
 
@@ -17,32 +17,38 @@ This setup is for testing your own trusted app. The Playwright image runs as roo
 
 Save this as `.lando.yml` in your app directory:
 
-```yaml
+```yaml fixture="playwright-demo/.lando.yml"
 name: playwright-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
     port: 3000
     command: [node, server.mjs]
   e2e:
     type: "node:22"
     image: mcr.microsoft.com/playwright:v1.64.1-noble
-    endpoints: []
+    endpoints: ["ui=http:8080"]
+    scanner: false
+  report:
+    type: static
+    webroot: playwright-report
+    scanner: false
 tooling:
   playwright:
     service: e2e
     dir: /app
     cmd: [npx, playwright]
+    wrapper: true
 ```
 
-The image includes the browsers, not your project's `@playwright/test` package. Keep the package version below and the image tag on the same release.
+`e2e` runs the tests and `report` serves their HTML report. The image includes the browsers, not your project's `@playwright/test` package. Keep the package version below and the image tag on the same release.
 
 ## Add the app and one test
 
 Save this as `server.mjs` next to the Landofile:
 
-```js
+```js fixture="playwright-demo/server.mjs"
 import { createServer } from "node:http";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -56,7 +62,7 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
 
 Save this as `package.json`:
 
-```json
+```json fixture="playwright-demo/files/package.json.txt"
 {
   "name": "playwright-demo",
   "private": true,
@@ -72,7 +78,7 @@ Save this as `package.json`:
 
 Save this as `playwright.config.ts`:
 
-```ts
+```ts fixture="playwright-demo/files/playwright.config.ts.txt"
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -88,7 +94,7 @@ export default defineConfig({
 
 Create an `e2e` directory and save this as `e2e/home.spec.ts`:
 
-```ts
+```ts fixture="playwright-demo/files/home.spec.ts.txt"
 import { expect, test } from "@playwright/test";
 
 test("home page greets lando", async ({ page }) => {
@@ -112,13 +118,13 @@ lando playwright test
 
 Check that the version is `1.64.1`, curl returns the demo HTML containing `hello lando`, and the test runner reports one passing Chromium test. That confirms the browser reached `web` over the app network. To check access from your host as well, run `lando info` and open the app URL it prints.
 
-If curl cannot connect, the app may still be starting. Run `lando logs -s web`, fix any server error, and repeat the curl check before running the tests. `lando start` waits for containers to run; without a healthcheck, it doesn't wait for this Node server to answer HTTP requests.
+If curl cannot connect, the app may still be starting. Run `lando logs -s web`, fix any server error, and repeat the curl check before running the tests. Without effective readiness, `lando start` waits for containers to run but not for this Node server to answer HTTP. Add `readiness:` to wait for the server without enabling native ongoing monitoring; see [Make start wait for your app](./wait-for-your-app.mdx).
 
 Install dependencies in `e2e`, not `web`: each service has its own `node_modules` volume. Keep the generated `package-lock.json` with your project and use `lando exec e2e -- npm ci` for later installs from that lockfile. The matching image already contains the required browser builds, so this path doesn't need `playwright install` or `install-deps`.
 
 ## Run a file or project
 
-The tooling entry appends your arguments to the project's Playwright command in `/app`:
+The tooling entry appends your arguments to the project's Playwright command in `/app`. With `wrapper: true`, flags such as `--version` and `--help` go to Playwright instead of Lando:
 
 ```sh
 lando playwright test e2e/home.spec.ts
@@ -130,27 +136,55 @@ A failing assertion exits non-zero through `lando playwright`. A filter that fin
 
 ## Read the report
 
-Tests run headless. The HTML reporter writes `playwright-report/` in your app directory, and failed tests keep traces under `test-results/`. Add both directories to `.gitignore`; reports and traces can contain page content and other test data.
-
-To serve the report on your host, you need Node.js 20 or newer and npm on the host. From the app directory, run:
-
-```sh
-npx --yes playwright@1.64.1 show-report playwright-report --host 127.0.0.1
-```
-
-Open the local URL the command prints, then stop the server with Ctrl+C when you're done. This is a host command, not `lando playwright show-report`: `e2e` has no published ports. Serving the folder with [Playwright's report viewer](https://playwright.dev/docs/test-reporters#html-reporter) also supports the report's attachments and trace links.
+Tests run headless. After each run, the HTML reporter writes `playwright-report/` in your app directory and the `report` service serves it. Run `lando info` and open the `report` URL; reload it after the next run. It returns 404 until the first run. Failed tests keep traces under `test-results/`. Add both directories to `.gitignore`; reports and traces can contain page content and other test data.
 
 To record a trace even for a passing run:
 
 ```sh
-lando exec e2e -- npx playwright test --trace on
+lando playwright test --trace on
 ```
 
-The `--` separator passes `--trace` to Playwright instead of enabling Lando's own tracing.
+Open the test in the report and select its trace to step through it in Playwright's trace viewer. The viewer only loads over HTTPS, so use the `https://` URL `lando info` prints. See [recording and viewing traces](https://playwright.dev/docs/trace-viewer) for more options.
 
-Open [Playwright Trace Viewer](https://trace.playwright.dev/) in your host browser and select a `trace.zip` from `test-results/`. The viewer reads the file in your browser without uploading it. See [recording and viewing traces](https://playwright.dev/docs/trace-viewer) for more options.
+## Run UI mode in your browser
 
-Headed tests and the interactive test generator need a display. They aren't part of this headless setup.
+UI mode lists your tests, runs them on demand, and steps through each one's actions, DOM snapshots, and network requests. Start it on the port `e2e` declares:
+
+{/* lando-lint: not-e2e Runs until stopped; the e2e scenario starts the same command in the background and opens UI mode through the route. */}
+```sh
+lando playwright test --ui-host=0.0.0.0 --ui-port=8080
+```
+
+Run `lando info` and open the `https://` URL it prints for `e2e`. Leave the command running while you use UI mode, and press Ctrl+C to stop it. `--ui-host=0.0.0.0` lets the router reach Playwright inside `e2e`, and the page needs HTTPS for the same reason as the trace viewer. See [UI mode](https://playwright.dev/docs/test-ui-mode) for what it can do.
+
+## Watch headed runs and record tests
+
+Headed runs and the test generator open browser windows, so they need a display. Add a [`desktop` service](./desktop.mdx) and point `e2e` at its display. From the app directory on your host, run:
+
+```sh
+lando app:config:set services.desktop.type desktop
+lando app:config:set services.e2e.environment.DISPLAY desktop:0
+lando start
+```
+
+`desktop` runs a virtual display with a window manager and shows it in a browser tab. With `DISPLAY` set to `desktop:0`, browsers in `e2e` draw their windows on that display over the app network. Run `lando info` and open the `desktop` URL it prints; you see an empty desktop.
+
+Run the suite headed and watch it in that tab:
+
+```sh
+lando playwright test --headed
+```
+
+Chromium opens on the desktop, runs the test, and closes, and the runner reports one passing test. Without `--headed`, tests stay headless even with `DISPLAY` set.
+
+Record a test with the test generator. It runs until you close its windows or press Ctrl+C:
+
+{/* lando-lint: not-e2e Interactive and runs until closed; the e2e scenario starts the same command in the background and checks its windows on the desktop. */}
+```sh
+lando playwright codegen http://web:3000
+```
+
+The test generator opens Chromium at your app next to the Playwright Inspector, which writes test code as you click. Give it `http://web:3000` for the same reason as `baseURL`: the browser runs inside `e2e`. Copy the code from the Inspector into a spec file under `e2e/`. See [the test generator](https://playwright.dev/docs/codegen) for its other options.
 
 ## Keep the image and package together
 
@@ -172,11 +206,13 @@ lando playwright install --with-deps chromium
 
 The Node service type mounts the app at `/app` and keeps `e2e` running with an idle command. Because the image comes from your Landofile, Lando plans no home store for `e2e`; set `home.path` if you want one. See [Keep a service home across rebuilds and reach your host](./home-and-host.mdx).
 
-`endpoints: []` opts `e2e` out of endpoint and route planning: the Node type's default `3000` listener is not planned, no route or host port is generated for it, and `lando info` lists nothing to connect to. The idle command still runs; this only changes what Lando plans and publishes. An explicit `endpoints:` list is the authoritative inventory for a service. `ports:` wouldn't do this: it only publishes host ports, and a typed service keeps its primary listener in the plan whether `ports:` is absent or empty. Browser tests make outgoing requests; they don't need a listening port on `e2e`.
+`endpoints: ["ui=http:8080"]` makes the UI mode port the only endpoint Lando plans for `e2e`, so the `e2e` URL routes to it and the Node type's default `3000` listener is not planned. An explicit `endpoints:` list is the authoritative inventory for a service. Nothing listens on `8080` until you start UI mode, so `scanner: false` leaves `e2e` out of the URL check `lando start` runs. Browser tests make outgoing requests; they need no other listening port on `e2e`.
+
+`report` is a [static site service](./static.mdx) that serves `playwright-report/` from your app directory. It has `scanner: false` too, because that directory doesn't exist until the first run.
 
 ## Check the config
 
-`lando app:config:lint` validates the Landofile and `lando app:config` prints it resolved, without starting containers. These checks confirm the two services and the tooling entry. They don't run a browser:
+`lando app:config:lint` validates the Landofile and `lando app:config` prints it resolved, without starting containers. These checks confirm the services and the tooling entry. They don't run a browser:
 
 <Guide>
   <Scenario id="reader-path" render>
@@ -188,10 +224,84 @@ The Node service type mounts the app at `/app` and keeps `e2e` running with an i
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"mcr\\.microsoft\\.com/playwright:v1\\.64\\.1-noble\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"endpoints\":\\s*\\[\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"e2e\":\\s*\\{[^}]*\"scanner\":\\s*false,\\s*\"endpoints\":\\s*\\[\\s*\\{[^}]*\"port\":\\s*8080,\\s*\"name\":\\s*\"ui\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"report\":\\s*\\{\\s*\"type\":\\s*\"static\",\\s*\"webroot\":\\s*\"playwright-report\",\\s*\"scanner\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"playwright\":\\s*\\{[^}]*\"service\":\\s*\"e2e\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\"npx\"\\s*,\\s*\"playwright\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"playwright\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\"node\"\\s*,\\s*\"server\\.mjs\"\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="browse-and-watch" layer="e2e" timeout={600000} render={false} reason="Run the suite, browse the report and UI mode through their routes, add the desktop service, run headed, and open the test generator on the desktop display">
+    <Step name="scaffold">
+      <UseFixture name="playwright-demo" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Save the project files where the reader does">
+      <Step name="project-files">
+        <Run command="lando exec e2e -- mkdir -p /app/e2e" />
+        <Run command="lando exec e2e -- cp /app/files/package.json.txt /app/package.json" />
+        <Run command="lando exec e2e -- cp /app/files/playwright.config.ts.txt /app/playwright.config.ts" />
+        <Run command="lando exec e2e -- cp /app/files/home.spec.ts.txt /app/e2e/home.spec.ts" />
+      </Step>
+    </Hidden>
+    <Step name="suite">
+      <Run command="lando exec e2e -- npm install" />
+      <Verify command="lando playwright --version" expect={{ stdout: { regex: "1[.]64[.]1" } }} />
+      <Verify command="lando exec e2e -- curl -fsS http://web:3000" expect={{ stdout: { regex: "hello lando" } }} />
+      <Verify command="lando playwright test" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Step name="report">
+      <Run command="lando info" />
+      <Fetch url="{{route:report}}/" expect={{ status: 200, body: { regex: "<title>Playwright Test Report</title>" } }} />
+      <Verify command="lando playwright test --trace on" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Hidden reason="Prove --trace reached Playwright through the wrapper task: the config keeps traces only on failure, so a passing run writes one only with --trace on">
+      <Step name="trace">
+        <Verify command="lando exec e2e -- sh -c 'ls /app/playwright-report/data/*.zip'" expect={{ stdout: { regex: "[.]zip" } }} />
+        <Fetch url="{{route:report}}/trace/index.html" expect={{ status: 200 }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Start UI mode the way the page does, in the background, and open it through the e2e route">
+      <Step name="ui-mode">
+        <Run command={`lando exec e2e -- sh -c 'nohup npx playwright test --ui-host=0.0.0.0 --ui-port=8080 > /tmp/ui.log 2>&1 &'`} />
+        <Run command={`lando exec e2e -- sh -c 'for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:8080/ && exit 0; sleep 1; done; exit 1'`} />
+        <Fetch url="{{route:e2e}}/" expect={{ status: 302, headers: { location: { regex: "uiMode[.]html" } } }} />
+        <Verify command={`lando exec e2e -- node /app/files/wait-for.mjs http://localhost:8080/ "text=home page greets lando"`} expect={{ stdout: { regex: "found" } }} />
+        <Run command="lando exec e2e -- pkill -f '[u]i-host'" />
+      </Step>
+    </Hidden>
+    <Step name="desktop">
+      <Run command="lando app:config:set services.desktop.type desktop" />
+      <Run command="lando app:config:set services.e2e.environment.DISPLAY desktop:0" />
+      <Run command="lando start" />
+      <Run command="lando info" />
+      <Fetch url="{{route:desktop}}/" expect={{ status: 200 }} />
+    </Step>
+    <Hidden reason="Open the desktop URL with no query string and check that the viewer connects to the display">
+      <Step name="viewer">
+        <Verify command={`lando exec e2e -- node /app/files/wait-for.mjs http://desktop:6080/ html.noVNC_connected`} expect={{ stdout: { regex: "found" } }} />
+      </Step>
+    </Hidden>
+    <Step name="headed">
+      <Verify command="lando playwright test --headed" expect={{ stdout: { regex: "1 passed" } }} />
+    </Step>
+    <Hidden reason="Prove the headed pass used the desktop display: the same run fails without DISPLAY">
+      <Step name="no-display">
+        <Verify command="lando exec e2e -- env -u DISPLAY npx playwright test --headed" expectExit={1} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Start the test generator in the background and find its windows on the desktop">
+      <Step name="codegen">
+        <Run command={`lando exec e2e -- sh -c 'nohup npx playwright codegen http://web:3000 > /tmp/codegen.log 2>&1 &'`} />
+        <Verify command={`lando exec desktop -- sh -c 'for i in $(seq 1 60); do xwininfo -display desktop:0 -root -tree | grep -q "Playwright Inspector - http://web:3000/" && break; sleep 2; done; xwininfo -display desktop:0 -root -tree'`} expect={{ stdout: { regex: "Playwright Inspector - http://web:3000/" } }} />
+        <Run command="lando exec e2e -- pkill -f '[c]odegen'" />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>
@@ -204,16 +314,17 @@ The container user writes reports and `package-lock.json`. With this root-run im
 lando exec e2e -- sh -c 'rm -rf /app/playwright-report /app/test-results'
 ```
 
-`lando destroy -y` removes the app containers and app-owned networks, but keeps source files and reports on the host. It also keeps the service's `node_modules` volume:
+`lando destroy --keep-data` removes the app containers and app-owned networks, but keeps source files and reports on the host. It also keeps the service's `node_modules` volume:
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-Only add `--volumes` when you want to delete the app's persistent volumes too. You'll need to reinstall dependencies after starting again.
+Omit `--keep-data` only when you want to delete the app's persistent volumes too. You'll need to reinstall dependencies after starting again.
 
 ## Keep developing with Node
 
+- [Run Cypress end-to-end tests against your app](./node-cypress.mdx) for a Cypress setup on the same pattern
 - [Run TypeScript on a Node service](./node-typescript.mdx) for typecheck and unit tests on `web`
 - [Reach services by name](../subsystems/service-dns.mdx) for which hostname to use where
 - [Add Node.js](./node.mdx) for version inference and `globals`

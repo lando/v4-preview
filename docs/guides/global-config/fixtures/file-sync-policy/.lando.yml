@@ -1,0 +1,7 @@
+name: global-file-sync-policy
+primary: app
+services:
+  app:
+    type: "node:22"
+    appMount:
+      target: /app

@@ -1,15 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { createServer as createHttpServer } from "node:http";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { Cause, DateTime, Effect, Exit } from "effect";
-
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
-import { bringUp, makePodmanApiClient } from "@lando/provider-lando";
+import {
+  containerHelperTestOptions,
+  fixtureHelperCommandMounts,
+  fixtureHelperMount,
+  fixtureHelperProfileStubBind,
+  resolveBuiltContainerHelperForTest,
+} from "@lando/container-runtime/testing/exec-supervision";
+import {
+  type LiveDataRoot,
+  allocateFreePort,
+  withLiveDataRoot,
+} from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { bringDown, makePodmanApiClient } from "@lando/provider-lando";
 import type { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -20,19 +32,17 @@ import {
   ServiceName,
   type ServicePlan,
   appIdentityKey,
+  landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { type LandoEvent, RuntimeProvider } from "@lando/sdk/services";
-import { Schema } from "effect";
-import { makeProviderLayer } from "./provider-fixture.ts";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Schema } from "effect";
+import { decodeNetworkCreate } from "./network-fixture.ts";
+import { bringUp, makeProviderLayer } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("bringupapp");
 const appRoot = AbsolutePath.make("/tmp/lando-bringup-app");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "bring-up.integration.test",
-  runtime: 4 as const,
-};
 const nodeCommand = [
   "node",
   "-e",
@@ -81,108 +91,90 @@ const waitForTcpPort = async (hostname: string, port: number): Promise<void> => 
   }
 };
 
-const servicePlan = (name: "node" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node" : "postgres",
-  provider: providerId,
-  primary: name === "node",
-  artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "node" ? nodeCommand : ["postgres", "-c", "port=55432"],
-  environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "node"
-      ? [
-          {
-            type: "bind",
-            role: "app",
-            source: appRoot,
-            target: PortablePath.make("/app"),
-            readOnly: false,
-            excludes: [],
-            includes: [],
-            realization: "passthrough",
-          },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            _tag: "published",
-            port: 31080,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
-          },
-        ]
-      : [
-          {
-            _tag: "published",
-            port: 55432,
-            protocol: "tcp",
-            name: "database",
-            publication: { bindAddress: "127.0.0.1", hostPort: 55432 },
-          },
-        ],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "node" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "node" ? nodeCommand : ["postgres", "-c", "port=55432"],
+    environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "node"
+        ? [
+            {
+              type: "bind",
+              role: "app",
+              source: appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ]
+        : [],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 31080,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 31080 },
+            },
+          ]
+        : [
+            {
+              kind: "published",
+              port: 55432,
+              protocol: "tcp",
+              name: "database",
+              publication: { bindAddress: "127.0.0.1", hostPort: 55432 },
+            },
+          ],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const database = servicePlan("database");
 const node = servicePlan("node");
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "BringUp App",
   slug: "bringupapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
-
-const makeAliasProbePlan = (): AppPlan => ({
-  valueModel: 1,
-  id: AppId.make("windows-host-alias-lando"),
-  name: "Windows Host Alias Lando",
-  slug: "windows-host-alias-lando",
-  root: AbsolutePath.make("/tmp/lando-windows-host-alias-lando"),
-  provider: providerId,
-  services: {
-    [node.name]: {
-      name: node.name,
-      type: "node",
-      provider: providerId,
-      primary: true,
-      artifact: { kind: "ref", ref: "node:22-alpine" },
-      command: ["node", "-e", "setInterval(() => {}, 1000)"],
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
+  primaryService: undefined,
 });
+
+const makeAliasProbePlan = (root: LiveDataRoot): AppPlan => {
+  const slug = root.uniqueName("windows-host-alias");
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
+    name: "Windows Host Alias Lando",
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [node.name]),
+    provider: providerId,
+    services: {
+      [node.name]: makeServicePlanFixture({
+        name: node.name,
+        type: "node",
+        provider: providerId,
+        artifact: { kind: "ref", ref: "node:22-alpine" },
+        command: ["node", "-e", "setInterval(() => {}, 1000)"],
+      }),
+    },
+    primaryService: undefined,
+  });
+};
 
 const startLoopbackAuthServer = async (expectedToken: string) => {
   let observedAuthorization = "";
@@ -242,7 +234,7 @@ const makeFakeApi = (hooks: FakeApiHooks = {}) => {
   const running = new Set<string>();
   const existing = new Set<string>();
   const networks = new Set<string>();
-  const networkLabels = new Map<string, Readonly<Record<string, string>>>();
+  const networkDetails = new Map<string, object>();
   const volumes = new Set<string>();
   const calls: EngineHttpRequest[] = [];
   const labels = new Map<string, Readonly<Record<string, string>>>();
@@ -267,31 +259,19 @@ const makeFakeApi = (hooks: FakeApiHooks = {}) => {
             }),
           };
         }
-        if (request.path === "/networks/create" || request.path === "/libpod/networks/create") {
-          if (hooks.networkCreateFailureBody !== undefined) {
-            return { status: 500, body: hooks.networkCreateFailureBody };
-          }
-          const payload =
-            request.path === "/libpod/networks/create"
-              ? Schema.decodeUnknownSync(
-                  Schema.Struct({
-                    name: Schema.String,
-                    driver: Schema.Literal("bridge"),
-                    dns_enabled: Schema.Literal(true),
-                    options: Schema.Struct({ metric: Schema.Literal("50") }),
-                    labels: Schema.Record(Schema.String, Schema.String),
-                  }),
-                )(request.body)
-              : undefined;
-          const body = Schema.decodeUnknownSync(
-            Schema.Struct({
-              Name: Schema.String,
-              Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-            }),
-          )(payload === undefined ? request.body : { Name: payload.name, Labels: payload.labels });
-          networks.add(body.Name);
-          networkLabels.set(body.Name, body.Labels ?? {});
-          return { status: 201, body: JSON.stringify({ Id: `${body.Name}-id` }) };
+        if (
+          request.method === "POST" &&
+          (request.path === "/networks/create" || request.path === "/libpod/networks/create") &&
+          hooks.networkCreateFailureBody !== undefined
+        ) {
+          return { status: 500, body: hooks.networkCreateFailureBody };
+        }
+        const networkCreate = decodeNetworkCreate(request);
+        if (networkCreate !== undefined) {
+          networks.add(networkCreate.Name);
+          const network = { Id: `${networkCreate.Name}-id`, ...networkCreate };
+          networkDetails.set(networkCreate.Name, network);
+          return { status: 201, body: JSON.stringify({ Id: network.Id }) };
         }
         if (request.method === "GET" && request.path.startsWith("/networks/")) {
           const reference = decodeURIComponent(request.path.slice("/networks/".length));
@@ -302,11 +282,7 @@ const makeFakeApi = (hooks: FakeApiHooks = {}) => {
             ? { status: 404, body: "{}" }
             : {
                 status: 200,
-                body: JSON.stringify({
-                  Id: `${network}-id`,
-                  Name: network,
-                  Labels: networkLabels.get(network),
-                }),
+                body: JSON.stringify(networkDetails.get(network)),
               };
         }
         if (request.path === "/volumes/create") {
@@ -321,7 +297,7 @@ const makeFakeApi = (hooks: FakeApiHooks = {}) => {
             (name) => name === reference || `${name}-id` === reference,
           );
           const deleted = network !== undefined && networks.delete(network);
-          if (network !== undefined) networkLabels.delete(network);
+          if (network !== undefined) networkDetails.delete(network);
           return { status: deleted ? 204 : 404, body: "" };
         }
         if (request.method === "GET" && action === "json") {
@@ -377,6 +353,9 @@ const makeFakeApi = (hooks: FakeApiHooks = {}) => {
           running.delete(name);
           return { status: deleted ? 204 : 404, body: "" };
         }
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         return { status: 500, body: `unexpected ${request.method} ${request.path}` };
       }),
   };
@@ -396,7 +375,7 @@ describe("provider-lando bringUp", () => {
 
     expect(first.changed).toBe(true);
     expect(second.changed).toBe(false);
-    expect(Array.from(fake.running).sort()).toEqual(["lando-bringupapp-database", "lando-bringupapp-node"]);
+    expect(Array.from(fake.running).sort()).toEqual(["lando-bringupapp--database", "lando-bringupapp--node"]);
     expect(events.map((event) => event._tag)).toEqual([
       "pre-service-start",
       "post-service-start",
@@ -413,11 +392,16 @@ describe("provider-lando bringUp", () => {
       (call) =>
         call.method === "POST" &&
         call.path.startsWith("/containers/create") &&
-        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp-node",
+        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp--node",
     );
     const nodeCreateBody = nodeCreate?.body as CreateContainerBody | undefined;
     expect(nodeCreateBody?.Cmd).toEqual(nodeCommand);
-    expect(nodeCreateBody?.HostConfig?.Binds).toEqual([`${appRoot}:/app`]);
+    expect(nodeCreateBody?.HostConfig?.Binds).toEqual([
+      `${appRoot}:/app`,
+      `${fixtureHelperMount.source}:/run/lando/helper:ro`,
+      ...fixtureHelperCommandMounts.map((mount) => `${mount.source}:${mount.target}:ro`),
+      fixtureHelperProfileStubBind,
+    ]);
     expect(nodeCreateBody?.NetworkingConfig?.EndpointsConfig).toEqual({
       "lando-bringupapp": { Aliases: ["node"] },
       lando_bridge_network: { Aliases: ["node.bringupapp.internal"] },
@@ -446,7 +430,7 @@ describe("provider-lando bringUp", () => {
 
   test("uses typed NetworkingPlan names and aliases when creating containers", async () => {
     const fake = makeFakeApi();
-    const customPlan: AppPlan = {
+    const customPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       networking: {
         perAppBridge: { name: "custom-app-net", driver: "bridge" },
@@ -455,7 +439,8 @@ describe("provider-lando bringUp", () => {
           aliases: { [node.name]: ["node.custom.internal"] },
         },
       },
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(customPlan, { api: fake.api }));
 
@@ -463,7 +448,7 @@ describe("provider-lando bringUp", () => {
       (call) =>
         call.method === "POST" &&
         call.path.startsWith("/containers/create") &&
-        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp-node",
+        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp--node",
     );
     const nodeCreateBody = nodeCreate?.body as CreateContainerBody | undefined;
     expect(nodeCreateBody?.NetworkingConfig?.EndpointsConfig).toEqual({
@@ -494,7 +479,7 @@ describe("provider-lando bringUp", () => {
 
   test("creates and mounts cache volumes with storage-kind labels", async () => {
     const fake = makeFakeApi();
-    const cacheService: ServicePlan = {
+    const cacheService: ServicePlan = makeServicePlanFixture({
       ...node,
       mounts: [
         ...node.mounts,
@@ -505,13 +490,14 @@ describe("provider-lando bringUp", () => {
           readOnly: false,
         },
       ],
-    };
-    const cachePlan: AppPlan = {
+    });
+    const cachePlan: AppPlan = makeAppPlanFixture({
       ...plan,
       identity: { appRoot: AbsolutePath.make("/canonical/creation-root"), ownerKey: "creation-owner" },
       services: { [database.name]: database, [cacheService.name]: cacheService },
       stores: [{ name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" }],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(cachePlan, { api: fake.api }));
 
@@ -524,8 +510,8 @@ describe("provider-lando bringUp", () => {
         "dev.lando.scope": "global",
         "dev.lando.storage-kind": "cache",
         "dev.lando.store": "lando-cache-npm",
-        "dev.lando.volume-selector": "lando:bringupapp:creation-owner:cache",
-        "dev.lando.volume-owner": "/canonical/creation-root",
+        "dev.lando.volume-selector": expect.stringMatching(/^lando:@global-cache:[a-f0-9]+:cache:global$/u),
+        "dev.lando.volume-owner": "/.lando/global-cache",
         "dev.lando.volume-instance": expect.stringMatching(/^[0-9a-f-]{36}$/u),
       },
     });
@@ -533,7 +519,7 @@ describe("provider-lando bringUp", () => {
       (call) =>
         call.method === "POST" &&
         call.path.startsWith("/containers/create") &&
-        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp-node",
+        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp--node",
     );
     const nodeCreateBody = nodeCreate?.body as CreateContainerBody | undefined;
     expect(nodeCreateBody?.HostConfig?.Binds).toContain("lando-cache-npm:/home/node/.npm");
@@ -541,10 +527,11 @@ describe("provider-lando bringUp", () => {
 
   test("omits shared Podman network membership when typed shared membership is absent", async () => {
     const fake = makeFakeApi();
-    const perAppOnlyPlan: AppPlan = {
+    const perAppOnlyPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       networking: { perAppBridge: { name: "custom-app-only", driver: "bridge" } },
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(perAppOnlyPlan, { api: fake.api }));
 
@@ -552,7 +539,7 @@ describe("provider-lando bringUp", () => {
       (call) =>
         call.method === "POST" &&
         call.path.startsWith("/containers/create") &&
-        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp-node",
+        new URL(`http://localhost${call.path}`).searchParams.get("name") === "lando-bringupapp--node",
     );
     const nodeCreateBody = nodeCreate?.body as CreateContainerBody | undefined;
     expect(nodeCreateBody?.NetworkingConfig?.EndpointsConfig).toEqual({
@@ -582,7 +569,7 @@ describe("provider-lando bringUp", () => {
   test("realizes accelerated appMount and bind mounts as file-sync volumes", async () => {
     const fake = makeFakeApi();
     const acceleratedAppRoot = AbsolutePath.make("/tmp/lando-accel-app");
-    const acceleratedNode: ServicePlan = {
+    const acceleratedNode: ServicePlan = makeServicePlanFixture({
       ...node,
       dependsOn: [],
       mounts: [
@@ -606,12 +593,13 @@ describe("provider-lando bringUp", () => {
           mountKey: "mount-cace0001",
         },
       ],
-    };
-    const acceleratedPlan: AppPlan = {
+    });
+    const acceleratedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [acceleratedNode.name]: acceleratedNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(acceleratedPlan, { api: fake.api }));
 
@@ -622,12 +610,15 @@ describe("provider-lando bringUp", () => {
     expect(body?.HostConfig?.Binds).toEqual([
       "BringUp-App-node-app-mount:/app",
       "BringUp-App-node-mount-cace0001:/cache:ro",
+      `${fixtureHelperMount.source}:/run/lando/helper:ro`,
+      ...fixtureHelperCommandMounts.map((mount) => `${mount.source}:${mount.target}:ro`),
+      fixtureHelperProfileStubBind,
     ]);
   });
 
-  test("fails accelerated bind mounts without a mountKey before creating the container", async () => {
+  test("fails accelerated bind mounts without a mountKey before any engine request", async () => {
     const fake = makeFakeApi();
-    const invalidNode: ServicePlan = {
+    const invalidNode: ServicePlan = makeServicePlanFixture({
       ...node,
       dependsOn: [],
       mounts: [
@@ -639,37 +630,32 @@ describe("provider-lando bringUp", () => {
           realization: "accelerated",
         },
       ],
-    };
-    const invalidPlan: AppPlan = {
+    });
+    const invalidPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [invalidNode.name]: invalidNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     const exit = await Effect.runPromiseExit(bringUp(invalidPlan, { api: fake.api }));
 
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(fake.calls.some((call) => call.path.startsWith("/containers/create"))).toBe(false);
-    expect(fake.networks.has("lando-bringupapp")).toBe(true);
-    expect(fake.networks.has("lando_bridge_network")).toBe(true);
-    expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/networks/"))).toBe(
-      false,
-    );
+    expect(Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined).toMatchObject({
+      value: { _tag: "ProviderConfigError", operation: "mounts.preflight" },
+    });
+    expect(fake.calls).toEqual([]);
   });
 
   test("preserves string command quoting by using shell form", async () => {
     const fake = makeFakeApi();
     const command = "node -e \"console.log('hello world')\"";
-    const shellNode: ServicePlan = {
-      ...node,
-      dependsOn: [],
-      command,
-    };
-    const shellPlan: AppPlan = {
+    const shellNode: ServicePlan = makeServicePlanFixture({ ...node, dependsOn: [], command });
+    const shellPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: { [shellNode.name]: shellNode },
       stores: [],
-    };
+      primaryService: plan.primaryService,
+    });
 
     await Effect.runPromise(bringUp(shellPlan, { api: fake.api }));
 
@@ -677,7 +663,7 @@ describe("provider-lando bringUp", () => {
       (call) => call.method === "POST" && call.path.startsWith("/containers/create"),
     );
     const nodeCreateBody = nodeCreate?.body as CreateContainerBody | undefined;
-    expect(nodeCreateBody?.Cmd).toEqual(["sh", "-lc", command]);
+    expect(nodeCreateBody?.Cmd).toEqual(["sh", "-c", command]);
   });
 
   test("retains already-started services when cancellation is observed", async () => {
@@ -702,7 +688,7 @@ describe("provider-lando bringUp", () => {
   });
 
   test("retains the container and networks when the first service start fails", async () => {
-    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp-database"]) });
+    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp--database"]) });
 
     const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api }));
 
@@ -713,7 +699,7 @@ describe("provider-lando bringUp", () => {
     expect(fake.networks.has("lando_bridge_network")).toBe(true);
     expect(
       fake.calls.some(
-        (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp-database"),
+        (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp--database"),
       ),
     ).toBe(false);
     expect(fake.calls.some((call) => call.method === "DELETE" && call.path.startsWith("/networks/"))).toBe(
@@ -725,7 +711,7 @@ describe("provider-lando bringUp", () => {
   });
 
   test("retains both containers and networks when the second service start fails", async () => {
-    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp-node"]) });
+    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp--node"]) });
 
     const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api }));
 
@@ -735,10 +721,10 @@ describe("provider-lando bringUp", () => {
     expect(fake.networks.has("lando-bringupapp")).toBe(true);
     expect(fake.networks.has("lando_bridge_network")).toBe(true);
     const databaseDeleted = fake.calls.some(
-      (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp-database"),
+      (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp--database"),
     );
     const nodeDeleted = fake.calls.some(
-      (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp-node"),
+      (call) => call.method === "DELETE" && call.path.startsWith("/containers/lando-bringupapp--node"),
     );
     expect(databaseDeleted).toBe(false);
     expect(nodeDeleted).toBe(false);
@@ -748,7 +734,7 @@ describe("provider-lando bringUp", () => {
   });
 
   test("failure errors include providerId, operation, redacted details, remediation, and cause", async () => {
-    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp-database"]) });
+    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp--database"]) });
 
     const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api }));
 
@@ -772,7 +758,7 @@ describe("provider-lando bringUp", () => {
     expect(startError.remediation).toMatch(/lando start/u);
     expect(startError.details).toEqual({
       status: 500,
-      body: "forced start failure for lando-bringupapp-database",
+      body: "forced start failure for lando-bringupapp--database",
     });
   });
 
@@ -806,7 +792,7 @@ describe("provider-lando bringUp", () => {
 
   test("nft-missing start failures remediate with lando setup instead of lando destroy", async () => {
     const fake = makeFakeApi({
-      failStartFor: new Set(["lando-bringupapp-database"]),
+      failStartFor: new Set(["lando-bringupapp--database"]),
       startFailureBody: JSON.stringify({
         cause: "netavark",
         message: 'netavark: nftables error: unable to execute "nft": No such file or directory (os error 2)',
@@ -835,7 +821,7 @@ describe("provider-lando bringUp", () => {
 
   test("surfaces the Podman API failure reason in the error message", async () => {
     const fake = makeFakeApi({
-      failStartFor: new Set(["lando-bringupapp-database"]),
+      failStartFor: new Set(["lando-bringupapp--database"]),
       startFailureBody: JSON.stringify({
         cause: "bind: permission denied",
         message:
@@ -867,7 +853,7 @@ describe("provider-lando bringUp", () => {
   });
 
   test("keeps the base message when the Podman failure body is not JSON", async () => {
-    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp-database"]) });
+    const fake = makeFakeApi({ failStartFor: new Set(["lando-bringupapp--database"]) });
 
     const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api }));
 
@@ -888,7 +874,7 @@ describe("provider-lando bringUp", () => {
   });
 
   test("redacts credential-like env values in error details", async () => {
-    const fake = makeFakeApi({ failCreateFor: new Set(["lando-bringupapp-database"]) });
+    const fake = makeFakeApi({ failCreateFor: new Set(["lando-bringupapp--database"]) });
 
     const exit = await Effect.runPromiseExit(bringUp(plan, { api: fake.api }));
 
@@ -929,7 +915,7 @@ describe("provider-lando bringUp", () => {
     const result = await Effect.runPromise(provider.apply(plan, { reconcile: true }).pipe(Effect.scoped));
 
     expect(result.changed).toBe(true);
-    expect(fake.running.has("lando-bringupapp-node")).toBe(true);
+    expect(fake.running.has("lando-bringupapp--node")).toBe(true);
   });
 
   test.skipIf(resolveLiveProviderSocket() === undefined)(
@@ -942,41 +928,77 @@ describe("provider-lando bringUp", () => {
       if (liveRequest === undefined) {
         throw new Error("missing request client");
       }
-      try {
-        const result = await Effect.runPromise(bringUp(plan, { api }));
+      await withLiveDataRoot({ api, prefix: "lando-bringup-live-" }, async (root) => {
+        const [nodeHostPort, dbHostPort] = await Promise.all([allocateFreePort(), allocateFreePort()]);
+        const slug = root.uniqueName("bringupapp");
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+          endpoints: [
+            {
+              kind: "published",
+              port: 31080,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: nodeHostPort },
+            },
+          ],
+        });
+        const liveDatabase: ServicePlan = makeServicePlanFixture({
+          ...database,
+          endpoints: [
+            {
+              kind: "published",
+              port: 55432,
+              protocol: "tcp",
+              name: "database",
+              publication: { bindAddress: "127.0.0.1", hostPort: dbHostPort },
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: AppId.make(slug),
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [liveDatabase.name, liveNode.name]),
+          services: { [liveDatabase.name]: liveDatabase, [liveNode.name]: liveNode },
+        });
+        const helper = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        const result = await Effect.runPromise(bringUp(livePlan, { api, ...helper }));
         expect(result.changed).toBe(true);
 
-        for (const service of Object.values(plan.services)) {
+        for (const service of Object.values(livePlan.services)) {
           const response = await Effect.runPromise(
-            liveRequest({ method: "GET", path: `/containers/lando-${plan.slug}-${service.name}/json` }),
+            liveRequest({
+              method: "GET",
+              path: `/containers/${landoServiceContainerName(livePlan.slug, service.name)}/json`,
+            }),
           );
           expect(response.status).toBe(200);
           expect(response.body).toContain('"Running":true');
         }
 
-        const responseBody = await waitForHttpBody("http://127.0.0.1:31080", "lando-bringup-ok");
+        const responseBody = await waitForHttpBody(`http://127.0.0.1:${nodeHostPort}`, "lando-bringup-ok");
         expect(responseBody).toBe("lando-bringup-ok");
-        await waitForTcpPort("127.0.0.1", 55432);
-      } finally {
-        for (const service of Object.values(plan.services)) {
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "POST",
-                path: `/containers/lando-${plan.slug}-${service.name}/stop`,
-              }),
-            ),
-          );
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "DELETE",
-                path: `/containers/lando-${plan.slug}-${service.name}?force=true`,
-              }),
-            ),
-          );
-        }
-      }
+        await waitForTcpPort("127.0.0.1", dbHostPort);
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     // Real Podman create/start/inspect via curl-per-call easily exceeds Bun's
     // default 5s test timeout; allow enough headroom for image-resident
@@ -991,38 +1013,40 @@ describe("provider-lando bringUp", () => {
       expect(socketPath).toBeTruthy();
       const token = "lando-alias-token";
       const server = await startLoopbackAuthServer(token);
+      const api = makePodmanApiClient(socketPath ?? "");
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
-              podmanApi: makePodmanApiClient(socketPath ?? ""),
+              podmanApi: api,
               platform: "win32",
+              resolveContainerHelper: resolveBuiltContainerHelperForTest,
             }),
           ),
         ),
       );
-      const aliasPlan = makeAliasProbePlan();
-
       try {
-        await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
-        const result = await Effect.runPromise(
-          provider.exec(
-            { app: aliasPlan.id, service: node.name },
-            {
-              command: ["node", "-e", aliasProbeScript],
-              env: {
-                LANDO_ALIAS_PROBE_URL: `http://host.containers.internal:${server.port}/probe`,
-                LANDO_ALIAS_PROBE_TOKEN: token,
+        await withLiveDataRoot({ api, prefix: "lando-alias-live-" }, async (root) => {
+          const aliasPlan = makeAliasProbePlan(root);
+          await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
+          const result = await Effect.runPromise(
+            provider.exec(
+              { app: aliasPlan.id, service: node.name },
+              {
+                command: ["node", "-e", aliasProbeScript],
+                env: {
+                  LANDO_ALIAS_PROBE_URL: `http://host.containers.internal:${server.port}/probe`,
+                  LANDO_ALIAS_PROBE_TOKEN: token,
+                },
               },
-            },
-          ),
-        );
+            ),
+          );
 
-        expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
-        expect(server.authorization()).toBe(`Bearer ${token}`);
+          expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
+          expect(server.authorization()).toBe(`Bearer ${token}`);
+        });
       } finally {
-        await Effect.runPromise(Effect.result(provider.destroy({ app: aliasPlan.id }, { volumes: true })));
         await server.close();
       }
     },

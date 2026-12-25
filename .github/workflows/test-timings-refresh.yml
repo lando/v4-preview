@@ -1,0 +1,38 @@
+name: test-timings-refresh
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: test-timings-refresh
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: test-timings-refresh
+      branch: automation/test-timings-refresh
+      owned-paths: .bun-test-timings.json
+      fresh-snapshot: true
+      prepare-from-main: |
+        bun run scripts/propose-test-timings.ts "$BASE_REVISION" "$MAINT_STATE_DIR"
+        if [ ! -f "$MAINT_STATE_DIR/.bun-test-timings.json" ]; then
+          touch "$MAINT_SKIP_FILE"
+        fi
+      prepare: |
+        git restore --source=origin/main --worktree -- .bun-test-timings.json
+        cp "$MAINT_STATE_DIR/.bun-test-timings.json" .bun-test-timings.json
+      check-and-report: |
+        printf '%s\n' "Refresh unit-test shard timings" > "$MAINT_TITLE_FILE"
+        cp "$MAINT_STATE_DIR/report.md" "$MAINT_BODY_FILE"

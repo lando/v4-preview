@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Schema, Stream } from "effect";
-
 import type { EngineHttpRequest, PodmanApiClient } from "@lando/container-runtime/engine-api";
+import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import * as LandoProvider from "@lando/provider-lando";
 import { bringDown, bringUp, logs, makePodmanApiClient } from "@lando/provider-lando";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
@@ -18,25 +20,20 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("logsapp");
 const appRoot = AbsolutePath.make("/tmp/lando-logs-app");
 const textEncoder = new TextEncoder();
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "logs.integration.test",
-  runtime: 4 as const,
-};
 
-const node: ServicePlan = {
+const node: ServicePlan = makeServicePlanFixture({
   name: ServiceName.make("node"),
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "console.log('lando logs ready'); setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -49,28 +46,17 @@ const node: ServicePlan = {
       realization: "passthrough",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Logs App",
   slug: "logsapp",
   root: appRoot,
   provider: providerId,
   services: { [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const frame = (stream: "stdout" | "stderr", text: string): Uint8Array => {
   const payload = textEncoder.encode(text);
@@ -98,12 +84,14 @@ const makeFakeApi = (...chunks: ReadonlyArray<Uint8Array>) => {
   return { api, calls };
 };
 
+const FileLogSource = LogSource.members[0];
+
 const collectLines = (chunks: Iterable<LogChunk>) => Array.from(chunks, (chunk) => chunk.line);
 
 describe("provider-lando logs", () => {
   test("prefers injected file access over a different helper fallback", async () => {
     // Given: an injected file and a fallback API without helper request transport.
-    const source = Schema.decodeUnknownSync(LogSource)({
+    const source = Schema.decodeUnknownSync(FileLogSource)({
       id: "file",
       path: "/app.log",
       stream: "stdout",
@@ -166,7 +154,7 @@ describe("provider-lando logs", () => {
     expect(collectLines(chunks)).toContain("lando logs ready");
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]?.method).toBe("GET");
-    expect(fake.calls[0]?.path).toContain("/containers/lando-logsapp-node/logs?");
+    expect(fake.calls[0]?.path).toContain("/containers/lando-logsapp--node/logs?");
     expect(fake.calls[0]?.path).toContain("follow=false");
   });
 
@@ -237,20 +225,51 @@ describe("provider-lando logs", () => {
       expect(socketPath).toBeTruthy();
       const api = makePodmanApiClient(socketPath ?? "");
 
-      await Effect.runPromise(bringUp(plan, { api }));
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-logs-live-" }, async (root) => {
+        const slug = root.uniqueName("logsapp");
+        const liveAppId = AppId.make(slug);
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: liveAppId,
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [liveNode.name]),
+          services: { [liveNode.name]: liveNode },
+        });
+        const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        await Effect.runPromise(bringUp(livePlan, { api, ...helperOptions }));
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         const chunks = await Effect.runPromise(
-          logs(plan, { app: appId, service: node.name }, { follow: true, tail: 20 }, { api }).pipe(
-            Stream.take(1),
-            Stream.runCollect,
-          ),
+          logs(
+            livePlan,
+            { app: liveAppId, service: liveNode.name },
+            { follow: true, tail: 20 },
+            { api },
+          ).pipe(Stream.take(1), Stream.runCollect),
         );
 
         expect(collectLines(chunks).join("\n")).toContain("lando logs ready");
-      } finally {
-        await Effect.runPromise(bringDown(plan, { api }));
-      }
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     60_000,
   );

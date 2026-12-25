@@ -1,0 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.load@services.web.environment.APP_URL
+name: info-scope
+services:
+  web:
+    type: "node:22"
+    environment:
+      APP_URL: "{{ info.web.url }}"

@@ -1,0 +1,29 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { createServerFn } from '@tanstack/react-start'
+import { desc } from 'drizzle-orm'
+
+import { db } from '#/db/index'
+import { todos } from '#/db/schema'
+
+const getTodos = createServerFn({ method: 'GET' }).handler(async () => {
+  return db.query.todos.findMany({ orderBy: [desc(todos.createdAt)] })
+})
+
+export const Route = createFileRoute('/')({
+  loader: () => getTodos(),
+  component: Home,
+})
+
+function Home() {
+  const rows = Route.useLoaderData()
+  return (
+    <main>
+      <h1>Todos</h1>
+      <ul>
+        {rows.map((todo) => (
+          <li key={todo.id}>{todo.title}</li>
+        ))}
+      </ul>
+    </main>
+  )
+}

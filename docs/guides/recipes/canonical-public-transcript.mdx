@@ -2,8 +2,7 @@
 id: canonical-public-transcript
 provider: test
 platforms: [linux, darwin, win32, wsl]
-timeout: 300000
-tags: [beta, docs, recipes, transcripts]
+tags: [docs, recipes, transcripts]
 ---
 
 # Canonical public transcript fixture
@@ -12,12 +11,12 @@ This page is a contributor fixture, not a user how-to. It exercises three transc
 
 It is kept off the user sidebar on purpose. Do not treat the frames below as something you paste into an app tutorial.
 
-`--yes` on `lando init` is consent. The recipe is bundled `node-postgres`, so file rendering is implemented.
+`--yes` on `lando init` is consent. The recipe is bundled `node-postgres`; a local or remote `recipe.yml` renders through the same compiler.
 
 <Guide>
   <Scenario id="public-transcript-docs-render" render>
     <Step name="scaffold-recipe">
-      <Variable name="appName" value="canonical-guide" display="Canonical guide recipe app" />
+      <Variable name="appName" value="canonical-guide" display="my-canonical-app" />
       <Run command="lando init --recipe node-postgres --name={{appName}} --yes" />
     </Step>
     <Step name="validate-config">
@@ -88,9 +87,9 @@ console.log(landofile);`}
 
 The same recipe scaffold starts, prints lando info, then destroys. This is an e2e smoke, not a user tutorial.
 
-<Scenario id="provider-e2e-smoke" layer="e2e" tags={["@smoke"]} render>
+<Scenario id="provider-e2e-smoke" layer="e2e" timeout={300000} tags={["@smoke"]} render>
     <Step name="scaffold-real-provider-app">
-      <Variable name="appName" value="canonical-guide-e2e" display="Canonical guide e2e app" />
+      <Variable name="appName" value="canonical-guide-e2e" display="my-canonical-e2e-app" />
       <Run command="lando init --recipe node-postgres --name={{appName}} --yes" />
     </Step>
     <Step name="start-real-provider-app">
@@ -101,7 +100,7 @@ The same recipe scaffold starts, prints lando info, then destroys. This is an e2
     </Step>
     <Step name="cleanup-real-provider-app">
       <Cleanup />
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

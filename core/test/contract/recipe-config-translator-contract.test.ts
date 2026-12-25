@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { ConfigTranslateInput } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 
 import { makeRecipeTranslatorModule } from "../../src/recipes/translator-module.ts";
 import {
@@ -26,7 +25,7 @@ const translateInput = Schema.decodeUnknownSync(ConfigTranslateInput)({
   sourceId: `recipe:${ISOLATED_RECIPE_ID}:init`,
   answers: { php: "8.4", webroot: "public" },
   secretAnswers: {
-    apiToken: { disposition: "postInit.secretEnv", name: "ISOLATED_API_TOKEN" },
+    apiToken: { disposition: "secret-store", reference: "${secret:isolated/token}" },
   },
 });
 

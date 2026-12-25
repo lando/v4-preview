@@ -7,8 +7,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
-import { Schema } from "effect";
-
 import {
   TaskCompleteEvent,
   TaskDetailEvent,
@@ -18,6 +16,7 @@ import {
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
 import type { LandoEvent } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import { TaskTreeAnimationController } from "../src/task-tree-animation.ts";
 import { TaskTreeViewModel } from "../src/task-tree-tail.ts";
@@ -32,7 +31,7 @@ const treeStart = (parentId: string, label: string, children: ReadonlyArray<stri
     _tag: "task.tree.start",
     parentId,
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 
@@ -103,7 +102,7 @@ describe("TaskTreeAnimationController — task.detail is activity", () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
-    viewModel = new TaskTreeViewModel();
+    viewModel = new TaskTreeViewModel({ color: true });
     calls = { render: 0, requestLive: 0, dropLive: 0 };
     animation = new TaskTreeAnimationController(viewModel, {
       render: () => {

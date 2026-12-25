@@ -4,18 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 
-import type { StateStore } from "@lando/sdk/services";
 import {
   globalConfigEdit,
   globalConfigSet,
   globalConfigUnset,
   globalConfigValidate,
 } from "../../../src/cli/commands/meta/global-config.ts";
-import { testStateStoreLayer } from "../../_support/landofile-layer.ts";
+import { type GlobalConfigTestServices, globalConfigLayer } from "../../_support/global-config-layer.ts";
 import { withEnvVar } from "../../_support/temp-cwd.ts";
 
-const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(testStateStoreLayer)));
+const run = <A, E>(effect: Effect.Effect<A, E, GlobalConfigTestServices>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(globalConfigLayer(root))));
 
 let root = "";
 const file = (): string => join(root, ".lando.yml");
@@ -33,7 +32,7 @@ const recipe = [
   `    contentDigest: sha256:${"0".repeat(64)}`,
   "",
 ].join("\n");
-const typedService = 'services:\n  web:\n    primary: "{{ recipe.flag }}"\n';
+const typedService = 'services:\n  web:\n    init: "{{ recipe.flag }}"\n';
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "lando-global-expressions-"));
@@ -52,7 +51,7 @@ describe("global config content-layer compilation", () => {
     // Then
     expect(result.value).toBe(8080);
     expect(Bun.YAML.parse(await readFile(file(), "utf8"))).toEqual({
-      services: { web: { primary: "{{ recipe.flag }}" } },
+      services: { web: { init: "{{ recipe.flag }}" } },
       router: { httpPort: 8080 },
     });
   });
@@ -72,7 +71,7 @@ describe("global config content-layer compilation", () => {
 
   test("validates typed env sites through the loader compiler", async () => {
     // Given
-    await writeFile(file(), `services:\n  web:\n    primary: '{{ eq(env.LANDO_GLOBAL_FLAG, "false") }}'\n`);
+    await writeFile(file(), `services:\n  web:\n    init: '{{ eq(env.LANDO_GLOBAL_FLAG, "false") }}'\n`);
     // When
     const result = await withEnvVar("LANDO_GLOBAL_FLAG", "false", () => run(globalConfigValidate(file())));
     // Then
@@ -84,7 +83,7 @@ describe("global config content-layer compilation", () => {
     async (layer) => {
       // Given a genuinely invalid runtime value, including in a sibling layer.
       await writeFile(file(), "name: global\nruntime: 4\n");
-      await writeFile(join(root, layer), "services:\n  web:\n    primary: maybe\n");
+      await writeFile(join(root, layer), "services:\n  web:\n    init: maybe\n");
       // When
       const result = await run(globalConfigValidate(file()).pipe(Effect.result));
       // Then
@@ -95,7 +94,7 @@ describe("global config content-layer compilation", () => {
           expect(result.failure.issues.map((issue) => issue.path)).toContainEqual([
             "services",
             "web",
-            "primary",
+            "init",
           ]);
         }
       }
@@ -113,7 +112,7 @@ describe("global config content-layer compilation", () => {
     expect(set).toMatchObject({ subcommand: "set", value: "php", changed: true });
     expect(unset).toMatchObject({ subcommand: "unset", changed: true });
     expect(Bun.YAML.parse(await readFile(file(), "utf8"))).toEqual({
-      services: { web: { primary: "{{ recipe.flag }}" } },
+      services: { web: { init: "{{ recipe.flag }}" } },
     });
   });
 
@@ -138,7 +137,7 @@ describe("global config content-layer compilation", () => {
     await writeFile(file(), typedService);
     // When
     const result = await run(
-      globalConfigSet({ key: "services.web.primary", value: "{{ recipe.flag }}", dryRun: true }, file()),
+      globalConfigSet({ key: "services.web.init", value: "{{ recipe.flag }}", dryRun: true }, file()),
     );
     // Then
     expect(result.dryRun).toBe(true);
@@ -166,7 +165,7 @@ describe("global config content-layer compilation", () => {
     const result = await run(
       globalConfigEdit(
         {
-          editorRunner: async () => ({ kind: "edited", content: "services:\n  web:\n    primary: maybe\n" }),
+          editorRunner: async () => ({ kind: "edited", content: "services:\n  web:\n    init: maybe\n" }),
         },
         file(),
       ).pipe(Effect.result),

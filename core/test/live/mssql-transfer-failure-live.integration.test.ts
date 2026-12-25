@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SnapshotInfo } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import { decodeInfoCliEnvelope } from "./convergence-cli.ts";
+import { decodeInfoCliEnvelope, decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import {
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlTransferLandofile,
+  mssqlUnsupported,
 } from "./database-transfer-fixture.ts";
+import { expectMssqlTransferPhaseSuccess } from "./mssql-transfer-evidence.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
 
 const sqlFailure = Schema.Struct({
@@ -21,18 +23,19 @@ const sqlFailure = Schema.Struct({
 });
 const snapshotListing = Schema.Struct({ snapshots: Schema.Array(SnapshotInfo) });
 
+if (mssqlUnsupported !== undefined) console.log("MSSQL_TRANSFER_SKIP", mssqlUnsupported);
+
 for (const version of ["2019", "2022"] as const) {
-  test.skipIf(!liveEnabled)(
+  test.skipIf(!liveEnabled || mssqlUnsupported !== undefined)(
     `MSSQL ${version} failed BACKUP publishes no stale dump and invalid RESTORE retains its recovery points`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-failure`);
       const { root, name, marker, invalidBackup, lando } = fixture;
-      const admin = ["sqlcmd", "--", "-b", "-r1", "-d", "master", "-Q"] as const;
+      const admin = ["sqlcmd", "--", "-b", "-r1", "-h", "-1", "-W", "-d", "master", "-Q"] as const;
       try {
         // Given a real backup and a full automatic-recovery retention budget.
         await Bun.write(join(root, ".lando.yml"), mssqlTransferLandofile(fixture, version));
-        const started = await lando(["start", "--format=json"]);
-        expect(started.exitCode, started.artifact).toBe(0);
+        await expectMssqlTransferPhaseSuccess("start", () => lando(["start", "--format=json"]));
         for (let index = 0; index < 3; index++) {
           const reset = await lando(["db:reset", "--service=database", "--yes", "--format=json"]);
           expect(reset.exitCode, reset.artifact).toBe(0);
@@ -69,7 +72,7 @@ for (const version of ["2019", "2022"] as const) {
             "--format=json",
           ]);
           expect(failed.exitCode, failed.artifact).toBe(1);
-          const envelope = decodeInfoCliEnvelope(failed.stdout);
+          const envelope = decodeResultFrameEnvelope(failed.stdout);
           expect(envelope.ok, failed.artifact).toBe(false);
           const failure = Schema.decodeUnknownSync(sqlFailure)(envelope.error);
           expect(failure.exitCode).toBe(1);
@@ -79,8 +82,9 @@ for (const version of ["2019", "2022"] as const) {
         }
         expect(await Bun.file(join(root, "fresh.bak")).exists()).toBe(false);
         expect(await readFile(join(root, "existing.bak"))).toEqual(original);
-        const online = await lando([...admin, "ALTER DATABASE [transfer_journey] SET ONLINE"]);
-        expect(online.exitCode, online.artifact).toBe(0);
+        await expectMssqlTransferPhaseSuccess("set-online", () =>
+          lando([...admin, "ALTER DATABASE [transfer_journey] SET ONLINE"]),
+        );
         const before = await lando(["db:snapshots", "--service=database", "--format=json"]);
         expect(before.exitCode, before.artifact).toBe(0);
         const prior = Schema.decodeUnknownSync(snapshotListing)(
@@ -98,7 +102,7 @@ for (const version of ["2019", "2022"] as const) {
           "--format=json",
         ]);
         expect(rejected.exitCode, rejected.artifact).toBe(1);
-        const envelope = decodeInfoCliEnvelope(rejected.stdout);
+        const envelope = decodeResultFrameEnvelope(rejected.stdout);
         expect(envelope.ok, rejected.artifact).toBe(false);
         expect(envelope.result).toBeUndefined();
         const failure = Schema.decodeUnknownSync(sqlFailure)(envelope.error);
@@ -121,6 +125,30 @@ for (const version of ["2019", "2022"] as const) {
         for (const snapshot of prior) expect(retained.map((item) => item.id)).toContain(snapshot.id);
         const recovery = retained.find((snapshot) => snapshot.id === failure.recoverySnapshotId);
         expect(recovery?.metadata?.recoveryReason).toBe("import");
+        const dropped = await lando([
+          ...admin,
+          "ALTER DATABASE [transfer_journey] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [transfer_journey];",
+        ]);
+        expect(dropped.exitCode, dropped.artifact).toBe(0);
+        const absent = [
+          ...admin,
+          "SET NOCOUNT ON; SELECT CASE WHEN DB_ID(N'transfer_journey') IS NULL THEN 'absent' ELSE 'present' END;",
+        ];
+        const beforeMissing = await lando(absent);
+        expect(beforeMissing.exitCode, beforeMissing.artifact).toBe(0);
+        expect(beforeMissing.stdout.trim()).toBe("absent");
+        const missingExport = await lando([
+          "db:export",
+          "missing.bak",
+          "--service=database",
+          "--yes",
+          "--format=json",
+        ]);
+        expect(missingExport.exitCode, missingExport.artifact).not.toBe(0);
+        expect(await Bun.file(join(root, "missing.bak")).exists()).toBe(false);
+        const afterMissing = await lando(absent);
+        expect(afterMissing.exitCode, afterMissing.artifact).toBe(0);
+        expect(afterMissing.stdout.trim()).toBe("absent");
       } finally {
         await fixture.cleanup();
       }

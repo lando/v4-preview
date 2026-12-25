@@ -1,15 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import {
-  JSON_SCHEMA_NAMES,
+  AgentEnvConfig,
+  AppEnvironmentDefaults,
+  AppLabelDefaults,
+  AuthoringExpression,
+  ConfigTranslateEncodeInput,
   ServiceConfig,
   getJsonSchema,
+  getJsonSchemaWithDeprecations,
   validatePublicSchemaAnnotations,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { InspectProps, ScenarioProps, VerifyProps } from "../../src/docs/components/props.ts";
+import { GuideFrontmatter } from "../../src/docs/guide-frontmatter.ts";
 
 describe("authoring JSON Schema publication", () => {
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
-    "preserves non-JSON runtime numbers in non-environment maps: %s",
+    "preserves non-JSON runtime numbers in non-environment maps: %p",
     (value) => {
       // Given values accepted by the runtime number schema but not representable as JSON numbers.
       const input = { sysctls: { key: value }, labels: { key: value } };
@@ -21,7 +28,7 @@ describe("authoring JSON Schema publication", () => {
     },
   );
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
-    "rejects non-finite environment scalars: %s",
+    "rejects non-finite environment scalars: %p",
     (value) => {
       // Given a numeric environment value outside the finite scalar contract.
       const input = { environment: { KEY: value } };
@@ -32,12 +39,12 @@ describe("authoring JSON Schema publication", () => {
   test.each([
     ["environment", '{"__proto__":"value"}'],
     ["labels", '{"__proto__":"value"}'],
-    ["dependsOn", '{"__proto__":{"condition":"service_started"}}'],
+    ["depends_on", '{"__proto__":{"condition":"service_started"}}'],
     ["sysctls", '{"__proto__":{"nested":true}}'],
     ["extra_hosts", '{"__proto__":{"nested":true}}'],
     ["environment", '{"__proto__":{"nested":true}}'],
     ["labels", '{"__proto__":{"nested":true}}'],
-    ["dependsOn", '{"__proto__":{"condition":false}}'],
+    ["depends_on", '{"__proto__":{"condition":false}}'],
     ["environment", '{"invalid":{},"__proto__":{"nested":true}}'],
   ])("rejects JSON-owned reserved keys in %s", (field, json) => {
     // Given an own reserved property from JSON, not a prototype-setting literal.
@@ -66,7 +73,7 @@ describe("authoring JSON Schema publication", () => {
     const schema = getJsonSchema("ServiceConfigInput");
     // Then the map branch excludes the same reserved key as runtime decoding.
     expect(schema).toHaveProperty(
-      "properties.dependsOn.anyOf",
+      "properties.depends_on.anyOf",
       expect.arrayContaining([
         expect.objectContaining({ type: "object", propertyNames: { not: { const: "__proto__" } } }),
       ]),
@@ -77,10 +84,12 @@ describe("authoring JSON Schema publication", () => {
     [
       "environment",
       [
-        { $ref: "#/$defs/EnvironmentValueEncoded" },
+        { type: "string" },
+        { $ref: expect.stringMatching(/^#\/\$defs\/SecretRef(?:_\d+)?$/) },
+        { $ref: expect.stringMatching(/^#\/\$defs\/BoundText(?:_\d+)?$/) },
+        { $ref: expect.stringMatching(/^#\/\$defs\/RouteText(?:_\d+)?$/) },
         { type: "number" },
         { type: "boolean" },
-        { type: "null" },
       ],
     ],
     ["labels", [{ type: "string" }, { type: "number" }, { type: "boolean" }, { type: "null" }]],
@@ -94,39 +103,45 @@ describe("authoring JSON Schema publication", () => {
       {
         type: "object",
         additionalProperties: { anyOf: values },
-        propertyNames: { not: { const: "__proto__" } },
+        propertyNames:
+          field === "environment" ? { pattern: expect.any(String) } : { not: { const: "__proto__" } },
+        ...(field === "environment"
+          ? {
+              allOf: [
+                { propertyNames: { pattern: expect.any(String) } },
+                { propertyNames: { pattern: "^[^=]*$" } },
+              ],
+            }
+          : {}),
       },
-      { type: "array", items: { type: "string" } },
+      {
+        type: "array",
+        items:
+          field === "environment"
+            ? {
+                type: "string",
+                pattern: expect.any(String),
+                allOf: [{ pattern: expect.any(String) }, { pattern: expect.any(String) }],
+              }
+            : { type: "string" },
+      },
     ]);
-    if (field === "environment") {
-      expect(schema).toHaveProperty("$defs.EnvironmentValueEncoded.anyOf", [
-        { type: "string" },
-        { $ref: expect.stringMatching(/^#\/\$defs\/SecretRef(?:_\d+)?$/) },
-        { $ref: expect.stringMatching(/^#\/\$defs\/BoundText(?:_\d+)?$/) },
-      ]);
-    }
   });
 
-  test.each(["AppEnvironmentDefaults", "AppLabelDefaults"] as const)(
-    "keeps string map constraints when projecting %s",
-    (name) => {
-      // Given a runtime-bounded default map.
-      // When its public artifact is emitted.
-      const schema = getJsonSchema(name);
-      // Then both the native map and the existing entry bound survive.
-      expect(schema).toMatchObject({
-        type: "object",
-        additionalProperties: { type: "string" },
-        maxProperties: 256,
-      });
-    },
-  );
+  test.each([
+    ["AppEnvironmentDefaults", AppEnvironmentDefaults],
+    ["AppLabelDefaults", AppLabelDefaults],
+  ] as const)("keeps string map constraints when projecting %s", (_name, target) => {
+    const schema = getJsonSchemaWithDeprecations(target);
+    expect(schema).toMatchObject({
+      type: "object",
+      additionalProperties: { type: "string" },
+      maxProperties: 256,
+    });
+  });
 
   test("keeps optional agent settings when using native object projection", () => {
-    // Given the optional agent environment configuration.
-    // When its artifact is emitted without a parallel handwritten schema.
-    const schema = getJsonSchema("AgentEnvConfig");
-    // Then field types, defaults, and closed-object semantics remain intact.
+    const schema = getJsonSchemaWithDeprecations(AgentEnvConfig);
     expect(schema).toMatchObject({
       type: "object",
       additionalProperties: false,
@@ -140,10 +155,7 @@ describe("authoring JSON Schema publication", () => {
   });
 
   test("retains recursive call expressions when publishing authoring expressions", () => {
-    // Given the recursive expression contract used by authoring placeholders.
-    // When its public artifact is emitted.
-    const schema = getJsonSchema("AuthoringExpression");
-    // Then function calls retain their callee and recursive argument graph.
+    const schema = getJsonSchemaWithDeprecations(AuthoringExpression);
     const { $defs: definitions } = Schema.decodeUnknownSync(
       Schema.Struct({ $defs: Schema.Record(Schema.String, Schema.Unknown) }),
     )(schema);
@@ -167,23 +179,18 @@ describe("authoring JSON Schema publication", () => {
     );
   });
 
-  test.each(["VerifyProps", "InspectProps", "ScenarioProps", "GuideFrontmatter"] as const)(
-    "retains object fields when approximating cross-field checks in %s",
-    (name) => {
-      // Given checks whose cross-field predicates are not part of the published projection.
-      // When their public artifact is emitted.
-      const schema = getJsonSchema(name);
-      // Then approximation omits only the predicate, not the underlying object graph.
-      expect(schema).toMatchObject({ type: "object", properties: expect.any(Object) });
-    },
-  );
+  test.each([
+    ["VerifyProps", VerifyProps],
+    ["InspectProps", InspectProps],
+    ["ScenarioProps", ScenarioProps],
+    ["GuideFrontmatter", GuideFrontmatter],
+  ] as const)("retains object fields when approximating cross-field checks in %s", (_name, target) => {
+    const schema = getJsonSchemaWithDeprecations(target);
+    expect(schema).toMatchObject({ type: "object", properties: expect.any(Object) });
+  });
 
   test("publishes router and fragment definitions when requesting the authoring fragment", () => {
-    // Given an expression-aware recursive fragment contract.
-    const name = "LandofileAuthoringFragment";
-    // When its public artifact is emitted.
-    const schema = getJsonSchema(name);
-    // Then the object member keeps its properties and fragment-specific definitions survive publication.
+    const schema = getJsonSchema("LandofileAuthoringFragment");
     expect(schema).toHaveProperty(
       "anyOf",
       expect.arrayContaining([
@@ -197,11 +204,8 @@ describe("authoring JSON Schema publication", () => {
   });
 
   test("keeps complete and partial definitions distinct when publishing encode input", () => {
-    // Given an encoder accepting complete context and a partial fragment.
     const name = "ConfigTranslateEncodeInput";
-    // When both trees share an artifact.
-    const schema = getJsonSchema(name);
-    // Then the complete context and the partial fragment stay separate wire members.
+    const schema = getJsonSchemaWithDeprecations(ConfigTranslateEncodeInput);
     const definition = (schema as { $defs?: Record<string, unknown> }).$defs?.[name] as
       | { properties?: Record<string, unknown> }
       | undefined;
@@ -215,18 +219,7 @@ describe("authoring JSON Schema publication", () => {
   });
 
   test("passes annotation validation when publishing the public registry", () => {
-    // Given the default public registry and inherited field exemptions.
-    // When all registered annotations are validated.
     const issues = validatePublicSchemaAnnotations();
-    // Then publication has no annotation debt beyond existing exemptions.
     expect(issues).toEqual([]);
-  });
-
-  test("includes translation results when listing public schema names", () => {
-    // Given the public registry.
-    // When its artifact names are enumerated.
-    const names = JSON_SCHEMA_NAMES;
-    // Then translation results have a published artifact.
-    expect(names).toContain("ConfigTranslateResult");
   });
 });

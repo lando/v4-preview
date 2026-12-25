@@ -1,0 +1,214 @@
+# yaml-language-server: $schema=../../../../dist/schemas/landofile-shape.json
+name: bench-expression-heavy
+services:
+  svc0:
+    type: node:22
+    port: 3000
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc1.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_0}"
+      PLAIN: plain-0
+    extra_hosts:
+      - "peer0.test={{ default(env.PEER_IP, '192.0.2.0') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias0.test') }}=192.0.2.10"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc1:
+    type: node:22
+    port: 3001
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc2.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_1}"
+      PLAIN: plain-1
+    extra_hosts:
+      - "peer1.test={{ default(env.PEER_IP, '192.0.2.1') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias1.test') }}=192.0.2.11"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc2:
+    type: node:22
+    port: 3002
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc3.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_2}"
+      PLAIN: plain-2
+    extra_hosts:
+      - "peer2.test={{ default(env.PEER_IP, '192.0.2.2') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias2.test') }}=192.0.2.12"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc3:
+    type: node:22
+    port: 3003
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc4.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_3}"
+      PLAIN: plain-3
+    extra_hosts:
+      - "peer3.test={{ default(env.PEER_IP, '192.0.2.3') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias3.test') }}=192.0.2.13"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc4:
+    type: node:22
+    port: 3004
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc5.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_4}"
+      PLAIN: plain-4
+    extra_hosts:
+      - "peer4.test={{ default(env.PEER_IP, '192.0.2.4') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias4.test') }}=192.0.2.14"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc5:
+    type: node:22
+    port: 3005
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc6.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_5}"
+      PLAIN: plain-5
+    extra_hosts:
+      - "peer5.test={{ default(env.PEER_IP, '192.0.2.5') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias5.test') }}=192.0.2.15"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc6:
+    type: node:22
+    port: 3006
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc7.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_6}"
+      PLAIN: plain-6
+    extra_hosts:
+      - "peer6.test={{ default(env.PEER_IP, '192.0.2.6') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias6.test') }}=192.0.2.16"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+  svc7:
+    type: node:22
+    port: 3007
+    command: node server.js --port {{ service.port }} --name {{ app.name }}
+    environment:
+      APP_URL: "{{ service.url }}"
+      PEER_URL: "{{ services.svc0.url }}"
+      LOG_LEVEL: "{{ default(env.LOG_LEVEL, 'info') }}"
+      HOME_TEXT: "$${HOME}/cache"
+      DB_PASSWORD: "${secret:DB_PASSWORD_7}"
+      PLAIN: plain-7
+    extra_hosts:
+      - "peer7.test={{ default(env.PEER_IP, '192.0.2.7') }}"
+      - "{{ default(env.ALIAS_HOST, 'alias7.test') }}=192.0.2.17"
+    healthcheck:
+      command: curl -fsS http://localhost:{{ service.port }}/health
+      intervalSeconds: 5
+tooling:
+  task0:
+    service: svc0
+    cmd: echo {{ args.target }} {{ services.svc0.url }} $${HOME} ${secret:TOKEN_0}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task1:
+    service: svc1
+    cmd: echo {{ args.target }} {{ services.svc1.url }} $${HOME} ${secret:TOKEN_1}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task2:
+    service: svc2
+    cmd: echo {{ args.target }} {{ services.svc2.url }} $${HOME} ${secret:TOKEN_2}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task3:
+    service: svc3
+    cmd: echo {{ args.target }} {{ services.svc3.url }} $${HOME} ${secret:TOKEN_3}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task4:
+    service: svc4
+    cmd: echo {{ args.target }} {{ services.svc4.url }} $${HOME} ${secret:TOKEN_4}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task5:
+    service: svc5
+    cmd: echo {{ args.target }} {{ services.svc5.url }} $${HOME} ${secret:TOKEN_5}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task6:
+    service: svc6
+    cmd: echo {{ args.target }} {{ services.svc6.url }} $${HOME} ${secret:TOKEN_6}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+  task7:
+    service: svc7
+    cmd: echo {{ args.target }} {{ services.svc7.url }} $${HOME} ${secret:TOKEN_7}
+    args:
+      target:
+        required: false
+    env:
+      TARGET: "{{ upper(env.TARGET_NAME | default('x')) }}"
+events:
+  post-start:
+    - echo started svc0 {{ services.svc0.url }}
+    - echo started svc1 {{ services.svc1.url }}
+    - echo started svc2 {{ services.svc2.url }}
+    - echo started svc3 {{ services.svc3.url }}
+    - echo started svc4 {{ services.svc4.url }}
+    - echo started svc5 {{ services.svc5.url }}
+    - echo started svc6 {{ services.svc6.url }}
+    - echo started svc7 {{ services.svc7.url }}

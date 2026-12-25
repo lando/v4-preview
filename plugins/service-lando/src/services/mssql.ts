@@ -1,34 +1,37 @@
-import { sha256Hex } from "@lando/sdk/digest";
-
-import { Effect, Schema } from "effect";
-
-import { ServiceTypeError } from "@lando/sdk/errors";
+import { CapabilityError } from "@lando/sdk/errors";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { MssqlServiceConfig } from "@lando/sdk/schema/services/mssql";
+import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { dataNameFor } from "../app-name.ts";
+import { connectionFor } from "./_connection-helpers.ts";
+import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import { IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
   serviceFeatureApply,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-
-import { appNameFor } from "../app-name.ts";
-import { connectionFor } from "./_connection-helpers.ts";
-import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { assertListenerConfig, plannedPort, servicePortEndpoints } from "./_port-helpers.ts";
+import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { mssqlHealthcheck, mssqlStartupCommand } from "./mssql-startup.ts";
+import { mssqlHealthcheck } from "./mssql-healthcheck.ts";
 
-const MSSQL_LISTENER = {
+export const MSSQL_LISTENER = {
   port: 1433,
-  variable: "MSSQL_TCP_PORT",
+  variables: ["MSSQL_TCP_PORT"],
   daemon: "SQL Server",
-  reserved: [{ port: 1434, use: "dedicated admin connection" }],
+  when: "All SQL Server services",
+  reserved: [
+    { port: 135, use: "MSDTC RPC endpoint mapper" },
+    { port: 1431, use: "internal loopback connection" },
+    { port: 1434, use: "dedicated admin connection" },
+  ],
 } as const;
 const DATA_TARGET = PortablePath.make("/var/opt/mssql");
 const SQLCMD = "/opt/mssql-tools18/bin/sqlcmd";
-const MssqlFeatureConfig = Schema.Struct({ ownsStartup: Schema.Boolean });
+const MssqlFeatureConfig = Schema.Struct({});
 const VERSIONS = ["2019", "2022"] as const;
 const ARTIFACTS = {
   "2019": "mcr.microsoft.com/mssql/server:2019-latest",
@@ -37,15 +40,11 @@ const ARTIFACTS = {
 const AMD64_HOST_ARCHES = new Set(["x64", "amd64", "x86_64"]);
 export const MSSQL_FEATURE_ID = "service-lando.mssql";
 
-const defaultRootPassword = (appName: string, serviceName: string): string =>
-  `Lando!${sha256Hex(`${appName}:${serviceName}:root`).slice(0, 24)}`;
-
-const defaultCreds = (appName: string, serviceName: string) => ({
+const DEFAULT_CREDS = {
   user: "sa",
-  password: defaultRootPassword(appName, serviceName),
-  database: appName,
-  rootPassword: defaultRootPassword(appName, serviceName),
-});
+  password: MSSQL_DEFAULT_PASSWORD,
+  rootPassword: MSSQL_DEFAULT_PASSWORD,
+} as const;
 
 const sqlcmdToolingArgv = (port: number): readonly string[] => [
   SQLCMD,
@@ -61,9 +60,7 @@ const hostRunsMssqlWithoutEmulation = (arch: string): boolean => AMD64_HOST_ARCH
 const applyMssqlFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
   const { creds, port } = connectionFor(ctx);
-  const appName = appNameFor(ctx);
   const environment = service.environment ?? {};
-  const { ownsStartup } = Schema.decodeUnknownSync(MssqlFeatureConfig)(ctx.config);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS["2022"] });
   ctx.addEnv("ACCEPT_EULA", environment.ACCEPT_EULA ?? "Y");
@@ -74,14 +71,11 @@ const applyMssqlFeature = (ctx: ServiceFeatureContext): void => {
     MSSQL_TCP_PORT: String(port),
   });
   ctx.addStorage({
-    store: `${appName}-mssql-data`,
+    store: ctx.serviceStoreName("mssql-data"),
     target: DATA_TARGET,
     readOnly: false,
   });
-  ctx.setHealthcheck(commandHealthcheck([...mssqlHealthcheck(creds.database, port)], 30));
-  if (ownsStartup && service.command === undefined && service.entrypoint === undefined) {
-    ctx.setCommand([...mssqlStartupCommand(creds.database, port)]);
-  }
+  ctx.setHealthcheck(commandHealthcheck([...mssqlHealthcheck(port)], 30));
 
   applyAuthoredProcessFields(ctx);
 };
@@ -90,6 +84,7 @@ export const mssqlServiceFeature: ServiceFeatureDefinition = {
   id: MSSQL_FEATURE_ID,
   schema: MssqlFeatureConfig,
   priority: 600,
+  validateEffective: claimsCreds(MSSQL_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(MSSQL_FEATURE_ID, "mssql service feature failed to apply", applyMssqlFeature),
@@ -102,14 +97,18 @@ const mssqlToolingForConnection: NonNullable<ServiceType["toolingForConnection"]
         sqlcmd: {
           service: name,
           cmd: [...sqlcmdToolingArgv(connection.port)],
+          wrapper: true,
           env: { SQLCMDPASSWORD: connection.creds.password },
         },
       };
 
+const selectPort = primaryPortSelector(MSSQL_LISTENER);
 const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
   id,
   name: "mssql",
   base: "lando",
+  plannedPort: selectPort,
+  extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("MSSQL environment variables"),
   versions: VERSIONS,
   artifacts: ARTIFACTS,
   identity: {
@@ -121,37 +120,34 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
   toolingForConnection: mssqlToolingForConnection,
   resolve: (input) => {
     const arch = input.host?.arch ?? process.arch;
+    const { placement } = input;
     if (
-      input.capabilities !== undefined &&
+      placement !== undefined &&
       !hostRunsMssqlWithoutEmulation(arch) &&
-      input.capabilities.architectureEmulation !== true
+      placement.capabilities.architectureEmulation !== true
     ) {
       return Effect.fail(
-        new ServiceTypeError({
+        new CapabilityError({
           message: "Upstream SQL Server images are amd64-only.",
-          issues: [
-            {
-              path: ["type"],
-              message: "Upstream SQL Server images are amd64-only.",
-              suggestion: "Use an amd64 host or a provider with architecture emulation.",
-            },
-          ],
-          serviceType: id,
+          service: input.name,
+          key: "type",
+          capability: "architectureEmulation",
+          providerId: placement.provider,
           remediation: "Use an amd64 host or a provider with architecture emulation.",
         }),
       );
     }
 
-    const appName = appNameFor(input);
     const authoredEnv = input.service.environment ?? {};
     return serviceTypeResolve(id, "mssql service type failed to resolve", () => {
       const creds = resolveServiceCreds({
         family: "mssql",
         environment: authoredEnv,
-        defaults: defaultCreds(appName, input.name),
+        dataName: dataNameFor(input),
+        defaults: DEFAULT_CREDS,
         ...(input.service.creds === undefined ? {} : { authored: input.service.creds }),
       });
-      const port = plannedPort(input.service, MSSQL_LISTENER);
+      const port = selectPort(input.service);
       assertListenerConfig(input.service, MSSQL_LISTENER);
       return {
         base: "lando",
@@ -169,11 +165,7 @@ const makeMssqlServiceType = (id: string, image: string): ServiceType => ({
         features: [
           {
             id: MSSQL_FEATURE_ID,
-            config: {
-              ownsStartup:
-                input.service.build === undefined &&
-                (input.service.image === undefined || input.service.image === image),
-            },
+            config: {},
           },
         ],
         tooling: mssqlToolingForConnection(ServiceName.make(input.name), { family: "mssql", creds, port }),

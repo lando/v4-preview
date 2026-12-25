@@ -1,0 +1,11 @@
+id: parent
+title: Parent
+description: Local parent that sets a webroot nothing uses.
+version: 0.1.0
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+      command: sleep infinity
+      webroot: public

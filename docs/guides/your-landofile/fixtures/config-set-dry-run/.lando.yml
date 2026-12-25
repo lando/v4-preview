@@ -1,0 +1,4 @@
+name: config-set-dry-run
+includes:
+  - ./fragments/web.yml
+primary: web

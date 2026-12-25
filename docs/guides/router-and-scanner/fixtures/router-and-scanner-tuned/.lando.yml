@@ -1,13 +1,13 @@
 name: router-and-scanner-tuned
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     scanner:
       path: /healthz
       okCodes: [200, 204]
       retries: 1
-      timeout: 2000
+      timeoutMs: 2000
   web:
     type: "nginx"
     scanner: false

@@ -1,0 +1,6 @@
+name: node-dev-package-manager
+primary: app
+services:
+  app:
+    type: node:lts
+    user: node

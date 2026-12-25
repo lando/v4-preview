@@ -87,8 +87,8 @@ test("creates an issue with inert advisory content through gh stdin", async () =
   const { initial } = await fixture();
   expect(initial.writes.map((call) => call.args.slice(0, 2))).toEqual([["issue", "create"]]);
   expect(initial.writes[0]?.args).toContain("--body-file");
-  expect(initial.writes[0]?.body).not.toContain("@everyone");
-  expect(initial.writes[0]?.body).not.toContain("</li>");
+  // A code span keeps markup, mentions, and links in the advisory title inert on GitHub.
+  expect(initial.writes[0]?.body).toContain("`` bad </li> @everyone `$(touch injected)` ``");
 });
 
 test("makes no write when findings are unchanged", async () => {

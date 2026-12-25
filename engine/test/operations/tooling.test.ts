@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import {
   AbsolutePath,
@@ -9,7 +12,6 @@ import {
   type LoadScopedLandofile,
   PortNumber,
   PortablePath,
-  ProviderId,
   ServiceName,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
@@ -22,14 +24,29 @@ import {
   RuntimeProviderRegistry,
   ShellRunner,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Result, Schema, Stream } from "effect";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { type RunToolingOptions, runTooling } from "../../src/operations/tooling.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 
-const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseConnection) => {
+const fixture = (
+  task: ToolingTaskShape,
+  failureCode = 0,
+  database?: DatabaseConnection,
+  output: { readonly stdout?: string; readonly stderr?: string } = {},
+) => {
+  const root = mkdtempSync(join(tmpdir(), "lando-tooling-run-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const calls: {
     readonly service: string;
     readonly command: readonly string[];
@@ -38,52 +55,31 @@ const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseCon
     readonly env?: Readonly<Record<string, string>>;
   }[] = [];
   const selections: number[] = [];
-  let discovery = compileTestLandofile({ name: "tooling-test", tooling: { custom: task } });
-  const metadata = {
-    resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-    source: "tooling.test",
-    runtime: 4 as const,
-  };
-  const service = {
+  let discovery = compileTestLandofile({ name: "tooling-test", tooling: { custom: task } }, root);
+  const service = makeServicePlanFixture({
     name: ServiceName.make("worker"),
     type: "node",
-    provider: ProviderId.make("test"),
-    primary: true,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  let plan: CurrentExecutableAppPlan = {
-    valueModel: 1,
+  });
+  let plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("tooling-test"),
     name: "tooling-test",
     slug: "tooling-test",
-    root: AbsolutePath.make(process.cwd()),
+    root: AbsolutePath.make(root),
     provider: service.provider,
+    primaryService: service.name,
     services: {
       [service.name]: service,
       ...(database === undefined
         ? {}
         : {
-            [ServiceName.make("database")]: {
+            [ServiceName.make("database")]: makeServicePlanFixture({
               ...service,
               name: ServiceName.make("database"),
-              primary: false,
               connection: database,
-            },
+            }),
           }),
     },
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
+  });
   const provider = {
     ...TestRuntimeProvider,
     execStream: (target: ExecTarget, spec: CommandSpec) => {
@@ -94,11 +90,17 @@ const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseCon
         ...(spec.cwd === undefined ? {} : { cwd: spec.cwd }),
         ...(spec.env === undefined ? {} : { env: spec.env }),
       });
-      return Stream.make({ exitCode: failureCode });
+      return Stream.make(
+        { kind: "stdout" as const, chunk: new TextEncoder().encode(output.stdout ?? "") },
+        { kind: "stderr" as const, chunk: new TextEncoder().encode(output.stderr ?? "") },
+        { exitCode: failureCode },
+      );
     },
   };
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const layer = Layer.mergeAll(
+    BunProcessRunner.layer,
+    approvedToolingFixture(root),
     testEnvironmentResolverLayer,
     PrivateFileAccessService.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
@@ -115,12 +117,8 @@ const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseCon
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        appliedPlansFor: () => Effect.succeed([]),
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([service.provider]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: () =>
           Effect.sync(() => {
             selections.push(1);
@@ -139,7 +137,7 @@ const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseCon
               ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
               ...(options?.env === undefined ? {} : { env: options.env }),
             });
-            return { exitCode: failureCode, stdout: "", stderr: "" };
+            return { exitCode: failureCode, stdout: output.stdout ?? "", stderr: output.stderr ?? "" };
           }),
         runScript: () => Effect.die("unused script"),
         run: () => Effect.die("unused run"),
@@ -163,6 +161,188 @@ const fixture = (task: ToolingTaskShape, failureCode = 0, database?: DatabaseCon
       ),
   };
 };
+
+test("runTooling runs a destructive task only for a caller that passes yes", async () => {
+  const f = fixture({ service: ":host", cmd: "reset", destructive: true });
+  for (const refused of [{}, { yes: false }])
+    expect(await f.run(refused)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "app:custom" },
+    });
+  expect(f.calls).toEqual([]);
+  expect((await f.run({ yes: true }))._tag).toBe("Success");
+  expect(f.calls.map((call) => call.command)).toEqual([["reset"]]);
+});
+
+test("host dynamic vars run before commands without forwarding env or argv", async () => {
+  const f = fixture(
+    {
+      service: ":host",
+      cmd: 'echo "{{ vars.V }}"',
+      vars: { V: { sh: "printf computed" } },
+      env: { RESULT: "{{ vars.V }}" },
+    },
+    0,
+    undefined,
+    { stdout: "computed\r\n" },
+  );
+  const result = await f.run({ input: { _tag: "RawArgv", argv: ["tail"] } });
+  expect(result._tag).toBe("Success");
+  expect(f.calls.map((call) => call.command.map((part) => expandBoundEnvironment(part, call.env)))).toEqual([
+    ["printf computed"],
+    ['echo "computed"', "tail"],
+  ]);
+  expect(f.calls[0]?.env).not.toHaveProperty("RESULT");
+  expect(f.calls[1]?.env).toHaveProperty("RESULT", "computed");
+  expect(f.selections).toEqual([]);
+});
+
+test("container dynamic vars use task placement and share a lazy provider", async () => {
+  const f = fixture(
+    {
+      service: ":target",
+      flags: { target: { default: "worker" } },
+      user: "www",
+      dir: PortablePath.make("/app/src"),
+      cmd: "echo {{ vars.A }} {{ vars.B }}",
+      vars: { A: { sh: "first" }, B: { sh: "second" } },
+      env: { TASK_ENV: "body" },
+    },
+    0,
+    undefined,
+    { stdout: "value\n" },
+  );
+  const result = await f.run({ user: "override" });
+  expect(result._tag).toBe("Success");
+  expect(f.calls.slice(0, 2)).toMatchObject([
+    {
+      service: "worker",
+      user: "override",
+      cwd: "/app/src",
+      command: ["sh", "-c", 'first "$@"', "lando-tooling"],
+    },
+    {
+      service: "worker",
+      user: "override",
+      cwd: "/app/src",
+      command: ["sh", "-c", 'second "$@"', "lando-tooling"],
+    },
+  ]);
+  expect(f.calls[0]?.env).not.toHaveProperty("TASK_ENV");
+  expect(f.calls[1]?.env).not.toHaveProperty("TASK_ENV");
+  expect(expandBoundEnvironment(f.calls[2]?.command[2] ?? "", f.calls[2]?.env)).toContain(
+    "echo 'value' 'value'",
+  );
+  expect(f.selections).toHaveLength(2);
+});
+
+test("dynamic var nonzero exit fails before the body", async () => {
+  const f = fixture({ service: ":host", cmd: "body-marker", vars: { X: { sh: "exit 3" } } }, 3);
+  const result = await f.run();
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingExecError", variable: "X", exitCode: 3 },
+  });
+  expect(f.calls.map((call) => call.command)).toEqual([["exit 3"]]);
+});
+
+test("dynamic var stdout exceeding 64 KiB fails before the body", async () => {
+  const f = fixture({ service: ":host", cmd: "body-marker", vars: { X: { sh: "large" } } }, 0, undefined, {
+    stdout: "x".repeat(65537),
+  });
+  const result = await f.run();
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingExecError", variable: "X", message: expect.stringContaining("64 KiB") },
+  });
+  expect(f.calls).toHaveLength(1);
+});
+
+test("dynamic var diagnostics redact plan secrets before retaining a bounded stderr tail", async () => {
+  const secret = "opaque-dynamic-failure";
+  const f = fixture(
+    { service: ":host", cmd: "body-marker", vars: { X: { sh: "fail" } } },
+    3,
+    {
+      family: "postgres",
+      port: PortNumber.make(5432),
+      creds: { user: "lando", password: secret, database: "appdb" },
+    },
+    { stderr: `${"x\n".repeat(6000)}${secret} failure-tail` },
+  );
+  const result = await f.run();
+  if (result._tag === "Failure") {
+    expect(result.failure.message).not.toContain(secret);
+    expect(result.failure.message).toContain("[redacted]");
+    expect(result.failure.message.length).toBeLessThan(8 * 1024 + 256);
+  }
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ToolingExecError", variable: "X", message: expect.stringContaining("failure-tail") },
+  });
+});
+
+test("disabled tasks never run dynamic vars", async () => {
+  const f = fixture({ disabled: true, service: ":host", cmd: "body-marker", vars: { X: { sh: "never" } } });
+  const result = await f.run();
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingDisabledError" } });
+  expect(f.calls).toEqual([]);
+});
+
+test("input argv cannot carry fails before any dynamic var runs", async () => {
+  const f = fixture({
+    service: ":host",
+    cmd: "body-marker",
+    args: { first: { order: 0 }, second: { order: 1 } },
+    vars: { X: { sh: "never" } },
+  });
+  const result = await f.run({ input: { _tag: "NamedMaps", flags: {}, args: { second: "b" } } });
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError" } });
+  expect(f.calls).toEqual([]);
+});
+
+test("a host dynamic var Bun Shell rejects keeps ToolingCompileError at its var path", async () => {
+  const f = fixture({ service: ":host", cmd: "body-marker", vars: { X: { sh: "echo $?" } } });
+  const result = await f.run();
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ToolingCompileError",
+      message: expect.stringMatching(/^tooling\.custom\.vars\.X\.sh: /),
+    },
+  });
+  expect(f.calls).toEqual([]);
+});
+
+test("dynamic var diagnostics never expose a secret pattern clipped from the tail", async () => {
+  const f = fixture({ service: ":host", cmd: "body-marker", vars: { X: { sh: "fail" } } }, 3, undefined, {
+    stderr: `TOKEN=${"a".repeat(9000)}SUFFIX-SECRET\n`,
+  });
+  const result = await f.run();
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingExecError", variable: "X" } });
+  if (result._tag === "Failure") expect(result.failure.message).not.toContain("SUFFIX-SECRET");
+});
+
+test("container dynamic vars honor the app's agent env opt-out", async () => {
+  const task: ToolingTaskShape = { cmd: "body-marker", vars: { X: { sh: "compute" } } };
+  const f = fixture(task, 0, undefined, { stdout: "value" });
+  f.setLandofile(
+    await Effect.runPromise(
+      compileTestLandofile({ name: "tooling-test", agentEnv: false, tooling: { custom: task } }),
+    ),
+  );
+  const previous = process.env.CLAUDECODE;
+  process.env.CLAUDECODE = "1";
+  try {
+    const result = await f.run();
+    expect(result._tag).toBe("Success");
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(process.env, "CLAUDECODE");
+    else process.env.CLAUDECODE = previous;
+  }
+  expect(f.calls[0]?.command).toEqual(["sh", "-c", 'compute "$@"', "lando-tooling"]);
+  expect(f.calls[0]?.env ?? {}).not.toHaveProperty("CLAUDECODE");
+});
 
 test("rejects a freshly disabled task even when the plan carries an enabled task", async () => {
   // Given an enabled cached plan and a freshly loaded disabled declaration
@@ -218,6 +398,66 @@ test.each([false, { disabled: true }])(
   },
 );
 
+test("fresh authored declaration errors retain both winning sources over cached tooling", async () => {
+  const root = process.cwd();
+  const f = fixture({ cmd: "echo stale" });
+  f.setTooling({ custom: { cmd: "echo stale" } });
+  f.setLandofile(
+    await Effect.runPromise(
+      loadAuthoredDocuments(
+        [
+          {
+            file: `${root}/.lando.yml`,
+            value: {
+              name: "tooling-test",
+              tooling: { custom: { cmd: "echo", flags: { first: { alias: "q" } } } },
+            },
+          },
+          {
+            file: `${root}/.lando.local.yml`,
+            value: { tooling: { custom: { flags: { second: { alias: "q" } } } } },
+          },
+          {
+            file: `${root}/.lando.user.yml`,
+            value: { tooling: { custom: { description: "new task root" } } },
+          },
+        ],
+        { appRoot: root, file: `${root}/.lando.yml` },
+      ),
+    ),
+  );
+  const result = await f.run();
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ToolingCompileError",
+      omittedIssueCount: 0,
+      issues: [
+        {
+          reason: "alias-collision",
+          path: ["tooling", "custom", "flags", "second", "alias"],
+          source: {
+            file: `${root}/.lando.local.yml`,
+            layer: "local",
+            path: ["tooling", "custom", "flags", "second", "alias"],
+          },
+          related: [
+            {
+              path: ["tooling", "custom", "flags", "first", "alias"],
+              source: {
+                file: `${root}/.lando.yml`,
+                layer: "canonical",
+                path: ["tooling", "custom", "flags", "first", "alias"],
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(f.selections).toHaveLength(0);
+});
+
 test("resolves app and proxy expressions in a freshly authored task", async () => {
   // Given a fresh declaration carrying deferred-scope expressions
   const f = fixture({
@@ -264,7 +504,7 @@ test("fails with ConfigExpressionError when a fresh task reads a service the pla
   // Then the tagged planner error names the tooling path
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "ConfigExpressionError", path: "tooling.custom.cmd" },
+    failure: { _tag: "ConfigExpressionError", path: ["tooling", "custom", "cmd"] },
   });
   expect(f.calls).toHaveLength(0);
 });
@@ -277,7 +517,7 @@ test("fails with ConfigExpressionError when a fresh task references an unknown a
   // Then the tagged planner error names the tooling path
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "ConfigExpressionError", path: "tooling.custom.cmd" },
+    failure: { _tag: "ConfigExpressionError", path: ["tooling", "custom", "cmd"] },
   });
   expect(f.calls).toHaveLength(0);
 });
@@ -287,7 +527,7 @@ test.each(["echo", ["echo", "literal value"]])("forwards undeclared argv unchang
   const f = fixture({ cmd });
   const args = ["--bogus", "a b", "", "--", "$literal"];
   // When invoked
-  const result = await f.run({ args });
+  const result = await f.run({ input: { _tag: "RawArgv", argv: args } });
   // Then raw tokens reach the provider
   expect(Result.isSuccess(result)).toBe(true);
   expect(f.calls[0]?.command.slice(-args.length)).toEqual(args);
@@ -296,9 +536,9 @@ test.each(["echo", ["echo", "literal value"]])("forwards undeclared argv unchang
 const invalidInputs: readonly {
   readonly task: ToolingTaskShape;
   readonly args: readonly string[];
-  readonly field: string;
+  readonly field: string | undefined;
 }[] = [
-  { task: { cmd: "echo", flags: { verbose: { boolean: true } } }, args: ["--bogus"], field: "bogus" },
+  { task: { cmd: "echo", flags: { verbose: { boolean: true } } }, args: ["--bogus"], field: undefined },
   { task: { cmd: "echo", args: { mode: { choices: ["safe"] } } }, args: ["unsafe"], field: "mode" },
   { task: { cmd: "echo", service: ":svc", flags: { svc: { alias: "s" } } }, args: [], field: "svc" },
   ...[":host", ":other", ":"].map((value) => ({
@@ -318,9 +558,12 @@ test.each([...invalidInputs])(
     // Given a declared input
     const f = fixture(task);
     // When invalid argv is submitted
-    const result = await f.run({ args });
+    const result = await f.run({ input: { _tag: "RawArgv", argv: args } });
     // Then validation prevents all execution
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError", field } });
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ToolingInputError", ...(field === undefined ? {} : { field }) },
+    });
     expect(f.selections).toHaveLength(0);
     expect(f.calls).toHaveLength(0);
   },
@@ -330,7 +573,7 @@ test("resolves a service from its validated flag alias", async () => {
   // Given a service reference and alias
   const f = fixture({ cmd: "echo", service: ":svc", flags: { svc: { alias: "s", choices: ["worker"] } } });
   // When the alias supplies the service
-  const result = await f.run({ args: ["-s", "worker"] });
+  const result = await f.run({ input: { _tag: "RawArgv", argv: ["-s", "worker"] } });
   // Then the provider receives the resolved service
   expect(Result.isSuccess(result)).toBe(true);
   expect(f.calls[0]?.service).toBe("worker");
@@ -340,7 +583,7 @@ test("never selects a provider for all-host tooling", async () => {
   // Given host-only steps
   const f = fixture({ service: ":host", cmds: ["echo first", "echo last"] });
   // When invoked with raw argv
-  const result = await f.run({ args: ["a b"] });
+  const result = await f.run({ input: { _tag: "RawArgv", argv: ["a b"] } });
   // Then host steps run without provider selection and only the last receives argv
   expect(Result.isSuccess(result)).toBe(true);
   expect(f.selections).toHaveLength(0);
@@ -420,9 +663,9 @@ test("preserves arguments false rejection", async () => {
   // Given a task that rejects arguments
   const f = fixture({ cmd: "echo", arguments: false });
   // When arguments are provided
-  const result = await f.run({ args: ["extra"] });
+  const result = await f.run({ input: { _tag: "RawArgv", argv: ["extra"] } });
   // Then the original compile error tag is retained
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingCompileError" } });
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError" } });
   expect(f.selections).toHaveLength(0);
 });
 
@@ -435,10 +678,11 @@ test("accepts declared flags when arguments is false", async () => {
     service: ":host",
   });
   // When a declared flag is supplied
-  const result = await f.run({ args: ["--verbose"] });
+  const result = await f.run({ input: { _tag: "RawArgv", argv: ["--verbose"] } });
   // Then the flag is parsed instead of treated as a forbidden positional
   expect(result).toMatchObject({ _tag: "Success" });
   expect(f.selections).toHaveLength(0);
 });
+
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";

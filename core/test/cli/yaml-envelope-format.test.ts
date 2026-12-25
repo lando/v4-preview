@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Effect, Layer, Option, Schema } from "effect";
-
-import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
-
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { infoSpec } from "../../src/cli/command-specs/app/info.ts";
-import { CommandWarnings } from "../../src/cli/command-warnings.ts";
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
+import { EventService, StreamFrameSink } from "@lando/sdk/services";
+import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
+import { preCommandOutputMode } from "../../src/cli/failure-output.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import { preCommandOutputMode } from "../../src/cli/spec/command-boundary.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { connections } from "./connection-fixtures";
 
 const infoResult = {
@@ -27,6 +25,7 @@ const infoResult = {
         ...connections(["http://demo.lndo.site"]),
         ...connections(["http://appserver:80"], "app"),
       ],
+      routes: [],
     },
     {
       app: "demo",
@@ -37,6 +36,7 @@ const infoResult = {
       primary: false,
       status: "running",
       connections: connections(["tcp://database:3306"], "app"),
+      routes: [],
     },
   ],
 } as const;
@@ -146,6 +146,11 @@ describe("--format=yaml on a live-streaming command", () => {
   const ResultSchema = Schema.Struct({ message: Schema.String, output: Schema.optional(Schema.String) });
 
   const streamingEffect = Effect.gen(function* () {
+    yield* (yield* EventService).publish({
+      _tag: "message.info",
+      body: "stream starting",
+      timestamp: "2026-10-30T00:00:00.000Z",
+    });
     const sink = yield* Effect.serviceOption(StreamFrameSink);
     if (Option.isSome(sink)) {
       yield* sink.value.emit({
@@ -182,14 +187,22 @@ describe("--format=yaml on a live-streaming command", () => {
     return io;
   };
 
-  test("json keeps the stdout, stderr and result frame sequence", async () => {
+  test("json emits the published event and data frames before one terminal result", async () => {
     const io = await runStreaming("json");
     const frames = io
       .stdoutLines()
       .filter((line) => line.length > 0)
       .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
 
-    expect(frames.map((frame) => frame._tag)).toEqual(["stdout", "stderr", "result"]);
+    expect(frames.filter((frame) => frame._tag === "event")).toMatchObject([
+      { _tag: "event", event: "message.info", payload: { body: "stream starting" } },
+    ]);
+    expect(frames.filter((frame) => frame._tag !== "event").map((frame) => frame._tag)).toEqual([
+      "stdout",
+      "stderr",
+      "result",
+    ]);
+    expect(frames.at(-1)?._tag).toBe("result");
   });
 
   test("yaml emits exactly one envelope document and no raw chunk", async () => {
@@ -337,14 +350,14 @@ describe("documentOutput keeps a command's own document on success only", () => 
 
 describe("the two document exceptions are declared and justified", () => {
   test("exactly app:config and app:config:translate opt out, each with a reason", () => {
-    const declared = builtInCommandEntries
-      .filter((entry) => entry.spec.documentOutput !== undefined)
-      .map((entry) => entry.spec.id)
+    const declared = loadedBuiltIns
+      .filter(({ spec }) => spec.documentOutput !== undefined)
+      .map(({ spec }) => spec.id)
       .toSorted();
 
     expect(declared).toEqual(["app:config", "app:config:translate"]);
-    for (const entry of builtInCommandEntries) {
-      const declaration = entry.spec.documentOutput;
+    for (const { spec } of loadedBuiltIns) {
+      const declaration = spec.documentOutput;
       if (declaration === undefined) continue;
       expect(declaration.format).toBe("yaml");
       expect(declaration.reason.length).toBeGreaterThan(40);
@@ -359,7 +372,7 @@ describe("the machine controls behave the same under yaml as under json", () => 
   const emit = async (
     resultFormat: "json" | "yaml",
     extra: Record<string, unknown> = {},
-    effect: Effect.Effect<unknown, unknown> = Effect.succeed(value),
+    effect: Effect.Effect<unknown, unknown, EventService> = Effect.succeed(value),
   ) => {
     const io = createBufferedRendererIO();
     await runWithRendererHandling(effect, {
@@ -416,11 +429,12 @@ describe("the machine controls behave the same under yaml as under json", () => 
 
   test("warnings land in the yaml envelope instead of stderr", async () => {
     const warn = Effect.gen(function* () {
-      const warnings = yield* CommandWarnings;
-      yield* warnings.add({ code: "example", message: "heads up" });
+      yield* (yield* EventService).publish(
+        MessageWarnEvent.make({ code: "example", body: "heads up", timestamp: yield* DateTime.now }),
+      );
       return value;
     });
-    const io = await emit("yaml", {}, warn as unknown as Effect.Effect<unknown, unknown>);
+    const io = await emit("yaml", {}, warn);
     const parsed = Bun.YAML.parse(io.stdout()) as Record<string, unknown>;
     expect(parsed.warnings).toEqual([{ code: "example", message: "heads up" }]);
     expect(io.stderr()).toBe("");

@@ -1,19 +1,18 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-
-import { type Context, Effect, Layer, Schema } from "effect";
-
-import { LandofileShape } from "@lando/sdk/schema";
-import { LandofileService, Renderer } from "@lando/sdk/services";
-
 import { assertLandoVersionConstraint, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveLandofileIncludes } from "@lando/engine/services/landofile-live";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
+import { provenanceOf } from "@lando/landofile/provenance";
+import { landofileSourceDigest } from "@lando/landofile/source-file";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { LandofileShape } from "@lando/sdk/schema";
+import { LandofileService } from "@lando/sdk/services";
+import { type Context, Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 
@@ -23,53 +22,28 @@ const fakeLandofileService = (shape: LandofileShape): Context.Service.Shape<type
   discover: Effect.succeed(literalLandofile(shape, process.cwd())),
 });
 
-const capturingRendererLayer = (
-  sink: { warnings: string[]; stderr?: string[] },
-  id = "test",
-): Layer.Layer<Renderer> =>
-  Layer.succeed(
-    Renderer,
-    Renderer.of({
-      id,
-      capabilities: {
-        color: false,
-        interactive: false,
-        animation: false,
-        notifications: false,
-      },
-      message: {
-        info: () => Effect.void,
-        warn: (body: string) =>
-          Effect.sync(() => {
-            sink.warnings.push(body);
-          }),
-        error: () => Effect.void,
-      },
-      output: {
-        stdout: () => Effect.void,
-        stderr: (chunk: string) => Effect.sync(() => sink.stderr?.push(chunk)),
-      },
-    } as Context.Service.Shape<typeof Renderer>),
-  );
-
 describe("assertLandoVersionConstraint", () => {
   test("passes when the running version satisfies the constraint", async () => {
-    await Effect.runPromise(assertLandoVersionConstraint(landofile("<5"), { runningVersion: "4.2.0" }));
+    await Effect.runPromise(
+      assertLandoVersionConstraint(landofile("<5"), undefined, { runningVersion: "4.2.0" }),
+    );
   });
 
   test("passes when no lando constraint is declared", async () => {
-    await Effect.runPromise(assertLandoVersionConstraint(landofile(), { runningVersion: "4.2.0" }));
+    await Effect.runPromise(
+      assertLandoVersionConstraint(landofile(), undefined, { runningVersion: "4.2.0" }),
+    );
   });
 
   test("passes a prerelease within the numeric range", async () => {
     await Effect.runPromise(
-      assertLandoVersionConstraint(landofile(">=4.1 <5"), { runningVersion: "4.1.0-beta.2" }),
+      assertLandoVersionConstraint(landofile(">=4.1 <5"), undefined, { runningVersion: "4.1.0-beta.2" }),
     );
   });
 
   test("fails closed with LandofileVersionConstraintError when unsatisfied", async () => {
     const error = await Effect.runPromise(
-      Effect.flip(assertLandoVersionConstraint(landofile(">=4.1"), { runningVersion: "4.0.0" })),
+      Effect.flip(assertLandoVersionConstraint(landofile(">=4.1"), undefined, { runningVersion: "4.0.0" })),
     );
 
     expect(error._tag).toBe("LandofileVersionConstraintError");
@@ -85,30 +59,45 @@ describe("assertLandoVersionConstraint", () => {
 
   test("rejects an unparseable range with LandofileParseError", async () => {
     const error = await Effect.runPromise(
-      Effect.flip(assertLandoVersionConstraint(landofile("not-a-range"), { runningVersion: "4.2.0" })),
+      Effect.flip(
+        assertLandoVersionConstraint(landofile("not-a-range"), undefined, { runningVersion: "4.2.0" }),
+      ),
     );
 
     expect(error._tag).toBe("LandofileParseError");
     expect(error.message.toLowerCase()).toContain("semver range");
   });
 
-  test("LANDO_SKIP_VERSION_CONSTRAINT=1 downgrades the failure to a renderer warning", async () => {
-    const sink = { warnings: [] as string[] };
+  test("LANDO_SKIP_VERSION_CONSTRAINT=1 downgrades the failure to one warning notice", async () => {
+    const io = createBufferedRendererIO();
 
-    await Effect.runPromise(
-      assertLandoVersionConstraint(landofile(">=4.1"), {
+    await runWithRendererHandling(
+      assertLandoVersionConstraint(landofile(">=4.1"), undefined, {
         runningVersion: "4.0.0",
         env: { LANDO_SKIP_VERSION_CONSTRAINT: "1" },
-      }).pipe(Effect.provide(capturingRendererLayer(sink))),
+      }).pipe(Effect.as({ checked: true })),
+      {
+        runtime: Layer.empty,
+        rendererMode: "plain",
+        resultFormat: "text",
+        command: "test:version-constraint",
+        resultSchema: Schema.Struct({ checked: Schema.Boolean }),
+        io,
+        render: () => "",
+        formatError: ({ error }) => String(error),
+      },
     );
 
-    expect(sink.warnings).toHaveLength(1);
-    expect(sink.warnings[0]).toContain(">=4.1");
+    // One notice, naming the unsatisfied range, the file that set it, and what to do about it.
+    expect(io.stderr().split("⚠")).toHaveLength(2);
+    expect(io.stderr()).toContain(">=4.1");
+    expect(io.stderr()).toContain("from .lando.yml");
+    expect(io.stderr()).toContain("lando update");
   });
 
-  test("skip path is a no-op when no Renderer is provided", async () => {
+  test("skipping a constraint succeeds without an event service", async () => {
     await Effect.runPromise(
-      assertLandoVersionConstraint(landofile(">=4.1"), {
+      assertLandoVersionConstraint(landofile(">=4.1"), undefined, {
         runningVersion: "4.0.0",
         env: { LANDO_SKIP_VERSION_CONSTRAINT: "1" },
       }),
@@ -119,7 +108,7 @@ describe("assertLandoVersionConstraint", () => {
     const io = createBufferedRendererIO();
 
     await runWithRendererHandling(
-      assertLandoVersionConstraint(landofile(">=5"), {
+      assertLandoVersionConstraint(landofile(">=5"), undefined, {
         runningVersion: "4.2.0",
         env: { LANDO_SKIP_VERSION_CONSTRAINT: "1" },
       }).pipe(Effect.as({ checked: true })),
@@ -159,7 +148,7 @@ describe("lando: is a distinct surface from runtime: and api:", () => {
       runtime: 4,
       services: { web: { api: 4, type: "lando" } },
     });
-    await Effect.runPromise(assertLandoVersionConstraint(shape, { runningVersion: "0.0.1" }));
+    await Effect.runPromise(assertLandoVersionConstraint(shape, undefined, { runningVersion: "0.0.1" }));
   });
 
   test("only lando: drives the constraint while runtime:/api: coexist untouched", async () => {
@@ -169,7 +158,7 @@ describe("lando: is a distinct surface from runtime: and api:", () => {
       services: { web: { api: 4, type: "lando" } },
     });
     const error = await Effect.runPromise(
-      Effect.flip(assertLandoVersionConstraint(shape, { runningVersion: "4.0.0" })),
+      Effect.flip(assertLandoVersionConstraint(shape, undefined, { runningVersion: "4.0.0" })),
     );
 
     expect(error._tag).toBe("LandofileVersionConstraintError");
@@ -196,7 +185,7 @@ describe("loadUserLandofile version-constraint enforcement", () => {
     try {
       const rootPath = join(appRoot, ".lando.yml");
       const fragmentPath = join(appRoot, "fragment.yml");
-      await writeFile(fragmentPath, "lando: >=4.5\n", "utf8");
+      await writeFile(fragmentPath, "lando: '>=4.5'\n", "utf8");
 
       const authored = { lando: ">=4.1", includes: ["fragment.yml"] };
       const loadScope = await Effect.runPromise(
@@ -211,7 +200,9 @@ describe("loadUserLandofile version-constraint enforcement", () => {
         }).pipe(Effect.provide(makeTestStateStore().layer)),
       );
       const error = await Effect.runPromise(
-        Effect.flip(assertLandoVersionConstraint(resolved, { runningVersion: "4.2.0" })),
+        Effect.flip(
+          assertLandoVersionConstraint(resolved, provenanceOf(resolved), { runningVersion: "4.2.0" }),
+        ),
       );
 
       expect(resolved.document.lando).toBe(">=4.1");
@@ -230,12 +221,26 @@ describe("loadUserLandofile version-constraint enforcement", () => {
     const previousCwd = process.cwd();
     try {
       const filePath = join(appRoot, ".lando.ts");
-      await writeFile(filePath, 'export default { name: "ts-app", lando: ">=99" };\n', "utf8");
+      const source = 'export default { name: "ts-app", lando: ">=99" };\n';
+      await writeFile(filePath, source, "utf8");
       process.chdir(appRoot);
 
+      const read = Effect.flatMap(LandofileService, (service) =>
+        Effect.flip(loadUserLandofile(service)),
+      ).pipe(Effect.provide(TestLandofileServiceLayer.layer));
+      expect((await Effect.runPromise(read))._tag).toBe("HostApprovalRequiredError");
       const error = await Effect.runPromise(
-        Effect.flatMap(LandofileService, (service) => Effect.flip(loadUserLandofile(service))).pipe(
-          Effect.provide(TestLandofileServiceLayer.layer),
+        read.pipe(
+          Effect.provideService(AuthorizeProjectTypeScript, (root, selected) =>
+            Effect.sync(() => {
+              expect({ root, ...selected }).toEqual({
+                root: appRoot,
+                filePath,
+                digest: landofileSourceDigest(new TextEncoder().encode(source)),
+              });
+              return source;
+            }),
+          ),
         ),
       );
 
@@ -248,4 +253,5 @@ describe("loadUserLandofile version-constraint enforcement", () => {
     }
   });
 });
+
 import { literalLandofile } from "../_support/value-contracts.ts";

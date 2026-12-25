@@ -1,6 +1,7 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import type {
   AppPlan,
+  CompiledEventStep,
   EventStep,
   EventStepPlan,
   EventStepStatus,
@@ -22,27 +23,6 @@ const compareOrdinal = (left: string, right: string): number => (left < right ? 
 
 const sortedCompiled = (events: EventsPlan): EventsPlan =>
   Object.fromEntries(Object.entries(events).sort(([left], [right]) => compareOrdinal(left, right)));
-
-/** Same stamp the planner writes onto each service: explicit primary, else `web`. */
-export const planServicePrimary = (name: string, primary: boolean | undefined): boolean =>
-  primary ?? name === "web";
-
-export const stampPlanServices = (
-  services: Readonly<Record<string, { readonly primary?: boolean | undefined } | undefined>>,
-): Readonly<Record<string, { readonly primary?: boolean }>> =>
-  Object.fromEntries(
-    Object.entries(services).map(([name, service]) => [
-      name,
-      { primary: planServicePrimary(name, service?.primary) },
-    ]),
-  );
-
-export const primaryServiceName = (
-  services: Readonly<Record<string, { readonly primary?: boolean }>> | undefined,
-): string | undefined => {
-  if (services === undefined) return undefined;
-  return Object.entries(services).find(([, service]) => service.primary === true)?.[0];
-};
 
 const commandKind = (step: EventStep): "cmd" | "task" | "command" => {
   if (typeof step === "string") return "cmd";
@@ -87,7 +67,7 @@ const compileHostStep = (input: {
   readonly key: string;
   readonly skipHostEvents: boolean;
 }): EventStepPlan => {
-  const step = input.step;
+  const step: CompiledEventStep = input.step;
   if (input.skipHostEvents) {
     return {
       step,
@@ -111,7 +91,7 @@ const compileHostStep = (input: {
   return { step, source: "host", sourceIndex: input.sourceIndex, status: "active" };
 };
 
-const compileProjectStep = (step: EventStep, sourceIndex: number): EventStepPlan => ({
+const compileProjectStep = (step: CompiledEventStep, sourceIndex: number): EventStepPlan => ({
   step,
   source: "project",
   sourceIndex,
@@ -129,12 +109,13 @@ const projectEventsPlan = (events: LandofileEvents): EventsPlan =>
 
 export const compileEffectiveEvents = (input: {
   readonly landofile: Pick<LandofileShape, "events">;
-  readonly hostEvents?: HostEvents;
-  readonly services?: Readonly<Record<string, { readonly primary?: boolean }>>;
+  readonly hostEvents?: HostEvents | undefined;
+  readonly services?: Readonly<Record<string, unknown>>;
+  readonly primary?: string | undefined;
   readonly skipHostEvents?: boolean;
   readonly invocationSites?: InvocationProgram;
 }): EventsPlan => {
-  const primary = primaryServiceName(input.services);
+  const { primary } = input;
   const serviceNames = new Set(Object.keys(input.services ?? {}));
   const skipHostEvents = input.skipHostEvents === true;
   const names = new Set<string>([

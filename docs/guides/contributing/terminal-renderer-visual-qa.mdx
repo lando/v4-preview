@@ -3,7 +3,7 @@ id: terminal-renderer-visual-qa
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, contributing, renderer]
+tags: [docs, contributing, renderer]
 ---
 
 # Terminal renderer visual QA
@@ -58,9 +58,6 @@ non-TTY `lando` renderer degrades to undecorated text.
 goldens after an intentional renderer change. Without the update flag the gate is read-only and a
 missing golden is a hard failure, never a silent create, so CI can't regenerate a golden it should be
 checking.
-
-Editing `core/src/cli/renderer` or `core/test/cli/renderer` requires touching this owned guide or
-recording a Guide-Coverage-Skip reason, per the guide drift gate.
 
 <Guide>
   <Scenario id="terminal-renderer-visual-qa" render={false} reason="The visual QA gate above is a deterministic unit suite with committed goldens and no TTY, provider, or network; this scenario keeps one real CLI check in the guide harness.">

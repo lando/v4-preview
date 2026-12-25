@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AppPlan, landoNetworkingPlan, planAppIdentity } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
@@ -8,25 +9,30 @@ import { type OwnedResource, makeResourceOwnershipStore } from "../src/resource-
 import { networkPlan } from "./authored-network-fixture.ts";
 
 const previous = networkPlan;
-const current: AppPlan = {
+const current: AppPlan = makeAppPlanFixture({
   ...previous,
   networking: landoNetworkingPlan({
     slug: previous.slug,
     serviceNames: ["web", "worker"],
     sharedCrossAppNetwork: true,
   }),
-};
+  primaryService: previous.primaryService,
+});
 const fixture = (
   options: {
     readonly status?: number;
     readonly inspectStatus?: number;
     readonly body?: string;
     readonly observed?: object;
+    readonly scratch?: boolean;
   } = {},
 ) => {
   const calls: EngineHttpRequest[] = [];
   const retired: OwnedResource[] = [];
   const owner = planAppIdentity(previous);
+  const source = options.scratch
+    ? { ...previous, extensions: { "@lando/core/scratch": { id: previous.id } } }
+    : previous;
   const resource: OwnedResource = {
     ...owner,
     appId: previous.id,
@@ -34,6 +40,7 @@ const fixture = (
     kind: "network",
     role: "authored",
     nativeName: "lando-networks_private",
+    ...(options.scratch ? { scratchId: previous.id } : {}),
     identityDigest: "test",
   };
   return {
@@ -53,7 +60,7 @@ const fixture = (
                     options.observed ?? {
                       Id: "verified/id",
                       Name: resource.nativeName,
-                      Labels: networkOwnershipLabels(previous),
+                      Labels: networkOwnershipLabels(source),
                     },
                   ),
                 }
@@ -62,13 +69,7 @@ const fixture = (
       },
       store: {
         ...makeResourceOwnershipStore("docker"),
-        load: () =>
-          Effect.succeed({
-            ...owner,
-            providerId: previous.provider,
-            appIds: [previous.id],
-            resources: [resource],
-          }),
+        loadOwned: () => Effect.succeed({ adoptions: [], resources: [resource] }),
         retire: (_root: AppPlan["root"], value: OwnedResource) =>
           Effect.sync(() => {
             retired.push(value);
@@ -78,8 +79,38 @@ const fixture = (
   };
 };
 
+test.each([false, true])(
+  "orphan scratch authored network requires full proof (old-four=%s)",
+  async (oldFour) => {
+    const scratchPrevious = { ...previous, extensions: { "@lando/core/scratch": { id: previous.id } } };
+    const scratchCurrent = { ...current, extensions: scratchPrevious.extensions };
+    const fake = fixture({
+      scratch: true,
+      ...(oldFour
+        ? {
+            observed: {
+              Id: "verified/id",
+              Name: "lando-networks_private",
+              Labels: networkOwnershipLabels(previous),
+            },
+          }
+        : {}),
+    });
+    const result = await Effect.runPromise(
+      removeOrphanedNetworks(scratchCurrent, scratchPrevious, fake.options).pipe(Effect.result),
+    );
+    expect(Result.isFailure(result)).toBe(oldFour);
+    expect(fake.calls.map((call) => `${call.method} ${call.path}`)).toEqual(
+      oldFour
+        ? ["GET /networks/lando-networks_private"]
+        : ["GET /networks/lando-networks_private", "DELETE /networks/verified%2Fid"],
+    );
+    expect(fake.retired).toEqual(oldFour ? [] : [fake.resource]);
+  },
+);
+
 test.each([204, 404])(
-  "removes only the orphan authored network by verified id and retires it (HTTP %s)",
+  "removes only the orphan authored network by verified id and retires it (HTTP %d)",
   async (status) => {
     // Given
     const fake = fixture({ status });
@@ -95,7 +126,7 @@ test.each([204, 404])(
 );
 
 test.each([403, 409, 500])(
-  "skips networks with active endpoints without retiring them (HTTP %s)",
+  "skips networks with active endpoints without retiring them (HTTP %d)",
   async (status) => {
     // Given
     const fake = fixture({
@@ -130,7 +161,7 @@ test.each([undefined, current])(
 test("retains a network when its physical name is still attached under another authored key", async () => {
   // Given
   const fake = fixture();
-  const retained: AppPlan = {
+  const retained: AppPlan = makeAppPlanFixture({
     ...current,
     networking: {
       ...previous.networking,
@@ -140,7 +171,8 @@ test("retains a network when its physical name is still attached under another a
         key: `${network.key}-renamed`,
       })),
     },
-  };
+    primaryService: current.primaryService,
+  });
   // When
   await Effect.runPromise(removeOrphanedNetworks(retained, previous, fake.options));
   // Then

@@ -1,14 +1,25 @@
 export * from "@lando/sdk/landofile";
-import { isEnvironmentBinding } from "@lando/sdk/expressions";
-import { LandofileEmitError, emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
-import type { CompiledLandofile, ValidationIssuePath } from "@lando/sdk/schema";
-import { literalSource, templateSource } from "./expression-source.ts";
+
+import { encodeExpressionLiteral, isEnvironmentBinding } from "@lando/sdk/expressions";
+import {
+  LandofileEmitError,
+  emitLandofileYaml,
+  inertLandofilePath,
+  isPlainRecord,
+} from "@lando/sdk/landofile";
+import { type CompiledLandofile, type ValidationIssuePath, routeUrlPartFact } from "@lando/sdk/schema";
+import { templateSource } from "./expression-source.ts";
 
 export const compiledLandofileSource = (compiled: CompiledLandofile): Record<string, unknown> => {
   const sites = new Map(compiled.pendingSites.map((site) => [JSON.stringify(site.path), site]));
   const visit = (value: unknown, path: ValidationIssuePath): unknown => {
     const site = sites.get(JSON.stringify(path));
-    if (site !== undefined) return templateSource(site.template);
+    if (site !== undefined) {
+      // Recipe conditions are authored whole expressions, not materialized values to re-escape.
+      if (path.length === 3 && path[0] === "variants" && path[2] === "when" && typeof value === "string")
+        return value;
+      return templateSource(site.template);
+    }
     if (isEnvironmentBinding(value)) {
       switch (value._tag) {
         case "SecretRef":
@@ -23,11 +34,19 @@ export const compiledLandofileSource = (compiled: CompiledLandofile): Record<str
                   : `url.encodeComponent(secrets[${JSON.stringify(part.reference)}])`,
             )
             .join(", ")}) }}`;
+        case "RouteText":
+          return `{{ concat(${value.parts
+            .map((part) => {
+              if (typeof part === "string") return JSON.stringify(part);
+              const expression = `services[${JSON.stringify(part.service)}].${routeUrlPartFact(part)}`;
+              return part.encoding === "raw" ? expression : `url.encodeComponent(${expression})`;
+            })
+            .join(", ")}) }}`;
         default:
           return value satisfies never;
       }
     }
-    if (typeof value === "string") return path[0] === "recipe" ? value : literalSource(value);
+    if (typeof value === "string") return inertLandofilePath(path) ? value : encodeExpressionLiteral(value);
     if (Array.isArray(value)) return value.map((entry, index) => visit(entry, [...path, index]));
     if (isPlainRecord(value))
       return Object.fromEntries(

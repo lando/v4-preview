@@ -2,7 +2,7 @@
 id: node-api-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, node-api, node, express, fastify, hono, postgres]
+tags: [docs, recipes, node-api, node, express, fastify, hono, postgres]
 ---
 
 # Run the Node API recipe
@@ -17,7 +17,7 @@ lando start
 
 The named init creates `node-api-demo/` and writes only `.lando.yml` there. Change into it before app commands. `--yes` keeps Node `lts`, Express, and Postgres. First start brings `api` and `database` up. Until something listens on port `3000`, proxy URLs return HTTP 502. That is expected.
 
-If something else owns 80 or 443, `lando info` shows `:8080` / `:8443`.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Install the framework and serve it
 
@@ -102,11 +102,11 @@ That binds port `3000` inside `api` until you stop it.
 
 | Piece | What you get |
 | --- | --- |
-| `api` | `node:lts` (or `node:22` with `--answer=node=22`), port `3000`, `API_FRAMEWORK` set to your framework pick, `DATABASE_URL` when Postgres is present |
+| `api` | `node:lts` by default, or the version selected by the `node` answer; port `3000`, `API_FRAMEWORK` set to your framework pick, `DATABASE_URL` when Postgres is present |
 | `database` | `type: postgres` by default; omitted with `--answer=database=none` |
-| Tooling | `lando npm` and `lando node` on `api`; `lando psql` on `database` when Postgres is present |
+| Tooling | `lando node` on `api`; `lando psql` on `database` when Postgres is present. The `api` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Framework choices are `express`, `fastify`, and `hono`.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Framework choices are `express`, `fastify`, and `hono`.
 
 ## Init, start, and tear down
 
@@ -121,9 +121,9 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Framewo
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"api\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"API_FRAMEWORK\":\\s*\"express\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -162,7 +162,7 @@ When you keep the default database, `api` already has `DATABASE_URL` set to `pos
 | Port | `5432` |
 | Database | app name (here `node-api-demo`) |
 | User | `lando` |
-| Password | generated per app; filled into `DATABASE_URL` for you |
+| Password | `lando`; filled into `DATABASE_URL` for you |
 
 Install a client and hand it the URL:
 
@@ -187,6 +187,8 @@ lando psql -c 'SELECT 1'
 
 ## Pick Fastify, or skip Postgres with Hono
 
+These are init answers, and you can change them later: set `framework` or `database` under `recipe.options` in `.lando.yml` and run `lando restart` ([Change recipe options after init](./recipe-options.mdx)).
+
 Fastify keeps the default Postgres service and sets `API_FRAMEWORK=fastify` on `api` (still port `3000`):
 
 ```sh
@@ -206,13 +208,13 @@ lando init --recipe node-api --name=node-api-hono --yes \
 ## Destroy the app
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
-- [Node API recipe](/recipes/node-api/)
+- [Node API recipe](../../../recipes/node-api/README.mdx)
 - [Add Node](../services/node.mdx)
 - [Add PostgreSQL](../services/postgres.mdx)

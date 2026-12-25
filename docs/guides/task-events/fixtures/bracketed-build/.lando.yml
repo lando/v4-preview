@@ -1,8 +1,8 @@
 name: task-events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 tooling:
   build:
     description: Two host steps wrapped by pre-build and post-build

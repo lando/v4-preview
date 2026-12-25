@@ -2,14 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, DateTime, Effect, Option } from "effect";
-
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-
 import { startDetachedHostProxyWorker as startDetachedHostProxyWorkerWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/detached-worker";
 import { defaultSpawnWorker as spawnWithPrivateFileAccess } from "@lando/engine/subsystems/host-proxy/worker-process";
 import { workerStatePath } from "@lando/engine/subsystems/host-proxy/worker-state";
+import { appRootFingerprint } from "@lando/paths";
+import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
+import { Cause, Effect, Option } from "effect";
 import "../../../src/runtime/engine-composition.ts";
+import { hostProxyWorkerEntry } from "@lando/engine/composition";
+import * as WorkerConfig from "@lando/engine/services/config";
+import { hostProxyWorkerArgv } from "@lando/engine/subsystems/host-proxy/worker-process";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 import { closedInputWorker } from "./closed-input-worker.ts";
 
@@ -21,25 +24,19 @@ const defaultSpawnWorker = (
 const startDetachedHostProxyWorker = (
   options: Omit<Parameters<typeof startDetachedHostProxyWorkerWithPrivateFileAccess>[0], "privateFileAccess">,
 ) =>
-  startDetachedHostProxyWorkerWithPrivateFileAccess({ ...options, privateFileAccess: ownerOnlyFileAccess });
+  startDetachedHostProxyWorkerWithPrivateFileAccess({
+    ...options,
+    privateFileAccess: ownerOnlyFileAccess,
+  }).pipe(Effect.provide(WorkerConfig.layerWith({ env: {}, sources: { user: false, env: false } })));
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("demo"),
   name: "demo",
   slug: "demo",
   root: app.root,
   provider: ProviderId.make("lando"),
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-    source: "worker-process.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 const hasNodeCode = (cause: unknown, code: string): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === code;
@@ -78,6 +75,22 @@ console.log(JSON.stringify({
 };
 
 describe("detached host-proxy worker payload delivery", () => {
+  test("invalid worker input never reflects secret-bearing snapshot bytes in diagnostics", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-secret-input-"));
+    const secret = "snapshot-credential-that-is-not-an-environment-secret";
+    const worker = await defaultSpawnWorker({
+      argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: "demo" }),
+      logsDir: root,
+    });
+    try {
+      await worker.writeStdin(JSON.stringify({ config: { proxy: { credential: secret } }, plan: secret }));
+      await expect(worker.readReady()).rejects.toBeInstanceOf(Error);
+      expect(await Bun.file(worker.logPath).text()).not.toContain(secret);
+    } finally {
+      await worker.terminate();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   test("delivers the complete payload before closing worker stdin", async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-input-"));
     const worker = await defaultSpawnWorker({ argv: [process.execPath, await makeInputWorker(root), "0"] });
@@ -228,7 +241,7 @@ describe("detached host-proxy worker readiness diagnostics", () => {
         plan: { ...plan, name: "x".repeat(2 * MEBIBYTE) },
         paths: { userCacheRoot: root, userDataRoot: root },
         shimArtifactPath: join(root, "lando"),
-        spawnWorker: () => closedInputWorker(logsDir, true),
+        spawnWorker: (spec) => closedInputWorker(logsDir, true, spec),
       }),
     );
     try {
@@ -237,7 +250,7 @@ describe("detached host-proxy worker readiness diagnostics", () => {
       const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
       expect(failure).toMatchObject({
         _tag: "HostProxyTransportUnavailableError",
-        remediation: `Inspect ${join(logsDir, "host-proxy-worker-demo.log")} for the worker crash.`,
+        remediation: `Inspect ${join(logsDir, `host-proxy-worker-demo-${appRootFingerprint(app.root)}.log`)} for the worker crash.`,
       });
       expect(String(failure.message)).toContain("exitCode=7");
       expect(String(failure.message)).toContain("controlled worker crash");

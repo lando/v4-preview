@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { AbsolutePath, PortablePath, ProviderId, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import { decodeServicePlan } from "../../src/services/_schema-helpers.ts";
 
@@ -9,9 +8,9 @@ const validPlanInput = {
   name: ServiceName.make("web"),
   type: "apache",
   provider: ProviderId.make("lando"),
-  primary: true,
   artifact: { kind: "ref", ref: "httpd:2.4-alpine" },
   environment: {},
+  processUser: { source: "image" as const },
   workingDirectory: PortablePath.make("/app"),
   mounts: [
     {
@@ -25,7 +24,7 @@ const validPlanInput = {
       realization: "passthrough",
     },
   ],
-  endpoints: [{ _tag: "internal", port: 80, protocol: "http", name: "web" }],
+  endpoints: [{ kind: "internal", port: 80, protocol: "http", name: "web" }],
   routes: [],
   dependsOn: [],
   hostAliases: [],
@@ -58,7 +57,7 @@ describe("service schema helpers", () => {
   test("decodeServicePlan throws the same malformed-plan error shape as the raw decoder", () => {
     const malformedPlanInput = {
       ...validPlanInput,
-      endpoints: [{ _tag: "internal", port: "eighty", protocol: "http", name: "web" }],
+      endpoints: [{ kind: "internal", port: "eighty", protocol: "http", name: "web" }],
     };
 
     expect(thrownShape(() => decodeServicePlan(malformedPlanInput))).toEqual(

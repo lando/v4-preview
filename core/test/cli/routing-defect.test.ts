@@ -4,16 +4,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { lastEnvelope } from "./subprocess-support";
 
-for (const debug of [false, true])
-  test(`a pre-runtime routing defect exits 1 with a tagged envelope (debug=${debug})`, async () => {
+test.each([
+  { name: "a tooling name", argv: ["custom-tool", "--format=json"], debug: false },
+  { name: "a tooling name with debugging", argv: ["custom-tool", "--format=json", "--debug"], debug: true },
+  {
+    name: "a command tail containing --format=yaml",
+    argv: ["--format=json", "exec", "web", "printf", "--format=yaml", "--", "x"],
+    debug: false,
+  },
+])(
+  "a routing defect for $name honors Lando's format",
+  async ({ argv, debug }) => {
     const root = await mkdtemp(join(tmpdir(), "lando-routing-defect-"));
     const script = join(root, "route.ts");
     const runPath = resolve(import.meta.dir, "../../src/cli/run.ts");
     await writeFile(
       script,
       `import { runCli } from ${JSON.stringify(runPath)};
-await runCli({ argv: ["custom-tool", "--format=json", ...${JSON.stringify(debug ? ["--debug"] : [])}], rootUrl: import.meta.url,
+await runCli({ argv: ${JSON.stringify(argv)}, rootUrl: import.meta.url,
   discovery: { cwd: process.cwd(), resolver: { resolve: async () => { throw new Error("routing-private-token\\n    at embedded-stack"); } } } });`,
     );
     try {
@@ -44,11 +54,14 @@ await runCli({ argv: ["custom-tool", "--format=json", ...${JSON.stringify(debug 
       expect(stdout).not.toContain("routing-private-token");
       expect(stdout).not.toMatch(/\n\s+at /u);
       expect(stdout).not.toContain("embedded-stack");
-      expect(Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(stdout))).toMatchObject({
+      // `exec` is a fixed alias, routed before discovery, so its defect ends exec's frame stream.
+      expect(Schema.decodeUnknownSync(CommandResultEnvelope)(lastEnvelope(stdout))).toMatchObject({
         ok: false,
         error: { _tag: "LandoInternalError" },
       });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 30000);
+  },
+  30000,
+);

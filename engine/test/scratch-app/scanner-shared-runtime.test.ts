@@ -41,22 +41,16 @@ test.each([
         list: () => Effect.succeed([]),
         listVolumes: () => Effect.succeed([observed]),
         removeVolume: (ref, generation) =>
-          Effect.suspend(() => {
-            expect(ref).toEqual(observed.ref);
-            expect(generation).toBe(observed.identity.generation);
-            removals.push(id);
-            return remaining.delete(observed.identity.coordinationKey)
-              ? Effect.void
-              : Effect.fail(
-                  new VolumeOperationError({
-                    providerId: id,
-                    operation: "removeVolume",
-                    message: "Observed volume generation is already absent",
-                    remediation:
-                      "Inspect provider volume state and retry the `removeVolume` volume operation.",
-                  }),
-                );
-          }),
+          Effect.suspend(
+            (): Effect.Effect<{ readonly outcome: "removed" } | { readonly outcome: "absent" }> => {
+              expect(ref).toEqual(observed.ref);
+              expect(generation).toBe(observed.identity.generation);
+              removals.push(id);
+              return remaining.delete(observed.identity.coordinationKey)
+                ? Effect.succeed({ outcome: "removed" as const })
+                : Effect.succeed({ outcome: "absent" as const });
+            },
+          ),
       }).provider,
   );
 
@@ -88,6 +82,7 @@ test("keeps different observed generations eligible for provider validation", as
         removeVolume: (_ref, generation) =>
           Effect.sync(() => {
             generations.push(generation);
+            return { outcome: "removed" as const };
           }),
       }).provider,
   );
@@ -115,19 +110,19 @@ test.each([{ fails: false }, { fails: true }])(
           id,
           list: () => Effect.succeed([{ ...service, providerId: ProviderId.make(id), containerId: id }]),
           listVolumes: () => Effect.succeed([volume]),
-          removeObservedService: (observed) =>
+          bringDownObserved: (observed) =>
             Effect.suspend(() => {
               expect(observed.containerId).toBe(id);
               if (fails && id === "podman") return Effect.fail(failure);
               remaining.delete(id);
               events.push(`container:${id}`);
-              return Effect.succeed({ kind: "removed" as const });
+              return Effect.succeed({ service: observed.service, action: "removed" as const });
             }),
           removeVolume: () =>
             Effect.suspend(() => {
               events.push(`volume:${id}`);
               if (remaining.size > 0) return Effect.fail(failure);
-              return Effect.void;
+              return Effect.succeed({ outcome: "removed" as const });
             }),
         }).provider,
     );

@@ -1,13 +1,8 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@services.web.routes
 name: ambiguous-default-route
 services:
   web:
     type: nginx
     endpoints:
-      - _tag: internal
-        name: site
-        protocol: http
-        port: 80
-      - _tag: internal
-        name: admin
-        protocol: http
-        port: 8081
+      - site=http:80
+      - admin=http:8081

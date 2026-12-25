@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid a line break splits the cron expression
+name: schedule-multiline-every
+primary: appserver
+services:
+  appserver:
+    type: "node:22"
+    schedule:
+      - name: nightly
+        every: "0 0 * *\n*"
+        run: "echo nightly"

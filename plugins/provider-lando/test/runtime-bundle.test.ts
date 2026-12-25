@@ -4,8 +4,6 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Cause, Effect, Exit } from "effect";
-
 import {
   IntelMacUnsupportedError,
   ProviderBundleChecksumError,
@@ -17,6 +15,7 @@ import {
   setupProviderLando,
 } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { Cause, Effect, Exit } from "effect";
 
 import {
   type ArtifactDownload,
@@ -112,7 +111,7 @@ describe("RUNTIME_BUNDLE_MANIFEST", () => {
 
   test("the static-imported manifest pins real published artifacts (no placeholders)", () => {
     const version = RUNTIME_BUNDLE_MANIFEST.runtimeVersion;
-    const releaseBase = `https://github.com/AaronFeledy/core4/releases/download/runtime-v${version}/`;
+    const releaseBase = `https://github.com/lando/v4-preview/releases/download/runtime-v${version}/`;
     const entries = Object.entries(RUNTIME_BUNDLE_MANIFEST.bundles);
     expect(entries.length).toBeGreaterThan(0);
     for (const [key, entry] of entries) {

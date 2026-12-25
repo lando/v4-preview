@@ -3,7 +3,7 @@ id: embedding-observability
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, library, embedding, tracing]
+tags: [docs, library, embedding, tracing]
 ---
 
 # Observe an embedded runtime
@@ -14,12 +14,20 @@ receive Lando's spans, logs, and defects. Without these, the library stays silen
 In the host program below, replace `myTracer` with your Effect tracer. Run it from
 an app directory; it reads app information inside your `host.request` span.
 
+The bundled plugins supply the runtime provider that app calls need. See
+[Embedding defaults](./embedding-defaults.mdx#library-overrides) for why the
+program both imports and selects them.
+
 ```ts
 import { Effect } from "effect";
 import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
 
 const program = Effect.gen(function* () {
-  const runtime = yield* openLandoRuntime({ cwd: process.cwd() });
+  const runtime = yield* openLandoRuntime({
+    cwd: process.cwd(),
+    plugins: { policy: "bundled-only" },
+  });
   const app = yield* runtime.app();
   return yield* app.info();
 }).pipe(Effect.withSpan("host.request"));

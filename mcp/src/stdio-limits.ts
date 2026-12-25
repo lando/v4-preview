@@ -1,22 +1,26 @@
 import { type Stats, fstatSync } from "node:fs";
 import { isatty } from "node:tty";
-import { Duration } from "effect";
-
 import { McpTransportError } from "@lando/sdk/errors";
-
 import type { CommandResultFormat } from "@lando/sdk/schema";
+import { Duration } from "effect";
 
 export const MAX_FRAME_BYTES = 1_048_576;
 export const DEFAULT_MCP_MAX_CONCURRENT = 4;
 export const PARTIAL_FRAME_DEADLINE = Duration.seconds(5);
 export const MAX_OUTSTANDING_REQUESTS = 256;
 export const MAX_OUTBOUND_QUEUED_BYTES = 8_388_608;
+export const TOOL_NOTICE_BYTES = 64 * 1024;
 export const OUTBOUND_WRITE_DEADLINE = Duration.seconds(5);
+export const EOF_DRAIN_DEADLINE = "30 minutes" as const;
 
-export const stdioTransportError = (message: string, cause?: unknown): McpTransportError =>
+export const stdioTransportError = (
+  message: string,
+  { cause, remediation }: { readonly cause?: unknown; readonly remediation?: string } = {},
+): McpTransportError =>
   new McpTransportError({
     message,
-    remediation: "Restart the MCP client with healthy piped stdin/stdout and retry the request.",
+    remediation:
+      remediation ?? "Restart the MCP client with healthy piped stdin/stdout and retry the request.",
     ...(cause === undefined ? {} : { cause }),
   });
 

@@ -2,12 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Schema } from "effect";
-
 import { listSelectableResultKeys } from "@lando/sdk/command-result";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
-import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
+import { builtInSpec } from "../_support/built-in-specs.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
@@ -62,11 +61,8 @@ const runSourceCli = async (args: ReadonlyArray<string>, cwd = repoRoot): Promis
   return { exitCode, stdout, stderr };
 };
 
-const versionKeys = (): readonly string[] => {
-  const spec = resolveBuiltInCommand("meta:version")?.spec;
-  if (spec === undefined) throw new Error("missing meta:version spec");
-  return listSelectableResultKeys(spec.resultSchema);
-};
+const versionKeys = (): readonly string[] =>
+  listSelectableResultKeys(builtInSpec("meta:version").resultSchema);
 
 describe("json list-mode dispatch", () => {
   test("app:config --json lists union keys when no Landofile exists without running the body", async () => {

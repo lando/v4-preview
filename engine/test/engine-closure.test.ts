@@ -1,10 +1,8 @@
+import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
 import { EventService, SecretStore } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 
 import { scanModuleEdges } from "../../scripts/module-edge-scan.ts";
 
@@ -23,7 +21,6 @@ const runtimeBrainDirectories = [
   "lifecycle",
   "logging",
   "operations",
-  "platform",
   "plugins",
   "providers",
   "runtime",
@@ -42,15 +39,18 @@ const coreRuntimeAllowlist = new Set([
   "app/resolve.ts",
   "app/runtime.ts",
   "config/paths.ts",
-  // Resolves the compiled binary's embedded in-container helper; engine reaches it through composition.
-  "container-helper",
   "errors/index.ts",
   "landofile/index.ts",
   "lifecycle/index.ts",
+  // Build-matched authoring assets and preparation are shared by the CLI and release tooling.
+  // Runtime plugin discovery and loading remain engine-owned.
+  "plugins/authoring-kit",
   "plugins/generated",
-  "runtime/generated",
+  "runtime/layers",
   "runtime/bundled-plugins.ts",
   "runtime/engine-composition.ts",
+  // The host's cwd, env, IO, and runtime substitutions for one invocation, shared by the CLI and App API.
+  "runtime/invocation-context.ts",
   "runtime/layer.ts",
   "runtime/scratch-init-port.ts",
   "schema/index.ts",
@@ -164,11 +164,7 @@ describe("Engine closure", () => {
         files.map(async (file) => {
           const source = await Bun.file(file).text();
           const relativePath = relative(engineSourceRoot, file).replaceAll("\\", "/");
-          const patterns = [
-            ...hostShellOwnershipPatterns,
-            ...processEntryOwnershipPatterns,
-            ...(relativePath === "platform/tty.ts" ? [] : [/\.isTTY\b/u]),
-          ];
+          const patterns = [...hostShellOwnershipPatterns, ...processEntryOwnershipPatterns, /\.isTTY\b/u];
           return patterns.flatMap((pattern) =>
             pattern.test(source) ? [`${relativePath} -> ${pattern.source}`] : [],
           );

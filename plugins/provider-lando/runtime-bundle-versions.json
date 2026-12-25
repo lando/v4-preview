@@ -1,28 +1,28 @@
 {
   "schemaVersion": 1,
-  "runtimeVersion": "0.1.7",
+  "runtimeVersion": "0.1.9",
   "bundles": {
     "linux-x64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.7/lando-runtime-linux-x64.tar.gz",
-      "sha256": "9dd132babdabd54fa5d9cc75c65de343cf2e82943585b9b1bde0d6a7b00a8dcf",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-linux-x64.tar.gz",
+      "sha256": "8751ab7c984c40c2b067b76493a0f645ad87787ace8b5c8d906f252a9ed5dc9e",
       "filename": "lando-runtime-linux-x64.tar.gz",
-      "sizeBytes": 47017098
+      "sizeBytes": 47393736
     },
     "linux-arm64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.7/lando-runtime-linux-arm64.tar.gz",
-      "sha256": "9f155c84114785de7edec80717fe1f2b2c1eae45396adf4b9a11cde3d4c0a4d7",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-linux-arm64.tar.gz",
+      "sha256": "428387f19beb481a30c75b397e4d50c47168200b929ee8c8af40462b49a68430",
       "filename": "lando-runtime-linux-arm64.tar.gz",
-      "sizeBytes": 43212223
+      "sizeBytes": 43556103
     },
     "darwin-arm64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.7/lando-runtime-darwin-arm64.tar.gz",
-      "sha256": "67e61015a83f07a71f165b722744bf955f4a3d95ffdcfa6c82558cece0529bbb",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-darwin-arm64.tar.gz",
+      "sha256": "6fe632e829e66ed2b1b7a670768ed7810a8b0e9f4a73707dcda09a30556b89ee",
       "filename": "lando-runtime-darwin-arm64.tar.gz",
       "sizeBytes": 30618051
     },
     "win32-x64": {
-      "url": "https://github.com/AaronFeledy/core4/releases/download/runtime-v0.1.7/lando-runtime-win32-x64.zip",
-      "sha256": "755d7d9e41cb81e55d52bf1fc7beac3e9a184fff5d668036a5524e8c428bbc2d",
+      "url": "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9/lando-runtime-win32-x64.zip",
+      "sha256": "f401f96ea93cf8d0e643a2a1058cc0c838213416272d5745de00267ba57e5db8",
       "filename": "lando-runtime-win32-x64.zip",
       "sizeBytes": 31154980
     }

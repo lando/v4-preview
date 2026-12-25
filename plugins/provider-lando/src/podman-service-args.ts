@@ -1,4 +1,4 @@
-import { delimiter } from "node:path";
+import { managedPodmanOverlayEnv } from "@lando/container-runtime/podman/managed-invocation";
 
 import { buildManagedRuntimeServiceArgs } from "./managed-runtime-service.ts";
 
@@ -15,34 +15,31 @@ const runtimeBinDirFromPodman = (podmanBin: string): string | undefined => {
   return separator > 0 ? podmanBin.slice(0, separator) : undefined;
 };
 
-const managedServicePath = (runtimeBinDir: string | undefined): string | undefined => {
-  const hostPath = process.env.PATH ?? "";
-  if (runtimeBinDir === undefined) return hostPath.length > 0 ? hostPath : undefined;
-  if (hostPath.length === 0) return runtimeBinDir;
-  return `${runtimeBinDir}${delimiter}${hostPath}`;
-};
-
 export const buildPodmanServiceArgs = (p: {
   readonly podmanBin: string;
   readonly storageDir: string;
   readonly runRoot: string;
   readonly configDir: string;
   readonly socketPath: string;
-  readonly useSystemdRunShim?: boolean;
+  readonly privateRuntimeDir: string | undefined;
+  /** Invocation host env; its PATH keeps the host search path after the runtime bin directory. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** The installed runtime schedules healthchecks inside the service; opt the service in. */
+  readonly serviceHealthchecks?: boolean;
 }): PodmanServiceSpec => {
   const runtimeBinDir = runtimeBinDirFromPodman(p.podmanBin);
+  const hostPath = (p.env ?? process.env).PATH;
   // Always prepend the runtime bin so netavark can exec the bundled nft helper.
-  // The systemd-run shim (when present) lives in the same directory.
-  const pathValue = managedServicePath(runtimeBinDir);
+  // The systemd-run shim for Podman descendants lives in the same directory.
   return {
     command: p.podmanBin,
-    env: {
-      CONTAINERS_CONF: `${p.configDir}/containers.conf`,
-      CONTAINERS_REGISTRIES_CONF: `${p.configDir}/registries.conf`,
-      XDG_CONFIG_HOME: p.configDir,
-      DISABLE_HC_SYSTEMD: "true",
-      ...(pathValue === undefined ? {} : { PATH: pathValue }),
-    },
+    env: managedPodmanOverlayEnv({
+      runtimeConfigDir: p.configDir,
+      ...(runtimeBinDir === undefined ? {} : { runtimeBinDir }),
+      ...(p.privateRuntimeDir === undefined ? {} : { privateRuntimeDir: p.privateRuntimeDir }),
+      ...(hostPath === undefined ? {} : { hostPath }),
+      ...(p.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
+    }),
     args: buildManagedRuntimeServiceArgs({
       runtimeStorageDir: p.storageDir,
       runtimeRunDir: p.runRoot,

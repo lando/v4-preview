@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { mysqlFamilyToolArgv } from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 
 import { executeDbCommand } from "../src/execute.ts";
@@ -12,11 +13,9 @@ for (const family of ["mysql", "mariadb"] as const) {
     // Given: a configured transactional database.
     const harness = makeSqlTestDeps({ password: "secret", type: `${family}:8.0` });
     // When: a logical export is requested.
-    await Effect.runPromise(
-      executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: false }),
-    );
+    await Effect.runPromise(executeDbCommand(harness.deps, { action: "export", file: "dump.sql" }));
     // Then: the service command uses a consistent read without client-side row buffering.
-    const source = harness.transfers()[0]?.from;
+    const source = harness.reads()[0];
     expect(source?._tag).toBe("serviceCmd");
     if (source?._tag === "serviceCmd") {
       expect(source.command).toContain("--single-transaction");
@@ -33,17 +32,22 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
   // When: the export command is built.
   const command = dumpCommand("mariadb", creds);
   // Then: MariaDB receives its own supported command-line contract.
-  expect(command).toEqual([
-    "mariadb-dump",
-    "-h",
-    "127.0.0.1",
-    "-P",
-    "3306",
-    "-u",
-    "alice",
-    "--single-transaction",
-    "--quick",
-    "--no-tablespaces",
-    "appdb",
-  ]);
+  expect(command).toEqual(
+    mysqlFamilyToolArgv("mariadb", "dump", [
+      "-h",
+      "127.0.0.1",
+      "-P",
+      "3306",
+      "-u",
+      "alice",
+      "--skip-ssl-verify-server-cert",
+      "--default-character-set=utf8mb4",
+      "--single-transaction",
+      "--quick",
+      "--max-allowed-packet=1G",
+      "--no-tablespaces",
+      "--",
+      "appdb",
+    ]),
+  );
 });

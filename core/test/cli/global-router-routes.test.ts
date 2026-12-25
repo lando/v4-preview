@@ -2,8 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer, Schema } from "effect";
-
 import * as GlobalAppLayer from "@lando/engine/global-app/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as ConfigLayer from "@lando/engine/services/config";
@@ -12,10 +10,11 @@ import { defaultGlobalServiceModuleLoader } from "@lando/engine/services/global-
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
+import { makeLandoPaths } from "@lando/paths";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, GlobalAppService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
+import { GlobalAppService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 
 test("the generated global Landofile preserves the real router services' route opt-out", async () => {
@@ -72,9 +71,15 @@ test("the generated global Landofile preserves the real router services' route o
         join(root, "global"),
         () =>
           Effect.runPromise(
-            Effect.flatMap(AppPlanner, (planner) =>
-              planner.plan(compiled, TestRuntimeProvider.capabilities),
-            ).pipe(Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(PluginRegistryLayer.layer)))),
+            planWithCapabilities(compiled, TestRuntimeProvider.capabilities).pipe(
+              Effect.provide(
+                AppPlannerLayer.layer.pipe(
+                  Layer.provide(
+                    Layer.mergeAll(PluginRegistryLayer.layer, Layer.succeed(PathsService, makeLandoPaths())),
+                  ),
+                ),
+              ),
+            ),
           ),
         [root],
       );
@@ -86,7 +91,7 @@ test("the generated global Landofile preserves the real router services' route o
       }
       expect(
         plan.services[ServiceName.make("traefik")]?.endpoints.filter(
-          (endpoint) => endpoint._tag === "published",
+          (endpoint) => endpoint.kind === "published",
         ),
       ).toHaveLength(2);
     });

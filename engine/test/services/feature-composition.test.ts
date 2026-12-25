@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Option } from "effect";
-
 import { ServiceFeatureError } from "@lando/sdk/errors";
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { Cause, Effect, Option } from "effect";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { type BaseSeed, type ComposeServiceInput, composeService } from "../../src/services/feature.ts";
 
 const base: BaseSeed = {
@@ -19,14 +19,53 @@ const inputFor = (features: ReadonlyArray<ServiceFeatureDefinition>): ComposeSer
   base: { ...base, defaultFeatures: [] },
   baseKind: "lando",
   appRoot: "/tmp/lando-app",
+  appSlug: "lando-app",
   normalizedConfig: {},
   features: features.map((definition) => ({ id: definition.id, definition })),
 });
 
-const composeOnce = (features: ReadonlyArray<ServiceFeatureDefinition>): Promise<ServicePlan> =>
-  Effect.runPromise(composeService(inputFor(features)));
+const composeOnce = (
+  features: ReadonlyArray<ServiceFeatureDefinition>,
+): Promise<PreFinalizationServicePlan> => Effect.runPromise(composeService(inputFor(features)));
 
 describe("composeService", () => {
+  test("rejects a feature that claims an authored build step id", async () => {
+    await expect(
+      composeOnce([
+        {
+          id: "test.seed",
+          priority: 100,
+          apply: (ctx) =>
+            Effect.sync(() =>
+              ctx.addBuildStep({ id: "authored-artifact:1", phase: "build", command: ["true"] }),
+            ),
+        },
+      ]),
+    ).rejects.toMatchObject({
+      _tag: "ServiceFeatureError",
+      feature: "test.seed",
+      remediation: expect.stringContaining("feature-specific prefix"),
+    });
+  });
+  test.each(["lando", "l337"] as const)("keeps the %s base init default", async (baseKind) => {
+    // Given / When
+    const plan = await Effect.runPromise(composeService({ ...inputFor([]), baseKind }));
+    // Then
+    expect(plan.init).toBe(baseKind === "lando" ? true : undefined);
+  });
+  test.each([true, false])("finalizes feature init %s over the Lando default", async (init) => {
+    // Given
+    const feature: ServiceFeatureDefinition = {
+      id: "feature.init",
+      priority: 100,
+      apply: (ctx) => Effect.sync(() => ctx.setInit(init)),
+    };
+    // When
+    const plan = await composeOnce([feature]);
+    // Then
+    expect(plan.init).toBe(init);
+  });
+
   test("applies features in stable ascending priority order", async () => {
     const calls: string[] = [];
     const later: ServiceFeatureDefinition = {
@@ -137,7 +176,7 @@ describe("composeService", () => {
       id: "feature.deterministic",
       priority: 100,
       declareEndpoints: () =>
-        Effect.succeed([{ _tag: "internal", name: "http", protocol: "http", port: 80 }]),
+        Effect.succeed([{ kind: "internal", name: "http", protocol: "http", port: 80 }]),
       apply: (ctx) =>
         Effect.sync(() => {
           ctx.addEnv("B", "2");

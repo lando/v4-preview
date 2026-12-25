@@ -2,19 +2,21 @@
 id: home-and-host
 provider: test
 timeout: 60000
-tags: [beta, docs, service, home, host]
+tags: [docs, service, home, host]
 ---
 
 # Keep a service home across rebuilds and reach your host
 
-A service's home directory is where tools drop their caches and credentials: `~/.npm`, `~/.composer`, `~/.ssh`, shell history. Lando puts that directory on a persistent store so a rebuild does not throw it away. Home persistence is on by default whenever Lando knows where the planned user's home is. When it doesn't, for example because you supplied the image yourself, Lando plans no home store and moves on; set `home.path` if you want one anyway.
+A service's home directory is where tools keep files such as `~/.npmrc`, `~/.ssh`, and shell history. Lando puts that directory on a persistent store so a rebuild does not throw it away. Home persistence is on by default whenever Lando knows where the planned user's home is. When it doesn't, for example because you supplied the image yourself, Lando plans no home store and moves on; set `home.path` if you want one anyway. Stock PHP services keep Composer downloads in a [separate shared cache](../tooling/php-composer-workflows.mdx). Stock Node services keep npm and pnpm downloads in another; see [Share package downloads across apps](./node.mdx#share-package-downloads-across-apps).
+
+For shell and client history, including how to leave history off disk for one `shell --service` or `ssh` session, see [Keep shell and client history across rebuilds](../tooling/lando-shell.mdx#keep-shell-and-client-history-across-rebuilds).
 
 ```yaml
 name: home-and-host-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     user: node
   cache:
     type: compose
@@ -33,14 +35,14 @@ The `app` service gets a persistent home because `node:22` ships a known image a
 
 ## Check what Lando keeps
 
-`lando info` shows the plan, so it answers the question before the app has ever started. Run it from the app directory:
+`lando info` shows the home configuration from the last applied plan for a service. If the service has never been applied, it shows the planned home instead. Run it from the app directory:
 
 ```sh
 lando info
 lando info --format=json
 ```
 
-In the human view, the retained home mount is labeled `(home)` next to the other stores, for example `/root (home), /data (store)`. A service whose home Lando can't place gets a `home` row instead, such as `not kept automatically · image comes from your Landofile · set services.web.home.path to keep one`. The other two reasons read `<type> doesn't declare image users` and `<type> doesn't know where <user>'s home is`.
+In the human view, the retained home mount is labeled `(home)` next to the other stores, for example `/root (home), /data (store)`. A service whose home Lando can't place gets a `home` row instead, such as `not kept automatically · the service uses a custom image · set services.web.home.path to keep one`. The other two reasons read `<type> doesn't declare image users` and `<type> doesn't know where <user>'s home is`.
 
 In JSON, each entry under `services[]` carries a `home` object with one of four states:
 
@@ -53,37 +55,40 @@ In JSON, each entry under `services[]` carries a `home` object with one of four 
 
 ## When Lando knows where home is
 
-Catalog service types declare the users inside the image they ship and where each of those users lives. Lando picks the home for whichever user the service actually runs as, which is the one you set with `services.<name>.user`, or the image's own default when you set nothing.
+Catalog service types declare the users inside the image they ship and where each of those users lives. A realized [project user](./file-ownership.mdx) selects the home for user commands, even when the main process runs as another user. Without a realized project user, Lando uses `services.<name>.user`, or the image's own default when you set nothing. An explicit `home.path` overrides that path; `home: false` disables automatic persistence.
 
 | Your service | What happens |
 | --- | --- |
 | `type: "node:22"` | Home persists at `/home/node` or `/root`, depending on `user:` |
-| `type: "php:8.3"` | Home persists at `/root`. With `user: www-data`, home persists at `/var/www` |
+| `type: "php:8.3"` | With a realized project user, home persists at `/var/www` for `www-data`. Otherwise the default is `/root`; `user: www-data` selects `/var/www` |
 | `type: apache` with `user: www-data` | Home persists at `/home/www-data` |
-| `type: nginx` or `type: static` with `user: nginx` | No home store; that account's home is nginx's cache directory. Root keeps `/root` |
+| `type: nginx` or `type: static` using the `nginx` account | No home store, whether selected as the project user or set with `user: nginx`. Root's home path remains `/root` |
 | `type: compose` | No home store; set `home.path` to keep one |
 | `type: "node:22"` with a different `image:` | No home store; set `home.path` to keep one |
 | A catalog type with a `user:` it does not document | No home store; set `home.path` to keep one |
 | Anything with `home: false` | No automatic home store; storage and mounts you declare still apply |
 
-The php image ships `/var/www` owned by root. Lando creates it for `www-data` in a root build step, so the fresh volume starts owned by `www-data` and the account can write to it from the first start.
+The php image ships `/var/www` owned by root. When Lando creates that fresh home volume, it initializes `/var/www` for `www-data` before starting the container, so the account can write to it from the first start without adding a build step.
 
 ### One volume per user
 
-The store belongs to that one service in that one app, and to the user it was planned for. Its name is `lando-<app>-<service>-home-<user>-<8-hex digest>`; only an explicit `home.path` on a service with no known user drops the user part and gets `lando-<app>-<service>-home`. Planning the app again reuses the volume instead of stacking a second copy.
+The store belongs to that one service in that one app folder, and to the user it was planned for. Its name is `<container>--home--<user>-<8-hex digest>`, where `<container>` is built from the folder's **data name** (the name this folder's data was first created under, usually the current app name) and the service key, as `lando-<data slug>--<service>`. Running containers use the current app name in their own names; home and other data stores keep the data-name form so a rename does not orphan them. The readable user part contains lowercase words joined by hyphens, capped at 32 characters; the digest distinguishes the original user names. Only an explicit `home.path` on a service with no known user gets `<container>--home--default`. Planning the app again reuses the volume instead of stacking a second copy.
 
-Changing `user:` changes the home. The new user gets a fresh, empty volume, and the previous user's volume stays in place with its contents, so switching back finds everything where it was. Nothing is copied between them.
+Changing the effective home user, through `projectUser:`, `user:`, or a provider change, can change or remove the automatic home mount. If the new user has a known home, Lando selects that user's volume. The previous user's volume stays in place with its contents. Nothing is copied between them.
 
-When a service stops keeping its home, for example because you added your own `image:`, the next `lando start`, `lando rebuild`, or `lando restart` warns once:
+### Read a volume transition notice
 
-```text
-Service web will no longer keep its home at /home/node: its image now comes from your Landofile.
-Lando leaves lando-<app>-web-home-node-<digest> untouched. To mount it at its previous location, set storage: [{ store: "<that volume>", target: "/home/node" }] under services.web in your Landofile.
-```
+Before applying a changed plan, `lando start`, `lando rebuild`, and `lando restart` warn once for each service target whose data volume changes. This includes persisted homes, service-type data such as a database directory, and data volumes you declare in `storage:`. An upgrade that changes generated volume names or an edit to storage can therefore produce a notice even when the target directory stays the same. A replacement volume starts empty if it doesn't already exist; Lando does not copy the previous volume's contents.
 
-When the home moved instead, say after a `user:` change, the warning names both volumes: `Service web will use home volume <new volume> at <target> (previously <old volume> at <old target>).` You get no warning for `home: false` or when you mount something at the home path yourself.
+The notice names the previous and replacement volumes and their container targets. If you remove a data mount without replacing it at that target, the notice says it is no longer mounted. Lando leaves the previous volume untouched. If your Landofile no longer declares it, the notice points you to `lando storage:list` to find it under **Unused volumes** and [lando storage:prune](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses) to delete it once nothing mounts it. With `--format=json`, each notice is a warning with code `LANDO_DATA_VOLUME_NOT_CARRIED`, and its `context` names the `service`, the container `target`, and the previous volume as `store`. Selected-service rebuilds and restarts report only the services selected for that command. Cache volumes, global-scope stores, and host-directory binds do not produce these notices. An excluded directory that returns to the app mount gets [its own warning](../setup/file-sync-excludes.mdx#when-a-directory-moves-back-to-the-app-mount).
 
-To reattach the old volume, declare it as storage with the name from the warning:
+For a persisted home, Lando also warns when it can no longer determine the home path, for example after you add your own `image:`. The notice explains why. A `user:` or `home.path` change can move the home to another volume or target. You get no automatic-home warning for `home: false` or when you mount something at the home path yourself.
+
+When the service type stays the same, the notice includes a `storage:` declaration to reattach the previous volume at its previous target. If you change the service type, export the data from the old service first and import it using the new service's supported tools. Mounting one database engine's data directory into another is not a data conversion, so Lando does not suggest reattachment for a type change.
+
+If you [replace an excluded directory's overlay with a data volume](../setup/file-sync-excludes.mdx#choose-between-a-directory-overlay-and-a-shared-volume), the warning uses the same code but doesn't suggest reattaching the overlay.
+
+To reattach an old home volume when the service type is unchanged, declare it as storage with the complete name from the notice. Replace the example `store:` value below with that name in your app's `.lando.yml`:
 
 ```yaml
 services:
@@ -92,11 +97,25 @@ services:
     image: my-org/web:dev
     user: node
     storage:
-      - store: lando-<app>-web-home-node-<digest>
+      - store: lando-<data-name>--web--home--node-<digest>
         target: /home/node
 ```
 
-To get rid of it instead, `lando destroy --volumes` removes the app's volumes, old homes included.
+An explicit `store:` keeps the name you write verbatim, so use the complete volume name from the warning.
+
+Run `lando app:config:lint`, then `lando start` and `lando info --format=json` from the app directory. Check that the service's mount at `/home/node` names the store you declared. The same declaration works for another data volume when you use its target and the service type is unchanged.
+
+To get rid of it instead, run `lando storage:list` to confirm the old volume is listed under **Unused volumes**, then `lando storage:prune`. Prune asks before it deletes anything and leaves the volumes your Landofile still uses alone. See [Remove volumes your Landofile no longer uses](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
+
+A home can hold SSH keys, registry tokens, and shell history, so Lando keeps it out of data commands: database snapshots and exports cover only the database's own data, never a home volume.
+
+### Recover an old nginx root home
+
+On a provider that maps the nginx worker, the first `lando start` that applies the new mapping to an existing stock `nginx`, `static`, or `static:nginx` service can switch its default commands from root to `nginx`. Until you apply the new plan, `lando info` and commands still use the old applied configuration. After applying, `lando exec web -- id` reports `nginx` for a service named `web` with the mapping.
+
+If the old service had a generated `/root` volume, the new plan no longer mounts it. Lando keeps the volume and its contents, and the start warning includes the complete volume name and a `storage:` entry with `target: /root`. `--user root` runs a command as root but doesn't bring back a detached mount.
+
+To recover the files, add the warning's `storage:` entry to the existing service in `.lando.yml`, keeping any other storage entries. Don't run `lando destroy` to make the change. From the app directory, run `lando start`, then check with `lando exec web --user root -- ls -la /root`, replacing `web` with your service name. You can keep the volume mounted without opting out of the `nginx` command default.
 
 ## When Lando doesn't know where home is
 
@@ -104,7 +123,7 @@ The moment you supply the image yourself, whether through `type: compose`, an `i
 
 Image references compare canonically, so repeating the image a versioned type already ships is not a custom image. With `type: "mariadb:11.4"`, both `image: mariadb:11.4` and `image: docker.io/library/mariadb:11.4` keep catalog behavior, home included. Without a version in `type:`, any `image:` counts as your own.
 
-The same thing happens when a catalog service runs as a user the image does not document, for example `user: lando-nonexistent` on `type: apache`, and for nginx's `nginx` account, whose home is its cache directory. On nginx and static, root still keeps `/root`. `lando info` tells you which case you hit; see [Check what Lando keeps](#check-what-lando-keeps).
+The same thing happens when a catalog service runs as a user the image does not document, for example `user: lando-nonexistent` on `type: apache`. Lando also leaves `/var/cache/nginx` out of home persistence even when the `nginx` account is the default for user commands. Root processes still use `/root`, but Lando plans no automatic `/root` volume when `nginx` is the project user. `lando info` tells you which case you hit; see [Check what Lando keeps](#check-what-lando-keeps).
 
 To keep a home Lando can't infer, name the path yourself:
 
@@ -137,18 +156,28 @@ Lando normalizes every container destination to one POSIX path before comparing 
 
 A colon is fine in a destination. `/srv/a:b` is a legal POSIX path, so Lando keeps it and switches that mount to the provider's long syntax, because the short `source:target:mode` spelling has nowhere to put the extra colon. Authoring a colon destination as a Compose short volume string is the one place it cannot work; write it as a mount or storage object instead.
 
-Home contents stay out of build keys. Filling up `~/.npm` will not trigger a rebuild.
+Lando also binds a few files of its own into every service: its helper directory at `/run/lando/helper`, commands such as `lando-create-project` (plus `lando`, `xdg-open`, and `open` when [host-proxy](../subsystems/host-open.mdx) is on) in `/usr/local/bin`, and the login-profile file that [keeps your `PATH`](../cli/ssh.mdx#keep-the-service-path). Your mounts decide what happens to them:
+
+- A mount at `/run/lando/helper`, inside it, or a bind or volume above it such as `/run/lando` is a validation error. `lando app:config:lint` reports it, and `lando start` fails with `LandofileValidationError` before it builds anything. Move the mount to a path that is neither above nor inside `/run/lando/helper`.
+- A mount at the exact path of one of Lando's own commands is the same validation error. That covers `/usr/local/bin/lando-create-project` and the other scaffold commands in every service, and `/usr/local/bin/lando`, `/usr/local/bin/xdg-open`, and `/usr/local/bin/open` in a service with host-proxy. The error names the path and the command Lando provides there.
+- A bind or volume above those commands, such as `/usr/local/bin`, keeps your mount: Lando leaves those commands out of that service rather than create empty files in your directory, and `lando start` prints a `LANDO_HELPER_COMMANDS_UNAVAILABLE` warning that names the mount and the missing commands. Move the mount to another path to get the commands back.
+- A bind or volume at `/etc/profile.d` or `/etc` keeps your mount, and Lando leaves its profile file out without a warning.
+- A `tmpfs` is different: it holds nothing on your host, so Lando's helper directory, commands, and profile file all still mount beneath a `tmpfs` at `/run`, `/usr/local/bin`, or `/etc/profile.d`, with no warning.
+
+Home contents stay out of build keys. Filling up `~/.cache` will not trigger a rebuild.
 
 ## Reach your host from inside a service
 
-Containers get `host.lando.internal` pointing at your host machine, plus `LANDO_HOST_IP` holding that name so your code does not have to hardcode it. Use it for a debugger listening on your laptop, or a service you run outside Lando:
+Containers get `host.lando.internal` pointing at your host machine, plus `LANDO_HOST_IP` holding that name so your code does not have to hardcode it. Use it for a service you run outside Lando:
 
 ```sh
-lando ssh -s app -c 'curl -sf http://host.lando.internal:5000/'
-lando ssh -s app -c 'echo $LANDO_HOST_IP'
+lando ssh -s app -- curl -sf http://host.lando.internal:5000/
+lando ssh -s app -- sh -c 'echo $LANDO_HOST_IP'
 ```
 
 Both exist only when your provider says it can reach the host. A provider that cannot is not an error: you simply get neither the alias nor the variable, so check for `LANDO_HOST_IP` rather than assuming it.
+
+Debuggers use a separate alias, `debugger.lando.internal`, which follows global `debugger.host` and defaults to the same gateway. Leave `host.lando.internal` alone when the IDE needs a different address. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
 
 If the request is refused, see [Reach host services and sibling stacks](../subsystems/host-services.mdx) for the bind address and `extra_hosts` names.
 
@@ -175,6 +204,13 @@ If the request is refused, see [Reach host services and sibling stacks](../subsy
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"target\":\\s*\"/home/node\"[^}]*\\}" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"home\":\\s*\\{[^}]*\"user\":\\s*\"node\"[^}]*\\}" } }} />
     </Step>
+    <Hidden reason="Verify cleanup advice when an applied home moves">
+      <Step name="home-transition">
+        <Run command="lando start --format=json" />
+        <Run command="lando app:config:set services.app.home.path /home/other" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_DATA_VOLUME_NOT_CARRIED\"[^}]*lando storage:list[^}]*lando storage:prune" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
     </Step>
@@ -216,9 +252,65 @@ If the request is refused, see [Reach host services and sibling stacks](../subsy
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="helper-commands-covered" render={false} reason="A mount above the helper commands keeps the mount and warns once with the skipped commands">
+    <Step name="scaffold-bin-mount">
+      <UseFixture name="home-and-host-bin-mount" />
+    </Step>
+    <Step name="start-with-warning">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_HELPER_COMMANDS_UNAVAILABLE\"[^}]*\"context\":\\s*\\{\"service\":\\s*\"tools\",\\s*\"mount\":\\s*\"/usr/local/bin\"" } }} />
+    </Step>
+    <Step name="cleanup-bin-mount">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="helper-commands-under-tmpfs" render={false} reason="A tmpfs above the helper commands persists nothing, so the commands still mount and no warning is raised">
+    <Step name="scaffold-bin-tmpfs">
+      <UseFixture name="home-and-host-bin-tmpfs" />
+    </Step>
+    <Step name="start-without-warning">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*LANDO_HELPER_COMMANDS_UNAVAILABLE)[\\s\\S]*\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-bin-tmpfs">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="host-proxy-command-mount" render={false} reason="An exact mount at a host-proxy command path fails planning and lint before any build">
+    <Step name="scaffold-host-proxy-command">
+      <UseFixture name="home-and-host-host-proxy-command" />
+    </Step>
+    <Step name="lint-reports-command-mount">
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile.service\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"services\",\\s*\"tools\",\\s*\"mounts\",\\s*0\\],\\s*\"message\":\\s*\"[^\"]*reserved for Lando.s xdg-open command" } }} />
+    </Step>
+    <Step name="refuse-command-mount-before-build">
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*\"event\":\\s*\"(task\\.start|build-step-[a-z]+)\")[\\s\\S]*\"_tag\":\\s*\"LandofileValidationError\"[\\s\\S]*\"path\":\\s*\\[\"services\",\\s*\"tools\",\\s*\"mounts\",\\s*0\\][\\s\\S]*Lando provides the xdg-open command at /usr/local/bin/xdg-open" } }} />
+    </Step>
+    <Step name="cleanup-host-proxy-command">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="helper-directory-overlap" render={false} reason="A bind above the reserved helper directory fails planning and lint before any build">
+    <Step name="scaffold-helper-overlap">
+      <UseFixture name="home-and-host-helper-overlap" />
+    </Step>
+    <Step name="lint-reports-overlap">
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile.service\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"services\",\\s*\"tools\",\\s*\"mounts\",\\s*0\\]" } }} />
+    </Step>
+    <Step name="refuse-start-before-build">
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "^(?![\\s\\S]*\"event\":\\s*\"(task\\.start|build-step-[a-z]+)\")[\\s\\S]*\"_tag\":\\s*\"LandofileValidationError\"[\\s\\S]*\"path\":\\s*\\[\"services\",\\s*\"tools\",\\s*\"mounts\",\\s*0\\]" } }} />
+    </Step>
+    <Step name="cleanup-helper-overlap">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Next
 
 - Naming the user a build step runs as: [Run build steps as root or as your app user](./build-steps.mdx)
-- Refreshing a stale plan: [App plan cache refresh](../cli/cache-refresh.mdx)
+- Checking a plan without starting services: [Check that your app plans without starting it](../cli/cache-refresh.mdx)

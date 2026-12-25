@@ -2,7 +2,7 @@
 id: sveltekit-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, sveltekit, node, postgres, mariadb]
+tags: [docs, recipes, sveltekit, node, postgres, mariadb]
 ---
 
 # Run the SvelteKit recipe
@@ -15,7 +15,7 @@ cd sveltekit-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Defaults are Node lts, the `node` adapter hint, and no database. First start builds `web`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold SvelteKit, then run it
 
@@ -40,29 +40,18 @@ lando svelte sync
 lando npm run check
 ```
 
-`lando svelte` runs `npx svelte-kit` inside `web`. Day-to-day scripts stay on npm: `dev`, `build`, `preview`, and `check`.
+`lando svelte` runs the `svelte-kit` binary your project installed, inside `web` and through the project's package manager. It never downloads SvelteKit, so install first. Other scripts stay on npm: `build`, `preview`, and `check`.
 
-Serve through the proxy on the recipe's port, `5173`. Vite 8 does not accept `--allowed-hosts` on the CLI, so put `server` settings in `vite.config.ts` (swap `sveltekit-demo` for your app name):
+Serve through the proxy with the recipe's `dev` task:
 
-```ts
-import { defineConfig } from 'vite';
-import { sveltekit } from '@sveltejs/kit/vite';
-
-export default defineConfig({
-  server: {
-    host: '0.0.0.0',
-    port: 5173,
-    allowedHosts: ['sveltekit-demo.lndo.site'],
-  },
-  plugins: [sveltekit()],
-});
-```
-
-Then:
-
+{/* lando-lint: not-e2e the dev server runs in the foreground until interrupted */}
 ```sh
-lando npm run dev
+lando dev
 ```
+
+It runs `vite dev --host 0.0.0.0 --port 5173 --strictPort`. The all-interfaces bind and the recipe's port let the proxy reach Vite, so `vite.config.ts` needs no `server` settings. Stop it with Ctrl-C.
+
+Vite rejects requests for hostnames it doesn't know, and it has no CLI flag for allowing one. The `web` service sets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable to the hostname Lando publishes for `web`, so the task needs no `env:` block. That adds the hostname to Vite's allow-list, and you don't copy it from `lando info`. Don't set `allowedHosts: true`. See [Run a Vite dev server](../services/node.mdx#run-a-vite-dev-server) and [Vite's server options](https://vite.dev/config/server-options).
 
 Open the URL `lando info` prints. Build when you are ready:
 
@@ -70,7 +59,7 @@ Open the URL `lando info` prints. Build when you are ready:
 lando npm run build
 ```
 
-Prefer Node 22, adapter `auto`, and Postgres at init?
+Prefer Node 22, adapter `auto`, and Postgres? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe sveltekit --name=sveltekit-pg --yes \
@@ -100,11 +89,11 @@ Init writes only `.lando.yml`. Add application code with the scaffold steps belo
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` with `--answer=node=22`), port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `5173`, `SVELTEKIT_ADAPTER` set from the adapter answer |
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
-| Tooling | `lando svelte` (`npx svelte-kit`) and `lando npm` on `web` |
+| Tooling | `lando svelte` and `lando dev` on `web`, which run your project's installed `svelte-kit` and `vite` binaries. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
 
 ## Init, start, and tear down
 
@@ -119,10 +108,13 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a 
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"port\":\\s*3000" } } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"svelte\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "SVELTEKIT_ADAPTER" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SVELTEKIT_ADAPTER\":\\s*\"node\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dev\":\\s*\\{[^}]*\"vite\",\\s*\"dev\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "APP_URL" } } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -147,7 +139,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pick a 
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SVELTEKIT_ADAPTER\":\\s*\"auto\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "dependsOn" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "depends_on" } }} />
     </Step>
   </Scenario>
 </Guide>
@@ -159,7 +151,7 @@ When you pick `database=postgres`, the app network hostname is `database`:
 | Setting | Value |
 | --- | --- |
 | Host | `database` |
-| Port | `5432` |
+| Default port | `5432` |
 | Database | app name (here `sveltekit-pg`) |
 | User | `lando` |
 | Password | generated when omitted; read it with `{{ services.database.creds.password }}` |
@@ -170,10 +162,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
 ```
 
-Then `lando start`. Read `process.env.DATABASE_URL` in your app code, so the password never lands in a committed file. `lando info` redacts it. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 
@@ -184,14 +176,14 @@ lando psql -c 'SELECT version();'
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
-- [SvelteKit recipe](/recipes/sveltekit/)
+- [SvelteKit recipe](../../../recipes/sveltekit/README.mdx)
 - [Add Node](../services/node.mdx)
 - [Add PostgreSQL](../services/postgres.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import * as Public from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 const producer = {
   sourceKind: "bundled",
@@ -46,7 +45,7 @@ describe("authoring container refinements", () => {
   );
 
   test.each(authoringDecoders)(
-    "accepts service target equality that depends only on expressions in the %s",
+    "reads expression-shaped service targets as literal duplicates in the %s",
     (_name, decode) => {
       // Given
       const input = provenanceWithServices({
@@ -58,7 +57,7 @@ describe("authoring container refinements", () => {
       const result = decode(input);
 
       // Then
-      expect(result._tag).toBe("Success");
+      expect(result._tag).toBe("Failure");
     },
   );
 });

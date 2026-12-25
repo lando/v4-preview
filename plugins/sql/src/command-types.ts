@@ -1,12 +1,13 @@
-import type { Effect } from "effect";
-
-import type { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import type { AbsolutePath } from "@lando/sdk/schema";
-import type { EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
-
+import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
+import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
+import type { CommandConfirmation, EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import type { Context, Effect } from "effect";
 import type { SqlExec, SqlMover } from "./actions.ts";
 import type { SqlPublisher } from "./progress.ts";
 import type { SqlRecoveryDeps } from "./recovery.ts";
+import type { SqliteSnapshotDeps } from "./sqlite-snapshot.ts";
 import type { SqlLandofile, SqlPlan } from "./views.ts";
 
 export type DbAction =
@@ -21,25 +22,29 @@ export type DbAction =
 
 export type DbCommandInput = {
   readonly action: DbAction;
-  readonly yes: boolean;
   readonly service?: string;
   readonly file?: string;
   readonly snapshotId?: string;
+  readonly anySeries?: boolean;
   readonly label?: string;
   readonly compression?: "gzip" | "zstd" | "none";
   readonly compressionLevel?: number;
   readonly fromApp?: string;
   readonly fromPath?: string;
   readonly fromService?: string;
-  readonly hostCwd?: string;
   readonly keepLatest?: number;
   readonly preview?: boolean;
+  readonly recovery?: boolean;
+  readonly stdio?: ExecutableCommandStdio;
 };
 
 export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
     readonly plan: SqlPlan;
+    readonly planSource: "applied" | "desired";
+    readonly invocationDirectory: Effect.Effect<AbsolutePath, FileIoError>;
+    readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
     readonly exec: (
       service: string,
       command: ReadonlyArray<string>,
@@ -47,11 +52,24 @@ export type SqlCommandDeps = SqlMover &
     ) => ReturnType<SqlExec>;
     readonly environmentResolver: EnvironmentValueResolver["Service"];
     readonly providerId: string;
-    readonly appliedPlans?: RuntimeProvider["Service"]["appliedPlans"];
+    readonly desiredDataVersion?: (service: string) => Effect.Effect<ServiceDataVersion | undefined>;
+    readonly desiredImageRef?: (service: string) => Effect.Effect<string | undefined>;
+    readonly failedSeedResetTarget?: (service: string, store: string) => Effect.Effect<string | undefined>;
+    readonly waitForReady: (service: string) => Effect.Effect<void, unknown>;
+    readonly findAppliedSource?: (
+      selector: { readonly id: string } | { readonly root: AbsolutePath },
+    ) => Effect.Effect<
+      import("@lando/sdk/schema").AppPlanBase | undefined,
+      import("@lando/sdk/services").ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
+    >;
     readonly inspectSource: RuntimeProvider["Service"]["inspect"];
     readonly canonicalizeSourcePath: (
       path: string,
     ) => Effect.Effect<AbsolutePath, SqlRecoveryUnavailableError>;
-    readonly confirm: (message: string) => Effect.Effect<boolean, unknown>;
+    readonly confirm: Context.Service.Shape<typeof CommandConfirmation>["require"];
     readonly publish: SqlPublisher;
+    readonly sqlite?: SqliteSnapshotDeps;
+    /** Host directory for staging stdin and compressed dumps before import or seed. */
+    readonly stagingDir: string;
+    readonly privateFileAccess: PrivateFileAccess;
   };

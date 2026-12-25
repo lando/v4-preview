@@ -2,7 +2,7 @@
 id: planetscale
 provider: test
 timeout: 90000
-tags: [beta, docs, tooling, database, planetscale, mysql]
+tags: [docs, tooling, database, planetscale, mysql]
 ---
 
 # Develop against PlanetScale
@@ -11,10 +11,10 @@ Run a local MySQL service as your day-to-day stand-in, inject `DATABASE_URL` int
 
 ```yaml
 name: planetscale-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     env_file:
       - .env
   db:
@@ -68,7 +68,7 @@ lando node -e "import('mysql2/promise').then(async m => { const c = await m.crea
     </Step>
     <Step name="env-wired">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"[^}]*\"envFile\":\\s*\\[\\s*\"\\.env\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"[^}]*\"env_file\":\\s*\\[\\s*\"\\.env\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"db\":\\s*\\{[\\s\\S]*?\"type\":\\s*\"mysql\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"db\":\\s*\\{[\\s\\S]*DATABASE_URL" } } }} />
     </Step>

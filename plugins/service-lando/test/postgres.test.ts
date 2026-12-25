@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, PortablePath, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import {
   POSTGRES_CONFIG_TARGET,
@@ -10,6 +9,7 @@ import {
   postgresServiceType,
 } from "../src/services/postgres.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
 
 const metadata = {
   resolvedAt: "2026-05-15T08:00:00Z",
@@ -17,7 +17,7 @@ const metadata = {
   runtime: 4 as const,
 };
 
-const DEFAULT_PASSWORD = "lando-c1b70247946b2297";
+const DEFAULT_PASSWORD = "lando";
 const featureOverrides = new Map([[POSTGRES_FEATURE_ID, postgresServiceFeature]]);
 
 const serviceConfig = (definition: Record<string, unknown>): ServiceConfig => {
@@ -68,11 +68,11 @@ describe("postgres ServiceType", () => {
     });
     const volumes = plan.mounts.filter((mount) => mount.type === "volume");
     expect(volumes).toHaveLength(1);
-    expect(volumes[0]?.store).toBe("myapp-postgresql-data");
+    expect(volumes[0]?.store).toBe("lando-myapp--db--postgresql-data");
     expect(String(volumes[0]?.target)).toBe("/var/lib/postgresql/data");
     expect(volumes[0]?.readOnly).toBe(false);
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 5432, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 5432, protocol: "tcp", name: "db", primary: true },
     ]);
     expect(plan.mounts.find((m) => String(m.target) === POSTGRES_CONFIG_TARGET)).toBeUndefined();
     expect(plan.command).toBeUndefined();
@@ -82,7 +82,7 @@ describe("postgres ServiceType", () => {
     const plan = await planPostgres({
       type: "postgres",
       image: "postgres:17",
-      database: "appdb",
+      creds: { database: "appdb" },
       port: 15432,
       environment: { POSTGRES_USER: "appuser", POSTGRES_PASSWORD: "secret" },
     });
@@ -96,7 +96,7 @@ describe("postgres ServiceType", () => {
       LANDO_DB_PORT: "15432",
     });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 15432, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 15432, protocol: "tcp", name: "db", primary: true },
     ]);
     expect(plan.healthcheck?.command).toEqual([
       "pg_isready",
@@ -111,15 +111,44 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps Postgres 18 image data on the Lando volume", async () => {
-    const plan = await planPostgres({ type: "postgres", image: "postgres:18" });
-
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
-    expect(plan.environment.PGDATA).toBe("/var/lib/postgresql/data");
-    expect(
-      plan.mounts.filter((mount) => mount.type === "volume").map((mount) => String(mount.target)),
-    ).toEqual(["/var/lib/postgresql/data"]);
+  test("publishes catalog versions 15 through 19 with default 16", async () => {
+    expect(postgresServiceType.versions).toEqual(["15", "16", "17", "18", "19"]);
+    expect(postgresServiceType.artifacts).toEqual({
+      "15": "postgres:15",
+      "16": "postgres:16",
+      "17": "postgres:17",
+      "18": "postgres:18",
+      "19": "postgres:19",
+    });
+    const plan = await planPostgres({ type: "postgres" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
   });
+
+  test("owns the launcher for extraArgs on an official image, but not on a custom one", async () => {
+    const [plan, pinned, custom] = await Promise.all(
+      ["postgres:19", "postgres:16.4-alpine", "example/postgres:16"].map((image) =>
+        planPostgres({ type: "postgres", image, extraArgs: ["-c", "max_connections=200"] }),
+      ),
+    );
+
+    expect(plan?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
+    expect(plan?.command).toEqual([...CHECKED_POSTGRES_LAUNCHER, "-c", "port=5432"]);
+    expect(pinned?.command).toEqual(plan?.command);
+    expect(custom?.command).toBeUndefined();
+  });
+
+  test.each(["postgres:18", "postgres:19"] as const)(
+    "keeps %s image data on the Lando volume",
+    async (image) => {
+      const plan = await planPostgres({ type: "postgres", image });
+
+      expect(plan.artifact).toEqual({ kind: "ref", ref: image });
+      expect(plan.environment.PGDATA).toBe("/var/lib/postgresql/data");
+      expect(
+        plan.mounts.filter((mount) => mount.type === "volume").map((mount) => String(mount.target)),
+      ).toEqual(["/var/lib/postgresql/data"]);
+    },
+  );
 
   test("lets authored PGDATA win", async () => {
     const plan = await planPostgres({
@@ -146,7 +175,7 @@ describe("postgres ServiceType", () => {
     const plan = await planPostgres({ type: "postgres", port: 6543, environment: { PGPORT: "6543" } });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 6543, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 6543, protocol: "tcp", name: "db", primary: true },
     ]);
   });
 
@@ -204,6 +233,7 @@ describe("postgres ServiceType", () => {
     });
 
     expect(resolution.tooling?.psql).toEqual({
+      wrapper: true,
       description: "Open the PostgreSQL client for this service.",
       dir: PortablePath.make("/"),
       service: "db",
@@ -241,9 +271,9 @@ describe("postgres ServiceType", () => {
     const plan = await planPostgres({ type: "postgres", ports: ["127.0.0.1:15432:5432"] });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 5432, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 5432, protocol: "tcp", name: "db", primary: true },
       {
-        _tag: "published",
+        kind: "published",
         port: 5432,
         protocol: "tcp",
         name: "db",
@@ -253,7 +283,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("mounts config.server read-only and sets postgres -c config_file when no authored command", async () => {
+  test("mounts config.server read-only and passes config_file when no authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
       config: { server: "config/postgresql.conf" },
@@ -269,7 +299,7 @@ describe("postgres ServiceType", () => {
       realization: "passthrough",
     });
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
       "-c",
@@ -277,17 +307,20 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps an authored port ahead of config.server", async () => {
+  test("keeps an authored port ahead of config.server, with conf between them", async () => {
     const plan = await planPostgres({
       type: "postgres",
       port: 5433,
       config: { server: "config/postgresql.conf" },
+      conf: { max_connections: 50 },
     });
 
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
+      "-c",
+      "max_connections=50",
       "-c",
       "port=5433",
     ]);
@@ -310,5 +343,24 @@ describe("postgres ServiceType", () => {
       realization: "passthrough",
     });
     expect(plan.command).toEqual(["postgres", "-c", "max_connections=200"]);
+  });
+
+  test("a password-only creds block keeps the default user and database", async () => {
+    const plan = await planPostgres({ type: "postgres", creds: { password: "hunter2" } });
+
+    expect(plan.environment).toMatchObject({
+      POSTGRES_USER: "lando",
+      POSTGRES_PASSWORD: "hunter2",
+      POSTGRES_DB: "myapp",
+    });
+  });
+
+  test("rejects creds.rootPassword because the superuser password is creds.password", async () => {
+    await expect(
+      resolvePostgres({ type: "postgres", creds: { rootPassword: "root-secret" } }),
+    ).rejects.toMatchObject({
+      _tag: "ServiceTypeError",
+      issues: [expect.objectContaining({ path: ["creds", "rootPassword"] })],
+    });
   });
 });

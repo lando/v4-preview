@@ -3,13 +3,14 @@ id: trust-and-wildcards
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, plugins, trust]
+tags: [docs, plugins, trust]
 ---
 
 # Trust plugins by name
 
-Trust applies to one exact plugin name. Organization wildcards are not
-supported. Review the current trusted names before adding or revoking one:
+Saved trust applies to one exact npm package name. Organization wildcards are
+not supported. [Git installs](./install-from-npm.mdx#install-from-git) require
+separate approval each time. Review the current trusted names before adding or revoking one:
 
 ```sh
 lando plugin:trust list

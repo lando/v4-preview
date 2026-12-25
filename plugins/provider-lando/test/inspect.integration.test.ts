@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { DateTime, Effect } from "effect";
-
 import type {
   EngineHttpRequest,
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
-import { bringDown, bringUp, inspect, makePodmanApiClient } from "@lando/provider-lando";
+import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { bringDown, inspect, makePodmanApiClient } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
@@ -19,83 +21,74 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
-import { makeProviderLayer } from "./provider-fixture.ts";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { decodeNetworkCreate } from "./network-fixture.ts";
+import { bringUp, makeProviderLayer } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("inspectapp");
 const appRoot = AbsolutePath.make("/tmp/lando-inspect-app");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "inspect.integration.test",
-  runtime: 4 as const,
-};
 
-const servicePlan = (name: "node" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "node" ? "node" : "postgres",
-  provider: providerId,
-  primary: name === "node",
-  artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55434"],
-  environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
-  mounts:
-    name === "node"
-      ? [
-          {
-            type: "bind",
-            role: "app",
-            source: appRoot,
-            target: PortablePath.make("/app"),
-            readOnly: false,
-            excludes: [],
-            includes: [],
-            realization: "passthrough",
-          },
-        ]
-      : [],
-  endpoints:
-    name === "node"
-      ? [
-          {
-            _tag: "published",
-            port: 31082,
-            protocol: "http",
-            name: "http",
-            publication: { bindAddress: "127.0.0.1", hostPort: 31082 },
-          },
-        ]
-      : [{ _tag: "internal", port: 55434, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "node"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "node" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "node" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "node" ? "node:22-alpine" : "postgres:16-alpine" },
+    command:
+      name === "node" ? ["node", "-e", "setInterval(() => {}, 1000)"] : ["postgres", "-c", "port=55434"],
+    environment: name === "node" ? {} : { POSTGRES_PASSWORD: "lando", POSTGRES_DB: "lando" },
+    mounts:
+      name === "node"
+        ? [
+            {
+              type: "bind",
+              role: "app",
+              source: appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ]
+        : [],
+    endpoints:
+      name === "node"
+        ? [
+            {
+              kind: "published",
+              port: 31082,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: 31082 },
+            },
+          ]
+        : [{ kind: "internal", port: 55434, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "node"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const database = servicePlan("database");
 const node = servicePlan("node");
 
-const plan: AppPlan = {
-  valueModel: 1,
+const plan: AppPlan = makeExecutableAppPlanFixture({
   id: appId,
   name: "Inspect App",
   slug: "inspectapp",
   root: appRoot,
   provider: providerId,
   services: { [database.name]: database, [node.name]: node },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const makeFakeApi = () => {
   const running = new Set<string>();
   const existing = new Set<string>();
+  const networks = new Map<string, { readonly Id: string }>();
   const calls: EngineHttpRequest[] = [];
   const api: PodmanApiClient = {
     info: Effect.succeed({}),
@@ -117,8 +110,16 @@ const makeFakeApi = () => {
             }),
           };
         }
-        if (request.path === "/networks/create" || request.path === "/libpod/networks/create") {
+        const networkCreate = decodeNetworkCreate(request);
+        if (networkCreate !== undefined) {
+          networks.set(networkCreate.Name, { Id: `${networkCreate.Name}-id`, ...networkCreate });
           return { status: 201, body: "{}" };
+        }
+        if (request.method === "GET" && request.path.startsWith("/networks/")) {
+          const reference = decodeURIComponent(request.path.slice("/networks/".length));
+          const name = [...networks].find(([, network]) => network.Id === reference)?.[0] ?? reference;
+          const network = networks.get(name);
+          return { status: network === undefined ? 404 : 200, body: JSON.stringify(network ?? {}) };
         }
         if (request.method === "GET" && action === "json") {
           if (!existing.has(name)) {
@@ -152,6 +153,9 @@ const makeFakeApi = () => {
           running.delete(name);
           return { status: 204, body: "" };
         }
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         return { status: 500, body: `unexpected ${request.method} ${request.path}` };
       }),
   };
@@ -180,9 +184,8 @@ describe("provider-lando inspect", () => {
     expect(snapshots).toHaveLength(2);
     expect(snapshots.map((snapshot) => String(snapshot.service)).sort()).toEqual(["database", "node"]);
     for (const snapshot of snapshots) {
-      expect(snapshot.state).toBe("running");
       expect(snapshot.status).toBe("running");
-      expect(snapshot.containerId).toBe(`lando-inspectapp-${snapshot.service}-id`);
+      expect(snapshot.containerId).toBe(`lando-inspectapp--${snapshot.service}-id`);
       expect(snapshot.publications).toEqual({ status: "unknown" });
     }
     const callsBeforeInspect = fake.calls.length;
@@ -194,7 +197,7 @@ describe("provider-lando inspect", () => {
 
   test("reports a stopped service without starting or removing it", async () => {
     const fake = makeFakeApi();
-    fake.existing.add("lando-inspectapp-node");
+    fake.existing.add("lando-inspectapp--node");
 
     const snapshot = await Effect.runPromise(
       inspect(plan, { app: appId, service: node.name }, { api: fake.api }),
@@ -204,12 +207,11 @@ describe("provider-lando inspect", () => {
       app: appId,
       service: node.name,
       providerId,
-      state: "stopped",
-      status: "stopped",
-      containerId: "lando-inspectapp-node-id",
+      status: "exited",
+      containerId: "lando-inspectapp--node-id",
       publications: { status: "unknown" },
     });
-    expect(fake.calls).toEqual([{ method: "GET", path: "/containers/lando-inspectapp-node/json" }]);
+    expect(fake.calls).toEqual([{ method: "GET", path: "/containers/lando-inspectapp--node/json" }]);
   });
 
   test.skipIf(resolveLiveProviderSocket() === undefined)(
@@ -219,11 +221,51 @@ describe("provider-lando inspect", () => {
       expect(socketPath).toBeTruthy();
       const api = makePodmanApiClient(socketPath ?? "");
 
-      await Effect.runPromise(bringUp(plan, { api }));
-      try {
-        const snapshot = await Effect.runPromise(inspect(plan, { app: appId, service: node.name }, { api }));
+      await withLiveDataRoot({ api, prefix: "lando-inspect-live-" }, async (root) => {
+        const hostPort = await allocateFreePort();
+        const slug = root.uniqueName("inspectapp");
+        const liveAppId = AppId.make(slug);
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+          endpoints: [
+            {
+              kind: "published",
+              port: 31082,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort },
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: liveAppId,
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [database.name, liveNode.name]),
+          services: { [database.name]: database, [liveNode.name]: liveNode },
+        });
+        const helper = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        await Effect.runPromise(bringUp(livePlan, { api, ...helper }));
+        const snapshot = await Effect.runPromise(
+          inspect(livePlan, { app: liveAppId, service: liveNode.name }, { api }),
+        );
 
-        expect(snapshot.state).toBe("running");
+        expect(snapshot.status).toBe("running");
         expect(snapshot.publications).toEqual({
           status: "present",
           bindings: [
@@ -231,13 +273,14 @@ describe("provider-lando inspect", () => {
               port: 31082,
               transport: "tcp",
               bindAddress: "127.0.0.1",
-              hostPort: 31082,
+              hostPort,
             },
           ],
         });
-      } finally {
-        await Effect.runPromise(bringDown(plan, { api }));
-      }
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     60_000,
   );

@@ -1,27 +1,16 @@
-import { randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, realpath, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { APP_ROOT_LABEL, SNAPSHOT_STORE_LABEL } from "@lando/container-runtime/labels";
-import { providerImages } from "@lando/container-runtime/provider-images";
-import { sha256Hex } from "@lando/sdk/digest";
-
-import {
-  Cause,
-  Clock,
-  type Context,
-  DateTime,
-  Effect,
-  Layer,
-  Option,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
-
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
+import { isProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
+import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import {
   ArchiveFormatError,
   ArtifactTransferError,
@@ -30,13 +19,14 @@ import {
   DataSourceOutsideRootError,
   DataTargetExistsError,
   DataTransferError,
+  FileIoError,
   ProviderUnavailableError,
   SnapshotOwnershipError,
+  StateStoreError,
   errnoCode,
+  safeFileIoError,
 } from "@lando/sdk/errors";
 import {
-  DataTransferProgressEvent,
-  type LandoEvent,
   PostDataTransferEvent,
   PostVolumeSnapshotEvent,
   PreDataTransferEvent,
@@ -44,16 +34,23 @@ import {
 } from "@lando/sdk/events";
 import {
   AbsolutePath,
+  type AppId,
+  type AppPlanBase,
   type DataEndpoint,
-  type DataTransferProgress,
   type DataTransferResult,
   type DataTransferSpec,
-  PortablePath,
   ProviderId,
   type PrunePolicy,
+  type SnapshotHandle,
   type SnapshotInfo,
+  type SnapshotRestoreOptions,
+  type VolumeInfo,
+  type VolumeRef,
   type VolumeSnapshotRef,
+  hostPlatformFamily,
+  planDataId,
   snapshotHandle,
+  snapshotInPruneBucket,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -61,18 +58,61 @@ import {
   PathsService,
   RuntimeProvider,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   StateStore,
+  type StateStoreShape,
 } from "@lando/sdk/services";
 import {
   VerifiedStreamError,
-  collectVerifiedStream,
+  mapVerifiedStreamFailures,
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
 import { findRealpathAncestor, resolveStatePath } from "@lando/state-store/paths";
-import { decodeArchiveStream, encodeArchiveStream } from "./archive-stream.ts";
-import { checkedTransferCommand, serviceCommandFailure } from "./command-failure.ts";
-import { execStdoutStream } from "./exec-stream.ts";
+import {
+  type PrivateFileAccess,
+  PrivateFileAccessError,
+  PrivateFileAccessService,
+} from "@lando/state-store/private-file-access";
+import { withPhysicalVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
+import {
+  Cause,
+  Clock,
+  type Context,
+  DateTime,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Queue,
+  Result,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
+import {
+  decodeArchiveStream,
+  decodeCompressionStream,
+  encodeArchiveStream,
+  encodeCompressionStream,
+} from "./archive-stream.ts";
+import { hostSourceIsDirectory, transferHostTree } from "./host-tree-copy.ts";
+import { HostTreeCopyGuard } from "./host-tree-copy-guard.ts";
 import { legacySnapshotReferences, orphanedSnapshotMethods } from "./orphaned-snapshots.ts";
+import { providerFailure } from "./provider-failure.ts";
+import { serviceCommandStdout } from "./service-command-redaction.ts";
+import {
+  deliverStagedToService,
+  prepareServiceTransfer,
+  providerCommandSpec,
+  requireServiceDelivery,
+  stageForService,
+} from "./service-delivery.ts";
+import {
+  type SnapshotCaptureLock,
+  captureLockFailure,
+  reclaimAbandonedCaptures,
+  withSnapshotCaptureLock,
+} from "./snapshot-captures.ts";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
@@ -90,13 +130,26 @@ import {
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
-import { stageVerifiedStream } from "./staged-stream.ts";
+import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
+import {
+  endpointName,
+  failUnsupported,
+  hostReadError,
+  mapVerifiedError,
+  snapshotAccessFailure,
+  snapshotWriteFailure,
+} from "./transfer-errors.ts";
+import {
+  type DataMoverEvents,
+  appFromEndpoint,
+  failureDetail,
+  publishTransferred,
+  serviceFromEndpoint,
+  withTransferEvents,
+} from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
-
-interface DataMoverEvents {
-  readonly redactText: (text: string) => string;
-  readonly publish: (event: LandoEvent) => Effect.Effect<void>;
-}
+import { publishArchive, publishNativeSnapshot } from "./volume-publication.ts";
+import { withVolumeTransaction, withVolumeTransactions } from "./volume-transaction.ts";
 
 type DataMoverTransferError =
   | ArchiveFormatError
@@ -105,44 +158,8 @@ type DataMoverTransferError =
   | DataChecksumMismatchError
   | DataTargetExistsError;
 
-const helperTarget = Schema.decodeUnknownSync(PortablePath)("/data");
-const helperPayload = Schema.decodeUnknownSync(PortablePath)("/data/payload");
-
 const absolutePath = (path: string) => Schema.decodeUnknownSync(AbsolutePath)(path);
 const providerId = (id: string) => Schema.decodeUnknownSync(ProviderId)(id);
-
-const endpointName = (endpoint: DataEndpoint): string => {
-  switch (endpoint._tag) {
-    case "hostPath":
-      return `hostPath:${endpoint.path}`;
-    case "hostArchive":
-      return `hostArchive:${endpoint.format}:${endpoint.path}`;
-    case "stream":
-      return "stream";
-    case "volume":
-      return `volume:${endpoint.app}:${endpoint.store}`;
-    case "servicePath":
-      return `servicePath:${endpoint.app}:${endpoint.service}:${endpoint.path}`;
-    case "serviceCmd":
-      return `serviceCmd:${endpoint.app}:${endpoint.service}`;
-    case "artifact":
-      return `artifact:${endpoint.ref}`;
-  }
-};
-
-const appFromEndpoint = (endpoint: DataEndpoint) => {
-  switch (endpoint._tag) {
-    case "volume":
-    case "servicePath":
-    case "serviceCmd":
-      return endpoint.app;
-    default:
-      return undefined;
-  }
-};
-
-const serviceFromEndpoint = (endpoint: DataEndpoint) =>
-  endpoint._tag === "servicePath" || endpoint._tag === "serviceCmd" ? endpoint.service : undefined;
 
 const makeEvents = (
   eventService: Option.Option<Context.Service.Shape<typeof EventService>>,
@@ -157,52 +174,6 @@ const makeEvents = (
     ? redaction.value.forProfile("secrets", options)
     : Effect.succeed(createStandaloneRedactor("secrets", options));
   return redactor.pipe(Effect.map((redactor) => ({ redactText: redactor.redactString, publish })));
-};
-
-const unsupported = (from: DataEndpoint, to: DataEndpoint, reason: string): DataEndpointUnsupportedError =>
-  new DataEndpointUnsupportedError({
-    message: `Data transfer from ${from._tag} to ${to._tag} is not supported: ${reason}.`,
-    fromEndpoint: endpointName(from),
-    toEndpoint: endpointName(to),
-    remediation:
-      "Use a provider with the matching data-plane capability or choose a different endpoint pair.",
-  });
-
-const failUnsupported = (from: DataEndpoint, to: DataEndpoint, reason: string) =>
-  Effect.fail(unsupported(from, to, reason));
-
-const providerFailure = (operation: string, cause: unknown): DataTransferError =>
-  new DataTransferError({
-    message: `Provider ${operation} failed during data transfer.`,
-    operation,
-    cause,
-    remediation: "Inspect provider diagnostics and retry after the runtime is healthy.",
-  });
-
-const dataHelperImage = providerImages.images.dataHelper;
-
-const resolveDataHelperImage = (
-  provider: Context.Service.Shape<typeof RuntimeProvider>,
-): Effect.Effect<string, DataTransferError> => {
-  const pinnedRef = `${dataHelperImage.image}@${dataHelperImage.digest}`;
-  if (!provider.capabilities.artifactPull) return Effect.succeed(pinnedRef);
-  return provider.pullArtifact({ ref: pinnedRef, policy: "missing" }).pipe(
-    Effect.mapError((cause) => providerFailure("pullArtifact", cause)),
-    Effect.flatMap((ref) => {
-      if (ref.digest !== dataHelperImage.digest) {
-        return Effect.fail(
-          new DataTransferError({
-            message: "Pinned data-helper image digest could not be verified.",
-            operation: "resolve-helper-image",
-            cause: { expectedDigest: dataHelperImage.digest, actualDigest: ref.digest },
-            remediation:
-              "The provider returned a different image digest than the pinned manifest; refuse to run an unverified helper image.",
-          }),
-        );
-      }
-      return Effect.succeed(pinnedRef);
-    }),
-  );
 };
 
 const octal = (value: number, width: number): string => {
@@ -271,7 +242,7 @@ const webStreamBytesCapped = async (input: CappedWebStreamBytesInput): Promise<U
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         const output = new Uint8Array(totalBytes);
@@ -359,35 +330,6 @@ const unarchivePayloadWithCap = (
 
 export const __testOnlyUnarchivePayloadWithCap = unarchivePayloadWithCap;
 
-const providerCommandSpec = (
-  command: string | ReadonlyArray<string>,
-  env: Readonly<Record<string, string>> | undefined,
-): { readonly command: ReadonlyArray<string>; readonly env?: Readonly<Record<string, string>> } => ({
-  command: typeof command === "string" ? ["sh", "-lc", command] : command,
-  ...(env === undefined ? {} : { env }),
-});
-
-const mapVerifiedError = (error: VerifiedStreamError, spec: DataTransferSpec) => {
-  if (error.reason === "checksum") {
-    return new DataChecksumMismatchError({
-      message: "Data transfer checksum did not match the expected SHA-256.",
-      expectedSha256: error.expectedSha256 ?? spec.expectedDigest ?? "",
-      actualSha256: error.actualSha256 ?? "",
-      archivePath: spec.to._tag === "hostArchive" ? spec.to.path : undefined,
-      remediation: "Retry the transfer from a trusted source; verification cannot be skipped.",
-    });
-  }
-
-  return new DataTransferError({
-    message: error.message,
-    fromEndpoint: endpointName(spec.from),
-    toEndpoint: endpointName(spec.to),
-    operation: "persist",
-    remediation: "Verify the destination path is writable and retry the transfer.",
-    cause: error,
-  });
-};
-
 const realpathNearestExisting = async (path: string): Promise<string> => {
   const found = await findRealpathAncestor(path, (candidate) =>
     realpath(candidate).catch((cause: unknown) => {
@@ -407,7 +349,7 @@ const snapshotStoreIdentity = (persistence: SnapshotPersistence) =>
     "canonicalize",
   ).pipe(
     Effect.map(({ rootReal }) => sha256Hex(rootReal)),
-    Effect.mapError((cause) => stateFailure("canonicalize", cause)),
+    mapFailures((cause) => stateFailure("canonicalize", cause)),
   );
 
 const resolveAppRoot = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
@@ -534,90 +476,6 @@ const validateHostEndpoints = Effect.fnUntraced(function* (spec: DataTransferSpe
   );
 });
 
-const reflinkCopyTree = async (source: string, destination: string): Promise<boolean> => {
-  // Kernel/ABI semantics are intentional: WSL reports linux and supports this cp capability probe.
-  if (process.platform !== "linux") return false;
-  try {
-    const proc = Bun.spawn(["cp", "-a", "--reflink=auto", `${source}/.`, destination], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    return (await proc.exited) === 0;
-  } catch {
-    return false;
-  }
-};
-
-const directorySizeBytes = async (root: string): Promise<number> => {
-  let total = 0;
-  const walk = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const entryPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(entryPath);
-      } else if (entry.isFile()) {
-        total += (await stat(entryPath)).size;
-      }
-    }
-  };
-  await walk(root);
-  return total;
-};
-
-const copyHostTree = (
-  source: string,
-  destination: string,
-): Effect.Effect<DataTransferResult, DataTransferError> =>
-  Effect.tryPromise({
-    try: async () => {
-      await mkdir(destination, { recursive: true });
-      if (!(await reflinkCopyTree(source, destination))) {
-        await cp(source, destination, { recursive: true, dereference: false, force: true });
-      }
-      return { accelerated: true, sizeBytes: await directorySizeBytes(destination) };
-    },
-    catch: (cause) =>
-      new DataTransferError({
-        message: "Failed to copy host directory tree.",
-        fromEndpoint: `hostPath:${source}`,
-        toEndpoint: `hostPath:${destination}`,
-        operation: "copy-host-tree",
-        cause,
-        remediation: "Verify the source path is readable and the destination is writable, then retry.",
-      }),
-  });
-
-const hostSourceIsDirectory = (path: string): Effect.Effect<boolean, DataTransferError> =>
-  Effect.tryPromise({
-    try: () => stat(path),
-    catch: (cause) =>
-      new DataTransferError({
-        message: "Failed to inspect host source endpoint.",
-        fromEndpoint: `hostPath:${path}`,
-        operation: "stat-host",
-        cause,
-        remediation: `Confirm ${path} exists and is readable, then retry the transfer.`,
-      }),
-  }).pipe(Effect.map((info) => info.isDirectory()));
-
-const hostReadError = (path: string, cause: unknown): DataTransferError => {
-  const code = errnoCode(cause);
-  const missing = code === "ENOENT";
-  const denied = code === "EACCES" || code === "EPERM";
-  return new DataTransferError({
-    message: missing
-      ? `Host data file not found: ${path}`
-      : denied
-        ? `Host data file is not readable: ${path}`
-        : "Failed to read host data endpoint.",
-    fromEndpoint: `hostPath:${path}`,
-    operation: "read-host",
-    cause,
-    remediation: "Check that the host path exists and is readable.",
-  });
-};
-
 const byteStreamFromHost = (path: string): Stream.Stream<Uint8Array, DataTransferError> =>
   Stream.unwrap(
     Effect.acquireRelease(
@@ -625,7 +483,8 @@ const byteStreamFromHost = (path: string): Stream.Stream<Uint8Array, DataTransfe
         try: () => Bun.file(path).stream().getReader(),
         catch: (cause) => hostReadError(path, cause),
       }),
-      (reader) => Effect.sync(() => reader.releaseLock()),
+      // Cancel, not just release the lock, so a consumer that stops early closes the file now.
+      (reader) => Effect.promise(() => reader.cancel().catch(() => undefined)),
     ).pipe(
       Effect.map((reader) =>
         Stream.fromEffectRepeat(
@@ -649,7 +508,220 @@ const byteStreamFromArchive = (
     maxPayloadBytes: MAX_DECOMPRESSED_ARCHIVE_BYTES,
   });
 
+/** SHA-256 and byte count of the exact payload bytes that flow through a stream. */
+const archiveTap = () => {
+  const hash = createHash("sha256");
+  let sizeBytes = 0;
+  let sealed: { readonly sha256: string; readonly sizeBytes: number } | undefined;
+  return {
+    stream: <E, R>(body: Stream.Stream<Uint8Array, E, R>): Stream.Stream<Uint8Array, E, R> =>
+      body.pipe(
+        Stream.tap((chunk) =>
+          Effect.sync(() => {
+            hash.update(chunk);
+            sizeBytes += chunk.byteLength;
+          }),
+        ),
+      ),
+    result: () => {
+      sealed ??= { sha256: hash.digest("hex"), sizeBytes };
+      return sealed;
+    },
+  };
+};
+
+type VolumeEndpointRef = { readonly app: AppId; readonly store: string };
+
+const volumeLockRequestFor = (
+  provider: Context.Service.Shape<typeof RuntimeProvider>,
+  ref: VolumeEndpointRef,
+): Effect.Effect<{ readonly key: string; readonly name: string }, DataTransferError> =>
+  provider.locateVolume(ref).pipe(
+    mapFailures((cause) => providerFailure("locateVolume", cause)),
+    Effect.map((locator) => ({ key: locator.coordinationKey, name: locator.nativeName })),
+  );
+
+const volumeLockFailure = <E>(cause: E | StateStoreError) =>
+  cause instanceof StateStoreError ? stateFailure("volume-lock", cause) : cause;
+
+const mapLockFailure = <A, E, R>(effect: Effect.Effect<A, E | StateStoreError, R>) =>
+  effect.pipe(mapFailures(volumeLockFailure<E>));
+
+/**
+ * Physical-volume lock first, then the transaction gate; every volume path uses this order.
+ * A caller that already holds the lock (SQL recovery) re-enters it and then waits only on the
+ * gate, while a non-holder waits on the lock without holding a gate, so no wait cycle exists.
+ */
+const withVolumeTransactionLock = <A, E, R>(
+  stateStore: Context.Service.Shape<typeof StateStore>,
+  request: { readonly key: string; readonly name: string },
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | StateStoreError, R> =>
+  withPhysicalVolumeLock(
+    stateStore,
+    { key: request.key, name: request.name, mode: "exclusive" },
+    withVolumeTransaction(request.key, body),
+  );
+
+const withVolumeTransactionLocks = <A, E, R>(
+  stateStore: Context.Service.Shape<typeof StateStore>,
+  requests: ReadonlyArray<{ readonly key: string; readonly name: string }>,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | StateStoreError, R> =>
+  withPhysicalVolumeLocks(
+    stateStore,
+    requests.map((request) => ({ key: request.key, name: request.name, mode: "exclusive" as const })),
+    withVolumeTransactions(
+      requests.map((request) => request.key),
+      body,
+    ),
+  );
+
+/**
+ * Hold every involved volume's physical lock, acquired in sorted order, for the whole
+ * operation. Nested DataMover work re-enters instead of deadlocking.
+ */
+const withEndpointVolumeLocks = Effect.fnUntraced(function* <A, E, R>(input: {
+  readonly provider: Context.Service.Shape<typeof RuntimeProvider>;
+  readonly endpoints: ReadonlyArray<DataEndpoint>;
+  readonly stateStore: Context.Service.Shape<typeof StateStore>;
+  readonly body: Effect.Effect<A, E, R>;
+}): Effect.fn.Return<A, E | DataTransferError | StateStoreError, R> {
+  const refs = input.endpoints.flatMap((endpoint) =>
+    endpoint._tag === "volume" ? [{ app: endpoint.app, store: endpoint.store }] : [],
+  );
+  const requests = yield* Effect.forEach(refs, (ref) => volumeLockRequestFor(input.provider, ref));
+  return yield* withVolumeTransactionLocks(input.stateStore, requests, input.body);
+});
+
+/** Hold a volume's physical lock while a caller-owned stream is consumed. */
+const streamUnderVolumeLock = <A, E, R>(input: {
+  readonly provider: Context.Service.Shape<typeof RuntimeProvider>;
+  readonly ref: VolumeEndpointRef;
+  readonly stateStore: Context.Service.Shape<typeof StateStore>;
+  readonly stream: Stream.Stream<A, E | DataTransferError, R>;
+}): Stream.Stream<A, E | DataTransferError, R | Scope.Scope> =>
+  Stream.scoped(
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const request = yield* volumeLockRequestFor(input.provider, input.ref);
+        const queue = yield* Queue.bounded<A, E | DataTransferError | StateStoreError | Cause.Done>(16);
+        // The exit covers lock acquisition as well as the stream, so a lock failure ends the
+        // consumer's queue instead of leaving it waiting forever.
+        yield* withVolumeTransactionLock(
+          input.stateStore,
+          request,
+          Stream.runForEach(input.stream, (item) => Queue.offer(queue, item)),
+        ).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) ? Queue.failCause(queue, exit.cause) : Queue.end(queue).pipe(Effect.ignore),
+          ),
+          Effect.forkScoped,
+        );
+        return Stream.fromQueue(queue).pipe(mapStreamFailures(volumeLockFailure<E | DataTransferError>));
+      }),
+    ),
+  );
+
 type DataProvider = Effect.Effect<Context.Service.Shape<typeof RuntimeProvider>, DataTransferError>;
+
+/**
+ * Fail when a generic volume import would replace an existing volume without overwrite.
+ * Checked once before extraction: the extractor creates the target itself, so a later
+ * listing cannot tell a conflict from the import's own volume.
+ */
+const requireVolumeImportAdmission = Effect.fnUntraced(function* (
+  provider: Context.Service.Shape<typeof RuntimeProvider>,
+  target: { readonly app: AppId; readonly store: string },
+  overwrite: boolean | undefined,
+) {
+  if (overwrite === true) return;
+  const volumes = yield* provider
+    .listVolumes({ app: target.app, store: target.store })
+    .pipe(mapFailures((cause) => providerFailure("listVolumes", cause)));
+  if (volumes.some((volume) => volume.ref.app === target.app && volume.ref.store === target.store)) {
+    return yield* Effect.fail(
+      new DataTargetExistsError({
+        message: "Target volume already exists and overwrite was not requested.",
+        store: target.store,
+        app: target.app,
+        remediation: "Pass overwrite:true only after confirming the existing data can be replaced.",
+      }),
+    );
+  }
+});
+
+interface CopyRestoreTargetCheck {
+  readonly persistence: SnapshotPersistence & { readonly privateFileAccess: PrivateFileAccess };
+  readonly info: SnapshotInfo;
+  readonly target: VolumeInfo | undefined;
+  readonly store: VolumeRef;
+  readonly mode: "restore" | "seed" | undefined;
+}
+
+/** Ownership and physical-generation gate shared by the pre-stage and pre-mutation checks. */
+const requireCopyRestoreTarget = Effect.fnUntraced(function* (input: CopyRestoreTargetCheck) {
+  const targetGeneration = input.target === undefined ? undefined : physicalVolumeGeneration(input.target);
+  if (input.target === undefined || targetGeneration === undefined) {
+    return yield* Effect.fail(
+      new SnapshotOwnershipError({
+        message: "Physical restore target identity is unknown.",
+        snapshotId: input.info.id,
+        sourceVolumeInstanceId: input.info.metadata?.volumeInstanceId ?? "unknown",
+        remediation: "Use a logical export and import when the target volume identity cannot be proven.",
+      }),
+    );
+  }
+  yield* requireSnapshotTargetOwner(input.info, input.target);
+  if (input.mode === "seed") {
+    yield* requireSnapshotSeedTarget(input.persistence.stateStore, input.info, {
+      volume: input.target,
+      store: input.store,
+    });
+    return;
+  }
+  if (
+    input.info.metadata !== undefined &&
+    !matchesSnapshotSource(input.target, input.info.metadata, input.info.owner)
+  ) {
+    return yield* Effect.fail(
+      new SnapshotOwnershipError({
+        message: "Physical snapshot ownership does not match the target volume instance.",
+        snapshotId: input.info.id,
+        sourceVolumeInstanceId: input.info.metadata.volumeInstanceId ?? "unknown",
+        targetVolumeInstanceId: targetGeneration,
+        remediation:
+          "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
+      }),
+    );
+  }
+  // The recorded physical source generation is independent of database metadata; a
+  // restore without it cannot prove the target is the volume the snapshot came from.
+  const recordedGeneration = input.info.sourceVolumeGeneration ?? input.info.metadata?.volumeInstanceId;
+  if (recordedGeneration === undefined) {
+    return yield* Effect.fail(
+      new SnapshotOwnershipError({
+        message: "The snapshot does not record its physical source volume generation.",
+        snapshotId: input.info.id,
+        sourceVolumeInstanceId: "unknown",
+        remediation:
+          "Seed a fresh volume or use a logical export and import; this snapshot cannot be restored physically.",
+      }),
+    );
+  }
+  if (targetGeneration !== recordedGeneration) {
+    return yield* Effect.fail(
+      new SnapshotOwnershipError({
+        message: "Physical restore target generation does not match the snapshot's source generation.",
+        snapshotId: input.info.id,
+        sourceVolumeInstanceId: recordedGeneration,
+        targetVolumeInstanceId: targetGeneration,
+        remediation:
+          "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
+      }),
+    );
+  }
+});
 
 const streamFromEndpoint = (
   selectedProvider: DataProvider,
@@ -693,37 +765,21 @@ const streamFromProvider = (
       }
       return provider
         .copyFromService({ app: endpoint.app, service: endpoint.service }, { sourcePath: endpoint.path })
-        .pipe(Stream.mapError((cause) => providerFailure("copyFromService", cause)));
+        .pipe(mapStreamFailures((cause) => providerFailure("copyFromService", cause)));
     case "volume":
-      if (!provider.capabilities.ephemeralMounts) {
+      if (provider.capabilities.volumeArchive !== true) {
         return Stream.fail(
           new DataEndpointUnsupportedError({
-            message: "Volume export requires ephemeral mounts for the generic fallback.",
+            message: "Volume export requires typed volume archive support.",
             fromEndpoint: endpointName(endpoint),
             toEndpoint: "stream",
-            remediation: "Use a provider with ephemeral mount support or a native data-plane method.",
+            remediation: "Use a provider that streams whole-volume archives.",
           }),
         );
       }
-      return Stream.unwrap(
-        resolveDataHelperImage(provider).pipe(
-          Effect.map((image) =>
-            execStdoutStream(
-              provider.runStream({
-                owner: { app: endpoint.app },
-                image,
-                command: ["sh", "-c", `cat ${helperPayload}`],
-                mounts: [{ type: "volume", store: endpoint.store, target: helperTarget, readOnly: true }],
-                remove: true,
-              }),
-              (exitCode, stderrTail) => serviceCommandFailure("runStream", exitCode, stderrTail),
-            ),
-          ),
-          Effect.mapError((cause) =>
-            cause instanceof DataTransferError ? cause : providerFailure("runStream", cause),
-          ),
-        ),
-      );
+      return provider
+        .exportVolume({ app: endpoint.app, store: endpoint.store })
+        .pipe(mapStreamFailures((cause) => providerFailure("exportVolume", cause)));
     case "artifact":
       if (!provider.capabilities.artifactExport) {
         return Stream.fail(
@@ -737,16 +793,14 @@ const streamFromProvider = (
       }
       return provider
         .exportArtifact({ providerId: providerId(provider.id), ref: endpoint.ref })
-        .pipe(Stream.mapError((cause) => providerFailure("exportArtifact", cause)));
-    case "serviceCmd":
-      return execStdoutStream(
-        provider.execStream(
-          { app: endpoint.app, service: endpoint.service },
-          providerCommandSpec(endpoint.command, endpoint.env),
-        ),
-        (exitCode, stderrTail) => serviceCommandFailure("execStream", exitCode, stderrTail),
-        endpoint.env,
+        .pipe(mapStreamFailures((cause) => providerFailure("exportArtifact", cause)));
+    case "serviceCmd": {
+      const command = providerCommandSpec(endpoint.command, endpoint.env);
+      return serviceCommandStdout(
+        provider.execStream({ app: endpoint.app, service: endpoint.service }, command),
+        endpoint,
       );
+    }
     case "stream":
       return Stream.fail(
         new DataEndpointUnsupportedError({
@@ -767,45 +821,53 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
     ArchiveFormatError | DataTransferError | DataEndpointUnsupportedError,
     Scope.Scope
   >,
-  scratchDir: string,
+  storage: {
+    readonly stateStore: StateStoreShape;
+    readonly staging: { readonly transferStagingDir: string; readonly privateFileAccess: PrivateFileAccess };
+  },
 ): Effect.fn.Return<DataTransferResult, DataMoverTransferError, Scope.Scope> {
   const target = spec.to;
+  const { staging } = storage;
   switch (target._tag) {
     case "hostPath": {
-      const result = yield* persistVerifiedStream({
-        body,
-        destinationPath: target.path,
-        expectedSha256: spec.expectedDigest,
-      }).pipe(
-        Effect.mapError((error) =>
-          error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
+      const result = yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body,
+            destinationPath: target.path,
+            expectedSha256: spec.expectedDigest,
+            ...access,
+          }),
         ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
       );
       return { accelerated: false, sizeBytes: result.sizeBytes, digest: result.sha256 };
     }
     case "hostArchive": {
       const staged = yield* stageVerifiedStream({
         body,
-        scratchDir,
+        ...staging,
         prefix: "archive",
         ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
       }).pipe(
-        Effect.mapError((error) =>
+        mapFailures((error) =>
           error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
         ),
       );
-      yield* persistVerifiedStream({
-        body: encodeArchiveStream({
-          body: byteStreamFromHost(staged.path),
-          sizeBytes: staged.verified.sizeBytes,
-          format: target.format,
-          path: target.path,
-        }),
-        destinationPath: target.path,
-      }).pipe(
-        Effect.mapError((error) =>
-          error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
+      yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body: encodeArchiveStream({
+              body: byteStreamFromHost(staged.path),
+              sizeBytes: staged.verified.sizeBytes,
+              format: target.format,
+              path: target.path,
+            }),
+            destinationPath: target.path,
+            ...access,
+          }),
         ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
       );
       return {
         accelerated: false,
@@ -813,88 +875,54 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
         digest: staged.verified.sha256,
       };
     }
-    case "servicePath": {
+    case "servicePath":
+    case "serviceCmd": {
       const provider = yield* selectedProvider;
-      if (provider.capabilities.serviceFileCopy !== "native")
-        return yield* failUnsupported(spec.from, target, "native service file copy is unavailable");
-      {
-        const staged = yield* stageVerifiedStream({
-          body,
-          scratchDir,
-          prefix: "service",
-          ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
-        }).pipe(
-          Effect.mapError((error) =>
-            error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
-          ),
-        );
-        yield* provider
-          .copyToService(
-            { app: target.app, service: target.service },
-            {
-              sourcePath: absolutePath(staged.path),
-              targetPath: target.path,
-              ...(spec.overwrite === undefined ? {} : { overwrite: spec.overwrite }),
-            },
-          )
-          .pipe(Effect.mapError((cause) => providerFailure("copyToService", cause)));
-        return {
-          accelerated: true,
-          sizeBytes: staged.verified.sizeBytes,
-          digest: staged.verified.sha256,
-        };
-      }
+      yield* requireServiceDelivery(provider, spec.from, target);
+      const staged = yield* stageForService({ ...staging, body, spec: { ...spec, to: target } });
+      return yield* deliverStagedToService({ provider, target, staged, overwrite: spec.overwrite });
     }
     case "volume": {
       const provider = yield* selectedProvider;
-      if (!provider.capabilities.ephemeralMounts)
-        return yield* failUnsupported(spec.from, target, "ephemeral mounts are unavailable");
+      if (provider.capabilities.volumeArchive !== true)
+        return yield* failUnsupported(spec.from, target, "typed volume archives are unavailable");
       {
-        if (spec.overwrite !== true) {
-          const volumes = yield* provider.listVolumes({ app: target.app, store: target.store }).pipe(
-            Effect.catchIf(
-              (cause) => cause instanceof ProviderUnavailableError,
-              () => Effect.succeed([]),
-            ),
-            Effect.mapError((cause) => providerFailure("listVolumes", cause)),
-          );
-          if (volumes.some((volume) => volume.ref.app === target.app && volume.ref.store === target.store)) {
-            return yield* Effect.fail(
-              new DataTargetExistsError({
-                message: "Target volume already exists and overwrite was not requested.",
-                store: target.store,
-                app: target.app,
-                remediation: "Pass overwrite:true only after confirming the existing data can be replaced.",
-              }),
-            );
-          }
-        }
-        const staged = yield* stageVerifiedStream({
-          body,
-          scratchDir,
-          prefix: "volume",
-          ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
-        }).pipe(
-          Effect.mapError((error) =>
-            error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
-          ),
+        yield* requireVolumeImportAdmission(provider, target, spec.overwrite);
+        const tap = archiveTap();
+        yield* publishArchive<
+          | ArchiveFormatError
+          | DataTransferError
+          | DataEndpointUnsupportedError
+          | DataChecksumMismatchError
+          | DataTargetExistsError,
+          Scope.Scope
+        >(
+          { stateStore: storage.stateStore, provider, operation: "import" },
+          {
+            target: { app: target.app, store: target.store },
+            archive: tap.stream(body),
+            beforeCommit: Effect.gen(function* () {
+              const captured = tap.result();
+              if (spec.expectedDigest !== undefined && captured.sha256 !== spec.expectedDigest) {
+                return yield* Effect.fail(
+                  new DataChecksumMismatchError({
+                    message: "Volume archive checksum did not match the expected SHA-256.",
+                    expectedSha256: spec.expectedDigest,
+                    actualSha256: captured.sha256,
+                    remediation: "Retry the transfer from a trusted source; verification cannot be skipped.",
+                  }),
+                );
+              }
+            }),
+          },
+        ).pipe(
+          mapFailures((cause) => (isProviderError(cause) ? providerFailure("importVolume", cause) : cause)),
         );
-        const helperImage = yield* resolveDataHelperImage(provider);
-        yield* checkedTransferCommand(
-          provider.run({
-            owner: { app: target.app },
-            image: helperImage,
-            command: ["sh", "-c", `cat > ${helperPayload}`],
-            mounts: [{ type: "volume", store: target.store, target: helperTarget, readOnly: false }],
-            stdinStream: Bun.file(staged.path).stream(),
-            remove: true,
-          }),
-          "run",
-        );
+        const captured = tap.result();
         return {
           accelerated: false,
-          sizeBytes: staged.verified.sizeBytes,
-          digest: staged.verified.sha256,
+          sizeBytes: captured.sizeBytes,
+          digest: captured.sha256,
         };
       }
     }
@@ -905,18 +933,18 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
       {
         const staged = yield* stageVerifiedStream({
           body,
-          scratchDir,
+          ...staging,
           prefix: "artifact",
           ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
         }).pipe(
-          Effect.mapError((error) =>
+          mapFailures((error) =>
             error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
           ),
         );
         yield* provider
           .importArtifact(
             byteStreamFromHost(staged.path).pipe(
-              Stream.mapError(
+              mapStreamFailures(
                 (cause) =>
                   new ArtifactTransferError({
                     providerId: provider.id,
@@ -928,43 +956,13 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
               ),
             ),
           )
-          .pipe(Effect.mapError((cause) => providerFailure("importArtifact", cause)));
+          .pipe(mapFailures((cause) => providerFailure("importArtifact", cause)));
         return {
           accelerated: true,
           sizeBytes: staged.verified.sizeBytes,
           digest: staged.verified.sha256,
         };
       }
-    }
-    case "serviceCmd": {
-      const provider = yield* selectedProvider;
-      const staged = yield* stageVerifiedStream({
-        body,
-        scratchDir,
-        prefix: "command",
-        ...(spec.expectedDigest === undefined ? {} : { expectedSha256: spec.expectedDigest }),
-      }).pipe(
-        Effect.mapError((error) =>
-          error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
-        ),
-      );
-      const stdinStream = Bun.file(staged.path).stream();
-      yield* checkedTransferCommand(
-        provider.exec(
-          { app: target.app, service: target.service },
-          {
-            ...providerCommandSpec(target.command, target.env),
-            stdinStream,
-          },
-        ),
-        "exec",
-        target.env,
-      );
-      return {
-        accelerated: true,
-        sizeBytes: staged.verified.sizeBytes,
-        digest: staged.verified.sha256,
-      };
     }
     case "stream":
       return yield* failUnsupported(
@@ -975,54 +973,49 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
   }
 });
 
-const failureDetail = (cause: Cause.Cause<unknown>): string => {
-  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-  if (typeof failure === "object" && failure !== null && "_tag" in failure)
-    return String((failure as { _tag: string })._tag);
-  if (Cause.hasInterrupts(cause)) return "interrupted";
-  return "error";
-};
-
 export const makeDataMoverService = (
   selectedProvider: DataProvider,
   events: DataMoverEvents,
-  persistence: SnapshotPersistence,
+  persistence: SnapshotPersistence & { readonly privateFileAccess: PrivateFileAccess },
 ): Context.Service.Shape<typeof DataMover> =>
   DataMover.of({
     volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
       sharedVolumeInitialization(persistence.stateStore, identity),
     ),
     transfer: Effect.fn("DataMover.transfer")(function* (spec) {
-      const startedAt = yield* Clock.currentTimeMillis;
       const fromEndpoint = events.redactText(endpointName(spec.from));
       const toEndpoint = events.redactText(endpointName(spec.to));
-      const app = appFromEndpoint(spec.from) ?? appFromEndpoint(spec.to);
-      const service = serviceFromEndpoint(spec.from) ?? serviceFromEndpoint(spec.to);
-      const pre = PreDataTransferEvent.make({
-        eventName: "pre-data-transfer",
-        fromEndpoint,
-        toEndpoint,
-        ...(app === undefined ? {} : { app }),
-        ...(service === undefined ? {} : { service }),
-        timestamp: yield* DateTime.now,
-      });
 
       const run = Effect.gen(function* () {
-        yield* validateHostEndpoints(spec, persistence.paths.scratchDir);
+        if (
+          (spec.from._tag === "volume" && spec.to._tag === "artifact") ||
+          (spec.from._tag === "artifact" && spec.to._tag === "volume")
+        ) {
+          return yield* failUnsupported(
+            spec.from,
+            spec.to,
+            "artifact endpoints carry engine image archives, not volume tree archives",
+          );
+        }
         const hostToHost = spec.from._tag === "hostPath" && spec.to._tag === "hostPath";
-        const treeCopy = hostToHost ? yield* hostSourceIsDirectory(spec.from.path) : false;
+        const scope = hostToHost ? yield* HostTreeCopyGuard : undefined;
+        const guard = scope?.transfer === spec ? scope : undefined;
+        if (guard !== undefined) yield* guard.verify;
+        yield* validateHostEndpoints(spec, persistence.paths.scratchDir);
+        const treeCopy =
+          hostToHost && (guard !== undefined || (yield* hostSourceIsDirectory(spec.from.path)));
         if (treeCopy && spec.from._tag === "hostPath" && spec.to._tag === "hostPath") {
-          const treeResult = yield* copyHostTree(spec.from.path, spec.to.path);
-          yield* events.publish(
-            DataTransferProgressEvent.make({
-              eventName: "data-transfer-progress",
+          return yield* transferHostTree(
+            {
+              source: spec.from.path,
+              destination: spec.to.path,
+              overwrite: spec.overwrite === true,
+              guard,
               fromEndpoint,
               toEndpoint,
-              transferredBytes: treeResult.sizeBytes ?? 0,
-              timestamp: yield* DateTime.now,
-            }),
+            },
+            events.publish,
           );
-          return treeResult;
         }
         const serviceCopy =
           (spec.from._tag === "hostPath" && spec.to._tag === "servicePath") ||
@@ -1031,69 +1024,43 @@ export const makeDataMoverService = (
         const nativeServiceCopy =
           serviceCopy && (yield* selectedProvider).capabilities.serviceFileCopy === "native";
         const body = streamFromEndpoint(selectedProvider, spec.from);
-        const result = yield* writeStreamToEndpoint(
-          selectedProvider,
-          spec,
-          body,
-          persistence.paths.scratchDir,
-        );
+        const result = yield* writeStreamToEndpoint(selectedProvider, spec, body, {
+          stateStore: persistence.stateStore,
+          staging: {
+            transferStagingDir: persistence.paths.transferStagingDir,
+            privateFileAccess: persistence.privateFileAccess,
+          },
+        });
         const adjusted = nativeServiceCopy ? { ...result, accelerated: true } : result;
-        const progress: DataTransferProgress = {
-          phase: "completed",
-          transferredBytes: adjusted.sizeBytes ?? 0,
-          ...(adjusted.digest === undefined ? {} : { digest: adjusted.digest }),
-        };
-        yield* events.publish(
-          DataTransferProgressEvent.make({
-            eventName: "data-transfer-progress",
-            fromEndpoint,
-            toEndpoint,
-            transferredBytes: progress.transferredBytes,
-            ...(progress.digest === undefined ? {} : { digest: progress.digest }),
-            timestamp: yield* DateTime.now,
-          }),
-        );
+        yield* publishTransferred(events, spec, adjusted);
         return adjusted;
       });
 
-      return yield* events.publish(pre).pipe(
-        Effect.andThen(run),
-        Effect.tap(
-          Effect.fnUntraced(function* (result) {
-            yield* events.publish(
-              PostDataTransferEvent.make({
-                eventName: "post-data-transfer",
-                fromEndpoint,
-                toEndpoint,
-                outcome: "success",
-                accelerated: result.accelerated,
-                ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
-                ...(result.digest === undefined ? {} : { digest: result.digest }),
-                durationMs: (yield* Clock.currentTimeMillis) - startedAt,
-                timestamp: yield* DateTime.now,
+      const lockedRun = [spec.from, spec.to].some((endpoint) => endpoint._tag === "volume")
+        ? Effect.flatMap(selectedProvider, (provider) =>
+            mapLockFailure(
+              withEndpointVolumeLocks({
+                provider,
+                endpoints: [spec.from, spec.to],
+                stateStore: persistence.stateStore,
+                body: run,
               }),
-            );
-          }),
-        ),
-        Effect.tapCause(
-          Effect.fnUntraced(function* (cause) {
-            yield* events.publish(
-              PostDataTransferEvent.make({
-                eventName: "post-data-transfer",
-                fromEndpoint,
-                toEndpoint,
-                outcome: "failure",
-                accelerated: false,
-                failureDetail: events.redactText(failureDetail(cause)),
-                durationMs: (yield* Clock.currentTimeMillis) - startedAt,
-                timestamp: yield* DateTime.now,
-              }),
-            );
-          }),
-        ),
-      );
+            ),
+          )
+        : run;
+      return yield* withTransferEvents(events, spec, lockedRun);
     }),
-    transferStream: (spec) =>
+    prepareServiceTransfer: (input) =>
+      prepareServiceTransfer(
+        {
+          selectedProvider,
+          events,
+          transferStagingDir: persistence.paths.transferStagingDir,
+          privateFileAccess: persistence.privateFileAccess,
+        },
+        input,
+      ),
+    transferWithProgress: (spec) =>
       Stream.concat(
         Stream.make({ phase: "started" as const, transferredBytes: 0 }),
         Stream.unwrap(
@@ -1110,7 +1077,95 @@ export const makeDataMoverService = (
             ),
         ),
       ),
-    snapshot: Effect.fn("DataMover.snapshot")(function* (store, opts) {
+    // Source bytes for a caller-owned sink: success is source EOF + clean producer exit, not sink receipt.
+    read: (from) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const startedAt = yield* Clock.currentTimeMillis;
+          const fromEndpoint = events.redactText(endpointName(from));
+          const toEndpoint = events.redactText("stream");
+          const app = appFromEndpoint(from);
+          const service = serviceFromEndpoint(from);
+          const publishFailure = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
+            yield* events.publish(
+              PostDataTransferEvent.make({
+                eventName: "post-data-transfer",
+                fromEndpoint,
+                toEndpoint,
+                outcome: "failure",
+                accelerated: false,
+                failureDetail: events.redactText(failureDetail(cause)),
+                durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+                timestamp: yield* DateTime.now,
+              }),
+            );
+          });
+          yield* events.publish(
+            PreDataTransferEvent.make({
+              eventName: "pre-data-transfer",
+              fromEndpoint,
+              toEndpoint,
+              ...(app === undefined ? {} : { app }),
+              ...(service === undefined ? {} : { service }),
+              timestamp: yield* DateTime.now,
+            }),
+          );
+          yield* validateHostEndpoints({ from, to: { _tag: "stream" } }, persistence.paths.scratchDir).pipe(
+            Effect.tapCause(publishFailure),
+          );
+          let sizeBytes = 0;
+          let reachedEnd = false;
+          // The source gets its own scope, and the outcome is published from the outermost exit, so
+          // producer cleanup has finished first. An early stop (EOF never reached) counts as a failure.
+          const source =
+            from._tag === "volume"
+              ? Stream.unwrap(
+                  Effect.map(selectedProvider, (provider) =>
+                    streamUnderVolumeLock({
+                      provider,
+                      ref: { app: from.app, store: from.store },
+                      stateStore: persistence.stateStore,
+                      stream: streamFromProvider(provider, from),
+                    }),
+                  ),
+                )
+              : streamFromEndpoint(selectedProvider, from);
+          return Stream.scoped(
+            source.pipe(
+              Stream.tap((chunk) =>
+                Effect.sync(() => {
+                  sizeBytes += chunk.byteLength;
+                }),
+              ),
+              Stream.onEnd(
+                Effect.sync(() => {
+                  reachedEnd = true;
+                }),
+              ),
+            ),
+          ).pipe(
+            Stream.onExit((exit) =>
+              Exit.isSuccess(exit) && reachedEnd
+                ? Effect.gen(function* () {
+                    yield* events.publish(
+                      PostDataTransferEvent.make({
+                        eventName: "post-data-transfer",
+                        fromEndpoint,
+                        toEndpoint,
+                        outcome: "success",
+                        accelerated: false,
+                        sizeBytes,
+                        durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+                        timestamp: yield* DateTime.now,
+                      }),
+                    );
+                  })
+                : publishFailure(Exit.isFailure(exit) ? exit.cause : Cause.interrupt()),
+            ),
+          );
+        }),
+      ),
+    snapshot: Effect.fn("DataMover.snapshot")(function* (store, opts, onCommit) {
       const provider = yield* selectedProvider;
       if (opts?.volumeSnapshot === "native" && provider.capabilities.volumeSnapshot !== "native") {
         return yield* Effect.fail(
@@ -1123,186 +1178,209 @@ export const makeDataMoverService = (
           }),
         );
       }
+      // An archive from a macOS or Windows machine crosses the VM boundary, where its cost is unmeasured.
+      const imageByDefault =
+        provider.capabilities.volumeArchive !== true ||
+        (hostPlatformFamily(provider.platform) !== "linux" && opts?.format === undefined);
+      const useNative =
+        opts?.volumeSnapshot === "native" ||
+        (opts?.volumeSnapshot !== "copy" &&
+          provider.capabilities.volumeSnapshot === "native" &&
+          imageByDefault);
+      const format = opts?.format ?? "tar.zst";
+      const volumeLock = yield* volumeLockRequestFor(provider, store);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
       let rollbackArchive: string | undefined;
       let sidecarCommitted = false;
-      return yield* Effect.scoped(
-        Effect.gen(function* () {
-          // Best-effort: a native image this misses is reclaimed by orphan GC after its grace period.
-          yield* Effect.addFinalizer(() =>
-            Effect.gen(function* () {
-              if (sidecarCommitted) return;
-              if (rollbackNative !== undefined)
-                yield* Effect.scoped(provider.removeVolumeSnapshot(rollbackNative));
-              if (rollbackArchive !== undefined) yield* removeSnapshotArchive(rollbackArchive);
-            }).pipe(
-              Effect.catchCause((cause) => Effect.logWarning("Snapshot rollback did not complete.", cause)),
-            ),
-          );
-          yield* events.publish(
-            PreVolumeSnapshotEvent.make({
-              eventName: "pre-volume-snapshot",
-              volume: store,
-              ...(opts?.format === undefined ? {} : { format: opts.format }),
-              timestamp: yield* DateTime.now,
-            }),
-          );
-          const createdAt = yield* DateTime.now;
-          const sources = yield* provider
-            .listVolumes({ app: store.app, store: store.store })
-            .pipe(Effect.mapError((cause) => providerFailure("listVolumes", cause)));
-          const { source, owner: sourceOwner } = yield* snapshotSourceOwner(sources, store, snapshotId);
-          const owner = {
-            ...sourceOwner,
-            ...(opts?.repoGroupKey === undefined ? {} : { repoGroupKey: opts.repoGroupKey }),
-          };
-          if (opts?.metadata !== undefined && !matchesSnapshotSource(source, opts.metadata, owner)) {
-            return yield* Effect.fail(
-              new SnapshotOwnershipError({
-                message: "Physical snapshot source identity changed before creation.",
-                snapshotId,
-                sourceVolumeInstanceId: opts.metadata.volumeInstanceId,
-                ...(physicalVolumeGeneration(source) === undefined
-                  ? {}
-                  : { targetVolumeInstanceId: physicalVolumeGeneration(source) }),
-                remediation: "Re-observe the database volume and retry the snapshot operation.",
-              }),
-            );
-          }
-          const useNative =
-            opts?.volumeSnapshot === "native" ||
-            (opts?.volumeSnapshot !== "copy" && provider.capabilities.volumeSnapshot === "native");
-          const format = opts?.format ?? "tar";
-          const archivePath = yield* snapshotArchivePath(persistence.paths, {
-            owner,
-            store,
-            id: snapshotId,
-            format,
-          });
-          const storeIdentity = yield* snapshotStoreIdentity(persistence);
-          const native: VolumeSnapshotRef | undefined = useNative
-            ? yield* Effect.uninterruptibleMask((restore) =>
-                restore(
-                  provider.snapshotVolume({
-                    volume: store,
-                    snapshotId,
-                    ...(opts?.label === undefined ? {} : { label: opts.label }),
-                    labels: {
-                      ...opts?.labels,
-                      [SNAPSHOT_STORE_LABEL]: storeIdentity,
-                      [APP_ROOT_LABEL]: owner.appRoot,
-                    },
-                  }),
-                ).pipe(
-                  Effect.tap((ref) =>
-                    Effect.sync(() => {
-                      rollbackNative = ref;
-                    }),
-                  ),
-                  Effect.mapError((cause) => providerFailure("snapshotVolume", cause)),
-                ),
-              )
-            : undefined;
-          if (native === undefined) rollbackArchive = archivePath;
-          const copyResult =
-            native === undefined
-              ? yield* writeStreamToEndpoint(
-                  selectedProvider,
-                  {
-                    from: { _tag: "volume", app: store.app, store: store.store },
-                    to: {
-                      _tag: "hostArchive",
-                      path: absolutePath(archivePath),
-                      format,
-                    },
-                    overwrite: true,
-                  },
-                  streamFromEndpoint(selectedProvider, {
-                    _tag: "volume",
-                    app: store.app,
-                    store: store.store,
-                  }),
-                  persistence.paths.scratchDir,
-                )
-              : undefined;
-          const archiveIntegrity =
-            copyResult === undefined
-              ? undefined
-              : yield* collectVerifiedStream({
-                  body: byteStreamFromHost(archivePath),
-                }).pipe(
-                  Effect.mapError((error) =>
-                    error instanceof VerifiedStreamError
-                      ? mapVerifiedError(error, {
-                          from: { _tag: "volume", app: store.app, store: store.store },
-                          to: {
-                            _tag: "hostArchive",
-                            path: absolutePath(archivePath),
-                            format,
-                          },
-                        })
-                      : error,
-                  ),
-                );
-          const digest = native?.digest ?? archiveIntegrity?.sha256;
-          const sizeBytes = native?.sizeBytes ?? archiveIntegrity?.sizeBytes;
-          if (digest === undefined || sizeBytes === undefined) {
-            return yield* Effect.fail(
-              new DataTransferError({
-                message: "Snapshot provider did not return immutable artifact integrity.",
-                operation: "snapshot",
-                remediation: "Retry after checking provider snapshot support with `lando doctor`.",
-              }),
-            );
-          }
-          const info: SnapshotInfo = {
-            owner,
-            id: snapshotId,
-            store,
-            digest,
-            sizeBytes,
-            createdAt,
-            ...(native === undefined ? { format } : { native }),
-            ...(opts?.label === undefined ? {} : { label: opts.label }),
-            ...(opts?.labels === undefined ? {} : { labels: opts.labels }),
-            ...(opts?.metadata === undefined ? {} : { metadata: opts.metadata }),
-          };
-          const bucket = yield* openSnapshot(persistence, snapshotHandle(info));
-          // The sidecar is the commit point. The write runs uninterruptibly so its outcome is
-          // observable; after a failure, the sidecar's presence decides whether data was committed
-          // (keep the artifact) or not (roll it back). An unknown answer keeps the artifact.
-          yield* Effect.uninterruptible(
-            bucket.set(info).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  sidecarCommitted = true;
-                }),
-              ),
-              Effect.tapError(() =>
-                bucket.exists.pipe(
-                  Effect.catch(() => Effect.succeed(true)),
-                  Effect.tap((committed) =>
-                    Effect.sync(() => {
-                      sidecarCommitted = committed;
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ).pipe(Effect.mapError((cause) => stateFailure("write-sidecar", cause)));
-          yield* events.publish(
-            PostVolumeSnapshotEvent.make({
-              eventName: "post-volume-snapshot",
-              volume: store,
+      const capture = Effect.gen(function* () {
+        yield* events.publish(
+          PreVolumeSnapshotEvent.make({
+            eventName: "pre-volume-snapshot",
+            volume: store,
+            ...(useNative ? {} : { format }),
+            timestamp: yield* DateTime.now,
+          }),
+        );
+        const createdAt = yield* DateTime.now;
+        const sources = yield* provider
+          .listVolumes({ app: store.app, store: store.store })
+          .pipe(mapFailures((cause) => providerFailure("listVolumes", cause)));
+        const { source, owner: sourceOwner } = yield* snapshotSourceOwner(sources, store, snapshotId);
+        const owner = {
+          ...sourceOwner,
+          ...(opts?.repoGroupKey === undefined ? {} : { repoGroupKey: opts.repoGroupKey }),
+        };
+        if (opts?.metadata !== undefined && !matchesSnapshotSource(source, opts.metadata, owner)) {
+          return yield* Effect.fail(
+            new SnapshotOwnershipError({
+              message: "Physical snapshot source identity changed before creation.",
               snapshotId,
-              outcome: "success",
-              timestamp: yield* DateTime.now,
+              sourceVolumeInstanceId: opts.metadata.volumeInstanceId ?? "unknown",
+              ...(physicalVolumeGeneration(source) === undefined
+                ? {}
+                : { targetVolumeInstanceId: physicalVolumeGeneration(source) }),
+              remediation: "Re-observe the database volume and retry the snapshot operation.",
             }),
           );
-          return snapshotHandle(info);
-        }),
-      ).pipe(
+        }
+        const captureStore = { ownerKey: owner.ownerKey, store: store.store };
+        // The rollback runs inside the capture lock: until it ends or the sidecar exists, nothing on
+        // disk tells this archive from an abandoned one.
+        const captureLocked = (lock: SnapshotCaptureLock) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              // Best-effort: a native image this misses is reclaimed by orphan GC after its grace period.
+              yield* Effect.addFinalizer(() =>
+                Effect.gen(function* () {
+                  if (sidecarCommitted) return;
+                  if (rollbackNative !== undefined)
+                    yield* Effect.scoped(provider.removeVolumeSnapshot(rollbackNative));
+                  if (rollbackArchive !== undefined) yield* removeSnapshotArchive(rollbackArchive);
+                }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Snapshot rollback did not complete.", cause),
+                  ),
+                ),
+              );
+              const archivePath = yield* snapshotArchivePath(persistence.paths, {
+                owner,
+                store,
+                id: snapshotId,
+                format,
+              });
+              yield* reclaimAbandonedCaptures(persistence, lock);
+              const storeIdentity = yield* snapshotStoreIdentity(persistence);
+              const sourceGeneration = physicalVolumeGeneration(source);
+              const native: VolumeSnapshotRef | undefined = useNative
+                ? yield* Effect.uninterruptibleMask((restore) =>
+                    restore(
+                      provider.snapshotVolume({
+                        volume: store,
+                        snapshotId,
+                        ...(opts?.label === undefined ? {} : { label: opts.label }),
+                        labels: {
+                          ...opts?.labels,
+                          [SNAPSHOT_STORE_LABEL]: storeIdentity,
+                          [APP_ROOT_LABEL]: owner.appRoot,
+                        },
+                      }),
+                    ).pipe(
+                      Effect.tap((ref) =>
+                        Effect.sync(() => {
+                          rollbackNative = ref;
+                        }),
+                      ),
+                      mapFailures((cause) => providerFailure("snapshotVolume", cause)),
+                    ),
+                  )
+                : undefined;
+              if (native === undefined) rollbackArchive = archivePath;
+              const sourceEndpoint = { _tag: "volume" as const, app: store.app, store: store.store };
+              const tree = streamFromEndpoint(selectedProvider, sourceEndpoint);
+              const storedArchive =
+                native === undefined
+                  ? yield* persistVerifiedStream({
+                      body: format === "tar" ? tree : encodeCompressionStream(tree, format, archivePath),
+                      destinationPath: archivePath,
+                      ...ownerOnlyWrite(persistence.privateFileAccess),
+                    }).pipe(
+                      mapFailures((error) =>
+                        error instanceof VerifiedStreamError
+                          ? error.cause instanceof PrivateFileAccessError
+                            ? snapshotAccessFailure(error.cause, sourceEndpoint, archivePath)
+                            : error.reason === "persist" && error.cause instanceof FileIoError
+                              ? snapshotWriteFailure(error.cause, sourceEndpoint, archivePath)
+                              : mapVerifiedError(error, {
+                                  from: sourceEndpoint,
+                                  to: {
+                                    _tag: "hostArchive",
+                                    path: absolutePath(archivePath),
+                                    format,
+                                  },
+                                })
+                          : error,
+                      ),
+                    )
+                  : undefined;
+              const digest = native?.digest ?? storedArchive?.sha256;
+              const sizeBytes = native?.sizeBytes ?? storedArchive?.sizeBytes;
+              if (digest === undefined || sizeBytes === undefined) {
+                return yield* Effect.fail(
+                  new DataTransferError({
+                    message: "Snapshot provider did not return immutable artifact integrity.",
+                    operation: "snapshot",
+                    remediation: "Retry after checking provider snapshot support with `lando doctor`.",
+                  }),
+                );
+              }
+              const info: SnapshotInfo = {
+                owner,
+                id: snapshotId,
+                store,
+                digest,
+                sizeBytes,
+                createdAt,
+                ...(native === undefined ? { format } : { native }),
+                ...(opts?.label === undefined ? {} : { label: opts.label }),
+                ...(opts?.labels === undefined ? {} : { labels: opts.labels }),
+                ...(opts?.metadata === undefined ? {} : { metadata: opts.metadata }),
+                ...(sourceGeneration === undefined ? {} : { sourceVolumeGeneration: sourceGeneration }),
+              };
+              const handle = snapshotHandle(info);
+              const bucket = yield* openSnapshot(persistence, handle);
+              // The sidecar is the commit point. The write runs uninterruptibly so its outcome is
+              // observable; after a failure, the sidecar's presence decides whether data was committed
+              // (keep the artifact) or not (roll it back). An unknown answer keeps the artifact.
+              yield* Effect.uninterruptible(
+                bucket.set(info).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      sidecarCommitted = true;
+                      onCommit?.(handle);
+                    }),
+                  ),
+                  Effect.tapError(() =>
+                    bucket.exists.pipe(
+                      Effect.catch(() => Effect.succeed(true)),
+                      Effect.tap((committed) =>
+                        Effect.sync(() => {
+                          sidecarCommitted = committed;
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ).pipe(
+                mapFailures((cause) =>
+                  cause.reason === "io"
+                    ? snapshotWriteFailure(
+                        safeFileIoError("persist", cause.path ?? archivePath, cause.cause),
+                        sourceEndpoint,
+                        archivePath,
+                      )
+                    : stateFailure("write-sidecar", cause),
+                ),
+              );
+              return handle;
+            }),
+          );
+        const handle = yield* withSnapshotCaptureLock(
+          persistence.stateStore,
+          captureStore,
+          captureLocked,
+        ).pipe(mapFailures(captureLockFailure));
+        yield* events.publish(
+          PostVolumeSnapshotEvent.make({
+            eventName: "post-volume-snapshot",
+            volume: store,
+            snapshotId,
+            outcome: "success",
+            timestamp: yield* DateTime.now,
+          }),
+        );
+        return handle;
+      }).pipe(
         Effect.tapCause(
           Effect.fnUntraced(function* (cause) {
             yield* events.publish(
@@ -1318,8 +1396,28 @@ export const makeDataMoverService = (
           }),
         ),
       );
+      return yield* mapLockFailure(withVolumeTransactionLock(persistence.stateStore, volumeLock, capture));
     }),
-    restore: Effect.fn("DataMover.restore")(function* (handle, store, opts) {
+    restore: Effect.fn("DataMover.restore")(function* <E = never, R = never>(
+      handle: SnapshotHandle,
+      store: VolumeRef,
+      opts?: SnapshotRestoreOptions & {
+        readonly beforeCommit?: Effect.Effect<void, E, R>;
+        readonly onCommit?: () => void;
+      },
+    ) {
+      type CallerBeforeCommitFailure = {
+        readonly _tag: "CallerBeforeCommitFailure";
+        readonly error: E;
+      };
+      const callerBeforeCommit: Effect.Effect<void, CallerBeforeCommitFailure, R> =
+        opts?.beforeCommit === undefined
+          ? Effect.void
+          : opts.beforeCommit.pipe(
+              mapFailures(
+                (error): CallerBeforeCommitFailure => ({ _tag: "CallerBeforeCommitFailure", error }),
+              ),
+            );
       const provider = yield* selectedProvider;
       const info = yield* findSnapshotInfo(persistence, handle);
       if (info.native !== undefined && info.native.provider !== provider.id) {
@@ -1332,113 +1430,230 @@ export const makeDataMoverService = (
           }),
         );
       }
-      const targets = yield* provider
-        .listVolumes({ app: store.app, store: store.store })
-        .pipe(Effect.mapError((cause) => providerFailure("listVolumes", cause)));
-      const target = targets.find(
-        (candidate) => candidate.ref.app === store.app && candidate.ref.store === store.store,
-      );
-      yield* requireSnapshotTargetOwner(info, target);
-      if (info.native === undefined) {
-        const archivePath = yield* snapshotArchivePath(persistence.paths, info);
-        if (info.metadata !== undefined || opts?.mode === "seed") {
-          if (opts?.mode === "seed") {
-            yield* requireSnapshotSeedTarget(persistence.stateStore, info, { volume: target, store });
-          } else if (
-            info.metadata !== undefined &&
-            !matchesSnapshotSource(target, info.metadata, info.owner)
-          ) {
-            return yield* Effect.fail(
-              new SnapshotOwnershipError({
-                message: "Physical snapshot ownership does not match the target volume instance.",
-                snapshotId: info.id,
-                sourceVolumeInstanceId: info.metadata.volumeInstanceId,
-                ...(physicalVolumeGeneration(target) === undefined
-                  ? {}
-                  : { targetVolumeInstanceId: physicalVolumeGeneration(target) }),
-                remediation:
-                  "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
-              }),
-            );
-          }
-        }
-        const staged = yield* stageVerifiedStream({
-          body: byteStreamFromHost(archivePath),
-          scratchDir: persistence.paths.scratchDir,
-          prefix: "snapshot",
-          expectedSha256: info.digest,
-          expectedSizeBytes: info.sizeBytes,
-        }).pipe(
-          Effect.mapError((error) =>
-            error instanceof VerifiedStreamError
-              ? mapVerifiedError(error, {
-                  from: {
-                    _tag: "hostArchive",
-                    path: absolutePath(archivePath),
-                    format: info.format ?? "tar",
-                  },
-                  to: { _tag: "volume", app: store.app, store: store.store },
-                })
-              : error,
+      if (
+        info.sourceVolumeGeneration !== undefined &&
+        info.metadata?.volumeInstanceId !== undefined &&
+        info.sourceVolumeGeneration !== info.metadata.volumeInstanceId
+      ) {
+        return yield* Effect.fail(
+          new SnapshotOwnershipError({
+            message: "The snapshot records conflicting physical source volume generations.",
+            snapshotId: info.id,
+            sourceVolumeInstanceId: info.sourceVolumeGeneration,
+            targetVolumeInstanceId: info.metadata.volumeInstanceId,
+            remediation:
+              "Use a logical export and import; this snapshot cannot prove which physical volume it came from.",
+          }),
+        );
+      }
+      const recordedGeneration = info.sourceVolumeGeneration ?? info.metadata?.volumeInstanceId;
+      const observeTarget = () =>
+        provider.listVolumes({ app: store.app, store: store.store }).pipe(
+          mapFailures((cause) => providerFailure("listVolumes", cause)),
+          Effect.map((volumes) =>
+            volumes.find(
+              (candidate) => candidate.ref.app === store.app && candidate.ref.store === store.store,
+            ),
           ),
         );
-        return yield* writeStreamToEndpoint(
-          selectedProvider,
-          {
-            from: {
-              _tag: "hostArchive",
-              path: absolutePath(archivePath),
-              format: info.format ?? "tar",
-            },
-            to: { _tag: "volume", app: store.app, store: store.store },
-            overwrite: true,
-          },
-          streamFromEndpoint(selectedProvider, {
-            _tag: "hostArchive",
-            path: absolutePath(staged.path),
-            format: info.format ?? "tar",
-          }),
-          persistence.paths.scratchDir,
-        ).pipe(Effect.asVoid);
+      const target = yield* observeTarget();
+      yield* requireSnapshotTargetOwner(info, target);
+      const volumeLock = yield* volumeLockRequestFor(provider, store);
+
+      if (info.native === undefined) {
+        const archiveFormat = info.format ?? "tar";
+        const archivePath = yield* snapshotArchivePath(persistence.paths, info);
+        if (provider.capabilities.volumeArchive !== true) {
+          return yield* failUnsupported(
+            { _tag: "hostArchive", path: absolutePath(archivePath), format: archiveFormat },
+            { _tag: "volume", app: store.app, store: store.store },
+            "typed volume archives are unavailable",
+          );
+        }
+        yield* requireCopyRestoreTarget({
+          persistence,
+          info,
+          target,
+          store,
+          mode: opts?.mode,
+        });
+        yield* mapLockFailure(
+          withVolumeTransactionLock(
+            persistence.stateStore,
+            volumeLock,
+            Effect.gen(function* () {
+              const tap = archiveTap();
+              const archived = tap.stream(byteStreamFromHost(archivePath));
+              yield* publishArchive<
+                | DataTransferError
+                | ArchiveFormatError
+                | DataChecksumMismatchError
+                | SnapshotOwnershipError
+                | CallerBeforeCommitFailure,
+                Scope.Scope | R
+              >(
+                {
+                  stateStore: persistence.stateStore,
+                  provider,
+                  operation: "restore-archive",
+                  snapshotId: info.id,
+                  onCommit: opts?.onCommit,
+                },
+                {
+                  target: store,
+                  archive:
+                    archiveFormat === "tar"
+                      ? archived
+                      : decodeCompressionStream(archived, archiveFormat, archivePath),
+                  beforeCommit: Effect.gen(function* () {
+                    const captured = tap.result();
+                    if (captured.sha256 !== info.digest || captured.sizeBytes !== info.sizeBytes) {
+                      return yield* Effect.fail(
+                        new DataChecksumMismatchError({
+                          message: "The snapshot archive no longer matches its recorded digest and size.",
+                          expectedSha256: info.digest,
+                          actualSha256: captured.sha256,
+                          archivePath,
+                          snapshotId: info.id,
+                          remediation:
+                            "Remove the damaged snapshot archive and take a new snapshot; verification cannot be skipped.",
+                        }),
+                      );
+                    }
+                    // Re-observe immediately before publication so a volume replaced
+                    // while the archive was read is refused.
+                    yield* requireCopyRestoreTarget({
+                      persistence,
+                      info,
+                      target: yield* observeTarget(),
+                      store,
+                      mode: opts?.mode,
+                    });
+                    yield* callerBeforeCommit;
+                  }),
+                },
+              ).pipe(
+                mapFailures((cause) =>
+                  cause._tag === "CallerBeforeCommitFailure"
+                    ? cause
+                    : isProviderError(cause)
+                      ? providerFailure("importVolume", cause)
+                      : cause,
+                ),
+              );
+            }),
+          ),
+        ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
+        return;
       }
+
+      const nativeSnapshot = info.native;
       const targetGeneration = physicalVolumeGeneration(target);
-      if (opts?.mode === "seed") {
-        yield* requireSnapshotSeedTarget(persistence.stateStore, info, { volume: target, store });
-      }
       if (targetGeneration === undefined) {
         return yield* Effect.fail(
           new SnapshotOwnershipError({
             message: "Physical restore target identity is unknown.",
             snapshotId: info.id,
-            sourceVolumeInstanceId: info.metadata?.volumeInstanceId ?? "unknown",
+            sourceVolumeInstanceId: recordedGeneration ?? "unknown",
             remediation: "Use a logical export and import when the target volume identity cannot be proven.",
           }),
         );
       }
-      if (info.metadata !== undefined) {
-        if (opts?.mode !== "seed" && !matchesSnapshotSource(target, info.metadata, info.owner)) {
+      if (opts?.mode !== "seed") {
+        if (info.metadata !== undefined && !matchesSnapshotSource(target, info.metadata, info.owner)) {
           return yield* Effect.fail(
             new SnapshotOwnershipError({
               message: "Physical snapshot ownership does not match the target volume instance.",
               snapshotId: info.id,
-              sourceVolumeInstanceId: info.metadata.volumeInstanceId,
-              ...(physicalVolumeGeneration(target) === undefined
-                ? {}
-                : { targetVolumeInstanceId: physicalVolumeGeneration(target) }),
+              sourceVolumeInstanceId: info.metadata.volumeInstanceId ?? "unknown",
+              targetVolumeInstanceId: targetGeneration,
+              remediation:
+                "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
+            }),
+          );
+        }
+        if (recordedGeneration === undefined) {
+          return yield* Effect.fail(
+            new SnapshotOwnershipError({
+              message: "The snapshot does not record its physical source volume generation.",
+              snapshotId: info.id,
+              sourceVolumeInstanceId: "unknown",
+              targetVolumeInstanceId: targetGeneration,
+              remediation:
+                "Seed a fresh volume or use a logical export and import; this snapshot cannot be restored physically.",
+            }),
+          );
+        }
+        if (recordedGeneration !== targetGeneration) {
+          return yield* Effect.fail(
+            new SnapshotOwnershipError({
+              message: "Physical restore target generation does not match the snapshot's source generation.",
+              snapshotId: info.id,
+              sourceVolumeInstanceId: recordedGeneration,
+              targetVolumeInstanceId: targetGeneration,
               remediation:
                 "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
             }),
           );
         }
       }
-      return yield* provider
-        .restoreVolume({
-          snapshot: info.native,
-          target: store,
-          expectedTargetGeneration: targetGeneration,
-          overwrite: true,
-        })
-        .pipe(Effect.mapError((cause) => providerFailure("restoreVolume", cause)));
+      const seedAdmission = requireSnapshotSeedTarget(persistence.stateStore, info, {
+        volume: target,
+        store,
+      });
+      // Re-observe immediately before publication so a volume replaced while the snapshot
+      // was staged is refused here, not only by the provider's generation check.
+      const targetStillCurrent = Effect.gen(function* () {
+        const current = yield* observeTarget();
+        yield* requireSnapshotTargetOwner(info, current);
+        const currentGeneration = physicalVolumeGeneration(current);
+        if (currentGeneration !== targetGeneration) {
+          return yield* Effect.fail(
+            new SnapshotOwnershipError({
+              message: "The restore target volume was replaced while the snapshot was staged.",
+              snapshotId: info.id,
+              sourceVolumeInstanceId: targetGeneration,
+              ...(currentGeneration === undefined ? {} : { targetVolumeInstanceId: currentGeneration }),
+              remediation: "Retry the restore against the current volume.",
+            }),
+          );
+        }
+      });
+      const callerContext = yield* Effect.context<R>();
+      yield* mapLockFailure(
+        withVolumeTransactionLock(
+          persistence.stateStore,
+          volumeLock,
+          Effect.gen(function* () {
+            if (opts?.mode === "seed") yield* seedAdmission;
+            yield* publishNativeSnapshot(
+              {
+                stateStore: persistence.stateStore,
+                provider,
+                snapshotId: info.id,
+                onCommit: opts?.onCommit,
+              },
+              {
+                snapshot: nativeSnapshot,
+                target: store,
+                expectedTargetGeneration: targetGeneration,
+                overwrite: true,
+              },
+              (opts?.mode === "seed" ? seedAdmission : targetStillCurrent).pipe(
+                Effect.andThen(callerBeforeCommit.pipe(Effect.provideContext(callerContext))),
+              ),
+            ).pipe(
+              mapFailures((cause) =>
+                cause._tag === "CallerBeforeCommitFailure"
+                  ? cause
+                  : isProviderError(cause)
+                    ? providerFailure("restoreVolume", cause)
+                    : cause,
+              ),
+            );
+          }),
+        ),
+      ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
     }),
     listSnapshots: Effect.fn("DataMover.listSnapshots")((filter) => listSnapshotInfos(persistence, filter)),
     resolveSnapshot: Effect.fn("DataMover.resolveSnapshot")((reference, scope) =>
@@ -1472,11 +1687,7 @@ export const makeDataMoverService = (
           }
           const retained = new Set(policy.retainSnapshotIds?.map(String));
           return [...infos]
-            .filter((info) => {
-              const manual =
-                info.metadata?.recoveryReason === undefined || info.metadata.recoveryReason === "manual";
-              return policy.recovery === true ? !manual : manual;
-            })
+            .filter((info) => snapshotInPruneBucket(info, policy.recovery === true, policy.includeUpgrade))
             .sort(
               (left, right) =>
                 Number(retained.has(String(right.id))) - Number(retained.has(String(left.id))) ||
@@ -1495,44 +1706,82 @@ export const makeDataMoverService = (
     ),
   });
 
-export const layer: Layer.Layer<
+export const layerWithPrivateFileAccess: Layer.Layer<
   DataMover,
   never,
-  RuntimeProviderRegistry | PathsService | StateStore | EventService | RedactionService
+  | RuntimeProviderRegistry
+  | PathsService
+  | StateStore
+  | EventService
+  | RedactionService
+  | PrivateFileAccessService
 > = Layer.suspend(() =>
   Layer.effect(
     DataMover,
     Effect.gen(function* () {
       const paths = yield* PathsService;
       const stateStore = yield* StateStore;
+      const privateFileAccess = yield* PrivateFileAccessService;
       const providerRegistry = yield* RuntimeProviderRegistry;
       const eventService = yield* Effect.serviceOption(EventService);
       const redaction = yield* Effect.serviceOption(RedactionService);
       const events = yield* makeEvents(eventService, redaction);
-      const persistence = { paths, stateStore, providerRegistry };
-      const service = (app?: import("@lando/sdk/schema").AppId, providerId?: ProviderId) => {
+      const persistence = { paths, stateStore, providerRegistry, privateFileAccess };
+      const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlanBase | undefined) => {
+        const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [record] });
+        return mismatch === undefined ? Effect.void : Effect.fail(mismatch);
+      };
+      const service = (target?: DataEndpoint | VolumeRef, providerId?: ProviderId) => {
+        const app =
+          target === undefined ? undefined : "_tag" in target ? appFromEndpoint(target) : target.app;
+        const volume = target !== undefined && (!("_tag" in target) || target._tag === "volume");
         const selected = Effect.gen(function* () {
           // Explicit call-time bindings come from operations that already selected
           // their provider. The bootstrap placeholder is never a selection.
           const supplied = yield* Effect.serviceOption(RuntimeProvider);
-          if (Option.isSome(supplied) && supplied.value.id !== "stub") return supplied.value;
-          if (app === undefined) return yield* providerRegistry.select(providerId);
-          const inspectAppliedPlans = (id: ProviderId) =>
-            providerRegistry
-              .select(id)
-              .pipe(Effect.flatMap((candidate) => candidate.appliedPlans ?? Effect.succeed([])));
+          const bound = Option.isSome(supplied) && supplied.value.id !== "stub" ? supplied.value : undefined;
+          if (app === undefined) return bound ?? (yield* providerRegistry.select(providerId));
+          if (bound !== undefined && !volume) {
+            const recorded = yield* providerRegistry.readAppliedPlanStrict({
+              id: app,
+              provider: ProviderId.make(bound.id),
+            });
+            yield* refuseForeignEngine(bound, recorded);
+            return bound;
+          }
+          const inspectAppliedPlans = providerRegistry.appliedStateInventory;
           // The first provider that could not be inspected keeps its own tag and remediation.
           let uninspected: Effect.Error<ReturnType<typeof inspectAppliedPlans>> | undefined;
-          for (const id of yield* providerRegistry.list) {
+          const scope = bound === undefined ? providerId : ProviderId.make(bound.id);
+          for (const id of scope === undefined ? yield* providerRegistry.list : [scope]) {
             const inspected = yield* Effect.result(inspectAppliedPlans(id));
-            if (inspected._tag === "Failure") {
+            if (Result.isFailure(inspected)) {
               uninspected ??= inspected.failure;
               continue;
             }
-            const plan = inspected.success.find((plan) => plan.id === app);
-            if (plan !== undefined) return yield* providerRegistry.select(plan);
+            const plan: AppPlanBase | undefined = inspected.success.plans.find(
+              (plan) => plan.provider === id && (volume ? planDataId(plan) : plan.id) === app,
+            );
+            if (plan !== undefined) {
+              const recorded: AppPlanBase | undefined = yield* providerRegistry.readAppliedPlanStrict(plan);
+              if (
+                recorded !== undefined &&
+                recorded.provider === id &&
+                (volume ? planDataId(recorded) : recorded.id) === app
+              ) {
+                const provider = bound ?? (yield* providerRegistry.select(recorded));
+                yield* refuseForeignEngine(provider, recorded);
+                return provider;
+              }
+            }
+            // A protected receipt can't reveal whether a renamed app still owns this data ID.
+            const issue =
+              inspected.success.unreadable.find((entry) => inventoryProtectsApp(entry, app)) ??
+              (volume && bound === undefined ? inspected.success.unreadable[0] : undefined);
+            if (issue !== undefined) uninspected ??= protectedSlotError(id, issue, issue.appId ?? app);
           }
           if (uninspected !== undefined) return yield* Effect.fail(uninspected);
+          if (bound !== undefined) return bound;
           return yield* Effect.fail(
             new ProviderUnavailableError({
               providerId: "unknown",
@@ -1542,7 +1791,7 @@ export const layer: Layer.Layer<
             }),
           );
         }).pipe(
-          Effect.mapError(
+          mapFailures(
             (cause) =>
               new DataTransferError({
                 message: cause.message,
@@ -1555,14 +1804,17 @@ export const layer: Layer.Layer<
         return makeDataMoverService(selected, events, persistence);
       };
       return DataMover.of({
-        transfer: (spec) => service(appFromEndpoint(spec.from) ?? appFromEndpoint(spec.to)).transfer(spec),
+        transfer: (spec) =>
+          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transfer(spec),
+        prepareServiceTransfer: (input) => service(input.to).prepareServiceTransfer(input),
         volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
           sharedVolumeInitialization(stateStore, identity),
         ),
-        transferStream: (spec) =>
-          service(appFromEndpoint(spec.from) ?? appFromEndpoint(spec.to)).transferStream(spec),
-        snapshot: (store, opts) => service(store.app).snapshot(store, opts),
-        restore: (handle, store, opts) => service(store.app).restore(handle, store, opts),
+        transferWithProgress: (spec) =>
+          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transferWithProgress(spec),
+        read: (from) => service(from).read(from),
+        snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
+        restore: (handle, store, opts) => service(store).restore(handle, store, opts),
         listSnapshots: (filter) => service().listSnapshots(filter),
         resolveSnapshot: (reference, scope) => service().resolveSnapshot(reference, scope),
         findOrphanedSnapshots: Effect.suspend(() => service().findOrphanedSnapshots),
@@ -1574,3 +1826,5 @@ export const layer: Layer.Layer<
     }),
   ),
 );
+
+export const layer = layerWithPrivateFileAccess.pipe(Layer.provide(PrivateFileAccessService.layer));

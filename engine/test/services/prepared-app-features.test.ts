@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { declarePreparedAppFeature, prepareAppFeatures } from "../../src/services/app-feature-preparation.ts";
 import {
   type AppFeatureServiceDraft,
   applyPreparedAppFeatures,
   composeAppFeatures,
 } from "../../src/services/app-feature.ts";
+import { declarePreparedAppFeature, prepareAppFeatures } from "../../src/services/app-feature-preparation.ts";
 import { makeDraft } from "../../src/services/draft.ts";
 
 const draft = (name: string): AppFeatureServiceDraft => ({
@@ -50,14 +50,14 @@ test("prepared app selection and decoded declaration config survive changed sele
         return Object.fromEntries(
           ctx.selected.map((view) => [
             view.serviceName,
-            [{ _tag: "internal" as const, protocol: "http" as const, port: 8123 }],
+            [{ kind: "internal" as const, protocol: "http" as const, port: 8123 }],
           ]),
         );
       }),
     apply: (ctx) =>
       Effect.sync(() => {
         appliedConfig = ctx.config;
-        ctx.forEachSelected((service) => service.addEnv("SELECTED", "true"));
+        ctx.forEachMutable((service) => service.addEnv("SELECTED", "true"));
       }),
   };
   const input = {
@@ -99,8 +99,8 @@ test("direct app composer uses declarations and reuses their decoded config", as
         return true;
       }),
     ),
-    declareEndpoints: () => Effect.succeed({ web: [{ _tag: "internal", protocol: "http", port: 8123 }] }),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.addEnv("APPLIED", "yes"))),
+    declareEndpoints: () => Effect.succeed({ web: [{ kind: "internal", protocol: "http", port: 8123 }] }),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.addEnv("APPLIED", "yes"))),
   };
   await Effect.runPromise(
     composeAppFeatures({
@@ -109,7 +109,7 @@ test("direct app composer uses declarations and reuses their decoded config", as
       features: [{ id: definition.id, definition }],
     }),
   );
-  expect(service.endpoints).toEqual([{ _tag: "internal", protocol: "http", port: 8123 }]);
+  expect(service.endpoints).toEqual([{ kind: "internal", protocol: "http", port: 8123 }]);
   expect(service.environment.APPLIED).toBe("yes");
   expect(decodes).toBe(1);
 });
@@ -127,7 +127,7 @@ test("prepared app features preserve startup readiness independently of ongoing 
   const definition: AppFeatureDefinition = {
     id: "test.readiness",
     priority: 100,
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((selected) => selected.setReadiness(readiness))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((selected) => selected.setReadiness(readiness))),
   };
   // When
   await Effect.runPromise(

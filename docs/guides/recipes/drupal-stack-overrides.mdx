@@ -2,18 +2,18 @@
 id: drupal-stack-overrides
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, drupal, php, database]
+tags: [docs, recipes, drupal, php, database]
 ---
 
 # Change a Drupal stack after init
 
-`lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Edit `.lando.yml` after that, then `lando start`.
+`lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
 
-Init prompts for Drupal 10 or 11, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL, Composer, and webroot. `--yes` keeps Drupal 11, PHP 8.4, Apache, `mariadb:11.4`, Composer 2, and `web`.
+Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 ## See the generated defaults
 
-The generated Landofile is an Apache-backed `appserver` on `php:8.4`, webroot `web`, `allowOverride: true`, `composer: "2"`, a `database` service with `type: mariadb:11.4`, plus `drush` and `composer` tooling that call project-local `vendor/bin/drush` and `composer`.
+The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, webroot `web`, `allowOverride: true`, `composer: "2"`, a `database` service with `type: mariadb:11.4`, plus `drush`, `phpcs`, `phpcbf`, and `phpstan` tooling that run the project-local tools through `:drupal-local`, and `composer`.
 
 <Guide>
   <Scenario id="default-recipe-output" render>
@@ -29,132 +29,198 @@ The generated Landofile is an Apache-backed `appserver` on `php:8.4`, webroot `w
     </Step>
   </Scenario>
 
-## Pin PHP 8.1 through 8.6
+## Change PHP, the web server, the database, or the webroot
 
-Init already offers PHP 8.1 through 8.6. You can still edit `services.appserver.type` after the fact and start.
+Each init answer is an option under `recipe.options` in `.lando.yml`, with the choices init offers beside it:
 
 ```yaml
-services:
-  appserver:
-    type: php:8.1
+recipe:
+  id: drupal
+  options:
+    composer: "2" # "2" or 2.7.7
+    cron: false # true or false
+    database: mariadb:11.4 # mariadb:11.4, mysql:8.0, postgres:16 or postgres:18
+    drupal: "11" # "11" or "12"
+    php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
+    testing: false # true or false
+    webroot: web
+    webserver: apache # apache or nginx
 ```
 
-  <Scenario id="php-version-override" render>
-    <Step name="edit">
-      <UseFixture name="php-version-override" />
+Edit a value there, or set it from the command line, then restart:
+
+```sh
+lando app:config:set recipe.options.php 8.3
+lando app:config:set recipe.options.webserver nginx
+lando restart
+```
+
+What each option changes on a site that already exists:
+
+- `php` and `composer` move `appserver` to that version. Your Drupal major sets the minimum PHP: 8.3 for Drupal 11 and 8.5 for Drupal 12.
+- `webserver: nginx` runs `appserver` as PHP-FPM and adds an `edge` service on nginx. The site URL moves from `appserver` to `edge`, and `lando info` shows it after the restart.
+- `database` changes the `database` service's type. It doesn't migrate data: see [Switch the database engine](../services/switching-databases.mdx) before changing engines, and "Change versions" for [MariaDB](../services/mariadb.mdx#change-versions), [MySQL](../services/mysql.mdx#change-versions), or [PostgreSQL](../services/postgres.mdx#change-versions) before changing versions. Drupal's own `settings.php` still names the old driver until you change it.
+- `webroot` changes the directory the web server serves. Lando doesn't move your files.
+- `testing` and `cron` are `true` or `false`. See [Run Drupal tests](./drupal-testing.mdx) and [Run Drupal cron on a schedule](./drupal-workflow.mdx#run-drupal-cron-on-a-schedule).
+- `drupal` picks the major the first start scaffolds. Changing it later doesn't upgrade a site that exists; use Composer for that.
+
+A `.lando.yml` with no `variants:` block can't switch services on and off this way; see [Check whether your options are live](./recipe-options.mdx#check-whether-your-options-are-live).
+
+To adopt an existing checkout that has no Landofile yet, run `lando init . --recipe drupal --yes --answer=webroot=docroot` from the project root; start adopts the tree and leaves your files alone. Replace `docroot` with `.` or a nested path if that's where the site lives.
+
+[Change recipe options after init](./recipe-options.mdx) covers setting an option for your machine only, what a restart does to containers and data, and how to change a setting that an option adds, such as the `edge` service's.
+
+  <Scenario id="change-options" render>
+    <Step name="init">
+      <Run command="lando init . --recipe drupal --name=drupal-options --yes" />
     </Step>
-    <Step name="lint">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    <Step name="set-options">
+      <Run command="lando app:config:set recipe.options.php 8.3" />
+      <Run command="lando app:config:set recipe.options.webserver nginx" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.type, .appserver.via, .edge.type, .edge.webroot, (.appserver | has("routes")), (.edge.routes | length)]'`} expect={{ stdout: "[\"php:8.3\",\"fpm\",\"nginx\",\"web\",false,1]\n" }} />
     </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.1\"" } }} />
-    </Step>
+    <Hidden reason="Database and webroot options reach the services that read them">
+      <Step name="database-and-webroot">
+        <Run command="lando app:config:set recipe.options.database postgres:18" />
+        <Run command="lando app:config:set recipe.options.webroot docroot" />
+        <Verify command="lando app:config --format=json --jq '.result.landofile.services | [.database.type, .appserver.webroot, .edge.webroot]'" expect={{ stdout: "[\"postgres:18\",\"docroot\",\"docroot\"]\n" }} />
+        <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
-## Swap the database engine
+## Use a database version the option doesn't offer
 
-The default `database` service is `type: mariadb:11.4`. Swap `type:` to another engine or pin an image. Starting does not migrate old data.
+The `database` option covers `mariadb:11.4`, `mysql:8.0`, `postgres:16`, and `postgres:18`. For another version, set the type of the `database` service:
 
-```yaml
-services:
-  database:
-    type: mysql
-    image: mysql:8.4
+```sh
+lando app:config:set services.database.type mysql:8.4
+lando restart
+```
+
+This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. Starting the new one doesn't migrate old data.
+
+To run an image of your own, set `image` too. Lando can't tell from a custom image which client works with it, so name one with `dbClient`:
+
+```sh
+lando app:config:set services.database.type mysql
+lando app:config:set services.database.image mysql:8.4
+lando app:config:set services.appserver.dbClient mysql:8.4
 ```
 
   <Scenario id="database-image-pin" render>
-    <Step name="edit">
-      <UseFixture name="database-image-pin" />
+    <Hidden reason="The page starts from a generated Drupal app">
+      <Step name="init">
+        <Run command="lando init . --recipe drupal --name=database-image-pin --yes" />
+      </Step>
+    </Hidden>
+    <Step name="set-the-type">
+      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "mysql:8.4\n" }} />
     </Step>
-    <Step name="lint">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mysql\"[^}]*\"image\":\\s*\"mysql:8\\.4\"" } }} />
+    <Step name="set-a-custom-image">
+      <Run command="lando app:config:set services.database.type mysql" />
+      <Run command="lando app:config:set services.database.image mysql:8.4" />
+      <Run command="lando app:config:set services.appserver.dbClient mysql:8.4" />
+      <Run command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | [.database.type, .database.image, .appserver.dbClient]'" expect={{ stdout: "[\"mysql\",\"mysql:8.4\",\"mysql:8.4\"]\n" }} />
     </Step>
   </Scenario>
 
 ## Run two database services
 
-Add a second database service and put it on the appserver `dependsOn` list.
+No option adds a second database. Add the service, then make `appserver` wait for it:
 
-```yaml
-services:
-  appserver:
-    dependsOn:
-      - database
-      - database-legacy
-  database:
-    type: mariadb
-  database-legacy:
-    type: mysql
-    image: mysql:8.0
+```sh
+lando app:config:set services.database-legacy.type mysql:8.0
+lando app:config:set 'services.appserver.depends_on[+]' database-legacy
 ```
 
   <Scenario id="two-database-services" render>
-    <Step name="edit">
-      <UseFixture name="two-database-services" />
+    <Hidden reason="The page starts from a generated Drupal app">
+      <Step name="init">
+        <Run command="lando init . --recipe drupal --name=two-database-services --yes" />
+      </Step>
+    </Hidden>
+    <Step name="add-the-service">
+      <Run command="lando app:config:set services.database-legacy.type mysql:8.0" />
+      <Run command="lando app:config:set 'services.appserver.depends_on[+]' database-legacy" />
+      <Run command="lando app:config:lint" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.database.type, ."database-legacy".type, .appserver.depends_on]'`} expect={{ stdout: "[\"mariadb:11.4\",\"mysql:8.0\",[\"database\",\"database-legacy\"]]\n" }} />
     </Step>
-    <Step name="lint">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database-legacy\":\\s*\\{[^}]*\"type\":\\s*\"mysql\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dependsOn\":.*\"database-legacy\"" } }} />
-    </Step>
+    <Hidden reason="An option that adds its own dependency keeps the second database">
+      <Step name="with-testing">
+        <Run command="lando app:config:set recipe.options.testing true" />
+        <Verify command="lando app:config --format=json --jq '.result.landofile.services.appserver.depends_on'" expect={{ stdout: "[\"database\",\"database-legacy\",\"chrome\"]\n" }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
-## Set a Drush URI and move the webroot
+## Set a Drush URI
 
-The generated `drush` task gets the current app URL from `lando open --print`, including a nondefault proxy port. Set `DRUSH_OPTIONS_URI` under `services.appserver.environment` to use a specific URL instead. Include the port when the proxy uses one. Moving the webroot to `docroot` does not require changing the generated Drush task: `vendor/bin/drush` remains at the Composer project root.
+The generated `drush` and `dr` tasks get the current app URL from `lando open --print`, including a nondefault proxy port. To pin a different URL, set `DRUSH_OPTIONS_URI`:
 
-```yaml
-services:
-  appserver:
-    webroot: docroot
-    environment:
-      DRUSH_OPTIONS_URI: https://drupal-stack-overrides.lndo.site
+```sh
+lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://drupal.example.com
 ```
 
-  <Scenario id="drush-uri-webroot" render>
-    <Step name="edit">
-      <UseFixture name="drush-uri-webroot" />
+Both tools use it. `DRUPAL_URI` works the same way. If you set both, each tool keeps its own value.
+
+With `cron: true`, the cron entry in `variants:` sets `DRUSH_OPTIONS_URI` too and wins over this key. The command warns you and names the selector to set instead; [Override something an option sets](./recipe-options.mdx#override-something-an-option-sets) explains why.
+
+  <Scenario id="drush-uri" render>
+    <Hidden reason="The page starts from a generated Drupal app">
+      <Step name="init">
+        <Run command="lando init . --recipe drupal --name=drush-uri --yes" />
+      </Step>
+    </Hidden>
+    <Step name="set-the-uri">
+      <Run command="lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://drupal.example.com" />
+      <Run command="lando app:config:lint" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.appserver.environment.DRUSH_OPTIONS_URI'" expect={{ stdout: "https://drupal.example.com\n" }} />
     </Step>
-    <Step name="lint">
-      <Run command="lando app:config:lint --format=json" />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"docroot\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DRUSH_OPTIONS_URI\":\\s*\"https://drupal-stack-overrides\\.lndo\\.site\"" } }} />
-    </Step>
+    <Hidden reason="The cron entry wins over the plain key, and set warns about it">
+      <Step name="cron-wins">
+        <Run command="lando app:config:set recipe.options.cron true" />
+        <Verify command="lando app:config --format=json --jq '.result.landofile.services.appserver.environment.DRUSH_OPTIONS_URI'" expect={{ stdout: { not: { regex: "drupal\\.example\\.com" } } }} />
+        <Verify command={`lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://other.example.com --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "variants\\[2\\]\\.config\\.services\\.appserver\\.environment\\.DRUSH_OPTIONS_URI" } }} />
+        <Run command="lando app:config:set 'variants[2].config.services.appserver.environment.DRUSH_OPTIONS_URI' https://other.example.com" />
+        <Verify command="lando app:config --format=json --jq '.result.landofile.services.appserver.environment.DRUSH_OPTIONS_URI'" expect={{ stdout: "https://other.example.com\n" }} />
+      </Step>
+    </Hidden>
   </Scenario>
 
-## Bind-mount PHP and database config
+## Change PHP and database settings
 
-There is no recipe shorthand for a custom `php.ini`. Lando mounts Compose `configs:` grants read-only. You can also use `volumes:` to mount host files, as shown below. Create the files under your app's `config/` directory before starting the app. To check the planned mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
+To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). Database server options go under `cnf:` on `database` the same way. This raises MariaDB's packet limit:
 
-```yaml
-services:
-  appserver:
-    volumes:
-      - ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
-  database:
-    volumes:
-      - ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro
+```sh
+lando app:config:set services.database.cnf.max_allowed_packet 64M
 ```
+
+See [Change server settings](../services/mariadb.mdx#change-server-settings) for what `cnf:` accepts and how to read a value back from the running server.
+
+To use a whole `php.ini` of your own instead, create it in your app's `config/` directory and mount it:
+
+```sh
+lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
+```
+
+To check both before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look under `services[].mounts` for the `zzz-custom.ini` target and for `/etc/mysql/conf.d/zz-lando-settings.cnf`, the file Lando writes from `cnf:`.
 
   <Scenario id="bind-mounted-config" render>
-    <Step name="edit">
-      <UseFixture name="bind-mounted-config" />
+    <Hidden reason="The page starts from a generated app with the ini file in config/">
+      <Step name="init">
+        <Run command="lando init --recipe drupal --name=bind-mounted-config --yes" />
+        <Run command={`lando bun -e 'await Bun.write("config/custom-php.ini", "memory_limit = 512M\\n")'`} />
+      </Step>
+    </Hidden>
+    <Step name="set-database-option">
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 64M" />
+    </Step>
+    <Step name="mount">
+      <Run command="lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro" />
     </Step>
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
@@ -163,15 +229,36 @@ services:
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{.*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{.*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.database.cnf" expect={{ stdout: "{\"max_allowed_packet\":\"64M\"}\n" }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-mariadb\\.cnf\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/etc/mysql/conf\\.d/zz-lando-settings\\.cnf\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="adopt-docroot" layer="e2e" timeout={600000} render={false} reason="Serve the existing front controller from the adopted docroot">
+    <Step name="adopt">
+      <UseFixture name="existing-docroot" />
+      <Run command="lando init . --recipe drupal --name=existing-docroot --yes --answer=webroot=docroot" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"docroot\"" } }} />
+      <Verify file="existing-docroot/composer.json" expect={'{ "name": "fixture/existing-drupal" }\n'} />
+      <Verify file="existing-docroot/docroot/index.php" expect={{ regex: "^<\\?php echo \\x27existing-drupal-front-controller\\x27;\\n(?![\\s\\S])" }} />
+    </Step>
+    <Step name="serve-adopted-docroot">
+      <Run command="lando start" />
+      <Verify file="existing-docroot/composer.json" expect={'{ "name": "fixture/existing-drupal" }\n'} />
+      <Verify file="existing-docroot/docroot/index.php" expect={{ regex: "^<\\?php echo \\x27existing-drupal-front-controller\\x27;\\n(?![\\s\\S])" }} />
+      <Verify command="lando exec appserver -- test -e vendor/bin/drush" expectExit={1} />
+      <Verify command="lando exec appserver -- test -e composer.lock" expectExit={1} />
+      <Fetch url="{{route:appserver}}/" expect={{ status: 200, body: { regex: "existing-drupal-front-controller" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>
 
-A running app still needs `lando start` after these edits. The scenarios above stop at lint, the resolved config, and the planned mounts.
+Run `lando restart` to apply any of these to a running app. The checks above stop at lint, the resolved config, and the planned mounts.

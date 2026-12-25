@@ -3,18 +3,18 @@ id: version-constraint
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, landofile, config, version-constraint]
+tags: [docs, landofile, config, version-constraint]
 ---
 
 # Constrain the Lando version
 
-Set `lando:` at the top of `.lando.yml` to reject incompatible Lando binaries before the app starts. Choose a range your project supports; the following example requires Lando 4.1 or newer within major version 4, so it is not a suitable range for a project that must run on the current 4.0 development releases:
+Set `lando:` at the top of `.lando.yml` to reject incompatible Lando binaries before the app starts. Choose a range your project supports; the following example requires Lando 4.1 or newer within major version 4, so a project that must also run on 4.0 needs a lower floor:
 
 ```yaml
 lando: ">=4.1 <5"
 ```
 
-From your app directory, run `lando doctor --app --format=json` to check the declared ranges against your installed version. If they do not match, follow the repair steps below rather than bypassing the check by default.
+From your app directory, run `lando doctor --app --format=json` to check the declared ranges against your installed version. The result is in `result.checks`, in the entries whose `section` is `app-version-constraints`. If they do not match, follow the repair steps below rather than bypassing the check by default.
 
 The value supports the full npm-semver range grammar: comparators, unions
 (`||`), hyphen ranges, x-ranges, `^`, `~`, and exact versions. Prereleases
@@ -37,10 +37,12 @@ directly:
 ## Skipping the check
 
 `LANDO_SKIP_VERSION_CONSTRAINT=1` downgrades an unsatisfied valid range to a
-warning for the current invocation only. The skip does not rewrite the
-Landofile, mutate the app-plan cache, or mark the constraint satisfied. It
-applies to the current process only. `lando doctor --app` reports when the
-skip env is active and includes the same source-layer context.
+warning for the current invocation only. You get one
+`LANDO_VERSION_CONSTRAINT_SKIPPED` warning for each unsatisfied declaration,
+naming its range, where it was declared, and the version you're running. The
+skip does not rewrite the Landofile, mutate the app-plan cache, or mark the
+constraint satisfied. `lando doctor --app` reports when the skip is active and
+includes the same source-layer context in its `app-version-constraints` checks.
 
 ## Repairing a mismatch
 

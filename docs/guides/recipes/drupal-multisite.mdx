@@ -2,7 +2,7 @@
 id: drupal-multisite
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, drupal, multisite]
+tags: [docs, recipes, drupal, multisite]
 ---
 
 # Run Drupal multisite on one appserver
@@ -65,16 +65,18 @@ tooling:
   drush-site1:
     service: appserver
     cmd:
-      - vendor/bin/drush
+      - :php-local
+      - drush
       - --uri=https://site1.lndo.site
   drush-site2:
     service: appserver
     cmd:
-      - vendor/bin/drush
+      - :php-local
+      - drush
       - --uri=https://site2.lndo.site
 ```
 
-Each task supplies its site URI, so you do not need to repeat `--uri`.
+Each task supplies its site URI, so you do not need to repeat `--uri`. `:php-local` runs the project's `vendor/bin/drush` from any directory in the app; see [Resolve PHP commands](../tooling/php-command-resolution.mdx). For Drupal core's `dr`, define the same tasks with `dr` and `--url=` instead of `drush` and `--uri=`.
 
 ## Install each site
 
@@ -129,3 +131,8 @@ The fixture below declares both hostnames and Drush URI aliases. Lint and inspec
     </Step>
   </Scenario>
 </Guide>
+
+## Next
+
+- [Run the Drupal recipe](drupal-workflow.mdx)
+- [WordPress multisite](wordpress-multisite.mdx)

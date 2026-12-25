@@ -1,9 +1,11 @@
 import { basename, dirname, resolve } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { type LandofileIncludeError, LandofileParseError, causeMessage } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import type { StateBucket, StateRoot, StateStoreShape } from "@lando/sdk/services";
+import type { DurableStateRoot, StateBucket, StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { mountedEntry } from "./candidate-root.ts";
 import {
   type FragmentResult,
   type LockEntry,
@@ -64,7 +66,7 @@ const parseLockfileYaml = (content: string): { includes: Array<Record<string, un
   if (!header) throw invalidLock("Missing includes lockfile header.");
   return { includes };
 };
-const parseLockEntriesFromText = (content: string): readonly LockEntry[] => {
+export const parseLockEntriesFromText = (content: string): readonly LockEntry[] => {
   const parsed = parseLockfileYaml(content);
   const entries = Schema.decodeUnknownSync(LockEntriesSchema)(parsed.includes, { onExcessProperty: "error" });
   const sources = new Set<string>();
@@ -91,7 +93,8 @@ const renderLockfile = (entries: ReadonlyArray<LockEntry>): string => {
   lines.push("");
   return lines.join("\n");
 };
-const LockEntriesSchema = Schema.Array(
+export const INCLUDE_LOCKFILE_VERSION = 1;
+export const LockEntriesSchema = Schema.Array(
   Schema.Struct({
     source: Schema.String.check(Schema.isMinLength(1)),
     version: Schema.optionalKey(Schema.String),
@@ -103,7 +106,7 @@ const lockTextDecoder = new TextDecoder();
 const lockfileRoot = (
   appRoot: string,
   lockfilePath: string,
-): { readonly root: StateRoot; readonly key: string } => {
+): { readonly root: DurableStateRoot; readonly key: string } => {
   if (resolve(lockfilePath) === resolve(appRoot, ".lando.lock.yml"))
     return { root: { app: AbsolutePath.make(appRoot) }, key: ".lando.lock.yml" };
   return { root: { path: AbsolutePath.make(dirname(lockfilePath)) }, key: basename(lockfilePath) };
@@ -120,17 +123,18 @@ const openLockfileBucket = (
       root,
       key,
       schema: LockEntriesSchema,
-      version: 1,
+      version: INCLUDE_LOCKFILE_VERSION,
       lock: "none",
       onCorrupt: "fail",
       default: [],
+      // Custom codec is unversioned: the store never emits newer-version for this file.
       codec: {
         encode: (entries) => renderLockfile(entries),
         decode: (raw) => parseLockEntriesFromText(lockTextDecoder.decode(raw)),
       },
     })
     .pipe(
-      Effect.mapError(
+      mapFailures(
         (cause) =>
           new LandofileParseError({
             message: `Failed to open include lockfile ${lockfilePath}: ${causeMessage(cause)}`,
@@ -143,40 +147,62 @@ const openLockfileBucket = (
       ),
     );
 };
+// A candidate's pins are the lockfile it ships, never one already at its destination.
+const mountedLockEntries = (path: string): Effect.Effect<readonly LockEntry[], LandofileParseError> =>
+  Effect.try({
+    try: () => {
+      const entry = mountedEntry(path);
+      return entry?.kind === "file" ? parseLockEntriesFromText(lockTextDecoder.decode(entry.bytes)) : [];
+    },
+    catch: (cause) =>
+      new LandofileParseError({
+        message: `Include lockfile ${path} is corrupt: ${causeMessage(cause)}`,
+        filePath: path,
+        line: undefined,
+        column: undefined,
+        remediation: CORRUPT_LOCK_REMEDIATION,
+        cause,
+      }),
+  });
+
+const lockEntryMap = (entries: readonly LockEntry[] | null | undefined): ReadonlyMap<string, LockEntry> => {
+  const map = new Map<string, LockEntry>();
+  for (const entry of entries ?? []) map.set(entry.source, entry);
+  return map;
+};
+
 export const parseLockEntries = (
   stateStore: StateStoreShape | undefined,
   appRoot: string,
   path: string,
 ): Effect.Effect<ReadonlyMap<string, LockEntry>, LandofileParseError | LandofileIncludeError> =>
-  openLockfileBucket(stateStore, appRoot, path).pipe(
-    Effect.flatMap((bucket) =>
-      bucket.get.pipe(
-        Effect.mapError(
-          (cause) =>
-            new LandofileParseError({
-              // StateStoreError carries no message of its own; the codec's reason is its cause.
-              message:
-                cause.reason === "decode"
-                  ? `Include lockfile ${path} is corrupt: ${causeMessage(cause.cause)}`
-                  : `Failed to read include lockfile ${path}: ${causeMessage(cause.cause ?? cause)}`,
-              filePath: path,
-              line: undefined,
-              column: undefined,
-              remediation:
-                cause.reason === "decode"
-                  ? CORRUPT_LOCK_REMEDIATION
-                  : `Ensure the include lockfile at ${path} is readable, then retry.`,
-              cause: cause.reason === "decode" ? cause.cause : cause,
-            }),
+  mountedEntry(path) !== undefined
+    ? Effect.map(mountedLockEntries(path), lockEntryMap)
+    : openLockfileBucket(stateStore, appRoot, path).pipe(
+        Effect.flatMap((bucket) =>
+          Effect.flatMap(bucket.exists, (exists) => (exists ? bucket.get : Effect.succeed(undefined))).pipe(
+            mapFailures(
+              (cause) =>
+                new LandofileParseError({
+                  // StateStoreError carries no message of its own; the codec's reason is its cause.
+                  message:
+                    cause.reason === "decode"
+                      ? `Include lockfile ${path} is corrupt: ${causeMessage(cause.cause)}`
+                      : `Failed to read include lockfile ${path}: ${causeMessage(cause.cause ?? cause)}`,
+                  filePath: path,
+                  line: undefined,
+                  column: undefined,
+                  remediation:
+                    cause.reason === "decode"
+                      ? CORRUPT_LOCK_REMEDIATION
+                      : `Ensure the include lockfile at ${path} is readable, then retry.`,
+                  cause: cause.reason === "decode" ? cause.cause : cause,
+                }),
+            ),
+          ),
         ),
-      ),
-    ),
-    Effect.map((entries) => {
-      const map = new Map<string, LockEntry>();
-      for (const entry of entries ?? []) map.set(entry.source, entry);
-      return map;
-    }),
-  );
+        Effect.map(lockEntryMap),
+      );
 export const writeLockEntries = (
   stateStore: StateStoreShape | undefined,
   input: {
@@ -192,7 +218,8 @@ export const writeLockEntries = (
       resolve(await realpathOrSelf(dirname(input.lockfilePath)), basename(input.lockfilePath)),
     );
     yield* stateStore.withLock(
-      `landofile-include-lock:${sha256Hex(canonicalPath)}`,
+      // The key becomes one file name under operation-locks; a colon is an NTFS data-stream separator.
+      `landofile-include-lock-${sha256Hex(canonicalPath)}`,
       Effect.gen(function* () {
         const current = yield* parseLockEntries(stateStore, input.appRoot, input.lockfilePath);
         const merged = new Map(input.merge ? current : []);
@@ -202,7 +229,7 @@ export const writeLockEntries = (
       }),
     );
   }).pipe(
-    Effect.mapError((cause) =>
+    mapFailures((cause) =>
       cause instanceof LandofileParseError
         ? cause
         : includeError({
@@ -212,28 +239,21 @@ export const writeLockEntries = (
           }),
     ),
   );
-export const writeLockfileIfNeeded = (
-  ctx: ResolveContext,
-): Effect.Effect<void, LandofileIncludeError | LandofileParseError> => {
-  if (ctx.stagedLocks.size === 0) return Effect.void;
-  return writeLockEntries(ctx.stateStore, {
-    appRoot: ctx.appRoot,
-    lockfilePath: ctx.lockfilePath,
-    entries: [...ctx.stagedLocks.values()],
-    merge: true,
-  });
-};
 export const stageFragmentLock = (fragment: FragmentResult, ctx: ResolveContext): Effect.Effect<void> => {
   // readPinnedFragment already verified pinned fragments; a load keeps existing entries as written.
   if (!fragment.locked || fragment.resolved === undefined) return Effect.void;
   const locked = ctx.lockEntries.get(fragment.sourceId);
-  if (ctx.mode === "pin" && locked !== undefined && locked.version === fragment.version) return Effect.void;
-  ctx.stagedLocks.set(fragment.sourceId, {
+  if (ctx.mode === "pin" && locked !== undefined && locked.version === fragment.version) {
+    ctx.stagedLocks.delete(fragment.sourceId);
+    return Effect.void;
+  }
+  const proposal = {
     source: fragment.sourceId,
     resolved: fragment.resolved,
     checksum: sha256Hex(fragment.content),
     ...(fragment.version === undefined ? {} : { version: fragment.version }),
-  });
+  };
+  ctx.stagedLocks.set(fragment.sourceId, proposal);
   return Effect.void;
 };
 export const lockValue = (entry: LockEntry): string =>

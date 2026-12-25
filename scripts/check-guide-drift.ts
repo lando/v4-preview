@@ -1,290 +1,285 @@
 #!/usr/bin/env bun
-import { appendFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { type ChangeComparison, GitChangeError, discoverChanges } from "./git-changes.ts";
+import { checkContainerCommandBaselineOnDisk } from "./guides/container-command-baseline.ts";
+import { guideFixturesRoot, pathTouchesGuide } from "./guides/discovery.ts";
 import {
-  extractGuideCoverageSection,
-  parseGuideCoveragePaths,
-  parsePrdSourceArgs,
-  resolvePrdSources,
-} from "./check-guide-coverage.ts";
-
-export { parsePrdSourceArgs } from "./check-guide-coverage.ts";
+  appendStepSummary,
+  formatGitChangeSummary,
+  formatGuideDriftOutput,
+  formatGuideDriftSummary,
+  pathList,
+} from "./guides/drift-report.ts";
+import {
+  type HomeGuideEntry,
+  type HomeGuideRegistry,
+  loadHomeGuideRegistry,
+} from "./guides/home-guide-registry.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-const SURFACE_HEADER_PATTERN = /surface paths covered/i;
-const SURFACE_BULLET_PATTERN = /^\s*-\s+`([^`]+)`/;
-const SKIP_TAG_PATTERN = /^Guide-Coverage-Skip:[ \t]*(.*)$/m;
+const DEFAULT_BASE_REF = "origin/main";
 
-/** Minimum length (after trimming) of a Guide-Coverage-Skip reason. */
-export const MIN_SKIP_REASON_LENGTH = 24;
+const MIN_SKIP_REASON_LENGTH = 24;
 
-export interface GuideDriftDeclaration {
-  /** Planning document path the declaration came from (used in remediation messages). */
-  readonly source: string;
-  /** Glob patterns describing the CLI/source surface covered by this guide declaration. */
-  readonly surfacePaths: ReadonlyArray<string>;
-  /** Guide files owned by this declaration (repo-relative `docs/guides/**.mdx` paths). */
-  readonly guidePaths: ReadonlyArray<string>;
-}
-
-export interface DriftDiagnostic {
+export interface GuideDriftFailure {
+  readonly sourcePath?: string;
   readonly code: string;
   readonly message: string;
+  /** Map and container-baseline failures are never waived by a skip tag. */
+  readonly waivable: boolean;
 }
 
-export interface DriftResult {
-  readonly diagnostics: ReadonlyArray<DriftDiagnostic>;
-  /** Present only when a valid `Guide-Coverage-Skip:` tag bypassed the gate. */
+export interface GuideDriftTouched {
+  readonly feature: string;
+  readonly guide: string;
+  readonly paths: readonly string[];
+  readonly satisfied: boolean;
+}
+
+export interface GuideDriftEvaluation {
+  readonly failures: readonly GuideDriftFailure[];
+  readonly touched: readonly GuideDriftTouched[];
+  readonly exempted: readonly GuideDriftTouched[];
   readonly skip?: { readonly reason: string };
 }
 
-export interface CheckGuideDriftInput {
-  readonly declarations: ReadonlyArray<GuideDriftDeclaration>;
-  readonly changedFiles: ReadonlyArray<string>;
+interface GuideDriftInput {
+  readonly registry: HomeGuideRegistry;
+  readonly changedPaths: readonly string[];
+  /** Map and baseline failures, already ordered and never waivable. */
+  readonly baseFailures?: readonly GuideDriftFailure[];
   readonly prBody: string;
 }
 
-export interface CheckGuideDriftOptions {
-  readonly prdSources?: ReadonlyArray<string>;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly changedFiles?: ReadonlyArray<string>;
-  readonly prBody?: string;
-}
-
-const uniqueInOrder = (values: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const seen = new Set<string>();
-  const out: Array<string> = [];
-  for (const value of values) {
-    if (seen.has(value)) continue;
-    seen.add(value);
-    out.push(value);
-  }
-  return out;
-};
-
-export const parseGuideCoverageSurfacePaths = (content: string): ReadonlyArray<string> => {
-  const section = extractGuideCoverageSection(content);
-  if (section === undefined) return [];
-  const lines = section.split(/\r?\n/);
-  const headerIndex = lines.findIndex((line) => SURFACE_HEADER_PATTERN.test(line));
-  if (headerIndex === -1) return [];
-
-  const paths: Array<string> = [];
-  let started = false;
-  for (let index = headerIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-    const bullet = line.match(SURFACE_BULLET_PATTERN);
-    if (bullet?.[1] !== undefined) {
-      paths.push(bullet[1]);
-      started = true;
-      continue;
-    }
-    if (line.trim() === "") {
-      if (started) break;
-      continue;
-    }
-    break;
-  }
-  return uniqueInOrder(paths);
-};
-
-const matchesSurface = (pattern: string, file: string): boolean => {
-  try {
-    return new Bun.Glob(pattern).match(file);
-  } catch {
-    return false;
-  }
-};
-
-const formatPathList = (paths: ReadonlyArray<string>): string => paths.map((path) => `"${path}"`).join(", ");
-
-export const checkGuideDrift = (input: CheckGuideDriftInput): DriftResult => {
-  const skipMatch = input.prBody.match(SKIP_TAG_PATTERN);
-  if (skipMatch) {
-    const reason = (skipMatch[1] ?? "").trim();
-    if (reason.length >= MIN_SKIP_REASON_LENGTH) {
-      return { diagnostics: [], skip: { reason } };
-    }
-    return {
-      diagnostics: [
-        {
-          code: "drift.skip-reason-too-short",
-          message: `PR body declares "Guide-Coverage-Skip:" with a ${reason.length}-character reason, but the guide-drift gate requires at least ${MIN_SKIP_REASON_LENGTH} characters explaining why no guide change is needed.`,
-        },
-      ],
-    };
-  }
-
-  const changed = new Set(input.changedFiles);
-  const diagnostics: Array<DriftDiagnostic> = [];
-  for (const declaration of input.declarations) {
-    const touchedSurfaces = input.changedFiles.filter((file) =>
-      declaration.surfacePaths.some((pattern) => matchesSurface(pattern, file)),
+const touchedFeatures = (
+  registry: HomeGuideRegistry,
+  changedPaths: readonly string[],
+): readonly GuideDriftTouched[] => {
+  const touched: Array<GuideDriftTouched> = [];
+  for (const entry of registry.entries) {
+    const paths = changedPaths.filter((path) =>
+      registry.ownersOf(path).some((owner) => owner.feature === entry.feature),
     );
-    if (touchedSurfaces.length === 0) continue;
-    if (declaration.guidePaths.some((guide) => changed.has(guide))) continue;
-    diagnostics.push({
-      code: "drift.guide-not-touched",
-      message: `This PR changes ${formatPathList(uniqueInOrder(touchedSurfaces))}, a CLI/source surface declared in ${declaration.source}'s "## Guide Coverage" section, without touching any of its owned guides (${formatPathList(declaration.guidePaths)}). Update one of those guides, or add a PR body line "Guide-Coverage-Skip: <reason ≥ ${MIN_SKIP_REASON_LENGTH} chars>" explaining why no guide change is needed.`,
-    });
+    if (paths.length === 0) continue;
+    const guide = registry.guide(entry.guide);
+    const guideId = guide?.kind === "parsed" ? guide.guideId : undefined;
+    const satisfied = changedPaths.some((path) =>
+      pathTouchesGuide(path, {
+        guidePath: entry.guide,
+        ...(guideId === undefined ? {} : { guideId }),
+        ...(guide?.kind === "parsed" ? { sharedFixtureRoots: guide.sharedFixtureRoots ?? [] } : {}),
+      }),
+    );
+    touched.push({ feature: entry.feature, guide: entry.guide, paths, satisfied });
   }
-
-  diagnostics.sort((left, right) =>
-    left.code === right.code
-      ? left.message.localeCompare(right.message)
-      : left.code.localeCompare(right.code),
-  );
-  return { diagnostics };
+  return touched.sort((left, right) => left.feature.localeCompare(right.feature));
 };
 
-export const checkGuideDriftOnDisk = async (
-  root = REPO_ROOT,
-  options: CheckGuideDriftOptions = {},
-): Promise<DriftResult> => {
-  const prdSources = await resolvePrdSources(root, options);
-
-  const declarations: Array<GuideDriftDeclaration> = [];
-  const pushDeclaration = async (source: string, absolutePath: string): Promise<void> => {
-    const content = await Bun.file(absolutePath).text();
-    const surfacePaths = parseGuideCoverageSurfacePaths(content);
-    if (surfacePaths.length === 0) return;
-    declarations.push({
-      source,
-      surfacePaths,
-      guidePaths: parseGuideCoveragePaths(content),
-    });
+const guideNotTouched = (touched: GuideDriftTouched, registry: HomeGuideRegistry): GuideDriftFailure => {
+  const guide = registry.guide(touched.guide);
+  const guideId = guide?.kind === "parsed" ? guide.guideId : undefined;
+  const roots = [
+    ...(guideId === undefined ? [] : [guideFixturesRoot(guideId)]),
+    ...(guide?.kind === "parsed" ? (guide.sharedFixtureRoots ?? []) : []),
+  ];
+  const fixtures = roots.length === 0 ? undefined : pathList(roots);
+  const notTouched =
+    fixtures === undefined
+      ? `but its home guide "${touched.guide}" was not touched`
+      : `but neither its home guide "${touched.guide}" nor a file under ${fixtures} was touched`;
+  const remedy =
+    fixtures === undefined
+      ? `Update "${touched.guide}"`
+      : `Update "${touched.guide}" or a file under ${fixtures}`;
+  return {
+    code: "drift.guide-not-touched",
+    message: `${pathList(touched.paths)} changed for feature "${touched.feature}", ${notTouched}. ${remedy}, then run \`bun run test:affected --run\`. If no guide change is needed, add \`Guide-Coverage-Skip: <reason of at least ${MIN_SKIP_REASON_LENGTH} characters>\` to the pull request body; preview it locally with \`GUIDE_DRIFT_PR_BODY='Guide-Coverage-Skip: <reason>' bun run check:guide-drift\`.`,
+    waivable: true,
   };
-  for (const prdDir of prdSources.directories) {
-    let prdEntries: ReadonlyArray<string> = [];
-    try {
-      prdEntries = (await readdir(resolve(root, prdDir))).filter((name) => name.endsWith(".md")).sort();
-    } catch {
-      prdEntries = [];
+};
+
+const evaluateGuideDrift = (input: GuideDriftInput): GuideDriftEvaluation => {
+  const failures = [...(input.baseFailures ?? [])];
+  const touched = touchedFeatures(input.registry, input.changedPaths);
+
+  const skipLines = [...input.prBody.matchAll(/^Guide-Coverage-Skip:[ \t]*(.*)$/gm)].map((match) => ({
+    line: input.prBody.slice(0, match.index).split("\n").length,
+    reason: (match[1] ?? "").trim(),
+  }));
+  let skip: { readonly reason: string } | undefined;
+  if (skipLines.length > 1) {
+    failures.push({
+      code: "drift.skip-ambiguous",
+      message: `the pull request body has ${skipLines.length} "Guide-Coverage-Skip:" lines (${skipLines
+        .map((entry) => `line ${entry.line}: "${entry.reason}"`)
+        .join("; ")}). Keep exactly one so the exemption is unambiguous.`,
+      waivable: false,
+    });
+  } else if (skipLines.length === 1) {
+    const reason = skipLines[0]?.reason ?? "";
+    if (reason.length >= MIN_SKIP_REASON_LENGTH) skip = { reason };
+    else
+      failures.push({
+        code: "drift.skip-reason-too-short",
+        message: `the pull request body declares "Guide-Coverage-Skip:" with a ${reason.length}-character reason, but the gate requires at least ${MIN_SKIP_REASON_LENGTH} characters explaining why no guide change is needed.`,
+        waivable: false,
+      });
+  }
+
+  const exempted: Array<GuideDriftTouched> = [];
+  for (const feature of touched) {
+    if (feature.satisfied) continue;
+    if (skip !== undefined) exempted.push(feature);
+    else failures.push(guideNotTouched(feature, input.registry));
+  }
+
+  return {
+    failures,
+    touched,
+    exempted,
+    ...(skip === undefined ? {} : { skip }),
+  };
+};
+
+const parseBaseArgument = (args: ReadonlyArray<string>): string | undefined => {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (arg === "--base") {
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error("--base requires a ref");
+      return value;
     }
-    for (const name of prdEntries) {
-      await pushDeclaration(`${prdDir}/${name}`, resolve(root, prdDir, name));
-    }
+    if (arg.startsWith("--base=")) return arg.slice("--base=".length);
   }
-  for (const prdFile of prdSources.files) {
-    await pushDeclaration(prdFile, resolve(root, prdFile));
-  }
-
-  return checkGuideDrift({
-    declarations,
-    changedFiles: options.changedFiles ?? [],
-    prBody: options.prBody ?? "",
-  });
-};
-
-export const formatDriftDiagnostic = (diagnostic: DriftDiagnostic): string =>
-  `${diagnostic.code}: ${diagnostic.message}`;
-
-const formatSummaryFileList = (files: ReadonlyArray<string>): string =>
-  files.length === 0 ? "_No changed files detected._" : files.map((file) => `- \`${file}\``).join("\n");
-
-export const formatGuideDriftSummary = (result: DriftResult, context: DriftContext): string => {
-  const header = "## Guide Drift";
-  const changedFiles = `### Changed Files\n${formatSummaryFileList(context.changedFiles)}`;
-  if (result.skip !== undefined) {
-    return `${header}\n\nStatus: bypassed via \`Guide-Coverage-Skip\`.\n\nReason: ${result.skip.reason}\n\n${changedFiles}\n`;
-  }
-  if (result.diagnostics.length === 0) {
-    return `${header}\n\nStatus: passed. Every touched CLI/source surface has a matching guide change.\n\n${changedFiles}\n`;
-  }
-  const diagnostics = result.diagnostics
-    .map((diagnostic) => `- ${formatDriftDiagnostic(diagnostic)}`)
-    .join("\n");
-  return `${header}\n\nStatus: failed.\n\n### Diagnostics\n${diagnostics}\n\n${changedFiles}\n`;
-};
-
-const splitFileList = (value: string): ReadonlyArray<string> =>
-  value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-const gitChangedFiles = (args: ReadonlyArray<string>): ReadonlyArray<string> | undefined => {
-  const result = Bun.spawnSync({
-    cmd: ["git", "diff", "--name-only", ...args],
-    cwd: REPO_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (!result.success) return undefined;
-  return splitFileList(result.stdout.toString());
-};
-
-interface DriftContext {
-  readonly changedFiles: ReadonlyArray<string>;
-  readonly prBody: string;
-}
-
-/** Resolves the PR's changed files + body from the environment / git, or undefined when there is no PR context. */
-export const resolveDriftContext = (env: NodeJS.ProcessEnv = process.env): DriftContext | undefined => {
-  const prBody = env.GUIDE_DRIFT_PR_BODY ?? "";
-
-  const explicit = env.GUIDE_DRIFT_CHANGED_FILES;
-  if (explicit !== undefined) return { changedFiles: splitFileList(explicit), prBody };
-
-  const baseSha = env.GUIDE_DRIFT_BASE_SHA;
-  const headSha = env.GUIDE_DRIFT_HEAD_SHA;
-  if (baseSha && headSha) {
-    const files = gitChangedFiles([baseSha, headSha]);
-    if (files !== undefined) return { changedFiles: files, prBody };
-  }
-
-  const baseRef = env.GUIDE_DRIFT_BASE_REF;
-  if (baseRef) {
-    const files = gitChangedFiles(["--merge-base", baseRef, "HEAD"]);
-    if (files !== undefined) return { changedFiles: files, prBody };
-  }
-
   return undefined;
 };
 
-const appendStepSummary = async (summary: string, env: NodeJS.ProcessEnv = process.env): Promise<void> => {
-  const summaryPath = env.GITHUB_STEP_SUMMARY;
-  if (summaryPath === undefined || summaryPath.trim() === "") return;
-  await appendFile(summaryPath, summary.endsWith("\n") ? summary : `${summary}\n`);
+type ComparisonChoice = { readonly comparison: ChangeComparison } | { readonly problem: string };
+
+/**
+ * Both SHA variables select a commit range. Otherwise the gate compares the
+ * merge base of the base ref with the working tree, so local runs include
+ * uncommitted work.
+ */
+const comparisonFrom = (env: NodeJS.ProcessEnv, args: ReadonlyArray<string>): ComparisonChoice => {
+  const baseSha = env.GUIDE_DRIFT_BASE_SHA;
+  const headSha = env.GUIDE_DRIFT_HEAD_SHA;
+  const baseArgument = parseBaseArgument(args);
+  if (baseSha !== undefined || headSha !== undefined) {
+    if (baseArgument !== undefined) {
+      return {
+        problem: `--base ${baseArgument} selects a working-tree comparison, but GUIDE_DRIFT_BASE_SHA and GUIDE_DRIFT_HEAD_SHA select a commit range. Pass --base with neither SHA variable, or drop --base and set both SHAs.`,
+      };
+    }
+    if (baseSha === undefined || headSha === undefined) {
+      return {
+        problem:
+          "GUIDE_DRIFT_BASE_SHA and GUIDE_DRIFT_HEAD_SHA must be set together to compare two commits; set both, or neither to compare the base ref with the working tree.",
+      };
+    }
+    return { comparison: { kind: "commits", base: baseSha, head: headSha } };
+  }
+  return {
+    comparison: {
+      kind: "working-tree",
+      baseRef: baseArgument ?? env.GUIDE_DRIFT_BASE_REF ?? DEFAULT_BASE_REF,
+    },
+  };
+};
+
+export interface GuideDriftGateOptions {
+  readonly root?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly args?: ReadonlyArray<string>;
+  /** Test seam: an injected map instead of the checked-in HOME_GUIDES. */
+  readonly entries?: readonly HomeGuideEntry[];
+}
+
+interface GuideDriftGateResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export const runGuideDriftGate = async (
+  options: GuideDriftGateOptions = {},
+): Promise<GuideDriftGateResult> => {
+  const root = options.root ?? REPO_ROOT;
+  const env = options.env ?? process.env;
+  const args = options.args ?? process.argv.slice(2);
+  const choice = comparisonFrom(env, args);
+  if ("problem" in choice) {
+    await appendStepSummary(`## Guide Drift\n\nStatus: failed.\n\n- ${choice.problem}\n`, env);
+    return { exitCode: 1, stdout: "", stderr: `${choice.problem}\n` };
+  }
+
+  const gitFailure = async (error: GitChangeError): Promise<GuideDriftGateResult> => {
+    await appendStepSummary(formatGitChangeSummary(error), env);
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: `${error._tag}: ${error.message}\n${error.remediation}\n`,
+    };
+  };
+
+  let changes: Awaited<ReturnType<typeof discoverChanges>>;
+  try {
+    changes = await discoverChanges(root, choice.comparison);
+  } catch (error) {
+    if (!(error instanceof GitChangeError)) throw error;
+    return gitFailure(error);
+  }
+
+  const registry = await loadHomeGuideRegistry(
+    root,
+    options.entries === undefined ? {} : { entries: options.entries },
+  );
+  // Use the same branch point as the changed paths so upstream baseline removals
+  // do not look like additions on a branch that has not incorporated them yet.
+  let baseline: Awaited<ReturnType<typeof checkContainerCommandBaselineOnDisk>>;
+  try {
+    baseline = await checkContainerCommandBaselineOnDisk(root, changes.mergeBase);
+  } catch (error) {
+    if (!(error instanceof GitChangeError)) throw error;
+    return gitFailure(error);
+  }
+  const baseFailures: readonly GuideDriftFailure[] = [
+    ...registry.diagnostics.map((diagnostic) => ({
+      code: diagnostic.code,
+      message: diagnostic.message,
+      waivable: false,
+    })),
+    ...baseline.diagnostics.map((diagnostic) => ({
+      ...(diagnostic.sourcePath === undefined ? {} : { sourcePath: diagnostic.sourcePath }),
+      code: diagnostic.code,
+      message: diagnostic.message,
+      waivable: false,
+    })),
+  ];
+  const evaluation = evaluateGuideDrift({
+    registry,
+    changedPaths: changes.paths,
+    baseFailures,
+    prBody: env.GUIDE_DRIFT_PR_BODY ?? "",
+  });
+
+  const output = formatGuideDriftOutput(evaluation, changes, changes.paths);
+  await appendStepSummary(formatGuideDriftSummary(evaluation, changes, changes.paths), env);
+
+  return {
+    exitCode: evaluation.failures.length === 0 ? 0 : 1,
+    stdout: output.stdout,
+    stderr: output.stderr,
+  };
 };
 
 const main = async (): Promise<void> => {
-  const context = resolveDriftContext();
-  if (context === undefined) {
-    process.stdout.write(
-      "Guide-drift gate skipped: no pull-request context (set GUIDE_DRIFT_* env vars in CI).\n",
-    );
-    return;
-  }
-
-  const cliSources = parsePrdSourceArgs(process.argv.slice(2));
-  const baseOptions = {
-    changedFiles: context.changedFiles,
-    prBody: context.prBody,
-  };
-  const result = await checkGuideDriftOnDisk(
-    REPO_ROOT,
-    cliSources.length === 0 ? baseOptions : { ...baseOptions, prdSources: cliSources },
-  );
-
-  await appendStepSummary(formatGuideDriftSummary(result, context));
-
-  if (result.skip !== undefined) {
-    process.stdout.write(`Guide-drift gate bypassed via Guide-Coverage-Skip: ${result.skip.reason}\n`);
-    return;
-  }
-
-  if (result.diagnostics.length === 0) {
-    process.stdout.write(
-      "Guide-drift gate passed: every touched CLI/source surface has a matching guide change.\n",
-    );
-    return;
-  }
-
-  process.stderr.write(`${result.diagnostics.map(formatDriftDiagnostic).join("\n")}\n`);
-  process.exitCode = 1;
+  const result = await runGuideDriftGate();
+  if (result.stdout !== "") process.stdout.write(`${result.stdout}\n`);
+  if (result.stderr !== "") process.stderr.write(result.stderr);
+  process.exitCode = result.exitCode;
 };
 
 if (import.meta.main) await main();

@@ -1,8 +1,10 @@
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { LandoPaths } from "@lando/paths";
-import { SnapshotAmbiguousError, SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  SNAPSHOT_INFO_VERSION,
   type SnapshotFilter,
   type SnapshotHandle,
   SnapshotInfo,
@@ -10,7 +12,7 @@ import {
   snapshotHandle,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, StateStoreShape } from "@lando/sdk/services";
-import { type Context, DateTime, Effect } from "effect";
+import { type Context, DateTime, Effect, Schema } from "effect";
 import {
   type SnapshotAddress,
   containedSnapshotPath,
@@ -36,18 +38,23 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
       root: { path: AbsolutePath.make(paths.store) },
       key: `${handle.id}.json`,
       schema: SnapshotInfo,
-      version: 1,
+      version: SNAPSHOT_INFO_VERSION,
       codec: "json",
       onCorrupt: "fail",
-      onVersionMismatch: (_raw, version) => {
+      // Migrator receives only older envelopes; the store refuses newer before this runs.
+      onVersionMismatch: (raw, version) => {
+        if (version === 1 || version === 2 || version === 3)
+          return Schema.decodeUnknownSync(SnapshotInfo)(raw);
         throw new StateStoreError({
           reason: "version",
           operation: "read-snapshot",
-          remediation: `Unsupported snapshot sidecar version ${version}; use a compatible Lando build.`,
+          storedVersion: version,
+          supportedVersion: SNAPSHOT_INFO_VERSION,
+          remediation: `Snapshot sidecar envelope version ${version} could not be migrated to ${SNAPSHOT_INFO_VERSION}.`,
         });
       },
     })
-    .pipe(Effect.mapError((cause) => stateFailure("open", cause)));
+    .pipe(mapFailures((cause) => stateFailure("open", cause)));
 });
 
 export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
@@ -55,7 +62,7 @@ export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
   handle: SnapshotHandle,
 ) {
   const bucket = yield* openSnapshot(persistence, handle);
-  const info = yield* bucket.get.pipe(Effect.mapError((cause) => stateFailure("read-sidecar", cause)));
+  const info = yield* bucket.get.pipe(mapFailures((cause) => stateFailure("read-sidecar", cause)));
   if (info === null) return undefined;
   if (
     info.owner.ownerKey !== handle.ownerKey ||
@@ -138,7 +145,7 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
         // app/scope are content, not directory components. Validate the path before opening the bucket.
         const address = { ownerKey, id, store: { store: store.name } };
         const bucket = yield* openSnapshot(persistence, address);
-        const info = yield* bucket.get.pipe(Effect.mapError((cause) => stateFailure("read-sidecar", cause)));
+        const info = yield* bucket.get.pipe(mapFailures((cause) => stateFailure("read-sidecar", cause)));
         if (info === null) continue;
         if (
           info.owner.ownerKey !== ownerKey ||
@@ -165,22 +172,11 @@ export const resolveSnapshotInfo = Effect.fn("DataMover.resolveSnapshotInfo")(fu
   reference: string,
   scope: SnapshotFilter,
 ) {
+  // Listings are oldest first, so the last match is the newest. An exact id wins over a label.
   const infos = yield* listSnapshotInfos(persistence, scope);
-  const ids = infos.filter((info) => info.id === reference);
-  const matches = (ids.length > 0 ? ids : infos.filter((info) => info.label === reference)).toSorted(
-    (left, right) => DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-  );
-  if (matches.length > 1)
-    return yield* Effect.fail(
-      new SnapshotAmbiguousError({
-        message: `Snapshot ${reference} matches ${matches.length} snapshots in the selected scope.`,
-        snapshotId: reference,
-        matchCount: matches.length,
-        candidateIds: matches.map((info) => info.id),
-        remediation: "List snapshots in this scope and retry with an unambiguous id.",
-      }),
-    );
-  const info = matches[0];
+  const info =
+    infos.find((candidate) => candidate.id === reference) ??
+    infos.findLast((candidate) => candidate.label === reference);
   if (info !== undefined) return info;
   return yield* Effect.fail(
     new SnapshotNotFoundError({

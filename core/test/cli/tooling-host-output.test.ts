@@ -12,7 +12,7 @@ test.each([
   ["json", "shell", 0],
   ["yaml", "argv", 0],
 ] as const)(
-  "prints host %s/%s output with exit %i",
+  "prints host %s/%s output with exit %d",
   async (format, kind, exitCode) => {
     // Given an isolated app with no provider and a real shell or argv host task.
     const root = await mkdtemp(join(tmpdir(), "lando-host-output-"));
@@ -45,7 +45,15 @@ test.each([
       expect(refreshCode, refreshErr || refreshOut).toBe(0);
       // When invoked through the real source CLI with literal arguments.
       const child = Bun.spawn(
-        [process.execPath, cli, "probe", "two words", "$(echo injected)", `--format=${format}`],
+        [
+          process.execPath,
+          cli,
+          "--trust-project",
+          "probe",
+          "two words",
+          "$(echo injected)",
+          `--format=${format}`,
+        ],
         { cwd: root, env, stdout: "pipe", stderr: "pipe" },
       );
       const [code, stdout, stderr] = await Promise.all([

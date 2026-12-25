@@ -1,27 +1,8 @@
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
-import { describe, expect, spyOn, test } from "bun:test";
-import {
-  Cause,
-  Context,
-  Deferred,
-  Effect,
-  Fiber,
-  Layer,
-  Option,
-  Queue,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
-import { TestClock } from "effect/testing";
-
-import { libpodPullDialect } from "@lando/container-runtime/dialect";
-import type { EngineHttpApi, EngineHttpRequest } from "@lando/container-runtime/engine-api";
-import { pullImage } from "@lando/container-runtime/image-pull";
 import { providerImages } from "@lando/container-runtime/provider-images";
 import { __testOnlyEncodeTarOctal, __testOnlyUnarchivePayloadWithCap } from "@lando/data-mover/service";
 import { makeTestDataMover } from "@lando/data-mover/testing";
@@ -34,8 +15,8 @@ import {
   DataEndpointUnsupportedError,
   DataSourceOutsideRootError,
   DataTargetExistsError,
+  DataTransferError,
   ProviderUnavailableError,
-  SnapshotAmbiguousError,
   SnapshotNotFoundError,
   SnapshotOwnershipError,
   StateStoreError,
@@ -53,7 +34,6 @@ import {
   snapshotHandle,
 } from "@lando/sdk/schema";
 import {
-  type ArtifactPullSpec,
   DataMover,
   type EventFor,
   EventService,
@@ -64,13 +44,29 @@ import {
   RuntimeProvider,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { collectVerifiedStream } from "@lando/sdk/verified-stream";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
+import { TestClock } from "effect/testing";
 import { decodeArchiveStream, encodeArchiveStream } from "../src/archive-stream.ts";
 import * as BunDataMover from "./support.ts";
-import { fixtureOwnerKey, fixtureVolume } from "./support.ts";
+import { fixtureOwnerKey, fixtureVolume, writeFixtureVolume } from "./support.ts";
+import { concatBytes, parseTarArchive, tarArchive } from "./tar-fixture.ts";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
 
 const app = AppId.make("data-app");
@@ -134,6 +130,14 @@ const testTar = (payload: Uint8Array): Uint8Array => {
   archive.set(header, 0);
   archive.set(payload, 512);
   return archive;
+};
+
+const treeFixture = (value: string | Uint8Array): Uint8Array =>
+  tarArchive([{ name: "./payload", data: value }]);
+
+const payloadFromTree = (archive: Uint8Array): string => {
+  const member = parseTarArchive(archive).find((entry) => entry.name === "./payload");
+  return new TextDecoder().decode(member?.data ?? new Uint8Array());
 };
 
 const compressedTarFixture = async (
@@ -211,6 +215,7 @@ const captureEvents = () => {
           if (found === undefined) throw new Error(`missing event ${name}`);
           return found;
         }),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.never,
       query: <Name extends string>(name: Name, filter?: (event: EventFor<Name>) => boolean) =>
         Effect.sync(() =>
@@ -264,6 +269,38 @@ const runDataMover = <A, E>(effect: Effect.Effect<A, E, DataMover | Scope.Scope>
   );
 
 describe("BunDataMover.layer", () => {
+  test("preserves provider remediation and cause when wrapping a provider failure", async () => {
+    const original = new ProviderUnavailableError({
+      providerId: "test",
+      operation: "copyFromService",
+      message: "Provider copy unavailable",
+      remediation: "Start the selected provider and retry the copy.",
+    });
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const mover = yield* DataMover;
+          yield* mover.read({ _tag: "servicePath", app, service, path: servicePath }).pipe(Stream.runDrain);
+        }),
+      ).pipe(
+        Effect.provide(BunDataMover.layer),
+        Effect.provide(
+          providerLayer({
+            capabilities: dataPlaneCapabilities({ serviceFileCopy: "native" }),
+            copyFromService: () => Stream.fail(original),
+          }),
+        ),
+        Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
+      ),
+    );
+    if (exit._tag !== "Failure") throw new Error("Expected transfer failure");
+    const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+    expect(error).toBeInstanceOf(DataTransferError);
+    if (!(error instanceof DataTransferError)) throw new Error("Expected data transfer error");
+    expect(error.remediation).toBe(original.remediation);
+    expect(error.cause).toBe(original);
+  });
+
   test("dispatches native service file copies and reports accelerated", async () => {
     await withTempDir(async (dir) => {
       const source = join(dir, "payload.txt");
@@ -304,11 +341,16 @@ describe("BunDataMover.layer", () => {
   test("falls back through ephemeral run for volume archive export/import", async () => {
     await withTempDir(async (dir) => {
       const archive = join(dir, "volume.tar");
-      const seed = join(dir, "seed.txt");
-      const restored = join(dir, "restored.txt");
-      await writeFile(seed, "volume-payload");
-      let observedRunStdin: "inherit" | "ignore" | undefined;
-      const observedOwners: unknown[] = [];
+      const seed = join(dir, "seed.tar");
+      const restored = join(dir, "restored.tar");
+      const treeTar = tarArchive([
+        { name: "./", typeflag: "5" },
+        { name: "./database/", typeflag: "5" },
+        { name: "./database/app.sql", data: "volume-payload" },
+        { name: "./database/nested/", typeflag: "5" },
+        { name: "./database/nested/value.txt", data: "nested-payload" },
+      ]);
+      await writeFile(seed, treeTar);
 
       const result = await Effect.runPromise(
         Effect.scoped(
@@ -341,15 +383,6 @@ describe("BunDataMover.layer", () => {
             providerLayer({
               listVolumes: ({ store }) =>
                 Effect.succeed([{ ref: { app, store: store === "restored" ? "other-store" : "data" } }]),
-              run: (spec) => {
-                observedRunStdin = spec.stdin;
-                observedOwners.push(spec.owner);
-                return TestRuntimeProvider.run(spec);
-              },
-              runStream: (spec) => {
-                observedOwners.push(spec.owner);
-                return TestRuntimeProvider.runStream(spec);
-              },
             }),
           ),
           Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
@@ -358,11 +391,20 @@ describe("BunDataMover.layer", () => {
 
       expect(result.importResult.accelerated).toBe(false);
       expect(result.exportResult.accelerated).toBe(false);
-      expect(observedRunStdin).toBeUndefined();
-      expect(observedOwners).toEqual([{ app }, { app }, { app }, { app }]);
-      expect(await readFile(archive, "utf8")).not.toBe("volume-payload");
-      expect(await readFile(restored, "utf8")).toBe("volume-payload");
-      expect(result.exportResult.digest).toBe(sha256("volume-payload"));
+      const exportedArchive = parseTarArchive(await readFile(archive));
+      expect(exportedArchive.map((member) => member.name)).toEqual(["payload"]);
+      expect(Array.from(exportedArchive[0]?.data ?? [])).toEqual(Array.from(treeTar));
+      const exportedTree = parseTarArchive(await readFile(restored));
+      expect(exportedTree.map((member) => member.name)).toEqual([
+        "./",
+        "./database/",
+        "./database/app.sql",
+        "./database/nested/",
+        "./database/nested/value.txt",
+      ]);
+      expect(new TextDecoder().decode(exportedTree[2]?.data)).toBe("volume-payload");
+      expect(result.importResult.digest).toBe(sha256(treeTar));
+      expect(result.exportResult.digest).toBe(sha256(treeTar));
     });
   });
 
@@ -471,13 +513,14 @@ describe("BunDataMover.layer", () => {
     expect(Array.from(result)).toEqual(Array.from(payload));
   });
 
-  test("imports to volumes when existence preflight is unavailable", async () => {
+  test("unreachable volume inventory prevents staging and mutation before import", async () => {
     await withTempDir(async (dir) => {
       const seed = join(dir, "seed.txt");
-      const restored = join(dir, "restored.txt");
+      const paths = makeLandoPaths({ userCacheRoot: join(dir, "cache") });
+      const mutations: string[] = [];
       await writeFile(seed, "unlisted-volume-payload");
 
-      await Effect.runPromise(
+      const result = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const dataMover = yield* DataMover;
@@ -485,33 +528,54 @@ describe("BunDataMover.layer", () => {
               from: { _tag: "hostPath", path: absolute(seed) },
               to: { _tag: "volume", app, store: "unlisted" },
             });
-            yield* dataMover.transfer({
-              from: { _tag: "volume", app, store: "unlisted" },
-              to: { _tag: "hostPath", path: absolute(restored) },
-              overwrite: true,
-            });
           }),
         ).pipe(
           Effect.provide(BunDataMover.layer),
           Effect.provide(
-            providerLayer({
-              listVolumes: () =>
-                Effect.fail(
-                  new ProviderUnavailableError({
-                    providerId: "test",
-                    operation: "listVolumes",
-                    message: "volume listing unavailable",
-                    remediation:
-                      "Install or start the `test` provider and confirm it can perform `listVolumes`.",
+            providerLayer(
+              {
+                runStream: () => {
+                  mutations.push("runStream");
+                  return Stream.make({ exitCode: 0 });
+                },
+                copyToService: () =>
+                  Effect.sync(() => {
+                    mutations.push("copyToService");
                   }),
-                ),
-            }),
+                copyFromService: () => {
+                  mutations.push("copyFromService");
+                  return Stream.empty;
+                },
+                listVolumes: () =>
+                  Effect.fail(
+                    new ProviderUnavailableError({
+                      providerId: "test",
+                      operation: "listVolumes",
+                      message: "volume listing unavailable",
+                      remediation:
+                        "Install or start the `test` provider and confirm it can perform `listVolumes`.",
+                    }),
+                  ),
+              },
+              paths,
+            ),
           ),
           Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
+          Effect.result,
         ),
       );
 
-      expect(await readFile(restored, "utf8")).toBe("unlisted-volume-payload");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "DataTransferError",
+          operation: "listVolumes",
+          cause: { _tag: "ProviderUnavailableError", operation: "listVolumes" },
+          remediation: "Install or start the `test` provider and confirm it can perform `listVolumes`.",
+        },
+      });
+      expect(mutations).toEqual([]);
+      await expect(lstat(paths.transferStagingDir)).rejects.toMatchObject({ code: "ENOENT" });
     });
   });
 
@@ -662,18 +726,18 @@ describe("BunDataMover.layer", () => {
           Effect.provide(BunDataMover.layer),
           Effect.provide(
             providerLayer({
-              exec: (_target, command) =>
-                Effect.promise(async () => {
-                  observedEnv = command.env;
-                  observedCommand = command.command;
-                  observedStdinMode = command.stdin;
-                  for await (const chunk of command.stdinStream ?? []) observedStdin += text(chunk);
-                  return { exitCode: 0, stdout: "", stderr: "" };
-                }),
+              exec: () => Effect.die("buffered exec must not be used"),
               execStream: (_target, command) => {
                 observedEnv = command.env;
                 observedCommand = command.command;
-                return Stream.fromIterable(execStreamChunks);
+                if (command.stdinStream === undefined) return Stream.fromIterable(execStreamChunks);
+                return Stream.fromEffect(
+                  Effect.promise(async () => {
+                    observedStdinMode = command.stdin;
+                    for await (const chunk of command.stdinStream ?? []) observedStdin += text(chunk);
+                    return { exitCode: 0 };
+                  }),
+                );
               },
             }),
           ),
@@ -690,20 +754,24 @@ describe("BunDataMover.layer", () => {
     });
   });
 
-  test("transfers serviceCmd source into a serviceCmd target", async () => {
+  test("transfers binary serviceCmd payload bytes unchanged into a serviceCmd target", async () => {
     await withTempDir(async (_dir) => {
       // Given: a dump command streams bytes and a restore command consumes stdin.
       let dumpCommand: ReadonlyArray<string> | undefined;
       let restoreCommand: ReadonlyArray<string> | undefined;
-      let restoreStdin = "";
-      const dumpChunks: ExecChunk[] = [{ kind: "stdout", chunk: bytes("pipe-payload") }, { exitCode: 0 }];
+      const restoreChunks: Uint8Array[] = [];
+      const payload = new Uint8Array([0, 255, 195, 169, 0, ...bytes("secret-token password=payload\né界")]);
+      const dumpChunks: ExecChunk[] = [
+        ...Array.from(payload, (byte): ExecChunk => ({ kind: "stdout", chunk: new Uint8Array([byte]) })),
+        { exitCode: 0 },
+      ];
 
       // When: DataMover pipes serviceCmd -> serviceCmd.
-      await Effect.runPromise(
+      const transfer = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const dataMover = yield* DataMover;
-            yield* dataMover.transfer({
+            return yield* dataMover.transfer({
               from: { _tag: "serviceCmd", app, service, command: ["export-db"] },
               to: { _tag: "serviceCmd", app, service, command: ["import-db"] },
               overwrite: true,
@@ -713,15 +781,19 @@ describe("BunDataMover.layer", () => {
           Effect.provide(BunDataMover.layer),
           Effect.provide(
             providerLayer({
-              exec: (_target, command) =>
-                Effect.promise(async () => {
-                  restoreCommand = command.command;
-                  for await (const chunk of command.stdinStream ?? []) restoreStdin += text(chunk);
-                  return { exitCode: 0, stdout: "", stderr: "" };
-                }),
+              exec: () => Effect.die("buffered exec must not be used"),
               execStream: (_target, command) => {
-                dumpCommand = command.command;
-                return Stream.fromIterable(dumpChunks);
+                if (command.stdinStream === undefined) {
+                  dumpCommand = command.command;
+                  return Stream.fromIterable(dumpChunks);
+                }
+                return Stream.fromEffect(
+                  Effect.promise(async () => {
+                    restoreCommand = command.command;
+                    for await (const chunk of command.stdinStream ?? []) restoreChunks.push(chunk);
+                    return { exitCode: 0 };
+                  }),
+                );
               },
             }),
           ),
@@ -732,7 +804,9 @@ describe("BunDataMover.layer", () => {
       // Then: dump streamed and restore received the same payload off argv.
       expect(dumpCommand).toEqual(["export-db"]);
       expect(restoreCommand).toEqual(["import-db"]);
-      expect(restoreStdin).toBe("pipe-payload");
+      expect(new Uint8Array(Buffer.concat(restoreChunks))).toEqual(payload);
+      expect(transfer.digest).toBe(sha256(payload));
+      expect(transfer.sizeBytes).toBe(payload.byteLength);
     });
   });
 
@@ -758,11 +832,13 @@ describe("BunDataMover.layer", () => {
           Effect.provide(BunDataMover.layer),
           Effect.provide(
             providerLayer({
-              exec: (_target, command) =>
-                Effect.promise(async () => {
-                  for await (const chunk of command.stdinStream ?? []) chunkSizes.push(chunk.byteLength);
-                  return { exitCode: 0, stdout: "", stderr: "" };
-                }),
+              execStream: (_target, command) =>
+                Stream.fromEffect(
+                  Effect.promise(async () => {
+                    for await (const chunk of command.stdinStream ?? []) chunkSizes.push(chunk.byteLength);
+                    return { exitCode: 0 };
+                  }),
+                ),
             }),
           ),
           Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
@@ -781,7 +857,8 @@ describe("BunDataMover.layer", () => {
       const source = join(dir, "large-volume.sql");
       const payload = new Uint8Array(5 * 1024 * 1024);
       payload.fill(98);
-      await writeFile(source, payload);
+      const archive = treeFixture(payload);
+      await writeFile(source, archive);
       const chunkSizes: number[] = [];
 
       // When: the payload is imported through the generic volume helper.
@@ -799,10 +876,14 @@ describe("BunDataMover.layer", () => {
           Effect.provide(BunDataMover.layer),
           Effect.provide(
             providerLayer({
-              run: (command) =>
-                Effect.promise(async () => {
-                  for await (const chunk of command.stdinStream ?? []) chunkSizes.push(chunk.byteLength);
-                  return { exitCode: 0, stdout: "", stderr: "" };
+              importVolume: (spec) =>
+                Effect.gen(function* () {
+                  yield* Stream.runForEach(spec.archive, (chunk) =>
+                    Effect.sync(() => {
+                      chunkSizes.push(chunk.byteLength);
+                    }),
+                  );
+                  yield* spec.beforeCommit;
                 }),
             }),
           ),
@@ -813,18 +894,20 @@ describe("BunDataMover.layer", () => {
       // Then: backpressure reaches the helper as bounded file-stream chunks.
       expect(chunkSizes.length).toBeGreaterThan(1);
       expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(1024 * 1024);
-      expect(chunkSizes.reduce((total, size) => total + size, 0)).toBe(payload.byteLength);
+      expect(chunkSizes.reduce((total, size) => total + size, 0)).toBe(archive.byteLength);
     });
   });
 
   test("removes a staged volume payload when the helper is interrupted", async () => {
     await withTempDir(async (dir) => {
-      // Given: a verified payload staged in the configured scratch directory.
+      // Given: a verified payload staged under transferStagingDir, not scratchDir.
       const source = join(dir, "interrupt-volume.sql");
       const scratchDir = join(dir, "scratch");
-      await writeFile(source, "interrupt-volume-payload");
+      const transferStagingDir = join(dir, "transfer-staging");
+      await mkdir(scratchDir, { recursive: true });
+      await writeFile(source, treeFixture("interrupt-volume-payload"));
       const helperStarted = await Effect.runPromise(Deferred.make<void>());
-      const paths = PathsService.of({ ...makeLandoPaths(), scratchDir });
+      const paths = PathsService.of({ ...makeLandoPaths(), scratchDir, transferStagingDir });
       const transfer = Effect.scoped(
         Effect.gen(function* () {
           const dataMover = yield* DataMover;
@@ -845,7 +928,11 @@ describe("BunDataMover.layer", () => {
               RuntimeProvider.of({
                 ...TestRuntimeProvider,
                 pullArtifact: verifyingPullArtifact,
-                run: () => Deferred.succeed(helperStarted, undefined).pipe(Effect.andThen(Effect.never)),
+                importVolume: () =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(helperStarted, undefined);
+                    yield* Effect.never;
+                  }),
               }),
             ),
             captureEvents().layer,
@@ -854,14 +941,14 @@ describe("BunDataMover.layer", () => {
         ),
       );
 
-      // When: the transfer is interrupted after the provider helper starts.
+      // When: the transfer is interrupted after the provider started the import.
       const fiber = Effect.runFork(transfer);
       await Effect.runPromise(Deferred.await(helperStarted));
-      expect((await readdir(scratchDir)).some((name) => name.startsWith(".lando-stage-volume-"))).toBe(true);
+      expect(await readdir(scratchDir)).toEqual([]);
       await Effect.runPromise(Fiber.interrupt(fiber));
 
-      // Then: scoped cleanup removes both staged and in-progress files.
-      expect((await readdir(scratchDir)).filter((name) => name.includes("lando-stage-volume"))).toEqual([]);
+      // Then: nothing was staged on the host and the scratch tree stays clean.
+      expect(await readdir(transferStagingDir).catch(() => [])).toEqual([]);
     });
   });
 
@@ -916,11 +1003,13 @@ describe("BunDataMover.layer", () => {
             Effect.provide(BunDataMover.layer),
             Effect.provide(
               providerLayer({
-                run: (spec) =>
-                  Effect.sync(() => {
-                    runCalls += 1;
-                    return TestRuntimeProvider.run(spec);
-                  }).pipe(Effect.flatten),
+                runStream: (spec) =>
+                  Stream.unwrap(
+                    Effect.sync(() => {
+                      runCalls += 1;
+                      return TestRuntimeProvider.runStream(spec);
+                    }),
+                  ),
               }),
             ),
             Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
@@ -966,11 +1055,13 @@ describe("BunDataMover.layer", () => {
             Effect.provide(BunDataMover.layer),
             Effect.provide(
               providerLayer({
-                exec: () =>
-                  Effect.sync(() => {
-                    execCalls += 1;
-                    return { exitCode: 0, stdout: "", stderr: "" };
-                  }),
+                execStream: () =>
+                  Stream.fromEffect(
+                    Effect.sync(() => {
+                      execCalls += 1;
+                      return { exitCode: 0 };
+                    }),
+                  ),
               }),
             ),
             Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
@@ -997,7 +1088,7 @@ describe("BunDataMover.layer", () => {
     await withTempDir(async (dir) => {
       const archive = join(dir, "volume.tar");
       const seed = join(dir, "seed.txt");
-      await writeFile(seed, "volume-payload");
+      await writeFile(seed, treeFixture("volume-payload"));
       await writeFile(archive, "old");
 
       const exit = await Effect.runPromiseExit(
@@ -1318,6 +1409,44 @@ describe("BunDataMover.layer", () => {
     expect(capture.events()).toEqual([]);
   });
 
+  const both = { volumeSnapshot: "native", volumeArchive: true } as const;
+  test.each([
+    ["an archive on a Linux engine", "linux", both, undefined, "tar.zst"],
+    ["an archive on a WSL engine", "wsl", both, undefined, "tar.zst"],
+    ["an image on a macOS machine", "darwin", both, undefined, "native"],
+    ["an image on a Windows machine", "win32", both, undefined, "native"],
+    ["an archive when a machine host asks for a format", "darwin", both, { format: "tar.gz" }, "tar.gz"],
+    ["an archive when a machine host asks for a copy", "win32", both, { volumeSnapshot: "copy" }, "tar.zst"],
+    ["an image when Linux asks for one", "linux", both, { volumeSnapshot: "native" }, "native"],
+    [
+      "an image when the provider has no archives",
+      "linux",
+      { volumeSnapshot: "native", volumeArchive: false },
+      undefined,
+      "native",
+    ],
+  ] as const)("stores a snapshot as %s", async (_label, platform, capabilities, options, stored) => {
+    await withTempDir(async (dir) => {
+      const paths = makeLandoPaths({ userDataRoot: join(dir, "data") });
+      const [info] = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const dataMover = yield* DataMover;
+            yield* dataMover.snapshot({ app, store: "data" }, options);
+            return yield* dataMover.listSnapshots({ app, store: "data" });
+          }),
+        ).pipe(
+          Effect.provide(BunDataMover.layer),
+          Effect.provide(
+            providerLayer({ platform, capabilities: dataPlaneCapabilities(capabilities) }, paths),
+          ),
+          Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
+        ),
+      );
+      expect(info?.native?.format ?? info?.format).toBe(stored);
+    });
+  });
+
   test("publishes volume snapshot lifecycle events", async () => {
     const capture = captureEvents();
 
@@ -1342,6 +1471,31 @@ describe("BunDataMover.layer", () => {
     expect(capture.events()[1]?.snapshotId).not.toBe("snap-one");
   });
 
+  test.each([
+    ["the default archive format", undefined, "none", "tar.zst"],
+    ["a requested archive format", { format: "tar.gz" }, "none", "tar.gz"],
+    ["no archive format for a native image", { volumeSnapshot: "native" }, "native", undefined],
+  ] as const)("announces %s before a snapshot", async (_label, options, volumeSnapshot, format) => {
+    const capture = captureEvents();
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const dataMover = yield* DataMover;
+          yield* dataMover.snapshot({ app, store: "data" }, options);
+        }),
+      ).pipe(
+        Effect.provide(BunDataMover.layer),
+        Effect.provide(providerLayer({ capabilities: dataPlaneCapabilities({ volumeSnapshot }) })),
+        Effect.provide(Layer.merge(capture.layer, redactionLayer)),
+      ),
+    );
+
+    const [announced] = capture.events();
+    expect(announced?.eventName).toBe("pre-volume-snapshot");
+    expect(announced?.format).toBe(format);
+  });
+
   test("publishes the generated snapshot id when snapshot creation fails", async () => {
     const capture = captureEvents();
     let providerSnapshotId: string | undefined;
@@ -1350,7 +1504,7 @@ describe("BunDataMover.layer", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const dataMover = yield* DataMover;
-          yield* dataMover.snapshot({ app, store: "data" });
+          yield* dataMover.snapshot({ app, store: "data" }, { volumeSnapshot: "native" });
         }),
       ).pipe(
         Effect.provide(BunDataMover.layer),
@@ -1388,8 +1542,8 @@ describe("BunDataMover.layer", () => {
     await withTempDir(async (dir) => {
       const dataRoot = join(dir, "data");
       const restored = join(dir, "restored.txt");
-      await writeFile(join(dir, "seed.txt"), "volume-payload");
-      await writeFile(join(dir, "changed.txt"), "changed-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("volume-payload"));
+      await writeFile(join(dir, "changed.txt"), treeFixture("changed-payload"));
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
 
@@ -1441,7 +1595,7 @@ describe("BunDataMover.layer", () => {
         const archiveBytes = await readFile(archivePath);
         expect(result.listed[0]?.digest).toBe(sha256(archiveBytes));
         expect(result.listed[0]?.sizeBytes).toBe(archiveBytes.byteLength);
-        expect(await readFile(restored, "utf8")).toBe("volume-payload");
+        expect(payloadFromTree(await readFile(restored))).toBe("volume-payload");
         expect(
           await Bun.file(join(dataRoot, "snapshots", result.handle.ownerKey, "index.bin")).exists(),
         ).toBe(false);
@@ -1469,8 +1623,8 @@ describe("BunDataMover.layer", () => {
       const restored = join(dir, "restored.txt");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "seed.txt"), "snapshot-source");
-      await writeFile(join(dir, "changed.txt"), "target-must-survive");
+      await writeFile(join(dir, "seed.txt"), treeFixture("snapshot-source"));
+      await writeFile(join(dir, "changed.txt"), treeFixture("target-must-survive"));
       try {
         const exit = await Effect.runPromiseExit(
           Effect.scoped(
@@ -1528,7 +1682,7 @@ describe("BunDataMover.layer", () => {
             DataChecksumMismatchError,
           );
         }
-        expect(await readFile(restored, "utf8")).toBe("target-must-survive");
+        expect(payloadFromTree(await readFile(restored))).toBe("target-must-survive");
       } finally {
         if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
         else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
@@ -1540,7 +1694,7 @@ describe("BunDataMover.layer", () => {
     await withTempDir(async (dir) => {
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = join(dir, "data");
-      await writeFile(join(dir, "seed.txt"), "same-label-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("same-label-payload"));
 
       try {
         const result = await Effect.runPromise(
@@ -1584,8 +1738,8 @@ describe("BunDataMover.layer", () => {
     await withTempDir(async (dir) => {
       const dataRoot = join(dir, "data");
       const restored = join(dir, "restored-from-handle.txt");
-      await writeFile(join(dir, "seed.txt"), "handle-payload");
-      await writeFile(join(dir, "changed.txt"), "changed-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("handle-payload"));
+      await writeFile(join(dir, "changed.txt"), treeFixture("changed-payload"));
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
 
@@ -1633,7 +1787,7 @@ describe("BunDataMover.layer", () => {
           ),
         );
 
-        expect(await readFile(restored, "utf8")).toBe("handle-payload");
+        expect(payloadFromTree(await readFile(restored))).toBe("handle-payload");
         expect(result.pruned).toEqual([result.first.id]);
         expect(result.listed.map((entry) => entry.id)).toEqual([result.second.id]);
       } finally {
@@ -1646,7 +1800,7 @@ describe("BunDataMover.layer", () => {
   test("pruneSnapshots with filter only and omitted keepLatest removes nothing", async () => {
     await withTempDir(async (dir) => {
       const dataRoot = join(dir, "data");
-      await writeFile(join(dir, "seed.txt"), "seed-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("seed-payload"));
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
 
@@ -1700,7 +1854,7 @@ describe("BunDataMover.layer", () => {
   ])("pruneSnapshots selects $name", async ({ recovery: automatic, retainOldest }) => {
     await withTempDir(async (dir) => {
       const dataRoot = join(dir, "data");
-      await writeFile(join(dir, "seed.txt"), "seed-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("seed-payload"));
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
 
@@ -1970,31 +2124,41 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
+      const provider = makeTestRuntimeProvider();
+      const store = { app, store: "data" };
 
       try {
-        const listed = await Effect.runPromise(
+        const { listed, restored } = await Effect.runPromise(
           Effect.scoped(
             Effect.gen(function* () {
               const dataMover = yield* DataMover;
-              const handle = yield* dataMover.snapshot(
-                { app, store: "data" },
-                { volumeSnapshot: "native", label: "native-one" },
-              );
-              yield* dataMover.restore(handle, { app, store: "data" });
-              return yield* dataMover.listSnapshots({ app, store: "data" });
+              yield* writeFixtureVolume(provider, store, "original snapshot payload");
+              const handle = yield* dataMover.snapshot(store, {
+                volumeSnapshot: "native",
+                label: "native-one",
+              });
+              yield* writeFixtureVolume(provider, store, "changed payload");
+              yield* dataMover.restore(handle, store);
+              const restored = yield* provider.exportVolume(store).pipe(Stream.runCollect);
+              const listed = yield* dataMover.listSnapshots(store);
+              return { listed, restored };
             }),
           ).pipe(
             Effect.provide(BunDataMover.layer),
             Effect.provide(
               providerLayer({
                 capabilities: dataPlaneCapabilities({ volumeSnapshot: "native" }),
-                listVolumes: ({ store }) => Effect.succeed([fixtureVolume({ app, store: store ?? "data" })]),
+                listVolumes: provider.listVolumes,
+                locateVolume: provider.locateVolume,
+                snapshotVolume: provider.snapshotVolume,
+                restoreVolume: provider.restoreVolume,
               }),
             ),
             Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
           ),
         );
 
+        expect(payloadFromTree(concatBytes(restored))).toBe("original snapshot payload");
         const info = listed[0];
         if (info === undefined) throw new Error("expected native snapshot metadata");
         expect(info?.label).toBe("native-one");
@@ -2215,8 +2379,8 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "data-a.txt"), "data-a-payload");
-      await writeFile(join(dir, "data-b.txt"), "data-b-payload");
+      await writeFile(join(dir, "data-a.txt"), treeFixture("data-a-payload"));
+      await writeFile(join(dir, "data-b.txt"), treeFixture("data-b-payload"));
 
       try {
         const listed = await Effect.runPromise(
@@ -2261,8 +2425,8 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "left.txt"), "left-payload");
-      await writeFile(join(dir, "right.txt"), "right-payload");
+      await writeFile(join(dir, "left.txt"), treeFixture("left-payload"));
+      await writeFile(join(dir, "right.txt"), treeFixture("right-payload"));
 
       try {
         const result = await Effect.runPromise(
@@ -2306,8 +2470,8 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "keep.txt"), "keep-payload");
-      await writeFile(join(dir, "drop.txt"), "drop-payload");
+      await writeFile(join(dir, "keep.txt"), treeFixture("keep-payload"));
+      await writeFile(join(dir, "drop.txt"), treeFixture("drop-payload"));
 
       try {
         const listed = await Effect.runPromise(
@@ -2351,9 +2515,10 @@ describe("BunDataMover.layer", () => {
   test("keeps native provider snapshot alive until persistence finishes", async () => {
     await withTempDir(async (dir) => {
       const dataRoot = join(dir, "data");
+      let persistedAtRelease: boolean | undefined;
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "payload.txt"), "native-persist-payload");
+      await writeFile(join(dir, "payload.txt"), treeFixture("native-persist-payload"));
 
       try {
         await Effect.runPromise(
@@ -2365,11 +2530,10 @@ describe("BunDataMover.layer", () => {
                 to: { _tag: "volume", app, store: "data" },
                 overwrite: true,
               });
-              const handle = yield* dataMover.snapshot(
+              yield* dataMover.snapshot(
                 { app, store: "data" },
                 { volumeSnapshot: "native", label: "scope-hold" },
               );
-              yield* dataMover.restore(handle, { app, store: "data" });
             }),
           ).pipe(
             Effect.provide(BunDataMover.layer),
@@ -2380,7 +2544,11 @@ describe("BunDataMover.layer", () => {
                 snapshotVolume: Effect.fn("RuntimeProvider.snapshotVolume")(function* (spec) {
                   const ref = yield* TestRuntimeProvider.snapshotVolume(spec);
                   yield* Effect.addFinalizer(() =>
-                    (TestRuntimeProvider.removeVolumeSnapshot?.(ref) ?? Effect.void).pipe(
+                    Effect.promise(async () => {
+                      const entries = await readdir(join(dataRoot, "snapshots"), { recursive: true });
+                      persistedAtRelease = entries.some((entry) => entry.endsWith(`${ref.id}.json`));
+                    }).pipe(
+                      Effect.andThen(TestRuntimeProvider.removeVolumeSnapshot?.(ref) ?? Effect.void),
                       Effect.catch(() => Effect.void),
                     ),
                   );
@@ -2395,6 +2563,7 @@ describe("BunDataMover.layer", () => {
         if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
         else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
       }
+      expect(persistedAtRelease).toBe(true);
     });
   });
 
@@ -2722,7 +2891,7 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "seed.txt"), "resolve-id-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("resolve-id-payload"));
 
       try {
         const result = await Effect.runPromise(
@@ -2769,7 +2938,7 @@ describe("BunDataMover.layer", () => {
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "seed.txt"), "resolve-unique-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("resolve-unique-payload"));
 
       try {
         const result = await Effect.runPromise(
@@ -2807,13 +2976,13 @@ describe("BunDataMover.layer", () => {
     });
   });
 
-  test("resolveSnapshot reports ambiguous labels with newest matching ids first", async () => {
+  test("resolveSnapshot resolves a shared label to the newest matching snapshot", async () => {
     await withTempDir(async (dir) => {
       // Given: two independently addressable snapshots sharing a label in scope.
       const dataRoot = join(dir, "data");
       const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
       process.env.LANDO_USER_DATA_ROOT = dataRoot;
-      await writeFile(join(dir, "seed.txt"), "resolve-ambiguous-payload");
+      await writeFile(join(dir, "seed.txt"), treeFixture("resolve-ambiguous-payload"));
 
       try {
         const expectedIds = await Effect.runPromise(
@@ -2835,7 +3004,7 @@ describe("BunDataMover.layer", () => {
                 { app, store: "data" },
                 { format: "tar", label: "baseline" },
               );
-              return [newer.id, older.id];
+              return { newer: newer.id, older: older.id };
             }),
           ).pipe(
             Effect.provide(BunDataMover.layer),
@@ -2845,7 +3014,8 @@ describe("BunDataMover.layer", () => {
           ),
         );
 
-        const exit = await Effect.runPromiseExit(
+        // When: the shared label is resolved.
+        const resolved = await Effect.runPromise(
           Effect.scoped(
             Effect.gen(function* () {
               const dataMover = yield* DataMover;
@@ -2858,18 +3028,9 @@ describe("BunDataMover.layer", () => {
           ),
         );
 
-        // Then: ambiguity is actionable with newest-first candidate ids.
-        expect(expectedIds).toHaveLength(2);
-        expect(exit._tag).toBe("Failure");
-        if (exit._tag === "Failure") {
-          const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-          expect(error).toBeInstanceOf(SnapshotAmbiguousError);
-          expect(error).toMatchObject({
-            snapshotId: "baseline",
-            matchCount: 2,
-            candidateIds: expectedIds,
-          });
-        }
+        // Then: the newest snapshot with that label wins.
+        expect(expectedIds.newer).not.toBe(expectedIds.older);
+        expect(resolved.id).toBe(expectedIds.newer);
       } finally {
         if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
         else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
@@ -2925,7 +3086,7 @@ describe("BunDataMover.layer", () => {
             to: { _tag: "stream" },
           });
           const progress = yield* handle.service
-            .transferStream({ from: { _tag: "stream" }, to: { _tag: "stream" } })
+            .transferWithProgress({ from: { _tag: "stream" }, to: { _tag: "stream" } })
             .pipe(Stream.runCollect);
           return { result, progress };
         }),
@@ -2943,7 +3104,7 @@ describe("BunDataMover.layer", () => {
 });
 
 describe("DataMover helpers", () => {
-  test("stops reading a tar stream after the declared payload ends", async () => {
+  test("drains a tar stream after the declared payload ends without yielding trailing bytes", async () => {
     // Given: a complete empty tar followed by producer data that is outside the archive payload.
     let producedChunks = 0;
     const source = Stream.fromAsyncIterable(
@@ -2965,14 +3126,15 @@ describe("DataMover helpers", () => {
     );
 
     // When: the production tar decoder drains the declared payload.
-    await Effect.runPromise(
+    const chunks = await Effect.runPromise(
       decodeArchiveStream({ body: source, format: "tar", path: "fixture.tar", maxPayloadBytes: 1 }).pipe(
-        Stream.runDrain,
+        Stream.runCollect,
       ),
     );
 
-    // Then: upstream is cancelled before producing bytes beyond the completed payload.
-    expect(producedChunks).toBe(2);
+    // Then: upstream is read to EOF so decompressor trailers are verified, and no trailing bytes are yielded.
+    expect(producedChunks).toBe(3);
+    expect(chunks).toHaveLength(0);
   });
 
   test("collectVerifiedStream remains the checksum primitive used by archive tests", async () => {
@@ -3009,11 +3171,7 @@ describe("DataMover helpers", () => {
 });
 
 describe("BunDataMover.layer hostPath -> hostPath directory transfers", () => {
-  const countingProviderLayer = (counters: {
-    pullArtifact: number;
-    run: number;
-    runStream: number;
-  }) =>
+  const countingProviderLayer = (counters: { pullArtifact: number; run: number; runStream: number }) =>
     Layer.succeed(
       RuntimeProvider,
       RuntimeProvider.of({
@@ -3084,7 +3242,7 @@ describe("BunDataMover.layer hostPath -> hostPath directory transfers", () => {
 
       expect(exit._tag).toBe("Success");
       if (exit._tag === "Success") {
-        expect(exit.value.accelerated).toBe(true);
+        expect(exit.value.sizeBytes).toBe(26);
         expect(exit.value.digest).toBeUndefined();
       }
       expect(await readFile(join(target, "marker.txt"), "utf8")).toBe("source-content");
@@ -3261,244 +3419,6 @@ describe("BunDataMover.layer hostPath -> hostPath directory transfers", () => {
           DataSourceOutsideRootError,
         );
       }
-    });
-  });
-});
-
-describe("BunDataMover.layer pinned helper image resolution", () => {
-  const pinned = providerImages.images.dataHelper;
-  const volumeCaps = dataPlaneCapabilities({ ephemeralMounts: true, artifactPull: true });
-  const volumeCapsWithoutPull = dataPlaneCapabilities({ ephemeralMounts: true, artifactPull: false });
-
-  const importToVolume = (dataMover: Context.Service.Shape<typeof DataMover>, source: string) =>
-    dataMover.transfer({
-      from: { _tag: "hostPath", path: absolute(source) },
-      to: { _tag: "volume", app, store: "data" },
-      overwrite: true,
-    });
-
-  test.each([false, true])(
-    "transfers to a volume using the observed libpod helper digest (cached: %s)",
-    async (cached) => {
-      await withTempDir(async (dir) => {
-        // Given: the real pull path observes an engine-owned digest, never an echoed pin.
-        const source = join(dir, "seed.txt");
-        await writeFile(source, "pinned-helper-payload");
-        const pinnedRef = `${pinned.image}@${pinned.digest}`;
-        const inspectRequest: EngineHttpRequest = {
-          method: "GET",
-          path: `/libpod/images/${encodeURIComponent(pinnedRef)}/json`,
-        };
-        const pulls: ArtifactPullSpec[] = [];
-        const requests: EngineHttpRequest[] = [];
-        let present = cached;
-        let ranImage: string | undefined;
-        const api: EngineHttpApi = {
-          request: (request) =>
-            Effect.sync(() => {
-              requests.push(request);
-              if (request.method === "POST") {
-                present = true;
-                return { status: 200, body: '{"status":"Pull complete"}\n' };
-              }
-              return {
-                status: present ? 200 : 404,
-                body: JSON.stringify({ RepoDigests: ["other/helper@sha256:other", pinnedRef] }),
-              };
-            }),
-        };
-
-        // When
-        await Effect.runPromise(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const dataMover = yield* DataMover;
-              yield* importToVolume(dataMover, source);
-            }),
-          ).pipe(
-            Effect.provide(BunDataMover.layer),
-            Effect.provide(
-              providerLayer({
-                capabilities: volumeCaps,
-                pullArtifact: (spec) => {
-                  pulls.push(spec);
-                  return pullImage(api, spec.ref, {
-                    ctx: { providerId: "test", remediation: "Check the test engine.", env: {} },
-                    dialect: libpodPullDialect,
-                    ...spec,
-                  }).pipe(Effect.map((image) => ({ ...image, providerId: ProviderId.make("test") })));
-                },
-                run: (spec) => {
-                  ranImage = spec.image;
-                  return TestRuntimeProvider.run(spec);
-                },
-              }),
-            ),
-            Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
-          ),
-        );
-
-        // Then
-        expect(pulls).toEqual([{ ref: pinnedRef, policy: "missing" }]);
-        expect(requests).toEqual(
-          cached ? [inspectRequest] : [inspectRequest, libpodPullDialect.request(pinnedRef), inspectRequest],
-        );
-        expect(ranImage).toBe(pinnedRef);
-      });
-    },
-  );
-
-  test("runs the digest-qualified pinned ref without pullArtifact when artifact pull is unavailable", async () => {
-    await withTempDir(async (dir) => {
-      const source = join(dir, "seed.txt");
-      await writeFile(source, "pinned-helper-payload");
-      let ranImage: string | undefined;
-      let pullCalls = 0;
-
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const dataMover = yield* DataMover;
-            yield* importToVolume(dataMover, source);
-          }),
-        ).pipe(
-          Effect.provide(BunDataMover.layer),
-          Effect.provide(
-            providerLayer({
-              capabilities: volumeCapsWithoutPull,
-              pullArtifact: () =>
-                Effect.sync(() => {
-                  pullCalls += 1;
-                  return new ProviderUnavailableError({
-                    providerId: "test",
-                    operation: "pullArtifact",
-                    message: "pullArtifact is unavailable",
-                    remediation:
-                      "Install or start the `test` provider and confirm it can perform `pullArtifact`.",
-                  });
-                }).pipe(Effect.flatMap((error) => Effect.fail(error))),
-              run: (spec) => {
-                ranImage = spec.image;
-                return TestRuntimeProvider.run(spec);
-              },
-            }),
-          ),
-          Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
-        ),
-      );
-
-      expect(pullCalls).toBe(0);
-      expect(ranImage).toBe(`${pinned.image}@${pinned.digest}`);
-    });
-  });
-
-  test("fails loudly before running the helper when the returned digest mismatches", async () => {
-    await withTempDir(async (dir) => {
-      const source = join(dir, "seed.txt");
-      await writeFile(source, "pinned-helper-payload");
-      let runCalls = 0;
-
-      const failure = await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const dataMover = yield* DataMover;
-            yield* importToVolume(dataMover, source);
-          }),
-        ).pipe(
-          Effect.provide(BunDataMover.layer),
-          Effect.provide(
-            providerLayer({
-              capabilities: volumeCaps,
-              pullArtifact: (spec) =>
-                Effect.succeed({
-                  providerId: ProviderId.make("test"),
-                  ref: spec.ref,
-                  digest: `sha256:${"f".repeat(64)}`,
-                }),
-              run: (spec) => {
-                runCalls += 1;
-                return TestRuntimeProvider.run(spec);
-              },
-            }),
-          ),
-          Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
-          Effect.flip,
-        ),
-      );
-
-      expect(failure).toMatchObject({ _tag: "DataTransferError", operation: "resolve-helper-image" });
-      expect(runCalls).toBe(0);
-    });
-  });
-
-  test("fails loudly before running the helper when the returned digest is missing", async () => {
-    await withTempDir(async (dir) => {
-      const source = join(dir, "seed.txt");
-      await writeFile(source, "pinned-helper-payload");
-      let runCalls = 0;
-
-      const failure = await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const dataMover = yield* DataMover;
-            yield* importToVolume(dataMover, source);
-          }),
-        ).pipe(
-          Effect.provide(BunDataMover.layer),
-          Effect.provide(
-            providerLayer({
-              capabilities: volumeCaps,
-              pullArtifact: (spec) => Effect.succeed({ providerId: ProviderId.make("test"), ref: spec.ref }),
-              run: (spec) => {
-                runCalls += 1;
-                return TestRuntimeProvider.run(spec);
-              },
-            }),
-          ),
-          Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
-          Effect.flip,
-        ),
-      );
-
-      expect(failure).toMatchObject({ _tag: "DataTransferError", operation: "resolve-helper-image" });
-      expect(runCalls).toBe(0);
-    });
-  });
-
-  test("warm cache resolves with no network access and runs idempotently", async () => {
-    await withTempDir(async (dir) => {
-      const source = join(dir, "seed.txt");
-      await writeFile(source, "pinned-helper-payload");
-      let networkPulls = 0;
-      const warmCache = new Set<string>();
-
-      const provider = providerLayer({
-        capabilities: volumeCaps,
-        pullArtifact: (spec) =>
-          Effect.sync(() => {
-            if (spec.policy !== "missing" || !warmCache.has(spec.ref)) {
-              networkPulls += 1;
-              warmCache.add(spec.ref);
-            }
-            return { providerId: ProviderId.make("test"), ref: spec.ref, digest: pinned.digest };
-          }),
-      });
-
-      const runImport = Effect.scoped(
-        Effect.gen(function* () {
-          const dataMover = yield* DataMover;
-          yield* importToVolume(dataMover, source);
-        }),
-      ).pipe(
-        Effect.provide(BunDataMover.layer),
-        Effect.provide(provider),
-        Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
-      );
-
-      await Effect.runPromise(runImport);
-      await Effect.runPromise(runImport);
-
-      expect(networkPulls).toBe(1);
     });
   });
 });

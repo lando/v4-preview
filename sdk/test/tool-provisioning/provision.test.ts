@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import { ToolExtractError, ToolInstallPathError, ToolManifestError } from "@lando/sdk/errors";
 import type { ToolManifest } from "@lando/sdk/schema";
 import {
@@ -15,6 +13,7 @@ import {
   resolveHostKey,
   toolVersionMarkerPath,
 } from "@lando/sdk/tool-provisioning";
+import { Cause, Effect, Exit } from "effect";
 
 import { makeFakeDownloader, makeTarGz, makeZip, sha256Hex } from "./_fixtures.ts";
 
@@ -182,6 +181,40 @@ describe("provisionTool", () => {
       const info = await stat(join(dirs.binDir, "mutagen"));
       expect(info.mode & 0o777).toBe(0o755);
     } finally {
+      await dirs.cleanup();
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("writes its markers without shared write", async () => {
+    const dirs = await makeDirs();
+    const dl = makeFakeDownloader();
+    dl.serve("https://example.test/mkcert", RAW_BIN);
+    const umask = process.umask(0o002);
+    try {
+      const exit = await run(
+        Effect.scoped(
+          provisionTool({
+            manifest: manifestFor("linux-x64", {
+              url: "https://example.test/mkcert",
+              sha256: RAW_SHA,
+              installName: "mkcert",
+            }),
+            key: "linux-x64",
+            toolId: "mkcert",
+            binDir: dirs.binDir,
+            toolDownloadsDir: dirs.toolDownloadsDir,
+            platform: "linux",
+          }),
+        ).pipe(Effect.provide(dl.layer)),
+      );
+      expect(exit._tag).toBe("Success");
+      const markers = [
+        toolVersionMarkerPath(dirs.binDir, "mkcert"),
+        fingerprintPath(join(dirs.binDir, "mkcert")),
+      ];
+      for (const marker of markers) expect((await stat(marker)).mode & 0o777).toBe(0o644);
+    } finally {
+      process.umask(umask);
       await dirs.cleanup();
     }
   });

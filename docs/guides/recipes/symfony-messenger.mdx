@@ -1,0 +1,343 @@
+---
+id: symfony-messenger
+provider: test
+timeout: 90000
+tags: [docs, recipes, symfony, php, postgres, messenger, queues]
+---
+
+# Run Symfony Messenger workers
+
+Run `messenger:consume` in a `worker` service next to the Symfony recipe's `appserver`, with the app's Postgres database as the queue. `lando start` installs your packages and runs your migrations before it starts the worker.
+
+This builds on [Run the Symfony recipe](./symfony-workflow.mdx). Run the commands from your host terminal.
+
+## Create the app
+
+```sh
+lando init --recipe symfony --name=symfony-messenger --yes
+cd symfony-messenger
+lando create-project symfony/skeleton
+lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack --no-interaction
+```
+
+`lando create-project` puts Symfony in the app directory and keeps your `.lando.yml`. The current skeleton installs Symfony 8.2, which needs PHP 8.4, the recipe's default.
+
+The ORM pack adds Doctrine and its migrations. Flex writes `MESSENGER_TRANSPORT_DSN=doctrine://default?auto_setup=0` to `.env`, so the queue is a table in the app's Postgres database. The recipe gives `appserver` its `DATABASE_URL`, so you don't write a database URL anywhere. To use Redis as the queue instead, turn on the recipe's [`redis` option](./symfony-workflow.mdx#use-redis), which adds the service and the PHP extension Symfony's Redis transport needs. This page stays with Postgres.
+
+## Configure the queue
+
+Flex wrote a starter `config/packages/messenger.yaml`. Replace its contents:
+
+```yaml nolint fixture="symfony-messenger/config/packages/messenger.yaml"
+framework:
+    messenger:
+        failure_transport: failed
+
+        transports:
+            async:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                options:
+                    redeliver_timeout: 60
+                retry_strategy:
+                    max_retries: 1
+            failed: 'doctrine://default?queue_name=failed'
+
+        routing:
+            App\Message\SendPing: async
+```
+
+Messages of class `SendPing` go to the `async` queue. A message whose handler throws is tried once more, then moved to the `failed` queue. Both queues share one table, `messenger_messages`.
+
+## Write a message and its handler
+
+Create the directories from the app root, then save the three files below:
+
+```sh
+mkdir -p src/Message src/MessageHandler src/Command
+```
+
+Save this as `src/Message/SendPing.php`:
+
+```php fixture="symfony-messenger/src/Message/SendPing.php"
+<?php
+
+namespace App\Message;
+
+final class SendPing
+{
+    public function __construct(public readonly string $text) {}
+}
+```
+
+Save this as `src/MessageHandler/SendPingHandler.php`:
+
+```php fixture="symfony-messenger/src/MessageHandler/SendPingHandler.php"
+<?php
+
+namespace App\MessageHandler;
+
+use App\Message\SendPing;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+
+#[AsMessageHandler]
+final class SendPingHandler
+{
+    public function __construct(private LoggerInterface $logger) {}
+
+    public function __invoke(SendPing $message): void
+    {
+        if ($message->text === 'boom') {
+            throw new \RuntimeException('ping exploded');
+        }
+
+        $this->logger->warning('ping handled: {text}', ['text' => $message->text]);
+    }
+}
+```
+
+Save this as `src/Command/PingCommand.php` so you can queue a message from the console:
+
+```php fixture="symfony-messenger/src/Command/PingCommand.php"
+<?php
+
+namespace App\Command;
+
+use App\Message\SendPing;
+use Symfony\Component\Console\Attribute\Argument;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Messenger\MessageBusInterface;
+
+#[AsCommand(name: 'app:ping', description: 'Queue a SendPing message.')]
+final class PingCommand
+{
+    public function __construct(private MessageBusInterface $bus) {}
+
+    public function __invoke(#[Argument] string $text): int
+    {
+        $this->bus->dispatch(new SendPing($text));
+
+        return Command::SUCCESS;
+    }
+}
+```
+
+The handler throws for the text `boom`, which you'll use later to see a failure. The command class uses an invokable command and `#[Argument]`, available since Symfony 7.3.
+
+## Create the queue table
+
+```sh
+lando console doctrine:migrations:diff --no-interaction
+```
+
+This writes a migration class to `src/Migrations/` that creates the `messenger_messages` table. Commit it with your code.
+
+## Add the worker
+
+Open `.lando.yml`. Add the `build` block to the existing `appserver` service and add `worker` as a new service. Leave the rest of the file as init wrote it, including the `recipe:` block:
+
+```yaml
+services:
+  appserver:
+    build:
+      app:
+        - composer install --no-interaction
+        - php bin/console doctrine:migrations:migrate --no-interaction
+  worker:
+    from: appserver
+    command: [php, bin/console, "messenger:consume", async, --keepalive, --time-limit=3600, -vv]
+    restart: unless-stopped
+```
+
+The [`build.app` steps](../services/build-steps.mdx) run in `appserver` on `lando start`. Lando starts the worker's container only after they succeed, so the worker always finds its packages and its table. Starting the worker alone with `lando start -s worker` doesn't run them.
+
+[`from: appserver`](../services/derived-services.mdx) gives the worker the same image, environment, and `/app` mount as `appserver`. That includes `DATABASE_URL`.
+
+The flags on `messenger:consume` do three jobs:
+
+- `--keepalive` renews the worker's claim on a message every 5 seconds while the handler runs, so a long job isn't handed to a second worker. If the worker crashes, the renewals stop and the message is picked up again once `redeliver_timeout` passes. The config above sets that to 60 seconds; Symfony's default is an hour.
+- `--time-limit=3600` makes the worker exit after an hour, once its current message is done. `restart: unless-stopped` then starts a fresh process.
+- `-vv` prints each handled message. The skeleton's logger writes to stderr, so without Monolog your handler's log lines show up in `lando logs` too.
+
+When you run `lando stop`, the worker finishes its current message if it can do so within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period).
+
+Check the config:
+
+```sh
+lando app:config:lint
+```
+
+## Start the worker
+
+```sh
+lando start
+lando logs -s worker
+```
+
+`lando start` runs `composer install` and the migration in `appserver`, then starts the worker. The second command prints the worker's log.
+
+Look for `Consuming messages from transport "async"`.
+
+## Dispatch a message
+
+```sh
+lando console app:ping 'hello from console'
+lando logs -s worker
+```
+
+The first command returns as soon as the message is saved. The worker handles it within a second or so. Look for `ping handled: hello from console` and `handled successfully` in the log, and run `lando logs -s worker` again if they aren't there yet.
+
+## Read and clear failed messages
+
+Send the message that makes the handler throw, then list the failures:
+
+```sh
+lando console app:ping boom
+lando console messenger:failed:show
+```
+
+The table lists `App\Message\SendPing` with `ping exploded` and an ID. The retry takes about a second, so run `messenger:failed:show` again if the table is still empty.
+
+This message fails on purpose, so delete it by its ID and check the queues:
+
+```sh
+lando console messenger:failed:remove <id> --force
+lando console messenger:stats
+```
+
+`messenger:stats` shows `0` for both `async` and `failed`.
+
+When a message failed because of a bug, fix the handler, then run the message again instead of deleting it:
+
+```sh
+lando console messenger:failed:retry <id> --force
+```
+
+If it fails again, it goes back to the `failed` queue with a new ID.
+
+## Restart the worker after you change code
+
+The worker keeps the code it loaded when it started. After you change a handler, run:
+
+```sh
+lando restart -s worker
+```
+
+When the command returns, the worker is running your new code.
+
+`lando start` runs the `build.app` steps [once per container](../services/build-steps.mdx#when-a-step-runs-again), so it can skip them after you add a migration or pull a new `composer.lock`. Run them yourself, then restart the worker:
+
+```sh
+lando composer install --no-interaction
+lando console doctrine:migrations:migrate --no-interaction
+lando restart -s worker
+```
+
+## Fix the usual failures
+
+| You see | Fix |
+| --- | --- |
+| `app:ping` returns but the worker log shows nothing | The message class isn't under `routing` in `messenger.yaml`, so Symfony handled it inside the console command. Route it to `async`. |
+| The worker runs old handler code | Run `lando restart -s worker`. |
+| `worker` stays `stopped` after an hour | The service has no `restart: unless-stopped`. Add it and run `lando start`. |
+
+## Tear down
+
+Use `--keep-data` to remove containers and networks without deleting the database that holds the queue. Using `--purge` instead deletes both the data and the app's database snapshots. Your project files stay on your host.
+
+```sh
+lando destroy --keep-data
+```
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <UseFixture name="symfony-messenger" />
+    </Step>
+    <Step name="check-config">
+      <Run command="lando app:config:lint" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.worker | [.from, (.command | join(" ")), .restart] | join(" ")'`} expect={{ stdout: "appserver php bin/console messenger:consume async --keepalive --time-limit=3600 -vv unless-stopped\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.build.app | join(" && ")'`} expect={{ stdout: "composer install --no-interaction && php bin/console doctrine:migrations:migrate --no-interaction\n" }} />
+      <Verify command="lando app:config --jq .result.landofile.tooling.console.service" expect={{ stdout: "appserver\n" }} />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify event="post-start" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="worker-queue" layer="e2e" timeout={480000} render={false} reason="Follow the page on a real Symfony app: the worker starts once after the migration, handles a message, parks a failing one, loads changed code on restart, and applies a later migration">
+    <Step name="install">
+      <Run command="lando init --recipe symfony --name=symfony-messenger --yes" />
+      <Run command="lando create-project symfony/skeleton" />
+      <Run command="lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack --no-interaction" />
+    </Step>
+    <Step name="configure">
+      <UseFixture name="symfony-messenger" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando console doctrine:migrations:diff --no-interaction" />
+      <Verify command={`lando exec appserver -- sh -c 'grep -l messenger_messages src/Migrations/Version*.php | wc -l'`} expect={{ stdout: "1\n" }} />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Step name="handle-a-message">
+      <Run command="lando console app:ping 'hello from console'" />
+      <Run command={`lando exec appserver -- sh -c 'for i in $(seq 1 60); do php bin/console dbal:run-sql "SELECT count(*) AS waiting FROM messenger_messages WHERE queue_name <> \\$\\$failed\\$\\$" | grep -Eq "^ +0 *$" && exit 0; sleep 1; done; exit 1'`} />
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "ping handled: hello from console" } }} />
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "SendPing was handled successfully" } }} />
+    </Step>
+    <Step name="worker-started-once-after-the-migration">
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Consuming messages from transport", not: { regex: "Consuming messages[\\s\\S]*Consuming messages|Undefined table|Could not open input file" } } }} />
+    </Step>
+    <Step name="park-a-failing-message">
+      <Run command="lando console app:ping boom" />
+      <Run command={`lando exec appserver -- sh -c 'for i in $(seq 1 30); do php bin/console messenger:stats | grep -Eq "failed +1" && exit 0; sleep 1; done; exit 1'`} />
+      <Verify command="lando console messenger:failed:show" expect={{ stdout: { regex: "SendPing[\\s\\S]*ping exploded" } }} />
+      <Run command={`lando exec appserver -- sh -c 'php bin/console messenger:failed:remove "$(php bin/console messenger:failed:show | awk "/SendPing/ {print \\$1; exit}")" --force'`} />
+      <Verify command="lando console messenger:stats" expect={{ stdout: { regex: "async\\s+0\\s[\\s\\S]*failed\\s+0\\s" } }} />
+    </Step>
+    <Step name="restart-loads-changed-code">
+      <Run command="lando console app:ping boom" />
+      <Run command={`lando exec appserver -- sh -c 'for i in $(seq 1 30); do php bin/console messenger:stats | grep -Eq "failed +1" && exit 0; sleep 1; done; exit 1'`} />
+      <Run command={`lando exec appserver -- sed -i "s/=== 'boom'/=== 'fixed'/;s/ping handled:/ping handled v2:/" src/MessageHandler/SendPingHandler.php`} />
+      <Run command="lando restart -s worker" />
+      <Run command="lando console app:ping 'after restart'" />
+      <Run command={`lando exec appserver -- sh -c 'for i in $(seq 1 60); do php bin/console dbal:run-sql "SELECT count(*) AS waiting FROM messenger_messages WHERE queue_name <> \\$\\$failed\\$\\$" | grep -Eq "^ +0 *$" && exit 0; sleep 1; done; exit 1'`} />
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "ping handled v2: after restart" } }} />
+    </Step>
+    <Step name="a-later-migration">
+      <Run command="lando console doctrine:migrations:generate --no-interaction" />
+      <Run command="lando start" />
+      <Verify command="lando console doctrine:migrations:up-to-date" expectExit={1} expect={{ stdout: { regex: "Out-of-date! 1 migration" } }} />
+      <Run command="lando composer install --no-interaction" />
+      <Run command="lando console doctrine:migrations:migrate --no-interaction" />
+      <Run command="lando restart -s worker" />
+      <Verify command="lando console doctrine:migrations:up-to-date" expect={{ stdout: { regex: "Up-to-date" } }} />
+    </Step>
+    <Step name="retry-after-the-fix">
+      <Run command={`lando exec appserver -- sh -c 'php bin/console messenger:failed:retry "$(php bin/console messenger:failed:show | awk "/SendPing/ {print \\$1; exit}")" --force'`} />
+      <Verify command="lando console messenger:stats" expect={{ stdout: { regex: "async\\s+0\\s[\\s\\S]*failed\\s+0\\s" } }} />
+    </Step>
+    <Step name="stop-worker">
+      <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Transcode video uploads with FFmpeg and a PHP worker](../services/php-ffmpeg-worker.mdx)
+- [Run a worker with your web service's build](../services/derived-services.mdx)
+- [Stop a service cleanly](../services/stop-cleanly.mdx)
+- [Run the Symfony recipe](./symfony-workflow.mdx)

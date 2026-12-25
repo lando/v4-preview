@@ -1,5 +1,6 @@
 import type {
   AppIdentity,
+  DataEndpoint,
   DataTransferSpec,
   DatabaseConnection,
   SnapshotFilter,
@@ -8,13 +9,22 @@ import type {
   SnapshotRestoreOptions,
   VolumeRef,
 } from "@lando/sdk/schema";
+import type { LandoEvent } from "@lando/sdk/services";
 import type { SqlCommandDeps } from "../../src/run.ts";
 
 export type ExtraSqlService = { readonly name: string; readonly type: string };
 export type SqlTestOptions = {
+  /** Containers that have the database volume mounted, read again at each check. */
+  readonly volumeHolders?: () => ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly idle?: true;
+  }>;
   readonly password: string;
+  readonly readPayload?: Uint8Array;
   readonly connection?: DatabaseConnection;
-  readonly appliedPlans?: SqlCommandDeps["appliedPlans"];
+  readonly appliedPlans?: import("effect").Effect.Effect<readonly import("@lando/sdk/schema").AppPlan[]>;
+  readonly findAppliedSource?: NonNullable<SqlCommandDeps["findAppliedSource"]>;
   readonly inspectSource?: SqlCommandDeps["inspectSource"];
   readonly rootPassword?: string;
   readonly type?: string;
@@ -23,6 +33,8 @@ export type SqlTestOptions = {
   readonly countFails?: boolean;
   readonly countFailuresBeforeSuccess?: number;
   readonly execFails?: boolean;
+  /** Standard error the fake database client writes for commands other than count and version queries. */
+  readonly execStderr?: string;
   readonly restoreFails?: boolean;
   readonly snapshotFails?: boolean;
   readonly startFails?: boolean;
@@ -30,6 +42,8 @@ export type SqlTestOptions = {
   readonly runtimeExists?: boolean;
   readonly omitImageIdentity?: boolean;
   readonly observedVersion?: string;
+  /** What a MySQL or MariaDB server answers when asked for its collations; see `mysql-servers.ts`. */
+  readonly serverAnswer?: string;
   readonly containerId?: string;
   readonly extraServices?: ReadonlyArray<ExtraSqlService>;
   readonly storage?: ReadonlyArray<{ readonly store: string; readonly target?: string }>;
@@ -54,6 +68,7 @@ export type SqlTestHarness = {
   readonly root: string;
   readonly deps: SqlCommandDeps;
   readonly transfers: () => ReadonlyArray<DataTransferSpec>;
+  readonly reads: () => ReadonlyArray<DataEndpoint>;
   readonly snapshots: () => ReadonlyArray<RecordedSnapshot>;
   readonly restores: () => ReadonlyArray<{
     readonly id: string;
@@ -63,6 +78,8 @@ export type SqlTestHarness = {
   }>;
   readonly execs: () => ReadonlyArray<RecordedExec>;
   readonly published: () => ReadonlyArray<string>;
+  /** Every published event; `published` keeps only their tags. */
+  readonly events: () => ReadonlyArray<LandoEvent>;
   readonly lifecycle: () => ReadonlyArray<SqlLifecycleStep>;
   readonly snapshotFilters: () => ReadonlyArray<SnapshotFilter>;
   readonly countAttempts: () => number;

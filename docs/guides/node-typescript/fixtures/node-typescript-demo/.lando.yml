@@ -1,8 +1,8 @@
 name: node-typescript-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     port: 3000
 tooling:
   npm:

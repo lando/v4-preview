@@ -2,14 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { globalStop } from "@lando/engine/operations/global-stop";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import {
-  globalStopOptionsFromInput,
-  metaGlobalStopSpec,
-} from "../../src/cli/command-specs/meta/global/stop.ts";
-import { globalStop } from "../../src/cli/commands/meta/global-stop.ts";
-import { parseFlagsAndPositionals } from "../../src/cli/compiled-argv.ts";
+import { parseFlagsAndPositionals } from "../../src/cli/command-input.ts";
+import { globalStopOptionsFromInput, metaGlobalStopSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { globalPlanAt, globalTeardownHarness } from "../_support/global-teardown-harness.ts";
 
 test("global stop rejects an unknown selection before teardown or lifecycle events", async () => {
@@ -25,12 +22,12 @@ test("global stop rejects an unknown selection before teardown or lifecycle even
         Effect.result,
       ),
     );
-    // Then validation fails without mutating resources or publishing lifecycle events.
+    // Then validation only looks for leftovers: nothing is changed and no lifecycle event publishes.
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "ToolingExecError", tool: "meta:global:stop" },
     });
-    expect(harness.calls).toEqual([]);
+    expect(harness.calls).toEqual(["list"]);
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }
@@ -70,7 +67,7 @@ for (const stopFailure of [false, true]) {
       expect(harness.calls).toEqual([
         "list",
         "pre-global-stop",
-        "removeObservedService",
+        "bringDownObserved",
         ...(!stopFailure ? ["post-global-stop"] : []),
       ]);
       expect(result).toMatchObject(
@@ -104,6 +101,7 @@ for (const online of [false, true]) {
         outcome: "unchanged",
         materialized: false,
         servicesStopped: [],
+        containers: [],
       });
       expect(harness.calls).toEqual(online ? ["list"] : []);
     } finally {

@@ -1,9 +1,11 @@
 import { homedir } from "node:os";
+import { mapFailures } from "@lando/sdk/command-result";
 import { type SshAgentTransportError, SshAgentUnavailableError } from "@lando/sdk/errors";
-import { MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
+import { MessageInfoEvent } from "@lando/sdk/events";
 import {
   type AppId,
   type AppPlan,
+  type AppPlanBase,
   type AppRef,
   type HostPlatform,
   type ProviderCapabilities,
@@ -14,13 +16,16 @@ import { EventService, GlobalAppService, PathsService, SshService } from "@lando
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option, type Scope } from "effect";
-import { probeSshAgent } from "../subsystems/ssh-agent/agent-probe.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import type { SshAgentIntent } from "../subsystems/ssh/intent.ts";
+import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
 import { startDetachedAgentRelayWorker } from "../subsystems/ssh-agent/detached-worker.ts";
 import {
   type HostAgentDiscoveryOptions,
   discoverHostSshAgent,
   hostSshAgentSourceLabel,
 } from "../subsystems/ssh-agent/host-agent-discovery.ts";
+import { hostKnownHostsFile } from "../subsystems/ssh-agent/host-known-hosts.ts";
 import {
   sshAgentEligibleServices,
   stripSshAgentOverlay,
@@ -28,10 +33,10 @@ import {
 } from "../subsystems/ssh-agent/overlay.ts";
 import type { AgentRelayUpstream } from "../subsystems/ssh-agent/relay.ts";
 import { type AgentRelaySession, runtimeSshAgentReady } from "../subsystems/ssh-agent/session.ts";
-import type { SshAgentIntent } from "../subsystems/ssh/intent.ts";
+import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 import { startSshAgentTreeId } from "./start-progress.ts";
-import { startSshSidecar } from "./start-ssh-sidecar.ts";
+import { sidecarSocketReachable, startSshSidecar } from "./start-ssh-sidecar.ts";
 
 type Capabilities = Pick<ProviderCapabilities, "agentSocket">;
 type AgentError = SshAgentUnavailableError | SshAgentTransportError;
@@ -74,11 +79,7 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
     readonly provider?: ProviderId;
     readonly intent: SshAgentIntent;
   },
-): Effect.fn.Return<
-  AgentRelayUpstream | { readonly _tag: "volume"; readonly volume: string },
-  SshAgentUnavailableError,
-  EventService
-> {
+) {
   const unavailable = () =>
     new SshAgentUnavailableError({
       message: "No SSH agent sidecar service is installed.",
@@ -90,11 +91,10 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
     case "sidecar": {
       const ssh = yield* Effect.serviceOption(SshService);
       if (Option.isNone(ssh)) return yield* Effect.fail(unavailable());
-      const socket = yield* ssh.value.getAgentSocket(input.appId).pipe(Effect.mapError(unavailable));
       const globalApp = yield* Effect.serviceOption(GlobalAppService);
       const globalProvider = Option.isSome(globalApp)
         ? yield* globalApp.value.providerId.pipe(
-            Effect.mapError(
+            mapFailures(
               (cause) =>
                 new SshAgentUnavailableError({
                   message: `Unable to resolve the global app provider for the SSH agent sidecar: ${cause.message}`,
@@ -107,23 +107,25 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
             ),
           )
         : undefined;
-      if (
-        input.provider === globalProvider &&
-        globalProvider !== undefined &&
-        socket.runtimeVolume !== undefined
-      ) {
-        const upstream = { _tag: "volume" as const, volume: socket.runtimeVolume };
-        if (yield* runtimeSshAgentReady) return upstream;
-        return yield* startSshSidecar(input, ssh.value, upstream);
+      if (input.provider === globalProvider && globalProvider !== undefined) {
+        const service = ssh.value;
+        const delivery = service.getAgentSocket(input.appId).pipe(
+          mapFailures(unavailable),
+          Effect.map(({ runtimeVolume, socketPath }) =>
+            runtimeVolume === undefined
+              ? { _tag: "unix" as const, path: socketPath }
+              : { _tag: "volume" as const, volume: runtimeVolume },
+          ),
+        );
+        if (yield* runtimeSshAgentReady) {
+          const upstream = yield* delivery;
+          if (upstream._tag === "volume" || (yield* sidecarSocketReachable(upstream))) return upstream;
+        }
+        return yield* startSshSidecar(input, service, delivery);
       }
+      const socket = yield* ssh.value.getAgentSocket(input.appId).pipe(mapFailures(unavailable));
       const upstream: AgentRelayUpstream = { _tag: "unix", path: socket.socketPath };
-      const ready = yield* Effect.tryPromise({
-        try: () => probeSshAgent(upstream, { timeoutMs: 2_000 }),
-        catch: unavailable,
-      }).pipe(
-        Effect.as(true),
-        Effect.catch(() => Effect.succeed(false)),
-      );
+      const ready = yield* sidecarSocketReachable(upstream);
       return ready ? upstream : yield* startSshSidecar(input, ssh.value, upstream);
     }
     case "host": {
@@ -158,6 +160,8 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
   }
 });
 
+const sshAgentWorkerNeeded = (plan: AppPlanBase): boolean => sshAgentEligibleServices(plan).length > 0;
+
 export const startSshAgentSession = Effect.fnUntraced(function* (
   plan: AppPlan,
   app: AppRef,
@@ -165,8 +169,7 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
   intent: SshAgentIntent,
   options: SessionOptions = {},
 ) {
-  if (app.kind === "global" || plan.id === "global" || sshAgentEligibleServices(plan).length === 0)
-    return undefined;
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan)) return undefined;
   const delivery = yield* validateAgentSocketCapability(capabilities, intent);
   const paths = yield* PathsService;
   const upstream = yield* resolveSshAgentUpstream({
@@ -175,7 +178,7 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
     appName: plan.name,
     provider: plan.provider,
     intent,
-    platform: options.platform ?? paths.platform,
+    platform: paths.platform,
   });
   if (upstream._tag === "volume") {
     return {
@@ -210,7 +213,7 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
               delivery,
               kind: "ssh",
               socketName: SSH_AGENT_SOCKET_NAME,
-              paths: { ...paths.roots, platform: options.platform ?? paths.platform },
+              paths: { ...paths.roots, platform: paths.platform },
               privateFileAccess,
             }),
           (session) => tree.completeTask("session").pipe(Effect.as(session)),
@@ -220,7 +223,11 @@ export const startSshAgentSession = Effect.fnUntraced(function* (
           },
         );
       }),
-    { success: "SSH agent ready", failure: "SSH agent unavailable", interrupt: "SSH agent interrupted" },
+    {
+      success: () => "SSH agent ready",
+      failure: "SSH agent unavailable",
+      interrupt: "SSH agent interrupted",
+    },
   );
 });
 
@@ -234,7 +241,7 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
     readonly startSession?: () => Effect.Effect<AgentRelaySession | undefined, AgentError>;
   },
 ): Effect.fn.Return<A, E | AgentError, R | PathsService | PrivateFileAccessService | EventService> {
-  if (app.kind === "global" || plan.id === "global" || sshAgentEligibleServices(plan).length === 0)
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan))
     return yield* options.use(plan);
   const { startSession } = options;
   const acquire = (
@@ -256,15 +263,15 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
           return Effect.fail(error);
         case "sidecar":
           return Effect.gen(function* () {
-            const events = yield* EventService;
-            yield* events
-              .publish(
-                MessageWarnEvent.make({
-                  body: `SSH agent forwarding is unavailable (${error._tag}: ${error._tag === "SshAgentUnavailableError" ? error.reason : error.stage}); starting without it. ${error.message}${/[.!?]$/.test(error.message) ? "" : "."} ${error.remediation}`,
-                  timestamp: DateTime.nowUnsafe(),
-                }),
-              )
-              .pipe(Effect.catch(() => Effect.void));
+            const reason = error._tag === "SshAgentUnavailableError" ? error.reason : error.stage;
+            yield* publishCommandWarnings([
+              {
+                code: "LANDO_SSH_AGENT_UNAVAILABLE",
+                message: `SSH agent forwarding is unavailable (${error._tag}: ${reason}); starting without it. ${error.message}${/[.!?]$/.test(error.message) ? "" : "."}`,
+                remediation: error.remediation,
+                context: { phase: "start", error: error._tag, reason },
+              },
+            ]);
             return undefined;
           });
         default:
@@ -273,7 +280,47 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
   const session = yield* acquire;
+  if (session === undefined) return yield* options.use(stripSshAgentOverlay(plan));
+  const knownHostsFile = yield* hostKnownHostsFile(options.home ?? homedir());
   return yield* options.use(
-    session === undefined ? stripSshAgentOverlay(plan) : yield* withSshAgentOverlay(plan, session),
+    yield* withSshAgentOverlay(
+      plan,
+      session,
+      knownHostsFile === undefined
+        ? {}
+        : {
+            knownHostsFile: knownHostsFile.path,
+            knownHostsSourceIdentity: knownHostsFile.sourceIdentity,
+          },
+    ),
   );
+});
+
+/** The plan as a start with a working agent gives it, except the socket mount that only a session has. */
+export const projectSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  capabilities: Capabilities,
+) {
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan)) return plan;
+  if (capabilities.agentSocket === undefined) return stripSshAgentOverlay(plan);
+  const knownHosts = yield* hostKnownHostsFile(homedir());
+  return yield* withSshAgentOverlay(
+    plan,
+    { kind: "ssh", socketName: SSH_AGENT_SOCKET_NAME, mount: { _tag: "volume", volume: "unsettled" } },
+    knownHosts === undefined
+      ? {}
+      : { knownHostsFile: knownHosts.path, knownHostsSourceIdentity: knownHosts.sourceIdentity },
+  );
+});
+
+/** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */
+export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  app: AppRef,
+  intent: AgentRelayCleanupIntent,
+) {
+  if (app.kind === "global" || plan.id === "global" || sshAgentWorkerNeeded(plan)) return;
+  const paths = yield* PathsService;
+  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "ssh", intent);
 });

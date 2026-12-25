@@ -1,8 +1,11 @@
-import { Result, Schema } from "effect";
-
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { LogSource, type LogSource as LogSourceType } from "@lando/sdk/schema";
-import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
+import {
+  LogSource,
+  type LogSource as LogSourceType,
+  type ValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 
 export interface MergeLogSourcesInput {
   readonly appRoot: string;
@@ -22,7 +25,7 @@ const validationError = (
   new LandofileValidationError({
     message,
     remediation: "Use valid log sources with unique ids and absolute in-container paths.",
-    file: `${input.appRoot}/.lando.yml`,
+    file: input.appRoot,
     issues: [validationIssue(issue, message)],
   });
 
@@ -34,7 +37,7 @@ const validateSourceShape = (
   if (!Schema.is(LogSource)(source)) {
     return validationError(input, `Service ${input.serviceName} declares an invalid log source.`, issue);
   }
-  if (!source.path.startsWith("/")) {
+  if (source.path !== undefined && !source.path.startsWith("/")) {
     return validationError(
       input,
       `Service ${input.serviceName} log source ${String(source.id)} must use an absolute in-container path.`,

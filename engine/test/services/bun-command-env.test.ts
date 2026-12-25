@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  commandLauncher,
-  createBunCommandEnv,
-  inheritCommandEnv,
-  launcherPathEnv,
-} from "../../src/services/bun-command-env.ts";
+import { commandLauncher, createBunCommandEnv, launcherPathEnv } from "../../src/services/bun-command-env.ts";
 
 test.each(["prepend", "append"] as const)(
   "composes Windows PATH case-insensitively with %s placement",
@@ -38,17 +33,6 @@ test.each(["prepend", "append"] as const)(
     expect(result.PATH).toBe("/private");
   },
 );
-
-test("caller Windows Path overrides the inherited PATH", () => {
-  // Given
-  const env = { Path: "C:\\caller" };
-  // When
-  const result = inheritCommandEnv(env, "win32");
-  // Then
-  const keys = Object.keys(result).filter((key) => key.toUpperCase() === "PATH");
-  expect(keys).toHaveLength(1);
-  expect(result[keys[0] ?? ""]).toBe("C:\\caller");
-});
 
 test("Windows bun launcher enables embedded Bun and preserves arguments", () => {
   // Given
@@ -87,12 +71,34 @@ test("standalone Lando fallback is scoped when PATH has no lando", async () => {
   }
 });
 
+test.skipIf(process.platform === "win32")(
+  "standalone Lando runs a nested lando as itself even when another lando is on PATH",
+  async () => {
+    // Given: a different lando, such as Lando 3, first on PATH.
+    const root = await mkdtemp(join(tmpdir(), "lando-other-on-path-"));
+    try {
+      await writeFile(join(root, "lando"), "#!/bin/sh\necho other-lando\n", { mode: 0o755 });
+      // When
+      await using launcher = await createBunCommandEnv(
+        { command: "lando", env: { PATH: root }, cwd: root },
+        { standalone: true, execPath: "/opt/lando/bin/lando", platform: process.platform },
+      );
+      // Then
+      const resolved = Bun.which("lando", { PATH: launcher.env.PATH ?? "" }) ?? "";
+      expect(dirname(resolved)).not.toBe(root);
+      expect(await Bun.file(resolved).text()).toContain("/opt/lando/bin/lando");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test("source mode host Bun environment needs no launcher", async () => {
   // Given
   const env = { PATH: "/host/bin", BUN_BE_BUN: "1" };
   // When
   await using launcher = await createBunCommandEnv(
-    { command: "bun", env },
+    { command: "bun", env, cwd: process.cwd() },
     { standalone: false, execPath: process.execPath, platform: process.platform },
   );
   // Then

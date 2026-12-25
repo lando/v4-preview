@@ -3,22 +3,29 @@ import { basename, join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
 import { lintLandofile } from "@lando/landofile/lint";
 import { parseLandofile } from "@lando/landofile/parser";
-import {
-  type TransactionCheckpoint,
-  makeManagedFileTransactionGuard,
-  makeManagedFileTransactions,
-} from "@lando/managed-file/transaction";
+import { type BatchCheckpoint, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { wordpressDecomposer } from "../../src/recipes/builtin/wordpress/decomposer.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
+
+const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
+
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 test("full write folds recipe content and backs up every overwritten or removed source", () =>
   withFixture(async ({ root, run }) => {
     // Given / When
-    const result = await Effect.runPromise(run({ write: true }));
+    const invocation = processInvocationContext();
+    const { coldConfig } = acquireColdConfig({
+      env: { ...invocation.env, LANDO_USER_DATA_ROOT: join(root, ".lando.yml") },
+    });
+    const result = await Effect.runPromise(
+      run({ write: true }).pipe(Effect.provideService(CliInvocation, { ...invocation, coldConfig })),
+    );
     // Then
     expect(result.mode).toBe("write");
     if (result.mode !== "write") throw new Error("expected write");
@@ -63,7 +70,9 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     await Bun.write(join(root, ".lando.local.yml"), "config: {redis: false}\n");
     await Bun.write(join(root, ".lando.recipe.yml"), "services: {}\n");
     const load = makeConfigTranslators({
+      serviceFacts: serviceTypeFacts(),
       decomposers: new Map([["wordpress", wordpressDecomposer]]),
+      recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
       redactor: createRedactor("secrets"),
     }).get("lando3");
     if (load === undefined) throw new Error("Expected the Lando 3 translator.");
@@ -78,22 +87,23 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     expect(local?.content).toContain("!override");
     expect(
       result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"], ["recipe"]]);
+    ).toEqual([["recipe"]]);
   }));
 
-const boundaries: readonly (readonly [TransactionCheckpoint, number])[] = [
-  ["stage-created", 0],
-  ["stage-created", 1],
-  ["stage-created", 2],
-  ["prepared", -1],
-  ["committing", -1],
-  ["after-mutation", 0],
-  ["after-mutation", 1],
-  ["after-mutation", 2],
-  ["after-mutation", 3],
-  ["committed", -1],
+const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [
+  ["staging-recorded", -1, "unchanged"],
+  ["stage-created", 0, "unchanged"],
+  ["stage-created", 1, "unchanged"],
+  ["stage-created", 2, "unchanged"],
+  ["prepared", -1, "unchanged"],
+  ["committing", -1, "converted"],
+  ["after-mutation", 0, "converted"],
+  ["after-mutation", 1, "converted"],
+  ["after-mutation", 2, "converted"],
+  ["after-mutation", 3, "converted"],
+  ["committed", -1, "converted"],
 ];
-test.each(boundaries)("recovers the entire set after %s/%i", (point, index) =>
+test.each(boundaries)("settles an interrupted write at %s/%i as %s", (point, index, outcome) =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given
     const preview = await Effect.runPromise(run());
@@ -111,13 +121,9 @@ test.each(boundaries)("recovers the entire set after %s/%i", (point, index) =>
     );
     // Then
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
-    await Effect.runPromise(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
-    expect(await snapshot(root)).toEqual(point === "stage-created" ? originals : converted);
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    await Effect.runPromise(Effect.scoped(batches.recover(root)));
+    expect(await snapshot(root)).toEqual(outcome === "unchanged" ? originals : converted);
   }),
 );
 
@@ -128,7 +134,7 @@ test.each([
   ["after-recovery-mutation", 2],
   ["after-recovery-mutation", 3],
   ["recovered", -1],
-] as const)("resumes interrupted recovery at %s/%i", (point, index) =>
+] as const)("resumes interrupted recovery at %s/%d", (point, index) =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given
     const preview = await Effect.runPromise(run());
@@ -137,27 +143,26 @@ test.each([
       await failure(
         run({
           write: true,
-          transactionCheckpoint: (at) => (at === "prepared" ? Effect.fail("interrupted") : Effect.void),
+          transactionCheckpoint: (at) => (at === "committing" ? Effect.fail("interrupted") : Effect.void),
         }),
       ),
     ).toMatchObject({ _tag: "Failure" });
     // When
-    const recovery = makeManagedFileTransactions({
+    const recovery = makeManagedFileBatches({
       journalRoot,
       privateFileAccess: ownerOnlyFileAccess,
       checkpoint: (at, i) => (at === point && i === index ? Effect.fail("interrupted") : Effect.void),
     });
-    const result = await failure(recovery.ensureConsistent(root));
+    const result = await failure(Effect.scoped(recovery.recover(root)));
     // Then
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ManagedFileTransactionError" } });
-    await Effect.runPromise(
-      makeManagedFileTransactionGuard({
-        journalRoot,
-        privateFileAccess: ownerOnlyFileAccess,
-      }).ensureConsistent(root),
-    );
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    await Effect.runPromise(Effect.scoped(batches.recover(root)));
     expect(await snapshot(root)).toEqual(
       Object.fromEntries(preview.targets.map((target) => [basename(target.path), target.content])),
     );
   }),
 );
+
+import { serviceTypeFacts } from "@lando/service-lando";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

@@ -1,18 +1,19 @@
-import type { AppId, RouteEvidence, RoutePlan } from "@lando/sdk/schema";
+import type { AppRouteOwner, RouteEvidence, RoutePlan } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { readLiveRouteSnapshot } from "./live-route-snapshot.ts";
+import { observeLiveRoutes } from "./live-route-snapshot.ts";
+import { readOwnedBackendTransports } from "./owned-backend-transports.ts";
 import { readAcquisitionState } from "./port-acquisition-state.ts";
 import { defaultDomainFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
 import { matchesLiveRoute } from "./route-evidence-match.ts";
-import { routeReloadSnapshot } from "./route-reload-snapshot.ts";
+import { routeReloadSnapshot, servedSnapshotValues } from "./route-reload-snapshot.ts";
 import { isAcknowledged, routeReloadDigest } from "./route-reload-state.ts";
 import { authoritiesFor, routeSchemes } from "./routing.ts";
 import { normalizeDefaultDomain } from "./tls.ts";
 
 export const observeRoutes = Effect.fn("TraefikRouter.observeRoutes")(function* (
   dependencies: TraefikProxyDependencies,
-  app: AppId,
+  owner: AppRouteOwner,
   requestedRoutes: ReadonlyArray<RoutePlan>,
 ): Effect.fn.Return<RouteEvidence> {
   const acquisition = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
@@ -22,14 +23,27 @@ export const observeRoutes = Effect.fn("TraefikRouter.observeRoutes")(function* 
   const unknown: RouteEvidence = { configuredAuthorities, observation: { status: "unknown" } };
   if (requestedRoutes.length === 0) return { configuredAuthorities, observation: { status: "missing" } };
   if (ports === undefined) return unknown;
-  const snapshot = yield* readLiveRouteSnapshot(dependencies, requestedRoutes).pipe(
+  // Prove ingress on the same ports we report as configured.
+  const observed = yield* observeLiveRoutes(
+    dependencies,
+    acquisition,
+    requestedRoutes.flatMap(routeSchemes),
+  ).pipe(
     Effect.timeout("5 seconds"),
     Effect.catch(() => Effect.succeed(undefined)),
   );
-  if (snapshot === undefined) return unknown;
-  const matches = requestedRoutes.flatMap((route) =>
+  if (observed === undefined) return unknown;
+  const references = yield* readOwnedBackendTransports(dependencies, owner, requestedRoutes).pipe(
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+  if (references === undefined) return unknown;
+  const matches = requestedRoutes.flatMap((route, index) =>
     routeSchemes(route).map((scheme) => ({
-      matched: matchesLiveRoute(snapshot, app, { route, scheme }),
+      matched: matchesLiveRoute(observed.snapshot, owner, {
+        route,
+        scheme,
+        serversTransport: references[index] === undefined ? undefined : `${references[index]}@file`,
+      }),
       publication: { route, authority: { hostname: route.hostname, scheme, port: ports[scheme] } },
     })),
   );
@@ -46,21 +60,25 @@ export const makeRouteObserver = (
   pendingReload: ReadonlySet<string>,
 ) =>
   Effect.fn("TraefikRouter.observeRouteEvidence")(function* (
-    app: AppId,
+    owner: AppRouteOwner,
     requestedRoutes: ReadonlyArray<RoutePlan>,
   ) {
-    const evidence = yield* observeRoutes(dependencies, app, requestedRoutes);
+    const evidence = yield* observeRoutes(dependencies, owner, requestedRoutes);
     if (dependencies.paths.platform !== "win32" || evidence.observation.status !== "present") return evidence;
     const unknown: RouteEvidence = {
       configuredAuthorities: evidence.configuredAuthorities,
       observation: { status: "unknown" },
     };
     const stateStore = dependencies.stateStore;
-    if (stateStore === undefined || pendingReload.has(String(app))) return unknown;
+    if (pendingReload.has(owner.ownerKey)) return unknown;
     const acknowledged = yield* Effect.gen(function* () {
       const domain = yield* dependencies.fileSystem.readText(defaultDomainFile(dependencies.paths));
-      const snapshot = yield* routeReloadSnapshot(dependencies, app, normalizeDefaultDomain(domain));
-      return yield* isAcknowledged(stateStore, app, routeReloadDigest(snapshot));
+      const snapshot = yield* routeReloadSnapshot(dependencies, owner, normalizeDefaultDomain(domain));
+      return yield* isAcknowledged(
+        stateStore,
+        owner.ownerKey,
+        routeReloadDigest(servedSnapshotValues(snapshot)),
+      );
     }).pipe(Effect.catch(() => Effect.succeed(false)));
     return acknowledged ? evidence : unknown;
   });

@@ -3,7 +3,7 @@ id: ssh-host-agent
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, subsystems, ssh, host-agent, 1password, yubikey]
+tags: [docs, subsystems, ssh, host-agent, 1password, yubikey]
 ---
 
 # Use your host SSH agent inside services
@@ -24,10 +24,10 @@ from the app directory:
 name: myapp
 sshAgent:
   sidecar: false
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 From your app directory, restart the app and check the agent inside the service:
@@ -37,7 +37,9 @@ lando restart
 lando ssh -- ssh-add -l
 ```
 
-`ssh-add -l` inside the service now lists the keys your host agent holds. Private keys and hardware tokens never leave the host: the container asks, your agent signs. That is how 1Password's SSH agent, gpg-agent, yubikey-agent, and FIDO2 `sk` keys work with Lando. Touch and biometric prompts still happen on the host.
+Compare the fingerprints with the ones you saw on the host. Private keys and hardware tokens stay on the host: the container asks, your agent signs. Touch and biometric prompts for 1Password, gpg-agent, YubiKey, and FIDO2 `sk` keys still happen on the host.
+
+If `ssh-add` is missing, check the service image before changing agents. Lando provides a socket, not the SSH client. For example, on a stock PHP service, install `openssh-client` in a [build step](../services/build-steps.mdx). If `ssh-add` runs but can't reach the agent, check the `ssh` result in `lando doctor`. An empty identity list means the agent answered but has no keys loaded.
 
 ## Pick the agent
 
@@ -87,6 +89,10 @@ A Landofile that sets `sshAgent.sidecar: true` explicitly wins over the global o
 ## What the service sees
 
 Every `type: lando` service gets `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`, in both modes. There is no per-service opt-in and no per-service `sshAgent` key.
+
+When the agent overlay applies and your host `~/.ssh/known_hosts` is a regular file, services trust its hosts through a read-only bind at `/etc/ssh/ssh_known_hosts`. This works in both modes and with `home: false`, without changing the service home. OpenSSH checks this system file alongside your service user's own known hosts, where you can still add hosts. Lando never copies or rewrites the host file.
+
+If you create or replace the file after the app started, run `lando start` from the app directory to remount it. Lando recreates the affected service when the file is atomically replaced, for example by `ssh-keygen -R`, or when its symlink points to a different file. Appending entries keeps the existing bind without a restart. A missing or inaccessible file is omitted at the next start. Your service user must be able to read the file; OpenSSH creates it with mode `0644`. If your service mounts its own `/etc/ssh/ssh_known_hosts` or an ancestor directory such as `/etc/ssh`, `/etc`, or `/`, that mount takes precedence.
 
 The socket is not your host socket. A per-app relay owns an app-scoped directory that the provider makes visible to the service, and the relay streams raw agent bytes to the agent you picked. How the directory reaches the container depends on where the containers run:
 

@@ -1,25 +1,26 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
-
 import { LandofileValidationError } from "@lando/core/errors";
 import { LandofileShape, type ProviderCapabilities } from "@lando/core/schema";
-import { AppPlanner } from "@lando/core/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-
+import { PathsService } from "@lando/core/services";
 import * as AppCacheService from "@lando/engine/cache/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
+import { makeLandoPaths } from "@lando/paths";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { describeFailure } from "@lando/sdk/renderer";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
+import { literalLandofile } from "../_support/value-contracts.ts";
 
 const configCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeProjectFields: { supported: ["configs"] },
   composeServiceFields: {
-    supported: ["configs", "secrets", "profiles", "labels"],
+    supported: ["configs", "profiles", "labels"],
   },
 };
 
@@ -42,23 +43,28 @@ const withAppRoot = async <A>(run: (appRoot: string) => Promise<A>): Promise<A> 
 };
 
 const plannerLayer = AppPlannerLayer.layer.pipe(
-  Layer.provide(Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, PluginRegistryLayer.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      AppCacheService.layer,
+      BunFileSystem.layer,
+      PluginRegistryLayer.layer,
+      Layer.succeed(PathsService, makeLandoPaths()),
+    ),
+  ),
 );
-
-import { literalLandofile } from "../_support/value-contracts.ts";
 
 const plan = (landofile: typeof LandofileShape.Type) =>
   Effect.runPromise(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalLandofile(landofile, process.cwd()), configCapabilities),
-    ).pipe(Effect.provide(plannerLayer)),
+    planWithCapabilities(literalLandofile(landofile, process.cwd()), configCapabilities).pipe(
+      Effect.provide(plannerLayer),
+    ),
   );
 
 const planExit = (landofile: typeof LandofileShape.Type) =>
   Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (planner) =>
-      planner.plan(literalLandofile(landofile, process.cwd()), configCapabilities),
-    ).pipe(Effect.provide(plannerLayer)),
+    planWithCapabilities(literalLandofile(landofile, process.cwd()), configCapabilities).pipe(
+      Effect.provide(plannerLayer),
+    ),
   );
 
 const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {
@@ -136,7 +142,17 @@ describe("Compose config file identity", () => {
       const failure = expectFailure(await planExit(landofile));
       if (!(failure instanceof LandofileValidationError))
         throw new Error("Expected LandofileValidationError");
-      expect(failure.message).toMatch(/external/);
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["configs", "phpini", "external"],
+            suggestion: expect.stringContaining("Remove external"),
+          }),
+        ]),
+      );
+      expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toContain(
+        "uses external: true, which Lando does not realize",
+      );
     });
   });
 
@@ -156,7 +172,14 @@ describe("Compose config file identity", () => {
       const failure = expectFailure(await planExit(landofile));
       if (!(failure instanceof LandofileValidationError))
         throw new Error("Expected LandofileValidationError");
-      expect(failure.message).toMatch(/phpini/);
+      expect(failure.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["configs", "phpini"],
+            message: expect.stringContaining("phpini"),
+          }),
+        ]),
+      );
     });
   });
 });

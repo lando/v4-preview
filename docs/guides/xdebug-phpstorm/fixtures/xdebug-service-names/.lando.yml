@@ -1,0 +1,13 @@
+name: xdebug-service-names
+primary: app
+services:
+  7Worker_Fast.eu:
+    type: "php:8.3"
+    via: fpm
+    xdebug: develop
+  app:
+    type: "php:8.3"
+    xdebug: true
+  docs:
+    type: "php:8.3"
+    via: cli

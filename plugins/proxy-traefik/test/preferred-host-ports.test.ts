@@ -1,12 +1,10 @@
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import type { HostPlatform } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 import { DESIRED_HTTPS_PORT, DESIRED_HTTP_PORT } from "../src/port-acquisition.ts";
 import {
@@ -17,7 +15,7 @@ import {
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 
 const LOOPBACK_HOST = "127.0.0.1" as const;
-const OCCUPIED_HOP = { mode: "occupied-hop", httpPort: 8080, httpsPort: 8443 } as const;
+const FALLBACK = { mode: "fallback", httpPort: 8080, httpsPort: 8443 } as const;
 
 const snapshot = (
   port: number,
@@ -78,8 +76,8 @@ const joinedSolutions = (
 
 describe("makePreferredHostPortsCheck", () => {
   test("warns when DDEV occupies preferred HTTP", async () => {
-    // Given: 80 is listening as ddev-router and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as ddev-router and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "ddev-router" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -101,7 +99,7 @@ describe("makePreferredHostPortsCheck", () => {
       });
       expect(reports[0]?.context.host).toBe(LOOPBACK_HOST);
       expect(reports[0]?.context.holder).toBe("ddev");
-      expect(reports[0]?.context.ports).toBe(String(DESIRED_HTTP_PORT));
+      expect(reports[0]?.context.ports).toEqual([String(DESIRED_HTTP_PORT)]);
       expect(joinedSolutions(reports[0]?.solutions ?? [])).toContain("ddev poweroff");
     } finally {
       acquisition.cleanup();
@@ -109,8 +107,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns when Apache occupies preferred HTTP", async () => {
-    // Given: 80 is listening as httpd and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as httpd and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "httpd" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -131,8 +129,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns when an unknown process occupies preferred HTTP", async () => {
-    // Given: 80 is listening as python pid 4242 and acquisition is occupied-hop.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is listening as python pid 4242 and acquisition uses fallback ports.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,
@@ -210,8 +208,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("skips leftover-rootlessport occupancy", async () => {
-    // Given: 80 is leftover-rootlessport and acquisition is occupied-hop 8080/8443.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: 80 is leftover-rootlessport and acquisition falls back to 8080/8443.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,
@@ -232,9 +230,132 @@ describe("makePreferredHostPortsCheck", () => {
     }
   });
 
+  test("reports another data root's live router without stale-process remediation", async () => {
+    // Given: 80 is held by rootlessport from another data root's runtime bin.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const ownerRuntimeBinDir = "/other/lando/runtime/bin";
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: `${ownerRuntimeBinDir}/rootlessport`,
+        ownerRuntimeBinDir,
+        kind: "other-data-root-router",
+      }),
+      [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: it reports the peer live router and never prescribes killing a stale process.
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatchObject({
+        name: "preferred-host-ports",
+        status: "warn",
+        severity: "warn",
+        runtimeStatus: "other-data-root-router",
+        runtime: { running: true },
+        context: {
+          host: LOOPBACK_HOST,
+          ports: [String(DESIRED_HTTP_PORT)],
+          holder: "lando-router",
+          comm: "rootlessport",
+          pid: "4242",
+          ownerRuntimeBinDir,
+          ownerDataRoot: "/other/lando",
+        },
+      });
+      const remediation = joinedSolutions(reports[0]?.solutions ?? []);
+      expect(remediation).toContain("Another Lando install's live router");
+      expect(remediation).toContain("/other/lando");
+      expect(remediation).toContain("LANDO_USER_DATA_ROOT");
+      expect(remediation).toContain("global:stop");
+      expect(remediation).toContain("fallback ports");
+      expect(remediation).not.toMatch(/kill|terminate|leftover|stale/i);
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
+  test("keeps skipping this data root's leftover rootlessport", async () => {
+    // Given: 80 is held by a rootlessport treated as this root's leftover.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: "/this/lando/runtime/bin/rootlessport",
+        kind: "leftover-rootlessport",
+      }),
+      [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: the leftover check owns that condition, not preferred-host-ports.
+      expect(reports).toEqual([]);
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
+  test("reports a peer Lando router and another holder on separate preferred ports accurately", async () => {
+    // Given: nginx holds 80 and another data root's rootlessport holds 443.
+    const acquisition = withAcquisitionFile(FALLBACK);
+    const ownerRuntimeBinDir = "/other/lando/runtime/bin";
+    const readers = readersFor({
+      [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "nginx" }),
+      [DESIRED_HTTPS_PORT]: snapshot(DESIRED_HTTPS_PORT, {
+        listening: true,
+        comm: "rootlessport",
+        pid: 4242,
+        exe: `${ownerRuntimeBinDir}/rootlessport`,
+        ownerRuntimeBinDir,
+        kind: "other-data-root-router",
+      }),
+    });
+
+    try {
+      // When: the doctor contribution runs.
+      const reports = await runCheck(readers, "linux", acquisition.userDataRoot);
+
+      // Then: each holder is attributed only to the port it holds, with its own solutions.
+      expect(reports).toHaveLength(2);
+      const hostReport = reports.find((report) => report.runtimeStatus === "preferred-port-occupied");
+      const peerReport = reports.find((report) => report.runtimeStatus === "other-data-root-router");
+      expect(hostReport).toMatchObject({
+        context: { ports: [String(DESIRED_HTTP_PORT)], holder: "nginx" },
+      });
+      expect(peerReport).toMatchObject({
+        context: {
+          ports: [String(DESIRED_HTTPS_PORT)],
+          holder: "lando-router",
+          comm: "rootlessport",
+          pid: "4242",
+          ownerRuntimeBinDir,
+          ownerDataRoot: "/other/lando",
+        },
+      });
+      const hostSolutions = joinedSolutions(hostReport?.solutions ?? []);
+      const peerSolutions = joinedSolutions(peerReport?.solutions ?? []);
+      expect(hostSolutions).toContain("nginx");
+      expect(hostSolutions).not.toContain("Another Lando install");
+      expect(peerSolutions).toContain("Another Lando install's live router");
+      expect(peerSolutions).not.toContain("nginx");
+    } finally {
+      acquisition.cleanup();
+    }
+  });
+
   test("collapses occupied HTTP and TLS into one report using HTTP holder", async () => {
-    // Given: nginx on 80 and caddy on 443 with occupied-hop acquisition.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: nginx on 80 and caddy on 443 with fallback acquisition.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "nginx" }),
       [DESIRED_HTTPS_PORT]: snapshot(DESIRED_HTTPS_PORT, { listening: true, comm: "caddy" }),
@@ -246,7 +367,7 @@ describe("makePreferredHostPortsCheck", () => {
 
       // Then: one report lists 80,443 and remediates nginx.
       expect(reports).toHaveLength(1);
-      expect(reports[0]?.context.ports).toBe(`${DESIRED_HTTP_PORT},${DESIRED_HTTPS_PORT}`);
+      expect(reports[0]?.context.ports).toEqual([String(DESIRED_HTTP_PORT), String(DESIRED_HTTPS_PORT)]);
       expect(reports[0]?.context.holder).toBe("nginx");
       expect(joinedSolutions(reports[0]?.solutions ?? [])).toContain("nginx");
     } finally {
@@ -281,8 +402,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("still warns on darwin when preferred HTTP is occupied", async () => {
-    // Given: unknown listener on 80 with occupied-hop acquisition on darwin.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: unknown listener on 80 with fallback acquisition on darwin.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "python" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -302,8 +423,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("warns with IIS solutions when w3wp occupies preferred HTTP on win32", async () => {
-    // Given: w3wp listening on 80 with occupied-hop acquisition on win32.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: w3wp listening on 80 with fallback acquisition on win32.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, { listening: true, comm: "w3wp" }),
       [DESIRED_HTTPS_PORT]: free(DESIRED_HTTPS_PORT),
@@ -340,8 +461,8 @@ describe("makePreferredHostPortsCheck", () => {
   });
 
   test("classifies Traefik with ddev cmdline as ddev occupancy", async () => {
-    // Given: traefik on 80 whose cmdline mentions ddev, occupied-hop acquisition.
-    const acquisition = withAcquisitionFile(OCCUPIED_HOP);
+    // Given: traefik on 80 whose cmdline mentions ddev, fallback acquisition.
+    const acquisition = withAcquisitionFile(FALLBACK);
     const readers = readersFor({
       [DESIRED_HTTP_PORT]: snapshot(DESIRED_HTTP_PORT, {
         listening: true,

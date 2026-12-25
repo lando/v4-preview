@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { AbsolutePath, type AppPlan } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { tarStream } from "../../src/build-context.ts";
 import { dockerLifecycleDialect, libpodLifecycleDialect } from "../../src/dialect.ts";
@@ -9,10 +11,11 @@ import { requestContainerBuild } from "../../src/image-build-http.ts";
 import { serviceContainerName } from "../../src/plan.ts";
 import { makePodmanApiClient } from "../../src/podman/api-client.ts";
 import { bringDown } from "../../src/podman/bring-down.ts";
-import { bringUp } from "../../src/podman/bring-up.ts";
 import { exec } from "../../src/podman/exec.ts";
 import { postServiceLifecycle } from "../../src/service-lifecycle.ts";
 import { volumeCreationLabels } from "../../src/volume-creation.ts";
+import { containerHelperTestOptions } from "./exec-supervision.ts";
+import { bringUp } from "./service-creation.ts";
 import {
   decodeStorageContainer,
   storageLifecycleCommand,
@@ -34,7 +37,10 @@ export const storageLifecycleClient = (input: StorageLifecycleInput): EngineApiC
   assert.ok(input.socket.trim(), "An explicit socket is required; managed-runtime fallback is forbidden");
   switch (input.provider) {
     case "docker":
-      return makeDockerApiClient(input.socket, contextFor(input.provider));
+      return makeDockerApiClient(
+        { host: input.socket, transport: { kind: "socket" } },
+        contextFor(input.provider),
+      );
     case "podman":
       return makePodmanApiClient(input.socket, contextFor(input.provider));
     default: {
@@ -57,6 +63,7 @@ export const runStorageLifecycle = async (
   const options = {
     api,
     ctx,
+    ...(await Effect.runPromise(containerHelperTestOptions(client))),
     dialect: input.provider === "docker" ? dockerLifecycleDialect : libpodLifecycleDialect,
   };
   const target = { app: plan.id, service: serviceName };
@@ -132,12 +139,16 @@ export const runStorageLifecycle = async (
 
   const service = plan.services[serviceName];
   assert.ok(service);
-  const replacement: AppPlan = {
+  const replacement: AppPlan = makeAppPlanFixture({
     ...plan,
     services: {
-      [serviceName]: { ...service, environment: { ...service.environment, STORAGE_FIXTURE_RECREATE: "1" } },
+      [serviceName]: makeServicePlanFixture({
+        ...service,
+        environment: { ...service.environment, STORAGE_FIXTURE_RECREATE: "1" },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
   await Effect.runPromise(bringUp(replacement, { ...options, reconcile: true }));
   const replaced = await inspect();
   const secondAnonymous = anonymousId(replaced);
@@ -167,8 +178,11 @@ export const runStorageLifecycle = async (
       HostConfig: { NetworkMode: "none", Binds: [`${thirdAnonymous}:/ephemeral`] },
     },
   });
+  // Volume deletion holds the physical-volume lock, which the runtime's StateStore provides.
   await Effect.runPromise(
-    bringDown({ ...plan, stores: [...plan.stores, foreignStore] }, { ...options, volumes: true }),
+    bringDown({ ...plan, stores: [...plan.stores, foreignStore] }, { ...options, volumes: true }).pipe(
+      Effect.provide(makeTestStateStore().layer),
+    ),
   );
   await volumeStatus(retained, 404);
   await volumeStatus(foreign, 200);

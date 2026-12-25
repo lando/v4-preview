@@ -1,0 +1,6 @@
+# lando-lint: expect-invalid service.port is not available as the port field value
+name: expressions-service-port-misuse
+services:
+  cache:
+    type: redis
+    port: "{{ service.port }}"

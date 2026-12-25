@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { Schema } from "effect";
-
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
+import { Schema } from "effect";
 
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { APACHE_LISTEN_BUILD_STEP_ID } from "../src/services/apache.ts";
-import { LANDO_ERROR_PAGES_BUILD_STEP_ID, apacheErrorPageDirectives } from "../src/services/http-errors.ts";
-import { APACHE_DEFAULT_SITE_BUILD_STEP_ID, hasCustomPhpImage } from "../src/services/php-via.ts";
+import { LANDO_ERROR_PAGE_DIR, apacheErrorPageDirectives } from "../src/services/http-errors.ts";
+import { apacheHiddenPathDirectives } from "../src/services/http-hidden-paths.ts";
 import {
   PHP_FEATURE_ID,
   SUPPORTED_PHP_VERSIONS,
@@ -17,8 +17,11 @@ import {
   php86ServiceType,
   phpServiceFeature,
 } from "../src/services/php.ts";
+import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
+import { APACHE_DEFAULT_SITE_BUILD_STEP_ID } from "../src/services/php-via.ts";
 import { apacheLauncherDirectives } from "./support/apache-directives.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { inlineMountFrom } from "./support/error-pages.ts";
 
 const metadata = {
   resolvedAt: "2026-05-17T22:00:00Z",
@@ -57,16 +60,16 @@ test.each([
   "registry-1.docker.io/library/php:8.3-apache-bookworm",
 ])("recognizes official PHP alias %s as catalog-owned", (image) => {
   const service = decodeService({ type: "php:8.3", image });
-  expect(hasCustomPhpImage(service)).toBe(false);
+  expect(resolvePhpRuntimePolicy(service, "8.3", "apache").artifactSource).toBe("stock");
 });
 
 test.each([
   "ghcr.io/library/php:8.3-apache-bookworm",
   "localhost/php:8.3-apache-bookworm",
-  "php:8.3-apache-bookworm@sha256:abc",
+  `php:8.3-apache-bookworm@sha256:${"a".repeat(64)}`,
 ])("retains custom PHP identity for %s", (image) => {
   const service = decodeService({ type: "php:8.3", image });
-  expect(hasCustomPhpImage(service)).toBe(true);
+  expect(resolvePhpRuntimePolicy(service, "8.3", "apache").artifactSource).toBe("image");
 });
 
 interface PlannedBuildStep {
@@ -106,13 +109,72 @@ describe("php ServiceType — supported versions and frameworks", () => {
   });
 });
 
+describe("PHP Apache upload directories", () => {
+  test.each([undefined, 8080])("protects upload directories inside the site with port %j", async (port) => {
+    const plan = await composePhpPlan(php83ServiceType, {
+      type: "php:8.3",
+      webroot: "public.v1",
+      allowOverride: true,
+      uploadDirs: ["sites/*/files", "uploads*"],
+      ...(port === undefined ? {} : { port }),
+    });
+    const directives = apacheLauncherDirectives(plan.command, "apache2-foreground");
+    const start = directives.indexOf(
+      '<DirectoryMatch "(?i)^/app/public\\\\.v1/(?:sites/[^/]*/files|uploads[^/]*)(?:/|$)">',
+    );
+    expect(start).toBeGreaterThan(-1);
+    expect(directives.slice(start, start + 8)).toEqual([
+      '<DirectoryMatch "(?i)^/app/public\\\\.v1/(?:sites/[^/]*/files|uploads[^/]*)(?:/|$)">',
+      "<IfModule php_module>",
+      "php_admin_flag engine off",
+      "</IfModule>",
+      '<FilesMatch "(?i)\\.php$">',
+      "Require all denied",
+      "</FilesMatch>",
+      "</DirectoryMatch>",
+    ]);
+    if (port !== undefined) {
+      expect(start).toBeGreaterThan(directives.indexOf("<VirtualHost *:8080>"));
+      expect(start + 8).toBeLessThan(directives.indexOf("</VirtualHost>"));
+    }
+  });
+
+  test("joins a filesystem-root webroot with exactly one separator", async () => {
+    // Given
+    const plan = await composePhpPlan(php83ServiceType, {
+      type: "php:8.3",
+      webroot: "/",
+      uploadDirs: ["app/uploads"],
+    });
+    // When
+    const directives = apacheLauncherDirectives(plan.command, "apache2-foreground");
+    // Then
+    expect(directives).toContain('<DirectoryMatch "(?i)^/(?:app/uploads)(?:/|$)">');
+  });
+
+  test.each([
+    { command: ["custom"] },
+    { entrypoint: ["custom"] },
+    { image: "custom/php:8.3" },
+    { build: { context: "." } },
+    { uploadDirs: [] },
+  ])("does not add upload directives for %j", async (config) => {
+    const plan = await composePhpPlan(php83ServiceType, {
+      type: "php:8.3",
+      uploadDirs: ["uploads"],
+      ...config,
+    });
+    const command = Array.isArray(plan.command) ? plan.command.join("\n") : (plan.command ?? "");
+    expect(command).not.toContain("DirectoryMatch");
+  });
+});
+
 describe("php:8.2 ServiceType", () => {
   test("plans a default PHP 8.2 web service with framework=none defaults", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2" });
 
     expect(plan.type).toBe("php:8.2");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
-    expect(plan.primary).toBe(true);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
@@ -120,18 +182,18 @@ describe("php:8.2 ServiceType", () => {
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
 
     expect(
-      plan.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([]);
+      plan.mounts
+        .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
+        .map((mount) => String(mount.target)),
+    ).toEqual([`${LANDO_ERROR_PAGE_DIR}/403.html`, `${LANDO_ERROR_PAGE_DIR}/404.html`]);
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/80"],
+      kind: "tcp",
+      target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
@@ -175,8 +237,8 @@ describe("php:8.2 ServiceType", () => {
     expect(plan.environment.LANDO_PROJECT).toBe("anotherapp");
   });
 
-  test("does not infer a webroot or AllowOverride policy from framework=drupal", async () => {
-    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "drupal" });
+  test("accepts framework=none without enabling AllowOverride", async () => {
+    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "none" });
 
     expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app");
@@ -184,6 +246,18 @@ describe("php:8.2 ServiceType", () => {
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).not.toContain("AllowOverride All");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ allowOverride: false, webroot: "/app" });
   });
+
+  test.each(["drupal", "laravel", "wordpres"])(
+    "rejects unsupported PHP framework %s with remediation",
+    async (framework) => {
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toThrow(
+        new RegExp(`Unsupported PHP framework "${framework}"\\.`),
+      );
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toMatchObject({
+        remediation: expect.stringContaining("wordpress, symfony, none"),
+      });
+    },
+  );
 
   test("framework=wordpress keeps the app root as webroot", async () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", framework: "wordpress" });
@@ -200,7 +274,7 @@ describe("php:8.2 ServiceType", () => {
       webroot: "/app/public",
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/public");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app/public");
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).not.toContain("AllowOverride All");
   });
@@ -212,7 +286,7 @@ describe("php:8.2 ServiceType", () => {
       allowOverride: true,
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/web");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBe("/app/web");
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).toContain("AllowOverride All");
   });
@@ -238,10 +312,10 @@ describe("php:8.2 ServiceType", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/php:8.2-custom" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8080, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 8080, protocol: "http", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
-    expect(plan.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]);
+    expect(plan.healthcheck?.kind).toBe("tcp");
+    expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
   });
 });
 
@@ -315,11 +389,11 @@ describe("php:8.5 ServiceType", () => {
 });
 
 describe("php:8.6 ServiceType", () => {
-  test("plans a selectable PHP 8.6 service against the official RC bookworm image", async () => {
+  test("plans a selectable PHP 8.6 service against the official bookworm image", async () => {
     const plan = await composePhpPlan(php86ServiceType, { type: "php:8.6" });
 
     expect(plan.type).toBe("php:8.6");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.6-rc-apache-bookworm" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.6-apache-bookworm" });
     expect(plan.environment.LANDO_SERVICE_TYPE).toBe("php:8.6");
     expect(plan.extensions["lando-service-php"]).toMatchObject({ version: "8.6" });
   });
@@ -330,17 +404,6 @@ describe("php:8.6 ServiceType", () => {
       /cannot run on PHP 8\.6/,
     );
   });
-
-  test("rejects xdebug on php:8.6 because the shipped pin stops at 8.5", async () => {
-    await expectRejectsToThrow(
-      composePhpPlan(php86ServiceType, { type: "php:8.6", xdebug: true }),
-      /Xdebug is not available on PHP 8\.6/,
-    );
-    await expectRejectsToThrow(
-      composePhpPlan(php86ServiceType, { type: "php:8.6", xdebug: true }),
-      /Remove xdebug: or set type to php:8\.5/,
-    );
-  });
 });
 
 describe("php serving modes (via:)", () => {
@@ -349,7 +412,7 @@ describe("php serving modes (via:)", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-apache-bookworm" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.command?.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(plan.command?.[2]).toContain('LANDO_HOST_OS:-}" = win32');
@@ -374,7 +437,7 @@ describe("php serving modes (via:)", () => {
     expect(directives).toContain('DocumentRoot "/app"');
 
     const argv = plan.command as ReadonlyArray<string>;
-    expect(argv).not.toContain("sh");
+    expect(argv.join("\n")).not.toMatch(/usermod|groupmod|a2enmod|a2dissite/u);
     expect(argv.filter((token) => token.includes("/etc/apache2"))).toEqual([]);
     expect(argv.join("\n")).not.toMatch(/>\s*\//u);
   });
@@ -390,8 +453,9 @@ describe("php serving modes (via:)", () => {
     expect(plan.command).toEqual(["apache2-foreground"]);
     const ids = buildStepsFor(plan).map((step) => step.id);
     expect(ids).not.toContain(APACHE_DEFAULT_SITE_BUILD_STEP_ID);
-    expect(ids).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
     expect(ids).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test("authored entrypoint keeps the image default site", async () => {
@@ -405,8 +469,9 @@ describe("php serving modes (via:)", () => {
     expect(plan.entrypoint).toEqual(["/custom-start"]);
     const ids = buildStepsFor(plan).map((step) => step.id);
     expect(ids).not.toContain(APACHE_DEFAULT_SITE_BUILD_STEP_ID);
-    expect(ids).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
     expect(ids).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test("via apache derives its virtual host and listener from an authored port", async () => {
@@ -417,15 +482,26 @@ describe("php serving modes (via:)", () => {
     // bound to the same value, still as one synthetic directive stream.
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).toEqual([
       "ServerName localhost",
+      `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
+      'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       "Listen 8080",
       "<VirtualHost *:8080>",
+      "ServerName localhost:80",
+      "UseCanonicalName Off",
+      "UseCanonicalPhysicalPort Off",
       'DocumentRoot "/app"',
       '<Directory "/app">',
       "Options -Indexes +FollowSymLinks",
       "AllowOverride None",
       "Require all granted",
       "</Directory>",
+      'SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on',
+      '<FilesMatch "\\.(?!php$)(?i:php)$">',
+      "Require all denied",
+      "</FilesMatch>",
       ...apacheErrorPageDirectives(),
+      ...apacheHiddenPathDirectives(),
       "</VirtualHost>",
     ]);
 
@@ -442,16 +518,24 @@ describe("php serving modes (via:)", () => {
     // Given / When: no port, which is the shape every existing app already has.
     const plan = await composePhpPlan(php83ServiceType, { type: "php:8.3", via: "apache" });
 
-    // Then: byte-identical directives, and the image keeps its own listener.
+    // Then: main-server directives, and the image keeps its own listener.
     expect(apacheLauncherDirectives(plan.command, "apache2-foreground")).toEqual([
       "ServerName localhost",
+      `ErrorLog "|/bin/sh -c 'exec /bin/cat >&3'"`,
+      'CustomLog "|/bin/cat" vhost_combined',
+      "LimitRequestBody 0",
       'DocumentRoot "/app"',
       '<Directory "/app">',
       "Options -Indexes +FollowSymLinks",
       "AllowOverride None",
       "Require all granted",
       "</Directory>",
+      'SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on',
+      '<FilesMatch "\\.(?!php$)(?i:php)$">',
+      "Require all denied",
+      "</FilesMatch>",
       ...apacheErrorPageDirectives(),
+      ...apacheHiddenPathDirectives(),
     ]);
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
   });
@@ -475,8 +559,9 @@ describe("php serving modes (via:)", () => {
     });
 
     expect(serviceAppMount(plan)).toBeUndefined();
-    expect(plan.mounts).toHaveLength(1);
-    expect(plan.mounts[0]).toMatchObject({
+    const appMounts = plan.mounts.filter((mount) => mount.target === "/app");
+    expect(appMounts).toHaveLength(1);
+    expect(appMounts[0]).toMatchObject({
       type: "bind",
       source: "/srv/apps/myapp/alternate",
       target: "/app",
@@ -491,8 +576,10 @@ describe("php serving modes (via:)", () => {
       mounts: [{ source: "./alternate", target: "/site/" }],
     });
 
-    expect(plan.mounts).toHaveLength(1);
-    expect(plan.mounts[0]).toMatchObject({ type: "bind", source: "/srv/apps/myapp/alternate" });
+    expect(serviceAppMount(plan)).toBeUndefined();
+    const siteMounts = plan.mounts.filter((mount) => mount.target === "/site");
+    expect(siteMounts).toHaveLength(1);
+    expect(siteMounts[0]).toMatchObject({ type: "bind", source: "/srv/apps/myapp/alternate" });
   });
 
   test("plans authored PHP ini bind mounts alongside the app mount", async () => {
@@ -503,8 +590,8 @@ describe("php serving modes (via:)", () => {
         type: "php:8.3",
         mounts: [
           {
-            source: "./.lando/php/drupal-cms.ini",
-            target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+            source: "./.lando/php/custom.ini",
+            target: "/usr/local/etc/php/conf.d/zz-custom.ini",
             readOnly: true,
           },
         ],
@@ -515,8 +602,8 @@ describe("php serving modes (via:)", () => {
     expect(plan.mounts.filter((mount) => mount.type === "bind" && mount.role !== "app")).toHaveLength(1);
     expect(plan.mounts.find((mount) => mount.type === "bind" && mount.role !== "app")).toMatchObject({
       type: "bind",
-      source: `${appRoot}\\.lando\\php\\drupal-cms.ini`,
-      target: "/usr/local/etc/php/conf.d/zz-lando-drupal-cms.ini",
+      source: `${appRoot}\\.lando\\php\\custom.ini`,
+      target: "/usr/local/etc/php/conf.d/zz-custom.ini",
       readOnly: true,
       realization: "passthrough",
     });
@@ -526,9 +613,9 @@ describe("php serving modes (via:)", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-fpm-bookworm" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 9000, protocol: "tcp", name: "web", primary: true },
+      { kind: "internal", port: 9000, protocol: "tcp", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]);
+    expect(plan.healthcheck).toEqual(tcpProbe(9000, 10));
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBeUndefined();
     expect(plan.command?.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(plan.command?.[2]).toContain("listen = 9000");
@@ -559,8 +646,9 @@ describe("php serving modes (via:)", () => {
     expect(script).toContain("listen = 9000");
     expect(script).not.toContain("/usr/local/etc/php-fpm.d");
     expect([...script.matchAll(/>\s*(\S+)/gu)].map((match) => match[1])).toEqual(["/tmp/lando-php-fpm.conf"]);
-    // FPM serves no HTML, so it installs none of the shared error pages.
-    expect(buildStepsFor(plan).map((step) => step.id)).not.toContain(LANDO_ERROR_PAGES_BUILD_STEP_ID);
+    // FPM serves no HTML, so it mounts none of the shared error pages.
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/403.html`)).toBeUndefined();
+    expect(inlineMountFrom(plan, `${LANDO_ERROR_PAGE_DIR}/404.html`)).toBeUndefined();
   });
 
   test.each(["apache", "fpm"] as const)(
@@ -582,22 +670,22 @@ describe("php serving modes (via:)", () => {
     const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", via: "fpm", port: 9070 });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 9070, protocol: "tcp", name: "web", primary: true },
+      { kind: "internal", port: 9070, protocol: "tcp", name: "web", primary: true },
     ]);
-    expect(plan.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9070"]);
+    expect(plan.healthcheck).toEqual(tcpProbe(9070, 10));
     expect(plan.command?.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(plan.command?.[2]).toContain("listen = 9070");
     expect(plan.command?.[2]).toContain("exec php-fpm");
   });
 
-  test("via fpm applies webroot as the working directory", async () => {
+  test("via fpm keeps the working directory separate from the webroot", async () => {
     const plan = await composePhpPlan(php82ServiceType, {
       type: "php:8.2",
       via: "fpm",
       webroot: "/app/web",
     });
 
-    expect(String(plan.workingDirectory)).toBe("/app/web");
+    expect(String(plan.workingDirectory)).toBe("/app");
     expect(plan.environment.LANDO_WEBROOT).toBe("/app/web");
   });
 
@@ -606,8 +694,15 @@ describe("php serving modes (via:)", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "php:8.2-cli-bookworm" });
     expect(plan.endpoints).toEqual([]);
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(plan.environment.APACHE_DOCUMENT_ROOT).toBeUndefined();
+  });
+
+  test("via cli accepts an empty routes list", async () => {
+    const plan = await composePhpPlan(php82ServiceType, { type: "php:8.2", via: "cli", routes: [] });
+
+    expect(plan.endpoints).toEqual([]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
   });
 
   test("rejects unknown via with remediation", async () => {
@@ -646,4 +741,5 @@ describe("php serving modes (via:)", () => {
     );
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

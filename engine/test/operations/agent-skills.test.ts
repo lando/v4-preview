@@ -1,13 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, type Scope } from "effect";
-
-import type { ManagedFileError } from "@lando/sdk/errors";
-import { ManagedFileService } from "@lando/sdk/services";
-
 import {
   ManagedFileServiceFactory,
   layerFactory,
@@ -15,6 +9,9 @@ import {
   makeManagedFileService,
 } from "@lando/managed-file/service";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
+import type { ManagedFileError } from "@lando/sdk/errors";
+import { ManagedFileService } from "@lando/sdk/services";
+import { Effect, type Scope } from "effect";
 
 import {
   AGENT_SKILLS_SKILL_BODY,
@@ -135,14 +132,11 @@ describe("agent skill pack ownership", () => {
     });
   });
 
-  test("disk-backed legacy ownership updates and removes outside the app cwd", async () => {
+  test("disk-backed ownership updates and removes outside the app cwd", async () => {
     await withApp(async (dir) => {
-      const dataRoot = process.env.LANDO_USER_DATA_ROOT;
-      if (dataRoot === undefined) throw new Error("test data root must be configured");
       const backend = await run(
         makeDiskBackend({
           defaultBase: () => dir,
-          ledgerRoot: () => dataRoot,
           privateFileAccess: ownerOnlyFileAccess,
         }),
       );
@@ -173,7 +167,7 @@ describe("agent skill pack ownership", () => {
       await runScoped(legacy.apply([prior]));
       await writeFile(skillPath, "user adopted skill\n");
       const adopted = await run(againstApp(removeAgentSkills({ appRoot: dir })));
-      expect(adopted.entries[0]?.action).toBe("adopt-detected");
+      expect(adopted.entries).toEqual([]);
       expect(await readFile(skillPath, "utf8")).toBe("user adopted skill\n");
 
       await rm(skillPath);

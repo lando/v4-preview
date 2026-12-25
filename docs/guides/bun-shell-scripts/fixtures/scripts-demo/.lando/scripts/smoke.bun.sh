@@ -1,4 +1,11 @@
 # ---
-# desc: Fetch a URL from the running site and fail loudly
+# description: Fetch a path from the running site and fail loudly
+# env:
+#   SITE_URL: "{{ services.web.url }}"
+# args:
+#   path:
+#     order: 0
+#     required: true
+#     description: Path to fetch, such as version.txt
 # ---
-curl -sf "$1"
+curl -fsS "$SITE_URL/$LANDO_ARG_PATH"

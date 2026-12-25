@@ -1,54 +1,37 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Schema, Stream } from "effect";
-
 import * as PodmanProvider from "@lando/provider-podman";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { AbsolutePath, AppId, type AppPlan, LogSource, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema, Stream } from "effect";
+
+const FileLogSource = LogSource.members[0];
 
 const app = AppId.make("bindingapp");
 const service = ServiceName.make("web");
 const providerId = ProviderId.make("podman");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const source = Schema.decodeUnknownSync(LogSource)({
+const source = Schema.decodeUnknownSync(FileLogSource)({
   id: "app-log",
   path: "/app.log",
   stream: "stdout",
   strategy: "follow",
 });
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: app,
   name: "Binding App",
   slug: "bindingapp",
   root: AbsolutePath.make("/tmp/bindingapp"),
   provider: providerId,
   services: {
-    [service]: {
+    [service]: makeServicePlanFixture({
       name: service,
       type: "node",
       provider: providerId,
-      primary: true,
       artifact: { kind: "ref", ref: "node:22" },
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
       logSources: [source],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 const api = {
   info: Effect.succeed({ version: { Version: "6.0.2" }, host: { arch: "x64" } }),
   ping: Effect.void,
@@ -97,8 +80,8 @@ describe("provider-podman log source binding", () => {
     });
   });
 
-  test("installs helper access in the service container derived from the plan", async () => {
-    // Given: a helper payload and an API that refuses uploads.
+  test("executes the mounted helper in the service container derived from the plan", async () => {
+    // Given: a helper payload and an API that refuses exec creation.
     const paths: string[] = [];
     const provider = await Effect.runPromise(
       PodmanProvider.makeRuntimeProvider({
@@ -115,13 +98,13 @@ describe("provider-podman log source binding", () => {
           Effect.succeed({ target, digest: "1".repeat(64), path: AbsolutePath.make(import.meta.filename) }),
       }),
     );
-    // When: file logs attempt to install the helper.
+    // When: file logs attempt to start the helper.
     await Effect.runPromise(
       Effect.result(
         Stream.runCollect(provider.logs({ app, service, plan }, { follow: false, source: source.id })),
       ),
     );
-    // Then: upload targets this service, not another container.
-    expect(paths).toContain("/containers/lando-bindingapp-web/archive?path=/tmp");
+    // Then: exec targets this service, not another container.
+    expect(paths).toContain("/containers/lando-bindingapp--web/exec");
   });
 });

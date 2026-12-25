@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type {
   AppFeatureContext,
@@ -10,7 +8,8 @@ import type {
   ServiceBuildStepIntent,
   ServiceType,
 } from "@lando/sdk/services";
-
+import { Effect, Schema } from "effect";
+import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import {
   PHP_DB_CLIENT_FEATURE_ID,
   PHP_DB_CLIENT_REMEDIATION,
@@ -20,8 +19,9 @@ import {
   phpDbClientFeature,
   resolvePhpDbClient,
 } from "../src/services/php-db-client.ts";
-import { PHP_FEATURE_ID, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { planMysqlApp } from "./support/mysql-planner.ts";
+import { phpResolution } from "./support/php-resolution.ts";
 
 const BuildSteps = Schema.Struct({
   buildSteps: Schema.optionalKey(
@@ -115,9 +115,11 @@ const unusedMutators = {
   setCerts: () => undefined,
   setEntrypoint: () => undefined,
   setCommand: () => undefined,
+  setInit: () => undefined,
   setArtifact: () => undefined,
   setUser: () => undefined,
   setWorkingDirectory: () => undefined,
+  setDocumentRoot: () => undefined,
   addDependency: () => undefined,
 } satisfies Omit<AppFeatureServiceMutators, "service" | "addBuildStep">;
 
@@ -126,19 +128,28 @@ const viewOf = (input: {
   readonly serviceType: string;
   readonly featureIds?: ReadonlyArray<string>;
   readonly image?: string;
-  readonly db_client?: unknown;
-}): AppFeatureServiceView => ({
-  serviceName: input.serviceName,
-  serviceType: input.serviceType,
-  base: "lando",
-  primary: false,
-  featureIds: input.featureIds ?? [],
-  normalizedConfig: Schema.decodeUnknownSync(ServiceConfig)({
+  readonly build?: Record<string, unknown>;
+  readonly dbClient?: unknown;
+}): AppFeatureServiceView => {
+  const normalizedConfig = Schema.decodeUnknownSync(ServiceConfig)({
     type: input.serviceType,
     ...(input.image === undefined ? {} : { image: input.image }),
-    ...(input.db_client === undefined ? {} : { db_client: input.db_client }),
-  }),
-});
+    ...(input.build === undefined ? {} : { build: input.build }),
+    ...(input.dbClient === undefined ? {} : { dbClient: input.dbClient }),
+  });
+  return {
+    serviceName: input.serviceName,
+    serviceType: input.serviceType,
+    base: "lando",
+    primary: false,
+    featureIds: input.featureIds ?? [],
+    normalizedConfig,
+    resolutionMetadata:
+      input.featureIds?.includes(PHP_FEATURE_ID) === true
+        ? phpResolution(normalizedConfig).metadata
+        : undefined,
+  };
+};
 
 const applyFeature = (views: ReadonlyArray<AppFeatureServiceView>) => {
   const steps = new Map<string, Array<ServiceBuildStepIntent>>();
@@ -156,28 +167,29 @@ const applyFeature = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/php-db-client",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
-      for (const view of views) mutate(mutatorsFor(view));
+    forEachMutable: (mutate) => {
+      for (const view of views) if (view.featureIds.includes(PHP_FEATURE_ID)) mutate(mutatorsFor(view));
     },
     select: (name) => {
       const view = views.find((candidate) => candidate.serviceName === name);
       return view === undefined ? undefined : mutatorsFor(view);
     },
+    addClonedService: () => undefined,
   };
   Effect.runSync(phpDbClientFeature.apply(context));
   return steps;
 };
 
-describe("PHP db_client option", () => {
-  test("Given omitted db_client, when resolving, then it selects auto", () => {
+describe("PHP dbClient option", () => {
+  test("Given omitted dbClient, when resolving, then it selects auto", () => {
     expect(resolvePhpDbClient(undefined)).toEqual({ mode: "auto" });
   });
 
-  test("Given db_client auto, when resolving, then it selects auto", () => {
+  test("Given dbClient auto, when resolving, then it selects auto", () => {
     expect(resolvePhpDbClient("auto")).toEqual({ mode: "auto" });
   });
 
-  test("Given db_client false, when resolving, then it disables clients", () => {
+  test("Given dbClient false, when resolving, then it disables clients", () => {
     expect(resolvePhpDbClient(false)).toEqual({ mode: "disabled" });
   });
 
@@ -187,26 +199,45 @@ describe("PHP db_client option", () => {
       family: "mariadb",
       version: "11.4",
     });
+    expect(resolvePhpDbClient("mariadb:11.8")).toEqual({
+      mode: "explicit",
+      family: "mariadb",
+      version: "11.8",
+    });
     expect(resolvePhpDbClient("mysql:8.0")).toEqual({ mode: "explicit", family: "mysql", version: "8.0" });
     expect(resolvePhpDbClient("postgres:16")).toEqual({
       mode: "explicit",
       family: "postgres",
       version: "16",
     });
+    expect(resolvePhpDbClient("postgres:19")).toEqual({
+      mode: "explicit",
+      family: "postgres",
+      version: "19",
+    });
     expect(resolvePhpDbClient("mongodb:7")).toEqual({ mode: "explicit", family: "mongodb", version: "7" });
   });
 
-  test("Given an unknown db_client, when resolving the PHP service, then it fails closed with remediation", async () => {
-    await expectRejectsToThrow(resolvePhp({ db_client: "nope" }), /Unsupported database client/);
+  test("rejects the unavailable MariaDB 10.6 client and lists supported alternatives", async () => {
     await expectRejectsToThrow(
-      resolvePhp({ db_client: "nope" }),
+      resolvePhp({ dbClient: "mariadb:10.6" }),
+      /Unsupported database client "mariadb:10\.6"/,
+    );
+    expect(PHP_DB_CLIENT_REMEDIATION).not.toContain("mariadb:10.6");
+    expect(PHP_DB_CLIENT_REMEDIATION).toContain("mariadb:10.11");
+  });
+
+  test("Given an unknown dbClient, when resolving the PHP service, then it fails closed with remediation", async () => {
+    await expectRejectsToThrow(resolvePhp({ dbClient: "nope" }), /Unsupported database client/);
+    await expectRejectsToThrow(
+      resolvePhp({ dbClient: "nope" }),
       new RegExp(PHP_DB_CLIENT_REMEDIATION.replaceAll("|", "\\|")),
     );
   });
 
-  test("Given invalid db_client on a custom image, when resolving, then it still fails closed", async () => {
+  test("Given invalid dbClient on a custom image, when resolving, then it still fails closed", async () => {
     await expectRejectsToThrow(
-      resolvePhp({ image: "php:8.2-apache-bookworm", db_client: "oracle:19" }),
+      resolvePhp({ image: "php:8.2-apache-bookworm", dbClient: "oracle:19" }),
       /Unsupported database client/,
     );
   });
@@ -220,15 +251,55 @@ describe("PHP db_client option", () => {
       viewOf({ serviceName: "sql2", serviceType: "mysql" }),
       viewOf({ serviceName: "mssql", serviceType: "mssql" }),
     ]);
-    expect(detected.map((entry) => entry.family)).toEqual(["mariadb", "mongodb", "mysql", "postgres"]);
+    expect(detected).toEqual(
+      ["mariadb", "mongodb", "mysql", "postgres"].map((family) => expect.objectContaining({ family })),
+    );
   });
 
   test("Given duplicate families at different versions, when detecting, then it keeps the highest supported version", () => {
     const detected = detectPhpDbClients([
-      viewOf({ serviceName: "old", serviceType: "mariadb:10.6" }),
-      viewOf({ serviceName: "new", serviceType: "mariadb:11.4" }),
+      viewOf({ serviceName: "old", serviceType: "mariadb", image: "mariadb:10.11" }),
+      viewOf({ serviceName: "new", serviceType: "mariadb", image: "mariadb:11.4" }),
     ]);
     expect(detected).toEqual([{ family: "mariadb", version: "11.4" }]);
+  });
+
+  test("Given normalized single-id database views, when detecting, then it reads official image versions and falls back for custom images or replacement builds", () => {
+    expect(
+      detectPhpDbClients([
+        viewOf({ serviceName: "pg16", serviceType: "postgres", image: "postgres:16" }),
+        viewOf({ serviceName: "pg19", serviceType: "postgres", image: "postgres:19" }),
+        viewOf({ serviceName: "maria", serviceType: "mariadb", image: "mariadb:10.11" }),
+      ]),
+    ).toEqual([
+      { family: "mariadb", version: "10.11" },
+      { family: "postgres", version: "19" },
+    ]);
+    expect(
+      detectPhpDbClients([
+        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg18" }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "16" }]);
+    expect(
+      detectPhpDbClients([
+        viewOf({
+          serviceName: "pgbuild",
+          serviceType: "postgres",
+          image: "postgres:19",
+          build: { context: "." },
+        }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "16" }]);
+    expect(
+      detectPhpDbClients([
+        viewOf({
+          serviceName: "pgstep",
+          serviceType: "postgres",
+          image: "postgres:19",
+          build: { artifact: ["true"] },
+        }),
+      ]),
+    ).toEqual([{ family: "postgres", version: "19" }]);
   });
 
   test("Given mssql only, when detecting, then it installs nothing", () => {
@@ -244,7 +315,7 @@ describe("PHP db_client option", () => {
           serviceType: "php:8.2",
           featureIds: [PHP_FEATURE_ID],
           ...stockImage,
-          db_client: "auto",
+          dbClient: "auto",
         }),
         viewOf({ serviceName: "db", serviceType: "mysql" }),
         viewOf({ serviceName: "pg", serviceType: "postgres" }),
@@ -256,13 +327,13 @@ describe("PHP db_client option", () => {
     },
   );
 
-  test("Given db_client false, when the AppFeature applies, then it adds no db-client steps", () => {
+  test("Given dbClient false, when the AppFeature applies, then it adds no db-client steps", () => {
     const steps = applyFeature([
       viewOf({
         serviceName: "web",
         serviceType: "php:8.2",
         featureIds: [PHP_FEATURE_ID],
-        db_client: false,
+        dbClient: false,
       }),
       viewOf({ serviceName: "db", serviceType: "mysql" }),
     ]);
@@ -275,7 +346,7 @@ describe("PHP db_client option", () => {
         serviceName: "web",
         serviceType: "php:8.2",
         featureIds: [PHP_FEATURE_ID],
-        db_client: "mariadb:11.4",
+        dbClient: "mariadb:11.4",
       }),
       viewOf({ serviceName: "cache", serviceType: "redis" }),
     ]);
@@ -294,7 +365,7 @@ describe("PHP db_client option", () => {
         serviceType: "php:8.2",
         featureIds: [PHP_FEATURE_ID],
         image: "registry.example.com/php:8.2-custom",
-        db_client: "auto",
+        dbClient: "auto",
       }),
       viewOf({ serviceName: "db", serviceType: "mysql" }),
     ]);
@@ -304,7 +375,7 @@ describe("PHP db_client option", () => {
         serviceType: "php:8.2",
         featureIds: [PHP_FEATURE_ID],
         image: "registry.example.com/php:8.2-custom",
-        db_client: "postgres:16",
+        dbClient: "postgres:16",
       }),
     ]);
     expect(autoSteps.get("web")).toEqual([]);
@@ -348,11 +419,135 @@ describe("PHP db_client option", () => {
   });
 
   test("Given different requested versions, when building steps, then buildKeyInputs change", () => {
-    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "15" }]);
-    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "16" }]);
+    const [left] = phpDbClientBuildSteps([{ family: "postgres", version: "18" }]);
+    const [right] = phpDbClientBuildSteps([{ family: "postgres", version: "19" }]);
     expect(left?.buildKeyInputs).not.toEqual(right?.buildKeyInputs);
-    expect(String(left?.command)).toContain("postgresql-client-15");
-    expect(String(right?.command)).toContain("postgresql-client-16");
+    expect(String(left?.command)).toContain("postgresql-client-18");
+    expect(String(right?.command)).toContain("postgresql-client-19");
+  });
+
+  const planPhpDbClientStep = async (
+    db: NonNullable<LandofileShape["services"]>[ServiceName],
+    family: "mariadb" | "postgres",
+  ) => {
+    const appPlan = await planMysqlApp({
+      [ServiceName.make("app")]: { type: "php:8.3" },
+      [ServiceName.make("db")]: db,
+    });
+    const app = appPlan.services[ServiceName.make("app")];
+    if (app === undefined) throw new Error("PHP app service missing");
+    return buildStepsFor(app).find((step) => step.id === `service-lando.php:db-client:${family}`);
+  };
+
+  test("Given postgres:19 and stock PHP auto selection, when planning an app, then it installs postgresql-client-19", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a custom image, when planning an app, then PHP auto selection preserves the authored major", async () => {
+    const step = await planPhpDbClientStep(
+      { type: "postgres:18", image: "pgvector/pgvector:pg18" },
+      "postgres",
+    );
+    expect(String(step?.command)).toContain("postgresql-client-18");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "18", source: { package: "postgresql-client-18" } },
+    });
+  });
+
+  test("Given versioned postgres with a different official image, when planning an app, then PHP auto selection follows the official image series", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:18", image: "postgres:19" }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-19");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "19", source: { package: "postgresql-client-19" } },
+    });
+  });
+
+  test("Given versioned postgres with a replacement build, when planning an app, then PHP auto selection falls back to default", async () => {
+    const step = await planPhpDbClientStep({ type: "postgres:19", build: { context: "." } }, "postgres");
+    expect(String(step?.command)).toContain("postgresql-client-16");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "postgres", version: "16", source: { package: "postgresql-client-16" } },
+    });
+  });
+
+  test("Given mariadb:11.8 and stock PHP auto selection, when planning an app, then it installs the 11.8 client", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb:11.8" }, "mariadb");
+    expect(String(step?.command)).toContain("https://deb.mariadb.org/11.8/debian bookworm main");
+    expect(String(step?.command)).toContain("APT::Update::Error-Mode=any");
+    expect(String(step?.command)).toContain("'mariadb-client=1:11.8.*'");
+    expect(step?.buildKeyInputs).toMatchObject({
+      dbClient: { family: "mariadb", version: "11.8", source: { package: "mariadb-client" } },
+    });
+  });
+
+  test.each(["10.3", "10.6"])(
+    "auto refuses to substitute a different client for MariaDB %s",
+    async (version) => {
+      await expect(
+        planPhpDbClientStep({ type: "mariadb", image: `mariadb:${version}` }, "mariadb"),
+      ).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        context: expect.objectContaining({ _tag: "ServiceFeatureError", service: "app" }),
+        issues: [expect.objectContaining({ path: ["services", "app", "dbClient"] })],
+        message: expect.stringContaining(`MariaDB ${version}`),
+        remediation: expect.stringContaining("dbClient: false"),
+      });
+    },
+  );
+
+  test.each([
+    { type: "mariadb", image: "mariadb:latest", version: "11.4" },
+    { type: "mariadb", image: "mariadb:lts", version: "11.4" },
+    { type: "mariadb:11.8", image: "mariadb:lts", version: "11.8" },
+    { type: "mariadb:11.8", image: "example/custom:10.6", version: "11.8" },
+    { type: "mariadb:11.8", image: `mariadb@sha256:${"a".repeat(64)}`, version: "11.8" },
+  ])("auto installs the $version client for $type running $image", async ({ type, image, version }) => {
+    const step = await planPhpDbClientStep({ type, image }, "mariadb");
+    expect(String(step?.command)).toContain(`'mariadb-client=1:${version}.*'`);
+  });
+
+  test("a custom MariaDB image without a recognized series retains the default client", async () => {
+    const step = await planPhpDbClientStep({ type: "mariadb", image: "example/custom:10.6" }, "mariadb");
+    expect(String(step?.command)).toContain("'mariadb-client=1:11.4.*'");
+  });
+
+  test("a patch-tagged MariaDB image flags only the PHP services using automatic selection", async () => {
+    const planned = planMysqlApp({
+      [ServiceName.make("web")]: { type: "php:8.3", dbClient: false },
+      [ServiceName.make("admin")]: { type: "php:8.3", dbClient: "mariadb:10.11" },
+      [ServiceName.make("worker")]: { type: "php:8.3" },
+      [ServiceName.make("queue")]: { type: "php:8.3", dbClient: "auto" },
+      [ServiceName.make("legacy")]: { type: "mariadb", image: "mariadb:10.6.19" },
+    });
+    await expect(planned).rejects.toHaveProperty("issues.length", 2);
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      message: expect.stringContaining('"legacy" running MariaDB 10.6'),
+      issues: expect.arrayContaining(
+        ["worker", "queue"].map((name) => expect.objectContaining({ path: ["services", name, "dbClient"] })),
+      ),
+      remediation: expect.stringContaining("mariadb:10.11"),
+    });
+  });
+
+  test("an explicit MariaDB client and a disabled client bypass automatic detection independently", async () => {
+    const plan = await planMysqlApp({
+      [ServiceName.make("web")]: { type: "php:8.3", dbClient: false },
+      [ServiceName.make("worker")]: { type: "php:8.3", dbClient: "mariadb:10.11" },
+      [ServiceName.make("legacy")]: { type: "mariadb", image: "mariadb:10.6.19" },
+    });
+    const web = plan.services[ServiceName.make("web")];
+    const worker = plan.services[ServiceName.make("worker")];
+    if (web === undefined || worker === undefined) throw new Error("PHP services missing");
+    const clients = (service: ServicePlan) =>
+      buildStepsFor(service).filter((step) => step.id?.startsWith("service-lando.php:db-client:"));
+    expect(clients(web)).toEqual([]);
+    expect(clients(worker)).toHaveLength(1);
+    expect(String(clients(worker)[0]?.command)).toContain("'mariadb-client=1:10.11.*'");
   });
 
   test("Given stock PHP planning without AppFeature, when composing a single service, then it does not invent db-client steps", async () => {
@@ -365,7 +560,7 @@ describe("PHP db_client option", () => {
     expect(phpDbClientFeature.activatedBy).toEqual({ services: { hasFeature: PHP_FEATURE_ID } });
     expect(phpDbClientFeature.selectors).toEqual({
       hasFeature: [PHP_FEATURE_ID],
-      types: ["mariadb", "mongodb", "mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "postgres"],
+      types: ["mariadb", "mongodb", "mysql", "postgres"],
     });
   });
 });

@@ -1,60 +1,55 @@
 import { describe, expect, test } from "bun:test";
-import { Context, DateTime, Effect, Layer, Stream } from "effect";
-
 import { TestRuntimeProvider, makeTestRuntime } from "@lando/core/testing";
 import { execApp } from "@lando/engine/operations/exec";
-import { StreamFrameSink, type StreamFrameSinkFrame } from "@lando/engine/operations/stream-frame-sink";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
-
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
+import {
+  AbsolutePath,
+  AppId,
+  type CurrentExecutableAppPlan,
+  ProviderId,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  type RuntimeProviderShape,
+  StreamFrameSink,
+  type StreamFrameSinkFrame,
+} from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Context, DateTime, Effect, Layer, Stream } from "effect";
+import { execSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { attachExecHostIo } from "../../src/cli/exec-host-io.ts";
 
 const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x80, 0xfe, 0x7f, 0x00]);
 const providerId = ProviderId.make("test");
 const serviceName = ServiceName.make("appserver");
-import type { CurrentExecutableAppPlan } from "@lando/sdk/schema";
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
-  id: AppId.make("exec-binary-pipe"),
-  name: "exec-binary-pipe",
-  slug: "exec-binary-pipe",
-  root: AbsolutePath.make("/tmp/exec-binary-pipe"),
+
+const service: ServicePlan = makeServicePlanFixture({
+  name: serviceName,
+  type: "node",
   provider: providerId,
-  services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      primary: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
-        source: "exec-binary-pipe.test",
-        runtime: 4,
-      },
-      extensions: {},
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [],
   metadata: {
     resolvedAt: DateTime.makeUnsafe("2026-10-14T00:00:00Z"),
     source: "exec-binary-pipe.test",
     runtime: 4,
   },
-  extensions: {},
-};
+});
+const web = ServiceName.make("web");
+
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
+  id: AppId.make("exec-binary-pipe"),
+  name: "exec-binary-pipe",
+  slug: "exec-binary-pipe",
+  root: AbsolutePath.make("/tmp/exec-binary-pipe"),
+  provider: providerId,
+  primaryService: serviceName,
+  services: { [web]: makeServicePlanFixture({ ...service, name: web }), [serviceName]: service },
+  metadata: service.metadata,
+});
 
 const concat = (chunks: ReadonlyArray<string | Uint8Array>): Uint8Array => {
   const encoded = chunks.map((chunk) =>
@@ -161,7 +156,7 @@ describe("piped exec binary archives", () => {
     );
 
     // When
-    await Effect.runPromise(
+    const result = await Effect.runPromise(
       Effect.scoped(
         Layer.build(runtime.layer).pipe(
           Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
@@ -180,7 +175,8 @@ describe("piped exec binary archives", () => {
       ),
     );
 
-    // Then: no PTY, stdin bytes reach the provider, stdout bytes leave the sink intact.
+    // Then: exec uses the elected service without a PTY and preserves the bytes.
+    expect(result.service).toBe("appserver");
     expect(ttys).toEqual([undefined]);
     expect(receivedStdin).toHaveLength(1);
     expect(receivedStdin[0]).toEqual(payload);

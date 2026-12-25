@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
-
 import { encodeCommandResult, identityRedactor } from "@lando/sdk/command-result";
-import { SqlConfirmRequiredError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
+import { CommandConfirmationError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, CommandResultEnvelope, ServiceName, SnapshotInfo } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
+import { Cause, DateTime, Effect, Exit, Option, Schema } from "effect";
 
 import { type DbCommandInput, dbCommandRedactionTokens, executeDbCommand } from "../src/run.ts";
 import { DbCommandResult } from "../src/schemas.ts";
-import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps, refuseConfirmation } from "./support/fakes.ts";
 import { sourcePlan } from "./support/source-plan.ts";
 
 afterEach(cleanupSqlTestDeps);
@@ -17,14 +16,14 @@ const decodeEnvelope = (encoded: string) =>
   Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(encoded));
 
 const successInputs: ReadonlyArray<{ readonly command: string; readonly input: DbCommandInput }> = [
-  { command: "db:export", input: { action: "export", yes: false } },
-  { command: "db:import", input: { action: "import", file: "dump.sql.gz", yes: true } },
-  { command: "db:snapshot", input: { action: "snapshot", label: "before-change", yes: false } },
-  { command: "db:snapshots", input: { action: "snapshots", yes: false } },
-  { command: "db:snapshots:prune", input: { action: "prune", preview: true, yes: false } },
-  { command: "db:restore", input: { action: "restore", snapshotId: "before-change", yes: true } },
-  { command: "db:reset", input: { action: "reset", yes: true } },
-  { command: "db:seed", input: { action: "seed", file: "dump.sql.gz", yes: false } },
+  { command: "db:export", input: { action: "export" } },
+  { command: "db:import", input: { action: "import", file: "dump.sql.gz" } },
+  { command: "db:snapshot", input: { action: "snapshot", label: "before-change" } },
+  { command: "db:snapshots", input: { action: "snapshots" } },
+  { command: "db:snapshots:prune", input: { action: "prune", preview: true } },
+  { command: "db:restore", input: { action: "restore", snapshotId: "before-change" } },
+  { command: "db:reset", input: { action: "reset" } },
+  { command: "db:seed", input: { action: "seed", file: "dump.sql.gz" } },
 ];
 
 describe("db command machine output", () => {
@@ -35,7 +34,7 @@ describe("db command machine output", () => {
       appliedPlans: Effect.succeed([sourcePlan("/shop", "postgres:16")]),
     });
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop", yes: false })),
+      Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop" })),
     );
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
@@ -70,7 +69,6 @@ describe("db command machine output", () => {
         executeDbCommand(harness.deps, {
           action: "export",
           file: "backups/lando Drupal backup with spaces.sql",
-          yes: true,
         }),
       ),
     );
@@ -92,7 +90,7 @@ describe("db command machine output", () => {
     expect(encoded).not.toContain("[redacted]");
   });
 
-  test("redacts explicitly authored default-valued SQL passwords", async () => {
+  test("omits published default SQL passwords from command redaction tokens", async () => {
     for (const authored of [
       { creds: { password: "lando" } },
       { creds: { rootPassword: "lando" } },
@@ -105,33 +103,33 @@ describe("db command machine output", () => {
         services: { database: { type: "mysql:8.0", ...authored } },
       };
       const exit = await Effect.runPromiseExit(
-        Effect.scoped(executeDbCommand({ ...harness.deps, landofile }, { action: "export", yes: true })),
+        Effect.scoped(executeDbCommand({ ...harness.deps, landofile }, { action: "export" })),
       );
       expect(Exit.isSuccess(exit)).toBe(true);
       if (Exit.isFailure(exit)) throw new Error("expected export success");
-      expect(dbCommandRedactionTokens(exit.value)).toContain("lando");
+      expect(dbCommandRedactionTokens(exit.value)).not.toContain("lando");
     }
   });
 
-  test("always redacts a root password from the planned service environment", async () => {
+  test("omits published default root password from command redaction tokens", async () => {
     const harness = makeSqlTestDeps({ password: "lando", rootPassword: "lando" });
     const landofile = {
       ...harness.deps.landofile,
       services: { database: { type: "mysql:8.0" } },
     };
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(executeDbCommand({ ...harness.deps, landofile }, { action: "export", yes: true })),
+      Effect.scoped(executeDbCommand({ ...harness.deps, landofile }, { action: "export" })),
     );
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected export success");
-    expect(dbCommandRedactionTokens(exit.value)).toContain("lando");
+    expect(dbCommandRedactionTokens(exit.value)).not.toContain("lando");
   });
 
   test("continues masking configured passwords in export file paths", async () => {
     const secret = "private-password";
     const harness = makeSqlTestDeps({ password: secret });
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(executeDbCommand(harness.deps, { action: "export", file: `${secret}.sql`, yes: true })),
+      Effect.scoped(executeDbCommand(harness.deps, { action: "export", file: `${secret}.sql` })),
     );
     expect(Exit.isSuccess(exit)).toBe(true);
     if (Exit.isFailure(exit)) throw new Error("expected export success");
@@ -196,12 +194,12 @@ describe("db command machine output", () => {
     );
     const harness = makeSqlTestDeps({ password: "test-password" });
     const denied = await Effect.runPromiseExit(
-      Effect.scoped(executeDbCommand(harness.deps, { action: "reset", yes: false })),
+      Effect.scoped(executeDbCommand({ ...harness.deps, confirm: refuseConfirmation }, { action: "reset" })),
     );
     expect(Exit.isFailure(denied)).toBe(true);
     if (!Exit.isFailure(denied)) throw new Error("expected tagged reset confirmation failure");
     const deniedError = Option.getOrUndefined(Cause.findErrorOption(denied.cause));
-    expect(deniedError).toBeInstanceOf(SqlConfirmRequiredError);
+    expect(deniedError).toBeInstanceOf(CommandConfirmationError);
     if (deniedError === undefined) throw new Error("expected tagged reset confirmation failure");
     const confirm = await Effect.runPromise(
       encodeCommandResult({
@@ -218,13 +216,14 @@ describe("db command machine output", () => {
     expect(confirmEnvelope.ok).toBe(false);
     expect(ambiguousEnvelope.error?._tag).toBe("SqlServiceAmbiguousError");
     expect(confirmEnvelope.error).toMatchObject({
-      _tag: "SqlConfirmRequiredError",
-      service: "database",
-      steps: [expect.objectContaining({ id: "reset", target: "database", destructive: true })],
+      _tag: "CommandConfirmationError",
+      reason: "declined",
+      flag: "yes",
+      steps: ["Delete all data in database."],
     });
   });
 
-  test("redacts structured confirmation steps in the machine error", async () => {
+  test("redacts confirmation step text in the machine error", async () => {
     const secret = "private-target";
     const encoded = await Effect.runPromise(
       encodeCommandResult({
@@ -233,11 +232,13 @@ describe("db command machine output", () => {
         outcome: {
           _tag: "failure",
           additionalErrors: [],
-          error: new SqlConfirmRequiredError({
-            message: "Reset requires confirmation.",
-            service: "database",
-            steps: [{ id: "reset", label: "reset database", target: secret, destructive: true }],
-            remediation: "Review the listed steps before using --yes.",
+          error: new CommandConfirmationError({
+            reason: "declined",
+            commandId: "db:reset",
+            flag: "yes",
+            message: "Command cancelled; nothing was changed.",
+            remediation: "Re-run and confirm, or pass --yes.",
+            steps: [`reset ${secret}`],
           }),
         },
         redactor: createRedactor("secrets", { values: [secret] }),
@@ -245,7 +246,7 @@ describe("db command machine output", () => {
     );
     const envelope = decodeEnvelope(encoded);
     expect(encoded).not.toContain(secret);
-    expect(envelope.error?.steps?.[0]?.target).toBe("[redacted]");
+    expect(envelope.error).toMatchObject({ steps: ["reset [redacted]"] });
   });
 
   test("preserves snapshot recovery metadata in machine output", async () => {

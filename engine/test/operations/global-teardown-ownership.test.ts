@@ -11,13 +11,21 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import { GlobalAppService, PathsService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
+import {
+  GlobalAppService,
+  PathsService,
+  RouterService,
+  RuntimeProviderRegistry,
+  type ServiceRuntimeInfo,
+  StateStore,
+} from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer } from "effect";
 import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const withHarness = async (
   input: { readonly applied?: boolean; readonly orphan?: boolean; readonly online?: boolean },
@@ -83,20 +91,26 @@ const harnessAt = (
                 status: "running" as const,
                 publications: { status: "unknown" as const },
                 containerId: "owned-container",
+                labels: {
+                  "dev.lando.app": "global",
+                  "dev.lando.app-root": root,
+                  "dev.lando.data-root": dataRoot,
+                  "dev.lando.service": "orphan",
+                },
               },
             ]
           : [],
       ),
     listVolumes: () => Effect.succeed([]),
-    destroy: () =>
+    bringDown: () =>
       Effect.sync(() => {
         actions.push("destroy");
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
-    removeObservedService: () =>
+    bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.sync(() => {
         actions.push("removeObservedService");
-        return { kind: "removed" as const };
+        return { service: observed.service, action: "removed" as const };
       }),
     cleanupOwnedResources: (cleanupRoot: AbsolutePath) =>
       Effect.sync(() => {
@@ -105,11 +119,12 @@ const harnessAt = (
         return {
           servicesRemoved: [ServiceName.make("inventory-service")],
           networksRemoved: 2,
-          volumesRemoved: 3,
+          volumesRemoved: { data: 3, cache: 0 },
         };
       }),
   };
   const layer = Layer.mergeAll(
+    Layer.succeed(StateStore, makeTestStateStore().service),
     LandoEventService.layer,
     Layer.succeed(RouterService, makeTestRouterService()),
     BunFileSystem.layer,
@@ -144,11 +159,10 @@ const harnessAt = (
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
+      makeTestRuntimeProviderRegistry({
         appliedPlansFor: () => Effect.succeed(input.applied ? [plan] : []),
-        resolveAppliedPlan: () => Effect.succeed(input.applied ? plan : undefined),
+        readAppliedPlanStrict: () => Effect.succeed(input.applied ? plan : undefined),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
         select: (target) => {
           const id = typeof target === "string" ? target : target?.provider;
           return id === "lando" ? Effect.succeed(provider) : Effect.die("must not select docker");
@@ -157,29 +171,35 @@ const harnessAt = (
           inventoryReads.push({ id, root: inventoryRoot });
           return id === "lando" ? Effect.succeed(hint) : Effect.die("must not read docker inventory");
         },
-        resolveTeardownEvidence: () => Effect.die("must not gather evidence from all providers"),
+        appliedState: () => Effect.die("must not gather evidence from all providers"),
       }),
     ),
   );
   const teardown = Effect.gen(function* () {
-    const resolved = yield* resolveGlobalTeardown();
-    return yield* executeGlobalTeardown(resolved, { intent: "stop", volumes: true, removeState: true });
+    const resolved = yield* resolveGlobalTeardown("destroy");
+    return yield* executeGlobalTeardown(resolved, { intent: "destroy", volumes: true, removeState: true });
   }).pipe(Effect.provide(layer));
   return { root, layer, teardown, actions, inventoryReads };
 };
 
-test("global teardown merges managed cleanup into the receipt after destroying applied state", async () => {
+test("global destroy merges managed cleanup into the receipt after destroying applied state", async () => {
   // Given managed applied state and a filesystem ownership inventory at the global root.
   await withHarness({ applied: true }, async (harness) => {
     // When global teardown removes the applied state and owned leftovers.
     const receipt = await Effect.runPromise(harness.teardown);
     // Then cleanup follows destroy and its service/volume counts affect the receipt.
     expect(harness.actions).toEqual(["destroy", "cleanup"]);
-    expect(receipt).toEqual({ changed: true, services: ["inventory-service"], volumesRemoved: true });
+    expect(receipt).toEqual({
+      changed: true,
+      routes: "withdrawn",
+      services: ["inventory-service"],
+      volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
+    });
   });
 });
 
-test("global teardown queries only managed inventory when docker is also registered", async () => {
+test("global destroy queries only managed inventory when docker is also registered", async () => {
   // Given inventory-only resources and a Docker inventory that must never be queried.
   await withHarness({}, async (harness) => {
     // When global teardown resolves and cleans ownership without an applied plan.
@@ -187,7 +207,13 @@ test("global teardown queries only managed inventory when docker is also registe
     // Then neither the all-provider resolver nor Docker is needed to find and remove leftovers.
     expect(harness.inventoryReads).toEqual([{ id: ProviderId.make("lando"), root: harness.root }]);
     expect(harness.actions).toEqual(["cleanup"]);
-    expect(receipt).toEqual({ changed: true, services: ["inventory-service"], volumesRemoved: true });
+    expect(receipt).toEqual({
+      changed: true,
+      routes: "withdrawn",
+      services: ["inventory-service"],
+      volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
+    });
   });
 });
 
@@ -205,7 +231,7 @@ test("global teardown fails before mutation when managed inventory survives an o
   });
 });
 
-test("global orphan teardown uses prepared managed cleanup without all-provider resolution", async () => {
+test("global orphan destroy uses prepared managed cleanup without all-provider resolution", async () => {
   // Given a managed orphan and an inventory without applied state.
   await withHarness({ orphan: true }, async (harness) => {
     // When global orphan teardown removes the observed container and owned leftovers.
@@ -215,8 +241,10 @@ test("global orphan teardown uses prepared managed cleanup without all-provider 
     expect(harness.inventoryReads).toEqual([{ id: ProviderId.make("lando"), root: harness.root }]);
     expect(receipt).toEqual({
       changed: true,
+      routes: "withdrawn",
       services: ["orphan", "inventory-service"],
-      volumesRemoved: true,
+      volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });

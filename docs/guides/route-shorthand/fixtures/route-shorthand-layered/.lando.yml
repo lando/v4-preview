@@ -1,15 +1,15 @@
 name: route-shorthand-layered
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     routes:
       - hostname: api.lndo.site
         pathPrefix: /v1
         filters:
           - name: strip-v1
-            type: stripPrefix
+            kind: stripPrefix
             prefix: /v1
-          - type: responseHeader
+          - kind: responseHeader
             header: X-Served-By
             value: base

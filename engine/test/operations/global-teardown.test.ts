@@ -1,49 +1,55 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DateTime, Effect, Layer } from "effect";
-
+import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { type AppliedStateVersionError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
+  type ContainerDisposition,
   GlobalAppService,
   PathsService,
   RouterService,
   RuntimeProviderRegistry,
   type ServiceRuntimeInfo,
+  StateStore,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeTestRouterService } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Layer } from "effect";
 
 import { executeGlobalTeardown, resolveGlobalTeardown } from "../../src/operations/global-teardown.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const providerId = ProviderId.make("lando");
 const appId = AppId.make("global");
-const planAt = (root: AbsolutePath): AppPlan => ({
-  id: appId,
-  name: "global",
-  slug: "global",
-  root,
-  identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"), source: "applied-state", runtime: 4 },
-  extensions: {},
-});
+const planAt = (root: AbsolutePath): AppliedAppPlan =>
+  makeAppliedAppPlanFixture({
+    id: appId,
+    name: "global",
+    slug: "global",
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    provider: providerId,
+    services: {},
+  });
 
 const withRoot = async (use: (dataRoot: string, root: AbsolutePath) => Promise<void>) => {
   const dataRoot = await mkdtemp(join(tmpdir(), "lando-global-teardown-"));
@@ -64,11 +70,17 @@ const serviceAt = (root: AbsolutePath): ServiceRuntimeInfo => ({
   status: "running",
   publications: { status: "unknown" as const },
   containerId: "observed-container",
+  labels: {
+    "dev.lando.app": "global",
+    "dev.lando.app-root": root,
+    "dev.lando.service": "orphan",
+    "dev.lando.data-root": dirname(root),
+  },
 });
 
 const volumeAt = (root: AbsolutePath, scope: "app" | "global"): VolumeInfo => ({
   ref: { app: appId, store: scope },
-  labels: { "dev.lando.scope": scope },
+  labels: { "dev.lando.scope": scope, "dev.lando.data-root": dirname(root) },
   identity: {
     ownerRoot: root,
     nativeName: scope,
@@ -81,38 +93,46 @@ const volumeAt = (root: AbsolutePath, scope: "app" | "global"): VolumeInfo => ({
 const harnessAt = (
   dataRoot: string,
   input: {
-    readonly plan?: AppPlan;
+    readonly plan?: AppliedAppPlan;
     readonly services?: ReadonlyArray<ServiceRuntimeInfo>;
     readonly volumes?: ReadonlyArray<VolumeInfo>;
+    readonly receiptError?: AppliedStateVersionError;
   },
 ) => {
   const root = AbsolutePath.make(join(dataRoot, "global"));
   const selected: Array<string | undefined> = [];
   const removedServices: ServiceRuntimeInfo[] = [];
+  const stoppedServices: ServiceRuntimeInfo[] = [];
   const removedVolumes: string[] = [];
-  const destroyed: AppPlan[] = [];
+  const destroyed: AppliedAppPlan[] = [];
   const provider = {
     ...TestRuntimeProvider,
     id: "lando",
     appliedPlans: Effect.succeed(input.plan === undefined ? [] : [input.plan]),
     list: () => Effect.succeed(input.services ?? []),
     listVolumes: () => Effect.succeed(input.volumes ?? []),
-    removeObservedService: (service: ServiceRuntimeInfo) =>
+    bringDownObserved: (service: ServiceRuntimeInfo, containers: ContainerDisposition) =>
       Effect.sync(() => {
+        if (containers === "stop") {
+          stoppedServices.push(service);
+          return { service: service.service, containerId: "observed-container", action: "stopped" as const };
+        }
         removedServices.push(service);
-        return { kind: "removed" as const };
+        return { service: service.service, action: "removed" as const };
       }),
     removeVolume: (ref: VolumeInfo["ref"]) =>
       Effect.sync(() => {
         removedVolumes.push(ref.store);
+        return { outcome: "removed" as const };
       }),
-    destroy: (target: { readonly plan?: AppPlan }) =>
+    bringDown: (target: { readonly plan?: AppPlanBase }) =>
       Effect.sync(() => {
-        if (target.plan !== undefined) destroyed.push(target.plan);
-        return { kind: "destroyed" as const };
+        if (target.plan !== undefined) destroyed.push(appliedPlanRecord(target.plan));
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
   };
   const layer = Layer.mergeAll(
+    Layer.succeed(StateStore, makeTestStateStore().service),
     LandoEventService.layer,
     Layer.succeed(RouterService, makeTestRouterService()),
     BunFileSystem.layer,
@@ -147,13 +167,20 @@ const harnessAt = (
     ),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
+      makeTestRuntimeProviderRegistry({
+        readAppliedPlanStrict: ({ id, provider: selectedProvider }) =>
+          id === appId && selectedProvider === providerId && input.receiptError !== undefined
+            ? Effect.fail(input.receiptError)
+            : Effect.map(provider.appliedPlans, (plans) => plans.find((plan) => plan.id === id)),
         appliedPlansFor: () =>
           Effect.map(provider.appliedPlans, (plans) => plans.filter((plan) => plan.provider === providerId)),
+        appliedStateInventory: (id) =>
+          Effect.map(provider.appliedPlans, (plans) => ({
+            plans: id === providerId ? plans : [],
+            unreadable: [],
+          })),
         list: Effect.succeed([providerId, ProviderId.make("docker")]),
-        capabilities: Effect.succeed(provider.capabilities),
-        select: (target) => {
+        select: (target: AppPlanBase | ProviderId | undefined) => {
           const id = typeof target === "string" ? target : target?.provider;
           selected.push(id);
           return id === "lando" ? Effect.succeed(provider) : Effect.die("must not select default Docker");
@@ -162,8 +189,30 @@ const harnessAt = (
       }),
     ),
   );
-  return { layer, selected, removedServices, removedVolumes, destroyed };
+  return { layer, selected, removedServices, stoppedServices, removedVolumes, destroyed };
 };
+
+test.each(["stop", "destroy"] as const)(
+  "global %s refuses a newer receipt without runtime evidence",
+  async (intent) => {
+    await withRoot(async (dataRoot) => {
+      const receiptError = appliedStateVersionError({
+        providerId,
+        operation: "applied-state.read",
+        appId,
+        path: join(dataRoot, "global.json"),
+        storedVersion: 11,
+        supportedVersion: 10,
+        scope: "app",
+      });
+      const { layer } = harnessAt(dataRoot, { receiptError });
+      const refusal = await Effect.runPromise(
+        resolveGlobalTeardown(intent).pipe(Effect.provide(layer), Effect.flip),
+      );
+      expect(refusal).toBe(receiptError);
+    });
+  },
+);
 
 test("global teardown selects only managed-provider evidence at the explicit global root", async () => {
   await withRoot(async (dataRoot, root) => {
@@ -208,24 +257,34 @@ for (const volumes of [false, true]) {
     await withRoot(async (dataRoot, root) => {
       // Given owned global orphans, a foreign-root container, and both volume scopes.
       const owned = serviceAt(root);
+      const foreignRoot = AbsolutePath.make(join(dataRoot, "foreign"));
       const foreign = {
         ...owned,
-        appRoot: AbsolutePath.make(join(dataRoot, "foreign")),
+        appRoot: foreignRoot,
         containerId: "foreign-container",
+        labels: {
+          "dev.lando.app": "global",
+          "dev.lando.app-root": foreignRoot,
+          "dev.lando.service": "orphan",
+        },
       };
       const harness = harnessAt(dataRoot, {
         services: [owned, foreign],
         volumes: [volumeAt(root, "app"), volumeAt(root, "global")],
       });
-      // When teardown uses the observed-identity orphan path and its scoped lock.
+      // When destroy uses the observed-identity orphan path and its scoped lock.
       const receipt = await Effect.runPromise(
         Effect.gen(function* () {
-          const resolved = yield* resolveGlobalTeardown();
-          return yield* executeGlobalTeardown(resolved, { intent: "stop", volumes, removeState: volumes });
+          const resolved = yield* resolveGlobalTeardown("destroy");
+          return yield* executeGlobalTeardown(resolved, { intent: "destroy", volumes, removeState: volumes });
         }).pipe(Effect.provide(harness.layer)),
       );
       // Then only owned containers and requested app-scoped data are removed.
-      expect(receipt).toEqual({ changed: true, services: ["orphan"], volumesRemoved: volumes });
+      expect(receipt).toMatchObject({
+        changed: true,
+        services: ["orphan"],
+        volumesRemoved: { data: volumes ? 1 : 0, cache: 0 },
+      });
       expect(harness.removedServices).toEqual([owned]);
       expect(harness.removedVolumes).toEqual(volumes ? ["app"] : []);
       expect(harness.destroyed).toEqual([]);
@@ -233,6 +292,41 @@ for (const volumes of [false, true]) {
     });
   });
 }
+
+test("global orphan stop stops observed containers and removes nothing", async () => {
+  await withRoot(async (dataRoot, root) => {
+    // Given an owned global orphan, a foreign-root container, and an app-scoped volume.
+    const owned = serviceAt(root);
+    const foreignRoot = AbsolutePath.make(join(dataRoot, "foreign"));
+    const foreign = {
+      ...owned,
+      appRoot: foreignRoot,
+      containerId: "foreign-container",
+      labels: { ...owned.labels, "dev.lando.app-root": foreignRoot },
+    };
+    const harness = harnessAt(dataRoot, { services: [owned, foreign], volumes: [volumeAt(root, "app")] });
+    // When stop takes the orphan path.
+    const receipt = await Effect.runPromise(
+      Effect.gen(function* () {
+        const resolved = yield* resolveGlobalTeardown();
+        return yield* executeGlobalTeardown(resolved, { intent: "stop" });
+      }).pipe(Effect.provide(harness.layer)),
+    );
+    // Then only the owned container is stopped by its observed identity and nothing is removed.
+    expect(receipt).toEqual({
+      changed: true,
+      services: ["orphan"],
+      volumesRemoved: { data: 0, cache: 0 },
+      containers: [
+        { service: ServiceName.make("orphan"), containerId: "observed-container", action: "stopped" },
+      ],
+    });
+    expect(harness.stoppedServices).toEqual([owned]);
+    expect(harness.removedServices).toEqual([]);
+    expect(harness.removedVolumes).toEqual([]);
+    expect(harness.destroyed).toEqual([]);
+  });
+});
 
 test("global teardown ignores foreign-root applied and observed resources", async () => {
   await withRoot(async (dataRoot) => {

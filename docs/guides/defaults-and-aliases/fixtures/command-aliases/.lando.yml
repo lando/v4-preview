@@ -1,9 +1,9 @@
 name: command-aliases-demo
 runtime: 4
+primary: web
 services:
   web:
     type: node:lts
-    primary: true
 tooling:
   greet:
     service: web
@@ -11,3 +11,4 @@ tooling:
 commandAliases:
   custom:
     hi: app:greet
+    dump: db:export

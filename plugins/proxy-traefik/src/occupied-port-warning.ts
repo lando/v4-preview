@@ -1,8 +1,13 @@
+import type { DataRootState } from "@lando/container-runtime/data-root-state";
+import type { RouterFallbackReason } from "@lando/sdk/schema";
+import type { AcquisitionNotice } from "./port-acquisition-notices.ts";
 import {
   type OccupancyHolderIdentity,
   type OccupancyHolderKind,
   classifyOccupancyHolder,
 } from "./preferred-host-ports-holders.ts";
+import type { ProxyPaths } from "./proxy-types.ts";
+import { LANDO_SOCKET_PROXY_HOLDER_LABEL, isLandoSocketProxyUnit } from "./socket-proxy-helper.ts";
 
 const SKIP_SYSTEMD_UNITS = new Set([
   "containerd",
@@ -27,6 +32,19 @@ const HOLDER_LABEL = {
   nginx: "nginx",
 } as const satisfies Record<Exclude<OccupancyHolderKind, "unknown">, string>;
 
+export type OccupiedPeerHolder =
+  | {
+      readonly kind: "container";
+      readonly containerName: string;
+      readonly dataRoot?: string;
+      readonly dataRootState: DataRootState;
+    }
+  | {
+      readonly kind: "runtime";
+      readonly dataRoot?: string;
+      readonly dataRootState: DataRootState;
+    };
+
 export type OccupiedPortHolderFields = {
   readonly holder: string;
   readonly holderPid: number;
@@ -40,6 +58,8 @@ export type OccupiedPortWarningInput = {
   readonly kind: OccupancyHolderKind;
   readonly identity?: OccupancyHolderIdentity;
   readonly systemdUnit?: string;
+  readonly socketProxyMarked?: boolean;
+  readonly peer?: OccupiedPeerHolder;
 };
 
 export const systemdServiceFromCgroup = (cgroup: string): string | undefined => {
@@ -71,7 +91,29 @@ const processLabel = (identity: OccupancyHolderIdentity | undefined): string | u
   return undefined;
 };
 
+const assertNever = (value: never): never => {
+  throw new Error(`Unexpected value: ${JSON.stringify(value)}`);
+};
+
+const peerRootNote = (dataRoot: string | undefined, state: DataRootState): string =>
+  dataRoot === undefined ? "" : ` (data root ${dataRoot}, ${state})`;
+
+const peerPhrase = (peer: OccupiedPeerHolder): string => {
+  switch (peer.kind) {
+    case "container":
+      return `Lando container ${peer.containerName}${peerRootNote(peer.dataRoot, peer.dataRootState)}`;
+    case "runtime":
+      return `another Lando install's runtime${peerRootNote(peer.dataRoot, peer.dataRootState)}`;
+    default:
+      return assertNever(peer);
+  }
+};
+
 const occupantPhrase = (input: OccupiedPortWarningInput): string => {
+  if (input.socketProxyMarked === true && isLandoSocketProxyUnit(input.systemdUnit)) {
+    return ` by ${LANDO_SOCKET_PROXY_HOLDER_LABEL}`;
+  }
+  if (input.peer !== undefined) return ` by ${peerPhrase(input.peer)}`;
   if (input.kind !== "unknown") return ` by ${HOLDER_LABEL[input.kind]}`;
   const process = processLabel(input.identity);
   if (process !== undefined) return ` by ${process}`;
@@ -88,10 +130,12 @@ export const formatOccupiedPortWarning = (input: OccupiedPortWarningInput): stri
   `${formatOccupiedPortHop(input)} ${ALTERNATE_URL_HELP}`;
 
 export type OccupiedPortProbe = {
+  readonly socketProxyMarked?: boolean;
   readonly holder?: string;
   readonly holderPid?: number;
   readonly holderCmdline?: string;
   readonly holderSystemdUnit?: string;
+  readonly peer?: OccupiedPeerHolder;
 };
 
 const portWarningInput = (
@@ -110,29 +154,86 @@ const portWarningInput = (
     ...(probe.holderPid === undefined ? {} : { pid: probe.holderPid }),
   },
   ...(probe.holderSystemdUnit === undefined ? {} : { systemdUnit: probe.holderSystemdUnit }),
+  ...(probe.socketProxyMarked === undefined ? {} : { socketProxyMarked: probe.socketProxyMarked }),
+  ...(probe.peer === undefined ? {} : { peer: probe.peer }),
 });
 
 export const warningFromHolder = (preferred: number, chosen: number, probe: OccupiedPortProbe): string =>
   formatOccupiedPortWarning(portWarningInput(preferred, chosen, probe));
 
-export const occupiedHopNotices = (input: {
-  readonly preferredHttp: number;
-  readonly preferredHttps: number;
-  readonly httpPort: number;
-  readonly httpsPort: number;
-  readonly http: OccupiedPortProbe;
-  readonly https: OccupiedPortProbe;
-}): readonly string[] => {
-  const notices: string[] = [];
-  if (input.httpPort !== input.preferredHttp) {
-    notices.push(formatOccupiedPortHop(portWarningInput(input.preferredHttp, input.httpPort, input.http)));
+type SchemePortSelection = {
+  readonly preferred: number;
+  readonly chosen: number;
+  readonly reason: RouterFallbackReason | undefined;
+  readonly holder: OccupiedPortProbe;
+  readonly skipPermissionDetail?: boolean;
+  readonly engineRefusal?: boolean;
+};
+
+export const fallbackPortNotices = ({
+  bindAddress,
+  platform,
+  http,
+  https,
+}: {
+  readonly bindAddress: string;
+  readonly platform?: ProxyPaths["platform"];
+  readonly http: SchemePortSelection;
+  readonly https: SchemePortSelection;
+}): readonly AcquisitionNotice[] => {
+  if (http.chosen === http.preferred && https.chosen === https.preferred) return [];
+
+  const occupied: string[] = [];
+  const selections: string[] = [];
+  let permissionExplained = false;
+  for (const [scheme, { preferred, chosen, reason, holder, skipPermissionDetail, engineRefusal }] of [
+    ["HTTP", http],
+    ["HTTPS", https],
+  ] as const) {
+    if (chosen === preferred) {
+      selections.push(`${scheme} stays on port ${chosen}.`);
+      continue;
+    }
+    const selectedPort = `Using ${scheme} port ${chosen}.`;
+    switch (reason) {
+      case "occupied":
+        occupied.push(formatOccupiedPortHop(portWarningInput(preferred, chosen, holder)));
+        break;
+      case "permission-denied":
+        if (engineRefusal) {
+          selections.push(
+            `The container engine refused to publish ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
+          );
+          permissionExplained = true;
+        } else if (skipPermissionDetail) {
+          selections.push(selectedPort);
+        } else {
+          selections.push(
+            platform === "darwin"
+              ? `macOS lets only an administrator bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`
+              : `The host refused to let Lando bind ${scheme} port ${preferred} on ${bindAddress}; using ${chosen}.`,
+          );
+          permissionExplained = true;
+        }
+        break;
+      case "unknown":
+      case "retained":
+      case undefined:
+        selections.push(selectedPort);
+        break;
+      default: {
+        const unexpected: never = reason;
+        throw new TypeError(`Unexpected fallback reason: ${unexpected}`);
+      }
+    }
   }
-  if (input.httpsPort !== input.preferredHttps) {
-    notices.push(formatOccupiedPortHop(portWarningInput(input.preferredHttps, input.httpsPort, input.https)));
+  if (occupied.length > 0) {
+    return [
+      { kind: "occupied", message: [...occupied, ...selections].join("\n"), remediation: ALTERNATE_URL_HELP },
+    ];
   }
-  if (notices.length > 0) {
-    const last = notices.length - 1;
-    notices[last] = `${notices[last]}\n${ALTERNATE_URL_HELP}`;
-  }
-  return notices;
+  const message = permissionExplained
+    ? selections.join("\n")
+    : `Using ports ${http.chosen} and ${https.chosen}.`;
+  return [{ kind: "info", message: `${message} ${ALTERNATE_URL_HELP}` }];
 };

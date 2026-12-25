@@ -1,22 +1,36 @@
 import { RequestPolicy } from "@lando/http-client";
 import { NetworkTrust } from "@lando/http-client/network-trust";
-import { PortNumber, type RoutePlan, ServiceName } from "@lando/sdk/schema";
+import { PortNumber, ServiceName } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { readAcquisitionState } from "./port-acquisition-state.ts";
+import type { AcquisitionState } from "./port-acquisition-state.ts";
 import { defaultDomainFile, defaultIssuerFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
-import { decodeRouteSnapshot } from "./route-evidence-match.ts";
+import { type RouteSnapshot, decodeRouteSnapshot } from "./route-evidence-match.ts";
 import { advertisedRouterBindAddress, routerProbeHost } from "./router-bind-address.ts";
-import { routeSchemes } from "./routing.ts";
 import { normalizeDefaultDomain } from "./tls.ts";
 
+type IngressScheme = "http" | "https";
+
+/** One attempt's graph plus the acquisition and global ownership answer it was read under. */
+export type LiveRouteObservation = {
+  readonly acquisition: AcquisitionState;
+  readonly owned: ReadonlyArray<number>;
+  readonly snapshot: RouteSnapshot;
+};
+
 // Shared acquisition below the Windows acknowledgement gate. Each attempt owns
-// its HTTP resources; only decoded graph evidence escapes the request scope.
-export const readLiveRouteSnapshot = Effect.fn("TraefikRouter.readLiveRouteSnapshot")(
-  function* (dependencies: TraefikProxyDependencies, requestedRoutes: ReadonlyArray<RoutePlan>) {
-    const acquisition = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths);
+// its HTTP resources; the decoded graph, acquisition, and ownership answer escape
+// the request scope together, so later checks read one consistent observation.
+// `ownedSchemes` widens the attempt's single ownership query for those checks.
+export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
+  function* (
+    dependencies: TraefikProxyDependencies,
+    acquisition: AcquisitionState | undefined,
+    ingressSchemes: ReadonlyArray<IngressScheme>,
+    ownedSchemes: ReadonlyArray<IngressScheme> = [],
+  ) {
     if (
       acquisition === undefined ||
       dependencies.httpClient === undefined ||
@@ -39,6 +53,10 @@ export const readLiveRouteSnapshot = Effect.fn("TraefikRouter.readLiveRouteSnaps
       const response = http.execute(HttpClientRequest.get(url.href)).pipe(
         Effect.provideService(RequestPolicy, {
           ...requestPolicy,
+          // Caller deadlines (5s observe, 30s acceptance probe) govern; an
+          // ambient stall override must not preempt or extend them.
+          headersTimeoutMs: false,
+          bodyIdleTimeoutMs: false,
           redirect: "manual",
           connectionTarget: { address: host, origin: url.origin },
         }),
@@ -56,12 +74,14 @@ export const readLiveRouteSnapshot = Effect.fn("TraefikRouter.readLiveRouteSnaps
         ),
       );
     };
-    const schemes = [...new Set(requestedRoutes.flatMap(routeSchemes))];
+    const schemes = [...new Set(ingressSchemes)];
+    const ownershipPorts = new Set([
+      physical.http,
+      ...[...schemes, ...ownedSchemes].map((scheme) => physical[scheme]),
+    ]);
     const owned = yield* dependencies.globalApp.ownedPublishPorts(
       ServiceName.make("traefik"),
-      [...new Set([physical.http, ...schemes.map((scheme) => physical[scheme])])].map((port) =>
-        PortNumber.make(port),
-      ),
+      [...ownershipPorts].map((port) => PortNumber.make(port)),
     );
     if (!owned.includes(physical.http)) return undefined;
     const ingress = yield* Effect.forEach(schemes, (scheme) =>
@@ -81,7 +101,8 @@ export const readLiveRouteSnapshot = Effect.fn("TraefikRouter.readLiveRouteSnaps
     if (response.status !== 200 || !response.headers["content-type"]?.includes("application/json"))
       return undefined;
     // JSON decoder errors must never carry raw API fragments into telemetry.
-    return Option.getOrUndefined(decodeRouteSnapshot(yield* response.text));
+    const snapshot = Option.getOrUndefined(decodeRouteSnapshot(yield* response.text));
+    return snapshot === undefined ? undefined : { acquisition, owned, snapshot };
   },
   (effect) =>
     effect.pipe(

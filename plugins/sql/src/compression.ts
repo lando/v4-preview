@@ -1,21 +1,25 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-
-import { Effect, Stream, absurd } from "effect";
-
-import { DataChecksumMismatchError, SqlDumpCompressionError } from "@lando/sdk/errors";
-import type { DataTransferResult } from "@lando/sdk/schema";
-import { persistVerifiedStream } from "@lando/sdk/verified-stream";
+import { basename } from "node:path";
+import { mapStreamCause } from "@lando/sdk/command-result";
+import { type DataTransferError, SqlDumpCompressionError } from "@lando/sdk/errors";
+import type { ArchiveFormat } from "@lando/sdk/schema";
+import { type Cause, Effect, type Scope, Stream, absurd } from "effect";
+import { dumpTransferError } from "./dump-transfer-error.ts";
 
 export type DumpCompression = "gzip" | "zstd" | "none";
+
+/** The snapshot archive format each `--compression` value selects. */
+export const snapshotArchiveFormat = {
+  gzip: "tar.gz",
+  zstd: "tar.zst",
+  none: "tar",
+} as const satisfies Record<DumpCompression, ArchiveFormat>;
 
 const GZIP_MAGIC = [0x1f, 0x8b] as const;
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd] as const;
 
-export const isGzipPath = (path: string): boolean => basename(path).endsWith(".gz");
+export const isGzipPath = (path: string): boolean => basename(path).toLowerCase().endsWith(".gz");
 
-export const isZstdPath = (path: string): boolean => basename(path).endsWith(".zst");
+export const isZstdPath = (path: string): boolean => basename(path).toLowerCase().endsWith(".zst");
 
 export const compressionFromExportPath = (path: string): DumpCompression => {
   if (isZstdPath(path)) return "zstd";
@@ -44,8 +48,10 @@ const appendBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   return output;
 };
 
+const DUMP_PREFIX_LIMIT = 16;
+
 export const collectDumpPrefix = (chunk: Uint8Array, prefix: Uint8Array): Uint8Array =>
-  prefix.byteLength >= 4 ? prefix : appendBytes(prefix, chunk);
+  prefix.byteLength >= DUMP_PREFIX_LIMIT ? prefix : appendBytes(prefix, chunk);
 
 const streamThrough = (
   source: ReadableStream<Uint8Array>,
@@ -67,135 +73,84 @@ const streamThrough = (
   }
 };
 
-const dumpCompressionError = (
-  path: string,
-  compression: Exclude<DumpCompression, "none">,
-  operation: "compress" | "decompress",
-): SqlDumpCompressionError =>
+const dumpCompressionError = (input: {
+  readonly path: string;
+  readonly compression: Exclude<DumpCompression, "none">;
+  readonly operation: "compress" | "decompress";
+  readonly cause: unknown;
+}): SqlDumpCompressionError =>
   new SqlDumpCompressionError({
+    ...input,
     message:
-      operation === "compress"
-        ? `Failed to compress dump file: ${path}`
-        : `Failed to decompress dump file: ${path}`,
-    path,
-    compression,
-    operation,
+      input.operation === "compress"
+        ? `Failed to compress dump file: ${input.path}`
+        : `Failed to decompress dump file: ${input.path}`,
     remediation:
-      operation === "compress"
-        ? "Retry the export after checking host disk space. Dump compression runs on the host process, not inside the database service."
+      input.operation === "compress"
+        ? "Retry the export. If compression fails again, rerun with --debug --trace and report the failure with those diagnostics."
         : "Confirm the dump starts with gzip or zstd magic bytes, then retry the import.",
   });
 
-export const writeDumpTransform = (
-  sourcePath: string,
-  destPath: string,
-  compression: Exclude<DumpCompression, "none">,
-  operation: "compress" | "decompress",
-  expectedDigest?: string,
-  level?: number,
-): Effect.Effect<
-  { readonly digest: string; readonly sizeBytes: number },
-  SqlDumpCompressionError | DataChecksumMismatchError
-> =>
-  Effect.scoped(
+export const readHostFile = (path: string): Stream.Stream<Uint8Array, DataTransferError> =>
+  Stream.unwrap(
     Effect.gen(function* () {
-      const hash = new Bun.CryptoHasher("sha256");
-      const source = Bun.file(sourcePath)
-        .stream()
-        .pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform: (chunk, controller) => {
-              hash.update(chunk);
-              controller.enqueue(chunk);
-            },
+      const readFailure = (cause: unknown) => dumpTransferError("read", path, cause);
+      const reader = yield* Effect.acquireRelease(
+        Effect.try({ try: () => Bun.file(path).stream().getReader(), catch: readFailure }),
+        (owned) => Effect.promise(() => owned.cancel().catch(() => undefined)),
+      );
+      return Stream.unfold(undefined, () =>
+        Effect.tryPromise({ try: () => reader.read(), catch: readFailure }).pipe(
+          Effect.map((next) => (next.done ? undefined : ([next.value, undefined] as const))),
+        ),
+      );
+    }),
+  );
+
+export const transformDumpStream = <E, R>(
+  body: Stream.Stream<Uint8Array, E, R>,
+  input: {
+    readonly path: string;
+    readonly compression: Exclude<DumpCompression, "none">;
+    readonly operation: "compress" | "decompress";
+    readonly level?: number;
+  },
+): Stream.Stream<Uint8Array, E | SqlDumpCompressionError, Exclude<R, Scope.Scope>> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      // Web streams squash Causes; retain the original reasons and annotations before the codec.
+      let sourceFailure: Cause.Cause<E> | undefined;
+      const readable = yield* Stream.toReadableStreamEffect(
+        body.pipe(
+          mapStreamCause((cause) => {
+            sourceFailure = cause;
+            return Effect.failCause(cause);
           }),
-        );
-      const result = yield* persistVerifiedStream({
-        body: Stream.fromReadableStream({
-          evaluate: () => streamThrough(source, compression, operation, level),
-          onError: () => dumpCompressionError(sourcePath, compression, operation),
-          releaseLockOnEnd: true,
-        }),
-        destinationPath: destPath,
-        mode: 0o600,
+        ),
+      );
+      const transformed = yield* Effect.try({
+        try: () => streamThrough(readable, input.compression, input.operation, input.level),
+        catch: (cause) => dumpCompressionError({ ...input, cause }),
+      });
+      return Stream.fromReadableStream({
+        evaluate: () => transformed,
+        onError: (cause) => dumpCompressionError({ ...input, cause }),
       }).pipe(
-        Effect.mapError(() =>
-          dumpCompressionError(operation === "compress" ? destPath : sourcePath, compression, operation),
-        ),
+        mapStreamCause((cause) => Effect.failCause<E | SqlDumpCompressionError>(sourceFailure ?? cause)),
       );
-      const actualDigest = hash.digest("hex");
-      if (expectedDigest !== undefined && actualDigest !== expectedDigest) {
-        return yield* Effect.fail(
-          new DataChecksumMismatchError({
-            message: "The compressed dump changed after it was selected for import.",
-            expectedSha256: expectedDigest,
-            actualSha256: actualDigest,
-            archivePath: sourcePath,
-            remediation: "Select the dump again and retry the import.",
-          }),
-        );
-      }
-      return { digest: result.sha256, sizeBytes: result.sizeBytes };
     }),
   );
 
-export const acquireStagedDump = (
-  parent: string,
+/** Compresses a dump on its way to `path`. Cancelling the result cancels the source stream. */
+export const compressDumpStream = <E, R>(
+  body: Stream.Stream<Uint8Array, E, R>,
   compression: Exclude<DumpCompression, "none">,
-  operation: "compress" | "decompress",
-): Effect.Effect<string, SqlDumpCompressionError> =>
-  Effect.tryPromise({
-    try: async () => {
-      await mkdir(parent, { recursive: true });
-      return mkdtemp(join(parent, ".lando-dump-"));
-    },
-    catch: () => dumpCompressionError(parent, compression, operation),
+  level?: number,
+  path = "stdout",
+): Stream.Stream<Uint8Array, E | SqlDumpCompressionError, Exclude<R, Scope.Scope>> =>
+  transformDumpStream(body, {
+    path,
+    compression,
+    operation: "compress",
+    ...(level === undefined ? {} : { level }),
   });
-
-export const releaseStagedDump = (path: string): Effect.Effect<void> =>
-  Effect.promise(() => rm(path, { recursive: true, force: true }));
-
-export const withHostDumpCompression = <E, R>(input: {
-  readonly path: string;
-  readonly compression: DumpCompression;
-  readonly compressionLevel?: number;
-  readonly direction: "export" | "import";
-  readonly expectedDigest?: string;
-  readonly transfer: (workingPath: string, digest?: string) => Effect.Effect<DataTransferResult, E, R>;
-}): Effect.Effect<DataTransferResult, E | SqlDumpCompressionError | DataChecksumMismatchError, R> => {
-  const compression = input.compression;
-  if (compression === "none") return input.transfer(input.path);
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const directory = yield* Effect.acquireRelease(
-        acquireStagedDump(
-          input.direction === "export" ? dirname(input.path) : tmpdir(),
-          compression,
-          input.direction === "export" ? "compress" : "decompress",
-        ),
-        releaseStagedDump,
-      );
-      const staged = join(directory, "dump");
-      if (input.direction === "import") {
-        const decompressed = yield* writeDumpTransform(
-          input.path,
-          staged,
-          compression,
-          "decompress",
-          input.expectedDigest,
-        );
-        return yield* input.transfer(staged, decompressed.digest);
-      }
-      const result = yield* input.transfer(staged);
-      const compressed = yield* writeDumpTransform(
-        staged,
-        input.path,
-        compression,
-        "compress",
-        undefined,
-        input.compressionLevel,
-      );
-      return { ...result, ...compressed };
-    }),
-  );
-};

@@ -1,0 +1,261 @@
+{
+  "justification": "Tooling flag and argument declarations gain an optional prompt message. It only adds a question on an interactive terminal when the caller leaves the input out; existing declarations, supplied values, defaults and missing-input errors keep their parsing and binding semantics. The affected union and record schemas propagate this additive field.",
+  "changes": [
+    {
+      "fingerprint": "sha256:15ad8a3c4883e1389e536bbc91dc8a0d67fe642b82fd1a3e78c546ac54e2f275",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:meta:global:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:meta:global:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:161fd5574f4e55eb042f229a3b081c2b071d8622cf922ead6d78b691beb7be4d",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:LandofileShape",
+          "path": "$.tooling.additionalProperties"
+        },
+        {
+          "surface": "schema:TemplateRenderContext",
+          "path": "$.landofile.tooling.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:2b0871a0c8fef3f3e0bb115fe73783536017b1e6f136289bf4ef2a466cded4cc",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:cli:help",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:3924c84d19caee04373a5a1b57e55db718e247e030f9211c1d0de0269a34ecb5",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:RegisteredCommand",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:3c1b4578908a4627072b52f83a9064d95c0dace0dc7b19581e572486bc29b270",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:IdentityScopedLandofile",
+          "path": "$.document.tooling.additionalProperties"
+        },
+        {
+          "surface": "schema:LoadScopedLandofile",
+          "path": "$.document.tooling.additionalProperties"
+        },
+        {
+          "surface": "schema:ServiceScopedLandofile",
+          "path": "$.document.tooling.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:50ad5413b2c6c6ff2056ec6f0e1962c1185dcecf5ba1f93b14a6581357e4ae7a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragmentWire",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:55374f29f0810a094f2e063ba212afc77cffda0d1e28562d198de4a7e3109545",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.context.tooling.anyOf"
+        },
+        {
+          "surface": "schema:LandofileAuthoringShapeWire",
+          "path": "$.tooling.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:596dbc07a01920ecbd516fd074739d7c58831ff29bc7479ad2dea4671ebe9bce",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateDocumentSetInput",
+          "path": "$.currentLowerV4Fragments.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateEncodeInput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateLayerFragment",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateOutput",
+          "path": "$.fragment.anyOf"
+        },
+        {
+          "surface": "schema:ConfigTranslateResult",
+          "path": "$.outputs.items.fragment.anyOf"
+        },
+        {
+          "surface": "schema:RecipeDecomposeResult",
+          "path": "$.fragment.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:5b9647ee9292f694df3ef3b7847dc411f9cb633d35261111f64644613618801d",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:CompiledLandofile",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:6d60843568e18e7f93905458a04937791a4c378b940c34aa3bfe85b370d3ca62",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ConfigTranslateInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:88393f08c4465ccf491bb797184c0eeb278d01fcdcd4b82d422ca89a032a2c9f",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskInput",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:959e0130f29d1a208c11a23001802a8d4c3a5cd2c7d698ba46011c2e7ff4c55a",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringFragment",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:b3ef5d858a77732298c8e49bf4632892ce603e41ee1b06f104580841289ea081",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "command:app:config",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:edit",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:set",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:unset",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "command:app:config:validate",
+          "path": "$.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c3a4abdd1d406148e47194d3106b228ff3f048006febe58c72a78b5bd1abd399",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:LandofileAuthoringShape",
+          "path": "$.tooling.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c4ed7a3071bdb3d203d8c338a9d14707e38021f20f825de2c426b326bd2f1701",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskShape",
+          "path": "$.flags.additionalProperties"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:c7d87f19af95f46b827ca008d156a62eaf6567d0c1bdd3f832acca433d442b91",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:NormalizedToolingFlag",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:ToolingInputDeclaration",
+          "path": "$.flags.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f128d607d52eaa3510d6e791afcfbc481c0aff1a862af8d328442cb08090a2a7",
+      "changeKind": "unsupported-construct",
+      "locations": [
+        {
+          "surface": "schema:NormalizedToolingArg",
+          "path": "$.anyOf"
+        },
+        {
+          "surface": "schema:ToolingInputDeclaration",
+          "path": "$.args.items.anyOf"
+        }
+      ]
+    },
+    {
+      "fingerprint": "sha256:f7b7e73eeee95cca76f70fc7c4c5829e6a1a786bf583c6aab65cecdd71d6ebe3",
+      "changeKind": "unsupported-keyword",
+      "locations": [
+        {
+          "surface": "schema:ToolingTaskShape",
+          "path": "$.args.additionalProperties"
+        }
+      ]
+    }
+  ]
+}

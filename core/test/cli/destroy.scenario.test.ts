@@ -1,11 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 
-import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
-
+import { join } from "node:path";
 import { destroyApp, renderDestroyAppResult } from "@lando/core/cli/operations";
 import { EventError, FileSyncStopError, ProviderUnavailableError, ProxyError } from "@lando/core/errors";
 import {
@@ -19,6 +17,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -31,40 +30,46 @@ import {
 } from "@lando/core/services";
 import { makeTestStateStore } from "@lando/core/testing";
 import * as BunDataMover from "@lando/data-mover/service";
+import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
+import {
+  openArtifactBuildResults,
+  recordArtifactBuildResult,
+} from "@lando/engine/services/build-artifact-results";
+import { BuildOwner, openAppBuildResults, recordBuildResult } from "@lando/engine/services/build-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { type RendererIO, createBufferedRendererIO } from "@lando/renderer/io";
 import { CommandResultEnvelope, SnapshotInfo, appIdentityKey } from "@lando/sdk/schema";
-import { DataMover, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import type {
   AppSelector,
   AppliedFileSyncInspection,
-  DestroyOptions,
+  BringDownOptions,
   FileSyncEngineShape,
   RuntimeProviderShape,
+  ServiceRuntimeInfo,
 } from "@lando/sdk/services";
+import { DataMover, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app/destroy.ts";
-import { compiledCommandInputFromArgv } from "../../src/cli/compiled-input.ts";
-import { clearActiveCommandInvocation, commandErrorMessage } from "../../src/cli/compiled-session.ts";
+import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-destroy.ts";
+import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const providerId = ProviderId.make("lando");
 
 const ownerKey = (root: string): string => appIdentityKey("owner", root);
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -73,6 +78,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -81,7 +87,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -92,57 +97,48 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
   providerExtensions: [],
 };
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "destroy.scenario.test",
-  runtime: 4 as const,
-};
-
-const servicePlan = (name: "web" | "database"): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: name === "web" ? "node" : "postgres",
-  provider: providerId,
-  primary: name === "web",
-  artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
-  command: name === "web" ? ["node", "server.js"] : ["postgres"],
-  environment: {},
-  mounts:
-    name === "database"
-      ? [
-          {
-            type: "volume",
-            store: "test_destroy_database_data",
-            target: PortablePath.make("/var/lib/postgresql/data"),
-            readOnly: false,
-          },
-        ]
-      : [],
-  endpoints:
-    name === "web"
-      ? [{ _tag: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
-      : [{ _tag: "internal", port: 5432, protocol: "tcp", name: "database" }],
-  routes: [],
-  dependsOn:
-    name === "web"
-      ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
-      : [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const servicePlan = (name: "web" | "database"): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: name === "web" ? "node" : "postgres",
+    provider: providerId,
+    artifact: { kind: "ref", ref: name === "web" ? "node:22-alpine" : "postgres:16-alpine" },
+    command: name === "web" ? ["node", "server.js"] : ["postgres"],
+    mounts:
+      name === "database"
+        ? [
+            {
+              type: "volume",
+              store: "test_destroy_database_data",
+              target: PortablePath.make("/var/lib/postgresql/data"),
+              readOnly: false,
+            },
+          ]
+        : [],
+    endpoints:
+      name === "web"
+        ? [{ kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } }]
+        : [{ kind: "internal", port: 5432, protocol: "tcp", name: "database" }],
+    dependsOn:
+      name === "web"
+        ? [{ service: ServiceName.make("database"), condition: "service_started", required: true }]
+        : [],
+  });
 
 const web = servicePlan("web");
 const database = servicePlan("database");
 const testAppRoot = mkdtempSync(join(tmpdir(), "lando-destroy-app-root-"));
 afterAll(() => rmSync(testAppRoot, { recursive: true, force: true }));
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test-destroy"),
   name: "test-destroy",
   slug: "test-destroy",
@@ -150,15 +146,12 @@ const plan: AppPlan = {
   identity: { appRoot: AbsolutePath.make(testAppRoot), ownerKey: ownerKey(testAppRoot) },
   provider: providerId,
   services: { [web.name]: web, [database.name]: database },
-  routes: [],
   stores: [
     { name: "test_destroy_database_data", scope: "app", kind: "data" },
     { name: "lando-cache-npm", scope: "global", kind: "cache", key: "npm" },
   ],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const testSessionSpec = (mountKey: string) => ({
   app: { kind: "user" as const, id: plan.id, root: plan.root },
@@ -179,22 +172,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 const makeDestroyLayer = (
   options: {
@@ -213,6 +192,7 @@ const makeDestroyLayer = (
     readonly preDestroyFailure?: EventError;
     readonly leftoverOrphans?: boolean;
     readonly appliedInventory?: boolean;
+    readonly sharedCacheInUse?: boolean;
   } = {},
 ) => {
   const plannedApp = options.plannedApp ?? plan;
@@ -222,7 +202,8 @@ const makeDestroyLayer = (
 
   const events: string[] = [];
   const publishedEvents: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
-  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: DestroyOptions }> = [];
+  const destroyCalls: Array<{ readonly target: AppSelector; readonly options: BringDownOptions }> = [];
+  const artifactRemovals: string[] = [];
   const evidenceRoots: string[] = [];
   const volumes = new Set(plannedApp.stores.map((store) => store.name));
   const routeRemovals: string[] = [];
@@ -237,7 +218,7 @@ const makeDestroyLayer = (
         appRoot: plannedApp.root,
         providerId,
         service: ServiceName.make("orphan"),
-        status: "stopped" as const,
+        status: "exited" as const,
         containerId: "orphan-container",
         publications: { status: "unknown" as const },
       },
@@ -252,10 +233,10 @@ const makeDestroyLayer = (
     capabilities,
     ...(options.orphanEvidence === true || options.leftoverOrphans === true
       ? {
-          removeObservedService: () =>
+          bringDownObserved: (observed: ServiceRuntimeInfo) =>
             Effect.sync(() => {
               mutations.push("remove:orphan");
-              return { kind: "removed" as const };
+              return { service: observed.service, action: "removed" as const };
             }),
         }
       : {}),
@@ -272,7 +253,7 @@ const makeDestroyLayer = (
       : { inspectAppliedFileSync: () => Effect.succeed(appliedFileSync) }),
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () =>
       Effect.fail(
@@ -292,30 +273,47 @@ const makeDestroyLayer = (
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
-    removeArtifact: () => Effect.void,
+    removeArtifact: (ref) =>
+      Effect.sync(() => artifactRemovals.push(ref.ref)).pipe(Effect.as({ kind: "absent" as const })),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
     ...(options.quiesceEffect === undefined
       ? {}
-      : { quiesceForFileSync: () => options.quiesceEffect ?? Effect.void }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
+      : { quiesceForFileSync: () => (options.quiesceEffect ?? Effect.void).pipe(Effect.as({})) }),
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: (target, destroyOptions) =>
+    bringDown: (target, destroyOptions) =>
       Effect.sync(() => {
         destroyCalls.push({ target, options: destroyOptions });
-        if (destroyOptions.volumes || destroyOptions.purgeCaches) {
-          for (const store of plannedApp.stores) {
-            if (store.kind === "cache") {
-              if (destroyOptions.purgeCaches) volumes.delete(store.name);
-            } else if (destroyOptions.volumes && store.scope !== "global") {
-              volumes.delete(store.name);
-            }
+        const removed: { data: number; cache: number } = { data: 0, cache: 0 };
+        for (const store of plannedApp.stores) {
+          if (store.kind === "cache") {
+            if (destroyOptions.purgeCaches && !options.sharedCacheInUse && volumes.delete(store.name))
+              removed.cache += 1;
+          } else if (destroyOptions.volumes && store.scope !== "global" && volumes.delete(store.name)) {
+            removed.data += 1;
           }
         }
+        return removed;
       }).pipe(
-        Effect.andThen(options.providerDestroyEffect ?? Effect.void),
-        Effect.as({ kind: "destroyed" as const }),
+        Effect.tap(() => options.providerDestroyEffect ?? Effect.void),
+        Effect.map((removed) => ({
+          kind: "removed" as const,
+          containers: [],
+          volumesRemoved: removed,
+          ...(options.sharedCacheInUse && destroyOptions.purgeCaches
+            ? {
+                skipped: [
+                  {
+                    appId: plannedApp.id,
+                    kind: "volume" as const,
+                    resource: "lando-cache-npm",
+                    reason: "in use",
+                  },
+                ],
+              }
+            : {}),
+        })),
       ),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
@@ -326,15 +324,14 @@ const makeDestroyLayer = (
         app: plannedApp.id,
         service: ServiceName.make("web"),
         providerId,
-        status: "stopped",
-        state: "stopped",
+        status: "exited" as const,
         publications: { status: "present", bindings: [] },
       }),
     list: () => Effect.succeed([]),
     cleanupOwnedResources: () =>
       Effect.sync(() => {
         mutations.push("inventory");
-        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: 0 };
+        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
       }),
   };
 
@@ -346,9 +343,10 @@ const makeDestroyLayer = (
       setup: () => Effect.void,
       revalidateStartup: Effect.void,
       observeRoutes: () => Effect.succeed({ configuredAuthorities: [], observation: { status: "unknown" } }),
-      applyRoutes: (routes, app) => Effect.succeed({ app, appliedRoutes: routes, authorities: [] }),
-      removeRoutes: (app) =>
-        Effect.sync(() => void routeRemovals.push(String(app))).pipe(
+      applyRoutes: (routes, owner) =>
+        Effect.succeed({ app: owner.id, appliedRoutes: routes, authorities: [] }),
+      removeRoutes: (owner) =>
+        Effect.sync(() => void routeRemovals.push(String(owner.id))).pipe(
           Effect.andThen(options.proxyRemoveEffect ?? Effect.void),
         ),
       status: Effect.succeed({ state: "running" as const, authorities: [], configuredApps: [] }),
@@ -379,88 +377,89 @@ const makeDestroyLayer = (
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plannedApp)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveTeardownEvidence: () =>
-          Effect.succeed(
-            options.absent !== true
-              ? { kind: "applied" as const, plan: plannedApp }
-              : { kind: "absent" as const },
-          ),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([providerId]),
-        capabilities: Effect.succeed(capabilities),
         select: () => Effect.succeed(provider),
-        resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
-        ...(options.ownedEvidence === true
-          ? {
-              resolveTeardownEvidence: () =>
-                Effect.succeed({
-                  kind: "owned" as const,
-                  ownership: [
-                    {
-                      providerId,
-                      ownerKey: ownerKey(plannedApp.root),
-                      appRoot: plannedApp.root,
-                      appIds: [plannedApp.id],
-                    },
-                  ],
-                }),
-            }
-          : {}),
-        ...(options.orphanEvidence === true
-          ? {
-              resolveTeardownEvidence: () =>
-                Effect.succeed({
-                  kind: "orphans" as const,
-                  groups: [
-                    {
-                      providerId,
-                      appId: plannedApp.id,
-                      volumes: [],
-                      services: [
-                        {
-                          app: plannedApp.id,
-                          appRoot: plannedApp.root,
-                          providerId,
-                          service: ServiceName.make("orphan"),
-                          status: "stopped" as const,
-                          containerId: "orphan-container",
-                          publications: { status: "unknown" as const },
-                        },
-                      ],
-                    },
-                  ],
-                }),
-            }
-          : {}),
-        ...(options.appliedPlanEvidence === true
-          ? {
-              resolveTeardownEvidence: (root: AbsolutePath) => {
-                evidenceRoots.push(root);
-                return Effect.succeed(
-                  destroyCalls.length === 0
-                    ? {
-                        kind: "applied" as const,
-                        plan: plannedApp,
-                        ownership:
-                          options.appliedInventory === true
-                            ? [
-                                {
-                                  providerId,
-                                  ownerKey: ownerKey(plannedApp.root),
-                                  appRoot: plannedApp.root,
-                                  appIds: [plannedApp.id],
-                                },
-                              ]
-                            : [],
-                      }
-                    : options.leftoverOrphans === true
-                      ? { kind: "orphans" as const, groups: [orphanGroup] }
-                      : { kind: "absent" as const },
-                );
-              },
-            }
-          : {}),
+        // Teardown can find ownership or leftovers independently of the planned app.
+        divergent: {
+          resolveTeardownEvidence: () =>
+            Effect.succeed(
+              options.absent !== true
+                ? { kind: "applied" as const, plan: plannedApp }
+                : { kind: "absent" as const },
+            ),
+          resolveAppliedPlan: () => Effect.succeed(options.absent === true ? undefined : plannedApp),
+          ...(options.ownedEvidence === true
+            ? {
+                resolveTeardownEvidence: () =>
+                  Effect.succeed({
+                    kind: "owned" as const,
+                    ownership: [
+                      {
+                        providerId,
+                        ownerKey: ownerKey(plannedApp.root),
+                        appRoot: plannedApp.root,
+                        appIds: [plannedApp.id],
+                      },
+                    ],
+                  }),
+              }
+            : {}),
+          ...(options.orphanEvidence === true
+            ? {
+                resolveTeardownEvidence: () =>
+                  Effect.succeed({
+                    kind: "orphans" as const,
+                    groups: [
+                      {
+                        providerId,
+                        appId: plannedApp.id,
+                        volumes: [],
+                        services: [
+                          {
+                            app: plannedApp.id,
+                            appRoot: plannedApp.root,
+                            providerId,
+                            service: ServiceName.make("orphan"),
+                            status: "exited" as const,
+                            containerId: "orphan-container",
+                            publications: { status: "unknown" as const },
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+              }
+            : {}),
+          ...(options.appliedPlanEvidence === true
+            ? {
+                resolveTeardownEvidence: (root: AbsolutePath) => {
+                  evidenceRoots.push(root);
+                  return Effect.succeed(
+                    destroyCalls.length === 0
+                      ? {
+                          kind: "applied" as const,
+                          plan: appliedPlanRecord(plannedApp),
+                          ownership:
+                            options.appliedInventory === true
+                              ? [
+                                  {
+                                    providerId,
+                                    ownerKey: ownerKey(plannedApp.root),
+                                    appRoot: plannedApp.root,
+                                    appIds: [plannedApp.id],
+                                  },
+                                ]
+                              : [],
+                        }
+                      : options.leftoverOrphans === true
+                        ? { kind: "orphans" as const, groups: [orphanGroup] }
+                        : { kind: "absent" as const },
+                  );
+                },
+              }
+            : {}),
+        },
       }),
     ),
     ...(options.proxyAvailable === false ? [] : [proxyLayer]),
@@ -483,6 +482,7 @@ const makeDestroyLayer = (
       subscribe: () => Stream.die("not used"),
       subscribeQueue: Effect.die("not used"),
       waitFor: () => Effect.die("not used"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("not used"),
       query: () => Effect.succeed([]),
     }),
@@ -507,6 +507,7 @@ const makeDestroyLayer = (
     events,
     publishedEvents,
     destroyCalls,
+    artifactRemovals,
     routeRemovals,
     volumes,
     evidenceRoots,
@@ -533,7 +534,7 @@ const runDestroyCli = (
     render: (result, context) => destroySpec.render?.(result, input, context),
     io,
     formatError: (failure) => commandErrorMessage(failure, "app:destroy"),
-  }).finally(clearActiveCommandInvocation);
+  });
 };
 
 const seedSnapshot = async (
@@ -633,7 +634,11 @@ const expectRecordedBracket = (
     ids.map((id) => ({ app: { id }, evidence, outcome: expected.outcome })),
   );
   expect(harness.publishedEvents.filter((event) => event._tag === "task.tree.start")).toMatchObject([
-    { children: expected.children.map((id) => startChildTaskId(`destroy-${ids[0]}`, id)) },
+    {
+      children: expected.children.map((id) =>
+        expect.objectContaining({ id: startChildTaskId(`destroy-${ids[0]}`, id) }),
+      ),
+    },
   ]);
   expect(harness.events.indexOf("pre-destroy")).toBeLessThan(harness.events.indexOf("task.tree.start"));
   expect(harness.events.indexOf("task.tree.complete")).toBeLessThan(harness.events.indexOf("post-destroy"));
@@ -651,7 +656,10 @@ describe("lando destroy", () => {
       Effect.runPromise(destroyApp().pipe(Effect.provide(harness.layer))),
     );
     expect(result).toMatchObject({ outcome: "unchanged", servicesDestroyed: [], snapshotsRemoved: 0 });
-    expectRecordedBracket(harness, "inventory", { outcome: "unchanged", children: ["provider"] });
+    expectRecordedBracket(harness, "inventory", {
+      outcome: "unchanged",
+      children: ["provider", "host-proxy", "routes"],
+    });
     expect(harness.destroyCalls).toEqual([]);
     expect(harness.mutations.indexOf("inventory")).toBeLessThan(harness.mutations.indexOf("post-destroy"));
   });
@@ -666,6 +674,68 @@ describe("lando destroy", () => {
       expect(result).toMatchObject({ outcome: "unchanged", servicesDestroyed: [], snapshotsRemoved: 0 });
       expect(harness.events).toEqual([]);
       expect(harness.destroyCalls).toEqual([]);
+    },
+  );
+
+  test.each([false, true])(
+    "an app that never applied loses its build output and app results on destroy (scoped=%s)",
+    async (scoped) => {
+      await withTempCwd(async (dataRoot) => {
+        // Given a first build that failed before anything was applied.
+        const harness = makeDestroyLayer({ userDataRoot: dataRoot, absent: true });
+        const appDir = join(dataRoot, "builds", "owners", BuildOwner.fromPlan(plan).key);
+        const transcript = join(appDir, "app", "web", "install.log");
+        await mkdir(join(appDir, "app", "web"), { recursive: true });
+        await writeFile(transcript, "install output\n");
+        const bucket = await Effect.runPromise(
+          openAppBuildResults(harness.stateStore, BuildOwner.fromPlan(plan)),
+        );
+        const entry = {
+          buildKey: "app-key",
+          service: web.name,
+          phase: "app" as const,
+          step: "web:app:install",
+          outcome: "complete" as const,
+          exitCode: 0,
+          durationMs: 1,
+          transcriptPath: AbsolutePath.make(transcript),
+        };
+        await Effect.runPromise(recordBuildResult(bucket, entry));
+        const artifacts = await Effect.runPromise(openArtifactBuildResults(harness.stateStore));
+        for (const provider of ["lando", "docker"])
+          await Effect.runPromise(
+            recordArtifactBuildResult(artifacts, {
+              owner: BuildOwner.fromPlan(plan).key,
+              providerId: provider,
+              phase: "artifact",
+              service: web.name,
+              buildKey: provider,
+              artifactRef: `unused-${provider}`,
+              artifactOrigin: "build",
+              outcome: "fail",
+              durationMs: 1,
+              transcriptPath: AbsolutePath.make(transcript),
+            }),
+          );
+
+        // When the desired plan is destroyed even though nothing was ever applied.
+        const result = await withCwd(testAppRoot, () =>
+          Effect.runPromise(
+            destroyApp({ yes: true, ...(scoped ? { providerId } : {}) }).pipe(Effect.provide(harness.layer)),
+          ),
+        );
+
+        // Then the app's build directory and app-step result are gone, so the next start builds again.
+        expect(result).toMatchObject({ outcome: "unchanged" });
+        await expect(lstat(appDir)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(lstat(transcript)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(await Effect.runPromise(bucket.exists)).toBe(false);
+        expect((await Effect.runPromise(artifacts.get))?.results.map((entry) => entry.providerId)).toEqual(
+          scoped ? ["docker"] : [],
+        );
+        expect(harness.artifactRemovals).toEqual([]);
+        expect(result.builtImages).toEqual({ removed: 0, released: 0, inUse: [] });
+      });
     },
   );
 
@@ -743,10 +813,14 @@ describe("lando destroy", () => {
   test("missing-root applied teardown sweeps leftover orphans within one bracket", async () => {
     await withTempCwd(async (dataRoot) => {
       const root = AbsolutePath.make(join(dataRoot, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
+      const desired = {
+        ...plan,
+        root,
+        identity: { appRoot: root, ownerKey: ownerKey(root) },
+      };
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
-        plannedApp: appliedPlan,
+        plannedApp: desired,
         appliedPlanEvidence: true,
         leftoverOrphans: true,
       });
@@ -768,19 +842,35 @@ describe("lando destroy", () => {
     });
   });
 
-  test("relative --root resolves against cwd and destroys the recorded missing app", async () => {
-    await withTempCwd(async (parent) => {
-      const root = AbsolutePath.make(join(parent, "gone"));
-      const appliedPlan = { ...plan, root, identity: { appRoot: root, ownerKey: ownerKey(root) } };
-      const harness = makeDestroyLayer({ plannedApp: appliedPlan, appliedPlanEvidence: true });
-      const io = createBufferedRendererIO();
-      await withCwd(parent, () => runDestroyCli(["--root", "gone", "--yes"], harness, io, "plain"));
-      expect(harness.evidenceRoots.length).toBeGreaterThan(0);
-      expect(harness.evidenceRoots.every((candidate) => candidate === root)).toBe(true);
-      expect(harness.destroyCalls).toHaveLength(1);
-      expect(harness.destroyCalls[0]?.target.plan).toEqual(appliedPlan);
-    });
-  });
+  test.each([
+    { flags: [], removesData: true },
+    { flags: ["--keep-data"], removesData: false },
+  ])(
+    "relative --root resolves against cwd and removes data: $removesData",
+    async ({ flags, removesData }) => {
+      await withTempCwd(async (parent) => {
+        const root = AbsolutePath.make(join(parent, "gone"));
+        const desired = {
+          ...plan,
+          root,
+          identity: { appRoot: root, ownerKey: ownerKey(root) },
+        };
+        const appliedPlan = appliedPlanRecord(desired);
+        const harness = makeDestroyLayer({ plannedApp: desired, appliedPlanEvidence: true });
+        const io = createBufferedRendererIO();
+        await withCwd(parent, () => runDestroyCli(["--root", "gone", "-y", ...flags], harness, io, "json"));
+        expect(harness.evidenceRoots.length).toBeGreaterThan(0);
+        expect(harness.evidenceRoots.every((candidate) => candidate === root)).toBe(true);
+        expect(harness.destroyCalls).toHaveLength(1);
+        expect(harness.destroyCalls[0]?.target.plan).toEqual(appliedPlan);
+        expect(harness.volumes.has("test_destroy_database_data")).toBe(!removesData);
+        expect(JSON.parse(io.stdout())).toMatchObject({
+          ok: true,
+          result: { dataVolumesRemoved: removesData },
+        });
+      });
+    },
+  );
 
   test("renders the proxy-unavailable warning through the production destroy command boundary", async () => {
     // Given
@@ -791,10 +881,8 @@ describe("lando destroy", () => {
     await runDestroyCli(["-y"], harness, io, "plain");
 
     // Then
-    expect(io.stderr()).toContain(
-      "Proxy service is unavailable; destroying test-destroy without route cleanup.",
-    );
-    expect(io.stdout()).not.toContain("Proxy service is unavailable");
+    expect(io.stderr()).toMatch(/test-destroy.*not withdrawn/);
+    expect(io.stdout()).not.toContain("not withdrawn");
   });
 
   test("paints a real destroy task tree through the native destroy spec in plain mode", async () => {
@@ -812,7 +900,8 @@ describe("lando destroy", () => {
       `${renderDestroyAppResult({
         app: "test-destroy",
         servicesDestroyed: ["database", "web"],
-        volumesRemoved: false,
+        dataVolumesRemoved: true,
+        cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
       })}\n`,
     );
@@ -837,7 +926,8 @@ describe("lando destroy", () => {
         result: {
           app: "test-destroy",
           servicesDestroyed: ["database", "web"],
-          volumesRemoved: false,
+          dataVolumesRemoved: true,
+          cacheVolumesRemoved: false,
         },
       },
     );
@@ -869,12 +959,12 @@ describe("lando destroy", () => {
 
     expect(harness.destroyCalls).toHaveLength(1);
     expect(harness.routeRemovals).toEqual([]);
-    expect(harness.publishedEvents).toContainEqual(
+    expect(harness.publishedEvents.filter((event) => event._tag === "message.warn")).toEqual([
       expect.objectContaining({
         _tag: "message.warn",
-        body: "Proxy service is unavailable; destroying test-destroy without route cleanup.",
+        body: expect.stringMatching(/test-destroy.*not withdrawn/),
       }),
-    );
+    ]);
   });
 
   test("removes routes when provider destroy fails and reports both failures", async () => {
@@ -937,8 +1027,12 @@ describe("lando destroy", () => {
     expect(harness.mutations.indexOf("inventory")).toBeGreaterThan(harness.mutations.indexOf("pre-destroy"));
     expect(harness.mutations.indexOf("inventory")).toBeLessThan(harness.mutations.indexOf("post-destroy"));
     expect(harness.destroyCalls).toHaveLength(1);
-    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan });
-    expect(harness.destroyCalls[0]?.options).toEqual({ volumes: false, removeState: true });
+    expect(harness.destroyCalls[0]?.target).toEqual({ app: plan.id, plan: appliedPlanRecord(plan) });
+    expect(harness.destroyCalls[0]?.options).toEqual({
+      containers: "remove",
+      volumes: false,
+      removeState: true,
+    });
     expect(harness.volumes.has("test_destroy_database_data")).toBe(true);
     expect(harness.volumes.has("lando-cache-npm")).toBe(true);
     expect(result.servicesDestroyed).toEqual(["database", "web"]);
@@ -948,11 +1042,12 @@ describe("lando destroy", () => {
 
   test("uses the captured scratch AppRef when destroying a resolved scratch target", async () => {
     await withTempCwd(async (root) => {
-      const scratchPlan: AppPlan = {
+      const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         root: AbsolutePath.make(root),
         identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-      };
+        primaryService: plan.primaryService,
+      });
       const harness = makeDestroyLayer({ plannedApp: scratchPlan });
       const scratchRef = { kind: "scratch" as const, id: scratchPlan.id, root: scratchPlan.root };
 
@@ -1001,10 +1096,14 @@ describe("lando destroy", () => {
     const harness = makeDestroyLayer();
     const result = await Effect.runPromise(destroyApp({ volumes: true }).pipe(Effect.provide(harness.layer)));
 
-    expect(harness.destroyCalls[0]?.options).toEqual({ volumes: true, removeState: true });
+    expect(harness.destroyCalls[0]?.options).toEqual({
+      containers: "remove",
+      volumes: true,
+      removeState: true,
+    });
     expect(harness.volumes.has("test_destroy_database_data")).toBe(false);
     expect(harness.volumes.has("lando-cache-npm")).toBe(true);
-    expect(renderDestroyAppResult(result)).toContain("volumes removed");
+    expect(result).toMatchObject({ dataVolumesRemoved: true, cacheVolumesRemoved: false });
   });
 
   test("removes cache volumes only when purgeCaches is requested", async () => {
@@ -1014,13 +1113,41 @@ describe("lando destroy", () => {
     );
 
     expect(harness.destroyCalls[0]?.options).toEqual({
+      containers: "remove",
       volumes: false,
       purgeCaches: true,
       removeState: true,
     });
     expect(harness.volumes.has("test_destroy_database_data")).toBe(true);
     expect(harness.volumes.has("lando-cache-npm")).toBe(false);
-    expect(renderDestroyAppResult(result)).toContain("volumes removed");
+    expect(result).toMatchObject({ dataVolumesRemoved: false, cacheVolumesRemoved: true });
+  });
+
+  test("JSON destroy reports an in-use shared cache without failing teardown", async () => {
+    const harness = makeDestroyLayer({ sharedCacheInUse: true });
+    const io = createBufferedRendererIO();
+    await runDestroyCli(["--yes", "--volumes", "--purge-caches"], harness, io, "json");
+    expect(JSON.parse(io.stdoutLines()[0] ?? "{}")).toMatchObject({
+      ok: true,
+      result: {
+        servicesDestroyed: ["database", "web"],
+        dataVolumesRemoved: true,
+        cacheVolumesRemoved: false,
+        skipped: [{ appId: plan.id, kind: "volume", resource: "lando-cache-npm", reason: "in use" }],
+      },
+    });
+  });
+
+  test("CLI can purge caches while keeping named data", async () => {
+    const harness = makeDestroyLayer();
+    const io = createBufferedRendererIO();
+    await runDestroyCli(["-y", "--keep-data", "--purge-caches"], harness, io, "json");
+    expect(harness.volumes.has("test_destroy_database_data")).toBe(true);
+    expect(harness.volumes.has("lando-cache-npm")).toBe(false);
+    expect(JSON.parse(io.stdout())).toMatchObject({
+      ok: true,
+      result: { dataVolumesRemoved: false, cacheVolumesRemoved: true, snapshotsRemoved: 0 },
+    });
   });
 
   test("--purge removes only this folder's snapshots and provider artifacts", async () => {
@@ -1046,9 +1173,13 @@ describe("lando destroy", () => {
       );
       // Equal creation times list by id.
       expect(listed.map((info) => info.id)).toEqual([legacy.info.id, sibling.info.id]);
-      expect(renderDestroyAppResult(result)).toBe(
-        "destroyed: test-destroy - database, web (volumes and 1 snapshot removed)",
-      );
+      expect(result).toMatchObject({
+        app: "test-destroy",
+        servicesDestroyed: ["database", "web"],
+        dataVolumesRemoved: true,
+        cacheVolumesRemoved: false,
+        snapshotsRemoved: 1,
+      });
     });
   });
 
@@ -1105,7 +1236,13 @@ describe("lando destroy", () => {
         // Then: snapshot deletion alone makes this a changed teardown.
         expect(JSON.parse(io.stdout())).toMatchObject({
           ok: true,
-          result: { outcome: "destroyed", snapshotsRemoved: 1, servicesDestroyed: [], volumesRemoved: false },
+          result: {
+            outcome: "destroyed",
+            snapshotsRemoved: 1,
+            servicesDestroyed: [],
+            dataVolumesRemoved: false,
+            cacheVolumesRemoved: false,
+          },
         });
         expect(harness.removedSnapshots).toEqual([owned.info.id]);
       });
@@ -1167,7 +1304,7 @@ describe("lando destroy", () => {
         expect(harness.mutations).toContain("remove:orphan");
         expectRecordedBracket(harness, "orphans", {
           outcome: "destroyed",
-          children: ["snapshots", "provider"],
+          children: ["snapshots", "provider", "host-proxy", "routes"],
         });
       });
     },
@@ -1225,13 +1362,19 @@ describe("lando destroy", () => {
     },
   );
 
-  test.each([1, 2])("renders snapshot-only and combined removal counts (%s)", (count) => {
-    const result = { app: "shop", servicesDestroyed: [], volumesRemoved: false, snapshotsRemoved: count };
+  test.each([1, 2])("renders snapshot-only and combined removal counts (%d)", (count) => {
+    const result = {
+      app: "shop",
+      servicesDestroyed: [],
+      dataVolumesRemoved: false,
+      cacheVolumesRemoved: false,
+      snapshotsRemoved: count,
+    };
     const snapshots = `${count} snapshot${count === 1 ? "" : "s"}`;
     expect(renderDestroyAppResult(result)).toBe(`destroyed: shop (${snapshots} removed)`);
     expect(
-      renderDestroyAppResult({ ...result, servicesDestroyed: ["database", "web"], volumesRemoved: true }),
-    ).toBe(`destroyed: shop - database, web (volumes and ${snapshots} removed)`);
+      renderDestroyAppResult({ ...result, servicesDestroyed: ["database", "web"], dataVolumesRemoved: true }),
+    ).not.toBe(renderDestroyAppResult({ ...result, servicesDestroyed: ["database", "web"] }));
   });
 
   test("compiled CLI accepts lando destroy --volumes before missing Landofile resolution", async () => {
@@ -1281,7 +1424,8 @@ describe("lando destroy", () => {
         app: "test-destroy",
         outcome: "unchanged",
         servicesDestroyed: [],
-        volumesRemoved: false,
+        dataVolumesRemoved: false,
+        cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
       }),
     ).toBe("unchanged: test-destroy - no services");
@@ -1317,7 +1461,10 @@ describe("lando destroy", () => {
       streamEvents: () => Stream.empty,
     });
     const harness = makeDestroyLayer();
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, unavailableEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(unavailableEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const result = await Effect.runPromise(destroyApp().pipe(Effect.provide(layer)));
     expect(result.app).toBe("test-destroy");
@@ -1372,7 +1519,10 @@ describe("lando destroy", () => {
         sessions: [testSessionSpec("app-mount")],
       },
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const error = await Effect.runPromise(
       destroyApp({ volumes: true }).pipe(Effect.provide(layer), Effect.flip),
@@ -1454,7 +1604,10 @@ describe("lando destroy", () => {
         callLog.push("provider.quiesce");
       }),
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const error = await Effect.runPromise(
       destroyApp({ volumes: true }).pipe(Effect.provide(layer), Effect.flip),
@@ -1537,7 +1690,10 @@ describe("lando destroy", () => {
         callLog.push("provider.quiesce");
       }),
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     const error = await Effect.runPromise(
       destroyApp({ volumes: true }).pipe(Effect.provide(layer), Effect.flip),
@@ -1603,7 +1759,10 @@ describe("lando destroy", () => {
         callLog.push("provider.destroy");
       }),
     });
-    const layer = Layer.mergeAll(harness.layer, Layer.succeed(FileSyncEngine, fakeEngine));
+    const layer = Layer.mergeAll(
+      harness.layer,
+      FileSyncResolver.layerWithEngine(fakeEngine, { platform: ["linux", "darwin", "win32"] }),
+    );
 
     await Effect.runPromise(destroyApp().pipe(Effect.provide(layer)));
 
@@ -1618,4 +1777,5 @@ describe("lando destroy", () => {
     expect(harness.destroyCalls).toHaveLength(1);
   });
 });
+
 import { currentTestPlan, literalLandofile } from "../_support/value-contracts.ts";

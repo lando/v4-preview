@@ -1,4 +1,5 @@
 import { Cause, Effect, Exit, Option, Result } from "effect";
+import { mapFailures } from "../command-result/failure.ts";
 
 import {
   SecretNotFoundError,
@@ -12,7 +13,7 @@ import type {
   TranscriptRedactionEnv,
 } from "../secrets/index.ts";
 import type { SecretStoreShape } from "../services/index.ts";
-import { ContractFailure, isNonEmptyString } from "./_shared.ts";
+import { ContractFailure, isNonEmptyString, isSdkError } from "./_shared.ts";
 
 // ----- Redaction contract suite -------------------------------------------
 
@@ -325,7 +326,7 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
   // --- known secret resolves deterministically ---
   const first = yield* store
     .get(harness.known.key)
-    .pipe(Effect.mapError((cause) => secretStoreContractFailure(`${label}: get(known) resolves`, cause)));
+    .pipe(mapFailures((cause) => secretStoreContractFailure(`${label}: get(known) resolves`, cause)));
   yield* requireSecretStoreContract(
     first === harness.known.value,
     `${label}: get(known) returns the expected value`,
@@ -333,9 +334,7 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
   );
   const second = yield* store
     .get(harness.known.key)
-    .pipe(
-      Effect.mapError((cause) => secretStoreContractFailure(`${label}: repeat get(known) resolves`, cause)),
-    );
+    .pipe(mapFailures((cause) => secretStoreContractFailure(`${label}: repeat get(known) resolves`, cause)));
   yield* requireSecretStoreContract(
     first === second,
     `${label}: get(known) is deterministic across repeats`,
@@ -344,7 +343,7 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
 
   const hasKnown = yield* store
     .has(harness.known.key)
-    .pipe(Effect.mapError((cause) => secretStoreContractFailure(`${label}: has(known) resolves`, cause)));
+    .pipe(mapFailures((cause) => secretStoreContractFailure(`${label}: has(known) resolves`, cause)));
   yield* requireSecretStoreContract(hasKnown === true, `${label}: has(known) is true`, hasKnown);
 
   const listed = yield* store.list;
@@ -366,11 +365,11 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
   if (Exit.isFailure(unknownExit)) {
     const failure = Cause.findErrorOption(unknownExit.cause);
     yield* requireSecretStoreContract(
-      Option.isSome(failure) && failure.value instanceof SecretNotFoundError,
+      Option.isSome(failure) && isSdkError(failure.value, SecretNotFoundError),
       `${label}: get(unknown) fails with SecretNotFoundError`,
       unknownExit.cause,
     );
-    if (Option.isSome(failure) && failure.value instanceof SecretNotFoundError) {
+    if (Option.isSome(failure) && isSdkError(failure.value, SecretNotFoundError)) {
       yield* requireSecretStoreContract(
         failure.value.secret === harness.unknown,
         `${label}: SecretNotFoundError carries the requested secret id`,
@@ -380,13 +379,13 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
   }
   const hasUnknown = yield* store
     .has(harness.unknown)
-    .pipe(Effect.mapError((cause) => secretStoreContractFailure(`${label}: has(unknown) resolves`, cause)));
+    .pipe(mapFailures((cause) => secretStoreContractFailure(`${label}: has(unknown) resolves`, cause)));
   yield* requireSecretStoreContract(hasUnknown === false, `${label}: has(unknown) is false`, hasUnknown);
 
   const invalid = yield* Effect.result(store.get(harness.invalidReference));
   yield* requireSecretStoreContract(
     Result.isFailure(invalid) &&
-      invalid.failure instanceof SecretReferenceInvalidError &&
+      isSdkError(invalid.failure, SecretReferenceInvalidError) &&
       invalid.failure.reference === harness.invalidReference,
     `${label}: get(invalidReference) fails with SecretReferenceInvalidError carrying the reference`,
   );
@@ -399,7 +398,7 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
     ]) {
       yield* requireSecretStoreContract(
         Result.isFailure(result) &&
-          result.failure instanceof SecretStoreUnavailableError &&
+          isSdkError(result.failure, SecretStoreUnavailableError) &&
           result.failure.reason === reason &&
           result.failure.storeId === unavailable.id,
         `${label}: unavailable get/has preserves SecretStoreUnavailableError with store id and reason`,
@@ -430,9 +429,9 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
       const failure = Cause.findErrorOption(failExit.cause);
       yield* requireSecretStoreContract(
         Option.isSome(failure) &&
-          (failure.value instanceof SecretNotFoundError ||
-            failure.value instanceof SecretStoreUnavailableError ||
-            failure.value instanceof SecretReferenceInvalidError),
+          (isSdkError(failure.value, SecretNotFoundError) ||
+            isSdkError(failure.value, SecretStoreUnavailableError) ||
+            isSdkError(failure.value, SecretReferenceInvalidError)),
         `${label}: backend/auth failure is a SecretStoreError member`,
         failExit.cause,
       );
@@ -444,9 +443,7 @@ export const runSecretStoreContractSuite = Effect.fnUntraced(function* (
     const cached = yield* harness.cachedOfflineStore.store
       .get(harness.cachedOfflineStore.key)
       .pipe(
-        Effect.mapError((cause) =>
-          secretStoreContractFailure(`${label}: cached offline get resolves`, cause),
-        ),
+        mapFailures((cause) => secretStoreContractFailure(`${label}: cached offline get resolves`, cause)),
       );
     yield* requireSecretStoreContract(
       cached === harness.cachedOfflineStore.value,

@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, DateTime, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Stream } from "effect";
-
 import { DeprecatedSurfaceError, DeprecationContradictionError } from "@lando/sdk/errors";
 import { type DeprecationNotice, PluginManifest } from "@lando/sdk/schema";
 import {
@@ -11,6 +8,7 @@ import {
   Telemetry,
   markDeprecated,
 } from "@lando/sdk/services";
+import { Cause, DateTime, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Stream } from "effect";
 import { registerBuiltInContractDeprecations } from "../../src/deprecation/built-in-contracts.ts";
 import * as DeprecationPluginRegistry from "../../src/deprecation/plugin-registry.ts";
 import * as DeprecationServiceLayer from "../../src/deprecation/service.ts";
@@ -98,6 +96,58 @@ describe("DeprecationServiceLayer.layer", () => {
     expect(eventUseId(result.event)).toBe("app:start");
     expect(result.summary[0]?.id).toBe("app:start");
     expect(result.summary[0]?.count).toBe(1);
+  });
+
+  test("publishes deprecation-used for the first use of a surface only, counting every use", async () => {
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const deprecations = yield* DeprecationService;
+          const events = yield* EventService;
+          const queue = yield* events.subscribeQueue;
+          // Concurrent first uses race for the one publication.
+          yield* Effect.all(
+            Array.from({ length: 3 }, () =>
+              deprecations.use({ kind: "command", id: "app:start", notice: warningNotice, timestamp }),
+            ),
+            { concurrency: "unbounded" },
+          );
+          yield* deprecations.use({ kind: "command", id: "app:start", notice: warningNotice, timestamp });
+          return {
+            published: Array.from(yield* Queue.clear(queue)).filter(
+              (event) => event._tag === "deprecation-used",
+            ),
+            summary: yield* deprecations.summary(),
+          };
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(LandoEventService.layer, deprecationServiceWithEventsLayer))),
+    );
+
+    expect(result.published.map(eventUseId)).toEqual(["app:start"]);
+    expect(result.summary.map((entry) => [entry.id, entry.count])).toEqual([["app:start", 4]]);
+  });
+
+  test("fails every use of a severity:error surface but publishes once", async () => {
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const deprecations = yield* DeprecationService;
+          const events = yield* EventService;
+          const queue = yield* events.subscribeQueue;
+          const use = deprecations.use({ kind: "command", id: "app:legacy", notice: errorNotice, timestamp });
+          const exits = [yield* Effect.exit(use), yield* Effect.exit(use)];
+          return {
+            exits,
+            published: Array.from(yield* Queue.clear(queue)).filter(
+              (event) => event._tag === "deprecation-used",
+            ),
+          };
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(LandoEventService.layer, deprecationServiceWithEventsLayer))),
+    );
+
+    expect(result.exits.map(Exit.isFailure)).toEqual([true, true]);
+    expect(result.published).toHaveLength(1);
   });
 
   test("publishes deprecation-used before failing severity:error usage", async () => {
@@ -290,7 +340,7 @@ describe("DeprecationServiceLayer.layer", () => {
           api: 4,
           deprecated: pluginNotice,
           contributes: {
-            commands: [{ id: "meta:legacy", deprecated: pluginNotice }],
+            commands: [{ id: "meta:legacy", summary: "Legacy command.", deprecated: pluginNotice }],
             serviceTypes: [{ id: "legacy:php", deprecated: pluginNotice }],
             globalServices: [{ id: "legacy-global", deprecated: pluginNotice }],
             setup: {

@@ -3,7 +3,7 @@ id: standard-schema
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, schemas, library]
+tags: [docs, schemas, library]
 ---
 
 # Validate a Landofile with Standard Schema
@@ -64,15 +64,29 @@ expression belongs there:
 | --- | --- |
 | text field (`name`, `type`, `environment` values) | plain text, or text with any `{{ ... }}` mixed in |
 | boolean, number, list, or object field | the literal type, or one `{{ ... }}` with no text around it |
-| any field | nothing else: `primary: maybe` and `httpPort: abc` fail |
+| any field | nothing else: `packageCache: maybe` and `httpPort: abc` fail |
+
+A bare `$NAME` is plain text at every field. It passes at a text field and
+fails at a typed one: `init: $INIT` is the string `$INIT`, which a boolean
+field doesn't accept. Read the host value with `{{ boolean(env.INIT) }}`.
+
+Values under `recipe:` are recorded data, not expressions, so they pass as
+written: a recorded answer such as `site: "{{ docs }}"` under
+`recipe.options` is the text `{{ docs }}`.
 
 At a typed field the expression gets parsed. Whole means one interpolation
 and no surrounding text, so `"  {{ recipe.flag }}  "` fails there.
 `{{-` / `-}}` inside the braces is still whole. Plan-time scopes (`app`,
-`proxy`, `services`) fail there with `Planner scopes require a string site.`
-because they only ever fill text. Helpers with a known return type must
-match the site, so `name: "{{ number(env.PORT) }}"` fails too. Unknown keys
-and reserved map keys fail the same as before.
+`proxy`, `services`) fail there because they only ever fill text:
+`packageCache: "{{ app.name }}"` reports `Plan-time scope "app" can only
+fill text fields.` Helpers with a known return type must match the site, so
+`name: "{{ number(env.PORT) }}"` fails too, with `The expression returns a
+number, which this field does not accept.` At any field the expression has
+to parse and name helpers and scopes Lando has: `{{ lowr(env.NAME) }}`
+reports `Expression calls unknown helper "lowr".`, and a shell form the
+loader can't read, like `${HOME:=/root}`, reports `Unsupported shell
+parameter operator ":=".` A field that accepts several types reports each
+of these once. Unknown keys and reserved map keys fail the same as before.
 
 A success `value` is the authored shape: a plain field comes back as the
 literal, and an expression field comes back as a parsed
@@ -81,11 +95,15 @@ literal, and an expression field comes back as a parsed
 `lando app:config --format=json`; see [Landofile
 expressions](../landofile/expressions.mdx#whole-value-expressions-keep-their-type).
 
-`LandofileStandardJSONSchema` describes that same input. Its draft-07
-document is the editor schema byte for byte. At a typed field it accepts the
+`LandofileStandardJSONSchema` describes that same input. Its two drafts use the
+same constraints as the editor schema, without the YAML tag registration metadata.
+It checks environment entry syntax
+and accepts typed expressions inside build blocks. See the
+[authored and resolved examples](./json-schema-artifacts.mdx). At a typed field it accepts the
 literal or one whole `{{ ... }}`, with `{{-` / `-}}` trim markers allowed
 inside the braces. Surrounding text is not whole. JSON Schema can't parse the
-expression, so that document doesn't check scopes or helper types. A valid
+expression, so that document doesn't check scopes, helpers, or shell forms
+like `${HOME:=/root}`. A valid
 body that contains a quoted `}}` or adjacent object-closing braces, for
 example `{{ length({a:{b:1}}) }}`, is accepted by the loader and by
 `LandofileStandardSchema`, but the editor pattern can't match it.
@@ -134,19 +152,29 @@ expect(firstPath).toEqual(["services", "web", "imgae"]);
 const authored = yield* Effect.promise(async () =>
   LandofileStandardSchema["~standard"].validate({
     name: "standard-demo",
-    services: { web: { type: "node:22", primary: "{{ boolean(env.STANDARD_DEMO_PRIMARY) }}" } },
+    services: { web: { type: "node:22", packageCache: "{{ boolean(env.STANDARD_DEMO_PACKAGE_CACHE) }}" } },
   }),
 );
 expect("issues" in authored && authored.issues).toBeFalsy();
-expect(JSON.stringify("value" in authored ? authored.value : null)).toMatch(/"primary":\{"_tag":"AuthoringExpression"/);
+expect(JSON.stringify("value" in authored ? authored.value : null)).toMatch(/"packageCache":\{"_tag":"AuthoringExpression"/);
 const planner = yield* Effect.promise(async () =>
   LandofileStandardSchema["~standard"].validate({
     name: "standard-demo",
-    services: { web: { type: "node:22", primary: "{{ app.name }}" } },
+    services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
   }),
 );
 const plannerIssue = ("issues" in planner && planner.issues ? planner.issues : [])[0];
-expect(plannerIssue?.message).toMatch(/Planner scopes require a string site/);`}
+expect(plannerIssue?.message).toBe('Plan-time scope "app" can only fill text fields.');
+const typed = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ number(env.STANDARD_DEMO_PORT) }}",
+    services: { web: { type: "node:22", environment: { LIST: '{{ split(env.STANDARD_DEMO_LIST, ",") }}' } } },
+  }),
+);
+expect(("issues" in typed && typed.issues ? typed.issues : []).map((issue) => issue.message)).toEqual([
+  "The expression returns a number, which this field does not accept.",
+  "The expression returns an array, which this field does not accept.",
+]);`}
         displayCode={`import { LandofileStandardSchema } from "@lando/sdk/schema/standard";
 
 const valid = await LandofileStandardSchema["~standard"].validate({
@@ -163,16 +191,87 @@ const invalid = await LandofileStandardSchema["~standard"].validate({
 
 const authored = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
-  services: { web: { type: "node:22", primary: "{{ boolean(env.STANDARD_DEMO_PRIMARY) }}" } },
+  services: { web: { type: "node:22", packageCache: "{{ boolean(env.STANDARD_DEMO_PACKAGE_CACHE) }}" } },
 });
-// authored.value.services.web.primary is a parsed AuthoringExpression, not a boolean
+// authored.value.services.web.packageCache is a parsed AuthoringExpression, not a boolean
 
 const planner = await LandofileStandardSchema["~standard"].validate({
   name: "standard-demo",
-  services: { web: { type: "node:22", primary: "{{ app.name }}" } },
+  services: { web: { type: "node:22", packageCache: "{{ app.name }}" } },
 });
-// planner.issues[0].message: "boolean authoring site: Planner scopes require a string site."`}
+// planner.issues[0].message: 'Plan-time scope "app" can only fill text fields.'`}
       />
     </Step>
+    <Hidden reason="Unknown helpers and unreadable shell forms fail once at any field">
+      <Step name="reject-unknown-helper-and-shell-form">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const result = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "{{ lowr(env.STANDARD_DEMO_NAME) }}",
+    services: { web: { type: "node:22", environment: { HOME_DIR: "$" + "{HOME:=/root}" } } },
+  }),
+);
+expect(("issues" in result && result.issues ? result.issues : []).map((issue) => issue.message)).toEqual([
+  'Expression calls unknown helper "lowr".',
+  'Unsupported shell parameter operator ":=".',
+]);`}
+        />
+      </Step>
+    </Hidden>
+    <Hidden reason="Regression for #3201: bare $NAME is plain text, so a typed field refuses it">
+      <Step name="read-bare-shell-parameter-as-text">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const validate = (web: Record<string, unknown>) =>
+  Effect.promise(async () =>
+    LandofileStandardSchema["~standard"].validate({ name: "standard-demo", services: { web: { type: "node:22", ...web } } }),
+  );
+const text = yield* validate({ command: "echo $HOME" });
+expect("issues" in text && text.issues).toBeFalsy();
+expect("value" in text ? text.value : undefined).toMatchObject({ services: { web: { command: "echo $HOME" } } });
+const typed = yield* validate({ init: "$INIT" });
+const paths = ("issues" in typed && typed.issues ? typed.issues : []).map((issue) =>
+  (issue.path ?? []).map((segment) => (typeof segment === "object" ? segment.key : segment)),
+);
+expect(paths).toEqual([["services", "web", "init"]]);
+const read = yield* validate({ init: "{{ boolean(env.INIT) }}" });
+expect("issues" in read && read.issues).toBeFalsy();`}
+        />
+      </Step>
+    </Hidden>
+    <Hidden reason="Regression for #3200: recorded recipe answers pass as written">
+      <Step name="accept-recipe-answers-as-data">
+        <Run
+          runtime="library"
+          displayCode=""
+          code={`const { LandofileStandardSchema } = yield* Effect.promise(() => import("@lando/sdk/schema/standard"));
+const options = { site: "{{ docs }}", root: "$" + "{HOME}/site" };
+const result = yield* Effect.promise(async () =>
+  LandofileStandardSchema["~standard"].validate({
+    name: "standard-demo",
+    recipe: {
+      id: "demo",
+      version: "1.0.0",
+      producer: {
+        sourceKind: "bundled",
+        packageName: "@lando/recipe-demo",
+        recipeId: "demo",
+        manifestVersion: "1.0.0",
+        contentDigest: "sha256:" + "a".repeat(64),
+      },
+      options,
+    },
+  }),
+);
+expect("issues" in result && result.issues).toBeFalsy();
+expect("value" in result && result.value.recipe).toMatchObject({ options });`}
+        />
+      </Step>
+    </Hidden>
   </Scenario>
 </Guide>

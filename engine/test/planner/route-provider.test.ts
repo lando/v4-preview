@@ -7,6 +7,7 @@ import { Effect, Layer, Result, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const plan = (input: unknown, hostProvider: string) =>
   Effect.flatMap(AppPlanner, (planner) =>
@@ -16,7 +17,11 @@ const plan = (input: unknown, hostProvider: string) =>
       TestRuntimeProvider.capabilities,
     ),
   ).pipe(
-    Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(PluginRegistryLayer.layer))),
+    Effect.provide(
+      AppPlannerLayer.layer.pipe(
+        Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, pathsServiceLayer())),
+      ),
+    ),
     Effect.provideService(HostProviderOverride, ProviderId.make(hostProvider)),
   );
 
@@ -64,10 +69,10 @@ describe("route provider placement", () => {
       // Then: HTTP endpoints never become implicit host publications.
       expect(result.provider).toBe(ProviderId.make("docker"));
       expect(result.services[ServiceName.make("web")]?.endpoints).toMatchObject([
-        { _tag: "internal", port: 80 },
+        { kind: "internal", port: 80 },
       ]);
       expect(
-        result.services[ServiceName.make("web")]?.endpoints.every((endpoint) => endpoint._tag === "internal"),
+        result.services[ServiceName.make("web")]?.endpoints.every((endpoint) => endpoint.kind === "internal"),
       ).toBe(true);
     },
   );
@@ -85,11 +90,12 @@ describe("route provider placement", () => {
       port: 80,
     });
     expect(
-      result.services[ServiceName.make("web")]?.endpoints.every((endpoint) => endpoint._tag === "internal"),
+      result.services[ServiceName.make("web")]?.endpoints.every((endpoint) => endpoint.kind === "internal"),
     ).toBe(true);
     expect(result.networking?.sharedNetworkMembership?.aliases[ServiceName.make("web")]).toContain(
       "web.route-provider.internal",
     );
   });
 });
+
 import { planTestLandofile } from "../compiled-landofile.ts";

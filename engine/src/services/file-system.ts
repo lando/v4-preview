@@ -1,10 +1,8 @@
-import { lstat as nodeLstat, rename } from "node:fs/promises";
-
-import { type Context, Effect, Layer, Stream } from "effect";
-
+import { appendFile, lstat as nodeLstat, mkdir as nodeMkdir, rename } from "node:fs/promises";
 import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import { type FileStat, FileSystem, type FileSystemError } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
+import { type Context, Effect, Layer, Stream } from "effect";
 
 const permissionCodes = new Set(["EACCES", "EPERM"]);
 
@@ -42,7 +40,7 @@ const notFound = (path: string): FileNotFoundError =>
 const isFileSystemError = (cause: unknown): cause is FileSystemError =>
   cause instanceof FileNotFoundError || cause instanceof FilePermissionError || cause instanceof FileIoError;
 
-const mapFileError =
+export const mapFileError =
   (path: string, fallback: string) =>
   (cause: unknown): FileSystemError =>
     isFileSystemError(cause) ? cause : fileError(path, cause, fallback);
@@ -58,7 +56,7 @@ async function* readChunks(path: string): AsyncGenerator<Uint8Array> {
 
   const reader = file.stream().getReader();
   try {
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -75,7 +73,8 @@ const readText = async (path: string): Promise<string> => {
   if (!(await file.exists())) {
     throw notFound(path);
   }
-  return await file.text();
+  // exists() caches size zero for virtual files; read with an uninspected BunFile.
+  return await Bun.file(path).text();
 };
 
 const write = async (path: string, content: string | Uint8Array): Promise<void> => {
@@ -88,7 +87,8 @@ export const writeAtomicFile = async (
   path: string,
   content: string | Uint8Array,
   replace: AtomicReplace = rename,
-): Promise<void> => writeFileAtomic(path, content, { renameFile: replace });
+  options: { readonly mode?: 0o644 | 0o755 } = {},
+): Promise<void> => writeFileAtomic(path, content, { ...options, renameFile: replace });
 
 const stat = async (path: string): Promise<FileStat> => {
   // Bun.file(path).exists() returns false for directories, so stat directly.
@@ -99,6 +99,12 @@ const stat = async (path: string): Promise<FileStat> => {
       mtimeMs: stats.mtimeMs,
       isFile: stats.isFile(),
       isDirectory: stats.isDirectory(),
+      uid: stats.uid,
+      gid: stats.gid,
+      mode: stats.mode,
+      nlink: stats.nlink,
+      dev: stats.dev,
+      ino: stats.ino,
     };
   } catch (cause) {
     if (codeFrom(cause) === "ENOENT") {
@@ -117,6 +123,12 @@ const lstat = async (path: string): Promise<FileStat> => {
       isFile: stats.isFile(),
       isDirectory: stats.isDirectory(),
       isSymbolicLink: stats.isSymbolicLink(),
+      uid: stats.uid,
+      gid: stats.gid,
+      mode: stats.mode,
+      nlink: stats.nlink,
+      dev: stats.dev,
+      ino: stats.ino,
     };
   } catch (cause) {
     if (codeFrom(cause) === "ENOENT") {
@@ -127,9 +139,7 @@ const lstat = async (path: string): Promise<FileStat> => {
 };
 
 const mkdir = async (path: string): Promise<void> => {
-  const marker = joinPath(path, `.lando-mkdir-${crypto.randomUUID()}`);
-  await Bun.write(marker, "");
-  await Bun.file(marker).delete();
+  await nodeMkdir(path, { recursive: true, mode: 0o755 });
 };
 
 const readDir = async (path: string): Promise<ReadonlyArray<string>> => {
@@ -170,11 +180,18 @@ const fileSystemService: Context.Service.Shape<typeof FileSystem> = FileSystem.o
       try: () => write(path, content),
       catch: mapFileError(path, `Failed to write ${path}`),
     }),
-  writeAtomic: (path, content) =>
+  append: (path, content) =>
     Effect.tryPromise({
-      try: () => writeAtomicFile(path, content),
-      catch: mapFileError(path, `Failed to write ${path}`),
+      try: () => appendFile(path, content),
+      catch: mapFileError(path, `Failed to append to ${path}`),
     }),
+  writeAtomic: (path, content, options) =>
+    Effect.uninterruptible(
+      Effect.tryPromise({
+        try: () => writeAtomicFile(path, content, rename, options),
+        catch: mapFileError(path, `Failed to write ${path}`),
+      }),
+    ),
   exists: (path) =>
     Effect.tryPromise({
       try: async () => {

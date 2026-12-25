@@ -4,9 +4,6 @@ import { mkdtempSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-
-import { Cause, DateTime, Effect, Exit, Layer, Schema, Stream } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { makeRedactionService } from "@lando/redaction/service";
 import type { LandofileEventsOutcome } from "@lando/sdk/app";
@@ -15,34 +12,58 @@ import {
   LandofileEventsSkippedError,
   LandofileValidationError,
   ProviderUnavailableError,
+  ShellExecError,
 } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type BringDownOptions,
+  type BringDownOutcome,
   type LandofileShape,
   PortablePath,
   ProviderId,
   ServiceName,
   type VolumeInfo,
+  appIdentityKey,
+  appliedPlanRecord,
+  normalizeAppSlug,
 } from "@lando/sdk/schema";
-import type { AppliedOrphanGroup, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
+import type { AppliedOrphanGroup, ExecChunk, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   AppPlanner,
+  BuildOrchestrator,
   EventService,
   InteractionService,
   LandofileService,
   PathsService,
   RuntimeProviderRegistry,
+  ShellRunner,
   StateStore,
   ToolingEngine,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeAppliedAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { emptySnapshotsLayer } from "./data-mover-support.ts";
-
-import { type ResolvedAppTarget, withResolvedCwd } from "../../src/landofile/app-resolution.ts";
+import { heldVolumeLocks } from "@lando/state-store/volume-lock";
+import { Cause, Effect, Exit, Layer, Schema, Stream } from "effect";
+import {
+  type ResolvedAppTarget,
+  resolveDesiredAppTarget,
+  withResolvedCwd,
+} from "../../src/landofile/app-resolution.ts";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import {
+  serviceCertificatePaths,
+  serviceCertificatesOwnerDir,
+} from "../../src/lifecycle/service-certificate-paths.ts";
 import { beginOrResumeAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import {
   teardownDesiredOrUnchanged,
@@ -54,9 +75,13 @@ import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
+import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { compileAuthoredEventPlan } from "../authored-invocations.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
+import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -113,6 +138,7 @@ for (const landofilePresent of [true, false]) {
             return "desired";
           }),
         (app) => `unchanged:${app}`,
+        resolveDesiredAppTarget("available", "existing"),
       );
       // When
       const result = await Effect.runPromise(
@@ -142,6 +168,7 @@ test("calls onDesired when desired resolution succeeds", async () => {
           { kind: "absent", root: AbsolutePath.make(root), landofilePresent: true },
           (desired) => Effect.succeed(desired.plan),
           () => planAt("/tmp/wrong"),
+          resolveDesiredAppTarget("available", "existing"),
         ),
       ).pipe(Effect.provide(harness.layer)),
     );
@@ -152,44 +179,28 @@ test("calls onDesired when desired resolution succeeds", async () => {
 
 const ownerKey = (root: string): string => createHash("sha256").update(`owner\0${root}`).digest("hex");
 
-const planAt = (root: string): AppPlan => ({
-  id: AppId.make("applied-teardown"),
-  name: "applied-teardown",
-  slug: "applied-teardown",
-  root: AbsolutePath.make(root),
-  identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
-  provider: providerId,
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-15T00:00:00.000Z"),
-    source: "applied-state",
-    runtime: 4,
-  },
-  extensions: {},
-});
+const planAt = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("applied-teardown"),
+    name: "applied-teardown",
+    slug: "applied-teardown",
+    root: AbsolutePath.make(root),
+    identity: { appRoot: AbsolutePath.make(root), ownerKey: ownerKey(root) },
+    provider: providerId,
+    services: {},
+  });
 
 const retainedPlanAt = (root: string): AppPlan => {
   const base = planAt(root);
-  return {
-    ...base,
-    fileSync: [
-      {
-        engineId: "mutagen",
-        session: {
-          app: { kind: "user", id: base.id, root: base.root },
-          service: ServiceName.make("web"),
-          mountKey: "app-mount",
-          source: base.root,
-          target: { _tag: "volume", name: "retained-web", path: PortablePath.make("/app") },
-          mode: "two-way-safe",
-          excludes: [],
-        },
-      },
-    ],
-  };
+  return withAcceleratedBind({ ...base, services: { [web.name]: web } }, web.name, {
+    type: "bind",
+    source: base.root,
+    target: PortablePath.make("/app"),
+    readOnly: false,
+    realization: "accelerated",
+    mountKey: "app-mount",
+    excludes: [],
+  });
 };
 
 const targetFor = (plan: AppPlan, root = plan.root): ResolvedAppTarget => ({
@@ -222,7 +233,8 @@ const withTempRoot = async <A>(use: (root: string) => Promise<A>): Promise<A> =>
 };
 
 const makeLayer = (input: {
-  readonly appliedPlan?: AppPlan;
+  readonly appliedPlan?: AppPlanBase;
+  readonly appliedPlans?: ReadonlyArray<AppPlanBase>;
   readonly desiredPlan?: AppPlan;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly providerId?: string;
@@ -234,8 +246,16 @@ const makeLayer = (input: {
   readonly ownershipFailure?: ProviderUnavailableError;
   /** Observed services whose container survives removal; every other one is reported removed. */
   readonly survivingServices?: ReadonlyArray<string>;
+  /** The provider deletes a frozen, locked volume set itself, as every bundled provider does. */
+  readonly exactVolumeTeardown?: boolean;
+  /** Status every service reports on inspect; omitted keeps the test provider's own answer. */
+  readonly inspectStatus?: "running" | "exited";
+  /** The runtime reports idle and refuses inspection until teardown prepares it. */
+  readonly idleRuntime?: boolean;
+  /** The provider runs ephemeral one-offs, recording the physical-volume locks held during each. */
+  readonly ephemeralRuns?: string[][];
 }) => {
-  const destroyCalls: AppPlan[] = [];
+  const destroyCalls: AppPlanBase[] = [];
   const mutationOrder: string[] = [];
   const listFilters: ListFilter[] = [];
   const destroyTargets: Array<{
@@ -249,9 +269,57 @@ const makeLayer = (input: {
   const desiredLoads: string[] = [];
   const evidenceRoots: string[] = [];
   const published: LandoEvent[] = [];
-  let appliedPlan = input.appliedPlan;
+  let appliedPlan = input.appliedPlan === undefined ? undefined : appliedPlanRecord(input.appliedPlan);
+  const inspectStatus = input.inspectStatus;
+  let runtimeRunning = input.idleRuntime !== true;
+  let runtimePreparations = 0;
   const provider = {
     ...TestRuntimeProvider,
+    ...(input.exactVolumeTeardown === true ? { exactVolumeTeardown: true } : {}),
+    ...(input.idleRuntime === true
+      ? {
+          getStatus: Effect.sync(() => ({
+            state: runtimeRunning ? ("running" as const) : ("idle" as const),
+          })),
+          ensureReady: Effect.sync(() => {
+            runtimePreparations += 1;
+            runtimeRunning = true;
+          }),
+        }
+      : {}),
+    ...(inspectStatus === undefined
+      ? {}
+      : {
+          inspect: (target: { readonly app: AppId; readonly service: ServiceName }) =>
+            runtimeRunning
+              ? Effect.succeed({
+                  app: target.app,
+                  service: target.service,
+                  providerId,
+                  publications: { status: "unknown" as const },
+                  status: inspectStatus,
+                })
+              : Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId,
+                    operation: "inspect",
+                    message: "The runtime is not running.",
+                    remediation: "Start the runtime.",
+                  }),
+                ),
+        }),
+    ...(input.ephemeralRuns === undefined
+      ? {}
+      : {
+          capabilities: { ...TestRuntimeProvider.capabilities, ephemeralServiceRun: true },
+          runEphemeralService: () =>
+            Stream.unwrap(
+              Effect.map(heldVolumeLocks, (held) => {
+                input.ephemeralRuns?.push([...held.keys()]);
+                return Stream.make<ReadonlyArray<ExecChunk>>({ exitCode: 0 });
+              }),
+            ),
+        }),
     id: input.providerId ?? "lando",
     list: (filter: ListFilter) =>
       Effect.sync(() => {
@@ -263,10 +331,7 @@ const makeLayer = (input: {
             : Effect.fail(input.listFailure),
         ),
       ),
-    destroy: (
-      target: { readonly app: string; readonly plan?: AppPlan },
-      options: { readonly removeState?: boolean; readonly volumes?: boolean },
-    ) =>
+    bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
       Effect.sync(() => {
         mutationOrder.push("destroy");
         if (target.plan !== undefined) destroyCalls.push(target.plan);
@@ -274,83 +339,93 @@ const makeLayer = (input: {
           app: String(target.app),
           hasPlan: target.plan !== undefined,
           planRoot: target.plan === undefined ? undefined : String(target.plan.root),
-          volumes: options.volumes === true,
+          volumes: options.containers === "remove" && options.volumes,
         });
       }).pipe(
         Effect.andThen(input.destroy?.() ?? Effect.void),
-        Effect.tap(() =>
-          options.removeState === false
-            ? Effect.void
-            : Effect.sync(() => {
-                appliedPlan = undefined;
-              }),
+        Effect.andThen(
+          Effect.sync((): BringDownOutcome => {
+            const containers = Object.keys(target.plan?.services ?? {}).map((service) => ({
+              service: ServiceName.make(service),
+              containerId: `${service}-container`,
+              action: options.containers === "stop" ? ("stopped" as const) : ("removed" as const),
+            }));
+            if (options.containers === "stop") return { kind: "stopped", containers };
+            if (options.removeState !== false) appliedPlan = undefined;
+            return { kind: "removed", containers, volumesRemoved: { data: 0, cache: 0 } };
+          }),
         ),
-        Effect.as({ kind: "destroyed" } as const),
       ),
     removeVolume: (ref: { readonly store: string }, expectedGeneration: string) =>
       Effect.sync(() => {
         removedVolumes.push({ store: ref.store, generation: expectedGeneration });
+        return { outcome: "removed" as const };
       }),
-    removeObservedService: (observed: {
-      readonly service: string;
-      readonly containerId?: string;
-    }) =>
+    bringDownObserved: (observed: ServiceRuntimeInfo) =>
       Effect.sync(() => {
         mutationOrder.push(`remove:${observed.service}`);
         removalAttempts.push({ service: String(observed.service), containerId: observed.containerId });
         const survives =
           observed.containerId === undefined ||
           (input.survivingServices ?? []).includes(String(observed.service));
-        return survives ? ({ kind: "absent" } as const) : ({ kind: "removed" } as const);
+        return { service: observed.service, action: survives ? ("absent" as const) : ("removed" as const) };
       }).pipe(
         Effect.tap(() =>
           input.removalFailure === undefined ? Effect.void : Effect.fail(input.removalFailure),
         ),
       ),
   };
-  const registry = {
+  const registry = makeTestRuntimeProviderRegistry({
     appliedPlansFor: (root: AbsolutePath) =>
       Effect.succeed(
-        appliedPlan !== undefined && appliedPlan.identity?.appRoot === root ? [appliedPlan] : [],
+        (input.appliedPlans ?? (appliedPlan === undefined ? [] : [appliedPlan]))
+          .map((plan) => appliedPlanRecord(plan))
+          .filter((plan) => plan.identity?.appRoot === root),
       ),
     list: Effect.succeed([providerId]),
-    capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
     select: () => Effect.succeed(provider),
-    resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
-    // Providers answer only for the root they are asked about. Either root field may match, so a
-    // malformed plan still reaches the ownership validators under test.
-    resolveTeardownEvidence: (root: AbsolutePath) => {
-      evidenceRoots.push(root);
-      if (input.ambiguous === true)
-        return Effect.flatMap(TeardownProvider, (selected) =>
-          selected === appliedPlan?.provider && appliedPlan !== undefined
-            ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
-            : Effect.fail(
-                new AppResolveError({
-                  message: "Two providers claim this root",
-                  reason: "ambiguous",
-                  remediation: "Remove one of the conflicting providers or selector fields, then retry.",
-                }),
-              ),
+    divergent: {
+      resolveAppliedPlan: (_cwd: AbsolutePath) => Effect.succeed(appliedPlan),
+      // Providers answer only for the root they are asked about. Either root field may match, so a
+      // malformed plan still reaches the ownership validators under test.
+      resolveTeardownEvidence: (root: AbsolutePath, app?: { readonly id: string }) => {
+        evidenceRoots.push(root);
+        if (input.ambiguous === true && app !== undefined) {
+          const selected = (input.appliedPlans ?? []).find((plan) => plan.id === app.id);
+          if (selected !== undefined)
+            return Effect.succeed({ kind: "applied" as const, plan: appliedPlanRecord(selected) });
+        }
+        if (input.ambiguous === true)
+          return Effect.flatMap(TeardownProvider, (selected) =>
+            selected === appliedPlan?.provider && appliedPlan !== undefined
+              ? Effect.succeed({ kind: "applied" as const, plan: appliedPlan })
+              : Effect.fail(
+                  new AppResolveError({
+                    message: "Two providers claim this root",
+                    reason: "ambiguous",
+                    remediation: "Remove one of the conflicting providers or selector fields, then retry.",
+                  }),
+                ),
+          );
+        if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
+        if (
+          appliedPlan !== undefined &&
+          (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
+        ) {
+          return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
+        }
+        const groups = (input.orphans ?? []).filter(
+          (group) =>
+            group.services.some((service) => service.appRoot === root) ||
+            group.volumes.some((volume) => volume.identity?.ownerRoot === root),
         );
-      if (input.ownershipFailure !== undefined) return Effect.fail(input.ownershipFailure);
-      if (
-        appliedPlan !== undefined &&
-        (appliedPlan.root === root || appliedPlan.identity?.appRoot === root)
-      ) {
-        return Effect.succeed({ kind: "applied", plan: appliedPlan } as const);
-      }
-      const groups = (input.orphans ?? []).filter(
-        (group) =>
-          group.services.some((service) => service.appRoot === root) ||
-          group.volumes.some((volume) => volume.identity?.ownerRoot === root),
-      );
-      if (groups.length > 0) {
-        return Effect.succeed({ kind: "orphans", groups } as const);
-      }
-      return Effect.succeed({ kind: "absent" } as const);
+        if (groups.length > 0) {
+          return Effect.succeed({ kind: "orphans", groups } as const);
+        }
+        return Effect.succeed({ kind: "absent" } as const);
+      },
     },
-  };
+  });
   const layer = Layer.mergeAll(
     emptySnapshotsLayer,
     BunFileSystem.layer,
@@ -400,6 +475,7 @@ const makeLayer = (input: {
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
         waitForAny: () => Effect.die("not used"),
         query: () => Effect.succeed([]),
       }),
@@ -417,6 +493,7 @@ const makeLayer = (input: {
     evidenceRoots,
     published,
     appliedPlan: () => appliedPlan,
+    runtimePreparations: () => runtimePreparations,
   };
 };
 
@@ -452,7 +529,7 @@ const orphanGroup = (input: {
     appRoot: AbsolutePath.make(input.root),
     service: ServiceName.make(name),
     providerId,
-    status: "running",
+    status: "running" as const,
     publications: { status: "unknown" as const },
     ...((input.withoutContainerId ?? []).includes(name) ? {} : { containerId: `container-${name}` }),
   })),
@@ -463,6 +540,47 @@ const orphanGroup = (input: {
 });
 
 describe("applied-state teardown", () => {
+  test("Landofile-backed handle stop uses orphan container evidence", async () => {
+    await withTempRoot(async (root) => {
+      const desired = planAt(root);
+      const harness = makeLayer({
+        desiredPlan: desired,
+        orphans: [orphanGroup({ root, services: ["web"] })],
+      });
+      const result = await Effect.runPromise(
+        stopAppForTarget(undefined, {
+          ...targetFor(desired),
+          landofile: literalTestLandofile({ name: desired.name, services: {} }),
+        }).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+      expect(harness.removalAttempts).toEqual([{ service: "web", containerId: "container-web" }]);
+      expect(harness.destroyTargets).toEqual([]);
+    });
+  });
+
+  test("Landofile-backed handle destroy preserves orphan evidence", async () => {
+    await withTempRoot(async (root) => {
+      const desired = planAt(root);
+      const harness = makeLayer({
+        desiredPlan: desired,
+        orphans: [orphanGroup({ root, services: ["web"], volumes: ["data"] })],
+      });
+      const result = await Effect.runPromise(
+        destroyAppForTarget(
+          { volumes: true, yes: true },
+          {
+            ...targetFor(desired),
+            landofile: literalTestLandofile({ name: desired.name, services: {} }),
+          },
+        ).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result.servicesDestroyed).toEqual(["web"]);
+      expect(harness.removedVolumes.map((volume) => volume.store)).toEqual(["data"]);
+      expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
   test("destroy with an explicit provider resolves ambiguous applied state and retains volumes", async () => {
     await withTempRoot(async (root) => {
       const applied = planAt(root);
@@ -473,34 +591,81 @@ describe("applied-state teardown", () => {
         ),
       );
       expect(result.outcome).toBe("destroyed");
-      expect(harness.destroyCalls).toEqual([applied]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(applied)]);
       expect(harness.destroyTargets[0]?.volumes).toBe(false);
     });
   });
-  test.each(["stop", "destroy"] as const)(
-    "explicit-target %s preflights other-provider inventory before mutation",
-    async (operation) => {
+  test("ambiguous teardown recovery selects the root-hash ID for a non-ASCII app name (#3050)", async () => {
+    await withTempRoot(async (root) => {
+      await Bun.write(join(root, ".lando.yml"), "name: 日本語サイト\n");
+      const current = {
+        ...planAt(root),
+        id: AppId.make(normalizeAppSlug("日本語サイト", root)),
+        name: "日本語サイト",
+        slug: normalizeAppSlug("日本語サイト", root),
+      };
+      const old = { ...planAt(root), id: AppId.make("old-realization"), name: "old", slug: "old" };
+      const harness = makeLayer({ appliedPlans: [old, current], desiredPlan: current, ambiguous: true });
+      const result = await Effect.runPromise(
+        withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)),
+      );
+      expect(result.outcome).toBe("destroyed");
+      // Current realization recognized by its root-hash ID; old one reconciled too.
+      expect(harness.destroyCalls.map((plan) => plan.id)).toEqual([old.id, current.id]);
+    });
+  });
+  const corruptInventory = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "resource-ownership",
+    message: "Other provider inventory is corrupt.",
+    remediation: "Install or start the `docker` provider and confirm it can perform `resource-ownership`.",
+  });
+
+  test("explicit-target destroy preflights other-provider inventory before mutation", async () => {
+    await withTempRoot(async (root) => {
+      // Given
+      const appliedPlan = planAt(root);
+      const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
+      // When
+      const result = await Effect.runPromise(
+        destroyAppForTarget(undefined, targetFor(appliedPlan)).pipe(
+          Effect.provide(harness.layer),
+          Effect.result,
+        ),
+      );
+      // Then
+      expect(result).toMatchObject({ _tag: "Failure", failure: corruptInventory });
+      expect(harness.mutationOrder).toEqual([]);
+    });
+  });
+
+  test.each([false, true])(
+    "applied stop needs no other-provider inventory (Landofile attached: %s)",
+    async (attached) => {
       await withTempRoot(async (root) => {
-        // Given
-        const appliedPlan = planAt(root);
-        const failure = new ProviderUnavailableError({
-          providerId: "docker",
-          operation: "resource-ownership",
-          message: "Other provider inventory is corrupt.",
-          remediation:
-            "Install or start the `docker` provider and confirm it can perform `resource-ownership`.",
+        // Given stop removes nothing, so another provider's ownership records cannot matter
+        const base = planAt(root);
+        const appliedPlan = makeAppliedAppPlanFixture({
+          ...appliedPlanRecord(base),
+          services: { [web.name]: web },
+          primaryService: base.primaryService,
         });
-        const harness = makeLayer({ appliedPlan, ownershipFailure: failure });
+        const harness = makeLayer({ appliedPlan, ownershipFailure: corruptInventory });
         // When
         const result = await Effect.runPromise(
-          (operation === "stop"
-            ? stopAppForTarget(undefined, targetFor(appliedPlan)).pipe(Effect.asVoid)
-            : destroyAppForTarget(undefined, targetFor(appliedPlan)).pipe(Effect.asVoid)
-          ).pipe(Effect.provide(harness.layer), Effect.result),
+          stopAppForTarget(undefined, {
+            phase: "applied",
+            ...(attached
+              ? { landofile: literalTestLandofile({ name: appliedPlan.name, services: {} }) }
+              : {}),
+            plan: appliedPlan,
+            root: appliedPlan.root,
+            app: { kind: "user", id: appliedPlan.id, root: appliedPlan.root },
+          }).pipe(Effect.provide(harness.layer)),
         );
         // Then
-        expect(result).toMatchObject({ _tag: "Failure", failure });
-        expect(harness.mutationOrder).toEqual([]);
+        expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["web"] });
+        expect(harness.mutationOrder).toEqual(["destroy"]);
       });
     },
   );
@@ -521,12 +686,11 @@ describe("applied-state teardown", () => {
             ...observed,
             ...orphanGroup({ root: join(parent, "other"), services: ["other-root"] }).services,
             {
-              ...observed[0],
               app: AppId.make("other-app"),
               service: ServiceName.make("other-app"),
               appRoot: AbsolutePath.make(root),
               providerId,
-              status: "running",
+              status: "running" as const,
               publications: { status: "unknown" },
               containerId: "foreign",
             },
@@ -557,7 +721,7 @@ describe("applied-state teardown", () => {
         }),
       });
       await Effect.runPromise(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.removalAttempts).toEqual([]);
     });
   });
@@ -590,7 +754,7 @@ describe("applied-state teardown", () => {
       const harness = makeLayer({ appliedPlan });
       await Effect.runPromise(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
       expect(harness.listFilters).toEqual([]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
   test.each([
@@ -608,7 +772,13 @@ describe("applied-state teardown", () => {
         identity: { appRoot: AbsolutePath.make("/other/root"), ownerKey: "other" },
       }),
     ],
-    ["provider", (plan: AppPlan): AppPlan => ({ ...plan, provider: ProviderId.make("docker") })],
+    [
+      "provider",
+      (plan: AppPlan): AppPlan => ({
+        ...plan,
+        provider: ProviderId.make("docker"),
+      }),
+    ],
     [
       "owner-key",
       (plan: AppPlan): AppPlan => ({
@@ -666,7 +836,7 @@ describe("applied-state teardown", () => {
           message: `The app folder path ${root} cannot be resolved.`,
           remediation:
             kind === "dangling-symlink"
-              ? `Part of ${root} is a symlink whose target no longer exists. Remove or fix that symlink, then rerun lando destroy --root ${root}.`
+              ? `Part of ${root} is a symlink whose target no longer exists. Remove or fix that symlink, then run the same command again.`
               : `Check that you can read every folder in ${root}, then rerun.`,
         });
         expect(harness.evidenceRoots).toEqual([]);
@@ -682,7 +852,7 @@ describe("applied-state teardown", () => {
       const harness = makeLayer({ appliedPlan });
       const result = await Effect.runPromise(destroyAppAtRoot(root).pipe(Effect.provide(harness.layer)));
       expect(result.outcome).toBe("destroyed");
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.desiredLoads).toEqual([]);
       expect(harness.evidenceRoots).toEqual([root, root]);
     });
@@ -695,7 +865,15 @@ describe("applied-state teardown", () => {
     { volumes: true, purgeCaches: true, removed: ["database", "cache"] },
   ])(
     "destroy at a missing root honors orphan storage options %j",
-    async ({ volumes, purgeCaches, removed }) => {
+    async ({
+      volumes,
+      purgeCaches,
+      removed,
+    }: {
+      readonly volumes: boolean;
+      readonly purgeCaches: boolean;
+      readonly removed: ReadonlyArray<string>;
+    }) => {
       await withTempRoot(async (parent) => {
         const root = join(parent, "gone");
         const harness = makeLayer({
@@ -707,7 +885,8 @@ describe("applied-state teardown", () => {
         expect(result).toMatchObject({
           outcome: "destroyed",
           servicesDestroyed: ["web"],
-          volumesRemoved: removed.length > 0,
+          dataVolumesRemoved: removed.includes("database"),
+          cacheVolumesRemoved: removed.includes("cache"),
         });
         expect(harness.removedVolumes.map((volume) => volume.store)).toEqual([...removed]);
         expect(harness.destroyCalls).toEqual([]);
@@ -725,8 +904,10 @@ describe("applied-state teardown", () => {
         app: "gone",
         outcome: "unchanged",
         servicesDestroyed: [],
-        volumesRemoved: false,
+        dataVolumesRemoved: false,
+        cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
+        builtImages: { removed: 0, released: 0, inUse: [] },
       });
       expect(harness.destroyCalls).toEqual([]);
       expect(harness.desiredLoads).toEqual([]);
@@ -744,15 +925,38 @@ describe("applied-state teardown", () => {
       const result = await Effect.runPromise(
         destroyAppAtRoot(root, { purgeCaches: true }).pipe(Effect.provide(harness.layer)),
       );
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       expect(harness.removalAttempts).toEqual([{ service: "leftover", containerId: "container-leftover" }]);
       expect(harness.removedVolumes).toEqual([{ store: "cache", generation: "generation-cache" }]);
       expect(result).toMatchObject({
         outcome: "destroyed",
         servicesDestroyed: ["leftover"],
-        volumesRemoved: true,
+        dataVolumesRemoved: false,
+        cacheVolumesRemoved: true,
       });
       expect(harness.evidenceRoots).toEqual([root, root, root]);
+    });
+  });
+
+  test("destroy --volumes at a missing root removes leftover data volumes through an exact provider", async () => {
+    await withTempRoot(async (parent) => {
+      // Given a missing root whose applied plan is gone and whose old data volume is still observed.
+      const root = join(parent, "gone");
+      const appliedPlan = planAt(root);
+      const harness = makeLayer({
+        appliedPlan,
+        exactVolumeTeardown: true,
+        orphans: [orphanGroup({ root, volumes: ["database", "cache"] })],
+      });
+
+      // When destroy removes volumes but does not purge caches.
+      const result = await Effect.runPromise(
+        destroyAppAtRoot(root, { volumes: true }).pipe(Effect.provide(harness.layer)),
+      );
+
+      // Then the leftover data volume goes, and the cache stays for the provider's own purge rules.
+      expect(harness.removedVolumes).toEqual([{ store: "database", generation: "generation-database" }]);
+      expect(result).toMatchObject({ outcome: "destroyed", dataVolumesRemoved: true });
     });
   });
 
@@ -768,7 +972,7 @@ describe("applied-state teardown", () => {
       );
       expect(result.outcome).toBe("destroyed");
       expect(harness.evidenceRoots).toEqual([join(alias, "gone"), root, root]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -787,7 +991,7 @@ describe("applied-state teardown", () => {
       // Then the recorded path wins over the symlink's current destination.
       expect(result.outcome).toBe("destroyed");
       expect(harness.evidenceRoots).toEqual([recorded, recorded]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
 
@@ -802,13 +1006,15 @@ describe("applied-state teardown", () => {
 
       expect(result).toEqual({
         app: appliedPlan.name,
-        outcome: "stopped",
+        outcome: "unchanged",
+        runtimeState: "running",
         servicesStopped: [],
+        containers: [],
         // This layer has no redactor, so the loader detail stays out of the reason.
         landofileEvents: { status: "skipped", reason: `the Landofile in ${root} could not be loaded` },
       });
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
-      expect(harness.appliedPlan()).toEqual(appliedPlan);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      expect(harness.appliedPlan()).toEqual(appliedPlanRecord(appliedPlan));
     });
   });
 
@@ -868,8 +1074,10 @@ describe("applied-state teardown", () => {
         app: desiredPlan.name,
         outcome: "unchanged",
         servicesDestroyed: [],
-        volumesRemoved: false,
+        dataVolumesRemoved: false,
+        cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
+        builtImages: { removed: 0, released: 0, inUse: [] },
       });
       expect(second).toEqual(first);
       expect(harness.destroyCalls).toEqual([]);
@@ -910,7 +1118,7 @@ describe("applied-state teardown", () => {
         }
 
         expect(harness.desiredLoads).toEqual(["discover"]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
@@ -927,8 +1135,10 @@ describe("applied-state teardown", () => {
         app: "applied-teardown",
         outcome: "destroyed",
         servicesDestroyed: [],
-        volumesRemoved: true,
+        dataVolumesRemoved: true,
+        cacheVolumesRemoved: false,
         snapshotsRemoved: 0,
+        builtImages: { removed: 0, released: 0, inUse: [] },
       });
       expect(harness.removedVolumes).toEqual([{ store: "database", generation: "generation-database" }]);
     });
@@ -1049,7 +1259,9 @@ describe("applied-state teardown", () => {
       });
       await Effect.runPromise(
         beginOrResumeAcceleratedStart(retainedPlan, { kind: "user", id: base.id, root: base.root }).pipe(
-          Effect.flatMap((pending) => pending.advance("apply-intent")),
+          Effect.flatMap((pending) =>
+            pending.advance("record-sessions").pipe(Effect.andThen(pending.advance("record-apply-intent"))),
+          ),
           Effect.provide(harness.layer),
         ),
       );
@@ -1082,7 +1294,9 @@ describe("applied-state teardown", () => {
       });
       await Effect.runPromise(
         beginOrResumeAcceleratedStart(retainedPlan, { kind: "user", id: base.id, root: base.root }).pipe(
-          Effect.flatMap((pending) => pending.advance("apply-intent")),
+          Effect.flatMap((pending) =>
+            pending.advance("record-sessions").pipe(Effect.andThen(pending.advance("record-apply-intent"))),
+          ),
           Effect.provide(harness.layer),
         ),
       );
@@ -1110,7 +1324,9 @@ describe("applied-state teardown", () => {
           id: oldPlan.id,
           root: oldPlan.root,
         }).pipe(
-          Effect.flatMap((pending) => pending.advance("apply-intent")),
+          Effect.flatMap((pending) =>
+            pending.advance("record-sessions").pipe(Effect.andThen(pending.advance("record-apply-intent"))),
+          ),
           Effect.provide(harness.layer),
         ),
       );
@@ -1131,7 +1347,8 @@ describe("applied-state teardown", () => {
         withResolvedCwd(root, destroyApp({ purgeCaches: true })).pipe(Effect.provide(harness.layer)),
       );
 
-      expect(result.volumesRemoved).toBe(true);
+      expect(result.cacheVolumesRemoved).toBe(true);
+      expect(result.dataVolumesRemoved).toBe(false);
       expect(harness.removedVolumes).toEqual([{ store: "cache", generation: "generation-cache" }]);
     });
   });
@@ -1170,7 +1387,8 @@ describe("applied-state teardown", () => {
 
       // Then only an explicitly purged cache is removed; global data always survives.
       expect(harness.removedVolumes).toEqual([...removed]);
-      expect(result.volumesRemoved).toBe(purgeCaches);
+      expect(result.cacheVolumesRemoved).toBe(purgeCaches);
+      expect(result.dataVolumesRemoved).toBe(false);
     });
   });
 
@@ -1208,6 +1426,48 @@ describe("applied-state teardown", () => {
     },
   );
 
+  test.each([
+    ["unscoped", false],
+    ["provider-scoped", true],
+  ] as const)(
+    "%s destroy with only leftover leaf certificates reports unchanged without provider calls",
+    async (_label, scoped) => {
+      await withTempRoot(async (root) => {
+        // Given: a first start failed after certificate preparation, so only the leaf directory exists.
+        const certsDir = makeLandoPaths({
+          userDataRoot: isolatedDataRoot,
+          userCacheRoot: join(isolatedDataRoot, "cache"),
+          userConfRoot: join(isolatedDataRoot, "conf"),
+          systemPluginRoot: join(isolatedDataRoot, "sys"),
+          env: {},
+          platform: "linux",
+        }).certsDir;
+        const ownerKey = appIdentityKey("owner", root);
+        const ownerDir = serviceCertificatesOwnerDir(certsDir, ownerKey);
+        const { certPath } = serviceCertificatePaths(certsDir, ownerKey, "web");
+        await Bun.write(certPath, "certificate\n");
+        const harness = makeLayer({});
+
+        try {
+          // When
+          const result = await Effect.runPromise(
+            withResolvedCwd(root, destroyApp(scoped ? { providerId } : {})).pipe(
+              Effect.provide(harness.layer),
+            ),
+          );
+
+          // Then: nothing is torn down, and only an unscoped destroy removes the leaf directory.
+          expect(result.outcome).toBe("unchanged");
+          expect(harness.mutationOrder).toEqual([]);
+          expect(harness.listFilters).toEqual([]);
+          expect(await Bun.file(certPath).exists()).toBe(scoped);
+        } finally {
+          await rm(ownerDir, { recursive: true, force: true });
+        }
+      });
+    },
+  );
+
   test("clears applied state only after destroy succeeds", async () => {
     await withTempRoot(async (root) => {
       const appliedPlan = planAt(root);
@@ -1221,11 +1481,13 @@ describe("applied-state teardown", () => {
 
       await Effect.runPromiseExit(withResolvedCwd(root, destroyApp()).pipe(Effect.provide(harness.layer)));
 
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
-      expect(harness.appliedPlan()).toEqual(appliedPlan);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      expect(harness.appliedPlan()).toEqual(appliedPlanRecord(appliedPlan));
     });
   });
 });
+
+import { expandBoundEnvironment } from "../_support/expand-bound-command.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { currentTestPlan } from "../current-plan.ts";
 
@@ -1235,7 +1497,8 @@ describe("Landofile events on applied-state teardown", () => {
       id: "recording",
       run: (invocation) =>
         Effect.sync(() => {
-          executed.push(invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool);
+          const command = invocation.commands[0]?.[2]?.replace(/ "[$]@"$/u, "") ?? invocation.tool;
+          executed.push(expandBoundEnvironment(command, invocation.env));
           return {
             tool: invocation.tool,
             service: invocation.service ?? "web",
@@ -1247,16 +1510,24 @@ describe("Landofile events on applied-state teardown", () => {
     });
   const eventRuntime = (executed: string[]) =>
     Layer.mergeAll(
+      BunProcessRunner.layer,
       Layer.succeed(ToolingEngine, recordingEngine(executed)),
       testEnvironmentResolverLayerFor(makeRedactionService()),
     );
+  type Notice =
+    | readonly ["message.info", string]
+    | readonly ["message.warn", string, string | undefined, Readonly<Record<string, string>> | undefined];
+
   /** Landofile-event notices only; the harness has no proxy, which destroy warns about separately. */
-  const notices = (published: ReadonlyArray<LandoEvent>) =>
-    published.flatMap((event) =>
-      (event._tag === "message.info" || event._tag === "message.warn") &&
-      event.body.startsWith("Skipping Landofile events")
-        ? [[event._tag, event.body] as const]
-        : [],
+  const notices = (published: ReadonlyArray<LandoEvent>): ReadonlyArray<Notice> =>
+    published.flatMap(
+      (event): ReadonlyArray<Notice> =>
+        (event._tag === "message.info" || event._tag === "message.warn") &&
+        event.body.startsWith("Skipping Landofile events")
+          ? event._tag === "message.warn"
+            ? [[event._tag, event.body, event.code, event.context]]
+            : [[event._tag, event.body]]
+          : [],
     );
   const teardown = (
     operation: "stop" | "destroy",
@@ -1265,10 +1536,12 @@ describe("Landofile events on applied-state teardown", () => {
     Effect.Error<ReturnType<typeof stopApp>> | Effect.Error<ReturnType<typeof destroyApp>>,
     Effect.Services<ReturnType<typeof stopApp>> | Effect.Services<ReturnType<typeof destroyApp>>
   > => (operation === "stop" ? stopApp() : destroyApp());
-  const withWeb = (plan: AppPlan): AppPlan => ({
-    ...plan,
-    services: { [web.name]: { ...web, primary: true } },
-  });
+  const withWeb = (plan: ReturnType<typeof planAt>): AppPlan =>
+    makeAppPlanFixture({
+      ...plan,
+      services: { [web.name]: makeServicePlanFixture({ ...web }) },
+      primaryService: plan.primaryService,
+    });
 
   test.each(["stop", "destroy"] as const)(
     "%s uses current parsed runtime sites without altering applied ownership",
@@ -1293,14 +1566,15 @@ describe("Landofile events on applied-state teardown", () => {
             teardown(operation).pipe(Effect.provide(Layer.merge(eventRuntime(executed), harness.layer))),
           ),
         );
+        // Interpolated data binds as quoted shell words; the escaped caller var stays literal.
         expect(executed).toEqual([
-          `echo pre-${operation}`,
-          "echo {{ event._tag }}",
-          "echo deferred-b",
-          "echo deferred-a",
+          `echo 'pre-${operation}'`,
+          "echo '{{ event._tag }}'",
+          "echo deferred-'b'",
+          "echo deferred-'a'",
         ]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
-        expect(appliedPlan.events).toBeUndefined();
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(harness.destroyCalls[0]).not.toHaveProperty("events");
         expect(appliedPlan.extensions).not.toHaveProperty("@lando/core/invocation-authority");
       });
     },
@@ -1308,7 +1582,7 @@ describe("Landofile events on applied-state teardown", () => {
 
   test.each([
     ["stop", ["pre-init", "post-init", "pre-stop", "post-stop"]],
-    ["destroy", ["pre-init", "post-init", "pre-destroy", "post-destroy"]],
+    ["destroy", ["pre-init", "post-init", "pre-destroy", "pre-stop", "post-stop", "post-destroy"]],
   ] as const)("%s runs the current Landofile's steps against the applied app", async (operation, events) => {
     await withTempRoot(async (root) => {
       // Given an applied plan read back without events and a Landofile that declares them
@@ -1321,7 +1595,7 @@ describe("Landofile events on applied-state teardown", () => {
       const harness = makeLayer({ appliedPlan, desiredPlan });
 
       // When
-      await Effect.runPromise(
+      const result = await Effect.runPromise(
         withResolvedCwd(
           root,
           teardown(operation).pipe(Effect.provide(Layer.merge(eventRuntime(executed), harness.layer))),
@@ -1330,10 +1604,69 @@ describe("Landofile events on applied-state teardown", () => {
 
       // Then every Landofile step ran, in lifecycle order, and nothing was skipped
       expect(executed).toEqual(events.map((event) => `echo ${event}`));
+      expect(result.landofileEvents).toEqual({ status: "ran" });
       expect(notices(harness.published)).toEqual([]);
-      expect(harness.destroyCalls).toEqual([appliedPlan]);
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
     });
   });
+
+  test.each([
+    ["stop", "post-stop"],
+    ["destroy", "pre-destroy"],
+  ] as const)(
+    "%s locks a volume its ephemeral %s step mounts that the applied plan lacks, with its own",
+    async (operation, event) => {
+      await withTempRoot(async (root) => {
+        // Given web mounts the data volume it was started with, and the Landofile has since added
+        // a volume whose lock key sorts below it, mounted by an ephemeral step's service
+        const volume = (store: string) => ({
+          type: "volume" as const,
+          store,
+          target: PortablePath.make(`/${store}`),
+          readOnly: false,
+        });
+        const withVolumes = (plan: ReturnType<typeof planAt>, stores: ReadonlyArray<string>): AppPlan =>
+          makeAppPlanFixture({
+            ...plan,
+            stores: stores.map((name) => ({ name, scope: "app" as const, kind: "data" as const })),
+            services: { [web.name]: makeServicePlanFixture({ ...web, mounts: stores.map(volume) }) },
+            primaryService: plan.primaryService,
+          });
+        const appliedPlan = withVolumes(planAt(root), ["data"]);
+        const desiredPlan = withProjectEvents(withVolumes(planAt(root), ["aaa", "data"]), {
+          [event]: [{ cmd: "cleanup", service: String(web.name), ephemeral: true }],
+        });
+        const ephemeralRuns: string[][] = [];
+        const harness = makeLayer({ appliedPlan, desiredPlan, ephemeralRuns });
+        const runtime = Layer.mergeAll(
+          eventRuntime([]),
+          Layer.succeed(
+            BuildOrchestrator,
+            BuildOrchestrator.of({
+              build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
+              buildApp: () => Effect.void,
+            }),
+          ),
+          Layer.succeed(HostMountPoints, HostMountPoints.of({ prepare: () => Effect.void })),
+        );
+
+        // When
+        const result = await Effect.runPromise(
+          withResolvedCwd(
+            root,
+            teardown(operation).pipe(Effect.provide(Layer.merge(runtime, harness.layer))),
+          ),
+        );
+
+        // Then the one-off ran with both volumes already locked, rather than dying on lock order
+        expect(result.landofileEvents).toEqual({ status: "ran" });
+        expect(ephemeralRuns).toHaveLength(1);
+        expect(ephemeralRuns[0]).toHaveLength(2);
+        expect(ephemeralRuns[0]?.some((key) => key.includes("aaa"))).toBe(true);
+        expect(ephemeralRuns[0]?.some((key) => key.includes("data"))).toBe(true);
+      });
+    },
+  );
 
   test.each(["stop", "destroy"] as const)(
     "%s runs a task: step whose tooling comes from the current Landofile, before the provider teardown",
@@ -1358,29 +1691,71 @@ describe("Landofile events on applied-state teardown", () => {
 
         // Then
         expect(executed).toEqual(["echo teardown"]);
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
 
   test.each(["stop", "destroy"] as const)(
-    "%s reports in its result that Landofile events ran",
+    "%s completes teardown and reports a failed post-step",
     async (operation) => {
       await withTempRoot(async (root) => {
         // Given
         const appliedPlan = withWeb(planAt(root));
-        const harness = makeLayer({ appliedPlan, desiredPlan: appliedPlan });
+        const event = `post-${operation}` as const;
+        const desiredPlan = withProjectEvents(appliedPlan, {
+          [event]: [{ service: ":host", cmd: "exit 7" }],
+        });
+        const harness = makeLayer({ appliedPlan, desiredPlan });
+        const executed: string[] = [];
+        const shell = Layer.succeed(ShellRunner, {
+          exec: (command) =>
+            Effect.suspend(() => {
+              executed.push(command);
+              return Effect.fail(
+                new ShellExecError({
+                  message: "Fixture command failed",
+                  command,
+                  exitCode: 7,
+                  remediation: "Inspect the fixture command.",
+                }),
+              );
+            }),
+          run: () => Effect.die("Unexpected shell run"),
+          runScript: () => Effect.die("Unexpected script"),
+          interactive: () => Effect.die("Unexpected interactive shell"),
+        });
 
         // When
         const result = await Effect.runPromise(
           withResolvedCwd(
             root,
-            teardown(operation).pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+            teardown(operation).pipe(
+              Effect.provide(
+                Layer.mergeAll(eventRuntime([]), harness.layer, shell, approvedToolingFixture(root)),
+              ),
+            ),
           ),
         );
 
         // Then
-        expect(result.landofileEvents).toEqual({ status: "ran" });
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(executed).toEqual(["exit 7"]);
+        const outcome = result.landofileEvents;
+        expect(outcome).toEqual({
+          status: "failed",
+          event,
+          stepFailure: {
+            _tag: "LandofileEventStepFailedError",
+            message: expect.stringMatching(/\S/u),
+            remediation: expect.stringMatching(/\S/u),
+          },
+        });
+        expect(
+          harness.published.filter(
+            (notice) => notice._tag === "message.warn" && notice.code === "LANDO_EVENT_STEP_FAILED",
+          ),
+        ).toMatchObject([{ context: { event, error: "LandofileEventStepFailedError" } }]);
       });
     },
   );
@@ -1407,10 +1782,15 @@ describe("Landofile events on applied-state teardown", () => {
         expect(executed).toEqual([]);
         const reason = `the Landofile in ${root} could not be loaded. The current Landofile is invalid`;
         expect(notices(harness.published)).toEqual([
-          ["message.warn", `Skipping Landofile events for applied-teardown: ${reason}.`],
+          [
+            "message.warn",
+            `Skipping Landofile events for applied-teardown: ${reason}.`,
+            "LANDO_EVENTS_SKIPPED",
+            { app: String(appliedPlan.id), reason },
+          ],
         ]);
         expect(result.landofileEvents).toEqual({ status: "skipped", reason });
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
       });
     },
   );
@@ -1432,7 +1812,7 @@ describe("Landofile events on applied-state teardown", () => {
         );
         // Then
         expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
-        expect(harness.destroyCalls).toEqual([appliedPlan]);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
         expect(result.landofileEvents).toEqual({
           status: "skipped",
           reason: expect.stringContaining(`Both ${join(root, ".lando.yml")} and ${join(root, ".lando.ts")}`),
@@ -1519,6 +1899,420 @@ describe("Landofile events on applied-state teardown", () => {
     test("does not gate a destroy that keeps data", async () => {
       await withTempRoot(async (root) => {
         const { harness, exit } = run(root, {});
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+  });
+
+  test("destroy publishes the typed stop events between its own", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const harness = makeLayer({ appliedPlan, desiredPlan: withProjectEvents(appliedPlan, {}) });
+      await Effect.runPromise(
+        withResolvedCwd(
+          root,
+          destroyApp().pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+        ),
+      );
+      expect(
+        harness.published
+          .map((event) => event._tag)
+          .filter((tag) => ["pre-destroy", "pre-stop", "post-stop", "post-destroy"].includes(tag)),
+      ).toEqual(["pre-destroy", "pre-stop", "post-stop", "post-destroy"]);
+    });
+  });
+
+  test("destroy reports a failed post-stop step and still completes", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "post-stop": [{ cmd: "cleanup", service: String(web.name) }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan });
+      const failing = ToolingEngine.of({
+        id: "failing",
+        run: (invocation) =>
+          Effect.succeed({
+            tool: invocation.tool,
+            service: invocation.service ?? "web",
+            exitCode: 3,
+            stdout: "",
+            stderr: "",
+          }),
+      });
+      const result = await Effect.runPromise(
+        withResolvedCwd(
+          root,
+          destroyApp().pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                BunProcessRunner.layer,
+                Layer.succeed(ToolingEngine, failing),
+                testEnvironmentResolverLayerFor(makeRedactionService()),
+                harness.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(result.outcome).toBe("destroyed");
+      expect(result.landofileEvents).toMatchObject({ status: "failed", event: "post-stop" });
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+    });
+  });
+
+  test("destroy reports failed post-stop and post-destroy steps together", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "post-stop": [{ cmd: "cleanup", service: String(web.name) }],
+        "post-destroy": [{ cmd: "notify", service: String(web.name) }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan });
+      const failing = ToolingEngine.of({
+        id: "failing",
+        run: (invocation) =>
+          Effect.succeed({
+            tool: invocation.tool,
+            service: invocation.service ?? "web",
+            exitCode: 3,
+            stdout: "",
+            stderr: "",
+          }),
+      });
+      const result = await Effect.runPromise(
+        withResolvedCwd(
+          root,
+          destroyApp().pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                BunProcessRunner.layer,
+                Layer.succeed(ToolingEngine, failing),
+                testEnvironmentResolverLayerFor(makeRedactionService()),
+                harness.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(result.outcome).toBe("destroyed");
+      expect(result.landofileEvents).toMatchObject({
+        status: "failed",
+        event: "post-stop",
+        stepFailure: { _tag: "LandofileEventStepFailedError" },
+        additionalFailures: [
+          { event: "post-destroy", stepFailure: { _tag: "LandofileEventStepFailedError" } },
+        ],
+      });
+      expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+    });
+  });
+
+  test("a failed pre-stop step fails destroy before anything is torn down", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "pre-stop": [{ cmd: "backup", service: String(web.name) }],
+        "post-stop": [{ cmd: "after-stop", service: ":host" }],
+        "post-destroy": [{ cmd: "after-destroy", service: ":host" }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const executed: string[] = [];
+      const failing = ToolingEngine.of({
+        id: "failing",
+        run: (invocation) =>
+          Effect.sync(() => {
+            executed.push(invocation.tool);
+            return {
+              tool: invocation.tool,
+              service: invocation.service ?? "web",
+              exitCode: 3,
+              stdout: "",
+              stderr: "",
+            };
+          }),
+      });
+      const outcome = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true, yes: true }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                BunProcessRunner.layer,
+                Layer.succeed(ToolingEngine, failing),
+                testEnvironmentResolverLayerFor(makeRedactionService()),
+                harness.layer,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(Exit.isFailure(outcome)).toBe(true);
+      if (Exit.isFailure(outcome))
+        expect(Cause.squash(outcome.cause)).toMatchObject({
+          _tag: "LandofileEventStepFailedError",
+          event: "pre-stop",
+        });
+      expect(executed).toEqual(["pre-stop"]);
+      expect(harness.destroyCalls).toEqual([]);
+      const tags = harness.published.map((event) => event._tag);
+      expect(tags).toContain("pre-stop");
+      expect(tags).not.toContain("post-stop");
+      expect(tags).not.toContain("post-destroy");
+    });
+  });
+
+  test.each([
+    ["an already stopped app", false],
+    ["an idle runtime", true],
+  ] as const)(
+    "destroy -y of %s skips container stop steps with a warning and completes",
+    async (_, idleRuntime) => {
+      await withTempRoot(async (root) => {
+        const executed: string[] = [];
+        const appliedPlan = withWeb(planAt(root));
+        const desiredPlan = withProjectEvents(appliedPlan, {
+          "pre-destroy": [{ cmd: "backup", service: String(web.name) }],
+          "pre-stop": [{ cmd: "flush", service: String(web.name) }],
+        });
+        const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "exited", idleRuntime });
+        const result = await Effect.runPromise(
+          withResolvedCwd(
+            root,
+            destroyApp({ volumes: true, yes: true }).pipe(
+              Effect.provide(Layer.merge(eventRuntime(executed), harness.layer)),
+            ),
+          ),
+        );
+        expect(result.outcome).toBe("destroyed");
+        expect(executed).toEqual([]);
+        expect(
+          harness.published.flatMap((event) =>
+            event._tag === "message.warn" && event.code === "LANDO_EVENT_STEP_SKIPPED"
+              ? [event.context?.event]
+              : [],
+          ),
+        ).toEqual(["pre-destroy", "pre-stop"]);
+        expect(harness.runtimePreparations()).toBe(idleRuntime ? 1 : 0);
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      });
+    },
+  );
+
+  test("destroy --volumes asks before skipping a pre-stop step whose service is down", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "pre-stop": [{ cmd: "backup", service: String(web.name) }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "exited" });
+      const outcome = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true }).pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+        ),
+      );
+      expect(Exit.isFailure(outcome)).toBe(true);
+      if (Exit.isFailure(outcome))
+        expect((Cause.squash(outcome.cause) as LandofileEventsSkippedError).reason).toBe(
+          `events.pre-stop[0] needs service ${web.name}, which is not running`,
+        );
+      expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
+  test("destroy --volumes names a pre-destroy step's missing service without suggesting a start", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "pre-destroy": [{ cmd: "backup", service: "nosuch" }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const outcome = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true }).pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+        ),
+      );
+      expect(Exit.isFailure(outcome)).toBe(true);
+      if (Exit.isFailure(outcome))
+        expect(Cause.squash(outcome.cause)).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: "events.pre-destroy[0] needs service nosuch, but this app has no such service",
+          remediation: `Change events.pre-destroy[0].service to one of: ${web.name}. Or rerun with --yes to remove the data without them.`,
+        });
+      expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
+  test("destroy --volumes resolves a templated service before asking about a skipped step", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+        "pre-destroy": [
+          { cmd: "backup", service: `{{ event.app.kind == "user" ? "${web.name}" : "other" }}` },
+        ],
+        "pre-stop": [{ cmd: "flush", service: "{{ event.scope }}", ephemeral: true }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const outcome = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true }).pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+        ),
+      );
+      expect(Exit.isFailure(outcome)).toBe(true);
+      if (Exit.isFailure(outcome))
+        expect(Cause.squash(outcome.cause)).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: "events.pre-stop[0] needs service app, but this app has no such service",
+        });
+      expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
+  describe("destroy --volumes with a pre-stop step whose service cannot be resolved", () => {
+    const destroy = async (root: string, yes: boolean) => {
+      const executed: string[] = [];
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+        "pre-stop": [
+          { cmd: "bad", service: "{{ event.nope }}" },
+          { cmd: "backup", service: String(web.name) },
+        ],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const exit = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true, yes }).pipe(
+            Effect.provide(Layer.merge(eventRuntime(executed), harness.layer)),
+          ),
+        ),
+      );
+      return { executed, exit, harness };
+    };
+
+    test("asks first and changes nothing", async () => {
+      await withTempRoot(async (root) => {
+        const { executed, exit, harness } = await destroy(root, false);
+        expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: "Lando can't tell which service events.pre-stop[0] runs in: event.nope is not available",
+          remediation: `Change events.pre-stop[0].service to one of: ${web.name}, ":host", or to an expression Lando can resolve when pre-stop runs. Or rerun with --yes to remove the data without them.`,
+        });
+        expect(executed).toEqual([]);
+        expect(harness.destroyCalls).toEqual([]);
+      });
+    });
+
+    test("redacts the reason it asks with", async () => {
+      await withTempRoot(async (root) => {
+        const base = withWeb(planAt(root));
+        const secret = { ...web, environment: { DB_PASSWORD: "hunter2secret" } };
+        const appliedPlan = { ...base, services: { [web.name]: secret } };
+        const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+          "pre-stop": [{ cmd: "backup", service: "{{ event.hunter2secret }}" }],
+        });
+        const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+        const error = await Effect.runPromise(
+          withResolvedCwd(root, destroyApp({ volumes: true })).pipe(
+            Effect.provide(Layer.merge(eventRuntime([]), harness.layer)),
+            Effect.flip,
+          ),
+        );
+        expect(error).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: expect.stringContaining("Lando can't tell which service events.pre-stop[0] runs in"),
+        });
+        expect(JSON.stringify(error)).not.toContain("hunter2secret");
+      });
+    });
+
+    test("skips only that step under --yes", async () => {
+      await withTempRoot(async (root) => {
+        const { executed, exit, harness } = await destroy(root, true);
+        expect(Exit.isSuccess(exit)).toBe(true);
+        expect(executed).toEqual(["backup"]);
+        expect(
+          harness.published.flatMap((event) =>
+            event._tag === "message.warn" && event.code === "LANDO_EVENT_STEP_SKIPPED" ? [event.context] : [],
+          ),
+        ).toMatchObject([{ event: "pre-stop", index: "0", status: "unresolved-service" }]);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+  });
+
+  describe("destroy that removes data while a pre-destroy step's service is down", () => {
+    const run = (
+      root: string,
+      options: { readonly volumes?: boolean; readonly yes?: boolean },
+      inspectStatus: "running" | "exited",
+      executed: string[] = [],
+    ) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = withProjectEvents(appliedPlan, {
+        "pre-destroy": [{ cmd: "backup", service: String(web.name) }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus });
+      return {
+        harness,
+        exit: Effect.runPromiseExit(
+          withResolvedCwd(
+            root,
+            destroyApp(options).pipe(Effect.provide(Layer.merge(eventRuntime(executed), harness.layer))),
+          ),
+        ),
+      };
+    };
+
+    test("fails closed without --yes and names the step and service", async () => {
+      await withTempRoot(async (root) => {
+        const { harness, exit } = run(root, { volumes: true }, "exited");
+        const outcome = await exit;
+        expect(Exit.isFailure(outcome)).toBe(true);
+        if (Exit.isFailure(outcome)) {
+          const error = Cause.squash(outcome.cause);
+          expect(error).toBeInstanceOf(LandofileEventsSkippedError);
+          expect((error as LandofileEventsSkippedError).reason).toBe(
+            `events.pre-destroy[0] needs service ${web.name}, which is not running`,
+          );
+          expect((error as LandofileEventsSkippedError).remediation).toContain("lando start");
+        }
+        expect(harness.destroyCalls).toEqual([]);
+      });
+    });
+
+    test("skips the step with a warning under --yes", async () => {
+      await withTempRoot(async (root) => {
+        const executed: string[] = [];
+        const { harness, exit } = run(root, { volumes: true, yes: true }, "exited", executed);
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(executed).toEqual([]);
+        expect(
+          harness.published.filter(
+            (event) => event._tag === "message.warn" && event.code === "LANDO_EVENT_STEP_SKIPPED",
+          ),
+        ).toHaveLength(1);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+
+    test("runs the step and does not ask when the service is running", async () => {
+      await withTempRoot(async (root) => {
+        const executed: string[] = [];
+        const { harness, exit } = run(root, { volumes: true }, "running", executed);
+        expect(Exit.isSuccess(await exit)).toBe(true);
+        expect(executed).toEqual(["backup"]);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+
+    test("does not gate a destroy that keeps data", async () => {
+      await withTempRoot(async (root) => {
+        const { harness, exit } = run(root, {}, "exited");
         expect(Exit.isSuccess(await exit)).toBe(true);
         expect(harness.destroyCalls).toHaveLength(1);
       });

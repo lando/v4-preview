@@ -3,62 +3,92 @@ id: file-sync-excludes
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, file-sync, excludes, setup]
+tags: [docs, file-sync, excludes, setup]
 ---
 
 # Exclude paths from the app mount and other binds
 
-Services with an app mount get their own empty `node_modules`, `vendor`, and `tmp` directories. Dependencies installed there through Lando tooling live in the service, not on the host. With accelerated file sync, those directories are also excluded from synchronization. The bundled accelerated path currently supports the managed `lando` provider on native Windows; other hosts and providers keep their ordinary mount behavior. Use `includes` to keep a default-excluded path on the host instead.
+A service's app mount shows your whole project unless something excludes a path. A service's excludes are the ones its service type declares plus the ones you write. An excluded directory is an empty volume that belongs to the service, so what the service writes there stays in the service, not on your host. The same Landofile produces the same mounts on Linux, macOS, and Windows.
+
+| Service type | Excluded by the service type |
+| --- | --- |
+| Node, including a Node service on your own image | `node_modules`, plus `<packageRoot>/node_modules` when `packageRoot` is a nested directory. Nothing with Yarn Plug'n'Play. |
+| Ruby | `.bundle` and `vendor/bundle` |
+| Python | `__pycache__` and `.venv` |
+| PHP, `compose`, static, nginx, Apache, Tomcat, .NET, Go, `lando` | Nothing |
+
+Composer's `vendor/` is project content. It's part of the app mount, so Composer installs into your project directory. Your editor, PHPStan or Psalm, and coding agents read the same packages PHP does, and every service that mounts the app shares them: `appserver`, a queue worker, a scheduler. `tmp/` is ordinary project content too.
+
+On macOS and Windows, accelerated file sync leaves each excluded directory out of synchronization and copies the rest of the project, `vendor/` included. Its one fixed ignore is `.git`; see [Keep Git metadata available](#keep-git-metadata-available).
 
 ## Add your own excludes
 
-Add per-service patterns under `services.<name>.appMount.excludes` in your Landofile. Your patterns are appended after the defaults. Duplicates are removed.
+Add per-service patterns under `services.<name>.appMount.excludes` in your Landofile. Your patterns are appended after the service type's. Duplicates are removed.
 
-If a path must stay on the host even though a default or a preset excludes it, add it to `services.<name>.appMount.includes`. An include that names the exclude, such as `vendor`, keeps all of `vendor/` on the host. A deeper path, such as `vendor/acme/sdk`, keeps only that directory on the host while the rest of `vendor/` stays in the service. Includes are literal paths relative to the mount: an absolute path, `..`, or a glob character fails `lando app:config:lint`.
+If a path must stay on the host even though the service type excludes it, add it to `services.<name>.appMount.includes`. An include that names the exclude, such as `node_modules` on a Node service, keeps all of that directory on the host. A deeper path, such as `node_modules/@acme/ui`, keeps only that directory on the host while the rest of `node_modules/` stays in the service. Includes are literal paths relative to the mount: an absolute path, `..`, or a glob character fails `lando app:config:lint`.
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     appMount:
       target: /app
       excludes:
         - dist
         - coverage
       includes:
-        - vendor
+        - node_modules
 ```
+
+This service owns `dist` and `coverage` and uses the `node_modules` in your project directory.
 
 From the app directory, run `lando app:config:lint --format=json`, then `lando start` to apply the changed mounts. Check the affected path inside the service; the [verification commands below](#verify) distinguish a fresh overlay from a host-backed directory.
 
+To give one service its own `vendor`, exclude it there:
+
+```yaml
+primary: app
+services:
+  app:
+    type: "php:8.4"
+    appMount:
+      target: /app
+      excludes:
+        - vendor
+```
+
+That service's `vendor` starts empty and is invisible to your host and to other services, so run its dependency install inside it.
+
 Lando 3's `!vendor` spelling is not accepted; `includes` is the one way to keep a path. The Lando 3 translator rewrites `!vendor` and deeper entries like `!vendor/acme` into `includes` for you.
 
-An authored `appMount` block needs `target`, the container path of the app mount. `/app` keeps the default. A different path moves the mount, and on Lando service types the working directory, `LANDO_APP_ROOT`, `LANDO_PROJECT_MOUNT`, and a relative `webroot` follow it. When you only move the mount, write `appMount: /site`; it means the same as a block with just `target: /site`. Use the block form when you need `excludes`, `includes`, or `readOnly`. The path must be absolute.
+An authored `appMount` block needs `target`, the container path of the app mount. `/app` keeps the default. A different path moves the mount, and on Lando service types the working directory, `LANDO_APP_ROOT`, `LANDO_PROJECT_MOUNT`, and a relative `webroot` follow it. When you only move the mount, write `appMount: /site`; it means the same as a block with just `target: /site`. Use the block form when you need `excludes`, `includes`, `readOnly`, or `accelerate`. The path must be absolute.
 
-Set `appMount: false` when a service does not use your app's code. Lando mounts no app source and sets no `LANDO_APP_ROOT`, `LANDO_PROJECT_MOUNT`, or `LANDO_WEBROOT`. The container starts in the image's own working directory unless you set `workingDirectory`. On webroot-serving types (`php`, `nginx`, `apache`, `static`, `tomcat`), a relative or omitted `webroot` fails planning: set an absolute container path or remove `appMount: false`. An absolute `webroot` such as `/var/www/html` serves content the image provides. Data stores already skip the app mount. An authored `mounts:` entry whose target is the app mount path replaces Lando's app mount instead.
+`accelerate: false` keeps the app mount as an ordinary bind, with no sync session, where Lando would otherwise accelerate it. Excluded directories still get the same overlays; files that have no overlay, including `.git`, remain visible through the bind. Omitting it, or `accelerate: true`, lets Lando accelerate the mount automatically where the host supports it. A Landofile never names a sync engine; see [Accelerate Windows project files with Mutagen](./file-sync-mutagen.mdx#keep-an-app-mount-as-an-ordinary-bind).
+
+Set `appMount: false` when a service does not use your app's code. Lando mounts no app source and sets no `LANDO_APP_ROOT`, `LANDO_PROJECT_MOUNT`, or `LANDO_WEBROOT`. The container starts in the image's own working directory unless you set `working_dir`. On webroot-serving types (`php`, `nginx`, `apache`, `static`, `tomcat`), a relative or omitted `webroot` fails planning: set an absolute container path or remove `appMount: false`. A [Tomcat](../services/tomcat.mdx) service on a custom `image:` or `build.context` is the exception: leave `webroot` out, because nothing would use it. An absolute `webroot` such as `/var/www/html` serves content the image provides. Data stores already skip the app mount. An authored `mounts:` entry whose target is the app mount path replaces Lando's app mount instead.
 
 ## Mount a host directory inside an excluded one
 
 Lando mounts every path a service gets from the shallowest to the deepest, so a deeper path always shows through the one above it. To put a host directory inside an excluded directory, mount it at its own path:
 
 ```yaml
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     mounts:
       - source: ./packages/ui
         target: /app/node_modules/@acme/ui
 ```
 
-`/app/node_modules` stays the service's own volume, and `/app/node_modules/@acme/ui` is your host's `packages/ui`. A mount at exactly an excluded path, such as `target: /app/vendor`, replaces that overlay instead of nesting inside it.
+`/app/node_modules` stays the service's own volume, and `/app/node_modules/@acme/ui` is your host's `packages/ui`. A mount at exactly an excluded path, such as `target: /app/node_modules`, replaces that overlay instead of nesting inside it.
 
 Each path takes one mount. Two entries from `mounts:`, `storage:`, and `tmpfs:` at the same path fail `lando app:config:lint`, which names both. A Compose `volumes:` entry or `configs:` grant at a path that `mounts:`, `storage:`, or `tmpfs:` already uses is dropped in their favor; two Compose entries at one path fail lint, as they would in Compose.
 
 ## Exclude paths from other bind mounts
 
-A host bind under `mounts:` takes the same `excludes` and `includes` as the app mount. It starts without the default excludes, so list every path you want the service to own:
+A host bind under `mounts:` takes the same `excludes` and `includes` as the app mount. Service types declare excludes only for the app mount, so list every path you want the service to own:
 
 ```yaml
 services:
@@ -74,23 +104,56 @@ services:
 
 `/tools/node_modules` becomes a volume that belongs to the `tools` service. `excludes` and `includes` work only on host binds; on a `volume` or `tmpfs` mount, lint fails.
 
-## Framework presets
+## Keep a framework directory on the host
 
-Some service types add their own excludes on top of the defaults. Python adds `__pycache__`. Ruby adds `.bundle`. Merged order is defaults, then service-type presets, then your excludes.
+To keep a directory on the host that the service type excludes, such as Ruby's `vendor/bundle`, name it in `includes`. Merged order is the service type's excludes, then yours. Stock Python uses an app-scoped dependency environment for `.venv` instead of an exclude shadow. Compatible services share it. Adding `appMount.includes: [.venv]` opts out and exposes the host tree, which may not run in the container. See [Python services](../services/python.mdx).
 
-## How an exclude works
+Excludes create volume overlays at literal paths relative to the mount target; they do not create overlays for nested directories with the same name. Add `backend/.venv` to give that path its own overlay. With accelerated sync, Mutagen treats a name without `/`, such as `.venv`, as an ignore at every directory depth, so nested venvs are excluded from synchronization even without their own overlay. Use literal paths rather than globs for predictable behavior across mount modes.
 
-An excluded directory gets an empty volume overlay, one per service, so two services never share an excluded directory. When a second service needs the same `vendor/` or `node_modules/`, include it on both.
+## Choose between a directory overlay and a shared volume
 
-A volume you mount yourself inside the app mount works the same way, so `storage: [/app/node_modules]` and `excludes: [node_modules]` give the same result. Use `storage` when you want to name the volume or share it across services with `scope: app`. A `tmpfs` mount at the same path, under `mounts:` or the service's `tmpfs:` list, is the throwaway version: it replaces the overlay with an in-memory directory that starts empty every time the container starts.
+An excluded directory gets an empty volume overlay, one per service, so two services never share an excluded directory. When a second service needs the same `node_modules/`, include it on both.
 
-An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file mounts as-is. An accelerated file-sync session still leaves it out, along with every other path mounted beneath the app mount, including nested binds.
+When Lando creates a fresh overlay volume for a non-root service, it initializes the volume for the service's effective user before starting the container, including on Docker and when the image already has a root-owned directory at that path. Any files the image copies into the fresh volume stay in place under the service's user, so a service running as `user: node`, a `type: compose` service with `user: "1001"`, or an image whose own `USER` is non-root can write to its excluded directories without a `chown` step. Existing volumes keep their current ownership until you remove them.
 
-## Git
+`storage: [/app/node_modules]` and `excludes: [node_modules]` both mount a volume over the host directory, but they use different volumes. Use `storage` when you want to name the volume or share it across services with `scope: app`. A `tmpfs` mount at the same path, under `mounts:` or the service's `tmpfs:` list, is the throwaway version: it replaces the overlay with an in-memory directory that starts empty every time the container starts.
 
-Accelerated app mounts exclude `.git` from sync by default. On native Linux mounts, Lando does not hide `.git`, so the container sees the directory. `git status`, `git log`, and anything that shells out to git work at `/app` there. If you need `.git` in an accelerated app mount, `includes: [.git]` turns the exclusion off; synchronizing a large repository can be slow.
+If you replace an app-mount overlay with a different data volume at the same path, the next `lando start`, `lando restart`, or `lando rebuild` warns once and names both volumes. Lando leaves the old volume untouched and doesn't copy its contents into the replacement. For example, if you switch a Ruby service's `/app/vendor/bundle` to an app-scoped volume, reinstall any missing gems there unless your build already does that.
 
-In a `git worktree`, `.git` is a one-line file that points at the main checkout's `.git` directory. On Linux, Lando mounts that directory into the container at the same path, so git works in the worktree too. Inside the container, `git worktree list` shows the worktree as `prunable` because the container can't see the worktree folder at its host path, and a plain `git worktree prune` there drops the worktree's entry. Prune from the host. `git gc` is safe: it only prunes worktrees idle for months. A checkout that is itself a git submodule is different: its git config pins the working tree to the host path, so git stays a host-side tool there.
+With `--format=json`, look for `LANDO_DATA_VOLUME_NOT_CARRIED` in `warnings`. Its `context` identifies the `service`, the `target` path, and the old volume as `store`.
+
+An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out. The session also leaves out every other path mounted beneath the app mount, including nested binds.
+
+The two kinds of path match at different depths. An excluded name such as `node_modules`, like the default `.git`, stays out of sync in every folder. A mounted path stays out only where it is mounted: with a volume at `/app/data`, the host's `data/` folder doesn't sync, but `src/data/` does.
+
+Overlays and sync exclusions are two different things. Overlays decide what the container sees at each directory. Exclusion patterns decide what the engine copies. Every eligible accelerated engine must support exclusion patterns and `two-way-safe` synchronization; Lando does not substitute overlays for transport filtering. If automatic selection finds no compatible engine, it uses ordinary binds with directory overlays instead. Those binds do not hide excluded files or `.git`. An explicitly named incompatible engine fails selection rather than weakening exclusions.
+
+## When a directory moves back to the app mount
+
+When a service will see app-mount contents where it had its own volume, the next `lando start`, `lando restart`, or `lando rebuild` warns once. That happens after you remove an entry from `excludes` or add one to `includes`. It also happens once after an upgrade for an app that an earlier Lando release started with `vendor` or `tmp` volumes it no longer creates.
+
+The warning names the service, the path (such as `/app/vendor`), and the volume. Lando leaves that volume untouched and does not copy its contents to your project, so the directory holds whatever your host has there. Once you no longer need the volume, [remove it with `lando storage:prune`](../cli/storage.mdx#remove-volumes-your-landofile-no-longer-uses).
+
+Whether the directory moves to the app mount or to another volume, the warning tells you to rerun the dependency install, such as `lando composer install`, unless the service has `build.app` or `build.prepare` steps. Those steps run again when Lando replaces the container.
+
+With `--format=json`, the warning is in `warnings` with code `LANDO_VOLUME_REPLACED_BY_APP_MOUNT`. Its `context` holds the `service`, the `target` path, and the volume as `store`, and the rerun advice, when it applies, is the entry's `remediation`.
+
+## Keep Git metadata available
+
+Accelerated app mounts exclude `.git` from sync by default. On ordinary bind mounts, whether from a provider that needs no acceleration, an opt-out, or no compatible engine, Lando does not hide `.git`, so the container sees the directory. `git status`, `git log`, and anything that shells out to git work at `/app` there. If you need `.git` with Mutagen, `includes: [.git]` turns the exclusion off; synchronizing a large repository can be slow.
+
+Git works as whichever user runs it, including root. Git normally refuses a repository that belongs to someone else, so Lando tells it, through `GIT_CONFIG_*` variables in the container, that the app mount is safe. Any `GIT_CONFIG_*` settings of your own in `environment` or `env_file` still apply. Lando trusts only the app mount, not other repositories in the container.
+
+Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well and leaves the worktree's own `.git` file as it is. It does this only when the main checkout lists your app folder as one of its worktrees, which `git worktree add` takes care of. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` works in a worktree as well: the `.git` directory is mounted rather than synced, so its size doesn't matter.
+
+A few things behave differently inside the container:
+
+- `git worktree list` marks the worktree as `prunable`, because the container can't see its host path. Don't run `git worktree prune` there: it drops the worktree's entry. Prune from the host. `git gc` is safe, since it only prunes worktrees idle for months.
+- A worktree you added with `--relative-paths` needs Git 2.48 or newer in the container, and so does its main checkout. Older versions stop with `unknown repository extension found: relativeworktrees`.
+- Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`.
+- If you moved the worktree's folder without `git worktree move`, git fails in the container and `lando start` warns, naming the repository. If it's the right one, run `git worktree repair` in the folder on the host, then `lando start` again.
+- In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have. Do the same in a worktree of a submodule, because Lando doesn't mount a repository that sits inside another one.
+- A checkout made with `git init --separate-git-dir` or `git clone --separate-git-dir` needs its Git directory mounted at the same path. On Linux and macOS, add `mounts: ["/home/you/git/shop.git:/home/you/git/shop.git"]` to the service. Lando asks you to approve it, because the directory is outside your app.
 
 ## Verify
 
@@ -108,7 +171,7 @@ lando exec app -- ls -A /app/node_modules
 lando exec app -- git -C /app status --short
 ```
 
-The first prints nothing on a fresh service. The second works with a native Linux app mount; with accelerated sync and the default `.git` exclusion, it fails with `not a git repository`.
+The first prints nothing on a fresh service. The second works with an ordinary app mount; with Mutagen and the default `.git` exclusion, it fails with `not a git repository`.
 
 To see the planned layout without starting anything, refresh the plan and read `lando info --format=json`:
 
@@ -118,6 +181,10 @@ lando info --format=json
 ```
 
 Each entry under `services[].mounts` has a `type` (`bind`, `volume`, or `tmpfs`) and a `target`, listed shallowest first, plus a `provenance` that says why it is there: `authored` for your Landofile, `service` for the service type, `derived` for an excluded directory's volume or a nested include. Before `lando start`, its `observation` is `unknown`.
+
+In the same JSON result, `fileSync.planned.services[]` explains each service's project-file policy. An ordinary app mount reports `exclusions.kind: directory-overlays`, an empty `patterns` array, and the derived overlay paths in `overlays`. An accelerated app mount reports `transport-patterns` and its exact planned filters. `hostBackedIncludes` records both exact includes, such as `node_modules`, and nested ones, such as `vendor/acme/sdk`, with their host `source` and container `target`.
+
+Compare `fileSync.planned` with `fileSync.applied` when applied evidence exists. `pendingChange` reports whether those snapshots differ, not whether synchronization is healthy. Older plans without recorded policy reasons report `unknown`. See [Inspect the project-file policy](./file-sync-mutagen.mdx#inspect-the-project-file-policy).
 
 Lint the excludes before you start. The check reads the Landofile. It does not boot a sync session.
 
@@ -129,7 +196,139 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"excludes\":\\s*\\[\\s*\"dist\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"includes\":\\s*\\[\\s*\"vendor\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"includes\":\\s*\\[\\s*\"node_modules\"" } }} />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando info --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"directory-overlays\",\\s*\"patterns\":\\s*\\[\\s*\\]" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"volume\",\\s*\"target\":\\s*\"/app/dist\",[^}]*\"provenance\":\\s*\"derived\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"hostBackedIncludes\":\\s*\\[\\s*\\{\\s*\"source\":\\s*\"[^\"]*node_modules\",\\s*\"target\":\\s*\"/app/node_modules\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"type\":\\s*\"volume\",\\s*\"target\":\\s*\"/app/node_modules\"" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="default-app-mount" render>
+    <Step name="plan-node-excludes">
+      <UseFixture name="default-app-mount" />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando info --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"volume\",\\s*\"target\":\\s*\"/app/node_modules\",[^}]*\"provenance\":\\s*\"derived\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/tmp\"" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/vendor\"" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="no-presets" render>
+    <Step name="plan-php-and-compose">
+      <UseFixture name="no-presets" />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando info --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"appserver\"[\\s\\S]*\"service\":\\s*\"worker\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/(vendor|node_modules|tmp)\"" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"overlays\":\\s*\\[\\s*\"" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="vendor-shadow" render>
+    <Step name="plan-vendor-exclude">
+      <UseFixture name="vendor-shadow" />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando info --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"volume\",\\s*\"target\":\\s*\"/app/vendor\",[^}]*\"provenance\":\\s*\"derived\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/(node_modules|tmp)\"" } } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="shadow-removal-notice" timeout={120000} render={false} reason="Removing an applied vendor exclude warns once that the old volume stays and nothing is copied">
+    <Step name="apply-vendor-shadow">
+      <UseFixture name="vendor-shadow" />
+      <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />
+    </Step>
+    <Step name="remove-the-exclude">
+      <Run command="lando app:config:unset services.app.appMount.excludes" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_VOLUME_REPLACED_BY_APP_MOUNT\",\\s*\"message\":\\s*\"Service app will see app-mount contents at /app/vendor instead of volume [^\"]*vendor[^\"]*untouched and did not copy its contents to the host[.]\",\\s*\"remediation\":\\s*\"Rerun the dependency install or other setup the service needs there[.]\",\\s*\"context\":\\s*\\{\\s*\"service\":\\s*\"app\",\\s*\"target\":\\s*\"/app/vendor\",\\s*\"store\":\\s*\"[^\"]*vendor[^\"]*\"\\s*\\}" } }} />
+    </Step>
+    <Step name="warn-only-for-the-change">
+      <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="shadow-removal-notice-app-build" render={false} reason="A service with an app build step gets the warning without reinstall advice, because its build steps run again">
+    <Step name="apply-vendor-shadow">
+      <UseFixture name="vendor-shadow-build" />
+      <Verify command="lando start --format=json" expect={{ stdout: { not: { regex: "will see app-mount contents" } } }} />
+    </Step>
+    <Step name="remove-the-exclude">
+      <Run command="lando app:config:unset services.app.appMount.excludes" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"code\":\\s*\"LANDO_VOLUME_REPLACED_BY_APP_MOUNT\",\\s*\"message\":\\s*\"Service app will see app-mount contents at /app/vendor instead of volume [^\"]*untouched and did not copy its contents to the host[.]\",\\s*\"context\":(?![\\s\\S]*Rerun the dependency install)" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="shadow-storage-notice" timeout={120000} render={false} reason="Switching Ruby's excluded gem directory to shared storage warns only on the change">
+    <Step name="apply-ruby-excludes">
+      <UseFixture name="default-app-mount" />
+      <Run command="lando app:config:set services.app.type ruby:3.3" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="share-the-bundle">
+      <Run command="lando app:config:set services.app.storage '[{store: bundle, target: /app/vendor/bundle, scope: app}]' --type yaml" />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_DATA_VOLUME_NOT_CARRIED") | .context.service + ":" + .context.target] | join(",")'`} expect={{ stdout: "app:/app/vendor/bundle\n" }} />
+    </Step>
+    <Step name="keep-the-same-store">
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_DATA_VOLUME_NOT_CARRIED")] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="vendor-on-host" layer="e2e" platforms={["linux"]} timeout={300000} tags={["@smoke"]} render={false} reason="A service writes vendor into the host project through the app mount while node_modules stays in its volume">
+    <Step name="start">
+      <UseFixture name="vendor-on-host" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="write-from-the-service">
+      <Run command="lando exec app -- sh -c 'mkdir -p /app/vendor/acme && echo from-service > /app/vendor/acme/marker.txt && echo from-service > /app/node_modules/marker.txt'" />
+      <Verify command="lando exec app -- cat /app/node_modules/marker.txt" expect={{ stdout: { regex: "^from-service\\s*$" } }} />
+    </Step>
+    <Step name="read-on-the-host">
+      <Verify file="vendor-on-host/vendor/acme/marker.txt" expect={{ regex: "^from-service\\s*$" }} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command="lando check-marker" expect={{ stdout: "absent\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="non-root-exclude-shadow-writable" layer="e2e" platforms={["linux"]} tags={["@smoke"]} timeout={300000} render={false} reason="A non-root service writes both a root-owned image directory and an absent directory shadowed by excludes">
+    <Step name="start">
+      <UseFixture name="non-root-shadow" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="write-shadows">
+      <Run command="lando exec app -- sh -c 'echo ok > /var/cache/written.txt && echo ok > /var/custom/written.txt'" />
+      <Verify command="lando exec app -- sh -c 'cat /var/cache/written.txt && cat /var/custom/written.txt'" expect={{ stdout: "ok\nok\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="git-any-user" layer="e2e" platforms={["linux"]} tags={["@smoke"]} timeout={300000} render={false} reason="Git works at the app mount as root and as a user who does not own the files">
+    <Step name="start">
+      <UseFixture name="git-any-user" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+      <Run command="lando exec app -- git init --quiet --initial-branch=main /app" />
+    </Step>
+    <Step name="run-git-as-each-user">
+      <Verify command="lando exec app --user 0 -- git -C /app branch --show-current" expect={{ stdout: "main\n" }} />
+      <Verify command="lando exec app --user 1000 -- git -C /app branch --show-current" expect={{ stdout: "main\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
   <Scenario id="nested-mounts" render>
@@ -144,6 +343,8 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"volume\",\\s*\"target\":\\s*\"/tools/node_modules\"" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/vendor\",[^}]*\"provenance\":\\s*\"derived\"" } }} />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/node_modules/@acme/ui\",[^}]*\"provenance\":\\s*\"authored\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"hostBackedIncludes\":\\s*\\[\\s*\\{\\s*\"source\":\\s*\"[^\"]*sdk\",\\s*\"target\":\\s*\"/app/vendor/acme/sdk\"" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"tools\",\\s*\"mode\":\\s*\"absent\",\\s*\"reason\":\\s*\"absent-app-mount\",\\s*\"exclusions\":\\s*\\{\\s*\"kind\":\\s*\"none\"" } }} />
     </Step>
   </Scenario>
 </Guide>

@@ -1,5 +1,3 @@
-import { Effect, Schema } from "effect";
-
 import type { ServiceConfig, ServicePlan } from "@lando/sdk/schema";
 import type {
   ServiceFeatureDefinition,
@@ -7,6 +5,7 @@ import type {
   ServiceTypeInput,
   ServiceTypeResolution,
 } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 interface ServicePlanInput {
   readonly name: string;
@@ -14,7 +13,6 @@ interface ServicePlanInput {
   readonly appRoot: string;
   readonly appName?: string;
   readonly provider?: ServicePlan["provider"];
-  readonly primary?: boolean;
   readonly metadata: { readonly resolvedAt: string; readonly source: string; readonly runtime: 4 };
 }
 
@@ -43,7 +41,6 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
             name: ctx.serviceName,
             service: ctx.normalizedConfig,
             appRoot: ctx.appRoot,
-            primary: ctx.primary,
             ...(ctx.appName === undefined ? {} : { appName: ctx.appName }),
             metadata: {
               resolvedAt: "2026-05-18T08:00:00Z",
@@ -58,7 +55,6 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
           name: ctx.serviceName,
           service: ctx.normalizedConfig,
           appRoot: ctx.appRoot,
-          primary: ctx.primary,
           ...(ctx.appName === undefined ? {} : { appName: ctx.appName }),
           metadata: {
             resolvedAt: "2026-05-18T08:00:00Z",
@@ -111,6 +107,7 @@ export const makeLegacyServiceTypeFake = (options: MakeLegacyServiceTypeFakeOpti
         if (plan.artifact !== undefined) ctx.setArtifact(plan.artifact);
         if (plan.user !== undefined) ctx.setUser(plan.user);
         if (plan.workingDirectory !== undefined) ctx.setWorkingDirectory(plan.workingDirectory);
+        if (plan.documentRoot !== undefined) ctx.setDocumentRoot(plan.documentRoot);
         for (const [key, value] of Object.entries(plan.extensions)) ctx.addExtension(key, value);
       }),
   };

@@ -1,15 +1,20 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlan, landoNetworkNames } from "@lando/sdk/schema";
+import { type AppPlanBase, landoNetworkNames } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { inspectOwnedNativeId, isSharedNetwork, networkOwnershipLabels } from "./native-ownership.ts";
 import { type makeResourceOwnershipStore, ownershipFailure } from "./resource-ownership.ts";
 
+/** Whether a runtime refused to remove a network because a container still uses it. */
+export const networkInUse = ({ status, body }: EngineHttpResponse): boolean =>
+  ((status === 403 || status === 409) && /active endpoints|in use/iu.test(body)) ||
+  (status === 500 && /network is being used/iu.test(body));
+
 /** Run only after bring-up has detached replaced containers from their old networks. */
 export const removeOrphanedNetworks = Effect.fn("RuntimeProvider.removeOrphanedNetworks")(function* (
-  plan: AppPlan,
-  previous: AppPlan | undefined,
+  plan: AppPlanBase,
+  previous: AppPlanBase | undefined,
   options: {
     readonly api?: {
       readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
@@ -31,7 +36,7 @@ export const removeOrphanedNetworks = Effect.fn("RuntimeProvider.removeOrphanedN
   if (orphaned.length === 0) return;
   const api = options.api;
   if (api?.request === undefined) return yield* Effect.fail(ownershipFailure(options.ctx.providerId));
-  const inventory = yield* options.store.load(previous.root);
+  const inventory = yield* options.store.loadOwned(previous.root);
   const labels = networkOwnershipLabels(previous);
   for (const network of orphaned) {
     const id = yield* inspectOwnedNativeId(
@@ -47,12 +52,7 @@ export const removeOrphanedNetworks = Effect.fn("RuntimeProvider.removeOrphanedN
     );
     if (id !== undefined) {
       const response = yield* api.request({ method: "DELETE", path: `/networks/${encodeURIComponent(id)}` });
-      if (
-        ((response.status === 403 || response.status === 409) &&
-          /active endpoints|in use/iu.test(response.body)) ||
-        (response.status === 500 && /network is being used/iu.test(response.body))
-      )
-        continue;
+      if (networkInUse(response)) continue;
       if (![200, 204, 404].includes(response.status))
         return yield* Effect.fail(
           new ProviderUnavailableError({

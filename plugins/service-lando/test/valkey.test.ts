@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import { VALKEY_FEATURE_ID, valkeyServiceFeature, valkeyServiceType } from "../src/services/valkey.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { firstEndpointPort } from "./support/endpoint.ts";
@@ -41,10 +41,10 @@ describe("valkey ServiceType", () => {
     expect(plan.command).toEqual(["valkey-server", "--appendonly", "yes", "--port", "6379"]);
     const volumes = plan.mounts.filter((mount) => mount.type === "volume");
     expect(volumes).toHaveLength(1);
-    expect(volumes[0]?.store).toBe("myapp-valkey-data");
+    expect(volumes[0]?.store).toBe("lando-myapp--cache--valkey-data");
     expect(String(volumes[0]?.target)).toBe("/data");
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 6379, protocol: "tcp", name: "cache", primary: true },
+      { kind: "internal", port: 6379, protocol: "tcp", name: "cache", primary: true },
     ]);
     expect(serviceAppMount(plan)).toBeUndefined();
   });
@@ -72,8 +72,8 @@ describe("valkey ServiceType", () => {
     const plan = await planValkeyService({ type: "valkey" });
 
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6379"],
+      kind: "tcp",
+      target: { port: 6379, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
@@ -85,7 +85,7 @@ describe("valkey ServiceType", () => {
     const plan = await planValkeyService({ type: "valkey", port: 16379 });
 
     expect(firstEndpointPort(plan)).toBe(16379);
-    expect(plan.healthcheck?.command).toEqual(["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/16379"]);
+    expect(plan.healthcheck).toEqual(tcpProbe(16379, 30));
   });
 
   test("user environment variables merge into the plan environment", async () => {
@@ -100,9 +100,9 @@ describe("valkey ServiceType", () => {
   test("leaves authored dependencies for planner normalization while preserving optional process fields", async () => {
     const plan = await planValkeyService({
       type: "valkey",
-      dependsOn: ["db"],
+      depends_on: ["db"],
       entrypoint: ["docker-entrypoint.sh"],
-      workingDirectory: "/data",
+      working_dir: "/data",
       user: "valkey",
     });
 
@@ -112,4 +112,5 @@ describe("valkey ServiceType", () => {
     expect(plan.user).toBe("valkey");
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

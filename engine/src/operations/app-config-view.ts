@@ -1,30 +1,55 @@
-import { getLandofileIncludeSources } from "@lando/landofile/include-provenance";
-import { getSourceDocuments } from "@lando/landofile/pipeline/source-table";
-import { acquireLandofileRootLayers, composeLandofileRootLayers } from "@lando/landofile/service";
+import { basename } from "node:path";
+import { authoredSourceDocument } from "@lando/landofile/authored-literal";
+import { landofileLayerPaths } from "@lando/landofile/layers";
+import { provenanceOf } from "@lando/landofile/provenance";
+import {
+  acquireLandofileRootLayers,
+  composeLandofileRootLayers,
+  finishLoadStage,
+} from "@lando/landofile/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { LandofileSourceValue, validationIssue } from "@lando/sdk/schema";
+import {
+  LandofileShape,
+  LandofileSourceValue,
+  parseConfigSelector,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { getAtPath } from "../config-write/dot-path.ts";
+import { selectConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
+  type LandofileRedactionValues,
   collectAuthoredRedactionTokens,
-  collectLandofileRedactionTokens,
+  mergeLandofileRedactionValues,
+  registerLandofileRedaction,
+  registerResolvedLandofileRedaction,
 } from "../services/app-plan-redaction.ts";
 import { findDiscoveredLandofilePath, scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
+
+export const APP_CONFIG_SUBCOMMANDS = [
+  "view",
+  "get",
+  "set",
+  "unset",
+  "edit",
+  "validate",
+  "describe",
+] as const;
 
 export interface AppConfigViewOptions {
   readonly source?: "raw" | "merged" | "resolved";
   readonly path?: string;
   readonly key?: string;
-  readonly subcommand?: "view" | "get" | "set" | "unset" | "edit" | "validate";
+  readonly subcommand?: (typeof APP_CONFIG_SUBCOMMANDS)[number];
   readonly cwd?: string;
 }
 
 const inspectionValue = (value: unknown) =>
   Schema.decodeUnknownEffect(LandofileSourceValue)(value).pipe(
-    Effect.mapError(
+    mapFailures(
       (cause) =>
         new ConfigError({
           message: "Landofile inspection requires serializable source data.",
@@ -47,9 +72,17 @@ const sourceValue = (value: unknown) =>
       }),
   }).pipe(Effect.flatMap(inspectionValue));
 
+/** Register tiers; only substring values travel on the command result. */
+const attachRedaction = Effect.fnUntraced(function* (...parts: LandofileRedactionValues[]) {
+  const values = yield* registerLandofileRedaction(mergeLandofileRedactionValues(...parts));
+  return values.substring;
+});
+
 export const appConfigView = Effect.fn("AppOperation.configView")(function* (options: AppConfigViewOptions) {
-  const source = options.source ?? "resolved";
   const selector = options.subcommand === "get" ? (options.key ?? options.path) : options.path;
+  const first = selector ? parseConfigSelector(selector)?.[0] : undefined;
+  const variant = first?._tag === "Key" && first.key === "variants";
+  const source = options.source ?? (options.subcommand === "get" && variant ? "raw" : "resolved");
   if (options.subcommand === "get" && selector === undefined)
     return yield* Effect.fail(
       new LandofileWriteValidationError({
@@ -74,12 +107,18 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         const acquired = yield* acquireLandofileRootLayers(appRoot, inputs);
         const layers = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
           Effect.gen(function* () {
-            const encoded = yield* sourceValue(source.value);
-            const selected = selector === undefined ? encoded : getAtPath(encoded, selector);
+            // Variant paths address authored fields, not the transport envelope around !override.
+            const tree = variant ? source.value : yield* sourceValue(source.value);
+            const selected =
+              selector === undefined
+                ? tree
+                : yield* Effect.fromResult(selectConfigValue(tree, selector, source.file));
             const document =
               selected === undefined
                 ? undefined
-                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(selected).pipe(Effect.orDie);
+                : yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
+                    variant ? yield* sourceValue(selected) : selected,
+                  ).pipe(Effect.orDie);
             return {
               layer: layer.layer,
               file: source.file,
@@ -88,9 +127,22 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             };
           }),
         );
-        const redactionTokens = acquired.sources.flatMap(({ source }) =>
-          collectAuthoredRedactionTokens(source.value),
+        const sourceValues = yield* Effect.forEach(acquired.sources, ({ source }) =>
+          authoredSourceDocument({
+            file: source.file,
+            form: source.form,
+            layer: source.context.layer,
+            document: source.value,
+            content: source.content,
+            digest: source.digest,
+          }).pipe(
+            Effect.map((authored) => collectAuthoredRedactionTokens(authored.value, authored.provenance)),
+            Effect.catchTag("LandofileValidationError", () =>
+              Effect.succeed(collectAuthoredRedactionTokens(source.value, undefined)),
+            ),
+          ),
         );
+        const redactionTokens = yield* attachRedaction(...sourceValues);
         if (options.subcommand === "get")
           return {
             source,
@@ -101,12 +153,25 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
         return { source, ...projection, layers, redactionTokens };
       }
       const composed = yield* composeLandofileRootLayers(appRoot, inputs);
-      const redactionTokens = composed.documents.flatMap((document) =>
-        collectAuthoredRedactionTokens(document.document),
+      const canonicalFile =
+        composed.sources.find(({ layer }) => layer.layer === "canonical")?.source.file ?? appRoot;
+      if (composed.runtime.recorder !== undefined)
+        yield* finishLoadStage(canonicalFile, composed.runtime.recorder);
+      const sourceValues = yield* Effect.forEach(composed.documents, (document) =>
+        authoredSourceDocument(document).pipe(
+          Effect.map((authored) => collectAuthoredRedactionTokens(authored.value, authored.provenance)),
+        ),
       );
-      const landofile = yield* sourceValue(composed.merged);
-      if (selector === undefined) return { source, landofile, redactionTokens };
-      const selected = getAtPath(landofile, selector);
+      const redactionTokens = yield* attachRedaction(...sourceValues);
+      const landofile = yield* sourceValue(composed.merged.value);
+      if (selector === undefined)
+        return {
+          source,
+          landofile,
+          redactionTokens,
+          layerFiles: composed.sources.map(({ source }) => basename(source.file)),
+        };
+      const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
       return {
         source,
         ...projection,
@@ -116,19 +181,46 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
     }
     case "resolved": {
       const service = yield* LandofileService;
-      const landofile = (yield* loadUserLandofile(service)).document;
+      const loadedLandofile = yield* loadUserLandofile(service);
+      const landofile = loadedLandofile.document;
+      const provenance = provenanceOf(loadedLandofile);
+      const { substring: redactionTokens } = yield* registerResolvedLandofileRedaction(loadedLandofile);
       const metadata = {
         app: landofile.name ?? "",
-        sources: getLandofileIncludeSources(landofile),
-        redactionTokens: [
-          ...collectLandofileRedactionTokens(landofile),
-          ...getSourceDocuments(landofile).flatMap((document) =>
-            collectAuthoredRedactionTokens(document.document),
-          ),
-        ],
+        sources: provenance?.includeSources ?? [],
+        redactionTokens,
       };
-      if (selector === undefined) return { source, ...metadata, landofile };
-      const selected = getAtPath(landofile, selector);
+      if (selector === undefined) {
+        // Provenance also contains includes and tooling fragments. Match only
+        // loaded root files, in precedence order, without rediscovering them.
+        const files = new Set(provenance?.documents.filter((doc) => !doc.include).map((doc) => doc.file));
+        const layerFiles = landofileLayerPaths(loadedLandofile.context.appRoot)
+          .flatMap(({ yamlPath, typescriptPath }) => [yamlPath, typescriptPath])
+          .filter((file) => files.has(file))
+          .map((file) => basename(file));
+        return {
+          source,
+          layerFiles,
+          ...metadata,
+          landofile,
+          pendingPaths: loadedLandofile.pendingSites.map(({ path }) => path),
+        };
+      }
+      const encoded = yield* Schema.encodeEffect(LandofileShape)(landofile, {
+        onExcessProperty: "error",
+      }).pipe(
+        mapFailures(
+          (cause) =>
+            new ConfigError({
+              message: "Cannot encode the resolved Landofile for inspection.",
+              cause,
+              remediation: "Run `lando app:config:lint` to check the Landofile and its sources.",
+            }),
+        ),
+      );
+      const selected = yield* Effect.fromResult(
+        selectConfigValue(encoded, selector, provenance?.landofilePath ?? ""),
+      );
       return {
         source,
         ...metadata,

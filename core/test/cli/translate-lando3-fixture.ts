@@ -11,7 +11,10 @@ import {
   type AppConfigTranslateOptions,
   appConfigTranslate,
 } from "../../src/cli/commands/app-config-translate.ts";
-import { lampDecomposer } from "../../src/recipes/builtin/lamp/decomposer.ts";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
+
+const { decomposer: lampDecomposer } = bundledRecipe("lamp");
+
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
@@ -44,7 +47,9 @@ export const withFixture = async (
   const loader = configTranslators.get("lando4");
   if (loader === undefined) throw new Error("missing lando4 encoder");
   const legacyLoader = makeConfigTranslators({
+    serviceFacts: serviceTypeFacts(),
     decomposers: new Map([["lamp", lampDecomposer]]),
+    recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
     redactor: createRedactor("secrets"),
   }).get("lando3");
   if (legacyLoader === undefined) throw new Error("missing lando3 translator");
@@ -71,3 +76,6 @@ export const withFixture = async (
   }
 };
 export const failure = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect));
+
+import { serviceTypeFacts } from "@lando/service-lando";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

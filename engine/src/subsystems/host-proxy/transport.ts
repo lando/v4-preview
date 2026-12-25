@@ -1,10 +1,9 @@
 import { createServer } from "node:http";
-import { Effect, type Scope } from "effect";
+import { RedactionService } from "@lando/redaction/service";
 
 import { type HostProxySocketStaleError, HostProxyTransportUnavailableError } from "@lando/sdk/errors";
-import type { EventService } from "@lando/sdk/services";
-
-import { RedactionService } from "@lando/redaction/service";
+import { Effect, type Scope } from "effect";
+import { writeHostProxyCredentials } from "./credentials-file.ts";
 import { type HostProxyInFlightRequest, makeHostProxyRunLandoHandler } from "./transport-handler.ts";
 import { closeHostProxyServer, removeSessionState } from "./transport-lifecycle.ts";
 import { listenHostProxyServer } from "./transport-listener.ts";
@@ -14,6 +13,7 @@ import {
   DEFAULT_MAX_DEPTH,
   type HostProxyRunLandoSession,
   type HostProxyRunLandoSessionOptions,
+  checkHostProxySocketPath,
   makeHostProxyToken,
   resolveHostProxyShimArtifact,
   sessionPaths,
@@ -24,34 +24,34 @@ import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "./worker-records.ts";
 export {
   HOST_PROXY_CONTAINER_LANDO,
   HOST_PROXY_CONTAINER_SOCKET,
-  HOST_PROXY_RUN_LANDO_ENV_NAMES,
   HOST_PROXY_TRANSPORT_EXTENSION_KEY,
   hostProxyRunLandoFeature,
   isHostProxyRunLandoEnvName,
   stripHostProxyRunLando,
 } from "./transport-feature.ts";
-export { connectHostProxyRunLando, sendHostProxyRunLando } from "./transport-protocol.ts";
-export type { HostProxyRunLandoClientRequest, HostProxyTransportError } from "./transport-protocol.ts";
 export { cleanupHostProxyRunLandoState } from "./transport-lifecycle.ts";
-export { hostProxyRunLandoStateDir } from "./transport-session.ts";
+export { connectHostProxyRunLando, sendHostProxyRunLando } from "./transport-protocol.ts";
 export type {
   HostProxyRunLandoSession,
   HostProxyRunLandoSessionOptions,
   HostProxyTransportKind,
 } from "./transport-session.ts";
+export { hostProxyRunLandoStateDir } from "./transport-session.ts";
 
 export const createHostProxyRunLandoSession = (
   options: HostProxyRunLandoSessionOptions,
 ): Effect.Effect<
   HostProxyRunLandoSession,
   HostProxySocketStaleError | HostProxyTransportUnavailableError,
-  EventService | RedactionService
+  RedactionService
 > => {
   const paths = sessionPaths(options);
   let socketOwned = false;
+  let stateOwned = false;
   let closePromise: Promise<void> | undefined;
   return Effect.gen(function* () {
-    const runtimeContext = yield* Effect.context<EventService | RedactionService>();
+    yield* checkHostProxySocketPath(paths);
+    const runtimeContext = yield* Effect.context<RedactionService>();
     const sessionId = makeHostProxyToken();
     const token = makeHostProxyToken();
     const controlToken = options.controlToken ?? makeHostProxyToken();
@@ -73,9 +73,16 @@ export const createHostProxyRunLandoSession = (
     const inFlight = new Set<HostProxyInFlightRequest>();
     const shutdownRef: { current?: () => Promise<void> } = {};
 
-    yield* installHostProxyShim(shimArtifact, paths.shimPath);
     const session = { appId: options.app.id, sessionId, token, controlToken };
+    yield* writeHostProxyCredentials(paths.stateDir, { app: session.appId, session: sessionId, token });
+    stateOwned = true;
+    yield* installHostProxyShim(shimArtifact, paths.shimPath);
+    // Bun enforces `headersTimeout` only when its connection check runs, every 30 s by default.
     const server = createServer(
+      {
+        headersTimeout: bodyReadTimeoutMs,
+        connectionsCheckingInterval: Math.ceil(bodyReadTimeoutMs / 4),
+      },
       makeHostProxyRunLandoHandler({
         ...options,
         get mountInfo() {
@@ -90,6 +97,7 @@ export const createHostProxyRunLandoSession = (
           ...(options.providerId === undefined ? {} : { providerId: options.providerId }),
           ...(options.configure === undefined ? {} : { configure: options.configure }),
           pid: process.pid,
+          bridgeState: options.bridgeState ?? (() => "none" as const),
           shutdown: () => shutdownRef.current?.() ?? Promise.resolve(),
         },
         concurrency,
@@ -126,7 +134,7 @@ export const createHostProxyRunLandoSession = (
     };
   }).pipe(
     Effect.catch((failure) =>
-      removeSessionState(paths, socketOwned).pipe(
+      (stateOwned ? removeSessionState(paths, socketOwned) : Effect.void).pipe(
         Effect.catch(() => Effect.void),
         Effect.andThen(Effect.fail(failure)),
       ),
@@ -139,7 +147,7 @@ export const scopedHostProxyRunLandoSession = (
 ): Effect.Effect<
   HostProxyRunLandoSession,
   HostProxySocketStaleError | HostProxyTransportUnavailableError,
-  EventService | RedactionService | Scope.Scope
+  RedactionService | Scope.Scope
 > =>
   Effect.acquireRelease(createHostProxyRunLandoSession(options), (session) =>
     Effect.promise(() => session.close()),

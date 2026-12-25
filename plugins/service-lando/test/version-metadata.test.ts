@@ -4,15 +4,21 @@ import { resolve } from "node:path";
 import { serviceTypeVersionMatrices } from "../../../scripts/build-service-type-reference.ts";
 import { serviceTypes } from "../src/index.ts";
 import { TOMCAT_CATALOG } from "../src/services/generated/tomcat-catalog.ts";
+import {
+  PHP_DB_CLIENT_FAMILIES,
+  PHP_DB_CLIENT_VERSIONS,
+  phpDbClientBuildSteps,
+  resolvePhpDbClient,
+} from "../src/services/php-db-client.ts";
 
 const EXPECTED_OWNED_MATRICES = {
   dotnet: {
     "8.0": "mcr.microsoft.com/dotnet/sdk:8.0",
     "9.0": "mcr.microsoft.com/dotnet/sdk:9.0",
   },
-  elasticsearch: { "8": "docker.elastic.co/elasticsearch/elasticsearch:8.17.0" },
+  elasticsearch: { "8": "docker.elastic.co/elasticsearch/elasticsearch:8.19.25" },
   go: { "1.22": "golang:1.22", "1.23": "golang:1.23" },
-  mariadb: { "11.4": "mariadb:11.4" },
+  mariadb: { "10.11": "mariadb:10.11", "11.4": "mariadb:11.4", "11.8": "mariadb:11.8" },
   meilisearch: { "1": "getmeili/meilisearch:v1.11" },
   mongodb: { "7": "mongo:7" },
   mssql: {
@@ -20,7 +26,7 @@ const EXPECTED_OWNED_MATRICES = {
     "2022": "mcr.microsoft.com/mssql/server:2022-latest",
   },
   mysql: { "8.0": "mysql:8.0", "8.4": "mysql:8.4", "9.7": "mysql:9.7" },
-  node: { lts: "node:24", "22": "node:22", "24": "node:24", "26": "node:26" },
+  node: { lts: "node:26", "22": "node:22", "24": "node:24", "26": "node:26" },
   opensearch: { "2": "opensearchproject/opensearch:2" },
   php: {
     "8.1": "php:8.1-apache-bookworm",
@@ -28,10 +34,17 @@ const EXPECTED_OWNED_MATRICES = {
     "8.3": "php:8.3-apache-bookworm",
     "8.4": "php:8.4-apache-bookworm",
     "8.5": "php:8.5-apache-bookworm",
-    "8.6": "php:8.6-rc-apache-bookworm",
+    "8.6": "php:8.6-apache-bookworm",
   },
+  adminer: { "6": "adminer:6" },
   phpmyadmin: { "5": "phpmyadmin:5", latest: "phpmyadmin:latest" },
-  postgres: { "15": "postgres:15", "16": "postgres:16", "17": "postgres:17", "18": "postgres:18" },
+  postgres: {
+    "15": "postgres:15",
+    "16": "postgres:16",
+    "17": "postgres:17",
+    "18": "postgres:18",
+    "19": "postgres:19",
+  },
   python: { "3.12": "python:3.12-slim" },
   rabbitmq: { "3": "rabbitmq:3-management", "4": "rabbitmq:4-management" },
   redis: { "7": "redis:7" },
@@ -72,6 +85,23 @@ describe("canonical ServiceType version metadata", () => {
     for (const [family, artifacts] of Object.entries(EXPECTED_OWNED_MATRICES)) {
       expect(generated).toContain(`| \`${family}\` |`);
       for (const artifact of Object.values(artifacts)) expect(generated).toContain(`\`${artifact}\``);
+    }
+  });
+
+  test("keeps PHP dbClient versions and install sources aligned with every catalog database version", () => {
+    const matrices = new Map(serviceTypeVersionMatrices().map((matrix) => [matrix.family, matrix.versions]));
+    for (const family of PHP_DB_CLIENT_FAMILIES) {
+      const catalogVersions = matrices.get(family);
+      expect(catalogVersions, `missing catalog matrix for ${family}`).toBeDefined();
+      for (const version of catalogVersions ?? []) {
+        expect(PHP_DB_CLIENT_VERSIONS[family]).toContain(version);
+        expect(resolvePhpDbClient(`${family}:${version}`)).toEqual({
+          mode: "explicit",
+          family,
+          version,
+        });
+        expect(phpDbClientBuildSteps([{ family, version }])).toHaveLength(1);
+      }
     }
   });
 });

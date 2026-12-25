@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
-
-import { FailureRoleAnnotation } from "@lando/sdk/command-result";
-import { Cause, Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect";
-
-import { StreamFrame } from "@lando/sdk/schema";
-import { EventService, type EventServiceShape, type LandoEvent, Logger } from "@lando/sdk/services";
-
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { FailureRoleAnnotation } from "@lando/sdk/command-result";
+import { StreamFrame } from "@lando/sdk/schema";
+import {
+  EventService,
+  type EventServiceShape,
+  type LandoEvent,
+  Logger,
+  StreamFrameSink,
+} from "@lando/sdk/services";
+import { Cause, Context, Effect, Layer, Option, Schema } from "effect";
 import {
   type RunWithRendererHandlingOptions,
   runWithRendererHandling,
 } from "../../src/cli/renderer-boundary.ts";
+import { makeTestEventService } from "../../src/testing/test-runtime-events";
 
 class CommandLifecycleTestError extends Schema.TaggedError<CommandLifecycleTestError>()(
   "CommandLifecycleTestError",
@@ -58,23 +61,19 @@ type RecordingHarness = {
 const makeRecordingHarness = (ordering?: Array<string>, failPublish = false): RecordingHarness => {
   const events: Array<LandoEvent> = [];
   const exitCodes: Array<number> = [];
+  const delivery = makeTestEventService(events);
   const service: EventServiceShape = EventService.of({
+    ...delivery,
     publish: (event) =>
       failPublish
         ? Effect.die("event subscriber failed")
-        : Effect.sync(() => {
-            events.push(event);
-            ordering?.push(event._tag);
-          }),
-    subscribe: () => Stream.empty,
-    subscribeQueue: Effect.gen(function* () {
-      const queue = yield* Queue.unbounded<LandoEvent>();
-      yield* Effect.addFinalizer(() => Queue.shutdown(queue));
-      return queue;
-    }),
-    waitFor: () => Effect.never,
-    waitForAny: () => Effect.never,
-    query: () => Effect.succeed([]),
+        : delivery.publish(event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                ordering?.push(event._tag);
+              }),
+            ),
+          ),
   });
   return {
     events,
@@ -398,11 +397,14 @@ describe("generic CLI command lifecycle", () => {
   test("publishes the run event before a live stream terminal result", async () => {
     // Given
     const ordering: Array<string> = [];
+    const framedEvents: string[] = [];
     const harness = makeRecordingHarness(ordering);
     const io = {
       writeStdout: (chunk: string | Uint8Array) => {
         const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
-        ordering.push(text.includes('"_tag":"result"') ? "result-frame" : "stream-frame");
+        const frame = Schema.decodeUnknownSync(StreamFrame)(JSON.parse(text));
+        if (frame._tag === "event") framedEvents.push(frame.event);
+        else ordering.push(frame._tag === "result" ? "result-frame" : "stream-frame");
       },
       writeStderr: () => undefined,
     };
@@ -425,5 +427,130 @@ describe("generic CLI command lifecycle", () => {
 
     // Then
     expect(ordering).toEqual(["cli-app:start-init", "stream-frame", "cli-app:start-run", "result-frame"]);
+    expect(framedEvents).toEqual(["cli-app:start-init", "cli-app:start-run"]);
+  });
+});
+
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  test(`lifecycle reads ${signal} interruption status after command aborts`, async () => {
+    const harness = makeRecordingHarness();
+    const controller = new AbortController();
+    await runWithRendererHandling(
+      Effect.sync(() => controller.abort(signal)).pipe(Effect.andThen(Effect.never)),
+      { ...optionsFor(harness), signal: controller.signal },
+    );
+    const expectedCode = signal === "SIGINT" ? 130 : 143;
+    expect(harness.exitCodes).toEqual([expectedCode]);
+    expect(harness.events.at(-1)).toMatchObject({
+      _tag: "cli-app:start-error",
+      exitCode: expectedCode,
+      failureTag: "Interrupted",
+    });
+  });
+
+test("lifecycle events keep dispatcher and safe declared flag values while masking and registering sensitive flags (#3223)", async () => {
+  const harness = makeRecordingHarness();
+  const planted = "cli-sensitive-flag-canary";
+  const io = createBufferedRendererIO();
+  const invocation = {
+    commandId: "app:start",
+    argv: ["start", "--format=json", "--header", planted],
+    args: {},
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: planted,
+      service: "appserver",
+    },
+    flagDefinitions: {
+      header: { type: "option", sensitive: true },
+      service: { type: "option" },
+    },
+    cwd: "/workspace/demo",
+  };
+  await runWithRendererHandling(Effect.succeed({ detail: `echoed ${planted}` }), {
+    ...optionsFor(harness, invocation),
+    resultFormat: "json",
+    resultSchema: Schema.Struct({ detail: Schema.String }),
+    io,
+  });
+
+  const initEvent = harness.events.find((event) => event._tag === "cli-app:start-init");
+  const runEvent = harness.events.find((event) => event._tag === "cli-app:start-run");
+  expect(initEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: "[redacted]",
+      service: "[redacted]",
+    },
+  });
+  expect(runEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "debug",
+      header: "[redacted]",
+      service: "[redacted]",
+    },
+  });
+  expect(JSON.stringify(harness.events)).not.toContain(planted);
+  expect(io.stdout()).not.toContain(planted);
+  expect(JSON.parse(io.stdout())).toMatchObject({
+    ok: true,
+    result: { detail: "echoed [redacted]" },
+  });
+});
+
+test("dispatcher selection flags stay readable and uncollected when a command declares a sensitive flag of the same name (#3223)", async () => {
+  const harness = makeRecordingHarness();
+  const io = createBufferedRendererIO();
+  const invocation = {
+    commandId: "app:tool",
+    argv: ["tool"],
+    args: {},
+    flags: {},
+    dispatcherFlags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "info",
+    },
+    flagDefinitions: {
+      format: { type: "option", sensitive: true },
+      color: { type: "option", sensitive: true },
+    },
+    cwd: "/workspace/demo",
+  };
+  await runWithRendererHandling(Effect.succeed({ detail: "json never plain" }), {
+    ...optionsFor(harness, invocation),
+    resultFormat: "json",
+    resultSchema: Schema.Struct({ detail: Schema.String }),
+    io,
+  });
+
+  const initEvent = harness.events.find((event) => event._tag === "cli-app:tool-init");
+  expect(initEvent).toMatchObject({
+    flags: {
+      format: "json",
+      json: true,
+      renderer: "plain",
+      color: "never",
+      "log-level": "info",
+    },
+  });
+  // Dispatcher values were not registered as redaction tokens, so normal output words stay intact.
+  expect(JSON.parse(io.stdout())).toMatchObject({
+    ok: true,
+    result: { detail: "json never plain" },
   });
 });

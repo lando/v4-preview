@@ -1,6 +1,6 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@services.cache.depends_on
 name: varnish-unknown-backend
 services:
   cache:
     type: varnish
     backend: missing
-    certs: false

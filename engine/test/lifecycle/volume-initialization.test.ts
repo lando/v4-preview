@@ -3,23 +3,34 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import { DateTime, Deferred, Effect, Exit, Fiber } from "effect";
-
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  LANDO_DATA_ROOT_LABEL,
+  PHYSICAL_VOLUME_LOCK_TIER,
   PortablePath,
-  ProviderId,
   ServiceName,
   type VolumeIdentity,
   type VolumeRef,
+  appIdentityKey,
+  landoDependencyEnvironmentStoreName,
 } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { EnvironmentValueResolver, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import { heldVolumeLocks } from "@lando/state-store/volume-lock";
+import { Deferred, Effect, Exit, Fiber } from "effect";
+import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
 import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordination.ts";
 import { recordCreatedVolume } from "../../src/lifecycle/volume-initialization.ts";
+import { settleGoneVolume } from "../../src/lifecycle/volume-removal.ts";
+import { prepareProvider } from "../../src/providers/prepared.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { session, unusedResolver } from "./activation-apply-support.ts";
 
 const identity: VolumeIdentity = {
   coordinationKey: "daemon/data",
@@ -28,43 +39,24 @@ const identity: VolumeIdentity = {
   ownerRoot: AbsolutePath.make("/owner"),
   origin: "created",
 };
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "test",
-  runtime: 4 as const,
-};
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: AppId.make("test"),
   name: "test",
   slug: "test",
   root: identity.ownerRoot,
-  provider: ProviderId.make("test"),
   identity: { appRoot: identity.ownerRoot, ownerKey: "owner" },
   services: {
-    [ServiceName.make("db")]: {
+    [ServiceName.make("db")]: makeServicePlanFixture({
       name: ServiceName.make("db"),
       type: "mysql",
-      provider: ProviderId.make("test"),
-      primary: true,
       artifact: { kind: "ref", ref: "mysql:8" },
-      environment: {},
       mounts: [
         { type: "volume", store: "data", target: PortablePath.make("/var/lib/mysql"), readOnly: false },
       ],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata,
-      extensions: {},
-    },
+    }),
   },
-  routes: [],
   stores: [{ name: "data", scope: "service", kind: "data" }],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 test.each(["created", "existing", "adopted", "replaced", "identity-less", "sibling-lookup-fails"] as const)(
   "apply evidence for %s volumes is fail-closed",
@@ -74,7 +66,7 @@ test.each(["created", "existing", "adopted", "replaced", "identity-less", "sibli
       const live = await Effect.runPromise(StateStore.pipe(Effect.provide(StateStoreLayer.layer)));
       const store: StateStoreShape = {
         open: (spec) => live.open({ ...spec, root: { path: AbsolutePath.make(root) } }),
-        withLock: (_key, body) => body,
+        withLock: (_key, body, _options) => body,
       };
       let observations = 0;
       const provider = {
@@ -91,6 +83,7 @@ test.each(["created", "existing", "adopted", "replaced", "identity-less", "sibli
                 }),
               )
             : Effect.sync(() => {
+                expect(ref.app).toBe(AppId.make(kind === "identity-less" ? "test" : "original"));
                 observations += 1;
                 return {
                   coordinationKey: identity.coordinationKey,
@@ -103,16 +96,20 @@ test.each(["created", "existing", "adopted", "replaced", "identity-less", "sibli
                 };
               }),
       };
+      const renamedPlan = {
+        ...plan,
+        identity: { appRoot: identity.ownerRoot, ownerKey: "owner", dataName: "original" },
+      };
       const { identity: _identity, ...identityLessPlan } = plan;
       const receiptPlan =
         kind === "identity-less"
           ? identityLessPlan
           : kind === "sibling-lookup-fails"
             ? {
-                ...plan,
+                ...renamedPlan,
                 stores: [{ name: "sibling", scope: "app" as const, kind: "data" as const }, ...plan.stores],
               }
-            : plan;
+            : renamedPlan;
       const recorded = await Effect.runPromiseExit(
         (kind === "existing" ? Effect.void : recordCreatedVolume(provider, receiptPlan, identity)).pipe(
           Effect.provideService(StateStore, store),
@@ -141,7 +138,7 @@ test("a rejected creation receipt fails instead of allowing service startup", as
     const live = await Effect.runPromise(StateStore.pipe(Effect.provide(StateStoreLayer.layer)));
     const store: StateStoreShape = {
       open: (spec) => live.open({ ...spec, root: { path: AbsolutePath.make(root) } }),
-      withLock: (_key, body) => body,
+      withLock: (_key, body, _options) => body,
     };
     const conflicting = await Effect.runPromise(
       volumeInitialization(store, {
@@ -185,10 +182,11 @@ test("created-volume persistence reuses the active lifecycle volume lock", async
           lockCalls += 1;
         }).pipe(Effect.andThen(body)),
     };
-    const coordinatedPlan: AppPlan = {
+    const coordinatedPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       stores: [{ name: "data", scope: "service", kind: "data" }],
-    };
+      primaryService: plan.primaryService,
+    });
     const provider = {
       id: "test",
       locateVolume: () =>
@@ -234,14 +232,14 @@ test("cooperative cancellation waits for the creation receipt persist step", asy
               live.open({ ...spec, root: { path: AbsolutePath.make(root) } }).pipe(
                 Effect.map((bucket) => ({
                   ...bucket,
-                  modify: (update) =>
+                  mutate: (update) =>
                     Deferred.succeed(writing, undefined).pipe(
                       Effect.andThen(Deferred.await(release)),
-                      Effect.andThen(bucket.modify(update)),
+                      Effect.andThen(bucket.mutate(update)),
                     ),
                 })),
               ),
-            withLock: (_key, body) => body,
+            withLock: (_key, body, _options) => body,
           };
           const provider = {
             id: "test",
@@ -274,4 +272,144 @@ test("cooperative cancellation waits for the creation receipt persist step", asy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test.each([
+  {
+    label: "plugin explicit global",
+    appId: "global",
+    root: AbsolutePath.make("/data/global"),
+    storeName: "lando-ssh-agent",
+    expectedTier: PHYSICAL_VOLUME_LOCK_TIER.globalApp,
+  },
+  {
+    label: "dependency environment",
+    appId: "app",
+    root: AbsolutePath.make("/apps/app"),
+    storeName: landoDependencyEnvironmentStoreName("app", "composer", "a".repeat(40)),
+    expectedTier: PHYSICAL_VOLUME_LOCK_TIER.default,
+  },
+] as const)(
+  "activation and creation receipt lock $label at the activation tier",
+  async ({ appId, root, storeName, expectedTier }) => {
+    const receiptPlan: AppPlan = makeAppPlanFixture({
+      id: AppId.make(appId),
+      name: appId,
+      slug: appId,
+      root,
+      identity: {
+        appRoot: root,
+        ownerKey: appIdentityKey("owner", root),
+        dataRoot: AbsolutePath.make("/data/local"),
+      },
+      services: {},
+      stores: [{ name: storeName, scope: "service", kind: "data" }],
+    });
+    const fact: VolumeIdentity = {
+      coordinationKey: JSON.stringify(["endpoint:test", storeName]),
+      nativeName: storeName,
+      generation: "first",
+      ownerRoot: root,
+      origin: "created",
+    };
+    const stateStore = makeTestStateStore();
+    const { certificates } = await Effect.runPromise(prepareServiceCertificates(receiptPlan));
+    let heldDuringReceipt: number[] = [];
+    const provider = await Effect.runPromise(
+      prepareProvider({
+        ...TestRuntimeProvider,
+        locateVolume: () =>
+          Effect.succeed({
+            coordinationKey: fact.coordinationKey,
+            nativeName: fact.nativeName,
+            identity: fact,
+            labels: { [LANDO_DATA_ROOT_LABEL]: "/data/local" },
+            presence: "present" as const,
+          }),
+        apply: (_applied, options) =>
+          Effect.gen(function* () {
+            if (options.onVolumeCreated === undefined) return yield* Effect.die("Missing creation recorder");
+            const held = yield* heldVolumeLocks;
+            heldDuringReceipt = [...held.values()].map((entry) => entry.tier);
+            yield* options.onVolumeCreated(fact);
+            return { changed: true };
+          }),
+      }),
+    );
+
+    await Effect.runPromise(
+      applyActivation({
+        provider,
+        plan: receiptPlan,
+        certificates,
+        reconcile: false,
+        environment: session,
+      }).pipe(
+        Effect.provideService(StateStore, stateStore.service),
+        Effect.provideService(EnvironmentValueResolver, unusedResolver),
+        Effect.provide(HostMountPoints.layer),
+      ),
+    );
+
+    expect(heldDuringReceipt).toContain(expectedTier);
+    const initialization = await Effect.runPromise(volumeInitialization(stateStore.service, fact));
+    expect((await Effect.runPromise(initialization.read))?.state._tag).toBe("fresh");
+  },
+);
+
+test("settling a verified scratch deletion removes that generation and ignores keep-volumes replacements", async () => {
+  const stateStore = makeTestStateStore();
+  const initialization = await Effect.runPromise(volumeInitialization(stateStore.service, identity));
+  await Effect.runPromise(initialization.recordCreation);
+  await Effect.runPromise(
+    settleGoneVolume(identity).pipe(Effect.provideService(StateStore, stateStore.service)),
+  );
+  expect(await Effect.runPromise(initialization.read)).toBeNull();
+  const replacement = { ...identity, generation: "two" };
+  const next = await Effect.runPromise(volumeInitialization(stateStore.service, replacement));
+  await Effect.runPromise(next.recordCreation);
+  await Effect.runPromise(
+    settleGoneVolume(identity).pipe(Effect.provideService(StateStore, stateStore.service)),
+  );
+  expect((await Effect.runPromise(next.read))?.identity.generation).toBe("two");
+});
+
+test("recordCreatedVolume persists verified creation receipts for global cache stores", async () => {
+  const stateStore = makeTestStateStore();
+  const cacheIdentity: VolumeIdentity = {
+    coordinationKey: "daemon/lando-cache-node-packages",
+    nativeName: "lando-cache-node-packages",
+    generation: "cache-gen-1",
+    ownerRoot: AbsolutePath.make("/.lando/global-cache"),
+    origin: "created",
+  };
+  const cachePlan: AppPlan = makeAppPlanFixture({
+    ...plan,
+    stores: [
+      ...plan.stores,
+      { name: cacheIdentity.nativeName, scope: "global", kind: "cache", key: "node-packages" },
+    ],
+  });
+  const provider = {
+    id: "test",
+    locateVolume: (ref: VolumeRef) =>
+      Effect.succeed({
+        coordinationKey:
+          ref.store === cacheIdentity.nativeName ? cacheIdentity.coordinationKey : `daemon/${ref.store}`,
+        nativeName: ref.store,
+        identity: ref.store === cacheIdentity.nativeName ? cacheIdentity : identity,
+      }),
+  };
+
+  await Effect.runPromise(
+    recordCreatedVolume(provider, cachePlan, cacheIdentity).pipe(
+      Effect.provideService(StateStore, stateStore.service),
+    ),
+  );
+
+  const handle = await Effect.runPromise(volumeInitialization(stateStore.service, cacheIdentity));
+  const record = await Effect.runPromise(handle.read);
+  expect(record?.identity).toEqual(cacheIdentity);
+  expect(record?.state._tag).toBe("fresh");
+  expect(record?.root).toBe("pending");
 });

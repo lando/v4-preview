@@ -1,7 +1,6 @@
+import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const harnessPath = resolve(import.meta.dirname, "linux-acceptance-criteria-10-14.test.ts");
@@ -36,6 +35,7 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
     result.exitCode,
     `expected ${testPath} -t "${nameFilter}" to pass\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
   ).toBe(0);
+  expect(Bun.stripANSI(`${result.stdout}\n${result.stderr}`)).toMatch(/^\s*[1-9]\d* pass\s*$/mu);
 };
 
 const longHarness = { timeout: 180_000 };
@@ -47,7 +47,7 @@ describe("linux-x64 acceptance criteria 10-14", () => {
       const posixSpotChecks: ReadonlyArray<string> = [
         "verifies SHA256SUMS.asc with the vendored GPG trust root",
         "installs the verified linux-x64 binary into LANDO_INSTALL_DIR",
-        "prints canonical shellenv PATH guidance after install",
+        "prints the shellenv command that puts lando on PATH",
       ];
       for (const filter of posixSpotChecks) {
         await expectPassingSpotCheck("core/test/scripts/install-posix.test.ts", filter);
@@ -116,7 +116,7 @@ describe("linux-x64 acceptance criteria 10-14", () => {
         "runs provider, CA, router, shell integration, and file sync in deterministic order",
         "validates network trust before provider and file-sync downloads and honors config proxy precedence",
         "reports file sync as already satisfied for native bind-mount providers",
-        "--skip-file-sync skips Mutagen download until setup is rerun",
+        "--skip-file-sync records deferred readiness without installing the configured engine",
       ];
       for (const filter of setupSpotChecks) {
         await expectPassingSpotCheck("core/test/cli/setup.test.ts", filter);

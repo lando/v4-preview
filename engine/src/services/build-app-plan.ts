@@ -1,8 +1,10 @@
+import { ProviderInternalError } from "@lando/sdk/errors";
+import type { AppPlanBase, BuildStep, ServicePlan } from "@lando/sdk/schema";
+import { ServiceBuildStepAdvisory } from "@lando/sdk/services";
 import { Graph, Result, Schema } from "effect";
 
-import type { AppPlan, BuildStep, ServicePlan } from "@lando/sdk/schema";
-
 import { appBuildKeyForStep } from "./build-key.ts";
+import { selectCommandIdentity } from "./execution-identity.ts";
 
 const ProviderCommandSpec = Schema.Struct({
   command: Schema.Array(Schema.String),
@@ -15,22 +17,52 @@ const ProviderCommandSpec = Schema.Struct({
 const AppBuildStepIntent = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   phase: Schema.String,
-  command: ProviderCommandSpec,
+  // A feature declares the SDK's argv or shell-string form; authored steps record the provider command spec.
+  command: Schema.Union([ProviderCommandSpec, Schema.Array(Schema.String), Schema.String]),
   dependsOn: Schema.optionalKey(Schema.Array(Schema.String)),
   user: Schema.optionalKey(Schema.String),
+  advisory: Schema.optionalKey(ServiceBuildStepAdvisory),
 });
-type AppBuildStepIntent = typeof AppBuildStepIntent.Type;
+type AppBuildStepIntent = Omit<typeof AppBuildStepIntent.Type, "command"> & {
+  readonly command: typeof ProviderCommandSpec.Type;
+};
 
 export interface AppStep {
   readonly command: AppBuildStepIntent["command"];
   readonly step: BuildStep;
+  /** The warning a failure of this step reports instead of failing the build. */
+  readonly advisory?: ServiceBuildStepAdvisory;
+  /** What task rows call the step: the service, numbered when the service has several app steps. */
+  readonly subject: string;
 }
+
+/** Row label of an app step; its settled summaries name the same subject. */
+export const appStepLabel = (appStep: AppStep): string => `Build ${appStep.subject}`;
 
 export type AppStepBatchPlan =
   | { readonly _tag: "Batches"; readonly batches: ReadonlyArray<ReadonlyArray<AppStep>> }
   | { readonly _tag: "Cycle"; readonly edges: ReadonlyArray<string> };
 
-const appBuildIntents = (service: ServicePlan): ReadonlyArray<AppBuildStepIntent> => {
+export const appBuildCycle = (providerId: string, edges: readonly string[]) =>
+  new ProviderInternalError({
+    providerId,
+    operation: "buildAppPlan",
+    message: "App build steps contain a dependency cycle.",
+    details: { edges },
+    remediation: "Remove the cyclic app build-step dependencies and retry.",
+  });
+
+/** A string runs through `sh -c`, as a build step's string command does. */
+const providerCommandSpec = (
+  command: typeof AppBuildStepIntent.Type.command,
+): typeof ProviderCommandSpec.Type =>
+  typeof command === "string"
+    ? { command: ["sh", "-c", command] }
+    : Schema.is(ProviderCommandSpec)(command)
+      ? command
+      : { command };
+
+const appBuildIntents = (service: ServicePlan, advisory: boolean): ReadonlyArray<AppBuildStepIntent> => {
   const extension = service.extensions["@lando/core/service-features"];
   if (typeof extension !== "object" || extension === null || !("buildSteps" in extension)) return [];
   if (!Array.isArray(extension.buildSteps)) return [];
@@ -39,7 +71,8 @@ const appBuildIntents = (service: ServicePlan): ReadonlyArray<AppBuildStepIntent
       return [];
     }
     const decoded = Schema.decodeUnknownResult(AppBuildStepIntent)(entry);
-    return Result.isSuccess(decoded) ? [decoded.success] : [];
+    if (Result.isFailure(decoded) || (decoded.success.advisory !== undefined) !== advisory) return [];
+    return [{ ...decoded.success, command: providerCommandSpec(decoded.success.command) }];
   });
 };
 
@@ -62,21 +95,35 @@ const stepFor = (
     }),
     ...(previous === undefined ? [] : [stepIdFor(service, previous, index - 1)]),
   ];
+  // An app step runs with the same identity a user command gets, and the
+  // identity is part of both the step and its build key so a changed mapping
+  // cannot reuse the earlier success.
+  const identity = selectCommandIdentity({ stepUser: intent.user, service });
+  const command =
+    Object.keys(identity.environment).length === 0
+      ? intent.command
+      : {
+          ...intent.command,
+          env: { ...identity.environment, ...intent.command.env },
+        };
+  const name = String(service.name);
   return {
-    command: intent.command,
+    command,
+    ...(intent.advisory === undefined ? {} : { advisory: intent.advisory }),
+    subject: intents.length === 1 ? name : `${name} (${index + 1} of ${intents.length})`,
     step: {
       id,
       service: service.name,
       phase: "app",
       kind: "execStream",
-      command: intent.command.command,
+      command: command.command,
       dependsOn: [...new Set(dependencies)],
-      ...(intent.user === undefined ? {} : { user: intent.user }),
+      ...(identity.user === undefined ? {} : { user: identity.user }),
       buildKey: appBuildKeyForStep({
-        command: intent.command,
+        command,
         service,
         stepId: id,
-        ...(intent.user === undefined ? {} : { user: intent.user }),
+        ...(identity.user === undefined ? {} : { user: identity.user }),
       }),
     },
   };
@@ -116,11 +163,19 @@ export const appStepBatches = (steps: ReadonlyArray<AppStep>): AppStepBatchPlan 
   return { _tag: "Batches", batches };
 };
 
-export const appSteps = (plan: AppPlan): ReadonlyArray<AppStep> =>
+/** A parked service's steps wait for its next ordinary start, which gives it a new container. */
+const stepsOf = (plan: AppPlanBase, advisory: boolean): ReadonlyArray<AppStep> =>
   Object.values(plan.services).flatMap((service) => {
-    const intents = appBuildIntents(service);
+    if (service.parked === true) return [];
+    const intents = appBuildIntents(service, advisory);
     return intents.map((intent, index) => stepFor(service, intent, intents, index));
   });
+
+/** The app steps the build phase shows and schedules. */
+export const appSteps = (plan: AppPlanBase): ReadonlyArray<AppStep> => stepsOf(plan, false);
+
+/** Steps that run quietly beside the build phase; see `runAdvisoryAppSteps`. */
+export const advisoryAppSteps = (plan: AppPlanBase): ReadonlyArray<AppStep> => stepsOf(plan, true);
 
 export const providerCommand = (command: AppStep["command"]) => ({
   command: command.command,

@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test";
 
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { PortablePath, type ServiceConfig, type ServicePlan } from "@lando/sdk/schema";
+import {
+  PortablePath,
+  type ServiceConfig,
+  type ServicePlan,
+  landoServiceHomeStoreName as homeStoreName,
+} from "@lando/sdk/schema";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
+import { makeServicePlanFixture } from "@lando/sdk/test";
 
 import {
   applyServiceHome,
   hasCustomImage,
-  homeStoreName,
   resolveHomePath,
   serviceHomeIntent,
 } from "../../src/planner/home.ts";
@@ -22,21 +27,7 @@ const intentFor = (service: ServiceConfig, declared: ServiceImageIdentity | unde
   serviceHomeIntent({ service, serviceTypeId: "node:22", identity: declared });
 
 const planWith = (overrides: Partial<ServicePlan> = {}): ServicePlan =>
-  ({
-    name: "web",
-    type: "node:22",
-    provider: "test",
-    primary: true,
-    environment: {},
-    mounts: [],
-    endpoints: [],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata: { resolvedAt: undefined, source: "x", runtime: 4 },
-    extensions: {},
-    ...overrides,
-  }) as unknown as ServicePlan;
+  makeServicePlanFixture({ type: "node:22", ...overrides });
 
 describe("hasCustomImage", () => {
   it("Given a service with no image or build, When inspected, Then the image is the service type's own", () => {
@@ -184,10 +175,6 @@ describe("applyServiceHome", () => {
     ]);
   });
 
-  it("Given the same plan twice, When applied, Then the generated store name is stable", () => {
-    expect(homeStoreName("myapp", "web")).toBe("lando-myapp-web-home");
-  });
-
   it("Given authored storage already at the home path, When applied, Then the authored mount is kept verbatim", () => {
     const authored = {
       type: "volume" as const,
@@ -213,8 +200,9 @@ describe("applyServiceHome", () => {
       context: { appRoot: "/tmp/app", appSlug: "myapp", serviceName: "web" },
     });
     expect(withStorage).not.toBeInstanceOf(LandofileValidationError);
+    if (withStorage instanceof Error) throw withStorage;
     return applyServiceHome({
-      servicePlan: withStorage as ServicePlan,
+      servicePlan: withStorage.servicePlan,
       serviceName: "web",
       appSlug: "myapp",
       appRoot: "/tmp/app",

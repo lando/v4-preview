@@ -3,7 +3,7 @@ id: corporate-network-trust
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 60000
-tags: [beta, docs, config, services, security, ca]
+tags: [docs, config, services, security, ca]
 ---
 
 # Trust a corporate CA and proxy
@@ -67,7 +67,23 @@ readiness, and configure service leaf TLS separately through the
 [certificates with mkcert guide](../subsystems/certificates-mkcert.mdx).
 
 If a path cannot be read, Lando names that path and points to all three correction surfaces:
-`network.ca.certs`, `LANDO_NETWORK_CA_CERTS`, and Landofile `security.ca`.
+`network.ca.certs`, `LANDO_NETWORK_CA_CERTS`, and Landofile `security.ca`. A host CA file that
+contains no PEM certificate, such as a DER-encoded `.cer` file or a private key, fails the same way
+before any request goes out. Convert a DER file with
+`openssl x509 -inform der -in corporate-root.cer -out corporate-root.pem`.
+
+## Read certificate errors
+
+When Lando can't verify a server's certificate, the error says which kind of problem it is:
+
+- **The issuer isn't trusted.** This is what a TLS-inspecting corporate proxy usually causes. Add
+  that proxy's root CA to `network.ca.certs` or `LANDO_NETWORK_CA_CERTS`, then retry.
+- **The certificate itself is invalid.** It is expired, not yet valid, issued for a different host,
+  or revoked. Adding a CA doesn't fix this. Check your computer's clock, and whether a captive portal
+  or a proxy is rewriting TLS.
+
+A dropped or refused connection, or a failed TLS handshake, is a network problem, not a trust
+problem, so Lando doesn't suggest a CA for it.
 
 This host-global and per-service CA injection is separate from browser trust of the
 [Traefik reverse proxy's HTTPS certificates](../subsystems/proxy-traefik.mdx): injected corporate
@@ -83,12 +99,8 @@ not replace either injection flag.
 
 ## Runtime CA environment
 
-When a `type: lando` service receives one or more injected CAs, each host PEM is mounted read-only
-under `/usr/local/share/ca-certificates`. The runtime trust paths stay fixed before and after the
-service image is rebuilt. The [`lando.boot` scaffold](../services/lando-boot-scaffold.mdx) emits a
-provider-neutral, artifact-phase intent for the shared `/etc/lando/certs` directory; `lando.security`
-also creates that directory itself before it writes its CA bundle there, so the bundle path below is
-independent of `lando.boot`'s realization state:
+When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
+`/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
 
 ```text
 NODE_EXTRA_CA_CERTS=/etc/lando/certs/ca-bundle.pem
@@ -98,6 +110,21 @@ LANDO_CA_CERT=/etc/lando/certs/ca-bundle.pem
 LANDO_CA_BUNDLE=/etc/lando/certs/ca-bundle.pem
 LANDO_CA_DIR=/etc/lando/certs
 ```
+
+Injected CAs add to the public roots the image already trusts. They don't replace them. Building
+the service image installs each injected CA into the image's system trust store, then writes
+`/etc/lando/certs/ca-bundle.pem` with the public roots the image ships and each injected CA, once
+each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instead of its default
+roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
+`github.com` and also trust your CA.
+
+That build step needs a shell, `awk`, and either `update-ca-certificates` or `update-ca-trust` in
+the image. It reads the image's public roots from `/etc/ssl/certs/ca-certificates.crt` (Debian,
+Ubuntu, Alpine), `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or
+`/etc/ssl/ca-bundle.pem` (openSUSE). An image with none of those files ships no public roots, so
+its bundle holds only the injected CAs. If one of those files is present but can't be read, or the
+image has no trust-store tool, the build fails instead of writing a bundle that drops trust the
+image had.
 
 The bundled language service types consume that trust material as follows:
 
@@ -110,6 +137,18 @@ The bundled language service types consume that trust material as follows:
 | Go | The derived service artifact installs the injected CAs into the system trust store; no Go-specific environment variable is required. |
 
 These runtime variables are absent when the service receives no injected CA material.
+
+When the app also trusts the [local Lando CA](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services),
+because it has HTTPS routes or a service with `certs: true`, Lando adds that CA to
+`/etc/lando/certs/ca-bundle.pem` inside the running container, right after the container starts.
+The bundle then holds the image's public roots, your injected CAs, and the local CA, so
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` cover all three once that step has run. The local CA never
+becomes part of the image.
+
+Node.js reads `NODE_EXTRA_CA_CERTS` only when it starts, which can be before that step. In such an
+app, `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/lando-node-extra-ca.pem` instead, a file
+Lando writes on the host before the container starts with your injected CAs and the local CA.
+Node.js adds them to its own public roots.
 
 Run `lando start` after CA material changes so the service artifact registers the updated trust
 store. The bundle and directory paths do not change across that start.
@@ -134,8 +173,8 @@ Setup reports host-global configuration, not the CA set of any particular servic
 deliberately publishes no certificate count. Setup runs before any app plan, so it cannot know the
 CAs a service actually receives: the planner collapses duplicates by content digest, a single file
 may carry several certificate authorities, and `security.inheritNetworkCa: false` opts an individual
-service out. Read a service's effective trust material from its plan or from
-`/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
+service out. Read the CAs a service receives from its plan, and everything it trusts, public roots
+included, from `/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
 
 ## Configure a global proxy
 
@@ -167,6 +206,12 @@ and `all_proxy` in that order. Bypass entries come from `NO_PROXY`, then `no_pro
 borrows the other scheme's proxy; without its own resolved proxy, requests use a direct connection.
 To configure one proxy for both schemes, set both `http` and `https`, as above.
 
+Some image-build downloads are Lando-owned requests too. Lando fetches them on your host, through
+this proxy and the CAs in `network.ca`, instead of inside the build container: the
+[Yarn or pnpm release](../services/node.mdx#where-the-release-comes-from) for a Node service, and
+[Composer, WP-CLI, and the Xdebug source](../tooling/php-composer-workflows.mdx#where-composer-comes-from)
+for a stock PHP service. They work behind the proxy whether or not `injectIntoServices` is on.
+
 For Lando-owned outbound requests, `noProxy` matching is case-insensitive and does not resolve DNS.
 `corp.example` matches that hostname and its descendants; `.corp.example` and `*.corp.example`
 match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that
@@ -187,11 +232,57 @@ When proxy injection runs for a service, `type: lando` services receive `HTTP_PR
 is no lowercase `http_proxy`/`https_proxy` pair written into the service. `NO_PROXY` is always
 written when injection runs, as a comma-joined string, even when `noProxy` resolved to an empty
 list (an empty string is still a defined `NO_PROXY=` env entry, not an absent variable).
+Lando appends the hostnames its router answers, so a service's requests to Lando URLs never go
+through the proxy: the `proxy.defaultDomain` suffix, such as `.lndo.site`, which covers every app's
+default and scratch hostnames, and, when the router is enabled, the app's own routes outside that
+domain. A wildcard route such as `*.api.example.com` is added as the suffix `.api.example.com`.
 
 `lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
 resolved), `proxyInjectIntoServices`, and `noProxyCount`. It does not print the resolved proxy URL
 or any embedded credential. `lando setup` does not publish those proxy fields; proxy failures still
 run through the command redaction boundary before they reach a human or a `--format json` consumer.
+
+A proxy URL you inject can still show up in a service's own output, for example when a build step
+prints its environment. Lando masks the username and password inside proxy URLs as `[redacted]` in
+command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
+and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
+
+## Control outbound redirects and download retries
+
+Lando's outbound HTTP client checks every followed redirect hop before connecting. Direct requests
+to local or private addresses work as written, but redirects from a remote origin fail with
+`RedirectError` when the target resolves to loopback (`localhost`, `*.localhost`, `127.0.0.0/8`,
+`0.0.0.0/8`, `::1`, `::`) or link-local ranges (`169.254.0.0/16`, `fe80::/10`), whether written
+literally or returned by DNS. Direct redirect hops pin their connection to the validated address so
+a later DNS change cannot redirect the dial.
+
+Redirects from a public origin to private network ranges (`10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`) are refused by default too. If a remote download
+redirects to a trusted internal mirror, list that mirror's exact hostname or IP literal under
+`network.redirects.allowPrivateHosts` in global config:
+
+```yaml
+network:
+  redirects:
+    allowPrivateHosts:
+      - "mirror.corp.internal"
+```
+
+Wildcards, schemes, ports, and paths are rejected, `noProxy` does not authorize private redirects,
+and loopback and link-local targets stay forbidden even if listed. Allowing a mirror covers only
+that hop; if the mirror redirects to another unlisted private host, Lando refuses the next hop.
+When a redirect hop goes through a configured HTTP(S) proxy, Lando enforces literal loopback,
+link-local, and private checks locally and leaves hostname resolution and IP filtering to the
+proxy without issuing host DNS queries.
+
+During online acquisition commands such as `lando setup`, `lando init`, and `lando update`,
+artifact downloads retry transient origin failures (`408`, `429`, and status codes `500` and above
+except `501`, `505`, and `511`, including nonstandard server responses such as `520` and `618`).
+HTTP `511` reports that your network requires portal authentication instead of advising you to
+wait, and non-retried status codes do not suggest waiting. Redirect refusals are never retried, and
+`lando setup` reports the refusal's own message and remediation, which for a private target names
+`network.redirects.allowPrivateHosts`.
 
 Confirm the opt-out is valid config before you start the app.
 
@@ -204,6 +295,52 @@ Confirm the opt-out is valid config before you start the app.
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkCa\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"inheritNetworkProxy\":\\s*false" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="redirect-allowlist-config" render={false} reason="Verify network.redirects.allowPrivateHosts accepts exact hosts and rejects wildcards">
+    <Step name="accept-exact-private-host">
+      <Run command={`lando config set network.redirects.allowPrivateHosts '["mirror.corp.internal"]' --dry-run --format=json`} />
+      <Verify command={`lando config set network.redirects.allowPrivateHosts '["mirror.corp.internal"]' --dry-run --format=json`} expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="reject-wildcard-private-host">
+      <Run command={`lando config set network.redirects.allowPrivateHosts '["*.corp.internal"]' --dry-run --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "allowPrivateHosts" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-ca-node-bundle-planned" render={false} reason="Node in a service with injected CAs and an HTTPS route reads a file Lando writes before the container starts, with both CA sets">
+    <Step name="describe">
+      <UseFixture name="local-ca-joins-bundle" />
+      <Verify command={`lando info --create-config --jq '[.result.services[] | .createConfig.mounts[] | select(.target == "/etc/lando/certs/lando-node-extra-ca.pem") | "\\(.provenance) \\(.readOnly)"] | join(",")'`} expect={{ stdout: { regex: "^\\s*derived true\\s*$" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-ca-joins-injected-bundle" layer="e2e" timeout={600000} render={false} reason="An app with an HTTPS route trusts the local CA beside the injected CA and the public roots, through the same bundle">
+    <Step name="start-with-route-and-project-ca">
+      <UseFixture name="local-ca-joins-bundle" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="check-bundle">
+      <Verify command={`lando exec appserver --format=json -- python -c 'import os, ssl; names = [dict(rdn[0] for rdn in ca["subject"]).get("commonName") or "" for ca in ssl.create_default_context().get_ca_certs()]; local = open(os.environ["LANDO_LOCAL_CA_CERT"]).read() in open(os.environ["SSL_CERT_FILE"]).read(); print("corporate=%d local=%s public=%s" % (names.count("Lando Docs Example Root CA"), local, len(names) > 2))'`} expect={{ stdout: { regex: "corporate=1 local=True public=True" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="injected-ca-keeps-public-roots" layer="e2e" timeout={600000} render={false} reason="Regression: the bundle behind SSL_CERT_FILE and REQUESTS_CA_BUNDLE keeps the image's public roots beside the injected CA">
+    <Step name="start-with-project-ca">
+      <UseFixture name="ca-keeps-public-roots" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="check-default-trust">
+      <Verify command={`lando exec appserver --format=json -- python -c 'import os, ssl; names = [dict(rdn[0] for rdn in ca["subject"]).get("commonName") for ca in ssl.create_default_context().get_ca_certs()]; corporate = names.count("Lando Docs Example Root CA"); print("corporate=%d public=%d same-bundle=%s" % (corporate, len(names) - corporate, os.environ["REQUESTS_CA_BUNDLE"] == os.environ["SSL_CERT_FILE"]))'`} expect={{ stdout: { regex: "corporate=1 public=[1-9][0-9]+ same-bundle=True" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

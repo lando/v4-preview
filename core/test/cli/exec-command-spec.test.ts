@@ -1,56 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import { Context, DateTime, Effect, Layer, Stream } from "effect";
-
 import { TestRuntimeProvider, makeTestRuntime } from "@lando/core/testing";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { AppPlanner, type RuntimeProviderShape } from "@lando/sdk/services";
-import type { BuiltInCommandEntry } from "../../src/cli/built-in-command-registry.ts";
-import { execSpec } from "../../src/cli/command-specs/app/exec.ts";
-import { sshSpec } from "../../src/cli/command-specs/app/ssh.ts";
+import { Context, Effect, Layer, Stream } from "effect";
+import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { execSpec, sshSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL } from "../../src/cli/service-login-shell.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 const providerId = ProviderId.make("test");
 const serviceName = ServiceName.make("appserver");
 const runtimeTag = Context.Service<unknown>("exec-command-spec/runtime");
+
 import type { CurrentExecutableAppPlan } from "@lando/sdk/schema";
-const plan: CurrentExecutableAppPlan = {
-  valueModel: 1,
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+
+const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("exec-command-spec"),
   name: "exec-command-spec",
   slug: "exec-command-spec",
   root: AbsolutePath.make("/test-runtime/app"),
   provider: providerId,
+  primaryService: serviceName,
   services: {
-    [serviceName]: {
-      name: serviceName,
-      type: "node",
-      provider: providerId,
-      primary: true,
-      environment: {},
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: {
-        resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-        source: "exec-command-spec.test",
-        runtime: 4,
-      },
-      extensions: {},
-    },
+    [serviceName]: makeServicePlanFixture({ name: serviceName, type: "node", provider: providerId }),
   },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
-    source: "exec-command-spec.test",
-    runtime: 4,
-  },
-  extensions: {},
-};
+});
 
 describe("exec command spec", () => {
   test.each([
@@ -60,10 +37,19 @@ describe("exec command spec", () => {
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false },
     { command: "exec", stdinTTY: false, stdoutTTY: true, tty: false, format: "json" },
     { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true },
+    // A person at a terminal attaches the keyboard without naming a flag.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, implicit: true },
+    // The explicit opt-out detaches it and keeps the PTY the terminal output asked for.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: true, detach: true, keyboard: false },
     { command: "exec", stdinTTY: true, stdoutTTY: false, tty: false },
+    // ndjson is the same frame stream as json, so it never allocates a PTY.
+    { command: "exec", stdinTTY: true, stdoutTTY: true, tty: false, format: "ndjson", keyboard: false },
+    { command: "ssh", stdinTTY: true, stdoutTTY: true, tty: false, format: "ndjson", keyboard: false },
   ])("applies CLI terminal rules for %j", async (scenario) => {
     // Given
+    const controller = new AbortController();
     const commands: Array<{
+      readonly signal?: AbortSignal;
       readonly tty?: boolean;
       readonly stdin?: string;
       readonly env?: Readonly<Record<string, string>>;
@@ -77,18 +63,20 @@ describe("exec command spec", () => {
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
     const spec = scenario.command === "ssh" ? sshSpec : execSpec;
-    const entry: BuiltInCommandEntry = {
-      spec: {
-        ...spec,
-        run: () =>
-          spec.run({
-            hostIo: "cli",
-            parsedArgv: ["cat"],
-            flags: { interactive: true, format: scenario.format },
-          }),
-      },
-      status: { kind: "implemented" },
-    };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec({
+      ...spec,
+      run: () =>
+        spec.run({
+          hostIo: "cli",
+          signal: controller.signal,
+          parsedArgv: ["cat"],
+          flags: {
+            ...("implicit" in scenario || "detach" in scenario ? {} : { interactive: true }),
+            ...("detach" in scenario ? { "no-interactive": true } : {}),
+            format: scenario.format,
+          },
+        }),
+    });
     const stdinIsTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
     const stdoutIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
     const savedTerm = process.env.TERM;
@@ -134,8 +122,10 @@ describe("exec command spec", () => {
     }
 
     // Then
+    expect(commands[0]?.signal).toBe(controller.signal);
     expect(commands[0]?.tty === true).toBe(scenario.tty);
-    expect(commands[0]?.stdin).toBe("inherit");
+    // A machine run on a terminal forwards no keystrokes: there is no PTY to receive them.
+    expect(commands[0]?.stdin).toBe("keyboard" in scenario ? undefined : "inherit");
     if (!scenario.tty) {
       expect(commands[0]?.env ?? {}).not.toHaveProperty("COLUMNS");
       expect(commands[0]?.env ?? {}).not.toHaveProperty("LINES");
@@ -150,7 +140,9 @@ describe("exec command spec", () => {
     "isolates %s exec on an attached terminal",
     async (mode) => {
       // Given
+      const controller = new AbortController();
       const commands: Array<{
+        readonly signal?: AbortSignal;
         readonly stdin?: "inherit" | "ignore";
         readonly tty?: boolean;
         readonly env?: Readonly<Record<string, string>>;
@@ -181,7 +173,7 @@ describe("exec command spec", () => {
               Effect.flatMap((context) =>
                 mode === "default event"
                   ? makeEventCommandExecutor(Context.add(context, runtimeTag, {}), [
-                      { spec: execSpec, status: { kind: "implemented" } },
+                      builtInEntryForSpec(execSpec),
                     ]).run({
                       command: execSpec.id,
                       flags: {},
@@ -191,6 +183,7 @@ describe("exec command spec", () => {
                     })
                   : ((mode.startsWith("ssh") ? sshSpec : execSpec)
                       .run({
+                        signal: controller.signal,
                         argv: [],
                         parsedArgv: ["cat"],
                         flags: { interactive: true, format: mode.split(" ")[1] },
@@ -215,6 +208,7 @@ describe("exec command spec", () => {
 
       // Then
       expect(commands).toHaveLength(1);
+      if (mode !== "default event") expect(commands[0]?.signal).toBe(controller.signal);
       expect(commands[0]?.stdin).toBeUndefined();
       expect(commands[0]?.tty).not.toBe(true);
       expect(commands[0]?.env ?? {}).not.toHaveProperty("TERM");
@@ -242,7 +236,7 @@ describe("exec command spec", () => {
       },
     };
     const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
-    const entry: BuiltInCommandEntry = { spec, status: { kind: "implemented" } };
+    const entry: BuiltInCommandEntry = builtInEntryForSpec(spec);
 
     // When
     await Effect.runPromise(
@@ -327,5 +321,216 @@ describe("exec command spec", () => {
     );
 
     expect(commands).toEqual([["zsh", "-l"]]);
+  });
+
+  test.each([
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: false,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: false,
+      noInteractiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: false,
+      interactiveFlag: false,
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: false,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: false,
+      expectedStdinStream: true,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: false,
+      interactiveFlag: true,
+      expectedTty: true,
+      expectedStdinStream: true,
+    },
+    {
+      command: "exec",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      format: "json",
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+    {
+      command: "ssh",
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      interactiveFlag: true,
+      format: "ndjson",
+      expectedTty: false,
+      expectedStdinStream: false,
+    },
+  ] as const)("applies injected IO PTY and stdin rules for %j", async (scenario) => {
+    const captured: Array<{
+      readonly tty?: boolean;
+      readonly stdin?: string;
+      readonly stdinStream?: AsyncIterable<Uint8Array>;
+    }> = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      execStream: (_target, command) => {
+        captured.push(command);
+        return Stream.fromIterable([{ exitCode: 0 }]);
+      },
+    };
+    const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
+    const io = createBufferedRendererIO({
+      stdinIsTTY: scenario.stdinIsTTY,
+      stdoutIsTTY: scenario.stdoutIsTTY,
+      stdin: "input",
+    });
+    const invocation = { ...processInvocationContext(), io };
+    const spec = scenario.command === "ssh" ? sshSpec : execSpec;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(runtime.layer).pipe(
+          Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
+          Effect.flatMap(
+            (context) =>
+              spec
+                .run({
+                  hostIo: "cli",
+                  argv: [],
+                  parsedArgv: ["cat"],
+                  flags: {
+                    interactive: scenario.interactiveFlag,
+                    ...("noInteractiveFlag" in scenario ? { "no-interactive": true } : {}),
+                    ...("format" in scenario ? { format: scenario.format } : {}),
+                  },
+                  args: {},
+                })
+                .pipe(Effect.provide(Context.add(context, CliInvocation, invocation))) as Effect.Effect<
+                unknown,
+                unknown
+              >,
+          ),
+        ),
+      ),
+    );
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.tty === true).toBe(scenario.expectedTty);
+    expect(captured[0]?.stdin).toBe(scenario.expectedStdinStream ? "inherit" : undefined);
+    expect(captured[0]?.stdinStream).toBe(scenario.expectedStdinStream ? io.stdin : undefined);
+  });
+
+  test("forwards injected invocation.env terminal metadata without reading ambient process.env", async () => {
+    const captured: Array<{ readonly env?: Readonly<Record<string, string>> }> = [];
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      execStream: (_target, command) => {
+        captured.push(command);
+        return Stream.fromIterable([{ exitCode: 0 }]);
+      },
+    };
+    const runtime = makeTestRuntime({ bootstrap: "app", with: { RuntimeProvider: provider } });
+    const io = createBufferedRendererIO({
+      stdinIsTTY: true,
+      stdoutIsTTY: true,
+      terminalColumns: 110,
+      terminalRows: 33,
+      stdin: "hi",
+    });
+    const invocation = {
+      ...processInvocationContext(),
+      env: { TERM: "xterm-invocation", COLORTERM: "24bit", NO_COLOR: "1" },
+      io,
+    };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Layer.build(runtime.layer).pipe(
+          Effect.map((context) => Context.add(context, AppPlanner, { plan: () => Effect.succeed(plan) })),
+          Effect.flatMap(
+            (context) =>
+              execSpec
+                .run({
+                  hostIo: "cli",
+                  argv: [],
+                  parsedArgv: ["cat"],
+                  flags: { interactive: false },
+                  args: {},
+                })
+                .pipe(Effect.provide(Context.add(context, CliInvocation, invocation))) as Effect.Effect<
+                unknown,
+                unknown
+              >,
+          ),
+        ),
+      ),
+    );
+
+    expect(captured[0]?.env).toMatchObject({
+      TERM: "xterm-invocation",
+      COLORTERM: "24bit",
+      NO_COLOR: "1",
+      COLUMNS: "110",
+      LINES: "33",
+    });
   });
 });

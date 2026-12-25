@@ -1,9 +1,14 @@
-import { Effect } from "effect";
 import { Schema } from "effect";
-
 import { CertificateAuthorityContribution } from "./certificate-authority-contribution.ts";
+import { CommandContribution } from "./command-contribution.ts";
+import { withDefaultKey } from "./default-key.ts";
+
+export { CommandContribution, DestructivePolicy } from "./command-contribution.ts";
+
 import { DeprecationNotice } from "./deprecation.ts";
 import { DownloaderCapabilities } from "./downloader.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { FileSyncEngineCapabilities } from "./file-sync-engine.ts";
 import { BootstrapLevel, PluginName } from "./primitives.ts";
 import { PromptType } from "./prompt.ts";
 import { ProxyCapabilities } from "./proxy.ts";
@@ -16,10 +21,19 @@ import { TunnelServiceContribution } from "./tunnel.ts";
 
 /** A finite wait for a plugin state lock; live owners are never expired. */
 export const PluginStateLockOptions = Schema.Struct({
+  wait: Schema.optionalKey(Schema.Literals(["brief", "operation"])).annotate({
+    description:
+      "Wait class: `brief` (default, 2 seconds) for a short read-modify-write, `operation` for work that can take minutes; `operation` waits up to LANDO_LOCK_TIMEOUT_MS.",
+  }),
   timeoutMs: Schema.optionalKey(
     Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 600_000 }))),
   ).annotate({
-    description: "Maximum time in milliseconds to wait for an owned plugin state lock (0–600000).",
+    description:
+      "Maximum time in milliseconds to wait for an owned plugin state lock (0–600000); overrides the wait class.",
+  }),
+  resource: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(512)))).annotate({
+    description:
+      "What the lock protects, as wait notices and timeout errors name it (for example `the router configuration`).",
   }),
 }).annotate({
   identifier: "PluginStateLockOptions",
@@ -35,6 +49,41 @@ export type DeprecatedContributionRef = typeof DeprecatedContributionRef.Type;
 
 export const ContributionRef = Schema.Union([Schema.String, DeprecatedContributionRef]);
 export type ContributionRef = typeof ContributionRef.Type;
+
+export const FileSyncEngineDescriptor = Schema.Struct({
+  id: Schema.String.check(
+    Schema.makeFilter((id) => id !== "passthrough", {
+      message: "passthrough is a reserved no-session policy, not an engine id.",
+    }),
+  ).annotate({ description: "Unique file-sync engine id; passthrough is reserved." }),
+  module: Schema.optionalKey(Schema.String).annotate({
+    description: "Contained module exporting the engine factory.",
+  }),
+  capabilities: FileSyncEngineCapabilities.annotate({
+    description: "Planning-sensitive engine capabilities.",
+  }),
+  supports: Schema.Struct({
+    platform: Schema.Array(Schema.Literals(["linux", "darwin", "win32"]))
+      .check(Schema.isMinLength(1))
+      .annotate({
+        description: "Nonempty supported host platform families, independent of default preference.",
+      }),
+  }).annotate({ description: "Required host eligibility for this engine." }),
+  defaultFor: Schema.optionalKey(
+    Schema.Struct({
+      platform: Schema.optionalKey(Schema.Array(Schema.Literals(["linux", "darwin", "win32"]))).annotate({
+        description: "Matching host platform families.",
+      }),
+      bindMountPerformance: Schema.optionalKey(Schema.Array(Schema.Literals(["native", "slow"]))).annotate({
+        description: "Matching provider bind performance classes.",
+      }),
+    }),
+  ).annotate({
+    description: "Nonempty dimensions match together; alternatives within a dimension match individually.",
+  }),
+  deprecated: Schema.optionalKey(DeprecationNotice),
+});
+export type FileSyncEngineDescriptor = typeof FileSyncEngineDescriptor.Type;
 
 // ====
 // Plugin manifest declared by package.json + plugin.yaml.
@@ -141,6 +190,15 @@ export const RouterServiceContribution = Schema.Struct({
   module: Schema.String.annotateKey({
     description: "Contained plugin module exporting the RouterService Layer.",
   }),
+  requires: Schema.optionalKey(
+    Schema.Struct({
+      globalServices: Schema.Array(Schema.String).annotate({
+        description: "Global service ids required by this router; independent of its implementation id.",
+      }),
+    }),
+  ).annotate({
+    description: "Static startup requirements; omitted when the router needs no global services.",
+  }),
   capabilities: Schema.optionalKey(ProxyCapabilities).annotate({
     description: "Static capability declaration available before loading the implementation.",
   }),
@@ -199,6 +257,8 @@ export const SecretStoreContribution = Schema.Struct({
   deprecated: Schema.optionalKey(DeprecationNotice).annotate({
     description: "Optional lifecycle notice for this contribution.",
   }),
+}).annotate({
+  [SchemaNotCredentialAnnotationId]: true,
 });
 export type SecretStoreContribution = typeof SecretStoreContribution.Type;
 
@@ -264,11 +324,18 @@ export const PluginContribution = Schema.Struct({
   loggers: Schema.optionalKey(Schema.Array(ContributionRef)),
   renderers: Schema.optionalKey(Schema.Array(ContributionRef)),
   templateEngines: Schema.optionalKey(Schema.Array(ContributionRef)),
-  fileSyncEngines: Schema.optionalKey(Schema.Array(ContributionRef)),
+  fileSyncEngines: Schema.optionalKey(Schema.Array(FileSyncEngineDescriptor)),
   certificateAuthorities: Schema.optionalKey(Schema.Array(CertificateAuthorityContribution)).annotate({
     description: "CertificateAuthority implementations registered by this plugin.",
   }),
-  commands: Schema.optionalKey(Schema.Array(ContributionRef)),
+  commands: Schema.optionalKey(
+    Schema.Array(CommandContribution).check(
+      Schema.makeFilter(
+        (commands) => new Set(commands.map((command) => command.id)).size === commands.length,
+        { message: "Command ids must be unique within a plugin manifest." },
+      ),
+    ),
+  ),
   configTranslators: Schema.optionalKey(Schema.Array(ConfigTranslatorContribution)).annotate({
     description:
       "ConfigTranslator implementations registered by this plugin; loaded only on explicit conversion.",
@@ -289,20 +356,38 @@ export type PluginContribution = typeof PluginContribution.Type;
 
 export const PluginManifest = Schema.Struct({
   name: PluginName,
-  version: Schema.String,
-  api: Schema.Literal(4),
-  bootstrap: BootstrapLevel.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => "app" as const))),
-  description: Schema.optionalKey(Schema.String),
-  enabled: Schema.optionalKey(Schema.Boolean),
-  bundled: Schema.optionalKey(Schema.Boolean),
+  version: Schema.String.annotate({ description: "Plugin package semantic version." }),
+  api: Schema.Literal(4).annotate({ description: "Lando plugin API version." }),
+  bootstrap: BootstrapLevel.pipe(
+    withDefaultKey("app", { description: "Default bootstrap level for the plugin." }),
+  ),
+  description: Schema.optionalKey(Schema.String).annotate({
+    description: "Human-readable summary of the plugin.",
+  }),
+  enabled: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether the plugin is enabled by default.",
+  }),
+  bundled: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether the plugin is bundled inside the Lando binary.",
+  }),
   /** Whole-plugin deprecation notice registered by DeprecationService. */
-  deprecated: Schema.optionalKey(DeprecationNotice),
-  contributes: Schema.optionalKey(PluginContribution),
+  deprecated: Schema.optionalKey(DeprecationNotice).annotate({
+    description: "Optional whole-plugin deprecation notice registered by DeprecationService.",
+  }),
+  contributes: Schema.optionalKey(PluginContribution).annotate({
+    description: "Typed extensions, services, providers, commands, and hooks contributed by this plugin.",
+  }),
   subscribers: Schema.optionalKey(Schema.Array(SubscriberManifestEntry)).annotate({
     description: "Event subscribers (shape at manifest read; selector semantics after registration).",
   }),
   /** Entry module path relative to plugin package root. */
-  entry: Schema.optionalKey(Schema.String),
-  requires: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  entry: Schema.optionalKey(Schema.String).annotate({
+    description: "Entry module path relative to the plugin package root.",
+  }),
+  requires: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+    description: "Required Lando core or peer plugin version constraints.",
+  }),
+}).annotate({
+  description: "Declarative manifest describing a Lando v4 plugin and its contributions.",
 });
 export type PluginManifest = typeof PluginManifest.Type;

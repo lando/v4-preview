@@ -1,13 +1,16 @@
-import { Effect } from "effect";
-
-import type { RuntimeProviderShape } from "@lando/sdk/services";
-
+import { dirname, join, resolve } from "node:path";
+import {
+  HOST_PROXY_SOCKET_NAME,
+  hostProxyContainerDirectory,
+} from "@lando/engine/subsystems/host-proxy/run-directory";
 import type {
   HostProxyWorkerRecord,
   LegacyHostProxyWorkerRecord,
 } from "@lando/engine/subsystems/host-proxy/worker-records";
 import { probeWorker } from "@lando/engine/subsystems/host-proxy/worker-state";
-import type { DoctorCheck, DoctorSolution } from "./doctor";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect } from "effect";
+import type { DoctorFinding, DoctorSkipInput, DoctorSolution } from "./doctor-contract";
 import type { HostProxyTransportDoctorOptions } from "./doctor-host-proxy";
 import { probeHostProxyContainer } from "./doctor-host-proxy-container-probe";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
@@ -24,6 +27,31 @@ const HOST_PROXY_REMEDIATION: DoctorSolution = {
     "The app's host-proxy transport is unreachable. Run `lando restart` from the app to recreate its authenticated bridge.",
   command: "lando restart",
 };
+const WORKER_STOPPED: DoctorSolution = {
+  kind: "manual",
+  description: "The app's host-proxy worker is not running. Run `lando start` in the app to restart it.",
+  command: "lando start",
+};
+const PRIVATE_DIRECTORY_REQUIRED: DoctorSolution = {
+  kind: "manual",
+  description:
+    "Run `lando start` from the app if the only change was granting extra read or traverse access to its own run or container directory. Lando recreates that layout. Otherwise, inspect the path first: restore missing directories, replace symlinks with real directories, and correct ownership or access before starting.",
+};
+const LEGACY_PRIVATE_DIRECTORY_REQUIRED: DoctorSolution = {
+  kind: "manual",
+  description:
+    "Inspect the legacy host-proxy run directory. Restore an owner-only directory owned by you, not a symlink, before running `lando start` from the app.",
+};
+const SOCKET_PATH_REQUIRED: DoctorSolution = {
+  kind: "manual",
+  description:
+    "The host-proxy worker record does not name a socket in the expected location. Inspect the worker state before starting the app.",
+};
+const SOCKET_REQUIRED: DoctorSolution = {
+  kind: "manual",
+  description:
+    "The host-proxy endpoint is not a socket owned by you. Inspect the endpoint's type and ownership before starting the app.",
+};
 
 const containerGatewayMatches = (containerUrl: string, gateway: string): boolean => {
   try {
@@ -34,44 +62,36 @@ const containerGatewayMatches = (containerUrl: string, gateway: string): boolean
   }
 };
 
-type DiagnoseWorkerOptions =
+type DiagnoseWorkerOptions = {
+  readonly doctor: HostProxyTransportDoctorOptions;
+  readonly runDir: string;
+  readonly maxProbeServices: number;
+} & (
   | {
-      readonly doctor: HostProxyTransportDoctorOptions;
       readonly record: HostProxyWorkerRecord;
       readonly current: true;
-      readonly maxProbeServices: number;
     }
   | {
-      readonly doctor: HostProxyTransportDoctorOptions;
       readonly record: LegacyHostProxyWorkerRecord;
       readonly current: false;
-      readonly maxProbeServices: number;
-    };
+    }
+);
 
 const baseCheck = (
-  options: HostProxyTransportDoctorOptions,
   context: Record<string, string>,
   status: "pass" | "warn",
   solutions: ReadonlyArray<DoctorSolution>,
-): DoctorCheck => ({
+): DoctorFinding => ({
   name: "host-proxy-transport",
   status,
   severity: status === "pass" ? "info" : "warn",
-  providerId: options.provider.id,
-  providerName: options.provider.displayName,
-  providerVersion: options.provider.version,
-  providerKind: options.providerKind,
-  runtimeStatus: options.runtimeStatus,
-  runtime: options.runtime,
-  capabilities: {},
   context,
   solutions,
-  selection: options.selection,
 });
 
 export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   options: DiagnoseWorkerOptions,
-): Effect.fn.Return<DoctorCheck, never, HostProxyDoctorFileSystem> {
+): Effect.fn.Return<DoctorFinding | DoctorSkipInput, never, HostProxyDoctorFileSystem> {
   const fileSystem = yield* HostProxyDoctorFileSystem;
   const { doctor, record } = options;
   const currentRecord = options.current ? options.record : undefined;
@@ -79,60 +99,108 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   const rawProbeServices = currentRecord?.probeServices;
   const endpoint = record.transport === "unix-socket" ? record.socketPath : containerUrl;
   const context: Record<string, string> = {
-    providerId: doctor.provider.id,
-    providerKind: doctor.providerKind,
-    providerVersion: doctor.provider.version,
     appId: record.appId,
     transport: record.transport,
     endpoint: endpoint ?? "missing",
   };
+  const skipped = (reason: string): DoctorSkipInput => ({
+    check: `host-proxy-transport:${record.appId}`,
+    reason,
+  });
 
   if (currentRecord?.providerId !== undefined && currentRecord.providerId !== doctor.provider.id) {
-    return baseCheck(
-      doctor,
-      {
-        ...context,
-        reachability: "not-probed",
-        reason: "provider-mismatch",
-        workerProviderId: currentRecord.providerId,
-      },
-      "pass",
-      [],
-    );
+    return skipped("provider-mismatch");
   }
 
   // A Windows bridge advertises a guest Unix socket but controls the worker
   // through its host loopback URL. The guest path must be probed in a service,
   // never stat'ed on the Windows host.
   const bridgedGuestSocket = record.transport === "unix-socket" && record.url !== undefined;
-  if (bridgedGuestSocket && record.socketPath === undefined) {
-    return baseCheck(
-      doctor,
-      { ...context, reachability: "unreachable", failure: "guest-socket-missing" },
-      "warn",
-      [HOST_PROXY_REMEDIATION],
-    );
-  }
   if (record.transport === "unix-socket" && !bridgedGuestSocket) {
-    const controlProbe = yield* probeWorker(record);
-    const socketMetadata =
-      record.socketPath === undefined ? undefined : yield* fileSystem.socketMetadata(record.socketPath);
-    const reachable =
-      controlProbe === "live" && socketMetadata?.type === "socket" && socketMetadata.mode === 0o600;
+    const { socketPath } = record;
+    const layout = options.current ? "container" : "run-directory";
+    const endpointMatches =
+      socketPath !== undefined &&
+      (options.current
+        ? socketPath === join(hostProxyContainerDirectory(options.runDir), HOST_PROXY_SOCKET_NAME)
+        : dirname(socketPath) === options.runDir && resolve(socketPath) === socketPath);
+    const directoryPrivate =
+      endpointMatches && (yield* fileSystem.socketDirectoryPrivate(socketPath, layout));
+    const directorySolution = endpointMatches
+      ? options.current
+        ? PRIVATE_DIRECTORY_REQUIRED
+        : LEGACY_PRIVATE_DIRECTORY_REQUIRED
+      : SOCKET_PATH_REQUIRED;
+    const privacyContext = {
+      ...context,
+      privateRunDirectory: String(directoryPrivate),
+      ...(endpointMatches
+        ? {}
+        : { failure: socketPath === undefined ? "socket-path-missing" : "socket-path-mismatch" }),
+    };
+    if (doctor.runtimeIdle === true)
+      return {
+        ...baseCheck(
+          { ...privacyContext, reachability: "skipped" },
+          directoryPrivate ? "pass" : "warn",
+          directoryPrivate ? [] : [directorySolution],
+        ),
+        name: "host-proxy-privacy",
+      };
+    const socketMetadata = endpointMatches ? yield* fileSystem.socketMetadata(socketPath) : undefined;
+    const controlProbe =
+      directoryPrivate && socketMetadata?.type === "socket" && socketMetadata.owned
+        ? yield* probeWorker(record)
+        : undefined;
+    const reachable = controlProbe === "live";
     return baseCheck(
-      doctor,
       {
-        ...context,
+        ...privacyContext,
         reachability: reachable ? "reachable" : "unreachable",
         socketType: socketMetadata?.type ?? "missing",
         socketMode:
           socketMetadata === undefined ? "missing" : socketMetadata.mode.toString(8).padStart(4, "0"),
-        ...(!reachable && controlProbe !== "live" ? { failure: "control-probe-failed" } : {}),
+        socketOwned: String(socketMetadata?.owned ?? false),
+        ...(controlProbe === "dead" ? { failure: "control-probe-failed" } : {}),
       },
       reachable ? "pass" : "warn",
-      reachable ? [] : [HOST_PROXY_REMEDIATION],
+      reachable
+        ? []
+        : !directoryPrivate
+          ? [directorySolution]
+          : socketMetadata !== undefined && (socketMetadata.type !== "socket" || !socketMetadata.owned)
+            ? [SOCKET_REQUIRED]
+            : [WORKER_STOPPED],
     );
   }
+
+  // Bridged guest-socket and TCP workers keep records and credentials in the
+  // host run directory too, so its privacy is inspected even when the
+  // runtime is idle. The guest socket path itself is never stat'ed here.
+  const hostDirectoryPrivate = yield* fileSystem.socketDirectoryPrivate(
+    join(options.runDir, HOST_PROXY_SOCKET_NAME),
+    "run-directory",
+  );
+  const privacyContext = { ...context, privateRunDirectory: String(hostDirectoryPrivate) };
+  const privacySolution = options.current ? PRIVATE_DIRECTORY_REQUIRED : LEGACY_PRIVATE_DIRECTORY_REQUIRED;
+  const withPrivacy = (solutions: ReadonlyArray<DoctorSolution>): ReadonlyArray<DoctorSolution> =>
+    hostDirectoryPrivate ? solutions : [...solutions, privacySolution];
+  if (bridgedGuestSocket && record.socketPath === undefined) {
+    return baseCheck(
+      { ...privacyContext, reachability: "unreachable", failure: "guest-socket-missing" },
+      "warn",
+      withPrivacy([HOST_PROXY_REMEDIATION]),
+    );
+  }
+  if (doctor.runtimeIdle === true)
+    return {
+      ...baseCheck(
+        { ...privacyContext, reachability: "skipped" },
+        hostDirectoryPrivate ? "pass" : "warn",
+        hostDirectoryPrivate ? [] : [privacySolution],
+      ),
+      name: "host-proxy-privacy",
+    };
 
   const containerTarget = bridgedGuestSocket
     ? record.socketPath === undefined
@@ -146,38 +214,34 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     containerTarget === undefined ||
     rawProbeServices === undefined
   ) {
-    return baseCheck(
-      doctor,
-      {
-        ...context,
-        reachability: "not-probed",
-        ...(!bridgedGuestSocket && doctor.provider.tcpHostGateway !== undefined
-          ? { containerGateway: doctor.provider.tcpHostGateway }
-          : {}),
-        reason: "pre-upgrade-record",
-      },
-      "pass",
-      [],
-    );
+    return hostDirectoryPrivate
+      ? skipped("pre-upgrade-record")
+      : {
+          ...baseCheck(
+            { ...privacyContext, reachability: "unknown", failure: "pre-upgrade-record" },
+            "warn",
+            [privacySolution],
+          ),
+          name: "host-proxy-privacy",
+        };
   }
 
   const controlProbe = yield* probeWorker(record);
   const gateway = doctor.provider.tcpHostGateway;
-  const gatewayContext = bridgedGuestSocket || gateway === undefined ? {} : { containerGateway: gateway };
+  const gatewayContext: Record<string, string> =
+    bridgedGuestSocket || gateway === undefined ? {} : { containerGateway: gateway };
   if (controlProbe !== "live") {
     return baseCheck(
-      doctor,
-      { ...context, reachability: "unreachable", failure: "control-probe-failed" },
+      { ...privacyContext, reachability: "unreachable", failure: "control-probe-failed" },
       "warn",
-      [HOST_PROXY_REMEDIATION],
+      withPrivacy([WORKER_STOPPED]),
     );
   }
   if (!bridgedGuestSocket && gateway === undefined) {
     return baseCheck(
-      doctor,
-      { ...context, reachability: "unreachable", failure: "container-gateway-unavailable" },
+      { ...privacyContext, reachability: "unreachable", failure: "container-gateway-unavailable" },
       "warn",
-      [HOST_PROXY_REMEDIATION],
+      withPrivacy([HOST_PROXY_REMEDIATION]),
     );
   }
   if (
@@ -186,15 +250,14 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     !containerGatewayMatches(containerTarget.containerUrl, gateway)
   ) {
     return baseCheck(
-      doctor,
       {
-        ...context,
+        ...privacyContext,
         reachability: "unreachable",
         ...gatewayContext,
         failure: "container-gateway-mismatch",
       },
       "warn",
-      [HOST_PROXY_REMEDIATION],
+      withPrivacy([HOST_PROXY_REMEDIATION]),
     );
   }
 
@@ -207,43 +270,36 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   });
   switch (containerProbe) {
     case "reachable":
-      return baseCheck(doctor, { ...context, reachability: "reachable", ...gatewayContext }, "pass", []);
-    case "cap-exhausted":
       return baseCheck(
-        doctor,
-        {
-          ...context,
-          reachability: "not-probed",
-          ...gatewayContext,
-          reason: "probe-service-cap-exhausted",
-        },
-        "pass",
-        [],
+        { ...privacyContext, reachability: "reachable", ...gatewayContext },
+        hostDirectoryPrivate ? "pass" : "warn",
+        hostDirectoryPrivate ? [] : [privacySolution],
       );
+    case "cap-exhausted":
+      return hostDirectoryPrivate
+        ? skipped("probe-service-cap-exhausted")
+        : {
+            ...baseCheck({ ...privacyContext, reachability: "unknown" }, "warn", [privacySolution]),
+            name: "host-proxy-privacy",
+          };
     case "failed":
       return baseCheck(
-        doctor,
         {
-          ...context,
+          ...privacyContext,
           reachability: "unreachable",
           ...gatewayContext,
           failure: "container-probe-failed",
         },
         "warn",
-        [HOST_PROXY_REMEDIATION],
+        withPrivacy([HOST_PROXY_REMEDIATION]),
       );
     case "inconclusive":
-      return baseCheck(
-        doctor,
-        {
-          ...context,
-          reachability: "not-probed",
-          ...gatewayContext,
-          reason: "probe-services-inconclusive",
-        },
-        "pass",
-        [],
-      );
+      return hostDirectoryPrivate
+        ? skipped("probe-services-inconclusive")
+        : {
+            ...baseCheck({ ...privacyContext, reachability: "unknown" }, "warn", [privacySolution]),
+            name: "host-proxy-privacy",
+          };
     default: {
       const exhaustive: never = containerProbe;
       return exhaustive;
@@ -253,8 +309,6 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
 
 export type HostProxyDoctorProvider = {
   readonly id: string;
-  readonly displayName: string;
-  readonly version: string;
   readonly tcpHostGateway?: string;
   readonly exec: RuntimeProviderShape["exec"];
 };

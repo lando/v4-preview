@@ -1,17 +1,19 @@
+import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
+import { selectedFragment } from "../_support/bundled-recipe.ts";
 import { decomposeBuiltinRecipe } from "../_support/recipe-output.ts";
 
 const SHIPPED_RECIPE_IDS = [
   "astro",
   "backdrop",
+  "bedrock",
+  "craft",
   "django",
   "drupal",
   "drupal-cms",
+  "drupal-contrib",
   "eleventy",
   "empty",
   "fastapi",
@@ -31,6 +33,7 @@ const SHIPPED_RECIPE_IDS = [
   "symfony",
   "toolbox",
   "wordpress",
+  "wordpress-plugin",
 ] as const;
 
 const NO_PRIMARY_ROUTE_RECIPE_IDS = new Set(["toolbox", "empty"]);
@@ -56,7 +59,7 @@ describe("shipped recipe directories", () => {
 describe("shipped recipe primary routes", () => {
   test("every web-facing recipe emits exactly one routes block; toolbox and empty emit zero", () => {
     for (const [recipeId] of BUILTIN_RECIPE_DECOMPOSERS) {
-      const landofile = JSON.stringify(decomposeBuiltinRecipe(recipeId).fragment);
+      const landofile = JSON.stringify(selectedFragment(decomposeBuiltinRecipe(recipeId).fragment));
       const routeBlocks = countRouteBlocks(landofile);
       if (NO_PRIMARY_ROUTE_RECIPE_IDS.has(recipeId)) {
         expect(routeBlocks, `[${recipeId}] expected zero routes blocks`).toBe(0);

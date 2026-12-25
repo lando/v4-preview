@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveTrace } from "../../src/cli/trace-selection";
+import { resolveTrace } from "../../src/cli/renderer-selection";
 
 test("strips --trace only before the argument terminator", () => {
   const selected = resolveTrace({ argv: ["info", "--trace", "--", "--trace"], env: {} });

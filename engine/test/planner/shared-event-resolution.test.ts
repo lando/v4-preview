@@ -7,16 +7,17 @@ import { loadLandofileLayers } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError, PluginLoadError } from "@lando/sdk/errors";
 import { PluginManifest, PluginName, type ProviderCapabilities } from "@lando/sdk/schema";
-import { AppPlanner, PathsService, PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, type ServiceType, StateStore } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import * as AppCacheService from "../../src/cache/service.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { scopedLandofileRuntimeInputs } from "../../src/services/landofile-live.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 const capabilities: ProviderCapabilities = {
   artifactBuild: true,
@@ -25,6 +26,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: true,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "native",
@@ -33,7 +35,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -44,6 +45,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: true,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "native",
@@ -138,6 +141,7 @@ toolingIncludes:
 services:
   web:
     type: ${serviceType.id}
+    image: alpine:3.22
     home: false
 tooling:
   authored:
@@ -219,7 +223,9 @@ test("lint and the planner report one identical known event set for the same app
   await withApp(async (appRoot) => {
     // Given
     const plannerLayer = AppPlannerLayer.layer.pipe(
-      Layer.provide(Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer)),
+      Layer.provide(
+        Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer, pathsServiceLayer()),
+      ),
     );
 
     // When
@@ -228,15 +234,14 @@ test("lint and the planner report one identical known event set for the same app
     );
     const landofile = await Effect.runPromise(loadLayered(appRoot));
     const planExit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
-        Effect.provide(plannerLayer),
-      ),
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
 
     // Then
     const planError = validationErrorFrom(planExit);
     expect(lintResult.valid).toBe(false);
-    expect(lintResult.violations).toEqual([
+    const diagnostics = lintResult.violations.filter(({ rule }) => rule !== "landofile.host-access");
+    expect(diagnostics).toEqual([
       expect.objectContaining({
         rule: "landofile.event",
         path: ["events", "pre-typo"],
@@ -244,7 +249,7 @@ test("lint and the planner report one identical known event set for the same app
       }),
     ]);
     expect(planError.issues).toEqual(
-      lintResult.violations.map(
+      diagnostics.map(
         ({ scopes: _scopes, line: _line, column: _column, severity: _severity, ...issue }) => issue,
       ),
     );
@@ -259,14 +264,14 @@ test("planning aggregates two unknown events and a hostname issue in one error",
       .replace("  pre-typo:", "  pre-buidl:\n    - echo typo\n  post-nope:");
     await writeFile(join(appRoot, ".lando.yml"), yaml);
     const plannerLayer = AppPlannerLayer.layer.pipe(
-      Layer.provide(Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer)),
+      Layer.provide(
+        Layer.mergeAll(AppCacheService.layer, BunFileSystem.layer, registryLayer, pathsServiceLayer()),
+      ),
     );
     const landofile = await Effect.runPromise(loadLayered(appRoot));
     // When
     const exit = await Effect.runPromiseExit(
-      Effect.flatMap(AppPlanner, (planner) => planner.plan(landofile, capabilities)).pipe(
-        Effect.provide(plannerLayer),
-      ),
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
     // Then
     const error = validationErrorFrom(exit);
@@ -301,9 +306,12 @@ test("lint accepts a service-contributed task bracket and rejects an internal in
 
     // Then
     expect(accepted.valid).toBe(true);
-    expect(accepted.violations).toEqual([]);
+    expect(accepted.violations.every(({ rule }) => rule === "landofile.host-access")).toBe(true);
+    expect(accepted.violations).toContainEqual(
+      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0] }),
+    );
     expect(rejected.valid).toBe(false);
-    expect(rejected.violations).toEqual([
+    expect(rejected.violations.filter(({ rule }) => rule !== "landofile.host-access")).toEqual([
       expect.objectContaining({ rule: "landofile.event", path: ["events", "pre-ops:migrate"] }),
     ]);
   });

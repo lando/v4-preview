@@ -1,8 +1,79 @@
 /** `lando stop` result rendering. */
 import type { StopAppResult } from "@lando/sdk/app";
-import { teardownLine, unchangedLine } from "./service-summary";
+import { type UiDocument, uiVerdict } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { countLabel } from "./panel-counts";
+import { lifecycleLine, teardownLine, unchangedLine } from "./service-summary";
+import { shutdownServiceRows } from "./shutdown-summary";
 
-export const renderStopAppResult = (result: StopAppResult): string => {
-  if (result.outcome === "unchanged") return unchangedLine(result.app);
-  return teardownLine("stopped", result.app, result.servicesStopped);
+export const buildStopAppDocument = (result: StopAppResult): UiDocument => {
+  const kept = result.servicesKeptRunning;
+  const notes = kept === undefined || kept.length === 0 ? [] : [`Still running: ${kept.join(", ")}`];
+  if (result.runtimeState === "idle" && result.servicesStopped.length === 0) {
+    return uiVerdict({
+      title: `Unchanged · ${result.app}`,
+      tone: "info",
+      variant: "compact",
+      subtitle: "nothing was running",
+      notes,
+    });
+  }
+  if (result.outcome === "unchanged") {
+    const alreadyStopped = [
+      ...new Set(
+        (result.containers ?? []).flatMap((container) =>
+          container.action === "already-stopped" ? [String(container.service)] : [],
+        ),
+      ),
+    ];
+    return uiVerdict({
+      title: `Unchanged · ${result.app}`,
+      tone: "info",
+      ...(alreadyStopped.length === 0 ? { variant: "compact" as const } : {}),
+      rows: alreadyStopped.map((service) => ({
+        label: service,
+        tone: "skipped",
+        value: "already stopped",
+      })),
+      notes: alreadyStopped.length === 0 ? ["Nothing was running.", ...notes] : notes,
+    });
+  }
+  const rows = shutdownServiceRows(result.servicesStopped, result.shutdownObservations, result.containers);
+  return uiVerdict({
+    title: `Stopped ${result.app}`,
+    tone: "ok",
+    rows: rows.map((label) => ({ label, tone: "ok", value: "stopped" })),
+    notes,
+    footer: `${countLabel(result.servicesStopped.length, "service")} stopped`,
+  });
 };
+
+export const renderPlainStopAppResult = (result: StopAppResult): string => {
+  const kept = result.servicesKeptRunning;
+  let line: string;
+  if (result.runtimeState === "idle" && result.servicesStopped.length === 0) {
+    line = `${result.outcome ?? "stopped"}: ${result.app} (runtime idle; nothing was running)`;
+  } else if (result.outcome === "unchanged") {
+    const alreadyStopped = [
+      ...new Set(
+        (result.containers ?? []).flatMap((container) =>
+          container.action === "already-stopped" ? [String(container.service)] : [],
+        ),
+      ),
+    ];
+    line =
+      alreadyStopped.length === 0
+        ? unchangedLine(result.app)
+        : lifecycleLine("unchanged", result.app, `already stopped: ${alreadyStopped.join(", ")}`);
+  } else {
+    line = teardownLine(
+      "stopped",
+      result.app,
+      shutdownServiceRows(result.servicesStopped, result.shutdownObservations, result.containers),
+    );
+  }
+  return kept === undefined || kept.length === 0 ? line : `${line}; still running: ${kept.join(", ")}`;
+};
+
+export const renderStopAppResult = (result: StopAppResult, ctx?: RenderContext): string =>
+  renderUiResult(buildStopAppDocument(result), ctx, () => renderPlainStopAppResult(result));

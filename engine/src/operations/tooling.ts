@@ -1,9 +1,10 @@
 import { join } from "node:path";
+import { LANDOFILE_NAME, findAppRoot } from "@lando/landofile/discovery";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
-import { getLandofileValueSource } from "@lando/landofile/validation";
-import { Clock, Effect, Option, Result } from "effect";
+import { RedactionService } from "@lando/redaction/service";
 
 import type { ToolingError, ToolingResult } from "@lando/sdk/app";
+import { projectToolingDiagnostic } from "@lando/sdk/command-result";
 import {
   type ComposeKeyRejectedError,
   type LandofileLoadExpressionError,
@@ -11,49 +12,61 @@ import {
   type ToolingDisabledError,
   type ToolingInputError,
 } from "@lando/sdk/errors";
-import type { Environment, HostTerminal, LoadScopedLandofile } from "@lando/sdk/schema";
-
-import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
+import type {
+  AppPlan,
+  Environment,
+  HostTerminal,
+  ToolingInputRevision,
+  ToolingInvocationInput,
+} from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
 import {
-  AppPlanner,
+  type AppPlanner,
   ConfigService,
   type EnvironmentValueResolver,
   EventService,
   LandofileService,
-  RuntimeProviderRegistry,
+  type ProcessRunner,
+  type RuntimeProviderRegistry,
   type ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Option, Result } from "effect";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import {
   type ResolvedAppTarget,
   loadUserLandofile,
   loadUserLandofileAt,
+  reloadAppliedTargetAsDesired,
+  userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
-import {
-  collectAppPlanPublicCredentialValues,
-  collectAppPlanRedactionTokens,
-} from "../services/app-plan-redaction.ts";
-import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
+import { scratchNamedLandofile } from "../scratch-app/identity.ts";
+import { InlineScratchInvocation } from "../services/event-command-executor.ts";
+import { HostExecutionDefaults } from "../services/host-execution-context.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { reservedToolingNameConflict } from "./reserved-aliases.ts";
-
-import { LANDOFILE_NAME, findAppRoot } from "@lando/landofile/discovery";
-import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
-import { compileToolingInvocations } from "./tooling-compile.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
+import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
-import { beginLiveToolingTree } from "./tooling-progress.ts";
+import { resolveToolingPlan } from "./tooling-plan.ts";
+import { prepareToolingInvocation } from "./tooling-prepare.ts";
+import { withLiveToolingTree } from "./tooling-progress.ts";
+import { type ConfirmParkedStart, prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
-export interface RunToolingOptions {
+export interface RunToolingOptions extends ToolingConsent {
   readonly name: string;
-  readonly args?: ReadonlyArray<string>;
+  readonly expectedInputRevision?: ToolingInputRevision;
+  readonly input?: ToolingInvocationInput;
+  /** Asks for declared inputs this invocation left out; only an interactive terminal caller sets it. */
+  readonly askMissingInput?: AskMissingToolingInput;
   readonly user?: string;
   readonly cwd?: string;
   readonly env?: Environment;
@@ -63,11 +76,15 @@ export interface RunToolingOptions {
   readonly stdinStream?: ToolingInvocation["stdinStream"];
   readonly terminalResize?: ToolingInvocation["terminalResize"];
   readonly signal?: AbortSignal;
+  /** Lets a person at a terminal start a step's service parked after its own command stopped it. */
+  readonly confirmParkedStart?: ConfirmParkedStart;
 }
 
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
+export type { ConfirmDestructiveTooling } from "./tooling-consent.ts";
+export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 
 export const runToolingRedactionTokens = (result: RunToolingResult): ReadonlyArray<string> =>
@@ -81,6 +98,7 @@ type RunToolingError =
   | ToolingInputError;
 
 type RunToolingServices =
+  | ProcessRunner
   | EnvironmentValueResolver
   | AppPlanner
   | ConfigService
@@ -89,77 +107,67 @@ type RunToolingServices =
   | RuntimeProviderRegistry
   | ToolingEngine;
 
-const withProcessCwd = <A, E, R>(
-  cwd: string,
-  use: () => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | ToolingCompileError, R> =>
-  Effect.acquireUseRelease(
-    Effect.try({
-      try: () => {
-        const original = process.cwd();
-        process.chdir(cwd);
-        return original;
-      },
-      catch: (cause) =>
-        new ToolingCompileError({
-          message: `Unable to enter the app directory at ${cwd}.`,
-          tool: "tooling",
-          cause,
-        }),
-    }),
-    () => use(),
-    (original) => Effect.sync(() => process.chdir(original)),
-  );
-
-const resolveToolingPlan = Effect.fnUntraced(function* (input: {
-  readonly landofile: LoadScopedLandofile;
-  readonly appRoot: string | undefined;
-}) {
-  const planner = yield* AppPlanner;
-  const registry = yield* RuntimeProviderRegistry;
-  const capabilities = yield* registry.capabilities;
-  return yield* input.appRoot === undefined
-    ? planner.plan(input.landofile, capabilities)
-    : withProcessCwd(input.appRoot, () => planner.plan(input.landofile, capabilities));
-});
-
 export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   options: RunToolingOptions,
   target?: ResolvedAppTarget,
 ): Effect.fn.Return<RunToolingResult, RunToolingError, RunToolingServices> {
   const landofileService = yield* LandofileService;
 
-  const loadedLandofile =
+  // One authored snapshot per invocation: an applied-only handle replaces this with the
+  // Landofile its replanned target carries, and every later step compiles from that snapshot.
+  let loadedLandofile =
     target === undefined
       ? yield* loadUserLandofile(landofileService)
       : (target.landofile ?? (yield* loadUserLandofileAt(landofileService, target.root)));
-  const appRoot = yield* findAppRoot(options.cwd ?? target?.root);
+  // An inline scratch has only its retained declarations, never scripts discovered in a copy or parent.
+  const inlineScratch = target?.app.kind === "scratch" && target.source?.kind === "inline";
+  const appRoot = inlineScratch ? undefined : yield* findAppRoot(options.cwd ?? target?.root);
   const toolingLookupKey = options.name.startsWith("app:") ? options.name.slice(4) : options.name;
-  const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
-  const servicesCanContributeTooling = Object.keys(loadedLandofile.document.services ?? {}).length > 0;
 
-  if (
-    target === undefined &&
-    !servicesCanContributeTooling &&
-    !authoredTaskNames.has(toolingLookupKey) &&
-    appRoot !== undefined
-  ) {
-    const scriptResult = yield* runBunShellTooling(options, appRoot);
-    if (scriptResult !== undefined) return scriptResult;
-  }
-
-  const planResult =
-    target === undefined
-      ? yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }))
-      : Result.succeed(target.plan);
-  if (Result.isFailure(planResult)) {
-    if (appRoot !== undefined) {
+  if (target === undefined) {
+    const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
+    const servicesCanContributeTooling = Object.keys(loadedLandofile.document.services ?? {}).length > 0;
+    if (!servicesCanContributeTooling && !authoredTaskNames.has(toolingLookupKey) && appRoot !== undefined) {
       const scriptResult = yield* runBunShellTooling(options, appRoot);
       if (scriptResult !== undefined) return scriptResult;
     }
-    return yield* Effect.fail(planResult.failure);
   }
-  const plan = planResult.success;
+
+  // Tooling is authored configuration. An applied-only handle replans the Landofile at its
+  // recorded root in the mode ordinary tooling planning uses, so a host-only task needs no
+  // reachable provider; a file that now describes another app or root is refused before any
+  // task or script runs.
+  let plan: AppPlan;
+  if (target === undefined) {
+    const resolved = yield* Effect.result(resolveToolingPlan({ landofile: loadedLandofile, appRoot }));
+    if (Result.isFailure(resolved)) {
+      if (appRoot !== undefined) {
+        const scriptResult = yield* runBunShellTooling(options, appRoot);
+        if (scriptResult !== undefined) return scriptResult;
+      }
+      return yield* Effect.fail(resolved.failure);
+    }
+    plan = resolved.success;
+  } else if (target.phase === "applied") {
+    const desired = yield* reloadAppliedTargetAsDesired(target, {
+      capabilities: "available",
+      purpose: "existing",
+    }).pipe(Effect.result);
+    if (Result.isFailure(desired)) {
+      if (desired.failure._tag === "AppResolveError") return yield* Effect.fail(desired.failure);
+      if (appRoot !== undefined) {
+        const scriptResult = yield* runBunShellTooling(options, appRoot);
+        if (scriptResult !== undefined) return scriptResult;
+      }
+      return yield* Effect.fail(desired.failure);
+    }
+    plan = desired.success.plan;
+    loadedLandofile = desired.success.landofile ?? loadedLandofile;
+  } else {
+    plan = target.plan;
+  }
+  const authoredTaskNames = new Set(Object.keys(loadedLandofile.document.tooling ?? {}));
+
   // Captured or freshly loaded declarations stay authoritative over the plan, so they
   // need the same deferred-scope resolution the planner applied, or an authored
   // `{{ app.name }}` would reach the container as literal text. This runs only
@@ -169,7 +177,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   const landofileRoot = loadedLandofile.context.appRoot;
   const serviceScoped = yield* materializeLandofileScopesForPlan(
     {
-      landofile: loadedLandofile,
+      landofile: inlineScratch ? scratchNamedLandofile(loadedLandofile, plan.id) : loadedLandofile,
       appRoot: landofileRoot,
       landofilePath: join(landofileRoot, LANDOFILE_NAME),
       globalConfig,
@@ -177,7 +185,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     plan,
   );
   const landofile = serviceScoped.document;
-  const { tooling, sites } = yield* invocationToolingForPlan(
+  const { tooling, sites, toolingSource } = yield* invocationToolingForPlan(
     serviceScoped,
     plan,
     readProxyDefaultDomain(globalConfig),
@@ -191,26 +199,39 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
 
   if (task === undefined) {
     if (appRoot !== undefined) {
-      const scriptResult = yield* runBunShellTooling(options, appRoot);
+      const scriptResult = yield* runBunShellTooling({ ...options, plan }, appRoot);
       if (scriptResult !== undefined) return scriptResult;
     }
+    const planValues = yield* registerPlanRedaction(plan);
+    const redaction = yield* Effect.serviceOption(RedactionService);
+    const redactor = Option.isSome(redaction)
+      ? yield* redaction.value.forProfile("secrets")
+      : createRedactor("secrets", { values: planValues.substring, wholeTokenValues: planValues.wholeToken });
     return yield* Effect.fail(
-      new ToolingCompileError({
-        message: `Unknown tooling command: ${options.name}.`,
-        tool: options.name,
-        remediation:
-          "Verify the tooling task name, then run `lando app:cache:refresh` after changing tooling configuration.",
-      }),
+      new ToolingCompileError(
+        projectToolingDiagnostic(
+          {
+            _tag: "ToolingCompileError",
+            message: `Unknown tooling command: ${options.name}.`,
+            tool: options.name,
+            remediation: "Check the task name with `lando help`.",
+            issues: [],
+            omittedIssueCount: 0,
+          },
+          redactor,
+        ),
+      ),
     );
   }
 
   const source = {
-    path:
-      getLandofileValueSource(loadedLandofile.document, ["tooling", toolingLookupKey, "disabled"])?.file ??
-      join(appRoot ?? target?.root ?? String(plan.root), LANDOFILE_NAME),
+    ...toolingSource(toolingLookupKey),
     task: toolingLookupKey,
   };
-  const agentEnvAllowlist = yield* resolveAgentEnvForwardAllowlist(landofile.agentEnv, process.env);
+  const agentEnvAllowlist = yield* resolveAgentEnvForwardAllowlist(
+    landofile.agentEnv,
+    (yield* HostExecutionDefaults)?.env ?? process.env,
+  );
   const client = yield* resolveConnectionClientTask({
     plan,
     name: toolingLookupKey,
@@ -218,67 +239,92 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     sites: sitesUnder(sites, ["tooling", toolingLookupKey]),
     currentLandofile: landofile,
   });
-  const resolvedTask = yield* resolveToolingTaskShape(client.task, {}, client.sites);
-  const compiled = yield* compileToolingInvocations({
+  const compileOptions = {
     ...options,
     lookupKey: toolingLookupKey,
-    task: resolvedTask,
+    task: client.task,
     source,
     agentEnvAllowlist,
-  });
+  };
+  const compiled = yield* prepareToolingInvocation({ plan, options: compileOptions, sites: client.sites });
   const invocations = compiled.invocations;
-  const publicValues = collectAppPlanPublicCredentialValues(plan);
-  const redactionTokens = [
-    ...new Set([
-      ...collectAppPlanRedactionTokens(plan),
-      ...invocations.flatMap((invocation) =>
-        collectSecretEnvValues(
-          Object.fromEntries(
-            Object.entries(invocation.env ?? {}).filter(
-              (entry): entry is [string, string] => typeof entry[1] === "string",
-            ),
-          ),
-          publicValues,
+  const planValues = yield* registerPlanRedaction(
+    plan,
+    invocations.map((invocation) =>
+      Object.fromEntries(
+        Object.entries(invocation.env ?? {}).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
         ),
       ),
-    ]),
-  ];
+    ),
+  );
+  const redactionTokens = [...new Set([...planValues.substring, ...compiled.redactionTokens])];
   const redaction = yield* Effect.serviceOption(RedactionService);
-  if (Option.isSome(redaction)) yield* redaction.value.registerValues(redactionTokens);
+  if (Option.isSome(redaction)) {
+    yield* redaction.value.registerValues(redactionTokens);
+  }
 
   const events = yield* Effect.serviceOption(EventService);
-  const progressEvents = Option.getOrUndefined(events);
-  const liveTree =
-    progressEvents === undefined ? undefined : beginLiveToolingTree(progressEvents, options.name);
-  if (liveTree !== undefined) yield* liveTree.start;
-
-  const startedAt = yield* Clock.currentTimeMillis;
-  const exit = yield* Effect.result(
+  const usesContainer = requiresProvider(compiled.normalized);
+  // Retained scratches exec only; ordinary tooling may start idle body or bracket targets.
+  const prepareContainerStep = inlineScratch
+    ? undefined
+    : yield* prepareToolingContainerStep(
+        { plan, root: plan.root, app: target?.app ?? userAppRef(plan), landofile: loadedLandofile },
+        {
+          tool: options.name,
+          key: toolingLookupKey,
+          authored: authoredTaskNames.has(toolingLookupKey),
+          shape: client.task,
+        },
+        {
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(options.confirmParkedStart === undefined
+            ? {}
+            : { confirmParkedStart: options.confirmParkedStart }),
+        },
+      );
+  const run = withLiveToolingTree(
     withToolingOutput(
       runBracketedInvocations({
         plan,
         tool: options.name,
         lookupKey: toolingLookupKey,
+        bracketService: compiled.bracketService,
         invocations,
-        requiresProvider: requiresProvider(compiled.normalized),
+        authorizeHost: compiled.authorizeHost,
+        requiresProvider: usesContainer,
+        ...(prepareContainerStep === undefined ? {} : { prepareContainerStep }),
         redactionTokens,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       }),
     ),
+    Option.getOrUndefined(events),
+    options.name,
   );
-  const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
-  if (liveTree !== undefined) {
-    const exitCode = exit._tag === "Success" ? exit.success.exitCode : 1;
-    yield* liveTree.finish(exitCode, durationMs);
-  }
-  if (exit._tag === "Failure") return yield* Effect.fail(exit.failure);
-  const result = exit.success;
+  const result = yield* inlineScratch
+    ? run.pipe(Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist }))
+    : run;
+  const inputRedactor = createRedactor("secrets", { values: compiled.redactionTokens });
 
   return {
     tool: result.tool,
     service: String(result.service),
     exitCode: result.exitCode,
-    stdout: result.stdout,
-    stderr: result.stderr,
+    ...(result.stdout === undefined
+      ? {}
+      : {
+          stdout:
+            compiled.redactionTokens.length === 0 ? result.stdout : inputRedactor.redactString(result.stdout),
+        }),
+    ...(result.stderr === undefined
+      ? {}
+      : {
+          stderr:
+            compiled.redactionTokens.length === 0 ? result.stderr : inputRedactor.redactString(result.stderr),
+        }),
+    ...(result.started === undefined ? {} : { started: result.started }),
+    ...(result.parked === undefined ? {} : { parked: result.parked }),
     redactionTokens,
   };
 });

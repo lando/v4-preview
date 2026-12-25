@@ -5,7 +5,7 @@ import {
   ROUTER_LAST_RESORT_HTTPS_PORT,
   ROUTER_LAST_RESORT_HTTP_PORT,
   RouterPortPair,
-  routerPortPairFromAcquisition,
+  routerPortPairIssues,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -23,58 +23,6 @@ test("last-resort ports match the final router candidates", () => {
 });
 
 test.each([
-  { name: "undefined", input: undefined },
-  { name: "null", input: null },
-  { name: "number", input: 8080 },
-  { name: "string", input: "8080" },
-  { name: "empty object", input: {} },
-  { name: "array", input: [] },
-  { name: "socket helper without binds", input: { mode: "socket-helper", httpPort: 80, httpsPort: 443 } },
-  { name: "partial pair", input: { httpPort: 8080 } },
-  { name: "fractional HTTP", input: { httpPort: 8080.5, httpsPort: 8443 } },
-  { name: "fractional HTTPS", input: { httpPort: 8080, httpsPort: 8443.5 } },
-  { name: "zero HTTP", input: { httpPort: 0, httpsPort: 8443 } },
-  { name: "oversized HTTPS", input: { httpPort: 8080, httpsPort: 65536 } },
-  { name: "string HTTP", input: { httpPort: "8080", httpsPort: 8443 } },
-  {
-    name: "invalid helper binds",
-    input: { mode: "socket-helper", bindHttpPort: 0, bindHttpsPort: 8443, httpPort: 80, httpsPort: 443 },
-  },
-])("uses last resort when acquisition is $name", ({ input }) => {
-  // Given: an acquisition value without a usable publish pair.
-  // When
-  const pair = routerPortPairFromAcquisition(input);
-  // Then
-  expect(pair).toEqual({ httpPort: 38080, httpsPort: 38443 });
-});
-
-test.each([
-  { name: "advertised occupied-hop pair", input: { mode: "occupied-hop", httpPort: 8080, httpsPort: 8443 } },
-  {
-    name: "bind pair before advertised pair",
-    input: { bindHttpPort: 8080, bindHttpsPort: 8443, httpPort: 80, httpsPort: 443 },
-  },
-  {
-    name: "helper bind pair",
-    input: { mode: "socket-helper", bindHttpPort: 8080, bindHttpsPort: 8443, httpPort: 80, httpsPort: 443 },
-  },
-  {
-    name: "advertised pair after invalid binds",
-    input: { bindHttpPort: 0, bindHttpsPort: 443, httpPort: 8080, httpsPort: 8443 },
-  },
-  {
-    name: "advertised pair after partial binds",
-    input: { bindHttpPort: 80, httpPort: 8080, httpsPort: 8443 },
-  },
-])("selects the $name", ({ input }) => {
-  // Given: distinct bind and advertised values where precedence matters.
-  // When
-  const pair = routerPortPairFromAcquisition(input);
-  // Then
-  expect(pair).toEqual({ httpPort: 8080, httpsPort: 8443 });
-});
-
-test.each([
   [{ httpPort: 1, httpsPort: 65535 }, true],
   [{ httpPort: 0, httpsPort: 443 }, false],
   [{ httpPort: 80, httpsPort: 65536 }, false],
@@ -87,4 +35,43 @@ test.each([
   const valid = Schema.is(RouterPortPair)(input);
   // Then
   expect(valid).toBe(expected);
+});
+
+test.each([
+  { label: "defaults", pair: {} },
+  { label: "explicit defaults", pair: { httpPort: 80, httpsPort: 443 } },
+  { label: "distinct high ports", pair: { httpPort: 8080, httpsPort: 8443 } },
+  { label: "httpPort only (non-443)", pair: { httpPort: 8080 } },
+  { label: "httpsPort only (non-80)", pair: { httpsPort: 8080 } },
+])("routerPortPairIssues accepts valid pair: $label", ({ pair }) => {
+  expect(routerPortPairIssues(pair)).toEqual([]);
+});
+
+test.each([
+  { label: "httpPort 443 with default httpsPort", pair: { httpPort: 443 }, paths: ["router.httpPort"] },
+  {
+    label: "httpPort 443 with custom httpsPort",
+    pair: { httpPort: 443, httpsPort: 8443 },
+    paths: ["router.httpPort"],
+  },
+  { label: "httpsPort 80 with default httpPort", pair: { httpsPort: 80 }, paths: ["router.httpsPort"] },
+  {
+    label: "httpsPort 80 with custom httpPort",
+    pair: { httpPort: 8080, httpsPort: 80 },
+    paths: ["router.httpsPort"],
+  },
+  {
+    label: "swapped 443/80",
+    pair: { httpPort: 443, httpsPort: 80 },
+    paths: ["router.httpPort", "router.httpsPort"],
+  },
+  { label: "equal high ports", pair: { httpPort: 8080, httpsPort: 8080 }, paths: ["router.httpsPort"] },
+])("routerPortPairIssues refuses $label and names both keys", ({ pair, paths }) => {
+  const issues = routerPortPairIssues(pair);
+  expect(issues.map((issue) => issue.path.join("."))).toEqual([...paths]);
+  for (const issue of issues) {
+    expect(issue.message).toContain("router.httpPort");
+    expect(issue.message).toContain("router.httpsPort");
+    expect(issue.suggestion).toBeDefined();
+  }
 });

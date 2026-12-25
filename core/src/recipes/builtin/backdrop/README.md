@@ -15,14 +15,15 @@ The recipe writes a Landofile only. The prompts come from the `lamp` recipe. Aft
 
 ## Generated services
 
-- `appserver` - `php:<8.4>` with the Apache-based PHP image,
-  `framework: backdrop`, and `BACKDROP_SETTINGS` for the database. The `BACKDROP_SETTINGS` value
-  names `{{ app.name }}` as the database, resolved at start and visible to
-  both Bee and Apache.
+- `appserver` - `php:<8.4>` with the Apache-based PHP image and
+  `BACKDROP_SETTINGS` for the database. The `BACKDROP_SETTINGS` value
+  names `{{ services.database.creds.database }}` as the database, so it follows the
+  folder's data name across renames, and is visible to both Bee and Apache.
 - `database` - `mariadb`.
 
 ## Generated tooling
 
 - `lando bee …` - Bee inside the appserver service.
 - `lando composer …` - Composer.
+- `lando create-project <package> [<version>]` - Stage a Composer project outside the app root, promote it into `/app` without overwriting `.lando.yml`, then install `vendor` in place (inherited from `lamp`). Add `--no-scripts` to skip the project's Composer hooks.
 - `lando php …` - PHP CLI inside the appserver service.

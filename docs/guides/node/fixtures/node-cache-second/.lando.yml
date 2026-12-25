@@ -1,0 +1,7 @@
+name: node-cache-second
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      NODE_OPTIONS: --max-old-space-size=1536

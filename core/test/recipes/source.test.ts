@@ -2,19 +2,23 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Cause, Effect, Exit } from "effect";
-
 import {
   NotImplementedError,
   RecipeManifestNotFoundError,
   RecipeManifestValidationError,
 } from "@lando/sdk/errors";
+import { Cause, Effect, Exit } from "effect";
 
-import {
-  nodePostgresRecipeSource,
-  nodePostgresRecipeYaml,
-} from "../../src/recipes/builtin/node-postgres/manifest.ts";
+import { bundledRecipe } from "../_support/bundled-recipe.ts";
+import { withEnvVar } from "../_support/temp-cwd.ts";
+
+const { source: nodePostgresRecipeSource, manifestYaml: nodePostgresRecipeYaml } =
+  bundledRecipe("node-postgres");
+
 import { resolveRecipeRef } from "../../src/recipes/source.ts";
+import { recipeTsConsent } from "../../src/recipes/ts-consent";
+
+const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-recipe-source-")));
@@ -25,7 +29,8 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runResolve = async (ref: string, cwd: string) => Effect.runPromiseExit(resolveRecipeRef(ref, { cwd }));
+const runResolve = async (ref: string, cwd: string) =>
+  Effect.runPromiseExit(resolveRecipeRef(ref, { cwd, recipeTsConsent: refuseRecipeTs }));
 
 const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {
   expect(Exit.isFailure(exit)).toBe(true);
@@ -60,6 +65,19 @@ describe("resolveRecipeRef — built-in (bundled) discovery", () => {
 });
 
 describe("resolveRecipeRef — local cwd discovery", () => {
+  test("a native home-relative recipe resolves under home, not a literal ~ in the working directory", async () => {
+    await withTempCwd(async (cwd) => {
+      const home = join(cwd, "home");
+      const ref = join("~", "starter");
+      const manifest = join(home, "starter", "recipe.yml");
+      await Bun.write(manifest, "id: starter\n");
+      await Bun.write(join(cwd, ref, "recipe.yml"), "id: starter\n");
+
+      const exit = await withEnvVar("HOME", home, () => runResolve(ref, cwd));
+      expect(exit).toMatchObject({ _tag: "Success", value: { source: manifest } });
+    });
+  });
+
   test("./relative path resolves recipe.yml under that directory", async () => {
     await withTempCwd(async (dir) => {
       const recipeDir = join(dir, "my-recipe");
@@ -122,26 +140,32 @@ version: 0.0.1
         expect(failure.message).toContain('"wrong-id"');
         expect(failure.message).toContain('"expected-id"');
         expect(failure.issues.length).toBeGreaterThan(0);
-        expect(failure.issues[0]?.message).toContain("directory basename");
+        expect(failure.issues[0]).toMatchObject({
+          path: ["id"],
+          message: '"wrong-id" must equal directory basename "expected-id"',
+        });
       }
     });
   });
 
-  test("quoted recipe id is unwrapped before the basename comparison", async () => {
-    await withTempCwd(async (dir) => {
-      const recipeDir = join(dir, "quoted-id");
-      await Bun.write(
-        join(recipeDir, "recipe.yml"),
-        `id: "quoted-id"
+  test.each(['"quoted-id"', String.raw`"quoted\x2did"`])(
+    "quoted recipe id is decoded before the basename comparison: %s",
+    async (id) => {
+      await withTempCwd(async (dir) => {
+        const recipeDir = join(dir, "quoted-id");
+        await Bun.write(
+          join(recipeDir, "recipe.yml"),
+          `id: ${id}
 title: Quoted
 description: id wrapped in double quotes.
 version: 0.0.1
 `,
-      );
-      const exit = await runResolve("./quoted-id", dir);
-      expect(Exit.isSuccess(exit)).toBe(true);
-    });
-  });
+        );
+        const exit = await runResolve("./quoted-id", dir);
+        expect(Exit.isSuccess(exit)).toBe(true);
+      });
+    },
+  );
 
   test("local path missing recipe.yml fails with RecipeManifestNotFoundError", async () => {
     await withTempCwd(async (dir) => {
@@ -184,7 +208,7 @@ describe("resolveRecipeRef — deferred remote sources", () => {
       expect(failure).toBeInstanceOf(NotImplementedError);
       if (failure instanceof NotImplementedError) {
         expect(failure.commandId).toBe("recipe.source.resolve");
-        expect(failure.remediation).toContain("not supported yet");
+        expect(failure.remediation).toContain("--source=git");
         expect(failure.message).toContain(`"${scheme}"`);
         expect(failure.message).toContain(`"${ref}"`);
       }

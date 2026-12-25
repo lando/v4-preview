@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid ini keys are flat directive names, so a nested map is refused
+name: php-settings-nested
+services:
+  appserver:
+    type: php:8.4
+    ini:
+      date:
+        timezone: UTC

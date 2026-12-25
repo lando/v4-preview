@@ -10,9 +10,15 @@
  * default in library mode so the host owns its own signal model.
  *
  */
-import { Effect, type Fiber, type Scope } from "effect";
+import { Context, Effect, type Fiber, type Scope } from "effect";
 
 import { defaultInterruptSignals } from "./process-signals.ts";
+
+/** Host cancellation that remains observable during a successful scope's teardown. */
+export const RuntimeShutdownSignal = Context.Reference<AbortSignal | undefined>(
+  "@lando/engine/RuntimeShutdownSignal",
+  { defaultValue: () => undefined },
+);
 
 export interface InstallSignalHandlersOptions {
   readonly fiber: Fiber.Fiber<unknown, unknown>;

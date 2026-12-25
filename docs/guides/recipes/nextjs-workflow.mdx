@@ -2,7 +2,7 @@
 id: nextjs-workflow
 provider: test
 timeout: 90000
-tags: [beta, docs, recipes, nextjs, node, postgres, mariadb]
+tags: [docs, recipes, nextjs, node, postgres, mariadb]
 ---
 
 # Run the Next.js recipe
@@ -15,7 +15,7 @@ cd nextjs-demo
 lando start
 ```
 
-`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. If host ports 80 or 443 are already taken, `lando info` URLs may use fallback ports such as `:8080` and `:8443`.
+`--yes` skips prompts. Defaults are Node lts, Postgres, and `NEXTAUTH_PROVIDER: none`. First start builds `web` and `database`. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Scaffold Next.js, then run it
 
@@ -46,20 +46,60 @@ Next listens on all interfaces by default, and the recipe sets `PORT=3000`. The 
 
 ### Already have a Next.js project?
 
-Skip the scaffold. Install and run:
+Skip the scaffold and use the package manager your project declares. If
+`package.json` declares none, or declares npm, install and run with the recipe
+tooling:
 
 ```sh
 lando npm install
 lando next dev
 ```
 
+### Projects that use Yarn or pnpm
+
+The scaffold installs with npm. A project you checked out may declare Yarn or
+pnpm instead. Declare the exact release once in `package.json`, for example
+`"packageManager": "pnpm@9.15.0"`. The `web` service installs that release
+when Lando builds its image on `lando start`, and the commands follow it. You
+don't declare it again in the Landofile, and you don't run Corepack.
+
+| `package.json` declares | Install | Run Next |
+| --- | --- | --- |
+| npm, or nothing | `lando npm install` | `lando next dev` |
+| pnpm | `lando pnpm install` | `lando next dev` |
+| Yarn | `lando yarn install` | `lando next dev` |
+
+For pnpm, start the app and check the release:
+
+```sh
+lando start
+lando pnpm --version
+```
+
+That prints the pinned version and needs no network. Then install
+dependencies, which does need the network, and start the development server:
+
+```sh
+lando pnpm install
+lando next dev
+```
+
+`lando next` runs the `next` binary your project installed, through the
+project's own manager: `pnpm exec`, `yarn run`, or `npm exec`. It never
+downloads Next for you, so run the install first. For Yarn Plug'n'Play, see
+[how Lando handles the linker and dependency directory](../services/node.mdx#use-yarn-plugnplay).
+
+In a pnpm project there is no `lando npm`, and in a Yarn project there is
+neither `lando npm` nor `lando pnpm`. See
+[Use your project's package manager](../services/node.mdx#use-your-projects-package-manager).
+
 ### When the scaffold refuses or fails
 
-- Any existing `package.json` in the app root stops the scaffold before it generates anything. That includes a second run. Use `lando npm install` instead.
+- Any existing `package.json` in the app root stops the scaffold before it generates anything. That includes a second run. Install with your project's package manager instead, as described above.
 - If a generated top-level file collides with one you already have, the command stops and names the first conflicting path. Nothing is copied. Move or remove yours, then run it again.
 - If `npm install` fails, the generated sources stay. Fix the npm error, then run `lando npm install`. Don't scaffold again.
 
-Prefer Node 22, no database, or NextAuth at init?
+Prefer Node 22, no database, or NextAuth? Pass the answers at init, or set them under `recipe.options` in `.lando.yml` later and restart ([Change recipe options after init](./recipe-options.mdx)):
 
 ```sh
 lando init --recipe nextjs --name=nextjs-alt --yes \
@@ -75,11 +115,11 @@ Init writes `.lando.yml` only and downloads nothing. The Next.js app itself come
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `3000`, `NEXTAUTH_PROVIDER` set from the auth answer |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `3000`, `NEXTAUTH_PROVIDER` set from the auth answer |
 | `database` | `type: postgres` by default; `mariadb` with `--answer=database=mariadb`; omitted with `--answer=database=none` |
-| Tooling | `lando next` (`npx next`), `lando npm`, and `lando nextjs-scaffold` on `web` |
+| Tooling | `lando next` and `lando nextjs-scaffold` on `web`. The `web` service adds `lando npm` and `lando npx`, or the Yarn or pnpm commands when `package.json` declares one of those |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Auth answers (`none`, `nextauth`, `clerk`) only set the `NEXTAUTH_PROVIDER` env hint. Install and configure the helper yourself.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Auth answers (`none`, `nextauth`, `clerk`) only set the `NEXTAUTH_PROVIDER` env hint. Install and configure the helper yourself.
 
 ## Init, start, and tear down
 
@@ -93,7 +133,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Auth an
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"npm\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"next\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"nextjs-scaffold\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "NEXTAUTH_PROVIDER" } }} />
@@ -132,7 +172,7 @@ Default recipe Postgres uses the app network hostname `database`:
 | Setting | Value |
 | --- | --- |
 | Host | `database` |
-| Port | `5432` |
+| Default port | `5432` |
 | Database | app name (here `nextjs-demo`) |
 | User | `lando` |
 | Password | generated when omitted; read it with `{{ services.database.creds.password }}` |
@@ -143,10 +183,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ services.database.creds.password }}@database:5432/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
 ```
 
-Then `lando start`. Read `process.env.DATABASE_URL` in your app code, so the password never lands in a committed file. `lando info` redacts it. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 
@@ -157,14 +197,14 @@ lando psql -c 'SELECT version();'
 ## Destroy without surprises
 
 ```sh
-lando destroy -y
+lando destroy --keep-data
 ```
 
-That removes containers and networks. Volumes stay unless you pass `--volumes` or `--purge`.
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
 
 ## Next
 
-- [Next.js recipe](/recipes/nextjs/)
+- [Next.js recipe](../../../recipes/nextjs/README.mdx)
 - [Add Node](../services/node.mdx)
 - [Add PostgreSQL](../services/postgres.mdx)
 - [Add MariaDB](../services/mariadb.mdx)

@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { makeTestDataMover } from "@lando/data-mover/testing";
 import { ProviderId, SnapshotGcReport, type VolumeSnapshotArtifact } from "@lando/sdk/schema";
 import { DataMover, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
 import {
   failOnFailedProvider,
   metaSnapshotsGcSpec,
   snapshotGcOptionsFromInput,
-} from "../../src/cli/command-specs/meta/snapshots/gc";
+} from "../../src/cli/command-specs/meta-basic";
 import { orphanedSnapshotsDoctor } from "../../src/cli/commands/doctor-orphaned-snapshots";
 import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc";
 
@@ -26,16 +26,12 @@ const runDoctor = (artifacts: ReadonlyArray<VolumeSnapshotArtifact>, running = t
       }),
       Effect.provideService(
         RuntimeProviderRegistry,
-        RuntimeProviderRegistry.of({
-          resolveAppliedPlan: () => Effect.succeed(undefined),
-          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-          appliedPlansFor: () => Effect.succeed([]),
+        makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("test")]),
-          capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
           select: () =>
             Effect.succeed({
               ...TestRuntimeProvider,
-              getStatus: Effect.succeed({ running }),
+              getStatus: Effect.succeed({ state: running ? "running" : "idle" }),
               ensureReady: Effect.die("must not start"),
             }),
         }),

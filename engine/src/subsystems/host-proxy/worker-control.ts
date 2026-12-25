@@ -1,10 +1,10 @@
-import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
-
-import { Duration, Effect, Schema } from "effect";
-
+import { request as httpRequest } from "node:http";
 import { runProbe } from "@lando/sdk/probe";
-import { AppPlan } from "@lando/sdk/schema";
+import { AppPlanBase } from "@lando/sdk/schema";
+import { Duration, Effect, Schema } from "effect";
+import type { WorkerClaim } from "../detached-worker/claim.ts";
+import { terminateWorker } from "../detached-worker/lifecycle.ts";
 
 import { ensureHostProxyNoProxy } from "./proxy-bypass.ts";
 import {
@@ -19,7 +19,7 @@ const SHUTDOWN_WAIT_MS = 5_000;
 type ControlRecord = HostProxyControlRecord &
   Partial<Pick<HostProxyWorkerRecord, "token" | "sessionId" | "configDigest" | "appRoot" | "providerId">>;
 
-export type ProbeWorkerResult = "live" | "dead";
+type ProbeWorkerResult = "live" | "dead";
 
 export interface WorkerControlTerminationOptions {
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
@@ -100,7 +100,7 @@ const identifyWorker = (record: ControlRecord) =>
 
 export const probeWorker = (
   record: ControlRecord,
-  options: { readonly requireSessionIdentity?: boolean } = {},
+  options: { readonly requireSessionIdentity?: boolean; readonly requireHealthyBridge?: boolean } = {},
 ): Effect.Effect<ProbeWorkerResult> =>
   runProbe(
     {
@@ -109,7 +109,10 @@ export const probeWorker = (
       classify: {
         success: (value) => {
           const identity = value as HostProxyWorkerIdentity;
-          return identity.appId === record.appId &&
+          return (options.requireHealthyBridge === false ||
+            identity.bridge === "none" ||
+            identity.bridge === "alive") &&
+            identity.appId === record.appId &&
             identity.protocolVersion === record.protocolVersion &&
             identity.pid === record.pid &&
             (options.requireSessionIdentity !== true ||
@@ -132,13 +135,13 @@ export const probeWorker = (
     Effect.catch(() => Effect.succeed("dead" as const)),
   );
 
-export const configureWorker = (record: HostProxyWorkerRecord, plan: AppPlan): Effect.Effect<boolean> =>
+export const configureWorker = (record: HostProxyWorkerRecord, plan: AppPlanBase): Effect.Effect<boolean> =>
   Effect.tryPromise(async () => {
     const response = await controlRequest(record, {
       method: "POST",
       path: "/_lando/host-proxy/configure",
       timeoutMs: CONTROL_TIMEOUT_MS,
-      body: JSON.stringify(Schema.encodeUnknownSync(AppPlan)(plan)),
+      body: JSON.stringify(Schema.encodeUnknownSync(AppPlanBase)(plan)),
     });
     return response.statusCode === 200;
   }).pipe(Effect.catch(() => Effect.succeed(false)));
@@ -215,7 +218,7 @@ const terminateWorkerProcess = Effect.fnUntraced(function* (
 
 export const terminateControlRecord = (
   record: HostProxyControlRecord,
-  options: WorkerControlTerminationOptions,
+  options: WorkerControlTerminationOptions & { readonly claim: WorkerClaim },
   removeDir: Effect.Effect<void>,
 ): Effect.Effect<void> => {
   const control: HostProxyControlRecord = {
@@ -227,20 +230,21 @@ export const terminateControlRecord = (
     ...(record.socketPath === undefined ? {} : { socketPath: record.socketPath }),
     ...(record.url === undefined ? {} : { url: record.url }),
   };
-  return probeWorker(record).pipe(
-    Effect.flatMap((status) => (status === "live" ? Effect.succeed(status) : probeWorker(control))),
+  const owned = probeWorker(record, { requireHealthyBridge: false }).pipe(
     Effect.flatMap((status) =>
-      status === "dead"
-        ? removeDir
-        : shutdownWorker(record).pipe(
-            Effect.flatMap((accepted) =>
-              accepted ? Effect.void : shutdownWorker(control).pipe(Effect.asVoid),
-            ),
-            Effect.andThen(awaitWorkerDisconnect(control)),
-            Effect.andThen(awaitWorkerProcessExit(record)),
-            Effect.flatMap((stopped) => (stopped ? Effect.void : terminateWorkerProcess(record, options))),
-            Effect.andThen(removeDir),
-          ),
+      status === "live" ? Effect.succeed(status) : probeWorker(control, { requireHealthyBridge: false }),
     ),
+    Effect.map((status) => status === "live"),
   );
+  return terminateWorker({
+    claim: options.claim,
+    owned,
+    shutdown: shutdownWorker(record).pipe(
+      Effect.flatMap((accepted) => (accepted ? Effect.void : shutdownWorker(control).pipe(Effect.asVoid))),
+      Effect.andThen(awaitWorkerDisconnect(control)),
+      Effect.andThen(awaitWorkerProcessExit(record)),
+      Effect.flatMap((stopped) => (stopped ? Effect.void : terminateWorkerProcess(record, options))),
+    ),
+    remove: removeDir,
+  }).pipe(Effect.orDie);
 };

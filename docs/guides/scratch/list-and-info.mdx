@@ -3,7 +3,7 @@ id: list-and-info
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, scratch, list, info]
+tags: [docs, scratch, list, info]
 ---
 
 # List scratch apps
@@ -14,7 +14,7 @@ tags: [beta, docs, scratch, list, info]
 lando scratch:list
 ```
 
-To see mounts, networks, and endpoints, run `lando scratch:info <id>`, replacing
+To see route URLs, mounts, networks, and endpoints, run `lando scratch:info <id>`, replacing
 `<id>` with an id from this list.
 
 ## List
@@ -57,9 +57,80 @@ lando scratch:info <id> --format json
 
 `lando scratch:info` is the alias of `apps:scratch:info`. The id is required.
 
+If you started the scratch with `--name`, you can pass that name instead of the
+id. `scratch:info`, `scratch:logs`, `scratch:stop`, and `scratch:destroy` look
+for an exact id first, then for the one scratch whose id was built from that
+name:
+
+```sh
+lando scratch --fork --name review --detach
+lando scratch:info review
+```
+
+When two scratches were started with the same name, the command fails with
+`ScratchAppNotFoundError` and lists their ids in `suggestions`. Pass one of
+those ids instead.
+
 Info repeats the list fields, then prints `root`, the per-app bridge (and the shared network when the scratch joined it), each mount (service, target, source, kind, read-only), and endpoints grouped by service.
+
+Under `routes`, look for the routes the router confirms for this scratch. The
+JSON `routes` entries carry `service`, `host`, `protocol`, `port`, `pathPrefix`,
+and `hostMatch`. An entry with `hostMatch: "exact"` also has a `url`, which
+includes any nonstandard port and the route path prefix. A wildcard route is a
+`hostMatch: "pattern"` entry. Its `host` is the pattern and it has no `url`,
+because a pattern names no single URL. In text output a pattern reads like
+`*.scratch-info-guide.lndo.site:38080 [http pattern]`. These are the same
+address fields `lando info` uses for its `routes` entries.
+
+If the router cannot confirm a route, info does not report it, and an empty
+`routes` list means the scratch declares routes but none are confirmed yet. A
+scratch with no routes, or with routing turned off, has no `routes` field. A
+reported route does not imply the service behind it is healthy.
+
+<Guide>
+  <Scenario id="published-route-urls" render={false} reason="Prove scratch info reports an exact route with its URL, port, and path, and a wildcard route as a pattern with no URL, in JSON and text">
+    <Step name="fork">
+      <UseFixture name="scratch-info-web" />
+      <Run command="lando scratch:start --fork --no-hostname-suffix --detach --format=json" capture={{ name: "scratchId", json: "handle.id" }} />
+    </Step>
+    <Step name="inspect">
+      <Verify command={`lando scratch:info {{capture:scratchId}} --jq '[.result.routes[] | select(.host == "web.scratch-info-guide.lndo.site") | .url][0]'`} expect={{ stdout: { regex: "^\\s*http://web\\.scratch-info-guide\\.lndo\\.site:38080/hello\\s*$" } }} />
+      <Verify command={`lando scratch:info {{capture:scratchId}} --jq '[.result.routes[] | select(.host == "*.scratch-info-guide.lndo.site") | .hostMatch][0]'`} expect={{ stdout: { regex: "^\\s*pattern\\s*$" } }} />
+      <Verify command={`lando scratch:info {{capture:scratchId}} --jq '[.result.routes[] | select(.hostMatch == "pattern" and .url != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command={`lando scratch:info {{capture:scratchId}} --jq '[.result.routes[] | select(.hostname != null or .scheme != null)] | length'`} expect={{ stdout: { regex: "^\\s*0\\s*$" } }} />
+      <Verify command="lando scratch:info {{capture:scratchId}} --renderer=plain --format=text" expect={{ stdout: { regex: "http://web\\.scratch-info-guide\\.lndo\\.site:38080/hello" } }} />
+      <Verify command="lando scratch:info {{capture:scratchId}} --renderer=plain --format=text" expect={{ stdout: { regex: "\\*\\.scratch-info-guide\\.lndo\\.site:38080 \\[http pattern\\]" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy {{capture:scratchId}}" />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="address-by-name" render={false} reason="Prove id-addressed scratch commands accept the --name a scratch was started with and refuse to guess between two">
+    <Step name="fork">
+      <UseFixture name="scratch-info-web" />
+      <Run command="lando scratch:start --fork --name solo --detach --format=json" />
+      <Run command="lando scratch:start --fork --name review --detach --format=json" capture={{ name: "firstReviewId", json: "handle.id" }} />
+      <Run command="lando scratch:start --fork --name review --detach --format=json" capture={{ name: "secondReviewId", json: "handle.id" }} />
+    </Step>
+    <Step name="address">
+      <Verify command="lando scratch:info solo --format=json" expect={{ stdout: { regex: "\"id\":\\s*\"scratch-solo-[0-9a-f]{6}\"" } }} />
+      <Verify command="lando scratch:destroy review -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ScratchAppNotFoundError\"[\\s\\S]*\"suggestions\":\\s*\\[\\s*\"scratch-review-[0-9a-f]{6}\",\\s*\"scratch-review-[0-9a-f]{6}\"\\s*\\]" } }} />
+      <Run command="lando scratch:destroy solo -y" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*scratch-solo-)[\\s\\S]*scratch-review-[\\s\\S]*scratch-review-" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando scratch:destroy {{capture:firstReviewId}} -y" />
+      <Run command="lando scratch:destroy {{capture:secondReviewId}} -y" />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+</Guide>
 
 ## Next
 
+- [Read scratch logs](../cli/service-logs.mdx#read-scratch-and-global-logs)
 - [Start a scratch app from a recipe](./scratch-from-recipe.mdx)
 - [Reap orphaned scratch apps](./scratch-gc.mdx)

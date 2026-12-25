@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cloud Agent bootstrap for the Lando v4 (core4) Bun monorepo.
+# Cloud Agent bootstrap for the Lando v4 preview Bun monorepo.
 #
 # Idempotent: safe to run repeatedly and against cached/partial state. It only
 # installs what is missing, then refreshes workspace dependencies and generated

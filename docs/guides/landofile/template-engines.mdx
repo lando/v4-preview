@@ -3,27 +3,103 @@ id: template-engines
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, landofile, template, handlebars, mustache]
+tags: [docs, landofile, template, mustache]
 ---
 
 # Render a Landofile as a template
 
-Put a column-0 directive on the first content line of `.lando.yml` to render it as a template before parsing:
+Use whole-file rendering when you need to add or omit YAML entries, rather than change the value of an existing key. Put `template: lando` on the first content line of `.lando.yml`, with no indentation:
 
 ```yaml
-template: handlebars
+template: lando
+name: template-demo
+{{ if eq(default(env.LANDO_TEMPLATE_DEMO, "on"), "on") }}
+services:
+{{ for version, index in ["22", "24"] }}
+  node-{{ index }}:
+    type: "node:{{ version }}"
+{{ end }}
+{{ end }}
 ```
 
-After saving the file, run `lando app:config --format=json` from the app directory to inspect the configuration Lando reads. If rendering fails, correct the reported location in the authored template.
+Run `lando app:config --format=json` from the app directory to inspect the result. With the default setting, the loop defines two Node services. Set `LANDO_TEMPLATE_DEMO` to `off` to omit both.
 
-Template engines receive the pre-planning Landofile render context (`env`, `bootstrapLevel`, `scope`). No directive, or `template: none`, leaves the Landofile as raw YAML.
+Use `{{ else if condition }}` and `{{ else }}` for alternatives. `{{ for item, key in collection }}` gives you an array index or object key; omit `key` when you only need the value. Close each block with `{{ end }}`. Use `{{- ... }}` to trim whitespace before a tag and `{{ ... -}}` to trim whitespace after it. Use trimming sparingly where YAML indentation matters.
 
-Whole-file template rendering happens before strict Landofile parsing, in this order: template render, then YAML parse, then includes resolve, then expression evaluate. Syntax and render errors point at the authored template source, not the post-render YAML.
+The renderer receives the host environment as `env`. It has no planned service or runtime facts. Lando reports missing values at the template source; use `default()` to make an input optional. Use [Landofile expressions](./expressions.mdx) for values that need planning facts. To combine the two, put those values in an [included fragment](./includes-and-lockfile.mdx) without a template directive. Block tags are not allowed inside ordinary Landofile values.
+
+Lando renders the whole file before parsing it as YAML. It then resolves includes and evaluates ordinary Landofile expressions. Write `{{{{` for a literal `{{` in a field that takes [Landofile value expressions](./expressions.mdx) or in a recorded answer under `recipe:`. Delimiters in interpolated values stay literal instead of starting a second expression. The [raw config view](./config-views.mdx) shows their escaped spelling before the value pass; the merged and resolved views show the literal text. Without a directive, or with `template: none`, Lando skips the whole-file render.
+
+## Read the syntax in plain text
+
+This is a syntax example for the SDK's `landoTemplateEngine` (`@lando/sdk/template`). For project files, see [Create project files from a local template](../cli/create-project.mdx).
+
+```text
+Services: {{ for name, index in ["web", "worker"] }}{{ if index }}, {{ end }}{{ name }}{{ end }}
+Trim: left   {{- " / " -}}   right
+Literal: $NAME ${NAME} $${NAME} {{{{ name }}
+Produced: {{ "{{ another expression }}" }}
+{{# This comment is removed. #}}
+```
+
+The loop writes `Services: web, worker`. The trim markers remove the spaces around the tag, leaving `Trim: left / right`. In a plain-text render, only `{{ }}` tags are active: `$NAME`, `${NAME}`, and `$${NAME}` stay as written. The escaped opener writes `{{ name }}`, and the interpolated string writes `{{ another expression }}` without evaluating it again. For recipe support-file rendering, follow the [recipe guide](../recipes/remote-sources.mdx).
 
 ## Use Mustache
 
-```yaml
-template: mustache
-```
+For an existing Mustache template, use `template: mustache`. This bundled engine is logic-less, leaves a missing key empty, and does not HTML-escape values. Both Lando and Mustache work in the compiled binary.
 
-The bundled Mustache engine does not HTML-escape rendered YAML values. Both `@lando/template-handlebars` and `@lando/template-mustache` ship as bundled template-engine plugins and are available in compiled binaries.
+## Replace a Handlebars directive
+
+Handlebars is no longer bundled. To move a Landofile's control flow to `template: lando`, replace `{{#if condition}}` with `{{ if condition }}` and `{{/if}}` with `{{ end }}`. Replace `{{#each items}}` with `{{ for item in items }}`, read fields as `{{ item.name }}` rather than `{{ this.name }}`, and close the loop with `{{ end }}`. Use inputs available to the Landofile, such as `env`, or an inline list as in the example above.
+
+<Guide>
+  <Scenario id="render-lando-blocks" render={false} reason="Check generated services through the Landofile loader">
+    <Step name="inspect-services">
+      <UseFixture name="lando-blocks" />
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const { rename } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const fixture = join(context.testDir, "lando-blocks");
+yield* Effect.promise(() => rename(join(fixture, "landofile.tmpl"), join(fixture, ".lando.yml")));
+const config = yield* context.runCli(["app:config", "--format=json"]);
+expect(config.exitCode).toBe(0);
+expect(JSON.parse(config.stdout).result.landofile.services).toMatchObject({
+  "node-0": { type: "node:22" },
+  "node-1": { type: "node:24" },
+});`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-answers-render-literal" render={false} reason="Recorded recipe answers are data, so the merged view decodes the renderer's escaped openers there as it does in every other value.">
+    <Step name="inspect-recipe-answers">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`const { join } = yield* Effect.promise(() => import("node:path"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "template: lando",
+  "name: rendered-answers",
+  "recipe:",
+  "  id: demo",
+  "  version: 1.0.0",
+  "  producer:",
+  "    sourceKind: bundled",
+  '    packageName: "@lando/recipe-demo"',
+  "    recipeId: demo",
+  "    manifestVersion: 1.0.0",
+  '    contentDigest: "sha256:' + "a".repeat(64) + '"',
+  "  options:",
+  '    site: "{{{{ docs }}"',
+  "    produced: \"{{ '{{ x }}' }}\"",
+  '    root: "$' + '{HOME}/site"',
+  "services:",
+  "  web:",
+  "    type: nginx",
+  "    environment:",
+  '      SITE: "{{{{ docs }}"',
+  "",
+].join("\n")));
+const config = yield* context.runCli(["app:config", "--format=json"]);
+expect(config.exitCode, config.stdout).toBe(0);
+const landofile = JSON.parse(config.stdout).result.landofile;
+expect(landofile.recipe.options).toEqual({ site: "{{ docs }}", produced: "{{ x }}", root: "$" + "{HOME}/site" });
+expect(landofile.services.web.environment).toEqual({ SITE: "{{ docs }}" });`} />
+    </Step>
+  </Scenario>
+</Guide>

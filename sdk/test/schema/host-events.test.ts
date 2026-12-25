@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
-import { Result, Schema } from "effect";
-
 import {
   HOST_EVENT_NAMES,
   HostEventStep,
   HostEvents,
-  JSON_SCHEMA_NAMES,
   LANDO_HOST_EVENT_ENV,
   LIFECYCLE_COMMAND_IDS,
+  LifecycleCommandId,
   formatHostEventsIssueMessage,
+  getJsonSchemaWithDeprecations,
   hostEventStepLocation,
   hostEventsConfigIssues,
   hostEventsSemanticIssues,
@@ -16,11 +15,14 @@ import {
   isLifecycleCommandId,
   resolveLifecycleCommandId,
 } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 
-test("registers hostEvents schemas for snapshot generation", () => {
-  expect(JSON_SCHEMA_NAMES).toContain("HostEvents");
-  expect(JSON_SCHEMA_NAMES).toContain("HostEventStep");
-  expect(JSON_SCHEMA_NAMES).toContain("LifecycleCommandId");
+test("generates valid JSON Schemas for hostEvents contracts", () => {
+  for (const schema of [HostEvents, HostEventStep, LifecycleCommandId]) {
+    expect(getJsonSchemaWithDeprecations(schema).$schema).toBe(
+      "https://json-schema.org/draft/2020-12/schema",
+    );
+  }
 });
 
 test("accepts the v1 scalar step shapes and rejects extra fields", () => {

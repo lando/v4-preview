@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
-
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
-import { ServiceTypeError } from "@lando/sdk/errors";
-import { LandofileShape, type ProviderCapabilities, ServiceName } from "@lando/sdk/schema";
+import { CapabilityError } from "@lando/sdk/errors";
+import { LandofileShape, type ProviderCapabilities, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { MssqlServiceConfig } from "@lando/sdk/schema/services/mssql";
+import { MSSQL_DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceType, ServiceTypeHostFacts } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 import {
   MSSQL_FEATURE_ID,
@@ -22,8 +20,7 @@ nativeListenPortSuite({
   serviceType: mssqlServiceType,
   variable: "MSSQL_TCP_PORT",
   defaultPort: 1433,
-  reservedPorts: [1434],
-  startupCommand: "/bin/bash",
+  reservedPorts: [135, 1431, 1434],
 });
 
 const metadata = {
@@ -35,9 +32,6 @@ const metadata = {
 const featureOverrides = new Map([[MSSQL_FEATURE_ID, mssqlServiceFeature]]);
 
 const SQLCMD = "/opt/mssql-tools18/bin/sqlcmd";
-const defaultRootPassword = (appName: string, serviceName: string): string =>
-  `Lando!${createHash("sha256").update(`${appName}:${serviceName}:root`).digest("hex").slice(0, 24)}`;
-
 const hostFacts = (arch: string): ServiceTypeHostFacts => ({
   os: "linux",
   user: "lando",
@@ -54,6 +48,7 @@ const providerCapabilities = (architectureEmulation: boolean): ProviderCapabilit
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "none",
@@ -62,7 +57,6 @@ const providerCapabilities = (architectureEmulation: boolean): ProviderCapabilit
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -73,6 +67,8 @@ const providerCapabilities = (architectureEmulation: boolean): ProviderCapabilit
   routeProvider: false,
   tlsCertificates: "none",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation,
   composeSpec: "none",
@@ -115,7 +111,9 @@ const resolveMssqlService = (
       appName: "myapp",
       metadata,
       host,
-      ...(capabilities === undefined ? {} : { capabilities }),
+      ...(capabilities === undefined
+        ? {}
+        : { placement: { provider: ProviderId.make("lando"), capabilities } }),
     }),
   );
 
@@ -142,7 +140,7 @@ describe("mssql ServiceType", () => {
     describe(id, () => {
       test("plans the catalog defaults", async () => {
         const plan = await planMssqlService(serviceType, { type: id });
-        const rootPassword = defaultRootPassword("myapp", "database");
+        const rootPassword = MSSQL_DEFAULT_PASSWORD;
 
         expect(serviceType.id).toBe(id);
         expect(serviceType.base).toBe("lando");
@@ -150,11 +148,11 @@ describe("mssql ServiceType", () => {
         expect(plan.type).toBe("mssql");
         expect(plan.artifact).toEqual({ kind: "ref", ref: image });
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 1433, protocol: "tcp", name: "database", primary: true },
+          { kind: "internal", port: 1433, protocol: "tcp", name: "database", primary: true },
         ]);
         const volumes = plan.mounts.filter((mount) => mount.type === "volume");
         expect(volumes).toHaveLength(1);
-        expect(volumes[0]?.store).toBe("myapp-mssql-data");
+        expect(volumes[0]?.store).toBe("lando-myapp--database--mssql-data");
         expect(String(volumes[0]?.target)).toBe("/var/opt/mssql");
         expect(volumes[0]?.readOnly).toBe(false);
         expect(plan.environment).toMatchObject({
@@ -181,7 +179,7 @@ describe("mssql ServiceType", () => {
 
       test("resolves default creds and sqlcmd tooling as literal argv", async () => {
         const resolution = await resolveMssqlService(serviceType, { type: id });
-        const rootPassword = defaultRootPassword("myapp", "database");
+        const rootPassword = MSSQL_DEFAULT_PASSWORD;
 
         expect(resolution.normalizedConfig.creds).toEqual({
           user: "sa",
@@ -191,6 +189,7 @@ describe("mssql ServiceType", () => {
         });
         expect(resolution.tooling).toEqual({
           sqlcmd: {
+            wrapper: true,
             service: "database",
             cmd: [SQLCMD, "-S", "localhost,1433", "-U", "sa", "-C"],
             env: { SQLCMDPASSWORD: rootPassword },
@@ -219,12 +218,13 @@ describe("mssql ServiceType", () => {
         expect(plan.environment.LANDO_DB_ROOT_PASSWORD).toBe(creds.rootPassword);
         expect(resolution.normalizedConfig.creds).toEqual(creds);
         expect(resolution.tooling?.sqlcmd).toEqual({
+          wrapper: true,
           service: "database",
           cmd: [SQLCMD, "-S", "localhost,1433", "-U", "sa", "-C"],
           env: { SQLCMDPASSWORD: creds.rootPassword },
         });
         expect(plan.healthcheck?.command).not.toContain(creds.rootPassword);
-        expect(plan.healthcheck?.command?.at(-1)).toContain("name = N'appdb'");
+        expect(plan.healthcheck?.command?.at(-1)).toBe("SET NOCOUNT ON; SELECT 1;");
       });
 
       test("SA_PASSWORD environment drives sqlcmd tooling and healthcheck", async () => {
@@ -241,6 +241,7 @@ describe("mssql ServiceType", () => {
         expect(plan.environment.SA_PASSWORD).toBe(saPassword);
         expect(resolution.normalizedConfig.creds?.rootPassword).toBe(saPassword);
         expect(resolution.tooling?.sqlcmd).toEqual({
+          wrapper: true,
           service: "database",
           cmd: [SQLCMD, "-S", "localhost,1433", "-U", "sa", "-C"],
           env: { SQLCMDPASSWORD: saPassword },
@@ -272,15 +273,15 @@ describe("mssql ServiceType", () => {
 
         expect(plan.artifact).toEqual({ kind: "ref", ref: "mcr.microsoft.com/mssql/server:custom" });
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 14333, protocol: "tcp", name: "database", primary: true },
+          { kind: "internal", port: 14333, protocol: "tcp", name: "database", primary: true },
         ]);
         expect(plan.command).toEqual(["/opt/mssql/bin/sqlservr"]);
         expect(plan.user).toBe("1000:1000");
       });
-      test("owns startup for the planner-stamped catalog image", async () => {
+      test("keeps the stock process for the planner-stamped catalog image", async () => {
         const plan = await planMssqlService(serviceType, { type: id, image, port: 14333 });
-        expect(plan.command?.[0]).toBe("/bin/bash");
-        expect(plan.command).toContain("localhost,14333");
+        expect(plan.command).toBeUndefined();
+        expect(plan.healthcheck?.command).toContain("localhost,14333");
       });
       test.each([
         { image: "acme/mssql:custom" },
@@ -349,7 +350,7 @@ describe("mssql ServiceType", () => {
     expect(result.success.tooling?.sqlcmd?.cmd).toEqual([SQLCMD, "-S", "localhost,1433", "-U", "sa", "-C"]);
   });
 
-  test("arm64 with architectureEmulation false fails closed in resolve", async () => {
+  test("arm64 with architectureEmulation false refuses the missing capability", async () => {
     const result = await Effect.runPromise(
       mssqlServiceType
         .resolve({
@@ -359,20 +360,43 @@ describe("mssql ServiceType", () => {
           appName: "myapp",
           metadata,
           host: hostFacts("arm64"),
-          capabilities: providerCapabilities(false),
+          placement: { provider: ProviderId.make("lando"), capabilities: providerCapabilities(false) },
         })
         .pipe(Effect.result),
     );
 
     expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") throw new Error("expected arm64 without emulation to fail");
-    expect(result.failure).toBeInstanceOf(ServiceTypeError);
-    expect(result.failure.issues).toEqual([
-      {
-        path: ["type"],
-        message: "Upstream SQL Server images are amd64-only.",
-        suggestion: "Use an amd64 host or a provider with architecture emulation.",
-      },
-    ]);
+    expect(result.failure).toBeInstanceOf(CapabilityError);
+    expect(result.failure).toMatchObject({
+      message: "Upstream SQL Server images are amd64-only.",
+      service: "database",
+      key: "type",
+      capability: "architectureEmulation",
+      providerId: "lando",
+      remediation: "Use an amd64 host or a provider with architecture emulation.",
+    });
+  });
+
+  test("a password-only creds block keeps the default database and mirrors the admin password", async () => {
+    const plan = await planMssqlService(mssqlServiceType, {
+      type: "mssql",
+      creds: { password: "Hunter22!" },
+    });
+
+    expect(plan.environment).toMatchObject({
+      MSSQL_SA_PASSWORD: "Hunter22!",
+      SA_PASSWORD: "Hunter22!",
+    });
+    const resolution = await resolveMssqlService(mssqlServiceType, {
+      type: "mssql",
+      creds: { password: "Hunter22!" },
+    });
+    expect(resolution.connection?.creds).toMatchObject({
+      user: "sa",
+      password: "Hunter22!",
+      rootPassword: "Hunter22!",
+      database: "myapp",
+    });
   });
 });

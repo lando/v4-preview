@@ -2,7 +2,7 @@
 id: lando3-transition-options
 provider: test
 timeout: 90000
-tags: [beta, docs, landofile, lifecycle]
+tags: [docs, landofile, lifecycle]
 ---
 
 # Carry common Lando 3 app settings into Lando 4
@@ -22,7 +22,7 @@ An unknown service fails before Lando inspects anything. This keeps a typo from 
 
 ## Rebuild a service and its prerequisites
 
-`lando rebuild` includes every transitive `dependsOn` prerequisite of the selected services:
+`lando rebuild` includes every transitive `depends_on` prerequisite of the selected services:
 
 ```sh
 lando rebuild --service api
@@ -42,35 +42,36 @@ lando rebuild
 Put environment or container-label defaults in Lando 4's global config when every user app needs them:
 
 ```yaml
-appEnv:
-  TEAM_ENV: development
-appLabels:
-  com.example.team: platform
+serviceDefaults:
+  environment:
+    TEAM_ENV: development
+  labels:
+    com.example.team: platform
 ```
 
 Each service's own `environment` and `labels` win when the same key appears in both places. These defaults don't apply to the shared global app or scratch apps. Lando also rejects core-owned environment keys and the `dev.lando.*` label namespace.
 
-Set either map from the shell as one JSON document. `LANDO_APP_ENV` and `LANDO_APP_LABELS` replace their complete map instead of changing one entry at a time.
+Set either map from the shell as one JSON document. `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` and `LANDO_SERVICE_DEFAULTS_LABELS` replace their complete map instead of changing one entry at a time.
 
 <Guide>
   <Scenario id="global-app-defaults" render>
     <Step name="set-defaults">
-      <Run command={`lando config set appEnv {"TEAM_ENV":"development"} --format=json`} />
-      <Run command={`lando config set appLabels {"com.example.team":"platform"} --format=json`} />
-      <Verify command={`lando config set appEnv {"TEAM_ENV":"development"} --format=json`} expect={{ stdout: { regex: "TEAM_ENV[\\s\\S]*development" } }} />
-      <Verify command={`lando config set appLabels {"com.example.team":"platform"} --format=json`} expect={{ stdout: { regex: "com\\.example\\.team[\\s\\S]*platform" } }} />
+      <Run command={`lando config set serviceDefaults.environment '{"TEAM_ENV":"development"}' --format=json`} />
+      <Run command={`lando config set serviceDefaults.labels '{"com.example.team":"platform"}' --format=json`} />
+      <Verify command={`lando config set serviceDefaults.environment '{"TEAM_ENV":"development"}' --format=json`} expect={{ stdout: { regex: "TEAM_ENV[\\s\\S]*development" } }} />
+      <Verify command={`lando config set serviceDefaults.labels '{"com.example.team":"platform"}' --format=json`} expect={{ stdout: { regex: "com\\.example\\.team[\\s\\S]*platform" } }} />
     </Step>
     <Step name="cleanup-defaults">
       <Cleanup />
-      <Run command="lando config unset appEnv --format=json" />
-      <Run command="lando config unset appLabels --format=json" />
+      <Run command="lando config unset serviceDefaults.environment --format=json" />
+      <Run command="lando config unset serviceDefaults.labels --format=json" />
     </Step>
   </Scenario>
 
   <Scenario id="reject-core-owned-default" render={false} reason="Guards the core service environment namespace">
     <Step name="set-reserved-key">
-      <Run command={`lando config set appEnv {"LANDO_APP_NAME":"blocked"} --format=json`} expectExit={1} />
-      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "as JSON:[\\s\\S]*exclude core-owned keys" }} />
+      <Run command={`lando config set serviceDefaults.environment '{"LANDO_APP_NAME":"blocked"}' --format=json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "^(?![\\s\\S]*as text:)[\\s\\S]*exclude core-owned keys" }} />
     </Step>
   </Scenario>
 

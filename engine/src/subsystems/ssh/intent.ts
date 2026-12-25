@@ -1,4 +1,4 @@
-import type { AppPlan, GlobalConfig, LandofileShape } from "@lando/sdk/schema";
+import type { AppPlanBase, GlobalConfig, LandofileShape } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 
 export const SSH_AGENT_PLAN_EXTENSION_KEY = "@lando/core/ssh-agent";
@@ -20,7 +20,9 @@ export const sshAgentExtensionForIntent = (intent: SshAgentIntent): SshAgentPlan
   mode: intent.mode,
 });
 
-export const sshAgentPlanExtension = (plan: Pick<AppPlan, "extensions">): SshAgentPlanExtension | undefined =>
+export const sshAgentPlanExtension = (
+  plan: Pick<AppPlanBase, "extensions">,
+): SshAgentPlanExtension | undefined =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(SshAgentPlanExtension)(plan.extensions[SSH_AGENT_PLAN_EXTENSION_KEY]),
   );

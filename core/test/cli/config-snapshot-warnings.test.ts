@@ -25,8 +25,15 @@ test.each(["plain", "json"] as const)(
               }),
             );
             const snapshot = Context.get(context, GlobalConfigSnapshot);
-            expect(snapshot.warnings).toHaveLength(1);
-            const outputs: string[] = [];
+            expect(snapshot.warnings).toEqual([
+              {
+                code: "LANDO_CONFIG_UNKNOWN_KEY",
+                message: 'Unknown config.yml key "defaultProvidreId".',
+                remediation: 'Did you mean "defaultProviderId"?',
+                context: { path: "defaultProvidreId", file: join(root, "config.yml") },
+              },
+            ]);
+            const outputs: { readonly stdout: string; readonly stderr: string }[] = [];
             for (let invocation = 0; invocation < 2; invocation++) {
               const io = createBufferedRendererIO();
               yield* Effect.promise(() =>
@@ -42,10 +49,16 @@ test.each(["plain", "json"] as const)(
                   setExitCode: (code) => expect(code).toBe(0),
                 }),
               );
-              outputs.push(mode === "json" ? io.stdout() : io.stderr());
+              outputs.push({ stdout: io.stdout(), stderr: io.stderr() });
             }
-            expect(outputs[0]?.match(/defaultProvidreId/g)).toHaveLength(1);
-            expect(outputs[1]).not.toContain("defaultProvidreId");
+            const [first, second] = outputs;
+            if (mode === "json") {
+              expect(JSON.parse(first?.stdout ?? "").warnings).toHaveLength(1);
+              expect(JSON.parse(second?.stdout ?? "").warnings).toEqual([]);
+            } else {
+              expect(first?.stderr.split("⚠").length).toBe(2);
+              expect(second?.stderr).toBe("");
+            }
             expect(snapshot.warnings).toHaveLength(1);
           }),
         ),

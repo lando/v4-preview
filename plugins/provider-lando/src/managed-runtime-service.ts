@@ -1,18 +1,31 @@
 import { readFile, rm } from "node:fs/promises";
-
-import { Effect, Schema } from "effect";
-
+import { dirname } from "node:path";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
-
+import {
+  isManagedPodmanLaunchStage,
+  managedPodmanGlobalArgs,
+  managedPodmanSocketUrl,
+} from "@lando/container-runtime/podman/managed-invocation";
+import {
+  type ManagedRuntimeDirSeams,
+  managedRuntimeBaseRemediation,
+} from "@lando/container-runtime/podman/managed-runtime-base";
+import {
+  assertManagedRuntimeBaseUsable,
+  resolveManagedRuntimeTeardown,
+  terminateManagedPause,
+} from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
+import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
+import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
+import { Duration, Effect, Result, Schema } from "effect";
 import {
   type ExecConmonReaper,
   managedConmonPathForPodman,
   reapLingeringExecConmons,
 } from "./exec-conmon.ts";
 import { providerContextForEnv } from "./provider-context.ts";
-
-import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 
 export interface ManagedRuntimeServicePaths {
   readonly platform: HostPlatform;
@@ -55,9 +68,18 @@ export interface RuntimeServiceSeams {
   readonly fs?: FsSeam;
   readonly execConmon?: ExecConmonReaper;
   readonly apiClient?: (socketPath: string) => EngineHttpApi;
+  readonly terminationPolicy?: RetryPolicy;
+  /** Invocation env for the unrecorded runtime base fallback; never ambient process.env. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly runtimeDirSeams?: ManagedRuntimeDirSeams;
+  readonly privateRuntimeDir?: (runtimeDir: string) => Effect.Effect<string | undefined>;
+  readonly terminatePause?: (privateRuntimeDir: string) => Effect.Effect<boolean>;
 }
 
-type TerminationResult = { readonly terminated: boolean; readonly pid?: number };
+type TerminationResult = HostTeardownResult & {
+  readonly quiescent?: true;
+  readonly warning?: string;
+};
 
 const pidPattern = /^\d+$/u;
 const emptyArgv: ReadonlyArray<string> = [];
@@ -111,9 +133,6 @@ const parsePid = (raw: string): number | undefined => {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 };
 
-const sameArgv = (actual: ReadonlyArray<string>, expected: ReadonlyArray<string>): boolean =>
-  actual.length === expected.length && actual.every((arg, index) => arg === expected[index]);
-
 const ownedRuntimePid = Effect.fnUntraced(function* (
   spec: ManagedRuntimeServiceSpec,
   processSeam: ProcessSeam,
@@ -128,7 +147,9 @@ const ownedRuntimePid = Effect.fnUntraced(function* (
   if (!alive) return undefined;
 
   const argv = yield* processSeam.readCmdline(pid).pipe(Effect.catch(() => Effect.succeed(emptyArgv)));
-  return sameArgv(argv, [spec.command, ...spec.args]) ? pid : undefined;
+  return isManagedPodmanLaunchStage(argv, [spec.command, ...spec.args], undefined, spec.socketPath)
+    ? pid
+    : undefined;
 });
 
 const bestEffortUnlink = (fsSeam: FsSeam, path: string): Effect.Effect<void> =>
@@ -137,23 +158,12 @@ const bestEffortUnlink = (fsSeam: FsSeam, path: string): Effect.Effect<void> =>
 export const buildManagedRuntimeServiceArgs = (
   parts: ManagedRuntimeServiceArgsParts,
 ): ReadonlyArray<string> => {
-  const storageOptions =
-    parts.runtimeBinDir === undefined
-      ? []
-      : ["--storage-opt", `overlay.mount_program=${parts.runtimeBinDir}/fuse-overlayfs`];
-
   return [
-    "--root",
-    parts.runtimeStorageDir,
-    "--runroot",
-    parts.runtimeRunDir,
-    "--config",
-    parts.runtimeConfigDir,
-    ...storageOptions,
+    ...managedPodmanGlobalArgs(parts),
     "system",
     "service",
     "--time=0",
-    `unix://${parts.providerSocketPath}`,
+    managedPodmanSocketUrl(parts.providerSocketPath),
   ];
 };
 
@@ -215,22 +225,53 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
     const fsSeam = seams.fs ?? realFsSeam;
 
     const pid = yield* ownedRuntimePid(spec, processSeam);
-    const result = yield* Effect.gen(function* () {
-      if (pid === undefined) return { terminated: false };
+    let quiescent = false;
+    let exited = false;
+    const result = yield* Effect.gen(function* (): Effect.fn.Return<HostTeardownResult> {
+      if (pid === undefined) return { state: "idle" };
 
-      yield* reclaimLeftoverBuildContainers((seams.apiClient ?? defaultApiClient)(spec.socketPath)).pipe(
+      const api = (seams.apiClient ?? defaultApiClient)(spec.socketPath);
+      quiescent = yield* Effect.gen(function* () {
+        yield* reclaimLeftoverBuildContainers(api);
+        if (api.request === undefined) return false;
+        const response = yield* api.request({ method: "GET", path: "/libpod/containers/json?all=true" });
+        if (response.status < 200 || response.status >= 300) return false;
+        const containers = yield* Schema.decodeUnknownEffect(StorageContainers)(response.body);
+        return containers.every(
+          (container) =>
+            container.State !== undefined && !["running", "paused", "created"].includes(container.State),
+        );
+      }).pipe(
         Effect.timeout("10 seconds"),
-        Effect.catch(() => Effect.void),
+        Effect.catch(() => Effect.succeed(false)),
       );
 
       const terminated = yield* processSeam.terminate(pid).pipe(
         Effect.as(true),
         Effect.catch(() => Effect.succeed(false)),
       );
-      return terminated ? { terminated: true, pid } : { terminated: false, pid };
+      if (terminated) {
+        const probe = yield* runProbe(
+          {
+            id: `provider-lando-teardown-${pid}`,
+            policy: seams.terminationPolicy ?? {
+              maxAttempts: 61,
+              delay: Duration.millis(250),
+              timeout: Duration.seconds(15),
+            },
+            classify: { success: (alive) => (alive ? "red" : "green"), failure: () => "red" },
+          },
+          processSeam.isAlive(pid),
+        ).pipe(Effect.catch(() => Effect.succeed(undefined)));
+        exited = probe?.outcome === "green";
+      } else {
+        // It may have exited before the signal reached it.
+        exited = !(yield* processSeam.isAlive(pid).pipe(Effect.catch(() => Effect.succeed(true))));
+      }
+      return exited ? { state: "stopped", pid } : { state: "running", executable: spec.command, pid };
     });
 
-    if (result.terminated) {
+    if (exited) {
       yield* bestEffortUnlink(fsSeam, spec.socketPath);
       yield* bestEffortUnlink(fsSeam, spec.pidPath);
     }
@@ -239,6 +280,46 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
       conmonPath: managedConmonPathForPodman(spec.command),
       ...(seams.execConmon === undefined ? {} : { reaper: seams.execConmon }),
     });
+
+    if (quiescent && exited) {
+      const runtimeDir = dirname(dirname(spec.command));
+      const runtimeDirSeams = {
+        ...(seams.runtimeDirSeams ?? {}),
+        ...(seams.env === undefined ? {} : { env: seams.env }),
+      };
+      let privateDir: string | undefined;
+      if (seams.privateRuntimeDir !== undefined) {
+        privateDir = yield* seams.privateRuntimeDir(runtimeDir);
+      } else {
+        const resolved = yield* Effect.result(resolveManagedRuntimeTeardown(runtimeDir, runtimeDirSeams));
+        if (Result.isFailure(resolved)) {
+          return {
+            ...result,
+            warning: `Skipped private pause cleanup because the selected runtime directory is not readable: ${resolved.failure.remediation}`,
+          };
+        }
+        privateDir = resolved.success.privateRuntimeDir;
+        if (privateDir === undefined) {
+          if (resolved.success.rejected.length === 0) return result;
+          return {
+            ...result,
+            warning: `Skipped private pause cleanup because no private runtime directory base is usable: ${managedRuntimeBaseRemediation(resolved.success.rejected)}`,
+          };
+        }
+      }
+      if (privateDir === undefined) return result;
+      // Poweroff is a destructive cleanup: revalidate the selected base before touching its pause.
+      const base = yield* Effect.result(assertManagedRuntimeBaseUsable(privateDir, runtimeDirSeams));
+      if (Result.isFailure(base)) {
+        return {
+          ...result,
+          warning: `Skipped private pause cleanup because the selected runtime base is no longer usable: ${base.failure.remediation}`,
+        };
+      }
+      const pause = yield* (seams.terminatePause ?? terminateManagedPause)(privateDir);
+      if (pause === false) return result;
+      return { ...result, quiescent: true };
+    }
 
     return result;
   },

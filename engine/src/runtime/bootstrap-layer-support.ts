@@ -1,12 +1,13 @@
-import { type Context, Effect, type Layer, Schema, Stream } from "effect";
-
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@lando/sdk/schema";
-import { Renderer, RuntimeProvider } from "@lando/sdk/services";
-
+import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
+import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
+import type { ObserveProjectApprovalWrite, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
+import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
+import type { HostProjectApproval } from "./runtime-options.ts";
 
 export type LibraryRendererMode = "json" | "plain" | "verbose" | "lando";
 
@@ -18,7 +19,7 @@ export interface BootstrapLayerPluginDiscovery {
   readonly disable: ReadonlyArray<string>;
 }
 
-export interface BootstrapLayerInputs {
+export interface BootstrapLayerInputs<R = unknown> {
   readonly runtimeLayerFactory: Context.Service.Shape<typeof RuntimeLayerFactory>;
   readonly lifecycle: BootstrapLifecycleTracker;
   readonly loggerMode: LoggerMode;
@@ -29,10 +30,18 @@ export interface BootstrapLayerInputs {
   readonly rendererMode: LibraryRendererMode;
   readonly telemetryEnabled: boolean;
   readonly pluginDiscovery: BootstrapLayerPluginDiscovery;
-  readonly pluginLayers: ReadonlyArray<Layer.Layer<unknown, unknown, unknown>>;
+  readonly pluginLayers: ReadonlyArray<Layer.Layer<never, unknown, R>>;
+  /** Replaces the bundled provider registry for every provider-level consumer (test hosts). */
+  readonly runtimeProviderRegistry?: Layer.Layer<RuntimeProviderRegistry>;
   readonly pluginManifests: ReadonlyArray<ResolvedPluginInput>;
   readonly externalImports: boolean;
   readonly cwd: string;
+  readonly projectHostApproval?: HostProjectApproval;
+  readonly reserveProjectApprovalPrompt?: () => boolean;
+  readonly explicitlyTrustedProjectRoot?: string;
+  readonly trustScratchFork?: true;
+  readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
+  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 
@@ -51,9 +60,10 @@ const providerCapabilities = Schema.decodeUnknownSync(ProviderCapabilities)({
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
+  serializesVolumeCopyUp: false,
   volumeSnapshot: "none",
+  volumeArchive: false,
   serviceFileCopy: "none",
   artifactExport: false,
   artifactImport: false,
@@ -62,6 +72,8 @@ const providerCapabilities = Schema.decodeUnknownSync(ProviderCapabilities)({
   routeProvider: false,
   tlsCertificates: "none",
   rootless: true,
+  projectUserMapping: "unsupported",
+  bindOwnership: "unknown",
   privilegedServices: false,
   composeSpec: "none",
   providerExtensions: [],
@@ -78,29 +90,30 @@ const unsupportedProviderOperation = (operation: string) =>
 export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvider> = RuntimeProvider.of({
   id: "stub",
   displayName: "Stub Runtime Provider",
-  version: "0.0.0",
+  version: CORE_VERSION,
   platform: "linux",
   capabilities: providerCapabilities,
   isAvailable: Effect.succeed(false),
-  planSetup: () => Effect.fail(unsupportedProviderOperation("planSetup")),
+  planHostChanges: () => Effect.fail(unsupportedProviderOperation("planHostChanges")),
   setup: () => Effect.fail(unsupportedProviderOperation("setup")),
   getStatus: Effect.fail(unsupportedProviderOperation("getStatus")),
   getVersions: Effect.fail(unsupportedProviderOperation("getVersions")),
   buildArtifact: () => Effect.fail(unsupportedProviderOperation("buildArtifact")),
   pullArtifact: () => Effect.fail(unsupportedProviderOperation("pullArtifact")),
   removeArtifact: () => Effect.fail(unsupportedProviderOperation("removeArtifact")),
+  listArtifacts: () => Effect.fail(unsupportedProviderOperation("listArtifacts")),
   apply: () => Effect.fail(unsupportedProviderOperation("apply")),
-  start: () => Effect.fail(unsupportedProviderOperation("start")),
-  stop: () => Effect.fail(unsupportedProviderOperation("stop")),
   restart: () => Effect.fail(unsupportedProviderOperation("restart")),
   waitForExit: () => Effect.fail(unsupportedProviderOperation("waitForExit")),
-  destroy: () => Effect.fail(unsupportedProviderOperation("destroy")),
-  removeObservedService: () => Effect.fail(unsupportedProviderOperation("removeObservedService")),
-  readAppEnvironment: () => Effect.fail(unsupportedProviderOperation("readAppEnvironment")),
+  bringDown: () => Effect.fail(unsupportedProviderOperation("bringDown")),
+  bringDownObserved: () => Effect.fail(unsupportedProviderOperation("bringDownObserved")),
+  readContainerSecrets: () => Effect.fail(unsupportedProviderOperation("readContainerSecrets")),
   exec: () => Effect.fail(unsupportedProviderOperation("exec")),
   execStream: () => Stream.fail(unsupportedProviderOperation("execStream")),
   run: () => Effect.fail(unsupportedProviderOperation("run")),
   runStream: () => Stream.fail(unsupportedProviderOperation("runStream")),
+  exportVolume: () => Stream.fail(unsupportedProviderOperation("exportVolume")),
+  importVolume: () => Effect.fail(unsupportedProviderOperation("importVolume")),
   logs: () => Stream.fail(unsupportedProviderOperation("logs")),
   inspect: () => Effect.fail(unsupportedProviderOperation("inspect")),
   list: () => Effect.fail(unsupportedProviderOperation("list")),
@@ -108,6 +121,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   removeVolumeSnapshot: () => Effect.fail(unsupportedProviderOperation("removeVolumeSnapshot")),
   restoreVolume: () => Effect.fail(unsupportedProviderOperation("restoreVolume")),
   locateVolume: () => Effect.fail(unsupportedProviderOperation("locateVolume")),
+  volumeHolders: () => Effect.fail(unsupportedProviderOperation("volumeHolders")),
   listVolumes: () => Effect.fail(unsupportedProviderOperation("listVolumes")),
   removeVolume: () => Effect.fail(unsupportedProviderOperation("removeVolume")),
   copyToService: () => Effect.fail(unsupportedProviderOperation("copyToService")),
@@ -116,8 +130,13 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   importArtifact: () => Effect.fail(unsupportedProviderOperation("importArtifact")),
 });
 
-export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Shape<typeof Renderer> =>
-  Renderer.of({
+const libraryRenderers = new WeakSet<object>();
+
+export const isLibraryRenderer = (renderer: Context.Service.Shape<typeof Renderer>): boolean =>
+  libraryRenderers.has(renderer);
+
+export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Shape<typeof Renderer> => {
+  const renderer = Renderer.of({
     id,
     capabilities: {
       color: false,
@@ -133,5 +152,9 @@ export const makeLibraryRenderer = (id: LibraryRendererMode): Context.Service.Sh
     output: {
       stdout: () => Effect.void,
       stderr: () => Effect.void,
+      document: () => Effect.void,
     },
   });
+  libraryRenderers.add(renderer);
+  return renderer;
+};

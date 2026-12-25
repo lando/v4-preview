@@ -93,7 +93,8 @@ test("accepts remote sync hooks and rejects tasks whose brackets bind reserved e
     );
     // Then
     expect(result.valid).toBe(false);
-    expect(result.violations.map(({ rule, path, message }) => ({ rule, path, message }))).toEqual([
+    const toolingFindings = result.violations.filter(({ rule }) => rule !== "landofile.host-access");
+    expect(toolingFindings.map(({ rule, path, message }) => ({ rule, path, message }))).toEqual([
       {
         rule: "landofile.tooling",
         path: ["tooling", "pull"],
@@ -107,7 +108,123 @@ test("accepts remote sync hooks and rejects tasks whose brackets bind reserved e
           "Tooling task start would bind pre-start and post-start, which Lando reserves for its own app and remote sync events.",
       },
     ]);
-    expect(result.violations[0]?.suggestion).toBe("Rename tooling task pull.");
+    expect(toolingFindings[0]?.suggestion).toBe("Rename tooling task pull.");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("flags host event cmd dialect and ignores container steps", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-host-shell-events-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      'name: hostshell\nevents:\n  post-start:\n    - service: ":host"\n      cmd: "echo $${TOKEN}"\n    - service: web\n      cmd: "echo $${TOKEN}"\n    - echo plain\n    - service: ":host"\n      defer: "echo done >&2"\n  pre-greet:\n    - service: ":host"\n      cmd: "echo $${TOKEN}"\ntooling:\n  greet:\n    service: ":host"\n    cmd: echo hi\n',
+    );
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    const hostShell = result.violations.filter((v) => v.rule === "landofile.host-shell");
+    expect(hostShell.map((v) => v.path)).toEqual([
+      ["events", "post-start", 0, "cmd"],
+      ["events", "post-start", 3, "defer"],
+      ["events", "pre-greet", 0, "cmd"],
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("warns about container steps in events that run while their service is down", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-event-down-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: events",
+        "primary: web",
+        "services:",
+        "  web:",
+        "    type: nginx",
+        "events:",
+        "  pre-start:",
+        "    - composer install",
+        "    - cmd: echo host",
+        "      service: ':host'",
+        "  post-start: [echo ready]",
+        "  post-stop:",
+        "    - cmd: cleanup",
+        "      service: web",
+        "  post-destroy:",
+        "    - command: app:info",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    // Then
+    const findings = result.violations.filter(({ rule }) => rule === "landofile.event");
+    expect(findings.map(({ path, severity, reason }) => ({ path, severity, reason }))).toEqual([
+      { path: ["events", "pre-start", 0], severity: "warning", reason: "container-step-unavailable" },
+      { path: ["events", "post-stop", 0], severity: "warning", reason: "container-step-unavailable" },
+    ]);
+    expect(findings[0]?.message).toBe(
+      "events.pre-start[0] runs in service web before Lando starts it, so the service may not be running.",
+    );
+    expect(findings[0]?.suggestion).toContain("services.web.build.app");
+    expect(findings[1]?.suggestion).toBe(
+      'Set ephemeral: true to run it in a one-off container of web, move it to pre-stop, or set service: ":host" to run it on the host.',
+    );
+    expect(findings[0]?.source).toMatchObject({
+      file: join(root, ".lando.yml"),
+      path: ["events", "pre-start", 0],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("ephemeral steps need no running service, but cannot target the host or run after destroy", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-event-ephemeral-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: events",
+        "primary: web",
+        "services:",
+        "  web:",
+        "    type: nginx",
+        "events:",
+        "  pre-start:",
+        "    - cmd: composer install",
+        "      ephemeral: true",
+        "  post-stop:",
+        "    - cmd: cleanup",
+        "      service: ':host'",
+        "      ephemeral: true",
+        "  post-destroy:",
+        "    - cmd: archive",
+        "      service: web",
+        "      ephemeral: true",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    // Then
+    const findings = result.violations.filter(({ rule }) => rule === "landofile.event");
+    expect(findings.map(({ path, severity }) => ({ path, severity }))).toEqual([
+      { path: ["events", "post-stop", 0, "service"], severity: "error" },
+      { path: ["events", "post-destroy", 0, "ephemeral"], severity: "error" },
+    ]);
+    expect(findings[1]?.suggestion).toContain("pre-destroy");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1,9 +1,10 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import { applyToolingDefaults } from "@lando/landofile/tooling-defaults";
+import { mapFailures } from "@lando/sdk/command-result";
 import { PlanReplanRequiredError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppPlan,
+  type AppPlanBase,
   type LandofileShape,
   type ToolingTaskShape,
   appIdentityKey,
@@ -14,8 +15,28 @@ import { Effect, Option } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { connectionClientsForPlan } from "./effective-tooling.ts";
 
+/**
+ * The applied plan recorded for this app, or undefined when none is recorded or the record belongs
+ * to another app, provider, or root. Filesystem-only: it never contacts the provider.
+ */
+export const readOwnAppliedPlan = Effect.fnUntraced(function* <E>(
+  registry: RuntimeProviderRegistry["Service"],
+  plan: AppPlanBase,
+  rootFailure: (cause: unknown) => E,
+) {
+  const root = AbsolutePath.make(yield* canonicalMissingAppRoot(plan.root).pipe(mapFailures(rootFailure)));
+  const recorded = yield* registry.readAppliedPlanStrict(plan);
+  return recorded !== undefined &&
+    recorded.id === plan.id &&
+    recorded.provider === plan.provider &&
+    planAppIdentity(recorded).appRoot === root &&
+    planAppIdentity(recorded).ownerKey === appIdentityKey("owner", root)
+    ? recorded
+    : undefined;
+});
+
 export const resolveConnectionClientTask = Effect.fnUntraced(function* (input: {
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly name: string;
   readonly task: ToolingTaskShape;
   readonly sites: InvocationProgram;
@@ -37,18 +58,7 @@ export const resolveConnectionClientTask = Effect.fnUntraced(function* (input: {
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   const plugins = yield* Effect.serviceOption(PluginRegistry);
   if (Option.isNone(registry) || Option.isNone(plugins)) return yield* Effect.fail(refused);
-  const root = AbsolutePath.make(
-    yield* canonicalMissingAppRoot(input.plan.root).pipe(Effect.mapError(refusal)),
-  );
-  const plans = yield* registry.value.appliedPlansFor(root).pipe(Effect.mapError(refusal));
-  const owned = plans.filter(
-    (plan) =>
-      plan.id === input.plan.id &&
-      plan.provider === input.plan.provider &&
-      planAppIdentity(plan).appRoot === root &&
-      planAppIdentity(plan).ownerKey === appIdentityKey("owner", root),
-  );
-  const applied = owned.length === 1 ? owned[0] : undefined;
+  const applied = yield* readOwnAppliedPlan(registry.value, input.plan, refusal);
   const service = applied?.services[owner];
   const desired = input.plan.services[owner];
   if (
@@ -60,9 +70,7 @@ export const resolveConnectionClientTask = Effect.fnUntraced(function* (input: {
     return yield* Effect.fail(refused);
   if (service.serviceTypeId === undefined || service.serviceTypeId.length === 0)
     return yield* Effect.fail(refused);
-  const definition = yield* plugins.value
-    .loadServiceType(service.serviceTypeId)
-    .pipe(Effect.mapError(refusal));
+  const definition = yield* plugins.value.loadServiceType(service.serviceTypeId).pipe(mapFailures(refusal));
   if (definition.id !== service.serviceTypeId) return yield* Effect.fail(refused);
   const factoryTask = definition.toolingForConnection?.(owner, service.connection)[input.name];
   if (factoryTask === undefined) return yield* Effect.fail(refused);

@@ -1,7 +1,6 @@
+import { stripAnsi } from "@lando/renderer/console-layout";
 import type { InfoAppResult, InfoAppService } from "@lando/sdk/app";
 import { AbsolutePath, PortablePath, type ServiceInfoMount } from "@lando/sdk/schema";
-
-import { stripAnsi } from "@lando/renderer/console-layout";
 import type { RenderContext } from "../../src/cli/renderer-boundary.ts";
 import { connections } from "./connection-fixtures";
 
@@ -20,6 +19,7 @@ export const service = (
   primary: false,
   status: "running",
   connections: connections([`http://localhost:${7700 + name.length}`]),
+  routes: [],
   ...(mounts === undefined ? {} : { mounts }),
   ...extra,
 });
@@ -59,6 +59,7 @@ export const result = (...services: ReadonlyArray<InfoAppService>): InfoAppResul
 });
 
 export const decorated = (columns: number): RenderContext => ({
+  colorMode: "auto",
   mode: "lando",
   format: "text",
   columns,

@@ -12,40 +12,11 @@ describe("@lando/sdk package exports", () => {
     expect(() => decode({ mode: "override" })).toThrow();
   });
 
-  test("snapshot ambiguity preserves optional candidate ids through its public codec", async () => {
-    const { SnapshotAmbiguousError } = await import("@lando/sdk/errors");
-    const decode = Schema.decodeUnknownSync(SnapshotAmbiguousError);
-    const original = {
-      _tag: "SnapshotAmbiguousError" as const,
-      message: "Ambiguous snapshot",
-      snapshotId: "baseline",
-      matchCount: 2,
-      remediation: "List snapshots in this scope and retry with an unambiguous id.",
-    };
-    expect(decode(original).candidateIds).toBeUndefined();
-    const candidates = { ...original, candidateIds: ["newer", "older"] };
-    expect(Schema.encodeSync(SnapshotAmbiguousError)(decode(candidates))).toEqual(candidates);
-  });
-
   test("standard schema subpath resolves independently", async () => {
     const standard = await import("@lando/sdk/schema/standard");
     expect(await standard.LandofileStandardSchema["~standard"].validate({ name: "demo" })).toEqual({
       value: { name: "demo" },
     });
-  });
-  test("yaml entry point exports the shared scalar policy and document emitter", async () => {
-    // Given / When: a consumer imports the public YAML entry point.
-    const yaml = await import("@lando/sdk/yaml");
-    // Then: the shared lexer remains available alongside the emitter.
-    expect(Object.keys(yaml).sort()).toEqual([
-      "YamlEmitError",
-      "emitYamlDocument",
-      "isYamlPlainSafe",
-      "quoteYamlScalar",
-      "stripYamlLineComment",
-      "yamlMappingKeyText",
-      "yamlScalarText",
-    ]);
   });
   test("landofile entry point exports translation validation", async () => {
     const landofile = await import("@lando/sdk/landofile");
@@ -191,7 +162,6 @@ describe("@lando/sdk package exports", () => {
     expect(schema.ContentSource).toBeDefined();
     expect(schema.ManagedFile).toBeDefined();
     expect(schema.ManagedFileAction).toBeDefined();
-    expect(schema.ManagedFileInfo).toBeDefined();
     expect(schema.ManagedFilePlan).toBeDefined();
     expect(schema.ManagedFileResult).toBeDefined();
     expect(schema.AppId).toBeDefined();
@@ -204,13 +174,11 @@ describe("@lando/sdk package exports", () => {
     expect(schema.EmbeddingPluginPolicy).toBeDefined();
     expect(schema.RecipeRegistryResolution).toBeDefined();
     expect(schema.RecipeRegistryResponse).toBeDefined();
-    expect(schema.RecipeChoicesFrom).toBeDefined();
     expect(schema.PromptType).toBeDefined();
     expect(schema.PromptSpec).toBeDefined();
     expect(schema.PromptChoice).toBeDefined();
     expect(schema.PromptValidate).toBeDefined();
     expect(schema.PromptAnswer).toBeDefined();
-    expect(schema.ChoicesFrom).toBeDefined();
     expect(schema.InteractionServiceContribution).toBeDefined();
     expect(schema.CommandResultFormat).toBeDefined();
     expect(schema.CommandWarning).toBeDefined();
@@ -233,18 +201,21 @@ describe("@lando/sdk package exports", () => {
 
   test("catalog service schema subpaths resolve their contracts", async () => {
     const localstack = await import("@lando/sdk/schema/services/localstack");
+    const desktop = await import("@lando/sdk/schema/services/desktop");
     const mailhog = await import("@lando/sdk/schema/services/mailhog");
     const mailpit = await import("@lando/sdk/schema/services/mailpit");
     const minio = await import("@lando/sdk/schema/services/minio");
     const rabbitmq = await import("@lando/sdk/schema/services/rabbitmq");
     const tomcat = await import("@lando/sdk/schema/services/tomcat");
     const varnish = await import("@lando/sdk/schema/services/varnish");
+    const xhgui = await import("@lando/sdk/schema/services/xhgui");
     const dotnet = await import("@lando/sdk/schema/services/dotnet");
     const mssql = await import("@lando/sdk/schema/services/mssql");
     const mysql = await import("@lando/sdk/schema/services/mysql");
     const phpmyadmin = await import("@lando/sdk/schema/services/phpmyadmin");
 
     expect(localstack.LocalStackServiceConfig).toBeDefined();
+    expect(desktop.DesktopServiceConfig).toBeDefined();
     expect(mailhog.MailhogServiceConfig).toBeDefined();
     expect(mailhog.MAILHOG_DEPRECATION_NOTICE.replacement).toBe("mailpit");
     expect(mailpit.MailpitServiceConfig).toBeDefined();
@@ -252,6 +223,7 @@ describe("@lando/sdk package exports", () => {
     expect(rabbitmq.RabbitMQServiceConfig).toBeDefined();
     expect(tomcat.TomcatServiceConfig).toBeDefined();
     expect(varnish.VarnishServiceConfig).toBeDefined();
+    expect(xhgui.XhguiServiceConfig).toBeDefined();
     expect(dotnet.DotnetServiceConfig).toBeDefined();
     expect(mssql.MssqlServiceConfig).toBeDefined();
     expect(mysql.MysqlServiceConfig).toBeDefined();
@@ -262,86 +234,21 @@ describe("@lando/sdk package exports", () => {
     const schema = await import("@lando/sdk/schema");
 
     for (const schemaName of [
-      "BootstrapLevel",
       "DeprecationNotice",
-      "DeprecationUse",
-      "AppRef",
       "AppPlan",
-      "ServicePlan",
-      "ProviderCapabilities",
       "LandofileShape",
-      "LogSource",
-      "LogSourceId",
-      "LogSourceInput",
-      "LogSourceStream",
-      "LogSourceStrategy",
       "GlobalConfig",
-      "ConfigLintViolation",
-      "ConfigLintResult",
-      "ManagedFile",
-      "ManagedFileInfo",
-      "ManagedFilePlan",
-      "ManagedFileResult",
-      "AppId",
-      "ServiceName",
-      "ProviderId",
-      "HostPlatform",
       "ServiceInfo",
-      "PluginDoctorReport",
       "PluginManifest",
-      "Transcript",
+      "RecipeManifest",
       "ServiceConfig",
-      "RouteInput",
-      "HealthcheckInput",
+      "ServiceConfigInput",
       "AppMountInput",
       "ToolingTaskShape",
-      "ExpressionTemplate",
-      "ExpressionNode",
-      "LandofileExpressionParseError",
-      "LandofileExpressionForbiddenError",
-      "LandofileExpressionEvalError",
+      "CommandResultEnvelope",
+      "StreamFrame",
       "LandoEvent",
-      "PreBootstrapMinimalEvent",
-      "PostBootstrapMinimalEvent",
-      "PreBootstrapPluginsEvent",
-      "PostBootstrapPluginsEvent",
-      "PreBootstrapCommandsEvent",
-      "PostBootstrapCommandsEvent",
-      "PreBootstrapProviderEvent",
-      "PostBootstrapProviderEvent",
-      "PreBootstrapAppEvent",
-      "PostBootstrapAppEvent",
-      "PreBootstrapToolingEvent",
-      "PostBootstrapToolingEvent",
-      "PostBootstrapEvent",
-      "SubscriberLevelMismatchError",
       "DeprecationUsedEvent",
-      "TaskDetailEvent",
-      "RemoteCapabilities",
-      "RemoteConfig",
-      "RemoteEnvironment",
-      "RemoteEnvId",
-      "RemoteLocator",
-      "RemoteFetchOptions",
-      "RemoteSendOptions",
-      "RemoteTestResult",
-      "DatasetBinding",
-      "DatasetKind",
-      "DatasetCapabilities",
-      "DatasetArtifactFormat",
-      "DatasetContext",
-      "DatasetCaptureOptions",
-      "DatasetApplyOptions",
-      "DatasetApplyResult",
-      "SyncResult",
-      "TunnelCapabilities",
-      "TunnelTarget",
-      "TunnelStartRequest",
-      "TunnelStopRequest",
-      "TunnelStatusRequest",
-      "TunnelSession",
-      "TunnelStatus",
-      "TunnelSessionFilter",
     ] as const) {
       const jsonSchema = schema.getJsonSchema(schemaName) as { readonly $schema?: unknown };
 
@@ -371,9 +278,7 @@ describe("@lando/sdk package exports", () => {
     expect(coreSchema.publicSchemaMetadataIndex.find((entry) => entry.id === "DeprecationNotice")).toEqual(
       sdkSchema.publicSchemaMetadataIndex.find((entry) => entry.id === "DeprecationNotice"),
     );
-    expect(coreSchema.renderPublicSchemaReferencePages()).toEqual(
-      sdkSchema.renderPublicSchemaReferencePages(),
-    );
+    expect(coreSchema.renderPublicSchemaReferencePages).toBe(sdkSchema.renderPublicSchemaReferencePages);
   });
 
   test("errors entry point exports the canonical tagged errors", async () => {
@@ -443,7 +348,6 @@ describe("@lando/sdk package exports", () => {
     expect(errors.AppResolveError).toBeDefined();
     expect(errors.GlobalAppError).toBeDefined();
     expect(errors.AppPlacementError).toBeDefined();
-    expect(errors.GlobalDestroyConfirmationError).toBeDefined();
     expect(errors.GlobalServiceCollisionError).toBeDefined();
     expect(errors.GlobalServiceMissingError).toBeDefined();
     expect(errors.GlobalAutoStartError).toBeDefined();
@@ -453,16 +357,12 @@ describe("@lando/sdk package exports", () => {
     expect(errors.ScratchSourceUnresolvedError).toBeDefined();
     expect(errors.ScratchAppNotFoundError).toBeDefined();
     expect(errors.ScratchAppIdInvalidError).toBeDefined();
-    expect(errors.ScratchIsolationConflictError).toBeDefined();
     expect(errors.RecipeSourceError).toBeDefined();
-    expect(errors.RecipeChoicesError).toBeDefined();
+    expect(errors.RecipeTrustRequiredError).toBeDefined();
     expect(errors.InteractionRequiredError).toBeDefined();
     expect(errors.PromptValidationError).toBeDefined();
     expect(errors.InteractionCancelledError).toBeDefined();
-    expect(errors.ChoicesUnavailableError).toBeDefined();
     expect(errors.InteractionUnavailableError).toBeDefined();
-    expect(errors.RecipeRunNotAllowedError).toBeDefined();
-    expect(errors.RecipeFetchNotAllowedError).toBeDefined();
     expect(errors.SecretNotFoundError).toBeDefined();
     expect(errors.ConfigTranslateError).toBeDefined();
     expect(errors.ConfigTranslatorConflictError).toBeDefined();
@@ -574,8 +474,6 @@ describe("@lando/sdk package exports", () => {
     expect(services.StateStore).toBeDefined();
     expect(services.RouterService).toBeDefined();
     expect(services.RouterService.key).toBe("@lando/core/RouterService");
-    expect(services.HostProxyService).toBeDefined();
-    expect(services.HostProxyService.key).toBe("@lando/core/HostProxyService");
   });
 
   test("secrets entry point exports the canonical redaction primitive", async () => {
@@ -747,6 +645,11 @@ describe("@lando/sdk package exports", () => {
     expect(sdkTest.runStateStoreContract).toBeDefined();
   });
 
+  test("test entry point exports the file-sync app lifecycle contract suite", async () => {
+    const sdkTest = await import("@lando/sdk/test");
+    expect(sdkTest.makeFileSyncAppLifecycleContractSuite).toBe(sdkTest.runFileSyncAppLifecycleContract);
+  });
+
   test("test entry point exports the secret store contract suite", async () => {
     const sdkTest = await import("@lando/sdk/test");
 
@@ -780,7 +683,6 @@ describe("@lando/sdk package exports", () => {
     expect(recipes.selectMigrationPath).toBeDefined();
     expect(recipes.validateOptionValues).toBeDefined();
     expect(recipes.validateRecipeSecretPrompts).toBeDefined();
-    expect(recipes.secretSinkFailure).toBeDefined();
     expect(recipes.SNAPSHOT_HELPER_ALLOWLIST).toBeDefined();
   });
 

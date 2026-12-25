@@ -1,80 +1,77 @@
 /**
  * mkcert-backed `CertificateAuthority`.
  *
- * `setup` provisions the pinned mkcert binary through `Downloader` and installs
- * the local root CA into the host trust stores unless the caller opts out.
- * mkcert elevates its own trust-store writes on Unix, so elevation through
- * `PrivilegeService` is the fallback for hosts where the unelevated attempt
- * fails; the resolved `CAROOT` is passed explicitly on that retry because
- * elevation does not preserve the invoking user's environment.
+ * `setup` provisions the pinned mkcert binary through `Downloader`, creates the
+ * local root when `CAROOT` has none, and installs that root into the host trust
+ * stores unless the caller opts out. `planHostChanges` proposes system trust,
+ * the WSL Windows user-store import, and the NSS tool install read-only; setup
+ * applies only approved changes. Lando pipes the verified root to fixed system
+ * store commands, so mkcert never runs as root or runs `-install` outside Windows.
  *
- * `issueCert` drives the installed binary with explicit `-cert-file` /
- * `-key-file` paths under Lando's certs directory and reports the root CA from
- * `mkcert -CAROOT`.
+ * Every trust store the authority manages (the system store, each Linux
+ * browser NSS database, each Homebrew CA bundle, and the Windows store under
+ * WSL) is reported as a row. `setup` inspects them before and after installing
+ * and marks the ones it took from untrusted to trusted; a store it could not
+ * repair is reported untrusted, not failed. `trustStores` only inspects. The
+ * system row is a fresh read, never Bun's per-process snapshot that
+ * `root.trusted` uses, so setup can verify its own install. Lando writes the
+ * browser databases as the user so it can report each one, and mkcert's Java
+ * keystore install is not used.
+ *
+ * Any issuing mkcert run creates a root when `CAROOT` has none, without
+ * locking, and every Lando data root on a host shares one `CAROOT`. Only
+ * `setup` creates the root, under an advisory lock inside `CAROOT`; `root` and
+ * `issueCert` check for it first and never create one. Issued pairs are
+ * written to a private temporary directory, read back, and the directory is
+ * removed whether issuance succeeds, fails, or is interrupted: the authority
+ * keeps no copy.
  */
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 
-import { type Context, Effect } from "effect";
+import { existsSync } from "node:fs";
 
+import { mapFailures } from "@lando/sdk/command-result";
 import { CaError } from "@lando/sdk/errors";
-import type {
-  CaSetupOptions,
-  CertificateAuthorityShape,
-  CertificateResult,
-  CertificateSpec,
-  ProcessResult,
-  ProcessRunner,
-} from "@lando/sdk/services";
+import type { CaSetupOptions, CertificateAuthorityShape, ProcessRunner } from "@lando/sdk/services";
 import { CertificateAuthority, Downloader } from "@lando/sdk/services";
 import { type ToolError, resolveHostKey } from "@lando/sdk/tool-provisioning";
+import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
+import { type Context, Effect } from "effect";
 
-import {
-  MKCERT_TOOL_VERSION,
-  mkcertInstallPath,
-  provisionMkcert,
-  readInstalledMkcertStatus,
-} from "./provision.ts";
+import { mkcertCaRoot } from "./caroot-location.ts";
+import type { HostEnv } from "./homebrew-trust.ts";
+import { hostTrustsPem } from "./host-trust.ts";
+import { makeIssueCert, makeIssueInto } from "./issuance.ts";
+import { CA_ID, type MkcertContext, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { INSTALL_NSS_CERTUTIL } from "./nss-tool-change.ts";
+import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provision.ts";
+import { makeMkcertRoot } from "./root.ts";
+import { makeSystemStoreChange } from "./system-store-change.ts";
+import { TRUST_SYSTEM_STORE } from "./system-store-declaration.ts";
+import { makeTrustStores, markChanges } from "./trust-stores.ts";
+import { TRUST_WINDOWS_USER_STORE, makeWindowsStoreChange } from "./windows-store-change.ts";
+import { WSL_WINDOWS_TRUST_PATHS, type WindowsTrustPaths } from "./windows-trust.ts";
 
-export const CA_ID = "mkcert" as const;
-
-const SETUP_REMEDIATION = "Run `lando setup` to download mkcert and install the local CA.";
+export { CA_ID } from "./mkcert-command.ts";
 
 export interface MkcertCertificateAuthorityOptions {
   readonly binDir: string;
-  readonly certsDir: string;
   readonly toolDownloadsDir: string;
   readonly downloader: Context.Service.Shape<typeof Downloader>;
   readonly processRunner: Context.Service.Shape<typeof ProcessRunner>;
+  readonly privateFileAccess: PrivateFileAccess;
   readonly platform?: string | undefined;
   readonly arch?: string | undefined;
+  /** Environment used to find Homebrew, browser databases and their tools; defaults to `process.env`. */
+  readonly env?: HostEnv | undefined;
+  /** Whether the system store this process loaded holds a PEM; defaults to Bun's system snapshot. */
+  readonly hostTrustsPem?: ((pem: string) => boolean) | undefined;
+  /** Linux system bundle candidates for the fresh trust check; defaults to the distro paths. */
+  readonly linuxSystemBundles?: ReadonlyArray<string> | undefined;
+  /** WSL interop markers and the `certutil.exe` fallback; defaults to the WSL paths. */
+  readonly windowsTrustPaths?: WindowsTrustPaths | undefined;
+  /** Whether a host path exists, for finding the Linux anchor store and package manager. */
+  readonly exists?: ((path: string) => boolean) | undefined;
 }
-
-const caError = (message: string, cause?: unknown): CaError =>
-  new CaError({
-    message,
-    caId: CA_ID,
-    ...(cause === undefined ? {} : { cause }),
-    remediation: `Repair the ${CA_ID} certificate authority (install mkcert via lando setup, trust the CA, then re-run).`,
-  });
-
-/**
- * Map a certificate common name onto a file name contained in the certs
- * directory, following mkcert's own wildcard/colon conventions.
- */
-export const mkcertLeafCertificateName = (cn: string): string => {
-  const mapped = cn
-    .replaceAll("*", "_wildcard")
-    .replaceAll(":", "_")
-    .replace(/[^A-Za-z0-9._-]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
-  return mapped.length === 0 || /^\.+$/u.test(mapped) ? "certificate" : mapped;
-};
-
-const failureDetail = (result: ProcessResult): string => {
-  const detail = (result.stderr.trim().length > 0 ? result.stderr : result.stdout).trim();
-  return detail.length === 0 ? `exit code ${result.exitCode}` : detail;
-};
 
 export const makeMkcertCertificateAuthority = (
   options: MkcertCertificateAuthorityOptions,
@@ -83,33 +80,43 @@ export const makeMkcertCertificateAuthority = (
   const arch = options.arch ?? process.arch;
   const binary = mkcertInstallPath(options.binDir, platform);
 
-  const runMkcert = Effect.fn("Mkcert.run")(
-    (args: ReadonlyArray<string>, env?: Readonly<Record<string, string>>) =>
-      options.processRunner.run({ cmd: binary, args, ...(env === undefined ? {} : { env }) }),
-    Effect.mapError((cause) => caError(`Failed to run mkcert: ${cause.message}`, cause)),
-  );
-
-  const caRoot: Effect.Effect<string, CaError> = Effect.gen(function* () {
-    const result = yield* runMkcert(["-CAROOT"]);
-    const root = result.stdout.trim();
-    if (result.exitCode !== 0 || root.length === 0) {
-      return yield* Effect.fail(
-        caError(`mkcert could not report its CA root: ${failureDetail(result)}. ${SETUP_REMEDIATION}`),
-      );
-    }
-    return root;
+  const runMkcert = makeRunMkcert(options.processRunner, binary);
+  const context: MkcertContext = {
+    binDir: options.binDir,
+    platform,
+    arch,
+    binary,
+    privateFileAccess: options.privateFileAccess,
+    runMkcert,
+  };
+  const issueInto = makeIssueInto(context);
+  const env = options.env ?? process.env;
+  const stores = makeTrustStores({
+    processRunner: options.processRunner,
+    env,
+    platform,
+    linuxSystemBundles: options.linuxSystemBundles,
+    windowsPaths: options.windowsTrustPaths ?? WSL_WINDOWS_TRUST_PATHS,
+    exists: options.exists,
   });
+  const { caRoot, currentRoot, ensureRoot, readRoot } = makeMkcertRoot(
+    context,
+    issueInto,
+    options.hostTrustsPem ?? hostTrustsPem,
+  );
 
   const provisionError = (cause: ToolError): CaError =>
     cause._tag === "ToolManifestError"
       ? caError(
           `mkcert ${MKCERT_TOOL_VERSION} does not publish a binary for this host (${resolveHostKey(platform, arch)}). Install mkcert manually, or contribute a CertificateAuthority plugin for this platform.`,
-          cause,
+          { cause },
         )
-      : caError(
-          `Failed to provision mkcert ${MKCERT_TOOL_VERSION} for ${resolveHostKey(platform, arch)}: ${cause.message}. ${SETUP_REMEDIATION}`,
+      : new CaError({
+          message: cause.message,
+          caId: CA_ID,
           cause,
-        );
+          remediation: `${cause.remediation} Then run \`lando setup\`.`,
+        });
 
   // CertificateAuthorityShape has no Effect requirements channel; inject Downloader here.
   const provision = (force: boolean): Effect.Effect<void, CaError> =>
@@ -121,64 +128,86 @@ export const makeMkcertCertificateAuthority = (
         arch,
         force,
       }),
-    ).pipe(Effect.provideService(Downloader, options.downloader), Effect.mapError(provisionError));
+    ).pipe(Effect.provideService(Downloader, options.downloader), mapFailures(provisionError));
 
-  const trustInstallError = (result: ProcessResult): CaError =>
-    caError(
-      `mkcert could not install the local CA into the host trust store: ${failureDetail(result)}. Re-run \`lando setup\` with sufficient privileges, or run \`lando setup --skip-install-ca\` to skip host trust installation.`,
-    );
-
-  const installTrust = Effect.fn("CertificateAuthority.installTrust")(function* (
-    privilege: CaSetupOptions["privilege"],
-  ): Effect.fn.Return<void, CaError> {
-    const root = yield* caRoot;
-    const attempt = yield* runMkcert(["-install"], { CAROOT: root });
-    if (attempt.exitCode === 0) return;
-    if (privilege === undefined) return yield* Effect.fail(trustInstallError(attempt));
-
-    const elevated = yield* privilege.elevate(["env", `CAROOT=${root}`, binary, "-install"]);
-    if (elevated.exitCode !== 0) return yield* Effect.fail(trustInstallError(elevated));
+  const ensuredRoot = Effect.gen(function* () {
+    const caroot = yield* caRoot;
+    return { caroot, root: yield* ensureRoot(caroot) };
+  });
+  const systemStore = makeSystemStoreChange({
+    platform,
+    env,
+    binary,
+    exists: options.exists ?? existsSync,
+    readRoot,
+    inspect: stores.inspectSystem,
+    ensuredRoot,
+  });
+  const windowsStore = makeWindowsStoreChange({
+    trust: stores.windows,
+    caroot: Effect.sync(() => mkcertCaRoot("wsl", env)),
+    readRoot,
+    ensuredRoot,
   });
 
-  const issueCert = Effect.fn("CertificateAuthority.issueCert")(function* (
-    spec: CertificateSpec,
-  ): Effect.fn.Return<CertificateResult, CaError> {
-    const installed = yield* Effect.promise(() => readInstalledMkcertStatus(options.binDir, platform, arch));
-    if (!installed.isCurrent) {
-      return yield* Effect.fail(
-        caError(`mkcert ${MKCERT_TOOL_VERSION} is not installed at ${binary}. ${SETUP_REMEDIATION}`),
-      );
-    }
+  /** Apply the approved system-store change; a stale one leaves the store untrusted, which setup reports. */
+  const trustSystemStore = (hostChanges: CaSetupOptions["hostChanges"]) =>
+    hostChanges?.approved(TRUST_SYSTEM_STORE) === undefined
+      ? Effect.void
+      : hostChanges.apply(TRUST_SYSTEM_STORE).pipe(
+          Effect.asVoid,
+          Effect.catchTag("HostChangeStaleError", () => Effect.void),
+        );
 
-    yield* Effect.tryPromise({
-      try: () => mkdir(options.certsDir, { recursive: true }),
-      catch: (cause) => caError(`Failed to create the certificate directory ${options.certsDir}.`, cause),
-    });
-
-    const root = yield* caRoot;
-    const name = mkcertLeafCertificateName(spec.cn);
-    const certPath = join(options.certsDir, `${name}.pem`);
-    const keyPath = join(options.certsDir, `${name}-key.pem`);
-    const names = [...new Set([...spec.sans, spec.cn])];
-    const result = yield* runMkcert(["-cert-file", certPath, "-key-file", keyPath, "--", ...names], {
-      CAROOT: root,
-    });
-    if (result.exitCode !== 0) {
-      return yield* Effect.fail(
-        caError(`mkcert could not issue a certificate for ${spec.cn}: ${failureDetail(result)}.`),
-      );
-    }
-
-    return { certPath, keyPath, caPath: join(root, "rootCA.pem") };
-  });
+  const issueCert = makeIssueCert(currentRoot, issueInto);
 
   return CertificateAuthority.of({
     id: CA_ID,
+    planHostChanges: Effect.gen(function* () {
+      return [
+        ...(yield* systemStore.plan()),
+        ...(yield* windowsStore.plan()),
+        ...(yield* stores.planNssToolInstall()),
+      ];
+    }).pipe(Effect.withSpan("CertificateAuthority.planHostChanges")),
     setup: Effect.fn("CertificateAuthority.setup")(function* (setupOptions: CaSetupOptions) {
       yield* provision(setupOptions.force);
-      if (setupOptions.skipTrustInstall === true) return;
-      yield* installTrust(setupOptions.privilege);
+      const caroot = yield* caRoot;
+      const root = yield* ensureRoot(caroot);
+      const before = yield* stores.snapshot(caroot, root);
+      if (setupOptions.skipTrustInstall === true) {
+        return { trustStores: markChanges(before.rows, before.rows) };
+      }
+      // A system store that already trusts the root needs no change, so reruns never ask for sudo.
+      if (before.system.state !== "trusted") yield* trustSystemStore(setupOptions.hostChanges);
+      const hostChanges = setupOptions.hostChanges;
+      if (hostChanges?.approved(TRUST_WINDOWS_USER_STORE) !== undefined) {
+        yield* hostChanges.apply(TRUST_WINDOWS_USER_STORE).pipe(
+          Effect.catchTag("HostChangeStaleError", () => Effect.void),
+          Effect.catchTag("HostChangeFailedError", (error) =>
+            error.changeId === TRUST_WINDOWS_USER_STORE && error.stepId === "import"
+              ? Effect.void
+              : Effect.fail(error),
+          ),
+        );
+      }
+      let nss = before.nss;
+      if (hostChanges?.approved(INSTALL_NSS_CERTUTIL) !== undefined) {
+        yield* hostChanges.apply(INSTALL_NSS_CERTUTIL);
+        nss = yield* stores.inspectNss(root);
+      }
+      return {
+        trustStores: markChanges(before.rows, yield* stores.repair(caroot, root, { ...before, nss })),
+      };
     }),
+    root: currentRoot.pipe(
+      Effect.map(({ root }) => root),
+      Effect.withSpan("CertificateAuthority.root"),
+    ),
+    trustStores: currentRoot.pipe(
+      Effect.flatMap(({ caroot, root }) => stores.inspect(caroot, root.certificate)),
+      Effect.withSpan("CertificateAuthority.trustStores"),
+    ),
     issueCert,
   });
 };

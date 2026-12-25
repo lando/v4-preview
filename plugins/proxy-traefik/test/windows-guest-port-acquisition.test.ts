@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect } from "effect";
-
 import { DEFAULT_ROUTER_HTTPS_PORTS, DEFAULT_ROUTER_HTTP_PORTS, ServiceName } from "@lando/sdk/schema";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
-
-import { readAcquisitionState } from "../src/port-acquisition-state.ts";
+import { Cause, Effect } from "effect";
 import type { AcquisitionFingerprint } from "../src/port-acquisition.ts";
-import { acquisitionStateFile } from "../src/proxy-paths.ts";
+import { readAcquisitionState } from "../src/port-acquisition-state.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
+import { acquisitionStateFile } from "../src/proxy-paths.ts";
+import { makeAckStore } from "./observe-routes-fixture.ts";
 
 const paths = { platform: "win32" as const, globalAppRoot: "C:\\lando\\global" };
 
@@ -53,6 +52,7 @@ const makeFixture = (platform: "win32" | "linux" = "win32", fingerprint?: Acquis
       }),
   };
   const service = makeTraefikRouterService({
+    stateStore: makeAckStore([]),
     certificateAuthority: makeTestCertificateAuthority(),
     fileSystem,
     paths: fixturePaths,
@@ -76,6 +76,11 @@ const makeFixture = (platform: "win32" | "linux" = "win32", fingerprint?: Acquis
         Effect.succeed(
           serviceId === ServiceName.make("traefik") ? ports.filter((port) => running.has(port)) : [],
         ),
+      observePublishPorts: (serviceId, ports) => {
+        const owned =
+          serviceId === ServiceName.make("traefik") ? ports.filter((port) => running.has(port)) : [];
+        return Effect.succeed({ owned, running: owned });
+      },
       ensureRunning: Effect.fnUntraced(function* () {
         starts += 1;
         const state = yield* readAcquisitionState(fileSystem, fixturePaths);
@@ -125,7 +130,7 @@ const makeFixture = (platform: "win32" | "linux" = "win32", fingerprint?: Acquis
 };
 
 describe("Windows guest publication occupancy", () => {
-  test("prepare chooses fallback before global start and setup reuses the owned pair", async () => {
+  test("prepare starts on the fallback pair and setup reuses the running pair", async () => {
     const fixture = makeFixture();
     const config = { defaultDomain: "lndo.site" };
     if (fixture.service.prepare === undefined) throw new Error("Router prepare is unavailable");
@@ -135,12 +140,7 @@ describe("Windows guest publication occupancy", () => {
       httpsPort: number;
     };
     expect(prepared).toMatchObject({ httpPort: 8080, httpsPort: 8443 });
-    expect(fixture.starts).toBe(0);
-    // The app start operation starts global Traefik between prepare and route setup.
-    fixture.running.add(prepared.httpPort);
-    fixture.running.add(prepared.httpsPort);
-    fixture.guestOccupied.add(prepared.httpPort);
-    fixture.guestOccupied.add(prepared.httpsPort);
+    expect(fixture.starts).toBe(1);
 
     await Effect.runPromise(Effect.scoped(fixture.service.setup(config)));
     const applied = JSON.parse(fixture.files.get(acquisitionStateFile(paths)) ?? "null") as {
@@ -156,7 +156,7 @@ describe("Windows guest publication occupancy", () => {
       httpsPort: number;
     };
     expect(repeated).toMatchObject(prepared);
-    expect(fixture.starts).toBe(2);
+    expect(fixture.starts).toBe(1);
   });
 
   test("starts a stopped Windows provider before probing and avoids stale guest claims", async () => {
@@ -289,10 +289,23 @@ describe("Windows guest publication occupancy", () => {
         _tag?: string;
         httpTried?: number[];
         httpsTried?: number[];
+        portReasons?: ReadonlyArray<{
+          readonly port: number;
+          readonly scheme: string;
+          readonly reason: string;
+          readonly hostBind?: string;
+          readonly engineVerdict?: string;
+        }>;
       };
       expect(failure._tag).toBe("RouterPortsExhausted");
       expect(failure.httpTried).toContain(58082);
       expect(failure.httpsTried).toContain(58445);
+      expect(failure.portReasons).toContainEqual({
+        port: 80,
+        scheme: "http",
+        reason: "engine-refused",
+        engineVerdict: "occupied",
+      });
     }
     expect(fixture.files.has(acquisitionStateFile(paths))).toBe(false);
   });
@@ -439,8 +452,8 @@ describe("Windows guest publication occupancy", () => {
       httpPort: number;
       httpsPort: number;
     };
-    fixture.guestOccupied.add(first.httpPort);
-    fixture.guestOccupied.add(first.httpsPort);
+    // Traefik no longer owns its old publications, but the guest still reports them occupied.
+    fixture.running.clear();
     await Effect.runPromise(fixture.service.prepare(config));
     const next = JSON.parse(fixture.files.get(acquisitionStateFile(paths)) ?? "null") as {
       httpPort: number;

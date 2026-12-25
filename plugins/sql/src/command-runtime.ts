@@ -1,70 +1,186 @@
-import { realpath } from "node:fs/promises";
-
-import { Effect } from "effect";
-
-import { PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
+import { resolveInvocationDirectory } from "@lando/paths/host-directory";
+import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, PortablePath, ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
 import {
+  AppPlanner,
+  CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
   EventService,
-  InteractionService,
-  LandofileService,
+  HostEnvironment,
+  PathsService,
+  RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
+  ServiceReadiness,
   StateStore,
-  physicalVolumeLockKey,
+  UserAppResolver,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
+import { Effect, Option } from "effect";
 
-import { validateExportCompressionLevel } from "./command-input.ts";
+import { requireAppliedSqliteTargets } from "./applied-sqlite.ts";
+import { validateExportCompression } from "./command-input.ts";
 import { providerSqlExec } from "./dispatch.ts";
 import { type DbCommandInput, executeDbCommand } from "./execute.ts";
+import { makeDatabaseVolumeDeps, makeOfflineSeriesReader } from "./retained-target.ts";
+import { type SqlRuntimeObservation, recoveryUnavailable } from "./runtime-observation.ts";
 import { resolveSqlTarget } from "./target.ts";
-import { toSqlLandofile, toSqlPlan } from "./views.ts";
+import { toSqlAddressPlan, toSqlLandofile, toSqlPlan } from "./views.ts";
+import { failedSeedResetTarget } from "./volume-target.ts";
+
+const ADDRESS_ONLY_ACTIONS = new Set<DbCommandInput["action"]>(["restore", "snapshots", "prune"]);
 
 export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
-  yield* validateExportCompressionLevel(input);
-  const landofiles = yield* LandofileService;
+  yield* validateExportCompression(input);
+  const cwd = yield* RuntimeCwd;
+  const hostEnvironment = (yield* HostEnvironment) ?? {};
+  const invocationDirectory = Effect.tryPromise({
+    try: () => resolveInvocationDirectory(cwd),
+    catch: () =>
+      new FileIoError({
+        message: `Cannot resolve invocation directory ${cwd}.`,
+        path: cwd,
+        remediation: "Use an existing, accessible working directory and retry.",
+      }),
+  }).pipe(Effect.map(AbsolutePath.make));
+  const userApps = yield* UserAppResolver;
   const environmentResolver = yield* EnvironmentValueResolver;
   const registry = yield* RuntimeProviderRegistry;
   const mover = yield* DataMover;
-  const interaction = yield* InteractionService;
+  const readiness = yield* ServiceReadiness;
+  const confirmation = yield* CommandConfirmation;
   const events = yield* EventService;
   const stateStore = yield* StateStore;
-  const landofile = yield* landofiles.discover;
+  const paths = yield* PathsService;
+  const privateFileAccess = yield* PrivateFileAccessService;
+  const planner = yield* Effect.serviceOption(AppPlanner);
+  const landofile = yield* userApps.current;
   const authored = toSqlLandofile(landofile.document);
-  const planned = yield* registry.resolveAppliedPlan(landofile.context.appRoot);
-  if (planned === undefined)
-    return yield* Effect.fail(
-      new PlanReplanRequiredError({
-        app: landofile.document.name ?? landofile.context.appRoot,
-        providerId: "unobserved",
-        operation: "database connection",
-        message: "No applied database plan is available for this app.",
-        remediation: "Run `lando start` to apply the database plan, then retry.",
-      }),
+  const noAppliedPlan = () =>
+    new PlanReplanRequiredError({
+      app: landofile.document.name ?? landofile.context.appRoot,
+      providerId: "unobserved",
+      operation: "database connection",
+      message: "No applied database plan is available for this app.",
+      remediation: "Run `lando start` to apply the database plan, then retry.",
+    });
+
+  const discovered = yield* registry.resolveAppliedPlan(landofile.context.appRoot, undefined, "exact");
+  const planned = discovered === undefined ? undefined : yield* registry.readAppliedPlanStrict(discovered);
+  const applied =
+    planned !== undefined &&
+    discovered !== undefined &&
+    (planned.identity?.appRoot ?? planned.root) === (discovered.identity?.appRoot ?? discovered.root)
+      ? planned
+      : undefined;
+
+  const resolvedPlan =
+    applied !== undefined
+      ? { activePlan: applied, planSource: "applied" as const, plan: toSqlPlan(applied) }
+      : !ADDRESS_ONLY_ACTIONS.has(input.action) || Option.isNone(planner)
+        ? yield* Effect.fail(noAppliedPlan())
+        : yield* planner.value.plan(landofile, { purpose: "existing" }).pipe(
+            Effect.provideService(RuntimeProviderRegistry, registry),
+            Effect.map((desired) => ({
+              activePlan: desired,
+              planSource: "desired" as const,
+              plan: toSqlAddressPlan(desired),
+            })),
+          );
+  const { activePlan, planSource, plan } = resolvedPlan;
+
+  if (applied !== undefined) {
+    yield* requireAppliedSqliteTargets(
+      { landofile: authored, plan, providerId: applied.provider },
+      input.service,
     );
-  const plan = toSqlPlan(planned);
+  }
+
   const earlyTarget = resolveSqlTarget(plan, input.service);
   if (earlyTarget._tag === "Failure") return yield* Effect.fail(earlyTarget.failure);
-  const provider = yield* registry.select(planned);
+  if (planSource === "desired" && earlyTarget.success.kind === "file") {
+    return yield* Effect.fail(noAppliedPlan());
+  }
+
+  const provider = yield* registry.select(activePlan);
+  if (applied !== undefined) {
+    // The applied plan names the engine that holds the database. A different engine answers
+    // "no such container", which must never pass for an absent one.
+    const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [applied] });
+    if (mismatch !== undefined) return yield* Effect.fail(mismatch);
+  }
+  const desiredPlan =
+    planSource === "desired"
+      ? Effect.succeed(activePlan)
+      : Option.isNone(planner)
+        ? undefined
+        : yield* Effect.cached(
+            planner.value
+              .plan(landofile, { purpose: "existing" })
+              .pipe(Effect.provideService(RuntimeProviderRegistry, registry)),
+          );
+
   return yield* executeDbCommand(
     {
       landofile: authored,
       plan,
+      planSource,
+      invocationDirectory,
+      hostEnvironment,
       environmentResolver,
       transfer: (spec) => Effect.scoped(mover.transfer(spec)),
+      prepareServiceTransfer: (input) => mover.prepareServiceTransfer(input),
+      read: (from) => mover.read(from),
       snapshot: (store, opts) => Effect.scoped(mover.snapshot(store, opts)),
       restore: (handle, store, opts) => Effect.scoped(mover.restore(handle, store, opts)),
       listSnapshots: (filter) => mover.listSnapshots(filter),
       resolveSnapshot: (reference, scope) => mover.resolveSnapshot(reference, scope),
       pruneSnapshots: (policy) => mover.pruneSnapshots(policy),
-      providerId: planned.provider,
-      ...(provider.appliedPlans === undefined ? {} : { appliedPlans: provider.appliedPlans }),
+      providerId: activePlan.provider,
+      ...(desiredPlan === undefined
+        ? {}
+        : {
+            desiredDataVersion: (service: string) =>
+              desiredPlan.pipe(
+                Effect.map((desired) => desired.services[ServiceName.make(service)]?.dataVersion),
+                Effect.catch(() => Effect.succeed(undefined)),
+              ),
+            desiredImageRef: (service: string) =>
+              desiredPlan.pipe(
+                Effect.map((desired) => {
+                  const artifact = desired.services[ServiceName.make(service)]?.artifact;
+                  return artifact?.kind === "ref" ? artifact.ref : undefined;
+                }),
+                Effect.catch(() => Effect.succeed(undefined)),
+              ),
+            ...(applied === undefined
+              ? {}
+              : {
+                  failedSeedResetTarget: (service: string, store: string) =>
+                    desiredPlan.pipe(
+                      Effect.flatMap((desired) =>
+                        failedSeedResetTarget({ applied, appliedSql: plan, desired, service, store }),
+                      ),
+                      Effect.catch(() => Effect.succeed(undefined)),
+                    ),
+                }),
+          }),
+      waitForReady: (service) =>
+        readiness.wait({ provider, plan: activePlan, services: [ServiceName.make(service)] }),
+      findAppliedSource: (selector) =>
+        "id" in selector
+          ? registry.readAppliedPlanStrict({ id: AppId.make(selector.id), provider: activePlan.provider })
+          : registry
+              .appliedPlansFor(selector.root, { providerId: activePlan.provider })
+              .pipe(Effect.map(([source]) => source)),
       inspectSource: (target) => provider.inspect(target),
       canonicalizeSourcePath: (path) =>
         Effect.tryPromise({
-          try: () => realpath(path),
+          try: () => resolveInvocationDirectory(path),
           catch: () =>
             new SqlRecoveryUnavailableError({
               message: `Cannot resolve source path ${path}.`,
@@ -73,7 +189,9 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               remediation: "Pass an existing app root with --from-path.",
             }),
         }).pipe(Effect.map(AbsolutePath.make)),
-      exec: providerSqlExec(provider, planned),
+      stagingDir: paths.transferStagingDir,
+      privateFileAccess,
+      exec: providerSqlExec(provider, activePlan),
       resume: (service, identity) => {
         const resume = provider.resume;
         return resume === undefined
@@ -86,7 +204,10 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
                   "Start the unchanged database service manually, create a logical export, then retry.",
               }),
             )
-          : resume({ app: AppId.make(plan.id), service: ServiceName.make(service), plan: planned }, identity);
+          : resume(
+              { app: AppId.make(plan.id), service: ServiceName.make(service), plan: activePlan },
+              identity,
+            );
       },
       suspend: (service, identity) => {
         const suspend = provider.suspend;
@@ -100,28 +221,38 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               }),
             )
           : suspend(
-              { app: AppId.make(plan.id), service: ServiceName.make(service), plan: planned },
+              { app: AppId.make(plan.id), service: ServiceName.make(service), plan: activePlan },
               identity,
             );
       },
       inspect: (service) =>
         provider
-          .inspect({ app: AppId.make(plan.id), service: ServiceName.make(service), plan: planned })
+          .inspect({ app: AppId.make(plan.id), service: ServiceName.make(service), plan: activePlan })
           .pipe(
-            Effect.map((info) => ({
-              status:
-                info.containerId === undefined
-                  ? "missing"
-                  : info.status === "running" || info.state === "running"
-                    ? "running"
-                    : "stopped",
-              running: info.status === "running" || info.state === "running",
-              ...(info.containerId === undefined ? {} : { containerId: info.containerId }),
-              ...(info.imageIdentity === undefined ? {} : { imageIdentity: info.imageIdentity }),
-            })),
+            Effect.flatMap((info) =>
+              info.status !== "running" && !isIdleRunStatus(info.status)
+                ? Effect.fail(
+                    recoveryUnavailable(
+                      service,
+                      "The database provider could not prove a running or stopped container.",
+                      "Wait for any in-progress lifecycle operation, inspect the service, and retry.",
+                    ),
+                  )
+                : Effect.succeed<SqlRuntimeObservation>({
+                    status:
+                      info.containerId === undefined
+                        ? "missing"
+                        : info.status === "running"
+                          ? "running"
+                          : "stopped",
+                    running: info.status === "running",
+                    ...(info.containerId === undefined ? {} : { containerId: info.containerId }),
+                    ...(info.imageIdentity === undefined ? {} : { imageIdentity: info.imageIdentity }),
+                  }),
+            ),
           ),
       inspectVolume: (service, store, destination) => {
-        const mount = planned.services[ServiceName.make(service)]?.mounts.find(
+        const mount = activePlan.services[ServiceName.make(service)]?.mounts.find(
           (entry) =>
             entry.type === "volume" &&
             entry.store === store &&
@@ -130,13 +261,17 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
         return mount === undefined || provider.observeVolume === undefined
           ? Effect.succeed(undefined)
           : provider.observeVolume(
-              { app: planned.id, service: ServiceName.make(service), plan: planned },
+              { app: activePlan.id, service: ServiceName.make(service), plan: activePlan },
               PortablePath.make(destination ?? mount.target),
             );
       },
       locateVolume: (volume) => provider.locateVolume(volume),
+      ...makeDatabaseVolumeDeps({ provider, plan: activePlan, registry }),
+      finishInterrupted: (volume) =>
+        finishInterruptedPublication({ stateStore, provider, plan: activePlan, ...volume }),
+      readOfflineSeries: makeOfflineSeriesReader({ provider, plan: activePlan }),
       adoptVolume: (service, store, destination) => {
-        const mount = planned.services[ServiceName.make(service)]?.mounts.find(
+        const mount = activePlan.services[ServiceName.make(service)]?.mounts.find(
           (entry) =>
             entry.type === "volume" &&
             entry.store === store &&
@@ -145,11 +280,42 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
         return mount === undefined || provider.adoptVolume === undefined
           ? Effect.succeed(undefined)
           : provider.adoptVolume(
-              { app: planned.id, service: ServiceName.make(service), plan: planned },
+              { app: activePlan.id, service: ServiceName.make(service), plan: activePlan },
               PortablePath.make(destination ?? mount.target),
             );
       },
-      withVolumeLock: (instanceId, body) => stateStore.withLock(physicalVolumeLockKey(instanceId), body),
+      removeSnapshot: (handle) => mover.removeSnapshot(handle),
+      ...(applied === undefined
+        ? {}
+        : {
+            sqlite: {
+              applied,
+              inspect: (service) =>
+                provider.inspect({ app: applied.id, service: ServiceName.make(service), plan: applied }).pipe(
+                  Effect.map((info) => ({
+                    status:
+                      info.containerId === undefined
+                        ? ("missing" as const)
+                        : info.status === "running"
+                          ? ("running" as const)
+                          : ("stopped" as const),
+                    running: info.status === "running",
+                    ...(info.containerId === undefined ? {} : { containerId: info.containerId }),
+                    ...(info.imageIdentity === undefined ? {} : { imageIdentity: info.imageIdentity }),
+                  })),
+                ),
+              privateFileAccess,
+              run: (spec) => Effect.scoped(provider.run(spec)),
+              pullArtifact: (spec) => provider.pullArtifact(spec),
+              paths: {
+                snapshotsDir: paths.snapshotsDir,
+                ownerSnapshotsDir: paths.ownerSnapshotsDir,
+              },
+              stateStore,
+            },
+          }),
+      withVolumeLock: (request, body) =>
+        withPhysicalVolumeLock(stateStore, { ...request, mode: "exclusive" }, body),
       initialization: (identity) =>
         mover.volumeInitialization === undefined
           ? Effect.fail(
@@ -161,7 +327,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
               }),
             )
           : mover.volumeInitialization(identity),
-      confirm: (message) => Effect.scoped(interaction.confirm({ message, default: false })),
+      confirm: confirmation.require,
       publish: (event) => events.publish(event),
     },
     input,

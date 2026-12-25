@@ -1,8 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
 
 import { BOUNDARY_RULES, BOUNDARY_RULE_IDS } from "../../../../scripts/boundary/registry.ts";
 import {
@@ -11,7 +10,6 @@ import {
   CORE_AND_PLUGIN_SOURCE_ROOTS,
   NON_PLUGIN_SOURCE_ROOTS,
 } from "../../../../scripts/boundary/workspace-roots.ts";
-import * as deprecations from "../../../../scripts/check-deprecations.ts";
 import * as telemetryInventory from "../../../../scripts/check-telemetry-inventory.ts";
 
 const repoRoot = resolve(import.meta.dir, "../../../..");
@@ -19,6 +17,21 @@ const repoRoot = resolve(import.meta.dir, "../../../..");
 /** Rules that are narrow by design and deliberately excluded from the shared source-root tiers. */
 const NARROW_BY_DESIGN: ReadonlyMap<string, readonly string[]> = new Map([
   ["env-helper", ["plugins/service-lando/src/services"]],
+  [
+    "invocation-cwd",
+    [
+      "core/src/cli/commands",
+      "core/src/cli/command-specs",
+      "core/src/cli/templates",
+      "core/src/app",
+      "engine/src/operations",
+      "engine/src/services",
+      "mcp/src",
+      "plugins/*/src",
+    ],
+  ],
+  ["cli-spawn-env", ["*/test", "plugins/*/test", "core/src/testing", "scripts"]],
+  ["test-each-title", ["*/test", "plugins/*/test", "scripts"]],
 ]);
 
 const OWNER_EXCLUDING_RULES: ReadonlyMap<string, string> = new Map([
@@ -32,7 +45,7 @@ const OWNER_EXCLUDING_RULES: ReadonlyMap<string, string> = new Map([
 
 const CORE_AND_PLUGIN_RULE_IDS = ["effect-idioms", "machine-output", "probe"] as const;
 
-const ALL_PACKAGE_RULE_IDS = ["import-cycle", "generated-output"] as const;
+const ALL_PACKAGE_RULE_IDS = ["import-cycle", "generated-output", "plan-weakmap"] as const;
 
 const rootCoversPath = (root: string, path: string): boolean => {
   const rootSegments = root.split("/");
@@ -108,6 +121,14 @@ describe("workspace source-root drift gate", () => {
     expect(NON_PLUGIN_SOURCE_ROOTS).toContain("managed-file/src");
   });
 
+  test("covers source-acquisition implementation code in every primitive source tier", () => {
+    // Given / When / Then
+    expect(CORE_AND_PLUGIN_SOURCE_ROOTS).toContain("source-acquisition/src");
+    expect(ALL_PACKAGE_SOURCE_ROOTS).toContain("source-acquisition/src");
+    expect(ALL_PACKAGE_WALK_ROOTS).toContain("source-acquisition/src");
+    expect(NON_PLUGIN_SOURCE_ROOTS).toContain("source-acquisition/src");
+  });
+
   test("classifies narrow-by-design rules with their exact current roots", () => {
     // Given: rules that are deliberately scoped narrower than the shared tiers
     for (const [id, expectedRoots] of NARROW_BY_DESIGN) {
@@ -120,7 +141,7 @@ describe("workspace source-root drift gate", () => {
     }
   });
 
-  test("routes runtime boundary rules through the core-and-plugin source tier", () => {
+  test("routes runtime boundary rules through the shared tier with the provider mapping extension", () => {
     // Given: residual rules whose behavior applies across every shipped runtime source tier
     for (const id of CORE_AND_PLUGIN_RULE_IDS) {
       // When: reading each rule's declared scope from the live registry
@@ -128,7 +149,11 @@ describe("workspace source-root drift gate", () => {
 
       // Then: every scope consumes the shared core-and-plugin roots exactly
       expect(rule).toBeDefined();
-      expect(rule?.scope.roots).toEqual(CORE_AND_PLUGIN_SOURCE_ROOTS);
+      expect(rule?.scope.roots).toEqual(
+        id === "effect-idioms"
+          ? [...CORE_AND_PLUGIN_SOURCE_ROOTS, "container-runtime/src", "sdk/src"]
+          : CORE_AND_PLUGIN_SOURCE_ROOTS,
+      );
     }
   });
 
@@ -141,7 +166,13 @@ describe("workspace source-root drift gate", () => {
       // Then: every shared runtime consumer remains covered except the owning implementation
       expect(rule).toBeDefined();
       const expectedRoots = CORE_AND_PLUGIN_SOURCE_ROOTS.filter((root) => root !== ownerRoot);
-      expect(rule?.scope.roots).toEqual(id === "renderer" ? [...expectedRoots, "core/bin"] : expectedRoots);
+      expect(rule?.scope.roots).toEqual(
+        id === "renderer"
+          ? [...expectedRoots, "core/bin"]
+          : id === "network"
+            ? [...expectedRoots, "container-runtime/src", "sdk/src"]
+            : expectedRoots,
+      );
       expect(rule?.carveOuts).toEqual({ files: [], prefixes: [] });
     }
   });
@@ -198,13 +229,6 @@ describe("workspace source-root drift gate", () => {
   });
 
   test("routes walk-based gates through the shared plain-directory roots", () => {
-    // Given: the two gates that recursively walk plain directories
-    const gateModules = [telemetryInventory, deprecations];
-
-    // When: reading their exported scan-root declarations
-    // Then: both gates consume the shared walk roots exactly
-    for (const gateModule of gateModules) {
-      expect(gateModule).toMatchObject({ SCANNED_ROOTS: ALL_PACKAGE_WALK_ROOTS });
-    }
+    expect(telemetryInventory).toMatchObject({ SCANNED_ROOTS: ALL_PACKAGE_WALK_ROOTS });
   });
 });

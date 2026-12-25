@@ -1,20 +1,27 @@
-import { Effect, Result } from "effect";
-
+import { findSilentEngine } from "@lando/container-runtime/engine-liveness";
+import { bundledPluginModules } from "@lando/engine/composition";
+import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import { pluginDoctorCheckIndex } from "@lando/engine/plugins/doctor-contributions";
+import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
+import { resolveProviderSelection } from "@lando/engine/providers/precedence";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
-
-import { bundledPluginModules } from "@lando/engine/composition";
-import { resolveProviderSelection } from "@lando/engine/providers/precedence";
-import { interruptOnAbort } from "./doctor-abort";
-import type { DoctorCheck, DoctorResult } from "./doctor-contract";
+import { DateTime, Effect, Layer, Option, Result } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { interruptOnAbort } from "../interrupt-on-abort";
+import { collectArtifactRefreshDoctorCheck } from "./doctor-artifact-refresh";
+import type { DoctorFinding, DoctorProvider, DoctorSectionResult, DoctorSkipInput } from "./doctor-contract";
+import { providerKindFor } from "./doctor-contract";
 import {
   buildExecUmaskDoctorCheck,
   collectExecUmaskDoctorCheck,
   diagnoseExecUmask,
 } from "./doctor-exec-umask";
+import { selectedDoctorFileSyncEngine } from "./doctor-file-sync";
 import { hostProxyTransportDoctorChecks } from "./doctor-host-proxy";
 import { HostProxyDoctorFileSystem } from "./doctor-host-proxy-filesystem";
 import { collectOomDoctorChecks } from "./doctor-oom";
+import { pluginCatalogChecks } from "./doctor-plugin-catalog";
 import {
   isRelevantContribution,
   mapPluginDoctorCheck,
@@ -31,6 +38,7 @@ import {
   type ProviderStatusShape,
   UNKNOWN_PROVIDER_VERSION,
   diagnosePrimaryProvider,
+  providerAdvisoryChecks,
   providerStubFor,
   providerUnavailableCheck,
 } from "./doctor-provider";
@@ -42,72 +50,97 @@ import {
   runtimeServiceStatusFromProviderStatus,
 } from "./doctor-runtime-service";
 import { buildSelectionRecord, gatherSelectionInputs, resolveStateDir } from "./doctor-selection";
-import { type DoctorSelfCheck, doctorSectionBudgetMs, isolateDoctorSection } from "./doctor-self";
+import {
+  type DoctorSelfFailureReason,
+  type DoctorSelfFinding,
+  type IsolatedDoctorSection,
+  doctorSectionBudgetMs,
+  isolateDoctorSection,
+} from "./doctor-self";
 import { buildSetupReadinessDoctorCheck } from "./doctor-setup-readiness";
 import { resolveSecretsRedactor } from "./secrets-redactor";
-import { type SetupReadinessSummary, readSetupReadiness } from "./setup-readiness";
+import { readSetupReadiness } from "./setup-readiness";
 
-export type {
-  DoctorCheck,
-  DoctorProviderKind,
-  DoctorResult,
-  DoctorRuntime,
-  DoctorSelectionRecord,
-  DoctorSeverity,
-  DoctorSolution,
-  DoctorSolutionKind,
-  DoctorStatus,
-} from "./doctor-contract";
-export { providerKindFor } from "./doctor-contract";
+export type { DoctorSectionResult } from "./doctor-contract";
 export type { DoctorOptions } from "./doctor-options";
-export type { DoctorNdjsonOptions } from "./doctor-render-ndjson";
-export { renderDoctorResultAsNdjson } from "./doctor-render-ndjson";
-export { renderDoctorResult, renderSolution } from "./doctor-render-text";
 
 import type { DoctorOptions } from "./doctor-options";
+
+/** The probe's self finding carries the classified reason; nothing else reports it. */
+const selfFindingReason = (finding: DoctorSelfFinding | undefined): DoctorSelfFailureReason | undefined => {
+  if (finding === undefined) return undefined;
+  const reason = finding.context.reason;
+  return reason === "failure" || reason === "defect" || reason === "timeout" ? reason : undefined;
+};
 
 export const doctor = Effect.fn("Doctor.collect")(
   function* (
     options: DoctorOptions = {},
-    modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
-  ): Effect.fn.Return<DoctorResult, never, ConfigService | PathsService | RuntimeProviderRegistry> {
+    modules?: ReadonlyArray<LandoPluginModule>,
+  ): Effect.fn.Return<DoctorSectionResult, never, ConfigService | PathsService | RuntimeProviderRegistry> {
     const configService = yield* ConfigService;
     const paths = yield* PathsService;
     const registry = yield* RuntimeProviderRegistry;
-    const sourceEnv = { ...(options.env ?? process.env) };
+    const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
     const { redactor, redact } = yield* resolveSecretsRedactor({ sourceEnv });
-    const probeBudget = probeBudgetMs(doctorSectionBudgetMs(sourceEnv));
-    const selfChecks: DoctorSelfCheck[] = [];
+    const sectionBudget = doctorSectionBudgetMs(sourceEnv);
+    const probeBudget = probeBudgetMs(sectionBudget);
+    const selfFindings: DoctorSelfFinding[] = [];
+    const catalogFindings: DoctorFinding[] = [];
+
+    const probeOutcome = <A, E, SR>(
+      id: string,
+      effect: Effect.Effect<A, E, SR>,
+      fallback: A,
+      budgetMs = probeBudget,
+    ): Effect.Effect<IsolatedDoctorSection<A>, never, SR> =>
+      isolateDoctorSection({
+        section: "provider",
+        probe: id,
+        effect,
+        fallback,
+        budgetMs,
+        redact,
+      }).pipe(
+        Effect.map((outcome) => {
+          if (outcome.self !== undefined) selfFindings.push(outcome.self);
+          return outcome;
+        }),
+      );
+
+    const probe = <A, E, SR>(
+      id: string,
+      effect: Effect.Effect<A, E, SR>,
+      fallback: A,
+      budgetMs = probeBudget,
+    ): Effect.Effect<A, never, SR> =>
+      probeOutcome(id, effect, fallback, budgetMs).pipe(Effect.map((outcome) => outcome.value));
 
     const gathered = yield* gatherSelectionInputs(options);
     const resolution = resolveProviderSelection(gathered.inputs);
     const selection = buildSelectionRecord(resolution);
+    const providerId = String(resolution.providerId);
     const stateDir = yield* resolveStateDir(configService);
+    const routerPortHelper = (yield* configService.get("router"))?.portHelper;
     const userDataRootRaw = yield* configService.get("userDataRoot");
     const userDataRoot =
       typeof userDataRootRaw === "string" && userDataRootRaw.length > 0 ? userDataRootRaw : undefined;
+    const disablePlugins = (yield* configService.get("disablePlugins")) ?? [];
     if (userDataRoot !== undefined) {
-      const metadataOutcome = yield* isolateDoctorSection({
-        section: "plugin-metadata",
-        effect: installedPluginMetadataSelfChecks(paths.pluginsDir, redact),
-        fallback: [],
-        budgetMs: probeBudget,
-        redact,
-      });
-      selfChecks.push(...metadataOutcome.value);
-      if (metadataOutcome.self !== undefined) selfChecks.push(metadataOutcome.self);
+      const metadataFindings = yield* probe(
+        "plugin-metadata",
+        installedPluginMetadataSelfChecks(paths.pluginsDir, redact, disablePlugins),
+        [],
+      );
+      selfFindings.push(...metadataFindings);
     }
     const platform = options.platform ?? paths.platform;
-    const appOutcome = yield* isolateDoctorSection({
-      section: "plugin-app-identity",
-      effect: resolveDoctorAppIdentity(),
-      fallback: undefined,
-      budgetMs: probeBudget,
-      redact,
-    });
-    if (appOutcome.self !== undefined) selfChecks.push(appOutcome.self);
+    const app = yield* probe("plugin-app-identity", resolveDoctorAppIdentity(), undefined);
+    const select = Effect.suspend(() => registry.select({ provider: resolution.providerId } as never));
+    // First, because the plugin checks and status probe give up too soon to tell silence from slowness.
+    const silent = yield* findSilentEngine(select.pipe(Effect.flatMap(({ getStatus }) => getStatus)));
     const resources = makeDoctorResourceInspector({
-      provider: Effect.suspend(() => registry.select({ provider: resolution.providerId } as never)),
+      provider: select,
       budgetMs: probeBudget,
       redact,
     });
@@ -116,186 +149,243 @@ export const doctor = Effect.fn("Doctor.collect")(
       platform,
       execPath: options.execPath ?? process.execPath,
     });
+    const graph = yield* Effect.serviceOption(PluginContributionGraph);
+    if (Option.isSome(graph))
+      catalogFindings.push(
+        ...pluginCatalogChecks(graph.value, redact, {
+          userManifestCovered: userDataRoot !== undefined,
+        }),
+      );
+    const enabledModules =
+      modules ??
+      (Option.isSome(graph)
+        ? graph.value.plugins.map(({ manifest }) => ({ name: String(manifest.name), manifest }))
+        : bundledPluginModules());
     const { reports, selfChecks: pluginSelfChecks } = yield* pluginDoctorReports(
-      modules,
+      Effect.suspend(() => {
+        const explicit = modules ?? (Option.isNone(graph) ? bundledPluginModules() : undefined);
+        const index =
+          explicit === undefined
+            ? pluginDoctorCheckIndex(Option.getOrThrow(graph).plugins)
+            : Result.flatMap(makePluginCapabilityIndex(explicit), () =>
+                pluginDoctorCheckIndex(
+                  explicit.map((entry) => ({ source: "explicit", manifest: entry.manifest, entry })),
+                ),
+              );
+        return Result.match(index, { onFailure: Effect.fail, onSuccess: Effect.succeed });
+      }),
       {
-        providerId: String(resolution.providerId),
-        app: appOutcome.value,
+        providerId,
+        app,
         resources,
         executables,
         platform,
         stateDir,
-        env: options.env ?? process.env,
+        env: sourceEnv,
         userDataRoot,
+        ...(routerPortHelper === undefined ? {} : { routerPortHelper }),
         binDir: userDataRoot === undefined ? undefined : paths.binDir,
       },
       redactor,
       probeBudget,
     );
-    selfChecks.push(...pluginSelfChecks);
-    const withSelfChecks = (checks: ReadonlyArray<DoctorCheck>): DoctorResult => ({
-      checks,
-      ...(selfChecks.length === 0 ? {} : { selfChecks: [...selfChecks] }),
+    selfFindings.push(...pluginSelfChecks);
+    const withSelfFindings = (
+      findings: ReadonlyArray<DoctorFinding>,
+      skipped?: ReadonlyArray<DoctorSkipInput>,
+    ) => ({
+      checks: [...findings, ...catalogFindings, ...selfFindings],
+      ...(skipped === undefined || skipped.length === 0 ? {} : { skipped }),
     });
-    const preemptiveReports = reports
-      .map((entry) => entry.report)
-      .filter((report) => report.preempts === true);
+
+    const preemptiveReports = reports.filter((entry) => entry.report.preempts === true);
     if (preemptiveReports.length > 0) {
-      const providerId = String(resolution.providerId);
-      const provider = {
-        ...providerStubFor(providerId),
-        version: preemptiveReports[0]?.context.providerVersion ?? UNKNOWN_PROVIDER_VERSION,
+      const version = preemptiveReports[0]?.report.context.providerVersion;
+      const provider: DoctorProvider = {
+        id: providerId,
+        kind: providerKindFor(providerId),
+        selection,
+        name: providerStubFor(providerId).displayName,
+        version: typeof version === "string" ? version : UNKNOWN_PROVIDER_VERSION,
       };
-      return withSelfChecks(
-        preemptiveReports.map((report) => mapPluginDoctorCheck({ report, provider, selection })),
-      );
+      return {
+        ...withSelfFindings(
+          preemptiveReports.map((entry) =>
+            mapPluginDoctorCheck({ report: entry.report, contributor: entry.contributor }),
+          ),
+        ),
+        provider,
+      };
     }
 
-    const selected = yield* Effect.result(
-      registry.select({
-        provider: resolution.providerId,
-      } as never),
-    );
+    const selected = yield* Effect.result(silent === undefined ? select : Effect.fail(silent));
     if (Result.isFailure(selected)) {
-      const providerId = String(resolution.providerId);
       const stub = providerStubFor(providerId);
-      return withSelfChecks([
-        providerUnavailableCheck({ providerId, platform, selection, cause: selected.failure, redact }),
-        ...reports
-          .filter((entry) => entry.relevant === undefined)
-          .map((entry) => mapPluginDoctorCheck({ report: entry.report, provider: stub, selection })),
-      ]);
+      return {
+        ...withSelfFindings([
+          providerUnavailableCheck({ providerId, platform, cause: selected.failure, redact }),
+          ...reports
+            .filter((entry) => entry.relevant === undefined)
+            .map((entry) => mapPluginDoctorCheck({ report: entry.report, contributor: entry.contributor })),
+        ]),
+        provider: {
+          id: providerId,
+          kind: providerKindFor(providerId),
+          selection,
+          name: stub.displayName,
+          version: stub.version,
+          runtimeStatus: "unavailable",
+        },
+      };
     }
 
     const provider = selected.success;
-    const statusOutcome = yield* isolateDoctorSection({
-      section: "provider-status",
-      effect: provider.getStatus,
-      fallback: undefined as ProviderStatusShape | undefined,
-      budgetMs: probeBudget,
-      redact,
-    });
-    if (statusOutcome.self !== undefined) selfChecks.push(statusOutcome.self);
-    const status = statusOutcome.value ?? { running: false };
+    const statusOutcome = yield* probeOutcome(
+      "provider-status",
+      Effect.result(provider.getStatus),
+      undefined,
+    );
+    const statusResult = statusOutcome.value;
+    const statusFailure = statusResult?._tag === "Failure" ? statusResult.failure : undefined;
+    const status: ProviderStatusShape =
+      statusResult?._tag === "Success"
+        ? statusResult.success
+        : { state: "running", ...(statusFailure === undefined ? {} : { message: statusFailure.message }) };
+    const idle = status.state === "idle";
     const versions = yield* provider.getVersions.pipe(Effect.catch(() => Effect.succeed(undefined)));
     const diagnosis = diagnosePrimaryProvider({
       provider,
       status,
-      statusProbe: statusOutcome.self?.reason,
+      statusProbe: statusFailure === undefined ? selfFindingReason(statusOutcome.self) : "failure",
+      ...(statusFailure === undefined ? {} : { statusFailure }),
       runtimeVersion: versions?.runtime,
       bundleVersion: versions?.bundle,
-      selection,
     });
 
+    const fileSyncEngine = yield* probe(
+      "file-sync-selection",
+      selectedDoctorFileSyncEngine({
+        modules: enabledModules,
+        defaultEngine: yield* configService.get("defaultFileSyncEngine"),
+        platform,
+        capabilities: provider.capabilities,
+      }),
+      undefined,
+    );
     const pluginChecks = reports
       .filter((entry) => isRelevantContribution(entry, provider.capabilities))
-      .map((entry) => mapPluginDoctorCheck({ report: entry.report, provider, selection }));
-    const setupReadinessOutcome = yield* isolateDoctorSection({
-      section: "setup-readiness",
-      effect: readSetupReadiness(userDataRoot),
-      fallback: undefined as SetupReadinessSummary | undefined,
-      redact,
-    });
-    if (setupReadinessOutcome.self !== undefined) selfChecks.push(setupReadinessOutcome.self);
-    const setupReadiness = setupReadinessOutcome.value;
+      .filter(
+        ({ report }) => report.context.engineId === undefined || report.context.engineId === fileSyncEngine,
+      )
+      .map((entry) => mapPluginDoctorCheck({ report: entry.report, contributor: entry.contributor }));
+    const setupReadiness = yield* probe(
+      "setup-readiness",
+      readSetupReadiness(userDataRoot),
+      undefined,
+      sectionBudget,
+    );
     const setupReadinessChecks =
-      setupReadiness === undefined
-        ? []
-        : [buildSetupReadinessDoctorCheck(setupReadiness, provider, selection)];
-    const runtimeServiceChecks: ReadonlyArray<DoctorCheck> =
+      setupReadiness === undefined ? [] : [buildSetupReadinessDoctorCheck(setupReadiness)];
+    const runtimeServiceChecks: ReadonlyArray<DoctorFinding> =
       diagnosis.statusKnown && diagnosis.providerKind === "managed"
-        ? yield* Effect.gen(function* () {
-            const outcome = yield* isolateDoctorSection({
-              section: "runtime-service-status",
-              effect: runtimeServiceStatusFor(provider, status),
-              fallback: runtimeServiceStatusFromProviderStatus(status),
-              budgetMs: probeBudget,
-              redact,
-            });
-            if (outcome.self !== undefined) selfChecks.push(outcome.self);
-            return [
-              buildRuntimeServiceDoctorCheck(
-                outcome.value,
-                provider,
-                versions?.runtime,
-                setupReadiness?.runtimeService,
-                selection,
+        ? [
+            buildRuntimeServiceDoctorCheck(
+              yield* probe(
+                "runtime-service-status",
+                runtimeServiceStatusFor(provider, status),
+                runtimeServiceStatusFromProviderStatus(status),
               ),
-            ];
-          })
+              versions?.runtime,
+              setupReadiness?.runtimeService,
+            ),
+          ]
         : [];
-    const execUmaskOutcome = yield* isolateDoctorSection({
-      section: "exec-umask",
-      effect: collectExecUmaskDoctorCheck({
+    const execUmaskCheck = yield* probe(
+      "exec-umask",
+      collectExecUmaskDoctorCheck({
         provider,
         engineVersion: versions?.runtime,
-        runtime: diagnosis.runtime,
-        runtimeStatus: diagnosis.runtimeMessage,
-        selection,
+        running: diagnosis.runtime.running,
       }),
-      fallback: buildExecUmaskDoctorCheck(
-        diagnoseExecUmask({ engineVersion: versions?.runtime, stdout: undefined }),
-        provider,
-        diagnosis.runtime,
-        diagnosis.runtimeMessage,
-        selection,
-      ),
-      budgetMs: probeBudget,
-      redact,
-    });
-    if (execUmaskOutcome.self !== undefined) selfChecks.push(execUmaskOutcome.self);
-    const diedEventsOutcome = yield* isolateDoctorSection({
-      section: "container-died-events",
-      effect: containerDiedEventPayloadsFor(
-        provider as ContainerDiedEventCapableProvider,
-        options.diedEventPayloads,
-      ),
-      fallback: [] as ReadonlyArray<unknown>,
-      budgetMs: probeBudget,
-      redact,
-    });
-    if (diedEventsOutcome.self !== undefined) selfChecks.push(diedEventsOutcome.self);
+      buildExecUmaskDoctorCheck(diagnoseExecUmask({ engineVersion: versions?.runtime, stdout: undefined })),
+    );
+    const diedEventPayloads = yield* probe(
+      "container-died-events",
+      idle
+        ? Effect.succeed([])
+        : containerDiedEventPayloadsFor(
+            provider as ContainerDiedEventCapableProvider,
+            options.diedEventPayloads,
+          ),
+      [] as ReadonlyArray<unknown>,
+    );
     const oomChecks = collectOomDoctorChecks(
-      diedEventsOutcome.value,
-      {
-        provider,
-        providerKind: diagnosis.providerKind,
-        platform: options.platform ?? provider.platform,
-      },
+      diedEventPayloads,
+      { platform: options.platform ?? provider.platform },
       redactor,
     );
-    const hostProxyOutcome = yield* isolateDoctorSection({
-      section: "host-proxy",
-      effect: hostProxyTransportDoctorChecks({
+    const hostProxyFileSystem = yield* Effect.serviceOption(HostProxyDoctorFileSystem);
+    const hostProxy = yield* probe(
+      "host-proxy",
+      hostProxyTransportDoctorChecks({
+        runtimeIdle: idle,
         provider: {
           id: provider.id,
-          displayName: provider.displayName,
-          version: provider.version,
           ...(provider.capabilities.hostProxy?.tcpHostGateway === undefined
             ? {}
             : { tcpHostGateway: provider.capabilities.hostProxy.tcpHostGateway }),
           exec: provider.exec,
         },
-        providerKind: diagnosis.providerKind,
+        sourceEnv,
+      }).pipe(
+        Effect.provide(
+          Option.isSome(hostProxyFileSystem)
+            ? Layer.succeed(HostProxyDoctorFileSystem, hostProxyFileSystem.value)
+            : HostProxyDoctorFileSystem.layer,
+        ),
+      ),
+      { checks: [] },
+      sectionBudget,
+    );
+
+    const artifactRefresh = yield* collectArtifactRefreshDoctorCheck({
+      runtimeId: provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    }).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    return {
+      ...withSelfFindings(
+        [
+          diagnosis.check,
+          ...providerAdvisoryChecks(provider.advisories, redact),
+          ...(artifactRefresh === undefined ? [] : [artifactRefresh]),
+          ...pluginChecks,
+          ...setupReadinessChecks,
+          ...runtimeServiceChecks,
+          ...(idle ? [] : [execUmaskCheck]),
+          ...hostProxy.checks,
+          ...oomChecks,
+        ],
+        [
+          ...(hostProxy.skipped ?? []),
+          ...(idle
+            ? ["exec-umask", "container-died-events", "runtime-oom"].map((check) => ({
+                check,
+                reason: `Provider ${provider.id} is idle; no live runtime was inspected.`,
+              }))
+            : []),
+        ],
+      ),
+      provider: {
+        id: provider.id,
+        kind: diagnosis.providerKind,
+        selection,
+        name: provider.displayName,
+        version: provider.version,
         runtimeStatus: diagnosis.runtimeMessage,
         runtime: diagnosis.runtime,
-        selection,
-        sourceEnv,
-      }).pipe(Effect.provide(HostProxyDoctorFileSystem.layer)),
-      fallback: [] as ReadonlyArray<DoctorCheck>,
-      redact,
-    });
-    if (hostProxyOutcome.self !== undefined) selfChecks.push(hostProxyOutcome.self);
-
-    return withSelfChecks([
-      diagnosis.check,
-      ...pluginChecks,
-      ...setupReadinessChecks,
-      ...runtimeServiceChecks,
-      execUmaskOutcome.value,
-      ...hostProxyOutcome.value,
-      ...oomChecks,
-    ]);
+        capabilities: diagnosis.capabilities,
+      },
+    };
   },
   (effect, options?: DoctorOptions, _modules?: ReadonlyArray<LandoPluginModule>) =>
     interruptOnAbort(effect, options?.signal),

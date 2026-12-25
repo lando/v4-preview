@@ -1,7 +1,7 @@
+import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
+import { unitShardCommands } from "../../../scripts/test-shards.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const runbookPath = resolve(repoRoot, "docs/contributing/ci.md");
@@ -63,15 +63,11 @@ describe("ci runbook", () => {
     expect(runbook).toContain("bun run scripts/check-boundaries.ts <rule-id>");
     expect(runbook).toContain("scripts/boundary/rules/");
     expect(runbook).toContain("bun run test:unit");
-    expect(runbook).toContain("bun run test:unit:shard 1/3");
-    expect(runbook).toContain("bun --no-orphans test --shard=i/3 --timings=.bun-test-timings.json");
+    expect(unitShardCommands()).toEqual(runbook.match(/^bun run test:unit:shard \d+\/\d+$/gm) ?? []);
     expect(runbook).toContain("`--parallel --no-isolate` was tried on the shard runtime and rejected");
     expect(runbook).toContain("bun run scripts/update-test-timings.ts");
-    expect(runbook).toContain("refresh-test-timings-linux-x64");
     expect(runbook).toContain("Every platform cell runs the fork-safe portable static gates");
-    expect(runbook).toContain(
-      "The `unit-tests-linux-x64` job aggregates a `unit-tests-linux-x64-shard` matrix",
-    );
+    expect(runbook).toContain("`unit-tests-linux-x64-shard`");
     expect(runbook).toContain("nightly-tier-unit-tests-linux-x64");
     expect(runbook).toContain("static-checks-scope");
     expect(runbook).toContain("unit-tests-linux-x64");
@@ -85,11 +81,10 @@ describe("ci runbook", () => {
     expect(runbook).toContain("BUN_INSTALL_GLOBAL_STORE=1 bun install --linker=isolated");
     expect(runbook).toContain("prepares the default Lando provider through `lando setup`");
     expect(runbook).toContain("scripts/build-runtime-bundle.ts --local");
-    expect(runbook).toContain("tar -czf dist/cache/runtime-bundle/lando-runtime-linux-x64.tar.gz");
     expect(runbook).toContain("LANDO_RUNTIME_BUNDLE_MANIFEST");
     expect(runbook).toContain("dist/lando setup --yes --provider=lando");
     expect(runbook).toContain("`LANDO_TEST_PODMAN_SOCKET` rehearsal fallback");
-    expect(runbook).toContain("LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock bun test core/test/live");
+    expect(runbook).toContain("bun run test:selection nightly-provider-e2e");
     expect(runbook).toContain("podman system service --time=0 unix:///tmp/podman.sock");
     expect(runbook).toContain("Actions > ci > build-linux-x64 > Artifacts > lando-linux-x64");
     expect(runbook).toContain("bun install --frozen-lockfile --os=* --cpu=*");
@@ -106,7 +101,6 @@ describe("ci runbook", () => {
     expect(runbook).toContain("bun run --filter='@lando/sdk' build");
     expect(runbook).toContain("bun run --filter='@lando/container-runtime' build");
     expect(runbook).toContain("bun run --filter='@lando/landofile' build");
-    expect(runbook).toContain("bun run --filter='@lando/core' build:manifest");
     expect(runbook).toContain(
       "`@lando/sdk`, `@lando/container-runtime`, `@lando/state-store`, `@lando/landofile`, `@lando/core`",
     );
@@ -117,9 +111,7 @@ describe("ci runbook", () => {
     expect(coreTypecheckIndex).toBeGreaterThan(landofileBuildIndex);
     expect(runbook).toContain("`latest` dist-tag is unchanged");
     expect(runbook).not.toContain("npm install @lando/core@dev");
-    expect(runbook).toContain(
-      "Actions > ci > provider-integration-linux-x64 > Artifacts > provider-integration-diagnostics-linux-x64",
-    );
+    expect(runbook).toContain("`provider-integration-diagnostics-linux-x64-<runner>-<suite>`");
     expect(runbook).toContain("## Provider matrix");
     expect(runbook).toContain(
       "runs weekly, on manual dispatch, on pull request when provider-matrix or Docker exec paths change",
@@ -127,8 +119,10 @@ describe("ci runbook", () => {
     expect(runbook).toContain("automatically after the runtime-bundle publisher");
     expect(runbook).toContain("provider-contracts-docker-latest");
     expect(runbook).toContain("regenerates derived sources before acceptance");
-    expect(runbook).toContain("asserts that `exec-umask-mode` passed");
-    expect(runbook).toContain("release-blocking cells fail the workflow when they fail or skip");
+    expect(runbook).toContain(
+      "asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed",
+    );
+    expect(runbook).toContain("its job fails unless the outcome is `passed`");
     expect(runbook).toContain("Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack");
     expect(runbook).toContain("provider-matrix-diagnostics-<cell>");
     expect(runbook).toContain("not listed as a per-PR branch-protection check");
@@ -136,7 +130,7 @@ describe("ci runbook", () => {
 
   test("documents schema artifact checks from the generated workflow structure", async () => {
     const [runbook, workflow] = await Promise.all([readText(runbookPath), readText(ciWorkflowPath)]);
-    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}bundled-codegen:)/m)?.[0];
+    const schemaJob = workflow.match(/^ {2}schema-snapshot:\n[\s\S]*?(?=^ {2}\w)/m)?.[0];
     const schemaSection = runbook.match(
       /^## Generated schema and bundled-codegen gates\n[\s\S]*?(?=^## )/m,
     )?.[0];
@@ -152,13 +146,17 @@ describe("ci runbook", () => {
         .match(/git status --porcelain=v1 --untracked-files=all -- ([^)]+)\)/)?.[1]
         ?.trim()
         .split(/\s+/) ?? [];
-    const referencePaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
+    const driftPaths = Array.from(schemaJob.matchAll(/git diff --exit-code -- ([^\n]+)/g)).flatMap(
       (match) => match[1]?.trim().split(/\s+/) ?? [],
     );
 
     expect(porcelainPaths).toEqual(["sdk/test/fixtures/bundled-plugin-manifests.json"]);
-    expect(referencePaths).toEqual(["docs/reference/commands.mdx", "docs/reference/compose-key-matrix.mdx"]);
-    for (const path of [...porcelainPaths, ...referencePaths]) {
+    expect(driftPaths).toEqual([
+      "plugins/file-sync-mutagen/mutagen-versions.json",
+      "docs/reference/commands.mdx",
+      "docs/reference/compose-key-matrix.mdx",
+    ]);
+    for (const path of [...porcelainPaths, ...driftPaths]) {
       expect(schemaSection).toContain(`\`${path}\``);
     }
     expect(schemaSection).toContain("ignored derived outputs");
@@ -166,25 +164,33 @@ describe("ci runbook", () => {
   });
 
   test("keeps the Bun floor decision synchronized across docs and package metadata", async () => {
-    const [runbook, repository, betaDecisions, rootPackage, corePackage, bunVersion] = await Promise.all([
+    const [runbook, repository, betaDecisions, rootPackage, bunVersion] = await Promise.all([
       readText(runbookPath),
       readText(repositoryPath),
       readText(betaDecisionsPath),
       readText(rootPackagePath),
-      readText(corePackagePath),
       readText(bunVersionPath),
     ]);
+    const pinned = bunVersion.trim();
+    const floor = `>=${pinned}`;
 
-    expect(JSON.parse(rootPackage).engines.bun).toBe(">=1.4.3");
-    expect(JSON.parse(corePackage).engines.bun).toBe(">=1.4.3");
-    expect(bunVersion.trim()).toBe("1.4.3");
+    const root = JSON.parse(rootPackage) as { engines: { bun: string }; workspaces: { packages: string[] } };
+    expect(root.engines.bun).toBe(floor);
+    const workspaceManifests = root.workspaces.packages.flatMap((pattern) =>
+      Array.from(new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: repoRoot })),
+    );
+    expect(workspaceManifests).toContain("core/package.json");
+    for (const manifest of workspaceManifests) {
+      const { engines } = JSON.parse(await readText(resolve(repoRoot, manifest))) as {
+        engines?: { bun?: string };
+      };
+      expect({ manifest, bun: engines?.bun }).toEqual({ manifest, bun: floor });
+    }
 
     for (const surface of [runbook, betaDecisions]) {
-      expect(surface).toContain(">=1.4.3");
       expect(surface).toContain("--bytecode");
     }
 
-    expect(repository).toContain("current minimum is Bun 1.4.3");
     expect(repository).toContain("bytecode for all six release targets");
     expect(repository).toContain("./decisions.md#bun-floor-decision");
 
@@ -236,14 +242,15 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: platform-readiness pins are located.
-    // Then: the runbook names the cells, virt labels, doctor, arm runner, docker fallback, and Hyper-V.
+    // Then: the runbook names the Linux cells, doctor, arm runner, and deferred macOS/Windows coverage.
     expect(runbook).toContain("platform-readiness");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("scripts/platform-readiness-doctor.ts");
     expect(runbook).toContain("ubuntu-24.04-arm");
     expect(runbook).toContain("--provider=docker");
-    expect(runbook).toContain("Hyper-V");
     expect(runbook).toContain("source-build prerequisites");
+    expect(runbook).toContain("deferred until those runners exist");
+    expect(runbook).not.toContain("lando-virt");
   });
 
   test("documents Drupal journey", async () => {
@@ -251,15 +258,14 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: Drupal journey pins are located.
-    // Then: the runbook names the workflow, generators, journey script, and key steps.
+    // Then: the runbook names the workflow, journey script, and key steps.
     expect(runbook).toContain("drupal-journey.yml");
-    expect(runbook).toContain("scripts/build-drupal-journey-workflow.ts");
     expect(runbook).toContain("scripts/drupal-journey.ts");
     expect(runbook).toContain("lando info");
-    expect(runbook).toContain("drupal-scaffold");
     expect(runbook).toContain("destroy -y");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("--provider=docker");
+    expect(runbook).not.toContain("lando-virt");
   });
 
   test("documents Rails journey", async () => {
@@ -267,15 +273,15 @@ describe("ci runbook", () => {
     const runbook = await readText(runbookPath);
 
     // When: Rails journey pins are located.
-    // Then: the runbook names the workflow, generators, journey script, and key steps.
+    // Then: the runbook names the workflow, journey script, and key steps.
     expect(runbook).toContain("rails-journey.yml");
-    expect(runbook).toContain("scripts/build-rails-journey-workflow.ts");
     expect(runbook).toContain("scripts/rails-journey.ts");
     expect(runbook).toContain("lando info");
     expect(runbook).toContain("lando rails");
     expect(runbook).toContain("lando bundle");
     expect(runbook).toContain("destroy -y");
-    expect(runbook).toContain("lando-virt");
+    expect(runbook).toContain("Linux x64 and Linux arm64 only");
     expect(runbook).toContain("--provider=docker");
+    expect(runbook).not.toContain("lando-virt");
   });
 });

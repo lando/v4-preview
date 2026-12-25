@@ -11,9 +11,12 @@ const GROUP_LABELS = ["Guides", "Recipes", "Reference", "Embedding", "Telemetry"
 const RECIPE_IDS = [
   "astro",
   "backdrop",
+  "bedrock",
+  "craft",
   "django",
   "drupal",
   "drupal-cms",
+  "drupal-contrib",
   "eleventy",
   "fastapi",
   "hugo",
@@ -29,6 +32,7 @@ const RECIPE_IDS = [
   "sveltekit",
   "symfony",
   "wordpress",
+  "wordpress-plugin",
 ] as const;
 const CONTRIBUTING_SLUGS = [
   "contributing/repository",
@@ -124,6 +128,8 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/tutorial/from-lando-3");
     expect(slugs).toContain("guides/node-postgres");
     expect(slugs).toContain("guides/cli/everyday-commands");
+    expect(slugs).toContain("guides/cli/storage");
+    expect(slugs).toContain("guides/services/file-ownership");
     expect(slugs).toContain("guides/cli/cache-refresh");
     expect(slugs).toContain("guides/cli/verbosity-and-debug");
     expect(slugs).toContain("guides/scratch/scratch-from-recipe");
@@ -137,6 +143,8 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/recipes/lamp-stack-variants");
     expect(slugs).toContain("guides/recipes/lamp-workflow");
     expect(slugs).toContain("guides/recipes/rails-workflow");
+    expect(slugs).toContain("guides/recipes/rails-testing");
+    expect(slugs).toContain("guides/recipes/rails-solid-queue");
     expect(slugs).toContain("guides/recipes/astro-workflow");
     expect(slugs).toContain("guides/recipes/django-workflow");
     expect(slugs).toContain("guides/recipes/fastapi-workflow");
@@ -145,6 +153,9 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/recipes/laravel-workflow");
     expect(slugs).toContain("guides/recipes/laravel-reverb");
     expect(slugs).toContain("guides/recipes/laravel-horizon");
+    expect(slugs).toContain("guides/recipes/laravel-vite");
+    expect(slugs).toContain("guides/recipes/laravel-testing");
+    expect(slugs).toContain("guides/recipes/statamic-workflow");
     expect(slugs).toContain("guides/recipes/sveltekit-workflow");
     expect(slugs).toContain("guides/recipes/nextjs-workflow");
     expect(slugs).toContain("guides/recipes/node-api-workflow");
@@ -153,11 +164,14 @@ describe("docs sidebar", () => {
     expect(slugs).toContain("guides/recipes/jekyll-workflow");
     expect(slugs).toContain("guides/recipes/backdrop-workflow");
     expect(slugs).toContain("guides/recipes/wordpress-workflow");
+    expect(slugs).toContain("guides/recipes/wordpress-plugin-workflow");
     expect(slugs).toContain("guides/recipes/drupal-workflow");
     expect(slugs).toContain("guides/recipes/drupal-cms-workflow");
+    expect(slugs).toContain("guides/recipes/drupal-contrib-workflow");
+    expect(slugs).toContain("guides/recipes/drupal-production-copy");
     expect(slugs).toContain("guides/recipes/joomla-workflow");
-    expect(slugs).toContain("guides/recipes/authoring-runs-allowlist");
-    expect(slugs).toContain("guides/recipes/authoring-fetch-allowlist");
+    expect(slugs).toContain("guides/recipes/craft-workflow");
+    expect(slugs).toContain("guides/recipes/typo3-workflow");
     expect(slugs).toContain("guides/recipes/programmatic-recipe");
     expect(slugs).not.toContain("guides/recipes/remote-sources");
     expect(slugs).toContain("guides/subsystems/proxy-traefik");

@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, type Context, DateTime, Effect, Exit, Layer } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -20,36 +18,33 @@ import {
   ToolingEngine,
   type ToolingInvocation,
 } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, type Context, Effect, Exit, Layer } from "effect";
 
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
 import {
-  evaluateHostVar as evaluateHostVarEffect,
   resolveScriptPath,
   runHostScript as runHostScriptEffect,
   runHostToolingWith as runHostToolingWithEffect,
 } from "../../src/services/host-tooling-engine";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import * as BunShellRunner from "../../src/services/shell-runner.ts";
 
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const runHostToolingWith = (...args: Parameters<typeof runHostToolingWithEffect>) =>
   runHostToolingWithEffect(...args).pipe(Effect.provide(testEnvironmentResolverLayer));
+const hostShellLayer = BunShellRunner.layerWithPrivateFileAccess(() => {
+  throw new TypeError("Interactive host tooling is unavailable in tests.");
+}).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
 const hostToolingEngineLayer = HostToolingEngine.layer.pipe(
-  Layer.provide(Layer.mergeAll(PrivateFileAccessService.layer, testEnvironmentResolverLayer)),
+  Layer.provide(Layer.mergeAll(hostShellLayer, BunProcessRunner.layer, testEnvironmentResolverLayer)),
 );
 const runHostScript = (...args: Parameters<typeof runHostScriptEffect>) =>
-  runHostScriptEffect(...args).pipe(Effect.provide(PrivateFileAccessService.layer));
-const evaluateHostVar = (...args: Parameters<typeof evaluateHostVarEffect>) =>
-  evaluateHostVarEffect(...args).pipe(Effect.provide(PrivateFileAccessService.layer));
+  runHostScriptEffect(...args).pipe(Effect.provide(hostShellLayer));
 
 const providerId = ProviderId.make("lando");
-
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-18T00:00:00Z"),
-  source: "host-tooling-engine.test",
-  runtime: 4 as const,
-};
 
 const stubCapabilities: ProviderCapabilities = {
   artifactBuild: false,
@@ -66,7 +61,6 @@ const stubCapabilities: ProviderCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -77,44 +71,28 @@ const stubCapabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "none" as const,
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "none" as const,
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const web = ServiceName.make("web");
+const baseServicePlan = (): ServicePlan =>
+  makeServicePlanFixture({ name: web, type: "node", provider: providerId });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("host-engine-test"),
     name: "host-engine-test",
     slug: "host-engine-test",
     root: AbsolutePath.make("/tmp/host-engine-test"),
     provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
-};
+    services: { [web]: baseServicePlan() },
+    primaryService: web,
+  });
 
 const stubProvider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
@@ -125,14 +103,13 @@ const stubProvider: RuntimeProviderShape = {
   capabilities: stubCapabilities,
   isAvailable: Effect.succeed(false),
   setup: () => Effect.void,
-  getStatus: Effect.succeed({ running: false }),
+  getStatus: Effect.succeed({ state: "idle" }),
   getVersions: Effect.succeed({ provider: "0.0.0" }),
   buildArtifact: () => Effect.die("stub"),
   pullArtifact: () => Effect.die("stub"),
-  removeArtifact: () => Effect.void,
+  removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+  listArtifacts: () => Effect.succeed([]),
   apply: () => Effect.succeed({ changed: false }),
-  start: () => Effect.void,
-  stop: () => Effect.void,
   restart: () => Effect.void,
   waitForExit: () => Effect.succeed({ exitCode: 0 }),
   exec: () => Effect.die("host engine must not call provider exec"),
@@ -153,11 +130,18 @@ type ShellExecCall = {
   readonly argv: ReadonlyArray<string>;
 };
 
+type ShellRunScriptCall = {
+  readonly path: string;
+  readonly argv: ReadonlyArray<string>;
+};
+
 const makeRecordingShell = (): {
   readonly shell: Context.Service.Shape<typeof ShellRunner>;
   readonly calls: () => ReadonlyArray<ShellExecCall>;
+  readonly runScriptCalls: () => ReadonlyArray<ShellRunScriptCall>;
 } => {
   const calls: ShellExecCall[] = [];
+  const runScriptCalls: ShellRunScriptCall[] = [];
   const shell: Context.Service.Shape<typeof ShellRunner> = ShellRunner.of({
     exec: (source: string, options?: ShellCommandOptions) =>
       Effect.sync(() => {
@@ -165,10 +149,14 @@ const makeRecordingShell = (): {
         return { exitCode: 0, stdout: "recorded", stderr: "" };
       }),
     run: (source, options) => shell.exec(source, options),
-    runScript: () => Effect.die("not used"),
+    runScript: (path, options) =>
+      Effect.sync(() => {
+        runScriptCalls.push({ path, argv: options?.argv ?? [] });
+        return { exitCode: 0, stdout: "recorded-script", stderr: "" };
+      }),
     interactive: () => Effect.die("not used"),
   });
-  return { shell, calls: () => calls };
+  return { shell, calls: () => calls, runScriptCalls: () => runScriptCalls };
 };
 
 describe("HostToolingEngine.layer", () => {
@@ -178,7 +166,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("runs a shell command and captures stdout/exitCode", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-hi",
       commands: [["sh", "-c", "printf hi"]],
@@ -195,7 +183,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("returns the declared service in the result", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-declared",
       service: ":host",
@@ -208,7 +196,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("propagates non-zero exit codes and stops at first failing command", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "fail-then-skip",
       commands: [
@@ -233,25 +221,25 @@ describe("HostToolingEngine.layer", () => {
     const cwd = await mkdtemp(join(tmpdir(), "lando-host-engine-cwd-"));
     try {
       await writeFile(join(cwd, "marker.txt"), "marker-content");
-      const plan = makePlan([baseServicePlan("web", true)]);
+      const plan = makePlan();
       const invocation: ToolingInvocation = {
         tool: "read-marker",
         cwd,
-        commands: [["sh", "-c", "cat marker.txt"]],
-        hostSteps: [{ kind: "shell", source: "cat marker.txt", argv: [] }],
+        commands: [["sh", "-c", 'cat marker.txt; printf "\\n%s\\n" "$PWD"']],
+        hostSteps: [{ kind: "shell", source: 'cat marker.txt; printf "\\n%s\\n" "$PWD"', argv: [] }],
       };
 
       const result = await Effect.runPromise(runEngine(invocation, plan));
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe("marker-content");
+      expect(result.stdout).toBe(`marker-content\n${await realpath(cwd)}\n`);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
   });
 
   test("propagates env overrides to the host command", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "echo-env",
       env: { LANDO_TEST_HOST_ENV: "from-invocation" },
@@ -266,7 +254,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("fails closed when the invocation has no structural host steps", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "empty",
       commands: [],
@@ -289,7 +277,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("decodes commands-only normalized sh -c arrays into structural shell without spawning sh", async () => {
     // Given a legacy commands form with the lando-tooling marker and appended $@ sentinel
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "normalized-shell",
@@ -308,7 +296,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("does not strip the $@ sentinel without the lando-tooling marker", async () => {
     // Given a plain sh -c array whose source ends with the sentinel text but lacks the marker
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "no-marker",
@@ -332,25 +320,30 @@ describe("HostToolingEngine.layer", () => {
     expect(recording.calls()).toEqual([]);
   });
 
-  test("decodes plain argv command arrays into argv host steps", async () => {
+  test("decodes plain argv command arrays and executes them through ProcessRunner instead of ShellRunner", async () => {
     // Given a commands-only argv array (not sh -c)
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "argv-only",
-      commands: [["printf", "%s", "from-argv"]],
+      commands: [["printf", "%s", "${X} $@ >&2"]],
     };
 
     // When the host engine falls back to commands
-    await Effect.runPromise(runHostToolingWith(recording.shell, invocation, plan, stubProvider));
+    const result = await Effect.runPromise(
+      runHostToolingWith(recording.shell, invocation, plan, stubProvider).pipe(
+        Effect.provide(BunProcessRunner.layer),
+      ),
+    );
 
-    // Then the step is argv-shaped (empty shell source, full argv)
-    expect(recording.calls()).toEqual([{ source: "", argv: ["printf", "%s", "from-argv"] }]);
+    // Then the real process receives literal bytes and the selected shell is not used.
+    expect(result).toMatchObject({ exitCode: 0, stdout: "${X} $@ >&2", stderr: "" });
+    expect(recording.calls()).toEqual([]);
   });
 
   test("prefers explicit hostSteps over commands when both are present", async () => {
     // Given both structural hostSteps and a conflicting commands array
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "host-steps-win",
@@ -367,7 +360,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("rejects authored positional references decoded from normalized commands", async () => {
     // Given a normalized sh -c command whose authored source uses $1
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "positional-cmd",
@@ -387,7 +380,7 @@ describe("HostToolingEngine.layer", () => {
       if (failure._tag === "Some") {
         expect(failure.value._tag).toBe("ToolingCompileError");
         if (failure.value._tag === "ToolingCompileError") {
-          expect(failure.value.message).toContain("positional");
+          expect(failure.value.message).toContain("$1 is not bound to forwarded arguments");
         }
       }
     }
@@ -396,7 +389,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("rejects authored positional references on explicit hostSteps", async () => {
     // Given an explicit shell host step with $@
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "positional-step",
@@ -422,7 +415,7 @@ describe("HostToolingEngine.layer", () => {
 
   test("runs commands-only plain sh -c through the live host engine", async () => {
     // Given contract-style commands without hostSteps
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "commands-only",
       commands: [
@@ -440,7 +433,7 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("wraps shell launch failures as ToolingExecError carrying a ShellExecError cause", async () => {
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const invocation: ToolingInvocation = {
       tool: "bad-syntax",
       commands: [["sh", "-c", "echo &&"]],
@@ -461,6 +454,35 @@ describe("HostToolingEngine.layer", () => {
     }
     expect(result.value.exitCode).not.toBe(0);
     expect(result.value.stderr.length).toBeGreaterThan(0);
+  });
+  test("host layer uses the selected context ShellRunner for shell steps", async () => {
+    const plan = makePlan();
+    const recording = makeRecordingShell();
+    const layer = HostToolingEngine.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ShellRunner, recording.shell),
+          BunProcessRunner.layer,
+          testEnvironmentResolverLayer,
+        ),
+      ),
+    );
+    const result = await Effect.runPromise(
+      Effect.flatMap(ToolingEngine, (engine) =>
+        engine.run(
+          {
+            tool: "injected-shell",
+            commands: [],
+            hostSteps: [{ kind: "shell", source: "printf from-injected", argv: [] }],
+          },
+          plan,
+          stubProvider,
+        ),
+      ).pipe(Effect.provide(layer)),
+    );
+    expect(result).toMatchObject({ exitCode: 0, stdout: "recorded" });
+    expect(recording.calls()).toEqual([{ source: "printf from-injected", argv: [] }]);
+    expect(recording.runScriptCalls()).toEqual([]);
   });
 });
 
@@ -587,33 +609,23 @@ describe("runHostScript", () => {
   });
 });
 
-describe("evaluateHostVar", () => {
-  test("returns trimmed stdout for a successful expression", async () => {
-    const value = await Effect.runPromise(evaluateHostVar("printf 'abc\\n'"));
-    expect(value).toBe("abc");
-  });
-
-  test("honors cwd when evaluating", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "lando-host-var-cwd-"));
+describe("selected script runner", () => {
+  test("uses the injected ShellRunner.runScript after containment", async () => {
+    const base = await mkdtemp(join(tmpdir(), "lando-host-run-script-inject-"));
     try {
-      await writeFile(join(cwd, "marker.txt"), "marker-value");
-      const value = await Effect.runPromise(evaluateHostVar("cat marker.txt", { cwd }));
-      expect(value).toBe("marker-value");
+      const scriptPath = join(base, "say.bun.sh");
+      await writeFile(scriptPath, "echo -n should-not-run\n");
+      const recording = makeRecordingShell();
+      const result = await Effect.runPromise(
+        runHostScriptEffect(scriptPath, [base], { argv: ["a", "b"] }).pipe(
+          Effect.provideService(ShellRunner, recording.shell),
+        ),
+      );
+      expect(result).toEqual({ exitCode: 0, stdout: "recorded-script", stderr: "" });
+      expect(recording.calls()).toEqual([]);
+      expect(recording.runScriptCalls()).toEqual([{ path: await realpath(scriptPath), argv: ["a", "b"] }]);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
-  test("fails with ShellExecError when the expression exits non-zero", async () => {
-    const exit = await Effect.runPromiseExit(evaluateHostVar("printf 'oh-no' 1>&2; exit 9"));
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const failure = Cause.findErrorOption(exit.cause);
-      if (failure._tag === "Some") {
-        expect(failure.value._tag).toBe("ShellExecError");
-        expect(failure.value.exitCode).toBe(9);
-        expect(failure.value.stderr).toContain("oh-no");
-      }
+      await rm(base, { recursive: true, force: true });
     }
   });
 });

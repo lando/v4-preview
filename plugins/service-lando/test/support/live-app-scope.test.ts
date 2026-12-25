@@ -1,17 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-
-import { type AppId, AppPlan, ServiceName } from "@lando/sdk/schema";
-import type { ExecResult } from "@lando/sdk/services";
-import { Effect, Exit, Schema, Stream } from "effect";
-
 import { serviceContainerName } from "@lando/container-runtime/plan";
+import { ServiceStartError } from "@lando/sdk/errors";
+import { type AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import type { ExecResult } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 
 import {
   type LiveAppLifecycle,
   type LiveProviderApi,
   acquireLiveApp,
+  acquireRefusedApp,
   acquireTempAppRoot,
   defaultLiveAppLifecycle,
   execUntil,
@@ -157,7 +158,7 @@ describe("live-app-scope: app lifecycle", () => {
     expect(calls.order).toEqual(["clear", "up", "down"]);
   });
 
-  test("never brings down an app that failed to come up", async () => {
+  test("brings the app down with its volumes when bring-up fails partway", async () => {
     const calls = noCalls();
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
@@ -170,7 +171,64 @@ describe("live-app-scope: app lifecycle", () => {
     );
 
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(calls.order).toEqual(["clear", "up"]);
+    if (Exit.isFailure(exit)) {
+      expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toBe("no runtime");
+    }
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("keeps the bring-up error primary when teardown after a failed bring-up also fails", async () => {
+    const calls = noCalls();
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        acquireLiveApp({
+          plan,
+          socketPath: "/tmp/fake.sock",
+          lifecycle: fakeLifecycle(calls, {
+            up: Effect.fail("no runtime"),
+            down: Effect.fail("volume busy"),
+          }),
+        }),
+      ),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      expect(Cause.squash(exit.cause)).toBe("no runtime");
+      expect(Cause.pretty(exit.cause).indexOf("no runtime")).toBeLessThan(
+        Cause.pretty(exit.cause).indexOf("volume busy"),
+      );
+    }
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("brings the app down with its volumes when bring-up is interrupted", async () => {
+    const calls = noCalls();
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const bringingUp = yield* Deferred.make<void>();
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            acquireLiveApp({
+              plan,
+              socketPath: "/tmp/fake.sock",
+              lifecycle: fakeLifecycle(calls, {
+                up: Deferred.succeed(bringingUp, undefined).pipe(Effect.andThen(Effect.never)),
+              }),
+            }),
+          ),
+        );
+        yield* Deferred.await(bringingUp);
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
   });
 
   test("surfaces a teardown failure instead of swallowing it", async () => {
@@ -185,6 +243,59 @@ describe("live-app-scope: app lifecycle", () => {
       ),
     );
 
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+  });
+});
+
+describe("live-app-scope: a service that refuses its settings", () => {
+  const refused = (calls: LifecycleCalls, bringUp: Effect.Effect<void, unknown>): LiveAppLifecycle => ({
+    ...fakeLifecycle(calls),
+    bringUp: () =>
+      Effect.andThen(
+        Effect.sync(() => calls.order.push("up")),
+        bringUp,
+      ),
+    diagnose: () => Effect.succeed("state=exited exitCode=1\nunknown variable 'nope=5'"),
+  });
+  const acquire = (lifecycle: LiveAppLifecycle) =>
+    Effect.runPromiseExit(
+      Effect.scoped(
+        acquireRefusedApp({
+          plan,
+          socketPath: "/tmp/fake.sock",
+          service: "db",
+          refusal: "unknown variable 'nope=5'",
+          lifecycle,
+        }),
+      ),
+    );
+
+  test.each([
+    ["after the start succeeded", Effect.void],
+    [
+      "quickly enough to fail the start",
+      Effect.fail(
+        new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "db",
+          message: "container did not reach running state",
+          remediation: "Fix the reported error.",
+        }),
+      ),
+    ],
+  ])("accepts a service that exits %s, and brings the app down with its volumes", async (_when, bringUp) => {
+    const calls = noCalls();
+    const exit = await acquire(refused(calls, bringUp));
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("still fails when the app could not be started for another reason", async () => {
+    const calls = noCalls();
+    const exit = await acquire(refused(calls, Effect.fail("no runtime")));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(calls.order).toEqual(["clear", "up", "down"]);
   });
@@ -272,24 +383,19 @@ describe("live-app-scope: daemon polling", () => {
         return Stream.make(new TextEncoder().encode("boom\nlast line\n"));
       },
     };
-    const withService = Schema.decodeUnknownSync(AppPlan)({
-      ...plan,
+    const withService = makeAppPlanFixture({
+      id: plan.id,
+      name: plan.name,
+      slug: plan.slug,
+      root: plan.root,
+      provider: plan.provider,
       services: {
-        db: {
-          name: "db",
+        [ServiceName.make("db")]: makeServicePlanFixture({
+          name: ServiceName.make("db"),
           type: "mongodb",
-          provider: "lando",
-          primary: false,
+          provider: ProviderId.make("lando"),
           artifact: { kind: "ref", ref: "mongo:7" },
-          environment: {},
-          endpoints: [],
-          mounts: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata: plan.metadata,
-          extensions: {},
-        },
+        }),
       },
     });
     const diagnose = defaultLiveAppLifecycle.diagnose;

@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { type Context, Effect, Schema } from "effect";
-
 import { PluginLoadError } from "@lando/sdk/errors";
 import { LandofileShape, type ProviderCapabilities } from "@lando/sdk/schema";
 import { PluginRegistry, type ServiceType, type ServiceTypeInput } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
+import { type Context, Effect, Layer, Schema } from "effect";
 
-import { planApp } from "../../src/planner/assemble.ts";
 import { resolveHostFacts } from "../../src/planner/service-types.ts";
+import { planApp } from "../plan-app.ts";
 
 const missingPlugin = (id: string) =>
   new PluginLoadError({
@@ -61,14 +60,8 @@ describe("service type resolve input", () => {
       compileTestLandofile(landofile).pipe(
         Effect.flatMap((compiled) =>
           planApp(
-            pluginRegistry,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            compiled,
-            capabilities,
+            { purpose: "create", landofile: compiled, providerCapabilities: capabilities },
+            Layer.succeed(PluginRegistry, pluginRegistry),
           ),
         ),
       ),
@@ -77,7 +70,8 @@ describe("service type resolve input", () => {
     // Then
     expect(captured).toHaveLength(1);
     expect(captured[0]?.host?.arch).toBe(process.arch);
-    expect(captured[0]?.capabilities).toBe(capabilities);
+    expect(captured[0]?.placement?.capabilities).toBe(capabilities);
   });
 });
+
 import { compileTestLandofile } from "../compiled-landofile.ts";

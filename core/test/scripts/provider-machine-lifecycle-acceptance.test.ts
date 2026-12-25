@@ -1,70 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { Predicate } from "effect";
-
-interface ProviderAcceptanceCellPlan {
-  readonly id: string;
-  readonly runsOn: string;
-  readonly provider: string;
-  readonly releaseBlocking: boolean;
-  readonly checks: readonly { readonly id: string; readonly command: readonly string[] }[];
-}
-
-interface ProviderAcceptanceReport {
-  readonly cellId: string;
-  readonly releaseBlocking: boolean;
-  readonly outcome: "passed" | "failed" | "skipped";
-  readonly checks: readonly unknown[];
-  readonly skip?: unknown;
-}
-
-interface AcceptanceModule {
-  readonly PROVIDER_ACCEPTANCE_CELLS: readonly ProviderAcceptanceCellPlan[];
-  readonly evaluateProviderAcceptanceReport: (report: ProviderAcceptanceReport) => {
-    readonly exitCode: 0 | 1;
-    readonly reason: string;
-  };
-  readonly preflightProviderAcceptanceCell: (input: {
-    readonly cell: ProviderAcceptanceCellPlan;
-    readonly env: Readonly<Record<string, string | undefined>>;
-    readonly platform: NodeJS.Platform;
-    readonly isSocket: (path: string) => boolean;
-    readonly isCommand?: (command: string) => boolean;
-  }) => { readonly available: boolean; readonly reason?: string };
-  readonly runProviderAcceptanceCell: (input: {
-    readonly cell: ProviderAcceptanceCellPlan;
-    readonly prerequisites: { readonly available: boolean };
-    readonly runCommand: (command: readonly string[]) => Promise<{
-      readonly exitCode: number;
-      readonly stdout: string;
-      readonly stderr: string;
-    }>;
-  }) => Promise<ProviderAcceptanceReport>;
-}
-
-const isAcceptanceModule = (value: unknown): value is AcceptanceModule =>
-  Predicate.isObjectOrArray(value) &&
-  Array.isArray(Reflect.get(value, "PROVIDER_ACCEPTANCE_CELLS")) &&
-  typeof Reflect.get(value, "evaluateProviderAcceptanceReport") === "function" &&
-  typeof Reflect.get(value, "preflightProviderAcceptanceCell") === "function" &&
-  typeof Reflect.get(value, "runProviderAcceptanceCell") === "function";
-
-class AcceptanceModuleShapeError extends Error {
-  constructor() {
-    super("Provider acceptance module has an unexpected shape.");
-    this.name = "AcceptanceModuleShapeError";
-  }
-}
-
-const loaded: unknown = await import(
-  new URL("../../../scripts/provider-matrix-acceptance.ts", import.meta.url).href
-);
-if (!isAcceptanceModule(loaded)) throw new AcceptanceModuleShapeError();
-const {
-  PROVIDER_ACCEPTANCE_CELLS,
+import {
+  type ProviderAcceptanceCellId,
+  buildProviderAcceptancePlan,
+} from "../../../scripts/provider-matrix-plan.ts";
+import {
   evaluateProviderAcceptanceReport,
   preflightProviderAcceptanceCell,
   runProviderAcceptanceCell,
-} = loaded;
+} from "../../../scripts/provider-matrix-report.ts";
 
 const machineCellIds = [
   "lando-machine-macos",
@@ -73,29 +16,12 @@ const machineCellIds = [
   "podman-machine-windows",
 ] as const;
 
-class MissingMachineCellError extends Error {
-  constructor(readonly cellId: string) {
-    super(`Missing machine lifecycle acceptance cell: ${cellId}`);
-    this.name = "MissingMachineCellError";
-  }
-}
-
-const requireCell = (cellId: string): ProviderAcceptanceCellPlan => {
-  const cell = PROVIDER_ACCEPTANCE_CELLS.find((candidate) => candidate.id === cellId);
-  if (cell === undefined) throw new MissingMachineCellError(cellId);
-  return cell;
-};
-
 describe("provider machine lifecycle acceptance", () => {
   test("declares advisory managed and system lifecycle cells for macOS and Windows", () => {
-    const cells = machineCellIds.map(requireCell);
+    const cells = machineCellIds.map(buildProviderAcceptancePlan);
 
-    expect(cells.map((cell) => cell.runsOn)).toEqual([
-      "macos-15",
-      "windows-2022",
-      "macos-15",
-      "windows-2022",
-    ]);
+    expect(cells.map((cell) => cell.runsOn)).toEqual([undefined, "windows-2025", undefined, "windows-2025"]);
+    expect(cells.map((cell) => cell.platform)).toEqual(["darwin", "win32", "darwin", "win32"]);
     expect(cells.map((cell) => cell.provider)).toEqual(["lando", "lando", "podman", "podman"]);
     expect(cells.every((cell) => !cell.releaseBlocking)).toBe(true);
     expect(cells.every((cell) => cell.checks.map((check) => check.id).includes("machine-lifecycle"))).toBe(
@@ -105,7 +31,7 @@ describe("provider machine lifecycle acceptance", () => {
 
   test("runs the Compose knob transport proof in the managed Windows cell", () => {
     // Given
-    const cell = requireCell("lando-machine-windows");
+    const cell = buildProviderAcceptancePlan("lando-machine-windows");
 
     // When
     const check = cell.checks.find((candidate) => candidate.id === "compose-knobs-transport");
@@ -114,12 +40,12 @@ describe("provider machine lifecycle acceptance", () => {
     expect(check?.command).toEqual([
       "bun",
       "test",
-      "plugins/provider-lando/test/compose-knobs-transport.test.ts",
+      "./container-runtime/test/compose-knobs-transport.test.ts",
     ]);
   });
 
   test("requires an exact lifecycle opt-in before running a native host cell", () => {
-    const cell = requireCell("lando-machine-macos");
+    const cell = buildProviderAcceptancePlan("lando-machine-macos");
     const input = {
       cell,
       platform: "darwin" as const,
@@ -147,7 +73,7 @@ describe("provider machine lifecycle acceptance", () => {
 
   test("structured-skips an opted-in cell when machine tooling is absent", () => {
     const unavailable = preflightProviderAcceptanceCell({
-      cell: requireCell("podman-machine-windows"),
+      cell: buildProviderAcceptancePlan("podman-machine-windows"),
       env: { LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE: "1" },
       platform: "win32",
       isSocket: () => false,
@@ -162,9 +88,9 @@ describe("provider machine lifecycle acceptance", () => {
 
   test("records a successful native lifecycle check as passed", async () => {
     const report = await runProviderAcceptanceCell({
-      cell: requireCell("lando-machine-macos"),
+      cell: buildProviderAcceptancePlan("lando-machine-macos"),
       prerequisites: { available: true },
-      runCommand: () => Promise.resolve({ exitCode: 0, stdout: "lifecycle complete", stderr: "" }),
+      runCommand: () => Promise.resolve({ exitCode: 0, stdout: "lifecycle complete", stderr: " 1 pass\n" }),
     });
 
     expect(report).toMatchObject({
@@ -178,7 +104,7 @@ describe("provider machine lifecycle acceptance", () => {
 
   test("records a claimed lifecycle command failure instead of passing or skipping it", async () => {
     const report = await runProviderAcceptanceCell({
-      cell: requireCell("podman-machine-windows"),
+      cell: buildProviderAcceptancePlan("podman-machine-windows"),
       prerequisites: { available: true },
       runCommand: (command) =>
         Promise.resolve({ exitCode: 9, stdout: "partial lifecycle", stderr: command.join(" ") }),
@@ -191,13 +117,19 @@ describe("provider machine lifecycle acceptance", () => {
       checks: [{ id: "machine-lifecycle", outcome: "failed", evidence: { exitCode: 9 } }],
     });
     expect(report.skip).toBeUndefined();
-    expect(evaluateProviderAcceptanceReport(report)).toEqual({ exitCode: 0, reason: "advisory cell" });
+    expect(evaluateProviderAcceptanceReport(report)).toEqual({
+      exitCode: 1,
+      reason: "advisory cell failed",
+    });
   });
 
   test("preserves the release-blocking Linux provider cells", () => {
-    const linuxCells = ["docker-engine-linux", "lando-podman6-linux", "podman-podman6-linux"].map(
-      requireCell,
-    );
+    const linuxCellIds: readonly ProviderAcceptanceCellId[] = [
+      "docker-engine-linux",
+      "lando-podman6-linux",
+      "podman-podman6-linux",
+    ];
+    const linuxCells = linuxCellIds.map(buildProviderAcceptancePlan);
 
     expect(linuxCells.every((cell) => cell.releaseBlocking)).toBe(true);
     expect(linuxCells.every((cell) => cell.runsOn === "ubuntu-26.04")).toBe(true);

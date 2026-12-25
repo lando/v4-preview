@@ -1,3 +1,4 @@
+import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 /**
  * Mutagen-backed accelerated file sync for the managed Lando provider on
  * native Windows. The production contribution binds verified provider targets
@@ -5,9 +6,7 @@
  */
 
 import path from "node:path";
-import { Effect, Layer, Schema, type Scope, type Stream } from "effect";
-
-import { sameRealpath } from "@lando/paths";
+import { isPathWithin, sameRealpath } from "@lando/paths";
 import { FileSyncStartError } from "@lando/sdk/errors";
 import type { LandoPluginContext } from "@lando/sdk/plugins";
 import {
@@ -16,7 +15,7 @@ import {
   definePlugin,
 } from "@lando/sdk/plugins";
 import {
-  type AppPlan,
+  type AppPlanBase,
   type FileSyncEngineCapabilities as FileSyncEngineCapabilitiesType,
   type FileSyncEventChunk,
   type FileSyncSessionFilter,
@@ -36,6 +35,8 @@ import {
   ProcessRunner,
 } from "@lando/sdk/services";
 import type { ToolError } from "@lando/sdk/tool-provisioning";
+import { Effect, Layer, Schema, type Scope, type Stream } from "effect";
+import packageJson from "../package.json";
 
 import {
   dockerCliConfigDir,
@@ -43,6 +44,7 @@ import {
   provisionDockerCli,
   readInstalledDockerCliStatus,
 } from "./docker-cli-provision.ts";
+import { makeMutagenDaemonMaintainer } from "./host-maintainer.ts";
 import { type MutagenClient, makeUnavailableMutagenClient, toFileSyncSessionInfo } from "./mutagen-client.ts";
 import { WINDOWS_LANDO_DOCKER_HOST, makeMutagenProcessClient } from "./mutagen-process-client.ts";
 import { MUTAGEN_TOOL_VERSION, provisionMutagen, readInstalledMutagenStatus } from "./provision.ts";
@@ -69,10 +71,7 @@ const usesWin32Path = (value: string): boolean => /^[a-z]:[\\/]/iu.test(value) |
 
 const sourceIsInsideAppRoot = (spec: FileSyncSessionSpec): boolean => {
   const pathApi = usesWin32Path(spec.app.root) || usesWin32Path(spec.source) ? path.win32 : path.posix;
-  const root = pathApi.normalize(spec.app.root);
-  const source = pathApi.normalize(spec.source);
-  const relative = pathApi.relative(root, source);
-  return relative === "" || (!relative.startsWith("..") && !pathApi.isAbsolute(relative));
+  return isPathWithin(spec.app.root, spec.source, pathApi);
 };
 
 const filterMatches = (info: FileSyncSessionInfo, filter: FileSyncSessionFilter): boolean => {
@@ -99,7 +98,7 @@ export interface MakeFileSyncEngineOptions {
     | undefined;
   readonly availability?: Effect.Effect<boolean, FileSyncError>;
   readonly bindPreparedTargets?: (
-    plan: AppPlan,
+    plan: AppPlanBase,
     targets: ReadonlyArray<PreparedFileSyncTarget>,
   ) => Effect.Effect<
     FileSyncEngineShape & { readonly boundApp: FileSyncSessionSpec["app"] },
@@ -135,7 +134,7 @@ export const makeFileSyncEngine = (options: MakeFileSyncEngineOptions = {}): Fil
     yield* client.create({ name, spec });
 
     if (client.persistsAcrossProcesses !== true) {
-      yield* Effect.addFinalizer(() => client.terminate(name).pipe(Effect.orDie));
+      yield* Effect.addFinalizer(() => client.terminate(name).pipe(orDieWithRole("cleanup")));
     }
 
     return mutagenSessionRef(spec);
@@ -160,6 +159,7 @@ export const makeFileSyncEngine = (options: MakeFileSyncEngineOptions = {}): Fil
             drain: client.drainApp,
             dispose: client.disposeApp,
             completeDisposal: client.completeAppDisposal,
+            ...(client.forgetAppDisposal === undefined ? {} : { forgetDisposal: client.forgetAppDisposal }),
             disposalPhase: client.disposalPhase,
           },
         }
@@ -207,9 +207,10 @@ export const makeFileSyncEngine = (options: MakeFileSyncEngineOptions = {}): Fil
 const provisionError = (cause: ToolError): FileSyncStartError =>
   new FileSyncStartError({
     engineId: ENGINE_ID,
-    message: `Failed to provision Mutagen ${MUTAGEN_TOOL_VERSION}.`,
-    remediation:
-      "Re-run `lando setup` after confirming the Mutagen tool manifest entry for this host is present and the download cache is writable.",
+    message: cause.message,
+    remediation: cause._tag.startsWith("Download")
+      ? `${cause.remediation} Then run \`lando setup\`.`
+      : "Re-run `lando setup` after confirming the Mutagen tool manifest entry for this host is present and the download cache is writable.",
     cause,
   });
 
@@ -224,7 +225,7 @@ export const layer = Layer.effect(
           binDir: paths.binDir,
           toolDownloadsDir: paths.toolDownloadsDir("mutagen"),
           force: setupOptions.force,
-        }).pipe(Effect.provideService(Downloader, downloader), Effect.mapError(provisionError)),
+        }).pipe(Effect.provideService(Downloader, downloader), mapFailures(provisionError)),
     });
   }),
 );
@@ -253,7 +254,7 @@ export const layerForContext = (ctx: LandoPluginContext) =>
           ),
           Effect.provideService(Downloader, downloader),
           Effect.provideService(ProcessRunner, runner),
-          Effect.mapError(provisionError),
+          mapFailures(provisionError),
         );
       if (paths.platform !== "win32") return makeFileSyncEngine({ setup });
 
@@ -409,12 +410,21 @@ export const layerWith = (options: MakeFileSyncEngineOptions = {}) =>
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Mutagen-backed FileSyncEngine for accelerated bind mounts on slow-bind-mount providers.",
   enabled: true,
-  contributes: { fileSyncEngines: [ENGINE_ID] },
+  contributes: {
+    fileSyncEngines: [
+      {
+        id: ENGINE_ID,
+        supports: { platform: ["win32"] },
+        capabilities: mutagenCapabilities,
+        defaultFor: { platform: ["win32"], bindMountPerformance: ["slow"] },
+      },
+    ],
+  },
   entry: "./src/index.ts",
 });
 
@@ -423,31 +433,31 @@ export const plugin = definePlugin({
   manifest,
   fileSyncEngines: new Map([[ENGINE_ID, { make: layerForContext }]]),
   doctorChecks: [fileSyncCheck],
+  hostMaintainers: [makeMutagenDaemonMaintainer()],
 });
 
 export {
   type FakeMutagenClient,
+  MUTAGEN_FAKE_SENTINELS,
   type MutagenClient,
   type MutagenCreateArgs,
   type MutagenSessionRecord,
-  MUTAGEN_FAKE_SENTINELS,
   makeFakeMutagenClient,
   makeUnavailableMutagenClient,
   toFileSyncSessionInfo,
 } from "./mutagen-client.ts";
+export {
+  type MutagenProcessClientOptions,
+  type PreparedWindowsMutagenProcessClientOptions,
+  WINDOWS_LANDO_DOCKER_HOST,
+  makeMutagenProcessClient,
+  makePreparedWindowsMutagenProcessClient,
+} from "./mutagen-process-client.ts";
 
 export {
-  MUTAGEN_NAME_MAX,
-  isValidMutagenSessionName,
-  mutagenSessionName,
-  mutagenSessionNameFromParts,
-  mutagenSessionRef,
-} from "./session-name.ts";
-
-export {
+  type InstalledMutagenStatus,
   MUTAGEN_TOOL_MANIFEST,
   MUTAGEN_TOOL_VERSION,
-  type InstalledMutagenStatus,
   type ProvisionMutagenInput,
   mutagenAgentInstallPath,
   mutagenHostInstallName,
@@ -456,14 +466,13 @@ export {
   provisionMutagen,
   readInstalledMutagenStatus,
 } from "./provision.ts";
-
 export {
-  type MutagenProcessClientOptions,
-  type PreparedWindowsMutagenProcessClientOptions,
-  WINDOWS_LANDO_DOCKER_HOST,
-  makeMutagenProcessClient,
-  makePreparedWindowsMutagenProcessClient,
-} from "./mutagen-process-client.ts";
+  MUTAGEN_NAME_MAX,
+  isValidMutagenSessionName,
+  mutagenSessionName,
+  mutagenSessionNameFromParts,
+  mutagenSessionRef,
+} from "./session-name.ts";
 
 export {
   type PreparedWindowsMutagenAppClientOptions,

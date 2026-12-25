@@ -2,13 +2,269 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LandofileShape } from "@lando/sdk/schema";
+import { encodeCommandResult } from "@lando/sdk/command-result";
+import { ConfigLintResult, type ConfigLintViolation, LandofileShape } from "@lando/sdk/schema";
+import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
-import { violationsFromSchema } from "../src/lint-violations.ts";
 import { lintLandofile, mergeLintFindings } from "../src/lint.ts";
+import { violationsFromSchema } from "../src/lint-violations.ts";
 import { validationErrorFromCause } from "../src/validation.ts";
 
 const TOOLING_TASK_EXPECTATION = "Expected false, a non-empty command string, or a tooling task object";
+
+test.each([
+  ["    - FOO", 0, "environment.bare-entry", "FOO={{ env.FOO }}"],
+  ["    - FOO-BAR", 0, "environment.bare-entry", "FOO-BAR="],
+  ["    - constructor", 0, "environment.bare-entry", "constructor="],
+  ["    - __proto__=x", 0, "environment.reserved-name", "KEY=value"],
+  ["    - =value", 0, "environment.empty-name", "KEY=value"],
+  ['    "": value', "", "environment.empty-name", "KEY: value"],
+  ["    FOO: null", "FOO", "environment.null-value", 'FOO: ""'],
+  ['    "EXAMPLE=": value', "EXAMPLE=", "environment.equals-in-name", "Rename the key without ="],
+] as const)("merges located environment diagnostics for #2194: %s", async (value, key, reason, fix) => {
+  for (const [prefix, path] of [
+    ["tooling:\n  task:\n    cmd: echo ok\n    env:", ["tooling", "task", "env"]],
+    ["services:\n  web:\n    environment:", ["services", "web", "environment"]],
+  ] as const) {
+    const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${prefix}\n  ${value}\n` });
+    expect(result.violations).toEqual([
+      expect.objectContaining({
+        path: [...path, key],
+        rule: "landofile.validation",
+        reason,
+        suggestion: expect.stringContaining(fix),
+        scopes: ["fragment", "effective"],
+      }),
+    ]);
+  }
+});
+
+test("merges a null environment defect through an authored override", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml": "name: lint-parity\nservices:\n  web:\n    environment: !override\n      FOO: null\n",
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      reason: "environment.null-value",
+      path: ["services", "web", "environment", "FOO"],
+      suggestion: expect.stringContaining('FOO: ""'),
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+test("reports dockerfileInline as one key.renamed finding", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      "name: lint-parity\nservices:\n  web:\n    type: compose\n    image: alpine\n    build:\n      dockerfileInline: FROM alpine\n",
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.validation",
+      path: ["services", "web", "build", "dockerfileInline"],
+      reason: "key.renamed",
+      suggestion: "Rename dockerfileInline to dockerfile_inline.",
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+test("reports an unknown build key as build.unsupported-key once", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      "name: lint-parity\nservices:\n  web:\n    type: compose\n    image: alpine\n    build:\n      typoBuildKey: FROM alpine\n",
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.validation",
+      path: ["services", "web", "build", "typoBuildKey"],
+      reason: "build.unsupported-key",
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+const producer = [
+  "    sourceKind: bundled",
+  '    packageName: "@lando/recipe-demo"',
+  "    recipeId: demo",
+  "    manifestVersion: 1.0.0",
+  `    contentDigest: "sha256:${"a".repeat(64)}"`,
+].join("\n");
+const provenance = (id: string) =>
+  `recipe:\n  id: ${id}\n  version: 1.0.0\n  producer: !override\n${producer}\n  options: {}\n`;
+
+const lintLayers = async (layers: Readonly<Record<string, string>>) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-lint-layers-"));
+  try {
+    for (const [file, yaml] of Object.entries(layers)) await writeFile(join(cwd, file), yaml);
+    return { cwd, result: await Effect.runPromise(lintLandofile({ cwd })) };
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+};
+
+test("serializes a deduplicated lint finding with its repair", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml": "name: lint-parity\nservices:\n  web:\n    environment: [FOO]\n",
+  });
+  const json = await Effect.runPromise(
+    encodeCommandResult({
+      command: "app:config:lint",
+      resultSchema: ConfigLintResult,
+      outcome: { _tag: "success", value: result },
+      redactor: createRedactor("secrets", { values: [] }),
+    }),
+  );
+  expect(JSON.parse(json)).toMatchObject({
+    ok: true,
+    result: {
+      valid: false,
+      violations: [
+        expect.objectContaining({
+          rule: "landofile.validation",
+          reason: "environment.bare-entry",
+          path: ["services", "web", "environment", 0],
+          scopes: ["fragment", "effective"],
+          suggestion: expect.stringContaining("FOO={{ env.FOO }}"),
+        }),
+      ],
+    },
+  });
+});
+
+test("keeps an independent sibling failure next to an invalid environment entry", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      'name: lint-parity\ntooling:\n  task:\n    cmd: echo ok\n    env:\n      - BROKEN\n      - "GOOD={{ env.LANDO_TEST_UNSET_VALUE }}"\n',
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({ rule: "landofile.validation", path: ["tooling", "task", "env", 0] }),
+    expect.objectContaining({
+      rule: "landofile.load",
+      reason: "ConfigExpressionError",
+      path: ["tooling", "task", "env", "GOOD"],
+    }),
+  ]);
+});
+
+test("reports a nested deprecation notice defect once in both scopes", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml": [
+      "name: lint-parity",
+      "tooling:",
+      "  old:",
+      "    cmd: echo old",
+      "    deprecated:",
+      '      since: "4.2.0"',
+      '      removeIn: "4.2.0"',
+      "      note: Use new instead.",
+      "",
+    ].join("\n"),
+  });
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      path: ["tooling", "old", "deprecated"],
+      message: "removeIn must be a later release than since.",
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+test("accepts a tooling notice versioned in the app's own release line", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      "name: lint-parity\ntooling:\n  old:\n    cmd: echo old\n    deprecated:\n      since: 1.2.0\n      note: Use new instead.\n",
+  });
+  expect(result).toMatchObject({ valid: true, violations: [] });
+});
+
+test("checks recipe provenance in a local layer after applying !override", async () => {
+  const base = `name: lint-parity\nrecipe:\n  id: demo\n  version: 1.0.0\n  producer:\n${producer}\n  options: {}\n`;
+  const valid = await lintLayers({ ".lando.yml": base, ".lando.local.yml": provenance("!override demo") });
+  expect(valid.result).toMatchObject({ valid: true, violations: [] });
+
+  const invalid = await lintLayers({ ".lando.yml": base, ".lando.local.yml": provenance("!override other") });
+  expect(invalid.result.violations).toEqual([
+    expect.objectContaining({
+      path: ["recipe", "producer", "recipeId"],
+      message: 'Recipe provenance id "other" disagrees with producer.recipeId "demo".',
+      scopes: ["fragment", "effective"],
+      source: expect.objectContaining({ file: join(invalid.cwd, ".lando.local.yml"), layer: "local" }),
+    }),
+  ]);
+});
+
+test("lints recorded recipe option answers as plain data in both scopes (#3200)", async () => {
+  // Given
+  const options = [
+    "  options:",
+    '    braces: "{{ docs }}"',
+    '    home: "${HOME}/site"',
+    '    port: "$PORT"',
+    '    list: ["{{ docs }}", 1]',
+  ].join("\n");
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: 1.0.0\n  producer:\n${producer}\n${options}\n`,
+  });
+  // Then
+  expect(result).toMatchObject({ valid: true, violations: [] });
+});
+
+test("checks recipe provenance identity beside expression-shaped recorded text in both scopes", async () => {
+  // Given
+  const mismatched = producer
+    .replace('packageName: "@lando/recipe-demo"', 'packageName: "{{ docs }}"')
+    .replace("recipeId: demo", "recipeId: other");
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: 1.0.0\n  producer:\n${mismatched}\n  options:\n    site: "{{ docs }}"\n`,
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      path: ["recipe", "producer", "recipeId"],
+      message: 'Recipe provenance id "demo" disagrees with producer.recipeId "other".',
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
+
+test("offers no expression repair for a malformed value under the inert recipe block", async () => {
+  // Given
+  const mismatched = producer.replace("manifestVersion: 1.0.0", 'manifestVersion: "{{ app.name }}"');
+  // When
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nrecipe:\n  id: demo\n  version: $VERSION\n  producer:\n${mismatched}\n  options: {}\n`,
+  });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({ path: ["recipe", "version"], scopes: ["fragment", "effective"] }),
+    expect.objectContaining({
+      path: ["recipe", "producer", "manifestVersion"],
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+  expect(result.violations.map((violation) => violation.suggestion)).toEqual([undefined, undefined]);
+});
+
+test("reads bare $NAME as text and reports a typed field once with the host-value repair (#3201)", async () => {
+  // Given
+  const services = "services:\n  web:\n    type: nginx\n    init: $INIT\n    command: echo $HOME";
+  // When
+  const { result } = await lintLayers({ ".lando.yml": `name: lint-parity\n${services}\n` });
+  // Then
+  expect(result.violations).toEqual([
+    expect.objectContaining({
+      rule: "landofile.validation",
+      path: ["services", "web", "init"],
+      suggestion:
+        'Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.',
+      scopes: ["fragment", "effective"],
+    }),
+  ]);
+});
 
 test.each([
   [
@@ -31,7 +287,7 @@ test.each([
     ["services", "api", "healthcheck"],
     "Healthcheck command must not be empty; use healthcheck: false to disable the probe.",
   ],
-  ["services:\n  api:\n    primary: maybe", ["services", "api", "primary"], "Expected boolean"],
+  ["services:\n  api:\n    allowOverride: maybe", ["services", "api", "allowOverride"], "Expected boolean"],
   ["services:\n  web: nginx", ["services", "web"], "Expected object"],
   [
     "services:\n  api:\n    mounts:\n      - type: invalid\n        source: data\n        target: /data",
@@ -77,6 +333,11 @@ test.each([
     ["services", "api", "mounts", 0, "size"],
     'Remove the unknown key "size"; it is not part of the canonical Landofile schema.',
   ],
+  [
+    "services:\n  web:\n    type: nginx\n    artifact: nginx:latest",
+    ["services", "web", "artifact"],
+    'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.',
+  ],
 ] as const)("merges suggestions for an unchanged defect from %s", async (yaml, path, suggestion) => {
   // Given
   const cwd = await mkdtemp(join(tmpdir(), "lando-lint-suggestion-"));
@@ -106,12 +367,14 @@ test("merges a missing required key reported by both issue-conversion paths", ()
   const effective = validationErrorFromCause(".lando.yml", parsed, decoded.failure).issues;
   const findings = mergeLintFindings([
     ...fragment.map((issue) => ({ ...issue, scopes: ["fragment"] as const })),
-    ...effective.map((issue) => ({
-      ...issue,
-      rule: "landofile.validation",
-      severity: "error" as const,
-      scopes: ["effective"] as const,
-    })),
+    ...effective.map(
+      (issue): ConfigLintViolation => ({
+        ...issue,
+        rule: "landofile.validation",
+        severity: "error",
+        scopes: ["effective"],
+      }),
+    ),
   ]);
   // Then
   expect(findings).toEqual([

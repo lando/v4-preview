@@ -78,8 +78,9 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
 
   describe("labels", () => {
     test("map form canonicalizes", () => {
-      expect(decodeService({ labels: { "com.example.tier": "web" } }).labels).toEqual({
+      expect(decodeService({ labels: { "com.example.tier": "web", ratio: 1e-7 } }).labels).toEqual({
         "com.example.tier": "web",
+        ratio: "0.0000001",
       });
     });
 
@@ -104,9 +105,9 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
     });
   });
 
-  describe("dependsOn", () => {
+  describe("depends_on", () => {
     test("string list canonicalizes to structured entries", () => {
-      expect(decodeService({ dependsOn: ["database", "cache"] }).dependsOn).toEqual([
+      expect(decodeService({ depends_on: ["database", "cache"] }).depends_on).toEqual([
         { service: "database" },
         { service: "cache" },
       ]);
@@ -115,17 +116,17 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
     test("condition-map form canonicalizes, preserving condition/required/restart", () => {
       expect(
         decodeService({
-          dependsOn: {
+          depends_on: {
             database: { condition: "service_healthy", required: false, restart: true },
           },
-        }).dependsOn,
+        }).depends_on,
       ).toEqual([{ service: "database", condition: "service_healthy", required: false, restart: true }]);
     });
 
     test.each(["service_started", "service_healthy", "service_completed_successfully"] as const)(
       "condition-map accepts %s",
       (condition) => {
-        expect(decodeService({ dependsOn: { database: { condition } } }).dependsOn).toEqual([
+        expect(decodeService({ depends_on: { database: { condition } } }).depends_on).toEqual([
           { service: "database", condition },
         ]);
       },
@@ -133,42 +134,42 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
 
     test("condition-map rejects an entry without condition", () => {
       expect(
-        Result.isFailure(Schema.decodeUnknownResult(ServiceConfig)({ dependsOn: { database: {} } })),
+        Result.isFailure(Schema.decodeUnknownResult(ServiceConfig)({ depends_on: { database: {} } })),
       ).toBe(true);
     });
 
     test("encoding a non-bare dependency defaults its condition", () => {
       expect(
-        Schema.encodeSync(ServiceConfig)({ dependsOn: [{ service: "database", required: false }] }),
+        Schema.encodeSync(ServiceConfig)({ depends_on: [{ service: "database", required: false }] }),
       ).toEqual({
-        dependsOn: { database: { condition: "service_started", required: false } },
+        depends_on: { database: { condition: "service_started", required: false } },
       });
     });
 
     test("reserved __proto__ map key is rejected on decode", () => {
       expectReservedKeyRejection(
         Schema.decodeUnknownResult(ServiceConfig)({
-          dependsOn: reservedKeyRecord({ condition: "service_started" }),
+          depends_on: reservedKeyRecord({ condition: "service_started" }),
         }),
       );
     });
 
     test("reserved __proto__ service is rejected on dependency-map encode", () => {
       const result = Schema.encodeResult(ServiceConfig)({
-        dependsOn: [{ service: "__proto__", condition: "service_healthy" }],
+        depends_on: [{ service: "__proto__", condition: "service_healthy" }],
       });
       expect(Result.isFailure(result)).toBe(true);
       if (Result.isFailure(result)) expect(String(result.failure)).toContain("__proto__");
     });
   });
 
-  describe("envFile", () => {
+  describe("env_file", () => {
     test("string form canonicalizes to a list", () => {
-      expect(decodeService({ envFile: "./.env" }).envFile).toEqual(["./.env"]);
+      expect(decodeService({ env_file: "./.env" }).env_file).toEqual(["./.env"]);
     });
 
     test("list form is preserved", () => {
-      expect(decodeService({ envFile: ["./.env", "./.env.local"] }).envFile).toEqual([
+      expect(decodeService({ env_file: ["./.env", "./.env.local"] }).env_file).toEqual([
         "./.env",
         "./.env.local",
       ]);
@@ -186,7 +187,19 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
     };
 
     // When
-    const decoded = decodeService(input);
+    const decoded = decodeService({
+      ports: [{ target: 80, host_ip: "127.0.0.1", app_protocol: "http" }],
+      volumes: [
+        {
+          type: "volume",
+          source: "data",
+          target: "/var/lib/data",
+          read_only: true,
+          volume: { subpath: "app" },
+        },
+        { type: "bind", source: "./src", target: "/app", read_only: true, bind: { create_host_path: false } },
+      ],
+    });
 
     // Then
     expect(decoded).toEqual(input);
@@ -197,35 +210,23 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
       expect(decodeAuthored({ expose: ["3000-3001", 9229] }).expose).toEqual([3000, 3001, 9229]);
     });
 
-    test("working_dir decodes to workingDirectory", () => {
-      expect(decodeAuthored({ working_dir: "/app" }).workingDirectory).toBe(PortablePath.make("/app"));
+    test("working_dir decodes to working_dir", () => {
+      expect(decodeAuthored({ working_dir: "/app" }).working_dir).toBe(PortablePath.make("/app"));
     });
 
-    test("workingDirectory wins over working_dir when both present", () => {
-      expect(decodeAuthored({ working_dir: "/compose", workingDirectory: "/lando" }).workingDirectory).toBe(
-        PortablePath.make("/lando"),
-      );
-    });
-
-    test("depends_on string-list decodes to structured dependsOn", () => {
-      expect(decodeAuthored({ depends_on: ["database"] }).dependsOn).toEqual([{ service: "database" }]);
+    test("depends_on string-list decodes to structured depends_on", () => {
+      expect(decodeAuthored({ depends_on: ["database"] }).depends_on).toEqual([{ service: "database" }]);
     });
 
     test("depends_on condition-map decodes and preserves condition", () => {
       expect(
         decodeAuthored({ depends_on: { database: { condition: "service_completed_successfully" } } })
-          .dependsOn,
+          .depends_on,
       ).toEqual([{ service: "database", condition: "service_completed_successfully" }]);
     });
 
-    test("dependsOn wins over depends_on when both present", () => {
-      expect(decodeAuthored({ depends_on: ["compose"], dependsOn: ["lando"] }).dependsOn).toEqual([
-        { service: "lando" },
-      ]);
-    });
-
-    test("env_file decodes to envFile", () => {
-      expect(decodeAuthored({ env_file: ["./.env"] }).envFile).toEqual(["./.env"]);
+    test("env_file decodes to env_file", () => {
+      expect(decodeAuthored({ env_file: ["./.env"] }).env_file).toEqual(["./.env"]);
     });
   });
 
@@ -261,7 +262,7 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
   });
 
   describe("ServiceConfigInput public schema", () => {
-    test("build schema publishes only the accepted exclusive families", () => {
+    test("build schema publishes the context shorthand and one object with both key families", () => {
       const schema = getJsonSchema("ServiceConfigInput");
       const definitions = isRecord(schema) && isRecord(schema.$defs) ? schema.$defs : {};
       const serviceConfigInput = definitions.ServiceConfigInput;
@@ -272,22 +273,38 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
           : undefined;
       const properties = rootProperties ?? definitionProperties ?? {};
       const build = properties.build;
-      const branches = isRecord(build) && Array.isArray(build.oneOf) ? build.oneOf : [];
+      const branches = isRecord(build) && Array.isArray(build.anyOf) ? build.anyOf : [];
       const objectBranches = branches.filter(
         (branch): branch is Readonly<Record<string, unknown>> => isRecord(branch) && branch.type === "object",
       );
       const propertySets = objectBranches
-        .map((branch) => (isRecord(branch.properties) ? Object.keys(branch.properties).sort() : []))
+        .map((branch) =>
+          isRecord(branch.properties)
+            ? Object.entries(branch.properties)
+                .filter(([, field]) => !isRecord(field) || !isRecord(field.not))
+                .map(([key]) => key)
+                .sort()
+            : [],
+        )
         .sort((left, right) => left.join(",").localeCompare(right.join(",")));
 
-      expect(branches).toHaveLength(3);
+      expect(branches).toHaveLength(2);
       expect(objectBranches.every((branch) => branch.additionalProperties === false)).toBe(true);
       expect(propertySets).toEqual([
-        ["app", "artifact"],
-        ["args", "context", "dockerfile", "dockerfileInline", "dockerfile_inline", "target"],
+        [
+          "app",
+          "args",
+          "artifact",
+          "context",
+          "dockerfile",
+          "dockerfile_inline",
+          "prepare",
+          "secrets",
+          "target",
+        ],
       ]);
       expect(JSON.stringify(build)).not.toContain("no_cache");
-      expect(JSON.stringify(build)).not.toContain('"^x-"');
+      expect(objectBranches.every((branch) => branch.patternProperties === undefined)).toBe(true);
     });
 
     test("contains canonical keys and Compose aliases", () => {
@@ -300,14 +317,7 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
       const properties = schema.properties ?? schema.$defs?.ServiceConfigInput?.properties ?? {};
 
       expect(Object.keys(properties)).toEqual(
-        expect.arrayContaining([
-          "workingDirectory",
-          "envFile",
-          "dependsOn",
-          "working_dir",
-          "env_file",
-          "depends_on",
-        ]),
+        expect.arrayContaining(["working_dir", "env_file", "depends_on"]),
       );
     });
 

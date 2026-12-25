@@ -2,7 +2,7 @@
 id: task-events
 provider: test
 timeout: 60000
-tags: [beta, docs, landofile, events, tooling]
+tags: [docs, landofile, events, tooling]
 ---
 
 # Run steps before and after a tooling task
@@ -15,10 +15,10 @@ and its event steps run on the host because they use `service: ":host"`.
 
 ```yaml
 name: task-events-demo
+primary: web
 services:
   web:
     type: "node:22"
-    primary: true
 tooling:
   build:
     service: ":host"
@@ -34,16 +34,31 @@ events:
       service: ":host"
 ```
 
-From that directory, refresh the command cache after adding the task, then run it:
+From that directory, run the task:
 
 ```sh
-lando app:cache:refresh
 lando build
 ```
 
 Check that the messages appear in this order: `before build`, `build step one`,
 `build step two`, then `after build`. Lando runs `pre-build`, the task's own steps,
 and `post-build` in that fixed order.
+
+A `cmd` step without a `service:` runs in the task's own service, including
+one picked by a flag on this invocation. If the task has no task-level service
+or runs on `:host`, the step uses the app's primary service instead. To run
+an event step on the host, always set `service: ":host"` on that step.
+
+Earlier Lando 4 versions always used the app's primary service for bare
+bracket commands. To keep that behavior, name your primary service explicitly
+on the event step.
+
+A container step in `pre-<task>` or `post-<task>` starts its service when that
+service is stopped, the same way the task's own steps do: Lando starts that
+service and the services it depends on, then runs the step. Services it starts
+appear in the task result's `started` list, alongside any the task's own steps
+started. Other event steps, such as `pre-start` or `post-stop`, never start a
+service.
 
 Each `events.<name>` step list replaces its inherited list across Landofile layers, just like tooling `cmds`. A step's `service` is an execution target, not a merge identity. Set `[]` to clear inherited steps. See [Override a list in a local layer](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
 
@@ -84,9 +99,28 @@ events:
     - command: app:lint
 ```
 
-`task: lint` is an inline invocation. Lando runs `lint`'s steps right there and does not fire `pre-lint` or `post-lint`.
+`task: lint` is an inline invocation. Lando runs `lint`'s steps right there and does not fire `pre-lint` or `post-lint`. A `task:` step can also set `vars:`; a value it sets wins over the task's own var of the same name, and when that var is computed with `sh`, the command never runs. See [Compute a value with a shell command](../tooling/flags-and-args.mdx#compute-a-value-with-a-shell-command).
 
 `command: app:lint` re-enters the top-level command path, exactly as if you had typed `lando lint`. That fires `pre-lint` and `post-lint` too.
+
+Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself approves it:
+
+```yaml
+events:
+  post-start:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and tells you to add it. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
+
+`command:` runs in the current Lando process. Nested commands and SDK calls can
+reuse that process's app mutation lock, subject to their admission and event
+recursion checks. A shell step that starts a child `lando` needs a separate lock;
+it cannot borrow its parent's ownership. Recognized parent ownership causes an
+immediate refusal, while other contention uses the normal bounded wait. Run a
+separate mutation after the parent finishes.
 
 Pass declared inputs by name. Positional `order` controls the argument sequence,
 not the order of keys in your Landofile:
@@ -114,7 +148,7 @@ the positional delimiter for named event and MCP inputs, so a leading hyphen
 stays part of the value. Tasks without declared flags or args keep raw arguments
 unchanged.
 
-Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. Nesting is also capped at 16 active event frames; exceeding that limit produces
+Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. The same goes for a lifecycle command that would run the event it's in, such as `command: app:restart` in `post-start`: a restart starts the app, which runs `post-start` again. Nesting is also capped at 16 active event frames; exceeding that limit produces
 `LandofileEventInvocationDepthError`. Use `task:` when you want to reuse another
 task's steps without firing its own events.
 
@@ -140,7 +174,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="bracketed-run" render>
     <Step name="scaffold">
       <UseFixture name="bracketed-build" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-build">
       <Run command="lando build" />
@@ -154,7 +188,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
   <Scenario id="post-failure-is-fatal" render={false} reason="Regression coverage: a failing post-task step fails the run with a tagged error">
     <Step name="scaffold-post-failure">
       <UseFixture name="post-build-fails" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-build-with-failing-post">
       <Run command="lando build --format=json" expectExit={1} />
@@ -165,10 +199,36 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
     </Step>
   </Scenario>
 
+  <Scenario id="flag-selected-brackets" render={false} reason="Bare task brackets follow the caller's selected service instead of the primary service">
+    <Step name="scaffold">
+      <UseFixture name="flag-selected-brackets" />
+    </Step>
+    <Step name="start-only-worker">
+      <Verify command="lando start -s worker --format=json" expect={{ stdout: { regex: "\"servicesStayedDown\":\\s*\\[\\s*\"web\"\\s*\\]" } }} />
+      <Verify command="lando build --target worker --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"worker\"[\\s\\S]*echo before[\\s\\S]*echo body[\\s\\S]*echo after" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="bracket-starts-target" render={false} reason="A post-task container step starts its stopped service and reports it as started">
+    <Step name="scaffold">
+      <UseFixture name="bracket-starts-target" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="run-build-on-stopped-app">
+      <Verify command="lando build --format=json" expect={{ stdout: { regex: "\"started\":\\s*\\[\\s*\"worker\"\\s*\\]" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="failed-body-skips-post" render={false} reason="Regression coverage: a non-zero task body keeps its exit code and skips post-task steps">
     <Step name="scaffold-body-failure">
       <UseFixture name="build-body-fails" />
-      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:trust --format=json" />
     </Step>
     <Step name="run-failing-build">
       <Run command="lando build" expectExit={3} />
@@ -200,7 +260,7 @@ Typo'd `pre-buidl`? Lint and `lando start` both ask `Did you mean "pre-build"?`.
     </Step>
     <Step name="refresh-unknown-event">
       <Run command="lando app:cache:refresh --format=json" expectExit={1} />
-      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.pre-deploy" }} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"events\",\\s*\"pre-deploy\"\\s*\\]" }} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "pre-build" }} />
     </Step>
     <Step name="cleanup-unknown-event">

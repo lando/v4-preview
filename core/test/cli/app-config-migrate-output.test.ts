@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { Schema } from "effect";
-
 import type { RecipeProducer } from "@lando/sdk/schema";
+import { Schema } from "effect";
 import {
   type AppConfigMigrateResult,
   AppConfigMigrateResultSchema,
@@ -79,6 +78,28 @@ describe("AppConfigMigrateResultSchema", () => {
     expect(decoded.status).toBe("partial");
     expect(decoded.edges).toHaveLength(2);
     expect<unknown>(decoded.edges[1]?.hunks[0]?.reason).toBe("site-taken-over");
+  });
+
+  it("omits target when no recipe target resolved", () => {
+    const result: AppConfigMigrateResult = {
+      mode: "dry-run",
+      status: "blocked",
+      landofilePath: "/app/.lando.yml",
+      blocked: {
+        reason: "programmatic-landofile",
+        detail: "TypeScript is opaque; never executed.",
+        remediation: "Restore canonical YAML.",
+      },
+      edges: [],
+      next: "",
+    };
+
+    const encoded = Schema.encodeSync(AppConfigMigrateResultSchema)(result);
+    expect("target" in encoded).toBe(false);
+    const decoded = Schema.decodeUnknownSync(AppConfigMigrateResultSchema)(
+      JSON.parse(JSON.stringify(encoded)),
+    );
+    expect("target" in decoded).toBe(false);
   });
 });
 
@@ -203,6 +224,25 @@ describe("renderAppConfigMigrateResult", () => {
     expect(text).toContain("Re-init or upgrade provenance to an object with a producer.");
     expect(text).toContain("Fix provenance, then re-run migrate.");
     expect(text).not.toContain("run `lando start`");
+  });
+
+  it("omits Target lines when no recipe target resolved", () => {
+    const text = renderAppConfigMigrateResult({
+      mode: "dry-run",
+      status: "blocked",
+      landofilePath: "/app/.lando.yml",
+      blocked: {
+        reason: "programmatic-landofile",
+        detail: "TypeScript is opaque; never executed.",
+        remediation: "Restore canonical YAML.",
+      },
+      edges: [],
+      next: "",
+    });
+
+    expect(text.split("\n")[0]).toBe("Landofile: /app/.lando.yml");
+    expect(text).not.toContain("Target:");
+    expect(text).not.toContain("Producer:");
   });
 
   it("renders no-op already-current without start", () => {

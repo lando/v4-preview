@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-
-import { Cause, Effect, Exit } from "effect";
+import { decode, encode } from "@lando/managed-file/codecs";
 
 import { ManagedFileError } from "@lando/sdk/errors";
-
-import { decode, encode, mergeManaged } from "@lando/managed-file/codecs";
+import { FileFormat, ManagedFile } from "@lando/sdk/schema";
+import { Cause, Effect, Exit, Schema } from "effect";
 
 const run = <A>(effect: Effect.Effect<A, ManagedFileError>): Promise<A> => Effect.runPromise(effect);
 
@@ -40,7 +39,27 @@ describe("managed-file codecs — encode", () => {
   });
 
   test("env quotes values that carry whitespace or structural characters", async () => {
-    expect(await run(encode("env", { MSG: "hello world", EMPTY: "" }))).toBe('MSG="hello world"\nEMPTY=""\n');
+    expect(await run(encode("env", { MSG: "hello world", EMPTY: "" }))).toBe(
+      "MSG='hello world'\nEMPTY=\"\"\n",
+    );
+  });
+
+  test.each([
+    ["two words", "A='two words'"],
+    ["a#b", "A='a#b'"],
+    ['a"b', "A='a\"b'"],
+    ["a'b", 'A="a\'b"'],
+    ["$HOME", "A='$HOME'"],
+    ["${NAME}", "A='${NAME}'"],
+    ["a\\b", "A='a\\b'"],
+    ["a=b", "A=a=b"],
+    ["a\nb", 'A="a\\nb"'],
+    ["a\tb", "A='a\tb'"],
+    ["a'b\"c$d", 'A="a\'b\\"c\\$d"'],
+  ])("env quotes %p as %p and decodes it back", async (value, expected) => {
+    const text = await run(encode("env", { A: value }));
+    expect(text).toBe(`${expected}\n`);
+    expect(await run(decode("env", text))).toEqual({ A: value });
   });
 
   test.each(["MY-KEY", "my.key", "1KEY", "has space"])(
@@ -62,18 +81,6 @@ describe("managed-file codecs — encode", () => {
     );
   });
 
-  test("toml is declared but deferred to 4.x", async () => {
-    const error = await failure(encode("toml", { a: 1 }));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("4.x");
-  });
-
-  test("ini is declared but deferred to 4.x", async () => {
-    const error = await failure(encode("ini", { a: 1 }));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("4.x");
-  });
-
   test("a non-emittable structured value fails with reason format", async () => {
     const error = await failure(encode("yaml", { bad: Number.POSITIVE_INFINITY }));
     expect(error.reason).toBe("format");
@@ -85,7 +92,7 @@ describe("managed-file codecs — encode", () => {
   });
 
   test("encode carries the caller's operation onto the error", async () => {
-    const error = await failure(encode("toml", { a: 1 }, { operation: "apply" }));
+    const error = await failure(encode("text", { a: 1 }, { operation: "apply" }));
     expect(error.operation).toBe("apply");
   });
 });
@@ -133,27 +140,12 @@ describe("managed-file codecs — decode", () => {
     const error = await failure(decode("landofile", "name: *missing\n"));
     expect(error.reason).toBe("decode");
   });
-
-  test("toml decode is deferred to 4.x", async () => {
-    const error = await failure(decode("toml", "a = 1"));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("4.x");
-  });
 });
 
-describe("managed-file codecs — mergeManaged (keys-mode stub)", () => {
-  test.each(["env", "json", "yaml", "landofile"] as const)(
-    "%s keys-mode merge is deferred to 4.x",
-    async (format) => {
-      const error = await failure(mergeManaged(format, { a: 1 }, { b: 2 }, "# lando"));
-      expect(error.reason).toBe("format");
-      expect(error.remediation).toContain("4.x");
-    },
-  );
+test.each(["toml", "ini"])("rejects unsupported format %s at the schema boundary", (format) => {
+  expect(Schema.is(FileFormat)(format)).toBe(false);
+});
 
-  test("text keys-mode merge is also deferred to 4.x", async () => {
-    const error = await failure(mergeManaged("text", "existing", "owned", "# lando"));
-    expect(error.reason).toBe("format");
-    expect(error.remediation).toContain("4.x");
-  });
+test("rejects unsupported keys-mode merge at the schema boundary", () => {
+  expect(Schema.is(ManagedFile.fields.mode)("keys")).toBe(false);
 });

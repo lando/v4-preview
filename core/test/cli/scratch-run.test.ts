@@ -25,13 +25,9 @@ import {
   type ScratchAcquireInput,
   ScratchAppService,
 } from "@lando/core/services";
-import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
-import { DateTime, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
-
 import * as BunDataMover from "@lando/data-mover/service";
 import * as AppCacheService from "@lando/engine/cache/service";
 import { AGENT_CONTEXT_ENV_ALLOWLIST } from "@lando/engine/config/agent-env";
-import { StreamFrameSink, type StreamFrameSinkFrame } from "@lando/engine/operations/stream-frame-sink";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as ScratchRegistryLayer from "@lando/engine/scratch-app/registry";
 import { makeScratchRegistry } from "@lando/engine/scratch-app/registry";
@@ -46,33 +42,41 @@ import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import * as EnvSecretStore from "@lando/engine/services/secret-store";
+import { layerUnavailable } from "@lando/engine/subsystems/proxy/api";
+import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-import { ServiceExecError } from "@lando/sdk/errors";
+import { ScratchAppError, ServiceExecError } from "@lando/sdk/errors";
+import { StreamFrameSink, type StreamFrameSinkFrame } from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
 );
+
+import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { FinishCommandProgress } from "../../src/cli/command-progress.ts";
-import { appsScratchRunSpec } from "../../src/cli/command-specs/apps/scratch/run.ts";
+import { appsScratchRunSpec } from "../../src/cli/command-specs/apps-scratch.ts";
+import { scratchList } from "../../src/cli/commands/scratch.ts";
 import {
   type ScratchRunResult,
   defaultScratchRunDeps,
-  normalizeScratchRunArgvForParsing,
-  parseScratchRunArgv,
   scratchRun,
-  scratchRunHasCommandTail,
   scratchRunOptionsFromInput,
 } from "../../src/cli/commands/scratch-run.ts";
-import { scratchList } from "../../src/cli/commands/scratch.ts";
-import { resolveResultFormat } from "../../src/cli/format-flags.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
+import { TOOLBOX_IMAGE } from "../../src/recipes/builtin/toolbox/image.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { agentEnvConfigServiceLayer } from "./agent-env-test-config.ts";
@@ -83,20 +87,7 @@ const landofileRuntimeInputs = {
   ports: {
     resolveUserCacheRoot: () => process.env.LANDO_USER_CACHE_ROOT ?? tmpdir(),
     resolveUserIncludesDir: () => tmpdir(),
-    npmRecipeSource: {
-      resolve: (packageSpec) =>
-        Promise.resolve({
-          packageName: packageSpec,
-          version: "0.0.0",
-          dist: { tarball: "https://example.test/unused.tgz" },
-        }),
-    },
-    git: { clone: () => Promise.resolve({ commitSha: "unused" }) },
-    tarball: {
-      fetch: () => Promise.resolve(new Uint8Array()),
-      extract: () => Promise.resolve(),
-    },
-    publication: { publish: () => Promise.resolve() },
+    sources: {},
   },
   templates: { modules: BUNDLED_PLUGIN_MODULES },
 } satisfies LandofileRuntimeInputs;
@@ -111,6 +102,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -119,7 +111,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -130,6 +121,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
@@ -185,9 +178,8 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
       artifactPull: options.artifactPull ?? capabilities.artifactPull,
     },
     isAvailable: Effect.succeed(true),
-    planSetup: () => Effect.succeed({ providerId, changes: [] }),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true, message: "ready" }),
+    getStatus: Effect.succeed({ state: "running" as const, message: "ready" }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: (spec) =>
       Effect.sync(() => {
@@ -200,7 +192,8 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
       Effect.sync(() => {
         return { providerId, ref: spec.ref, digest: "sha256:source" };
       }),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: (plan, applyOptions) =>
       Effect.gen(function* () {
         recorded.appliedPlans.push(plan);
@@ -214,19 +207,17 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
         }
         return { changed: true };
       }),
-    start: () => die("start"),
-    stop: () => die("stop"),
     restart: () => die("restart"),
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: (target, destroyOptions) =>
+    bringDown: (target, destroyOptions) =>
       Effect.sync(() => {
-        const call = { app: String(target.app), volumes: destroyOptions.volumes };
+        const call = { app: String(target.app), volumes: destroyOptions.volumes === true };
         if (destroyOptions.removeState === false) options.stopCalls?.push(call);
         else recorded.destroyCalls.push(call);
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
-    removeObservedService: () => Effect.succeed({ kind: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: () => die("exec"),
     execStream: (target, spec) => {
       const record = Effect.sync(() => {
@@ -269,11 +260,19 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     snapshotVolume: () => die("snapshotVolume"),
     removeVolumeSnapshot: () => die("removeVolumeSnapshot"),
     restoreVolume: () => die("restoreVolume"),
-    locateVolume: () => die("locateVolume"),
+    locateVolume: ({ store }) =>
+      Effect.succeed({
+        coordinationKey: JSON.stringify(["endpoint:scratch-test", store]),
+        nativeName: store,
+        presence: "absent",
+      }),
     listVolumes: () => Effect.succeed([]),
+    volumeHolders: () => die("volumeHolders"),
     removeVolume: () => die("removeVolume"),
     copyToService: () => die("copyToService"),
     copyFromService: () => Stream.die("scratch run test provider should not call copyFromService"),
+    exportVolume: () => Stream.empty,
+    importVolume: () => Effect.void,
     exportArtifact: () => Stream.die("scratch run test provider should not call exportArtifact"),
     importArtifact: () => die("importArtifact"),
   });
@@ -286,18 +285,17 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
   const pathsLive = Layer.succeed(PathsService, makeLandoPaths());
   const registryLive = Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(provider.capabilities),
       select: () => Effect.succeed(provider),
     }),
   );
   const scratchDeps = Layer.mergeAll(
+    layerUnavailable,
+    stateStoreLayer,
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
+    stateStoreLayer,
     landofileServiceLayer,
     plannerLive,
     registryLive,
@@ -307,9 +305,11 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     EnvironmentValueResolverLayer.layer.pipe(
       Layer.provide(Layer.mergeAll(EnvSecretStore.layer, redactionLive)),
     ),
-    ScratchRegistryLayer.ScratchRegistry.layer,
+    ScratchRegistryLayer.ScratchRegistry.layer.pipe(Layer.provide(stateStoreLayer)),
     ScratchResourceScannerLayer.ScratchResourceScanner.layer,
-    ScratchInitAppPortLayer.layer,
+    ScratchInitAppPortLayer.layer.pipe(
+      Layer.provide(Layer.mergeAll(stateStoreLayer, PrivateFileAccessService.layer, BunProcessRunner.layer)),
+    ),
     BunDataMover.layer.pipe(
       Layer.provide(registryLive),
       Layer.provide(
@@ -334,7 +334,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     ),
     options.configLayer ?? LandoConfigService.layer,
     EnvSecretStore.layer,
-  ).pipe(Layer.provide(PrivateFileAccessService.layer));
+  ).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
 };
 
 const testSupportLayer = (): Layer.Layer<EventService | RedactionService> => {
@@ -359,13 +359,10 @@ const withTempProject = async <T>(run: (dir: string) => Promise<T>): Promise<T> 
     return await run(dir);
   } finally {
     process.chdir(previousCwd);
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousCacheRoot === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
     else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
     else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousConfRoot === undefined) delete process.env.LANDO_USER_CONF_ROOT;
     else process.env.LANDO_USER_CONF_ROOT = previousConfRoot;
     await rm(dir, { recursive: true, force: true });
@@ -375,18 +372,48 @@ const withTempProject = async <T>(run: (dir: string) => Promise<T>): Promise<T> 
   }
 };
 
-describe("parseScratchRunArgv", () => {
-  test("everything after -- passes verbatim as the command", () => {
-    const options = parseScratchRunArgv(["--", "echo", "ok", "--keep"]);
-    expect(options.command).toEqual(["echo", "ok", "--keep"]);
+describe("scratch run input", () => {
+  const optionsFor = (argv: ReadonlyArray<string>) =>
+    scratchRunOptionsFromInput(compiledCommandInputFromArgv("apps:scratch:run", argv));
+
+  test.each([
+    [[], ["composer", "install", "--no-dev"]],
+    [
+      ["node", "--version"],
+      ["node", "--version"],
+    ],
+  ])("scratch input prefers argv and otherwise consumes named command: %j", (argv, expected) => {
+    const options = scratchRunOptionsFromInput({
+      argv,
+      args: { command: ["composer", "install", "--no-dev"] },
+      flags: { from: "lamp" },
+    });
+    expect(options.command).toEqual(expected);
+    expect(options.from).toBe("lamp");
+  });
+
+  test.each([
+    ["everything after -- passes verbatim", ["--", "echo", "ok", "--keep"], ["echo", "ok", "--keep"]],
+    [
+      "the first bare token starts the command",
+      ["composer", "install", "--no-dev"],
+      ["composer", "install", "--no-dev"],
+    ],
+    ["declared flags after the command stay in it", ["echo", "--keep"], ["echo", "--keep"]],
+    [
+      "output flags after the command stay in it",
+      ["node", "--format=json", "-j", "--json"],
+      ["node", "--format=json", "-j", "--json"],
+    ],
+  ])("%s", (_name, argv, command) => {
+    const options = optionsFor(argv);
+    expect(options.command).toEqual(command);
     expect(options.keep).toBe(false);
     expect(options.mount).toBe(true);
-    expect(options.from).toBeUndefined();
-    expect(options.issues).toEqual([]);
   });
 
   test("parses lando flags before the command tail", () => {
-    const options = parseScratchRunArgv([
+    const options = optionsFor([
       "--from",
       "lamp",
       "--service",
@@ -409,109 +436,15 @@ describe("parseScratchRunArgv", () => {
     expect(options.command).toEqual(["tool", "--flag"]);
   });
 
-  test("the first bare token starts the command without --", () => {
-    const options = parseScratchRunArgv(["composer", "install", "--no-dev"]);
-    expect(options.command).toEqual(["composer", "install", "--no-dev"]);
-    expect(options.mount).toBe(true);
-  });
-
-  test("known lando flags after the first command token stay in the command", () => {
-    const options = parseScratchRunArgv(["echo", "--keep"]);
-    expect(options.command).toEqual(["echo", "--keep"]);
-    expect(options.keep).toBe(false);
-  });
-
-  test("a value flag with no value is an issue", () => {
-    const options = parseScratchRunArgv(["--from"]);
-    expect(options.issues.length).toBeGreaterThan(0);
-  });
-
-  test("scratchRunOptionsFromInput reads raw argv and the abort signal", () => {
+  test("reads the abort signal", () => {
     const controller = new AbortController();
     const options = scratchRunOptionsFromInput({
-      argv: ["--keep", "--", "true"],
-      flags: {},
-      args: {},
+      ...compiledCommandInputFromArgv("apps:scratch:run", ["--keep", "--", "true"]),
       signal: controller.signal,
     });
     expect(options.keep).toBe(true);
     expect(options.command).toEqual(["true"]);
     expect(options.signal).toBe(controller.signal);
-  });
-
-  test("scratchRunOptionsFromInput merges OCLIF structured flags with the command argv", () => {
-    const options = scratchRunOptionsFromInput({
-      argv: ["node", "--version"],
-      flags: {
-        from: "lamp",
-        service: "appserver",
-        "no-mount": true,
-        answer: ["php=8.3", "webroot=public"],
-        keep: true,
-      },
-      args: {},
-    });
-    expect(options.command).toEqual(["node", "--version"]);
-    expect(options.from).toBe("lamp");
-    expect(options.service).toBe("appserver");
-    expect(options.mount).toBe(false);
-    expect(options.keep).toBe(true);
-    expect(options.answers).toEqual({ php: "8.3", webroot: "public" });
-  });
-
-  test("normalizes bare command tails before OCLIF can parse tool flags", () => {
-    expect(normalizeScratchRunArgvForParsing(["node", "--version"])).toEqual(["--", "node", "--version"]);
-    expect(normalizeScratchRunArgvForParsing(["--from", "toolbox", "node", "--version"])).toEqual([
-      "--from",
-      "toolbox",
-      "--",
-      "node",
-      "--version",
-    ]);
-    expect(normalizeScratchRunArgvForParsing(["--keep", "--", "echo", "ok"])).toEqual([
-      "--keep",
-      "--",
-      "echo",
-      "ok",
-    ]);
-    expect(normalizeScratchRunArgvForParsing(["-v", "node", "--version"])).toEqual([
-      "--",
-      "-v",
-      "node",
-      "--version",
-    ]);
-    expect(normalizeScratchRunArgvForParsing(["--version", "node"])).toEqual(["--", "--version", "node"]);
-    expect(scratchRunHasCommandTail(["node", "--help"])).toBe(true);
-    expect(scratchRunHasCommandTail(["--help"])).toBe(false);
-    expect(scratchRunHasCommandTail(["--version"])).toBe(false);
-    expect(scratchRunHasCommandTail(["-v"])).toBe(false);
-  });
-
-  test("normalization protects tool output flags from universal result-format parsing", () => {
-    expect(
-      resolveResultFormat({ argv: normalizeScratchRunArgvForParsing(["node", "--format=json"]) }),
-    ).toEqual({
-      format: "text",
-      remainingArgv: ["--", "node", "--format=json"],
-      source: "default",
-    });
-    expect(resolveResultFormat({ argv: normalizeScratchRunArgvForParsing(["node", "--json"]) })).toEqual({
-      format: "text",
-      remainingArgv: ["--", "node", "--json"],
-      source: "default",
-    });
-    expect(resolveResultFormat({ argv: normalizeScratchRunArgvForParsing(["node", "-j"]) })).toEqual({
-      format: "text",
-      remainingArgv: ["--", "node", "-j"],
-      source: "default",
-    });
-    expect(
-      resolveResultFormat({ argv: normalizeScratchRunArgvForParsing(["--format", "json", "node"]) }),
-    ).toEqual({
-      format: "json",
-      remainingArgv: ["node"],
-      source: "format",
-    });
   });
 });
 
@@ -525,11 +458,11 @@ describe("scratchRun", () => {
           join(dir, ".lando.yml"),
           [
             "name: scratch-secret",
+            "primary: web",
             "services:",
             "  web:",
             "    type: compose",
             "    home: false",
-            "    primary: true",
             "    image: alpine:latest",
             "    environment:",
             "      TOKEN: '${secret:SCRATCH_TOKEN}'",
@@ -556,6 +489,7 @@ describe("scratchRun", () => {
         });
         expect(recorded.appliedPlans[0]?.services[ServiceName.make("web")]?.environment).toEqual({
           LANDO_HOST_IP: "host.lando.internal",
+          ...GIT_APP_MOUNT_TRUST,
           TOKEN: { _tag: "SecretRef", reference: "SCRATCH_TOKEN" },
         });
       } finally {
@@ -575,7 +509,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStdout: "ok\n", stopCalls })),
           Effect.provide(testSupportLayer()),
@@ -599,7 +532,10 @@ describe("scratchRun", () => {
 
       expect(recorded.destroyCalls).toHaveLength(1);
       expect(recorded.destroyCalls[0]?.app).toBe(String(plan.id));
-      expect(stopCalls).toEqual([{ app: String(plan.id), volumes: false }]);
+      expect(stopCalls).toEqual([
+        { app: String(plan.id), volumes: false },
+        { app: String(plan.id), volumes: true },
+      ]);
 
       const toolboxService = plan.services[Object.keys(plan.services)[0] as keyof typeof plan.services];
       const appBind = toolboxService === undefined ? undefined : serviceAppMount(toolboxService);
@@ -625,7 +561,6 @@ describe("scratchRun", () => {
           mount: false,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       const plan = recorded.appliedPlans[0];
@@ -643,11 +578,11 @@ describe("scratchRun", () => {
         join(dir, ".lando.yml"),
         [
           "name: scratch-build",
+          "primary: web",
           "services:",
           "  web:",
           "    type: compose",
           "    home: false",
-          "    primary: true",
           "    build:",
           "      context: .",
           "      dockerfile: Dockerfile",
@@ -672,6 +607,7 @@ describe("scratchRun", () => {
       expect(recorded.appliedPlans[0]?.services[ServiceName.make("web")]?.artifact).toEqual({
         kind: "ref",
         ref: "web:built",
+        origin: "build",
       });
     });
   });
@@ -685,7 +621,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execExitCode: 7 })),
           Effect.provide(testSupportLayer()),
@@ -707,7 +642,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(Exit.isFailure(exit)).toBe(true);
@@ -733,7 +667,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: true,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
       );
       expect(Exit.isFailure(exit)).toBe(true);
@@ -747,6 +680,64 @@ describe("scratchRun", () => {
     });
   });
 
+  test("--keep does not detach when exec emits output but never reports its exit", async () => {
+    await withTempProject(async () => {
+      const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
+      const privateArg = "private-scratch-argv";
+      const partialOutput = "partial command output";
+      const layer = makeHarnessLayer(recorded, {
+        execStream: () => Stream.make({ kind: "stdout", chunk: new TextEncoder().encode(partialOutput) }),
+      });
+      const failure = await Effect.runPromise(
+        scratchRun({ command: ["echo", privateArg], mount: true, keep: true, answers: {} }).pipe(
+          Effect.provide(layer),
+          Effect.provide(testSupportLayer()),
+          Effect.flip,
+        ),
+      );
+
+      if (!(failure instanceof ScratchAppError) || !(failure.cause instanceof ServiceExecError))
+        throw new TypeError("expected scratch failure with its exec cause");
+      expect(failure.remediation).toBe(failure.cause.remediation);
+      expect(JSON.stringify(failure)).not.toContain(privateArg);
+      expect(JSON.stringify(failure)).not.toContain(partialOutput);
+      expect(recorded.execCalls).toHaveLength(1);
+      expect(recorded.destroyCalls).toHaveLength(1);
+      const summaries = await Effect.runPromise(
+        scratchList().pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
+      );
+      expect(summaries).toEqual([]);
+    });
+  });
+
+  test("a stopped scratch reports scratch recovery rather than the provider's app-start advice", async () => {
+    await withTempProject(async () => {
+      const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
+      const providerError = new ServiceExecError({
+        providerId,
+        operation: "exec",
+        service: "toolbox",
+        message: "The service is not running.",
+        remediation: "Run `lando start` and retry.",
+      });
+      const layer = makeHarnessLayer(recorded, { execStream: () => Stream.fail(providerError) });
+
+      const failure = await Effect.runPromise(
+        scratchRun({ command: ["true"], mount: true, keep: false, answers: {} }).pipe(
+          Effect.provide(layer),
+          Effect.provide(testSupportLayer()),
+          Effect.flip,
+        ),
+      );
+
+      if (!(failure instanceof ScratchAppError)) throw new TypeError("expected scratch execution failure");
+      expect(failure.remediation).toContain("lando run --");
+      expect(failure.remediation).not.toContain("lando start");
+      expect(failure.cause).toBe(providerError);
+      expect(recorded.destroyCalls).toHaveLength(1);
+    });
+  });
+
   test("an empty command fails before any scratch is acquired", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
@@ -756,7 +747,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(Exit.isFailure(exit)).toBe(true);
@@ -777,7 +767,6 @@ describe("scratchRun", () => {
           mount: true,
           keep: true,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
       );
       expect(result.kept).toBe(true);
@@ -812,7 +801,6 @@ describe("scratchRun", () => {
               mount: true,
               keep: false,
               answers: {},
-              issues: [],
               hostIo: "cli",
             }).pipe(
               Effect.provide(layer),
@@ -835,7 +823,7 @@ describe("scratchRun", () => {
     });
   });
 
-  test("acquire input carries the recipe source, answers, cwd mount, and foreground lifetime", async () => {
+  test("acquire input carries the recipe source, answers, recipe.ts trust, cwd mount, and foreground lifetime", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const captured: ScratchAcquireInput[] = [];
@@ -847,7 +835,8 @@ describe("scratchRun", () => {
             mount: true,
             keep: false,
             answers: { name: "toolbox" },
-            issues: [],
+            recipeTsConsent: "granted",
+            nonInteractive: true,
           },
           {
             ...defaultScratchRunDeps,
@@ -862,8 +851,9 @@ describe("scratchRun", () => {
       expect(captured[0]?.source).toEqual({ kind: "recipe", ref: "toolbox" });
       expect(captured[0]?.isolate).toBe("cwd");
       expect(captured[0]?.detached).toBe(false);
-      expect(captured[0]?.mountCwd).toEqual({});
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
       expect(captured[0]?.answers).toEqual({ name: "toolbox" });
+      expect(captured[0]).toMatchObject({ recipeTsConsent: "granted", nonInteractive: true });
     });
   });
 
@@ -878,7 +868,6 @@ describe("scratchRun", () => {
             mount: false,
             keep: false,
             answers: {},
-            issues: [],
           },
           {
             ...defaultScratchRunDeps,
@@ -890,7 +879,7 @@ describe("scratchRun", () => {
         ).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
       );
       expect(captured[0]?.isolate).toBe("baked");
-      expect(captured[0]?.mountCwd).toBeUndefined();
+      expect(captured[0]?.cwdMountTarget).toBeUndefined();
     });
   });
 
@@ -904,7 +893,6 @@ describe("scratchRun", () => {
             mount: true,
             keep: false,
             answers: {},
-            issues: [],
           },
           defaultScratchRunDeps,
         ).pipe(Effect.provide(makeHarnessLayer(recorded)), Effect.provide(testSupportLayer())),
@@ -935,7 +923,7 @@ describe("scratch run cleanup and warm repeats", () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const layer = makeHarnessLayer(recorded, { execStdout: "ok\n" });
       const result = await Effect.runPromise(
-        scratchRun({ command: ["echo", "ok"], mount: true, keep: true, answers: {}, issues: [] }).pipe(
+        scratchRun({ command: ["echo", "ok"], mount: true, keep: true, answers: {} }).pipe(
           Effect.provide(layer),
           Effect.provide(testSupportLayer()),
         ),
@@ -952,7 +940,11 @@ describe("scratch run cleanup and warm repeats", () => {
 
       // Losing the registry entry (a wiped cache) turns the kept scratch into an
       // orphan whose cache dir and provider resources gc --prune then reaps.
-      await Effect.runPromise(makeScratchRegistry(ownerOnlyFileAccess).remove(result.scratchId));
+      await Effect.runPromise(
+        makeScratchRegistry(makeStateStore({ privateFileAccess: ownerOnlyFileAccess })).remove(
+          result.scratchId,
+        ),
+      );
       const gc = await Effect.runPromise(
         Effect.flatMap(ScratchAppService, (service) => service.gc({ prune: true })).pipe(
           Effect.provide(layer),
@@ -984,7 +976,6 @@ describe("scratch run cleanup and warm repeats", () => {
               mount: true,
               keep: false,
               answers: {},
-              issues: [],
             }).pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
           );
           yield* Effect.promise(() => ready.promise);
@@ -1003,7 +994,7 @@ describe("scratch run cleanup and warm repeats", () => {
     });
   });
 
-  test("repeated toolbox runs acquire and destroy a fresh scratch with content-addressed build inputs and no warm pool", async () => {
+  test("repeated toolbox runs acquire and destroy a fresh scratch on the same pinned image and no warm pool", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const layer = makeHarnessLayer(recorded, { artifactBuild: true, execStdout: "ok\n" });
@@ -1012,7 +1003,6 @@ describe("scratch run cleanup and warm repeats", () => {
         mount: true,
         keep: false,
         answers: {},
-        issues: [],
       } as const;
 
       const first = await Effect.runPromise(
@@ -1032,10 +1022,11 @@ describe("scratch run cleanup and warm repeats", () => {
 
       expect(recorded.destroyCalls).toHaveLength(2);
 
-      // Identical resolved image build inputs across runs — content-addressed recipe render.
+      // Identical resolved service inputs across runs; the toolbox has no image build steps,
+      // so it runs its pinned published image.
       const firstInputs = serviceBuildInputs(firstPlan);
       expect(serviceBuildInputs(secondPlan)).toEqual(firstInputs);
-      expect(firstInputs.artifact).toEqual({ kind: "ref", ref: "toolbox:built" });
+      expect(firstInputs.artifact).toEqual({ kind: "ref", ref: TOOLBOX_IMAGE });
 
       const afterRuns = await Effect.runPromise(
         scratchList().pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
@@ -1059,7 +1050,7 @@ describe("scratch run cleanup and warm repeats", () => {
     });
   });
 
-  test("repeated toolbox runs reuse cached build results while preserving fresh scratch isolation", async () => {
+  test("repeated toolbox runs never build an image while preserving fresh scratch isolation", async () => {
     await withTempProject(async () => {
       const buildCalls: string[] = [];
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
@@ -1072,14 +1063,18 @@ describe("scratch run cleanup and warm repeats", () => {
       const supportLayer = layer.pipe(Layer.provide(testSupportLayer()));
       await Effect.runPromise(
         Effect.gen(function* () {
-          const options = { command: ["echo", "ok"], mount: true, keep: false, answers: {}, issues: [] };
+          const options = { command: ["echo", "ok"], mount: true, keep: false, answers: {} };
           const first = yield* scratchRun(options);
           const second = yield* scratchRun(options);
           expect(first.scratchId).not.toBe(second.scratchId);
         }).pipe(Effect.provide(supportLayer)),
       );
 
-      expect(buildCalls).toEqual(["toolbox"]);
+      expect(buildCalls).toEqual([]);
+      expect(recorded.appliedPlans.map((plan) => Object.values(plan.services)[0]?.artifact)).toEqual([
+        { kind: "ref", ref: TOOLBOX_IMAGE, digest: "sha256:source" },
+        { kind: "ref", ref: TOOLBOX_IMAGE, digest: "sha256:source" },
+      ]);
       expect(recorded.appliedPlans).toHaveLength(2);
       expect(String(recorded.appliedPlans[0]?.id)).not.toBe(String(recorded.appliedPlans[1]?.id));
       expect(recorded.appliedPlans[0]?.root).not.toBe(recorded.appliedPlans[1]?.root);
@@ -1107,7 +1102,7 @@ describe("scratch run rendering", () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const chunks: string[] = [];
       await Effect.runPromise(
-        scratchRun({ command: ["echo", "ok"], mount: false, keep: false, answers: {}, issues: [] }).pipe(
+        scratchRun({ command: ["echo", "ok"], mount: false, keep: false, answers: {} }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStdout: "ok\n" })),
           Effect.provide(testSupportLayer()),
           Effect.provideService(StreamFrameSink, {
@@ -1134,7 +1129,6 @@ describe("scratch run rendering", () => {
           mount: false,
           keep: true,
           answers: {},
-          issues: [],
           hostIo: "cli",
         }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStdout: "ok\n" })),
@@ -1163,7 +1157,7 @@ describe("scratch run rendering", () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const frames: StreamFrameSinkFrame[] = [];
       await Effect.runPromise(
-        scratchRun({ command: ["true"], mount: false, keep: false, answers: {}, issues: [] }).pipe(
+        scratchRun({ command: ["true"], mount: false, keep: false, answers: {} }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStderr: "warn\n" })),
           Effect.provide(testSupportLayer()),
           Effect.provideService(StreamFrameSink, {
@@ -1182,7 +1176,7 @@ describe("scratch run rendering", () => {
     });
   });
 
-  test("live JSON emits tool frames and one terminal result without a human kept notice", async () => {
+  test("live JSON streams lifecycle events and tool output before one terminal result", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const io = createBufferedRendererIO();
@@ -1194,9 +1188,9 @@ describe("scratch run rendering", () => {
           : appsScratchRunSpec.streamingMode;
       await runWithRendererHandling(
         appsScratchRunSpec.run({
-          argv: ["--no-mount", "--keep", "--", "cat"],
+          argv: ["cat"],
           hostIo: "cli",
-          flags: { format: "json" },
+          flags: { format: "json", "no-mount": true, keep: true },
         }),
         {
           runtime: makeHarnessLayer(recorded, { execStdout: "piped-in\n", execStderr: "warn\n" }).pipe(
@@ -1216,10 +1210,31 @@ describe("scratch run rendering", () => {
         .trim()
         .split("\n")
         .map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
-      expect(frames).toHaveLength(3);
-      expect(frames[0]).toMatchObject({ _tag: "stdout", chunk: "piped-in\n" });
-      expect(frames[1]).toMatchObject({ _tag: "stderr", chunk: "warn\n" });
-      expect(frames[2]).toMatchObject({ _tag: "result", envelope: { result: { kept: true } } });
+      // Lifecycle events and live chunks each have their own order; only the terminal result follows both.
+      expect(frames.filter((frame) => frame._tag === "event").map((frame) => frame.event)).toEqual([
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
+        "task.tree.start",
+        "task.start",
+        "pre-build",
+        "post-build",
+        "task.complete",
+        "task.tree.complete",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
+      ]);
+      expect(frames.filter((frame) => frame._tag !== "event")).toMatchObject([
+        { _tag: "stdout", chunk: "piped-in\n" },
+        { _tag: "stderr", chunk: "warn\n" },
+        { _tag: "result", envelope: { result: { kept: true } } },
+      ]);
+      expect(frames.at(-1)?._tag).toBe("result");
       expect(io.stderr()).toBe("");
     });
   });
@@ -1234,7 +1249,6 @@ describe("scratch run rendering", () => {
           mount: true,
           keep: false,
           answers: {},
-          issues: [],
         }).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStderr: "warn\n" })),
           Effect.provide(testSupportLayer()),
@@ -1277,7 +1291,6 @@ describe("scratch run agent env forwarding", () => {
     mount: true,
     keep: false,
     answers: {},
-    issues: [],
   };
 
   test("forwards present agent markers from the host env into the scratch exec", async () => {
@@ -1414,7 +1427,6 @@ describe("readScratchLandofile", () => {
           mount: true,
           keep: true,
           answers: {},
-          issues: [],
         }).pipe(Effect.provide(layer), Effect.provide(testSupportLayer())),
       );
       const landofile = await Effect.runPromise(
@@ -1478,7 +1490,6 @@ describe("scratch run streaming spec", () => {
         mount: false,
         keep: false,
         answers: {},
-        issues: [],
         hostIo: "cli",
       }).pipe(
         Effect.provide(layer),
@@ -1527,7 +1538,6 @@ describe("scratch run streaming spec", () => {
           mount: false,
           keep: false,
           answers: {},
-          issues: [],
           hostIo: "cli",
         }).pipe(
           Effect.provide(makeHarnessLayer(recorded)),
@@ -1591,7 +1601,6 @@ describe("scratch run streaming spec", () => {
               mount: false,
               keep: false,
               answers: {},
-              issues: [],
               hostIo: "cli",
               tty: true,
               signal: controller.signal,
@@ -1761,8 +1770,8 @@ describe("scratch run streaming spec", () => {
         const result = await Effect.runPromise(
           appsScratchRunSpec
             .run({
-              argv: ["--no-mount", "--", "cat"],
-              flags: { format: scenario.format },
+              argv: ["cat"],
+              flags: { format: scenario.format, "no-mount": true },
               rendererMode: scenario.rendererMode,
               ...(scenario.cli ? { hostIo: "cli" } : {}),
               ...("nonInteractive" in scenario ? { interaction: "non-interactive" } : {}),
@@ -1800,6 +1809,69 @@ describe("scratch run streaming spec", () => {
         if (stdoutDescriptor === undefined) Reflect.deleteProperty(process.stdout, "isTTY");
         else Object.defineProperty(process.stdout, "isTTY", stdoutDescriptor);
         input.destroy();
+      }
+    });
+  });
+
+  test("#2947 honors injected CliInvocation.io for piped and interactive stdin without probing or mutating process.stdin", async () => {
+    await withTempProject(async () => {
+      let rawSet = false;
+      const processStdin = Object.assign(new PassThrough(), {
+        isTTY: true,
+        setRawMode: () => {
+          rawSet = true;
+        },
+      });
+      const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+      if (stdinDescriptor === undefined) throw new TypeError("missing stdin descriptor");
+      Object.defineProperty(process, "stdin", { configurable: true, value: processStdin });
+      try {
+        for (const scenario of [
+          { stdinIsTTY: false, stdoutIsTTY: true, stdin: "injected-piped\n", expectedTty: false },
+          { stdinIsTTY: true, stdoutIsTTY: true, stdin: "injected-tty\n", expectedTty: true },
+        ] as const) {
+          const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
+          const layer = makeHarnessLayer(recorded, {
+            execStream: (_target, spec) =>
+              Stream.unwrap(
+                Effect.promise(async () => {
+                  let received = "";
+                  if (spec.stdinStream !== undefined)
+                    for await (const bytes of spec.stdinStream) received += new TextDecoder().decode(bytes);
+                  return Stream.fromIterable<ExecChunk>([
+                    { kind: "stdout", chunk: new TextEncoder().encode(received) },
+                    { exitCode: 0 },
+                  ]);
+                }),
+              ),
+          });
+          const io = createBufferedRendererIO({
+            stdinIsTTY: scenario.stdinIsTTY,
+            stdoutIsTTY: scenario.stdoutIsTTY,
+            stdin: scenario.stdin,
+          });
+          const invocation = { ...processInvocationContext(), io };
+          const result = await Effect.runPromise(
+            appsScratchRunSpec
+              .run({
+                argv: ["cat"],
+                flags: { "no-mount": true },
+                hostIo: "cli",
+              })
+              .pipe(
+                Effect.provide(layer),
+                Effect.provide(testSupportLayer()),
+                Effect.provideService(CliInvocation, invocation),
+              ),
+          );
+          expect(result.stdout).toBe(scenario.stdin);
+          expect(recorded.execCalls[0]?.tty === true).toBe(scenario.expectedTty);
+          expect(recorded.execCalls[0]?.stdinStream).toBe(io.stdin);
+        }
+        expect(rawSet).toBe(false);
+      } finally {
+        Object.defineProperty(process, "stdin", stdinDescriptor);
+        processStdin.destroy();
       }
     });
   });

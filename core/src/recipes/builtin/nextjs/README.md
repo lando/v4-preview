@@ -6,7 +6,7 @@ your choice as an environment hint; you still install and configure that helper.
 
 ## Host prerequisites
 
-- Lando v4 alpha install with `provider-lando` or `provider-docker`.
+- Lando v4 install with `provider-lando` or `provider-docker`.
 
 ## Init contract
 
@@ -19,14 +19,15 @@ your choice as an environment hint; you still install and configure that helper.
 
 ## Generated services
 
-- `web`: `node:lts` or `node:22` (prompt: `node`), exposes Next.js's default
+- `web`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`), exposes Next.js's default
   port 3000. `NEXTAUTH_PROVIDER` env hint captures the picked Auth helper.
 - `database`: `postgres` or `mariadb` (omitted when prompt `database` is
   `none`).
 
 ## Generated tooling
 
-- `lando next ...`: Next.js CLI through `npx next`.
+- `lando next ...`: the project's installed Next.js CLI, run through the
+  project's package manager. It never downloads Next.js.
 - `lando npm ...`: npm inside the web service.
 - `lando nextjs-scaffold`: `create-next-app@16.4.0` inside the web service
   (empty TypeScript App Router template: ESLint, no Tailwind, no `src/`,
@@ -38,10 +39,10 @@ your choice as an environment hint; you still install and configure that helper.
   path. If `npm install` fails, generated sources stay; fix the npm error and
   run `lando npm install`.
 
-## Alpha limitations
+## Limitations
 
 - Auth picker (`nextauth`, `clerk`, `none`) sets only the
   `NEXTAUTH_PROVIDER` environment hint. Install and configure the chosen helper
   through the generated tooling.
-- A dedicated Next.js service type with first-class build presets is deferred
-  to Beta.
+- There is no dedicated Next.js service type; the recipe uses the bundled
+  Node service type selected by the `node` option, with no build presets.

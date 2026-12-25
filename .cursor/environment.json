@@ -1,5 +1,5 @@
 {
-  "name": "Lando v4 (core4)",
+  "name": "Lando v4 Preview",
   "user": "ubuntu",
   "install": "bash .cursor/install.sh"
 }

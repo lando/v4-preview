@@ -1,13 +1,13 @@
-import { Effect, Schema } from "effect";
-
 import { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { type AbsolutePath, PluginStateLockOptions } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 import { withAdvisoryLockUsing } from "./lock.ts";
 import { resolveStatePath } from "./paths.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
+import { PluginStateWriter, type StateWriterOptions } from "./writer.ts";
 
 export type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 
@@ -21,6 +21,7 @@ export const makePluginStateStore = (
   store: StateStoreShape,
   pluginStateRoot: AbsolutePath,
   privateFileAccess: PrivateFileAccess,
+  options: StateWriterOptions = {},
 ): PluginStateStore => {
   const open: PluginStateStore["open"] = (spec) => {
     if ("root" in spec && stateRootPathOf(spec.root) !== pluginStateRoot) {
@@ -33,7 +34,10 @@ export const makePluginStateStore = (
         }),
       );
     }
-    return store.open({ ...spec, root: { path: pluginStateRoot } });
+    const bucket = store.open({ ...spec, root: { path: pluginStateRoot } });
+    return options.writer === undefined
+      ? bucket
+      : Effect.provideService(bucket, PluginStateWriter, options.writer);
   };
 
   const withLock: PluginStateStore["withLock"] = (key, body, options) => {
@@ -50,12 +54,11 @@ export const makePluginStateStore = (
 
     return resolveStatePath({ path: pluginStateRoot }, "locks", key, "plugin-lock").pipe(
       Effect.flatMap(({ file }) =>
-        withAdvisoryLockUsing(privateFileAccess, { expireLiveOwner: false })(
-          file,
-          "plugin-lock",
-          body,
-          options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs },
-        ),
+        withAdvisoryLockUsing(privateFileAccess)(file, "plugin-lock", body, {
+          ...(options?.wait === undefined ? {} : { wait: options.wait }),
+          ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+          ...(options?.resource === undefined ? {} : { resource: options.resource }),
+        }),
       ),
     );
   };

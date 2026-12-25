@@ -1,0 +1,39 @@
+name: app-lifecycle-stop-order
+router:
+  enabled: false
+services:
+  left:
+    type: "node:22"
+    command:
+      - node
+      - stop-probe.mjs
+      - left
+    stop_grace_period: 30s
+    readiness: test -f /app/.stop-probe/left.ready
+  right:
+    type: "node:22"
+    command:
+      - node
+      - stop-probe.mjs
+      - right
+    stop_grace_period: 30s
+    readiness: test -f /app/.stop-probe/right.ready
+  web:
+    type: "node:22"
+    command:
+      - node
+      - stop-probe.mjs
+      - web
+    stop_grace_period: 30s
+    readiness: test -f /app/.stop-probe/web.ready
+    depends_on:
+      db:
+        condition: service_started
+  db:
+    type: "node:22"
+    command:
+      - node
+      - stop-probe.mjs
+      - db
+    stop_grace_period: 30s
+    readiness: test -f /app/.stop-probe/db.ready

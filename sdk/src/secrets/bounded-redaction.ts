@@ -1,5 +1,5 @@
 import { LOG_LINE_TRUNCATED_MARKER } from "../log-follow/marker.ts";
-import type { LiteralMatcher } from "./literal-matcher.ts";
+import { type LiteralMatcher, isRedactionTokenBoundaryUnit } from "./literal-matcher.ts";
 
 const CHUNK_CODE_UNITS = 1_024;
 const SEGMENT_CODE_UNITS = 64 * 1_024;
@@ -63,21 +63,36 @@ export const retainWithinBytes = (text: string, maxBytes: number): string | unde
   return builder.append(text) ? builder.finish() : undefined;
 };
 
+// `String.prototype.replace` hands a replacer `(match, ...groups, offset, input)`.
+// The declared catalog type stops at the groups, so assert the arity once here
+// instead of forcing every replacer to accept an offset and the whole input.
+type ReplaceCallback = (substring: string, ...args: ReadonlyArray<string | number>) => string;
+
 const appendReplacement = (
   builder: BoundedStringBuilder,
   replacement: BoundedPatternReplacement["replace"],
   match: RegExpExecArray,
 ): boolean => {
   if (typeof replacement === "string") return builder.append(replacement);
-  const groups = match.slice(1).map((group) => group ?? "");
-  return builder.append(replacement(match[0], ...groups));
+  // Captured groups pass through untouched: an unmatched optional group is
+  // `undefined` at runtime, exactly as `String.replace` hands it to a replacer.
+  const replacer = replacement as ReplaceCallback;
+  return builder.append(replacer(match[0], ...match.slice(1), match.index, match.input));
 };
 
 /** Mask overlapping occurrence unions, widening partial sentinel intersections. */
 export const replaceLiteralMatchesBounded = (
   text: string,
   matcher: LiteralMatcher,
-  { replacement, maxBytes }: { readonly replacement: string; readonly maxBytes: number },
+  {
+    replacement,
+    maxBytes,
+    onReplacement,
+  }: {
+    readonly replacement: string;
+    readonly maxBytes: number;
+    readonly onReplacement?: (start: number, end: number) => void;
+  },
 ): string | undefined => {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return undefined;
   let builder: BoundedStringBuilder | undefined;
@@ -90,7 +105,15 @@ export const replaceLiteralMatchesBounded = (
     while (marker !== -1 && marker < index) {
       marker = text.indexOf(LOG_LINE_TRUNCATED_MARKER, marker + LOG_LINE_TRUNCATED_MARKER.length);
     }
-    let end = matcher.matchAt(text, index, marker).end;
+    let end = matcher.matchAt(text, index, {
+      marker,
+      leftBoundary:
+        isRedactionTokenBoundaryUnit(index === 0 ? undefined : text.charCodeAt(index - 1)) &&
+        !text.endsWith(replacement, index),
+      rightBoundary: (end) =>
+        isRedactionTokenBoundaryUnit(end === text.length ? undefined : text.charCodeAt(end)) &&
+        !text.startsWith(replacement, end),
+    }).end;
     if (end === index) continue;
     while (sentinel !== -1 && sentinel + replacement.length <= index) {
       sentinel = text.indexOf(replacement, sentinel + replacement.length);
@@ -110,6 +133,7 @@ export const replaceLiteralMatchesBounded = (
     }
     builder ??= new BoundedStringBuilder(maxBytes);
     if (unionStart !== -1) {
+      onReplacement?.(unionStart, unionEnd);
       if (!builder.append(text.slice(copiedUntil, unionStart)) || !builder.append(replacement)) {
         return undefined;
       }
@@ -121,6 +145,7 @@ export const replaceLiteralMatchesBounded = (
   if (builder === undefined) {
     return maxBytes === Number.MAX_SAFE_INTEGER ? text : retainWithinBytes(text, maxBytes);
   }
+  onReplacement?.(unionStart, unionEnd);
   return builder.append(text.slice(copiedUntil, unionStart)) &&
     builder.append(replacement) &&
     builder.append(text.slice(unionEnd))
@@ -149,4 +174,33 @@ export const replacePatternsBounded = (
     result = builder.finish();
   }
   return result;
+};
+
+/** One masked range, in ascending, non-overlapping order. */
+export interface BoundedSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly replacement: string;
+}
+
+/**
+ * Apply pre-computed spans under a byte budget. The result is exactly what the
+ * unbounded renderer would produce when it fits, and `undefined` otherwise, so
+ * a bounded caller either gets identical masking or fails closed.
+ */
+export const replaceSpansBounded = (
+  text: string,
+  spans: readonly BoundedSpan[],
+  maxBytes: number,
+): string | undefined => {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return undefined;
+  const builder = new BoundedStringBuilder(maxBytes);
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor && !builder.append(text.slice(cursor, span.start))) return undefined;
+    if (!builder.append(span.replacement)) return undefined;
+    cursor = span.end;
+  }
+  if (cursor < text.length && !builder.append(text.slice(cursor))) return undefined;
+  return builder.finish();
 };

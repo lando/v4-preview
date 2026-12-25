@@ -18,14 +18,6 @@ export const PromptType = Schema.Literals([
 ]);
 export type PromptType = typeof PromptType.Type;
 
-/** Dynamic-choices source — run a canonical Lando command and parse its stdout into choices. */
-export const ChoicesFrom = Schema.Struct({
-  command: Schema.String,
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
-  parse: Schema.Literals(["json", "lines"]),
-});
-export type ChoicesFrom = typeof ChoicesFrom.Type;
-
 /** Prompt choice — bare value or labeled object. */
 export const PromptChoice = Schema.Union([
   Schema.String,
@@ -39,13 +31,42 @@ export const PromptChoice = Schema.Union([
 ]);
 export type PromptChoice = typeof PromptChoice.Type;
 
-/** Prompt validation — per-type validator keys. */
-export const PromptValidate = Schema.Struct({
+const scalarValidationFields = {
   pattern: Schema.optionalKey(Schema.String),
-  message: Schema.optionalKey(Schema.String),
+  minLength: Schema.optionalKey(Schema.Number.annotate({ description: "Minimum string length." })),
+  maxLength: Schema.optionalKey(Schema.Number.annotate({ description: "Maximum string length." })),
   min: Schema.optionalKey(Schema.Number),
   max: Schema.optionalKey(Schema.Number),
+  integer: Schema.optionalKey(Schema.Boolean.annotate({ description: "Require an integer number." })),
+};
+
+/** Prompt validation — per-type validator keys. */
+export const PromptValidate = Schema.Struct({
+  ...scalarValidationFields,
+  optional: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Allow omission from a prompt batch when unanswered; interactive blank omits only without a default.",
+    }),
+  ),
+  message: Schema.optionalKey(Schema.String),
   exists: Schema.optionalKey(Schema.Boolean),
+  valueType: Schema.optionalKey(
+    Schema.Literals(["string", "number", "boolean", "choice", "array"]).annotate({
+      description:
+        "Typed value semantics independent of the presentation control; omission preserves legacy coercion.",
+    }),
+  ),
+  minItems: Schema.optionalKey(Schema.Number.annotate({ description: "Minimum array element count." })),
+  maxItems: Schema.optionalKey(Schema.Number.annotate({ description: "Maximum array element count." })),
+  items: Schema.optionalKey(
+    Schema.Struct({
+      ...scalarValidationFields,
+      valueType: Schema.Literals(["string", "number", "boolean"]).annotate({
+        description: "Scalar array element type.",
+      }),
+    }).annotate({ description: "Element coercion and constraints for arrays without enumerated choices." }),
+  ),
 });
 export type PromptValidate = typeof PromptValidate.Type;
 
@@ -63,10 +84,9 @@ export const PromptSpec = Schema.Struct({
   name: Schema.String,
   type: PromptType,
   message: Schema.String,
-  default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  default: Schema.optionalKey(PromptAnswer),
   validate: Schema.optionalKey(PromptValidate),
   choices: Schema.optionalKey(Schema.Array(PromptChoice)),
-  choicesFrom: Schema.optionalKey(ChoicesFrom),
 });
 export type PromptSpec = typeof PromptSpec.Type;
 
@@ -93,6 +113,4 @@ export interface PromptBatchOptions {
   readonly mode?: PromptMode;
   /** Working directory used for `path`-type resolution. */
   readonly cwd?: string;
-  /** Command ids allowed for dynamic `choicesFrom` prompts. */
-  readonly runs?: ReadonlyArray<string>;
 }

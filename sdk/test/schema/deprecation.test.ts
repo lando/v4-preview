@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-import { SchemaAST as AST, Result, Schema } from "effect";
-
 import { DeprecationUsedEvent, LandoEvent } from "@lando/sdk/events";
 import {
   DeprecationNotice,
@@ -15,6 +12,7 @@ import {
   renderSchemaReferenceMarkdown,
   structuralDeprecationKey,
 } from "@lando/sdk/schema";
+import { SchemaAST as AST, Effect, Result, Schema } from "effect";
 
 const decode = (input: unknown) => Schema.decodeUnknownResult(DeprecationNotice)(input);
 
@@ -56,16 +54,18 @@ describe("DeprecationNotice", () => {
     );
   });
 
-  test("rejects patch, same-release, and past removeIn releases", () => {
-    expect(decode({ since: "4.2.0", removeIn: "4.2.1", note: "Use something else." })._tag).toBe("Failure");
-    expect(decode({ since: "4.2.0", removeIn: "4.2.0", note: "Use something else." })._tag).toBe("Failure");
-    expect(decode({ since: "4.2.0", removeIn: "4.1.0", note: "Use something else." })._tag).toBe("Failure");
+  test.each(["4.2.0", "4.1.0"])("rejects removeIn %s when it is not later than since", (removeIn) => {
+    const result = decode({ since: "4.2.0", removeIn, note: "Use something else." });
+    if (Result.isSuccess(result)) throw new TypeError("Expected an invalid removal schedule");
+    expect(result.failure.message).toContain("removeIn must be a later release than since.");
   });
 
-  test("requires removeIn for notices older than the active 4.x line", () => {
-    expect(decode({ since: "3.21.0", note: "Use something else." })._tag).toBe("Failure");
-    expect(decode({ since: "4.0.0", note: "Use something else." })._tag).toBe("Failure");
-    expect(decode({ since: "4.2.0", note: "Use something else." })._tag).toBe("Success");
+  test.each(["1.2.0", "3.21.0", "4.0.0", "4.2.0"])("accepts an unscheduled notice since %s", (since) => {
+    expect(decode({ since, note: "Use something else." })._tag).toBe("Success");
+  });
+
+  test("accepts a later patch removal in the author's version space", () => {
+    expect(decode({ since: "1.2.0", removeIn: "1.2.5", note: "Use something else." })._tag).toBe("Success");
   });
 
   test("publishes JSON Schema through the registry", () => {
@@ -243,7 +243,7 @@ describe("schema deprecation annotations", () => {
     expect(jsonSchema.properties?.oldValues?.items?.deprecated).toBe(true);
     expect(jsonSchema.properties?.oldValues?.items?.["x-deprecation"]).toEqual(notice);
     expect(markdown).toContain(
-      "| `oldValues` | Yes | `array` | — | — | — | — | Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead. |",
+      "| `oldValues` | Yes | `array` | — | — | — | — | Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field |",
     );
   });
 
@@ -266,7 +266,7 @@ describe("schema deprecation annotations", () => {
     expect(jsonSchema.properties?.oldField?.["x-deprecation"]).toEqual(notice);
     expect(jsonSchema.properties?.newField?.deprecated).toBeUndefined();
     expect(markdown).toContain(
-      "| `oldField` | No | `string` | — | — | — | — | Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead. |",
+      "| `oldField` | No | `string` | — | — | — | — | Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field |",
     );
   });
 
@@ -414,17 +414,65 @@ describe("schema deprecation annotations", () => {
     expect(markdown).toContain(
       "| Field | Required | Type | Description | Default | Accepted values | Examples | Deprecation |",
     );
-    expect(markdown).toContain("| `newField` | Yes | `string` | a string | — | — | — | — |");
+    expect(markdown).toContain("| `newField` | Yes | `string` | — | — | — | — | — |");
+  });
+
+  test("lists exhaustive literal choices, not one branch of an open union", () => {
+    const finite = Schema.Literals(["small", "large"]);
+    const mixed = Schema.Union([Schema.Literal(false), Schema.String]);
+    const markdown = renderSchemaReferenceMarkdown(
+      "Choices",
+      Schema.Struct({ finite, mixed, optional: Schema.optionalKey(finite) }),
+    );
+    expect(markdown).toContain("| `finite` | Yes | `string` | — | — | `small`, `large` |");
+    expect(markdown).toContain("| `mixed` | Yes | `boolean`, `string` | — | — | — |");
+    expect(markdown).toContain("| `optional` | No | `string` | — | — | `small`, `large` |");
+
+    expect(renderSchemaReferenceMarkdown("Mixed", mixed)).toContain("| `boolean`, `string` | — | — | — |");
+    expect(renderSchemaReferenceMarkdown("Finite", finite)).toContain(
+      "| `string` | — | `small`, `large` | — |",
+    );
+  });
+
+  test("retains literal alternatives beside a boolean branch without listing plain boolean fields", () => {
+    const schema = Schema.Struct({
+      mixed: Schema.Union([Schema.Boolean, Schema.Literal("auto")]),
+      plain: Schema.Boolean,
+    });
+    const markdown = renderSchemaReferenceMarkdown("BooleanChoices", schema);
+    expect(markdown).toContain("| `mixed` | Yes | `boolean`, `string` | — | — | `true`, `false`, `auto` |");
+    expect(markdown).toContain("| `plain` | Yes | `boolean` | — | — | — |");
+  });
+
+  test("retains finite choices alongside a forbidden field in an object union", () => {
+    const schema = Schema.Union([
+      Schema.Struct({ mode: Schema.Literals(["small", "large"]) }),
+      Schema.Struct({ mode: Schema.optionalKey(Schema.Never) }),
+    ]);
+    const markdown = renderSchemaReferenceMarkdown("OptionalChoices", schema);
+    expect(markdown).toContain("| `mode` | No | `string` | — | — | `small`, `large` |");
+  });
+
+  test("retains a literal alongside impossible branches in the published artifact", () => {
+    const schema = Schema.Struct({ value: Schema.Literal(true) });
+    const markdown = renderSchemaReferenceMarkdown("ImpossibleChoices", schema, {
+      jsonSchema: {
+        type: "object",
+        properties: { value: { anyOf: [{ const: true }, { not: {} }, false] } },
+        required: ["value"],
+      },
+    });
+    expect(markdown).toContain("| `value` | Yes | `boolean` | — | — | `true` |");
   });
 
   test("renders generated reference callouts from schema deprecation metadata", () => {
     const markdown = renderSchemaReferenceMarkdown("ExampleDeprecatedSchema", ExampleSchema);
 
     expect(markdown).toContain(
-      "> [!WARNING]\n> Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead.",
+      "> [!WARNING]\n> Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field",
     );
     expect(markdown).toContain(
-      "| `oldField` | Yes | `string` | a string | — | — | — | Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead. |",
+      "| `oldField` | Yes | `string` | — | — | — | — | Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field |",
     );
   });
 
@@ -435,13 +483,15 @@ describe("schema deprecation annotations", () => {
     );
 
     expect(markdown).toContain(
-      "| `optionalOldField` | No | `string` | — | — | — | — | Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead. |",
+      "| `optionalOldField` | No | `string` | — | — | — | — | Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field |",
     );
   });
 
   test("adds hover documentation where schema annotations support it", () => {
     const docs = AST.resolve(ExampleSchema.ast)?.documentation;
 
-    expect(docs).toBe("Deprecated since 4.2.0; remove in 5.0.0. Use newField instead. Use newField instead.");
+    expect(docs).toBe(
+      "Deprecated since 4.2.0; scheduled for removal in 5.0.0. Use newField instead. Use newField instead. Docs: https://docs.lando.dev/deprecations/old-field",
+    );
   });
 });

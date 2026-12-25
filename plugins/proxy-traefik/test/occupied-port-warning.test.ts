@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  fallbackPortNotices,
   formatOccupiedPortWarning,
-  occupiedHopNotices,
   systemdServiceFromCgroup,
   warningFromHolder,
 } from "../src/occupied-port-warning.ts";
@@ -96,41 +96,228 @@ describe("formatOccupiedPortWarning", () => {
   });
 });
 
-describe("occupiedHopNotices", () => {
-  test("emits one notice per hopped protocol", () => {
+describe("fallbackPortNotices", () => {
+  test("aggregates both occupied ports with one remediation", () => {
     // Given: both preferred ports hop to fallbacks.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 8080,
-      httpsPort: 8443,
-      http: { holder: "caddy" },
-      https: { holder: "caddy" },
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "caddy" } },
+      https: { preferred: 443, chosen: 8443, reason: "occupied", holder: { holder: "nginx" } },
     });
     // Then: both fallbacks are named.
-    expect(notices).toHaveLength(2);
-    expect(notices[0]).toContain("8080");
-    expect(notices[1]).toContain("8443");
-    expect(notices.join("\n").match(/alternate URL is available/gu)).toHaveLength(1);
-    expect(notices[1]).toContain("\nThe alternate URL");
+    expect(notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringMatching(/\b80\b.*Caddy.*\b8080\b[\s\S]*\b443\b.*nginx.*\b8443\b/),
+        remediation: expect.stringContaining("alternate URL is available"),
+      },
+    ]);
   });
 
-  test("omits a protocol that stayed on the preferred port", () => {
-    // Given: only HTTP hopped.
-    // When: occupiedHopNotices runs.
-    const notices = occupiedHopNotices({
-      preferredHttp: 80,
-      preferredHttps: 443,
-      httpPort: 8080,
-      httpsPort: 443,
-      http: { holder: "nginx" },
-      https: {},
+  test("names the unchanged port without calling it occupied", () => {
+    // Given: only HTTP hopped, so HTTPS keeps its preferred port.
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "nginx" } },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
     });
-    // Then: only the HTTP notice is present.
+    // Then: one warning names both chosen ports and claims only 80 is in use.
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("80");
-    expect(notices[0]).not.toContain("443");
+    const message = notices[0]?.message ?? "";
+    expect(message).toContain("Port 80 is in use");
+    expect(message).toContain("using 8080");
+    expect(message).toContain("HTTPS stays on port 443");
+    expect(message).not.toContain("Port 443 is in use");
+  });
+
+  test("names the unchanged HTTP port when only HTTPS hopped", () => {
+    // Given: only HTTPS hopped, so HTTP keeps its preferred port.
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 80, reason: undefined, holder: {} },
+      https: { preferred: 443, chosen: 8443, reason: "occupied", holder: { holder: "caddy" } },
+    });
+    // Then: the warning names both chosen ports and claims only 443 is in use.
+    expect(notices).toHaveLength(1);
+    const message = notices[0]?.message ?? "";
+    expect(message).toContain("Port 443 is in use");
+    expect(message).toContain("using 8443");
+    expect(message).toContain("HTTP stays on port 80");
+    expect(message).not.toContain("Port 80 is in use");
+  });
+
+  test("explains a refused bind in the same notice as a true occupancy warning", () => {
+    // Given: HTTP hopped because nginx holds 80, and HTTPS hopped because 443 refused the bind.
+    // When: fallbackPortNotices runs.
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, reason: "occupied", holder: { holder: "nginx" } },
+      https: { preferred: 443, chosen: 8443, reason: "permission-denied", holder: {} },
+    });
+    // Then: the one warning names the occupied port and both chosen ports.
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("occupied");
+    const message = notices[0]?.message ?? "";
+    expect(message).toMatch(/\b80\b.*nginx.*\b8080\b/);
+    expect(message).toMatch(/host.*bind.*\b443\b.*127\.0\.0\.1.*\b8443\b/i);
+    expect(message).not.toContain("Port 443 is in use");
+  });
+
+  test("reports denied binds as info and omits only the scheme already explained by the helper", () => {
+    const notices = fallbackPortNotices({
+      bindAddress: "::1",
+      http: {
+        preferred: 80,
+        chosen: 8080,
+        reason: "permission-denied",
+        holder: {},
+        skipPermissionDetail: true,
+      },
+      https: { preferred: 443, chosen: 8443, reason: "permission-denied", holder: {} },
+    });
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("info");
+    const message = notices[0]?.message ?? "";
+    expect(message).toMatch(/host.*Lando.*bind.*\b443\b.*::1.*\b8443\b/i);
+    expect(message).toMatch(/\b8080\b/);
+    expect(message).not.toMatch(/\b80\b/);
+    expect(message).toContain("lando info");
+  });
+
+  test.each([
+    { reason: "unknown" },
+    { reason: "retained" },
+    { reason: "permission-denied", skipPermissionDetail: true },
+  ] as const)("reports a neutral port selection for $reason without separate detail", (fallback) => {
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: { preferred: 80, chosen: 8080, holder: { holder: "caddy" }, ...fallback },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
+    });
+
+    expect(notices).toMatchObject([
+      { kind: "info", message: expect.stringMatching(/^Using ports 8080 and 443\..*lando info/) },
+    ]);
+  });
+});
+
+describe("Lando socket proxy holder labeling", () => {
+  test("names another Lando install only for lando-proxy units", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      systemdUnit: "lando-proxy-http",
+      socketProxyMarked: true,
+      identity: { comm: "systemd-socket-", pid: 9 },
+    });
+    expect(body).toContain("another Lando install's socket proxy");
+    expect(body).not.toContain("systemd-socket-");
+  });
+
+  test("does not mislabel truncated systemd-socket- without a lando-proxy unit", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      identity: { comm: "systemd-socket-", pid: 9 },
+    });
+    expect(body).toContain('process "systemd-socket-"');
+    expect(body).not.toContain("another Lando install");
+  });
+  test("keeps a marked Lando socket proxy label over a peer container row", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      systemdUnit: "lando-proxy-http",
+      socketProxyMarked: true,
+      identity: { comm: "systemd-socket-", pid: 9 },
+      peer: {
+        kind: "container",
+        containerName: "lando-global-peer--traefik",
+        dataRoot: "/roots/peer",
+        dataRootState: "present",
+      },
+    });
+    expect(body).toContain("another Lando install's socket proxy");
+    expect(body).not.toContain("Lando container");
+  });
+
+  test("does not call an unmarked lando-proxy unit a Lando install", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      systemdUnit: "lando-proxy-http",
+      socketProxyMarked: false,
+      identity: { comm: "user-proxy", pid: 9 },
+    });
+    expect(body).toContain('process "user-proxy"');
+    expect(body).not.toContain("another Lando install");
+  });
+});
+
+describe("occupied fallback peer attribution", () => {
+  test("names a peer Lando container with its data root state", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 80,
+      chosen: 8080,
+      kind: "unknown",
+      identity: { comm: "rootlessport", pid: 42 },
+      peer: {
+        kind: "container",
+        containerName: "lando-global-peer--traefik",
+        dataRoot: "/roots/peer",
+        dataRootState: "present",
+      },
+    });
+    expect(body).toBe(
+      "Port 80 is in use by Lando container lando-global-peer--traefik (data root /roots/peer, present); using 8080. The alternate URL is available; run lando info to see it.",
+    );
+    expect(body).not.toContain("rootlessport");
+  });
+
+  test("names a peer Lando runtime with its data root state", () => {
+    const body = formatOccupiedPortWarning({
+      preferred: 443,
+      chosen: 8443,
+      kind: "unknown",
+      identity: { comm: "rootlessport", pid: 42 },
+      peer: { kind: "runtime", dataRoot: "/roots/peer", dataRootState: "missing" },
+    });
+    expect(body).toBe(
+      "Port 443 is in use by another Lando install's runtime (data root /roots/peer, missing); using 8443. The alternate URL is available; run lando info to see it.",
+    );
+  });
+
+  test("carries a peer holder through fallbackPortNotices", () => {
+    const notices = fallbackPortNotices({
+      bindAddress: "127.0.0.1",
+      http: {
+        preferred: 80,
+        chosen: 8080,
+        reason: "occupied",
+        holder: {
+          holder: "rootlessport",
+          holderPid: 42,
+          peer: { kind: "runtime", dataRoot: "/roots/peer", dataRootState: "unknown" },
+        },
+      },
+      https: { preferred: 443, chosen: 443, reason: undefined, holder: {} },
+    });
+    expect(notices).toMatchObject([
+      {
+        kind: "occupied",
+        message: expect.stringContaining(
+          "Port 80 is in use by another Lando install's runtime (data root /roots/peer, unknown); using 8080.",
+        ),
+      },
+    ]);
   });
 });
 

@@ -1,147 +1,51 @@
-import type { LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
-import { occurrencesAt } from "./legacy-merge.ts";
+import { optionValueMatchesDescriptor } from "@lando/sdk/recipes";
+import type {
+  ConfigTranslateDiagnostic,
+  RecipeOptionType,
+  RecipeOptionValue,
+  RecipeSnapshot,
+} from "@lando/sdk/schema";
+import { resolveCatalogType } from "./catalog.ts";
+import {
+  type RecipeComposerRequest,
+  recipePhpVersion,
+  translateComposerVersion,
+} from "./composer-version.ts";
+import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
+import { type LegacyPrefixView, authoredAppserver } from "./effective-views.ts";
+import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import type { V4Wire } from "./lowering-contract.ts";
+import { spanOf } from "./service-diagnostics.ts";
 
-type RecipeOptionSpec =
-  | { readonly kind: "enum"; readonly values: ReadonlyArray<string> }
-  | { readonly kind: "boolean" }
-  | { readonly kind: "string" };
-
-interface RecipeOptionMap {
-  readonly recipeId: string;
-  readonly options: Readonly<Record<string, RecipeOptionSpec>>;
-  readonly defaults: Readonly<Record<string, string | boolean>>;
-  /** Lando 3 config key -> Lando 4 option name. */
-  readonly renames: Readonly<Record<string, string>>;
-}
-
-export const PHP_VERSIONS: ReadonlyArray<string> = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"];
-const enumeration = (values: ReadonlyArray<string>): RecipeOptionSpec => ({ kind: "enum", values });
-const composerRename = { composer_version: "composer" } as const;
-const lampOptions = {
-  options: {
-    php: enumeration(PHP_VERSIONS),
-    database: enumeration(["mariadb:11.4", "mysql:8.0"]),
-    composer: enumeration(["2", "2.7.7", "false"]),
-    webroot: { kind: "string" },
-  },
-  defaults: { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." },
-  renames: composerRename,
-} as const;
-const drupalVersions = ["11", "10"] as const;
-
-// Deliberately local: the legacy translator may depend only on SDK contracts,
-// not on core's recipe snapshots. Keep this closed table in sync with those options.
-export const BUNDLED_RECIPE_OPTION_MAPS: ReadonlyMap<string, RecipeOptionMap> = new Map<
-  string,
-  RecipeOptionMap
->([
-  [
-    "drupal",
-    {
-      recipeId: "drupal",
-      options: {
-        drupal: enumeration(drupalVersions),
-        php: enumeration(PHP_VERSIONS),
-        webserver: enumeration(["apache", "nginx"]),
-        database: enumeration(["mariadb:11.4", "mysql:8.0", "postgres:16"]),
-        composer: enumeration(["2", "2.7.7"]),
-        webroot: { kind: "string" },
-      },
-      defaults: {
-        drupal: "11",
-        php: "8.4",
-        webserver: "apache",
-        database: "mariadb:11.4",
-        composer: "2",
-        webroot: "web",
-      },
-      renames: { ...composerRename, via: "webserver" },
-    },
-  ],
-  [
-    "wordpress",
-    {
-      recipeId: "wordpress",
-      options: { php: enumeration(PHP_VERSIONS), redis: { kind: "boolean" } },
-      defaults: { php: "8.4", redis: false },
-      renames: composerRename,
-    },
-  ],
-  ["lamp", { recipeId: "lamp", ...lampOptions }],
-  [
-    "lemp",
-    {
-      recipeId: "lemp",
-      options: { php: enumeration(PHP_VERSIONS) },
-      defaults: { php: "8.4" },
-      renames: composerRename,
-    },
-  ],
-  [
-    "laravel",
-    {
-      recipeId: "laravel",
-      options: {
-        php: enumeration(PHP_VERSIONS),
-        database: enumeration(["mariadb:11.4", "postgres:16"]),
-        composer: enumeration(["2", "2.7.7"]),
-        webroot: { kind: "string" },
-        worker: { kind: "boolean" },
-      },
-      defaults: {
-        php: "8.4",
-        database: "mariadb:11.4",
-        composer: "2",
-        webroot: "public",
-        worker: false,
-      },
-      renames: composerRename,
-    },
-  ],
-  [
-    "symfony",
-    {
-      recipeId: "symfony",
-      options: {
-        php: enumeration(PHP_VERSIONS),
-        database: enumeration(["postgres:16", "mariadb:11.4"]),
-        composer: enumeration(["2", "2.7.7"]),
-        webroot: { kind: "string" },
-      },
-      defaults: { php: "8.4", database: "postgres:16", composer: "2", webroot: "public" },
-      renames: composerRename,
-    },
-  ],
-  ["backdrop", { recipeId: "backdrop", ...lampOptions }],
-  ["joomla", { recipeId: "joomla", ...lampOptions }],
-  [
-    "mean",
-    {
-      recipeId: "mean",
-      options: { node: enumeration(["lts", "22"]), redis: { kind: "boolean" } },
-      defaults: { node: "lts", redis: false },
-      renames: {},
-    },
-  ],
+const LEGACY_RECIPE_IDS: ReadonlySet<string> = new Set([
+  "drupal",
+  "wordpress",
+  "lamp",
+  "lemp",
+  "laravel",
+  "symfony",
+  "backdrop",
+  "joomla",
+  "mean",
 ]);
-
-export const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set(["pantheon", "platformsh", "lagoon", "acquia"]);
-/** Lando 3 id -> v4 id plus pinned options the id itself implies. */
-export const LEGACY_RECIPE_ALIASES: ReadonlyMap<
-  string,
-  { readonly recipeId: string; readonly pinned: Readonly<Record<string, string>> }
-> = new Map([
-  ["drupal10", { recipeId: "drupal", pinned: { drupal: "10" } }],
-  ["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }],
+const LEGACY_CACHE_RECIPES: ReadonlySet<string> = new Set(["laravel", "symfony"]);
+const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
+  "pantheon",
+  "platformsh",
+  "upsun",
+  "lagoon",
+  "acquia",
 ]);
+const LEGACY_RECIPE_ALIASES: ReadonlyMap<
+  string,
+  { readonly recipeId: string; readonly pinned: Readonly<Record<string, RecipeOptionValue>> }
+> = new Map([["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }]]);
 
 type RecipeClassification =
   | {
       readonly _tag: "supported";
       readonly recipeId: string;
-      readonly legacyId: string;
-      readonly pinned: Readonly<Record<string, string>>;
-      readonly map: RecipeOptionMap;
+      readonly pinned: Readonly<Record<string, RecipeOptionValue>>;
     }
   | {
       readonly _tag: "unsupported";
@@ -169,16 +73,12 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   }
   const legacyId = recipe.value;
   if (HOSTER_RECIPE_IDS.has(legacyId)) return { _tag: "unsupported", legacyId, reason: "hoster" };
-  const major = /^drupal([0-9]+)$/.exec(legacyId)?.[1];
-  if (major !== undefined && !drupalVersions.some((version) => version === major)) {
-    return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
-  }
   const alias = LEGACY_RECIPE_ALIASES.get(legacyId);
-  const recipeId = alias?.recipeId ?? legacyId;
-  const map = BUNDLED_RECIPE_OPTION_MAPS.get(recipeId);
-  return map === undefined
-    ? { _tag: "unsupported", legacyId, reason: "unknown" }
-    : { _tag: "supported", recipeId, legacyId, pinned: alias?.pinned ?? {}, map };
+  if (alias !== undefined) return { _tag: "supported", ...alias };
+  if (/^drupal[0-9]+$/.test(legacyId)) return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
+  return LEGACY_RECIPE_IDS.has(legacyId)
+    ? { _tag: "supported", recipeId: legacyId, pinned: {} }
+    : { _tag: "unsupported", legacyId, reason: "unknown" };
 };
 
 interface MappedConfigEntry {
@@ -186,72 +86,171 @@ interface MappedConfigEntry {
   readonly occurrences: ReadonlyArray<LegacyOccurrence>;
 }
 interface MappedOptions {
-  readonly options: Readonly<Record<string, string | boolean>>;
+  readonly options: Readonly<Record<string, RecipeOptionValue>>;
   readonly dropped: ReadonlyArray<MappedConfigEntry>;
   readonly invalid: ReadonlyArray<
-    MappedConfigEntry & { readonly option: string; readonly spec: RecipeOptionSpec; readonly value: string }
+    MappedConfigEntry & { readonly option: string; readonly spec: RecipeOptionType }
   >;
-  /** Set when config is a tag, so callers fail closed instead of using defaults. */
-  readonly blocked: MappedConfigEntry | undefined;
+  readonly blocked: boolean;
+  readonly composer: RecipeComposerRequest | undefined;
+  readonly composerOff: boolean;
+  readonly optionOccurrences: ReadonlyMap<string, LegacyOccurrence>;
+  readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
 
-const coerceOption = (value: MergedLegacyValue, spec: RecipeOptionSpec): string | boolean | undefined => {
-  if (value.kind !== "scalar" || value.value === null) return undefined;
-  // Spans contain positions, not source text. Numeric spelling (8.10 vs 8.1)
-  // cannot be recovered here: use String(value), with no further normalization.
-  // Quoted strings retain their exact spelling and are checked unchanged.
-  const candidate = String(value.value);
-  switch (spec.kind) {
-    case "boolean":
-      return typeof value.value === "boolean" ? value.value : undefined;
-    case "enum":
-      return spec.values.includes(candidate) ? candidate : undefined;
-    case "string":
-      return candidate.length > 0 ? candidate : undefined;
+/** Historic provenance can contain answers the shipped recipe no longer accepts. */
+export const replayableOptions = (
+  options: Readonly<Record<string, RecipeOptionValue>>,
+  types: RecipeSnapshot["optionTypes"],
+): Readonly<Record<string, RecipeOptionValue>> =>
+  Object.fromEntries(
+    Object.entries(options).filter(([name, value]) => {
+      const type = Object.hasOwn(types, name) ? types[name] : undefined;
+      return type !== undefined && optionValueMatchesDescriptor(type, value);
+    }),
+  );
+
+const coerceOption = (value: unknown, spec: RecipeOptionType): RecipeOptionValue | undefined => {
+  if (spec.kind === "optional") return coerceOption(value, spec.inner);
+  if (spec.kind === "array") {
+    if (!Array.isArray(value)) return undefined;
+    const items = value.map((item: unknown) => coerceScalar(item, spec.items));
+    return items.every((item) => item !== undefined) && optionValueMatchesDescriptor(spec, items)
+      ? items
+      : undefined;
   }
+  return coerceScalar(value, spec);
+};
+
+const coerceScalar = (value: unknown, spec: RecipeOptionType): string | number | boolean | undefined => {
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return undefined;
+  if (optionValueMatchesDescriptor(spec, value)) return value;
+  // Legacy YAML numbers used for string versions have already lost their spelling.
+  if (spec.kind === "string" || (spec.kind === "enum" && typeof value === "number")) {
+    const text = String(value);
+    return optionValueMatchesDescriptor(spec, text) ? text : undefined;
+  }
+  return undefined;
 };
 
 export const mapConfigOptions = (
-  classification: Extract<RecipeClassification, { _tag: "supported" }>,
-  config: MergedLegacyValue | undefined,
-  baseOptions?: Readonly<Record<string, string | boolean>>,
+  recipe: Extract<RecipeClassification, { _tag: "supported" }>,
+  view: LegacyPrefixView,
+  input: {
+    readonly metadata: Pick<RecipeSnapshot, "optionTypes" | "defaults">;
+    readonly baseOptions: Readonly<Record<string, RecipeOptionValue>> | undefined;
+    readonly established: V4Wire | undefined;
+    readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
+  },
 ): MappedOptions => {
-  const { map, pinned } = classification;
-  const options = { ...map.defaults, ...pinned, ...baseOptions };
+  const { config } = view;
+  const { metadata, baseOptions, established, serviceFacts } = input;
+  const { recipeId, pinned } = recipe;
+  const { optionTypes, defaults } = metadata;
+  const options = { ...defaults, ...pinned, ...baseOptions };
   const dropped: MappedConfigEntry[] = [];
   const invalid: Array<MappedOptions["invalid"][number]> = [];
-  // A tagged config is a file reference. Defaults would hide it, and this translator does not read the file.
-  if (config?.kind === "tagged") {
-    return {
-      options: Object.fromEntries(Object.entries(options).sort()),
-      dropped,
-      invalid,
-      blocked: { legacyKey: "config", occurrences: occurrencesAt(config, []) },
-    };
-  }
+  const diagnostics: ConfigTranslateDiagnostic[] = [];
+  const optionOccurrences = new Map<string, LegacyOccurrence>();
+  let legacyComposer: { readonly value: unknown; readonly occurrence: LegacyOccurrence } | undefined;
+  let composer: MappedOptions["composer"];
+  const appserver = authoredAppserver(view);
   if (config?.kind === "mapping") {
     for (const [legacyKey, value] of config.entries) {
-      const option =
-        (Object.hasOwn(map.renames, legacyKey) ? map.renames[legacyKey] : undefined) ?? legacyKey;
       const direct = occurrencesAt(config, [legacyKey]);
       const occurrences = direct.length > 0 ? direct : occurrencesAt(config, []);
-      const spec = Object.hasOwn(map.options, option) ? map.options[option] : undefined;
+      if (legacyKey === "composer_version" && Object.hasOwn(optionTypes, "php")) {
+        const occurrence = occurrences.at(-1);
+        if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
+        continue;
+      }
+      // Lando 3 Laravel and Symfony took "redis" or "redis:<version>" here, and "none" by default.
+      const cache =
+        LEGACY_CACHE_RECIPES.has(recipeId) && legacyKey === "cache" ? String(mergedToPlain(value)) : "";
+      if (/redis|^(?:none|false)$/u.test(cache)) {
+        options.redis = cache.includes("redis");
+        const occurrence = occurrences.at(-1);
+        if (occurrence === undefined) continue;
+        optionOccurrences.set("redis", occurrence);
+        if (cache.includes(":")) {
+          diagnostics.push({
+            sourceId: occurrence.sourceId,
+            keyPath: occurrence.keyPath,
+            ...spanOf(occurrence),
+            kind: "dropped",
+            message: `The redis option adds Lando's default Redis version, not ${cache}.`,
+            remediation: "If your app needs another version, set services.cache.type.",
+          });
+        }
+        continue;
+      }
+      const option = recipeId === "drupal" && legacyKey === "via" ? "webserver" : legacyKey;
+      const spec = Object.hasOwn(optionTypes, option) ? optionTypes[option] : undefined;
       if (spec === undefined) {
         dropped.push({ legacyKey, occurrences });
         continue;
       }
-      const accepted = coerceOption(value, spec);
+      const accepted = coerceOption(mergedToPlain(value), spec);
       if (accepted === undefined) {
-        invalid.push({ legacyKey, occurrences, option, spec, value: valueDescription(value) });
+        invalid.push({ legacyKey, occurrences, option, spec });
       } else {
         options[option] = accepted;
+        const occurrence = occurrences.at(-1);
+        if (occurrence !== undefined) optionOccurrences.set(option, occurrence);
       }
     }
   }
+  if (legacyComposer !== undefined) {
+    const { value, occurrence } = legacyComposer;
+    const location = { sourceId: occurrence.sourceId, keyPath: occurrence.keyPath, ...spanOf(occurrence) };
+    if (appserver?.has("composer_version")) {
+      diagnostics.push({
+        ...location,
+        kind: "dropped",
+        message: "The appserver service overrides the recipe's Composer setting.",
+        remediation: "Review the Composer setting on the converted appserver service.",
+      });
+    } else {
+      const option = optionTypes.composer;
+      const type = mergedToPlain(appserver?.get("type"));
+      const resolution = typeof type === "string" ? resolveCatalogType(type, serviceFacts) : undefined;
+      const phpVersion =
+        resolution?._tag === "resolved" && resolution.id === "php"
+          ? resolution.version
+          : recipePhpVersion(established, options);
+      if (option === undefined) composer = { value, phpVersion, occurrence };
+      else {
+        const translated = translateComposerVersion(value, serviceFacts.php?.composer, {
+          phpVersion,
+          key: "recipe.options.composer",
+          option,
+        });
+        if (translated.diagnostic !== undefined) diagnostics.push({ ...location, ...translated.diagnostic });
+        if (translated.value !== undefined) {
+          options.composer = translated.value;
+          optionOccurrences.set("composer", occurrence);
+        }
+      }
+    }
+  }
+  const serviceVersion = appserver?.get("composer_version");
+  const composerOff =
+    serviceVersion === undefined
+      ? composer?.value === false || options.composer === false
+      : mergedToPlain(serviceVersion) === false;
+  const occurrence =
+    serviceVersion !== undefined
+      ? occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1)
+      : (legacyComposer?.occurrence ?? occurrencesAt(config, ["composer"]).at(-1));
+  if (occurrence !== undefined) optionOccurrences.set("composer", occurrence);
   return {
-    options: Object.fromEntries(Object.entries(options).sort()),
+    options,
     dropped,
     invalid,
-    blocked: undefined,
+    blocked: config?.kind === "tagged",
+    composer,
+    composerOff,
+    optionOccurrences,
+    diagnostics,
   };
 };

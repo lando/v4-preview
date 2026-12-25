@@ -1,12 +1,12 @@
-import type { Effect } from "effect";
-
+import type { DestroyAppResult } from "@lando/sdk/app";
+import type { TaskTreeChild } from "@lando/sdk/events";
 import {
   type ProgressEmitter,
-  type TaskSpec,
   type TaskTreeController,
   makeTaskTree,
   runWithTaskTree,
 } from "@lando/sdk/task-progress";
+import type { Effect } from "effect";
 
 export const destroyTreeId = (planId: string): string => `destroy-${planId}`;
 
@@ -22,9 +22,10 @@ export const withDestroyProgress = <A, E, R>(input: {
   readonly events: ProgressEmitter;
   readonly plan: { readonly id: string; readonly name: string };
   readonly children: DestroyProgressChildren;
+  readonly outcome: (result: A) => DestroyAppResult["outcome"];
   readonly work: (tree: TaskTreeController) => Effect.Effect<A, E, R>;
 }): Effect.Effect<A, E, R> => {
-  const children: TaskSpec[] = [
+  const children: TaskTreeChild[] = [
     ...(input.children.fileSync ? [{ id: "file-sync", label: "Stop file sync" }] : []),
     ...(input.children.snapshots ? [{ id: "snapshots", label: "Remove snapshots" }] : []),
     ...(input.children.provider === false ? [] : [{ id: "provider", label: "Destroy services" }]),
@@ -41,7 +42,7 @@ export const withDestroyProgress = <A, E, R>(input: {
     }),
     input.work,
     {
-      success: `${input.plan.name} destroyed`,
+      success: (result) => `${input.plan.name} ${input.outcome(result)}`,
       failure: `${input.plan.name} destroy failed`,
       interrupt: `${input.plan.name} destroy interrupted`,
     },

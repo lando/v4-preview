@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import { Effect } from "effect";
 import {
   type ManagedRuntimeServicePaths,
@@ -60,6 +61,9 @@ const findAliveOrphanPids = Effect.fnUntraced(function* (
   const orphanPids: number[] = [];
   for (const pid of matchingPids) {
     if (pid === recordedOwnedPid) continue;
+    const descendant = yield* deps.serviceRunner.isDescendant?.(pid, recordedOwnedPid ?? 0) ??
+      Effect.succeed(undefined);
+    if (descendant !== false) continue;
     const alive = yield* safeBoolean(deps.serviceRunner.isAlive(pid));
     if (alive) orphanPids.push(pid);
   }
@@ -99,5 +103,9 @@ export const probeRuntimeServiceStatus = Effect.fn("ProviderLando.probeRuntimeSe
 
 export const teardownRuntimeService = (params: {
   readonly paths: ManagedRuntimeServicePaths;
-}): Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }> =>
-  terminateOwnedRuntimeService(buildManagedRuntimeServiceSpec(params.paths));
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): Effect.Effect<HostTeardownResult> =>
+  terminateOwnedRuntimeService(
+    buildManagedRuntimeServiceSpec(params.paths),
+    params.env === undefined ? {} : { env: params.env },
+  );

@@ -1,23 +1,33 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { RouterService, type RuntimeProviderShape, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import { type AppPlan, ServiceName, type ServiceRunObservation } from "@lando/sdk/schema";
+import {
+  RouterService,
+  type RuntimeProviderShape,
+  type ServiceRuntimeFields,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { DateTime, Effect, Layer } from "effect";
 import { infoApp } from "../../src/operations/info.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
+import { startApp } from "../../src/operations/start.ts";
 import { failureOf, runExitUnderClock, successOf } from "../subsystems/healthcheck/support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const target = { root: plan.root, plan, app: { kind: "user", id: plan.id, root: plan.root } as const };
-const runtime = (extras: Partial<ServiceRuntimeInfo> = {}): ServiceRuntimeInfo => ({
+const runtime = (extras: Partial<ServiceRuntimeFields> | ServiceRunObservation = {}): ServiceRuntimeInfo => ({
   app: plan.id,
   service: web.name,
   providerId: plan.provider,
-  status: "running",
-  state: "running",
+  status: "running" as const,
   publications: { status: "unknown" },
   containerId: "web-container",
   lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
@@ -25,10 +35,10 @@ const runtime = (extras: Partial<ServiceRuntimeInfo> = {}): ServiceRuntimeInfo =
 });
 const jobPlan = (): AppPlan => {
   const consumer = ServiceName.make("consumer");
-  return {
+  return makeAppPlanFixture({
     ...plan,
     services: {
-      [web.name]: {
+      [web.name]: makeServicePlanFixture({
         ...web,
         healthcheck: {
           kind: "command",
@@ -37,14 +47,15 @@ const jobPlan = (): AppPlan => {
           timeoutSeconds: 1,
           retries: 1,
         },
-      },
-      [consumer]: {
+      }),
+      [consumer]: makeServicePlanFixture({
         ...web,
         name: consumer,
         dependsOn: [{ service: web.name, condition: "service_completed_successfully", required: true }],
-      },
+      }),
     },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 test("selected info preserves full-plan completion intent without inspecting unrelated services", async () => {
@@ -56,7 +67,7 @@ test("selected info preserves full-plan completion intent without inspecting unr
     inspect: ({ service }) =>
       Effect.sync(() => {
         inspected.push(String(service));
-        return runtime({ service, status: "stopped", state: "stopped", exitCode: 0 });
+        return runtime({ service, status: "exited" as const, exitCode: 0 });
       }),
   });
   try {
@@ -79,10 +90,10 @@ test("selected info preserves full-plan completion intent without inspecting unr
   }
 });
 
-test.each([0, 1])("completion-intent services require verified exit 0 (actual %s)", async (exitCode) => {
+test.each([0, 1])("completion-intent services require verified exit 0 (actual %d)", async (exitCode) => {
   const provider = {
     ...TestRuntimeProvider,
-    inspect: () => Effect.succeed(runtime({ status: "stopped", state: "stopped", exitCode })),
+    inspect: () => Effect.succeed(runtime({ status: "exited" as const, exitCode })),
     exec: () => Effect.die("Jobs must not execute healthchecks"),
   } satisfies RuntimeProviderShape;
   const timed = await runExitUnderClock(
@@ -101,8 +112,9 @@ test.each([0, 1])("completion-intent services require verified exit 0 (actual %s
 test.each(["restart", "rebuild"] as const)(
   "selected %s preserves completion intent from the full plan",
   async (operation) => {
-    const plannedApp: AppPlan = {
-      ...jobPlan(),
+    const base = jobPlan();
+    const plannedApp = makeAppPlanFixture({
+      ...base,
       router: { enabled: true },
       routes: [
         {
@@ -113,7 +125,8 @@ test.each(["restart", "rebuild"] as const)(
           backend: { service: web.name, protocol: "http", port: 3000 },
         },
       ],
-    };
+      primaryService: base.primaryService,
+    });
     const harness = makeHarness({
       plannedApp,
       onApply: (_applied, options) => {
@@ -121,7 +134,7 @@ test.each(["restart", "rebuild"] as const)(
           { service: web.name, condition: "service_completed_successfully", required: true },
         ]);
       },
-      inspect: () => Effect.succeed(runtime({ status: "stopped", state: "stopped", exitCode: 0 })),
+      inspect: () => Effect.succeed(runtime({ status: "exited" as const, exitCode: 0 })),
       exec: () => Effect.die("Jobs must not execute healthchecks"),
     });
     const selected = { ...target, plan: plannedApp };
@@ -148,11 +161,51 @@ test.each(["restart", "rebuild"] as const)(
     const rows = successOf(timed.exit).servicesStarted;
     expect(rows).toHaveLength(1);
     expect(rows[0]?.state).toBe("completed");
-    expect(rows[0]?.connections.map((connection) => connection.state)).toEqual([
-      "inactive",
-      "inactive",
-      "inactive",
-    ]);
+    expect(rows[0]?.connections.map((connection) => connection.state)).toEqual(["inactive", "inactive"]);
+    expect(rows[0]?.routes).toMatchObject([{ host: "job.example.test", state: "inactive" }]);
+  },
+);
+
+test.each([
+  ["a job another service waits on", true, false],
+  ["a service nothing waits on", false, true],
+] as const)(
+  "a selected start of %s whose command exits offers --park only when the full plan allows parking it",
+  async (_label, waitedOn, offered) => {
+    // Given web exits with code 1 once applied; with waitedOn, consumer waits for web to complete.
+    const full = jobPlan();
+    const plannedApp: AppPlan = waitedOn
+      ? full
+      : {
+          ...full,
+          services: Object.fromEntries(
+            Object.entries(full.services).filter(([name]) => name === String(web.name)),
+          ),
+        };
+    let applied = false;
+    const harness = makeHarness({
+      plannedApp,
+      onApply: () => {
+        applied = true;
+      },
+      inspect: () => Effect.succeed(runtime(applied ? { status: "exited" as const, exitCode: 1 } : {})),
+    });
+    // When only web starts.
+    const timed = await runExitUnderClock(
+      startApp({ services: [web.name] }, { ...target, plan: plannedApp }).pipe(
+        Effect.provideService(RouterService, TestRouterService),
+        Effect.provide(harness.layer),
+      ),
+      "0 seconds",
+    );
+    // Then parking is offered only where `lando start -s web --park` would not refuse it.
+    expect(failureOf(timed.exit)).toMatchObject({
+      _tag: "ServiceNotReadyError",
+      reason: "not-running",
+      remediation: offered
+        ? expect.stringContaining("lando start -s web --park")
+        : expect.not.stringContaining("--park"),
+    });
   },
 );
 
@@ -172,8 +225,7 @@ test.each(["restart", "rebuild"] as const)(
       onStop: () => {
         stopped++;
       },
-      inspect: () =>
-        Effect.succeed(runtime(applied ? { status: "stopped", state: "stopped", exitCode: 19 } : {})),
+      inspect: () => Effect.succeed(runtime(applied ? { status: "exited" as const, exitCode: 19 } : {})),
     });
     const effect =
       operation === "restart"

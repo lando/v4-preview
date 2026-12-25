@@ -1,16 +1,16 @@
 {
   "name": "@lando/core",
   "description": "Lando v4 core: runtime, planner, native CLI dispatcher, and library API.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
-  "repository": "AaronFeledy/core4",
-  "bugs": "https://github.com/AaronFeledy/core4/issues",
+  "homepage": "https://github.com/lando/v4-preview",
+  "repository": "lando/v4-preview",
+  "bugs": "https://github.com/lando/v4-preview/issues",
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "bin": {
     "lando": "./bin/lando.ts"
@@ -45,6 +45,10 @@
     "./docs/variant": {
       "types": "./src/docs/variant.ts",
       "import": "./src/docs/variant.ts"
+    },
+    "./docs/guide-compiler": {
+      "types": "./src/docs/guide-compiler/index.ts",
+      "import": "./src/docs/guide-compiler/index.ts"
     },
     "./docs/redactions": {
       "types": "./src/docs/render/redaction.ts",
@@ -83,13 +87,21 @@
       "import": "./src/config/paths.ts"
     }
   },
-  "files": ["./bin", "./dist", "!./dist/**/*.tsbuildinfo", "./src", "./container-helper"],
+  "files": [
+    "./bin",
+    "./dist",
+    "!./dist/**/*.tsbuildinfo",
+    "!dist/*.source-digest",
+    "./src",
+    "./container-helper"
+  ],
   "keywords": ["lando", "lando-core", "effect", "bun"],
   "dependencies": {
     "@gabrielbryk/jq-ts": "1.7.0",
     "@lando/container-runtime": "workspace:*",
     "@lando/data-mover": "workspace:*",
     "@lando/engine": "workspace:*",
+    "@lando/git": "workspace:*",
     "@lando/http-client": "workspace:*",
     "@lando/landofile": "workspace:*",
     "@lando/managed-file": "workspace:*",
@@ -98,25 +110,31 @@
     "@lando/redaction": "workspace:*",
     "@lando/renderer": "workspace:*",
     "@lando/sdk": "workspace:*",
+    "@lando/scaffold": "workspace:*",
+    "@lando/source-acquisition": "workspace:*",
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",
+    "@types/mdast": "4.0.4",
     "effect": "catalog:",
-    "semver": "^7.8.5",
+    "remark-frontmatter": "5.0.0",
+    "remark-mdx": "3.1.1",
+    "remark-parse": "11.0.0",
+    "semver": "^7.8.6",
+    "unified": "11.0.5",
     "uqr": "^0.1.3"
   },
   "devDependencies": {
-    "@types/semver": "^7.7.1",
+    "@types/semver": "^7.8.0",
     "@lando/sql": "workspace:*"
   },
   "scripts": {
-    "build": "bun run build:manifest && bun run build:compile",
+    "build": "bun run build:compile",
     "build:bin": "bun build ./bin/lando.ts --outdir ./dist --target bun",
     "build:container-helper": "bun run ../scripts/build-container-helper.ts",
-    "build:manifest": "bun run ../scripts/build-command-registry-manifest.ts",
-    "build:compile": "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external && bun run ../scripts/sanitize-compiled-binary.ts ./dist/lando",
+    "build:compile": "bun run ../scripts/build-compiled-binary.ts --outfile ./dist/lando --minify --sourcemap=external",
     "clean": "rm -rf dist .tsbuildinfo",
-    "test": "bun test",
-    "typecheck": "tsc -b",
-    "prepack": "bun run build:manifest && bun run ../scripts/check-compiled-binary-notices.ts --core-dist"
+    "test": "bun --cwd=.. test ./core/test",
+    "typecheck": "bun check --no-script -b -i",
+    "prepack": "bun run ../scripts/check-compiled-binary-notices.ts --core-dist"
   }
 }

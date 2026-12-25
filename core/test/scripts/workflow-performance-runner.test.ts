@@ -1,21 +1,23 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-
 import type { WorkflowPerformanceCommand } from "../../../scripts/workflow-performance-command.ts";
 import { evaluateWorkflowPerformanceReport } from "../../../scripts/workflow-performance-report.ts";
 import { runWorkflowPerformance } from "../../../scripts/workflow-performance-runner.ts";
+import { removeRetainedStores } from "./workflow-performance-retained-stores.ts";
 
 let rootDir: string;
+const retainedBy: WorkflowPerformanceCommand[] = [];
 
 beforeEach(async () => {
   rootDir = await mkdtemp(join(tmpdir(), "workflow-performance-runner-"));
 });
 
 afterEach(async () => {
+  await removeRetainedStores(retainedBy.splice(0));
   await rm(rootDir, { force: true, recursive: true });
 });
 
@@ -42,10 +44,12 @@ const setupStdout = (fileSyncStatus?: "deferred" | "installed" | "satisfied" | "
     command: "meta:setup",
     ok: true,
     result: {
+      dryRun: false,
       providerId: "lando",
       installDir: "/opt/lando",
       fileSyncStatus,
       networkCaInjectionConfigured: false,
+      hostChanges: [],
     },
     warnings: [],
     deprecations: [],
@@ -53,7 +57,7 @@ const setupStdout = (fileSyncStatus?: "deferred" | "installed" | "satisfied" | "
 
 describe("workflow performance runner", () => {
   test.each([
-    ["deferred", "file-sync: Mutagen download skipped (run lando setup to install later)"],
+    ["deferred", "file-sync: engine installation skipped (run lando setup to install later)"],
     ["installed", "file-sync: installed"],
     ["unavailable", "file-sync: unavailable (ordinary mounts remain available)"],
   ] as const)("skips lanes requiring native bind mounts when setup reports %s", async (status, readiness) => {
@@ -115,13 +119,16 @@ describe("workflow performance runner", () => {
     async (failureId) => {
       const report = await runWorkflowPerformance({
         ...options(),
-        runCommand: async (command) => ({
-          id: command.id,
-          durationMs: 12,
-          exitCode: command.id === failureId && command.cwd.includes("drupal-journey") ? 9 : 0,
-          stdout: setupStdout("unavailable"),
-          stderr: command.id === failureId ? "command failed" : "",
-        }),
+        runCommand: async (command) => {
+          retainedBy.push(command);
+          return {
+            id: command.id,
+            durationMs: 12,
+            exitCode: command.id === failureId && command.cwd.includes("drupal-journey") ? 9 : 0,
+            stdout: setupStdout("unavailable"),
+            stderr: command.id === failureId ? "command failed" : "",
+          };
+        },
       });
       const lane = report.lanes.find((candidate) => candidate.id === "drupal-journey");
       expect(lane?.outcome).toBe("failed");
@@ -143,6 +150,7 @@ describe("workflow performance runner", () => {
       ...options(),
       runCommand: async (command) => {
         commands.push(command.id);
+        retainedBy.push(command);
         return {
           id: command.id,
           durationMs: 12,
@@ -210,10 +218,13 @@ describe("workflow performance runner", () => {
       "init",
       "start",
       "info",
-      "scaffold",
       "composer-json",
       "drush-bin",
       "drush-version",
+      "dr-version",
+      "site-install",
+      "drush-uri",
+      "dr-cache-rebuild",
       "destroy",
     ]);
     const firstSample = report.lanes[0]?.samples[0];
@@ -222,6 +233,48 @@ describe("workflow performance runner", () => {
       await Bun.file(join(rootDir, "samples", firstSample.key, "apps", firstSample.key, ".lando.yml")).text(),
     ).toContain(`name: ${firstSample.key}`);
     expect(evaluateWorkflowPerformanceReport(report).exitCode).toBe(0);
+  });
+
+  test("starts the global services a lane's first measured start would otherwise build", async () => {
+    // Given lanes whose first measured command is their app's first start.
+    const commands: WorkflowPerformanceCommand[] = [];
+    await runWorkflowPerformance({
+      ...options(),
+      runCommand: (command) => {
+        commands.push(command);
+        const appName = command.argv.at(-2);
+        const initTargetExists =
+          command.id === "init" && appName !== undefined && existsSync(join(command.cwd, appName));
+        return Promise.resolve({
+          id: command.id,
+          durationMs: 12,
+          exitCode: initTargetExists ? 1 : 0,
+          stdout: command.id === "prepare:setup" ? setupStdout("satisfied") : "http://app.test",
+          stderr: initTargetExists ? "init destination already exists" : "",
+        });
+      },
+    });
+    const laneCommands = (lane: string) =>
+      commands.filter((command) => command.cwd.includes(`/samples/perf-${lane}-1/`));
+
+    // When preparation finishes, Then each lane's global services are already started.
+    for (const [lane, firstMeasured, services] of [
+      ["cold-first-start", "start", ["ssh-agent"]],
+      ["drupal-journey", "init", ["ssh-agent"]],
+      ["rails-journey", "init", ["ssh-agent"]],
+    ] as const) {
+      const ids = laneCommands(lane).map((command) => command.id);
+      const global = laneCommands(lane).find((command) => command.id === "prepare:global");
+      expect(global?.argv.slice(1)).toEqual([
+        "meta:global:start",
+        ...services.flatMap((service) => ["--service", service]),
+      ]);
+      expect(ids.indexOf("prepare:global")).toBeGreaterThan(ids.lastIndexOf("prepare:pre-pull"));
+      expect(ids.indexOf("prepare:global")).toBeLessThan(ids.indexOf(firstMeasured));
+    }
+    for (const lane of ["warm-stop-start", "mysql-import", "postgres-snapshot-restore"]) {
+      expect(laneCommands(lane).map((command) => command.id)).not.toContain("prepare:global");
+    }
   });
 
   test("retains a controlled failing fixture and exits nonzero", async () => {

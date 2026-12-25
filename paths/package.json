@@ -1,26 +1,33 @@
 {
   "name": "@lando/paths",
   "description": "Private Effect-free Lando root and derived-path resolution primitive.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "paths"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/paths.ts",
   "types": "./src/paths.ts",
   "exports": {
     ".": "./src/paths.ts",
+    "./account-database": "./src/account-database.ts",
+    "./exclusion-matcher": "./src/exclusion-matcher.ts",
+    "./host-directory": "./src/host-directory.ts",
     "./overlay": "./src/overlay.ts",
     "./config-sources": "./src/config-sources.ts",
+    "./private-group": "./src/private-group.ts",
+    "./private-write": "./src/private-write.ts",
+    "./shell-quote": "./src/shell-quote.ts",
+    "./testing": "./src/testing.ts",
     "./yaml-min": "./src/yaml-min.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
@@ -31,7 +38,7 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "test": "bun test ./test",
-    "typecheck": "tsc -b"
+    "test": "bun --cwd=.. test ./paths/test",
+    "typecheck": "bun check --no-script -b -i"
   }
 }

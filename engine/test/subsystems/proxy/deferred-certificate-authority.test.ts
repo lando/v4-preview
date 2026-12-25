@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
-
 import { CaError, NoCertificateAuthorityError } from "@lando/sdk/errors";
 import { CertificateAuthority } from "@lando/sdk/services";
+import { TEST_CERTIFICATES } from "@lando/sdk/test";
+import { Cause, Context, Effect, Exit, Layer, Option, Redacted } from "effect";
 
 import {
   CertificateAuthorityResolver,
@@ -31,8 +31,15 @@ describe("deferred proxy certificate authority", () => {
         resolutions += 1;
         return {
           id: "test-ca",
-          setup: () => Effect.void,
-          issueCert: () => Effect.succeed({ certPath: "/cert", keyPath: "/key", caPath: "/ca" }),
+          setup: () => Effect.succeed({ trustStores: [] }),
+          root: Effect.succeed({ certificate: TEST_CERTIFICATES.rootA, trusted: true }),
+          trustStores: Effect.succeed([]),
+          issueCert: () =>
+            Effect.succeed({
+              certificate: TEST_CERTIFICATES.service.certificate,
+              privateKey: Redacted.make(TEST_CERTIFICATES.service.privateKey),
+              root: { certificate: TEST_CERTIFICATES.rootA, trusted: true },
+            }),
         };
       }),
     };
@@ -44,6 +51,25 @@ describe("deferred proxy certificate authority", () => {
     expect(resolutions).toBe(0);
   });
 
+  test("reports the selected authority's id without resolving it", async () => {
+    // Given: selection chose an authority that has not been loaded.
+    let resolutions = 0;
+    const resolver: CertificateAuthorityResolverShape = {
+      selectedId: "mkcert",
+      resolve: Effect.suspend(() => {
+        resolutions += 1;
+        return Effect.die("the id must not need a resolved authority");
+      }),
+    };
+
+    // When
+    const authority = await Effect.runPromise(buildAuthority(resolver));
+
+    // Then: the id is the planned authority's, and nothing was loaded.
+    expect(authority.id).toBe("mkcert");
+    expect(resolutions).toBe(0);
+  });
+
   test("resolves once on first operation and delegates subsequent operations", async () => {
     // Given: a resolver with a reusable active authority.
     let resolutions = 0;
@@ -52,15 +78,23 @@ describe("deferred proxy certificate authority", () => {
         resolutions += 1;
         return {
           id: "test-ca",
-          setup: () => Effect.void,
-          issueCert: () => Effect.succeed({ certPath: "/cert", keyPath: "/key", caPath: "/ca" }),
+          setup: () => Effect.succeed({ trustStores: [] }),
+          root: Effect.succeed({ certificate: TEST_CERTIFICATES.rootA, trusted: true }),
+          trustStores: Effect.succeed([]),
+          issueCert: () =>
+            Effect.succeed({
+              certificate: TEST_CERTIFICATES.service.certificate,
+              privateKey: Redacted.make(TEST_CERTIFICATES.service.privateKey),
+              root: { certificate: TEST_CERTIFICATES.rootA, trusted: true },
+            }),
         };
       }),
     };
     const authority = await Effect.runPromise(buildAuthority(resolver));
 
-    // When: setup and issuance are invoked.
+    // When: setup, root, and issuance are invoked.
     await Effect.runPromise(authority.setup({ force: false }));
+    await Effect.runPromise(authority.root);
     await Effect.runPromise(authority.issueCert({ cn: "demo.test", sans: ["demo.test"] }));
 
     // Then: the resolver is lazy and cached.

@@ -3,7 +3,7 @@ id: scratch-from-recipe
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, scratch, recipe]
+tags: [docs, scratch, recipe]
 ---
 
 # Start a scratch app from a recipe
@@ -30,9 +30,30 @@ lando scratch:start --fork --detach
 
 `--from` takes a recipe reference. Bundled recipes include `lamp`, `lemp`, `wordpress`, `drupal`, and `drupal-cms`. There is no `--recipe` flag on this command.
 
-`--fork` uses the current app's Landofile as the scratch source. You must be in an app root.
+For a Git recipe, pass the same [Git reference as init](../cli/init-from-remote.mdx#git) to `--from`. For example, `--from github:acme/lando-recipes/drupal@v2.1.0` reads `drupal/recipe.yml` from that tag. Lando never runs `recipe.ts` from a Git repository.
+
+`--fork` uses the current app's Landofile by default. To select another app, see
+[Fork an app from another directory](./fork-existing-app.mdx#fork-an-app-from-another-directory).
 
 `--yes` accepts recipe prompt defaults. `--answer key=value` (repeatable) fills prompts. `--option` is an alias for `--answer`.
+
+## Start from a local recipe
+
+`--from` also takes a recipe directory on your machine. Write it as a path, starting with `./`, `../`, `~/`, or `/`, and Lando resolves it against your current directory. A bare name such as `lamp` always means a bundled recipe.
+
+From the directory that holds `tool-runner/`, run:
+
+```sh
+lando scratch:start --from ./tool-runner --yes --detach
+```
+
+A local `recipe.ts` runs TypeScript on your host, so Lando asks before it evaluates one when you start from a terminal. The question lists the modules the recipe imports. `--yes` accepts recipe defaults but doesn't answer that question. For an unattended start, review the recipe and its imports, then pass `--trust`:
+
+```sh
+lando scratch:start --from ./tool-runner-ts --yes --detach --trust
+```
+
+Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-interactive`) fails with `ScratchAppError` before it creates a scratch. Its `cause` is a `RecipeTrustRequiredError` with `reason: "non-interactive"`, or `reason: "declined"` if you answered no, and the remediation tells you to pass `--trust`. A scratch started by an MCP tool or a Landofile event step fails with `reason: "caller-not-authorized"` instead: it can't grant trust with `--trust`, and Lando doesn't ask anyone on its behalf. See [Consent to run recipe.ts](../recipes/programmatic-recipe.mdx#consent-to-run-recipets). `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
 
 ## Inspect and destroy
 
@@ -45,9 +66,21 @@ lando scratch:info <id>
 lando scratch:destroy <id>
 ```
 
-`--detach` returns after services pass startup readiness. Enabled healthchecks must pass; services without checks settle in a running state, and completion jobs must exit 0. Without `--detach` the session stays attached. A failed or interrupted acquisition cleans up scratch resources by default. `--keep-on-failure` retains failed acquisition state for inspection and explicit destruction; it does not turn a failed start into success.
+Destroy keeps the newest image Lando built for each of the scratch's services for up to seven days. Start another scratch app from the same recipe in that window and it reuses those images instead of building them again.
+
+`--detach` returns after services pass startup readiness. Enabled healthchecks must pass; services without checks settle in a running state, and completion jobs must exit 0. Without `--detach` the session stays attached.
+
+If a recorded data volume is missing when you restart a scratch app in place, Lando recreates it and reports one `LANDO_DATA_VOLUME_RECREATED` warning with the service, volume, and mount target. Recipe scratches have no snapshot history, so re-import the data or rebuild the scratch. See [Recover a recreated data volume](../setup/provider-selection.mdx#recover-a-recreated-data-volume).
+
+If acquisition fails or you interrupt it, Lando tries to remove anything it created for that scratch. If cleanup fails, Lando reports the scratch id alongside the original failure. An attached scratch is also removed when its session ends; if that cleanup fails, Lando warns with code `LANDO_SCRATCH_CLEANUP_FAILED`, and the warning's `context.scratch` is the scratch id. Either way, check `lando scratch:list` and, if it still lists the scratch, run `lando scratch:destroy <id>` after fixing the reported problem. Use `--keep-on-failure` to skip automatic cleanup and inspect what the failed start created. The start still reports a failure.
+
+If a service's command stops, or a service it depends on fails, a scratch kept with `--keep-on-failure` reports the `lando scratch:logs <id> -s <service>` command for the service that failed. Remove the scratch with `lando scratch:destroy <id>` when you're done.
+
+If Lando rejects your flags before starting, there's nothing for `--keep-on-failure` to retain. For example, `--exclude` requires a [full fork](./mount-and-share-flags.mdx#control-a-full-fork-copy).
 
 `lando run --from lamp -- composer --version` runs one command in a disposable scratch app. When `--from` is omitted, `lando run` uses the bundled toolbox recipe.
+
+A recipe scratch has a separate, managed workspace unless you choose a shared mount. Startup and cleanup own the scratch, not the host files you mounted into it. Use [the mount flags](./mount-and-share-flags.mdx) to share a host directory explicitly.
 
 ## Keep a real app instead
 
@@ -64,10 +97,38 @@ lando start
 - [Everyday commands](../cli/everyday-commands.mdx)
 
 <Guide>
-  <Scenario id="scratch-failure-policy" tags={["scenario"]} render={false} reason="Verify acquisition flags without starting scratch containers">
-    <Step name="check-failure-policy">
-      <Run command="lando scratch:start --help" />
-      <Verify command="lando scratch:start --help" expect={{ stdout: { regex: "--keep-on-failure" } }} />
+  <Scenario id="scratch-from-local-recipe" layer="scenario" tags={["scenario"]}>
+    <Step name="start-from-local-yaml-recipe">
+      <UseFixture name="tool-runner-recipes" />
+      <Run command="lando scratch:start --from ./tool-runner --yes --detach --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"source\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"recipe\"\\s*,\\s*\"ref\"\\s*:\\s*\"\\./tool-runner\"\\s*\\}" } }} />
+    </Step>
+    <Step name="refuse-untrusted-recipe-ts">
+      <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "pass --trust" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"RecipeTrustRequiredError\"" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"reason\":\\s*\"non-interactive\"" }} />
+    </Step>
+    <Hidden reason="A refused recipe.ts leaves no scratch behind">
+      <Step name="refusal-creates-nothing">
+        <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\{(?![\\s\\S]*tool-runner-ts)" } }} />
+      </Step>
+    </Hidden>
+    <Step name="start-trusted-recipe-ts">
+      <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --trust --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner-ts\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="scratch-failure-policy" layer="scenario" tags={["scenario"]} faults={["router.apply-routes"]} render={false} reason="Verify the retention policy when scratch route publication fails">
+    <Step name="reap-failed-scratch">
+      <Run command="lando scratch:start --from lamp --yes --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"cause\":\\s*\\{[^{}]*\"_tag\":\\s*\"ProxyApplyError\"" }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+    <Step name="retain-failed-scratch">
+      <Run command="lando scratch:start --from lamp --yes --detach --keep-on-failure --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"cause\":\\s*\\{[^{}]*\"_tag\":\\s*\"ProxyApplyError\"" }} />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"result\":\\s*\\[\\s*\\{[^{}]*\"id\":\\s*\"scratch-[^\"]+\"[^{}]*(?:\\{[^{}]*\\}[^{}]*)+\\}\\s*\\]" } }} />
     </Step>
   </Scenario>
 </Guide>

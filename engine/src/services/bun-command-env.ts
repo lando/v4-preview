@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { quoteShellPath } from "./shell-quote.ts";
+import { quoteShellPath } from "@lando/paths/shell-quote";
 
 export interface BunCommandRuntime {
   readonly platform: NodeJS.Platform;
@@ -63,37 +63,29 @@ const isPathKey = (key: string, platform: NodeJS.Platform): boolean =>
 
 const commandPath = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
   const callerKey = Object.keys(env).find((key) => isPathKey(key, platform));
-  const key = Object.keys(process.env).find((key) => isPathKey(key, platform)) ?? "PATH";
-  return { key, value: (callerKey === undefined ? process.env[key] : env[callerKey]) ?? "" };
-};
-
-export const inheritCommandEnv = (
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv => {
-  const path = commandPath(env, platform);
-  const result = { ...process.env, ...env };
-  for (const key of Object.keys(result).filter((key) => isPathKey(key, platform))) delete result[key];
-  result[path.key] = path.value;
-  return result;
+  const key = callerKey ?? "PATH";
+  return { key, value: env[key] ?? "" };
 };
 
 export const createBunCommandEnv = async (
   options: {
     readonly command: "lando" | "bun";
     readonly env: Readonly<Record<string, string>>;
-    readonly cwd?: string;
+    readonly cwd: string;
+    readonly tempRoot?: string;
   },
   runtime: BunCommandRuntime = bunCommandRuntime(),
 ): Promise<{ readonly env: Record<string, string>; readonly [Symbol.asyncDispose]: () => Promise<void> }> => {
-  const effectivePath = commandPath(options.env, runtime.platform).value;
-  const fallback = runtime.standalone ? runtime.execPath : undefined;
-  const target =
-    options.command === "lando"
-      ? (Bun.which("lando", { PATH: effectivePath, cwd: options.cwd ?? process.cwd() }) ?? fallback)
-      : fallback;
+  // A compiled Lando runs a nested `lando` as itself, so a different Lando on PATH, such as Lando 3,
+  // never answers for it. Source mode has no single executable and uses the `lando` on PATH.
+  const target = runtime.standalone
+    ? runtime.execPath
+    : options.command === "lando"
+      ? (Bun.which("lando", { PATH: commandPath(options.env, runtime.platform).value, cwd: options.cwd }) ??
+        undefined)
+      : undefined;
   if (target === undefined) return { env: { ...options.env }, [Symbol.asyncDispose]: async () => {} };
-  const directory = await mkdtemp(join(tmpdir(), "lando-script-bin-"));
+  const directory = await mkdtemp(join(options.tempRoot ?? tmpdir(), "lando-script-bin-"));
   const dispose = () => rm(directory, { recursive: true, force: true });
   try {
     const launcher = commandLauncher(options.command, target, runtime.platform);

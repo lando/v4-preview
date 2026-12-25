@@ -1,14 +1,19 @@
 // allow: SIZE_OK — Required deferred-swap acceptance matrix stays with its existing lock regressions in this owned test file.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveOwnedExecutable } from "@lando/engine/install/owned-executable";
-import { acquireAdvisoryLockAt } from "@lando/state-store/lock";
-import { Effect, Result } from "effect";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Deferred, Effect, Result } from "effect";
+import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeUpdateHandoff } from "../../src/update/handoff.ts";
 import { runWindowsReplacement } from "../../src/update/windows.ts";
+
+const pluginMutationSentinel = (pluginsRoot: string): string =>
+  join(pluginsRoot, `.lando-plugin-mutation${ADVISORY_LOCK_SUFFIX}`);
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -21,8 +26,8 @@ const fixture = async (name = "lando.exe") => {
   await mkdir(pluginsRoot);
   const executablePath = join(root, name);
   const stagedBinaryPath = join(root, "candidate.exe");
-  await writeFile(executablePath, "old");
-  await writeFile(stagedBinaryPath, "new");
+  await writeFile(executablePath, "old", { mode: 0o755 });
+  await writeFile(stagedBinaryPath, "new", { mode: 0o755 });
   const installRecordFile = join(root, "record.json");
   const record = {
     version: 1,
@@ -94,18 +99,18 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
     await writeFile(f.input.stagedBinaryPath, "new-version-bytes");
     const finish = spyOn(f.handoff, "finishDeferred");
     const moves: string[][] = [];
-    // When the helper swaps using a copy-backed move fake (no real rename).
+    // When the helper swaps temp fixtures through an observed filesystem adapter.
     await Effect.runPromise(
       runWindowsReplacement(f.input, f.handoff, async (from, to) => {
         moves.push([from, to]);
-        await copyFile(from, to);
+        expect(await Bun.file(f.input.executablePath).text()).toBe("old");
+        expect(await Bun.file(f.input.backupPath).text()).toBe("old");
+        await rename(from, to);
       }),
     );
     // Then only Lando 4 is replaced and its durable ownership follows the new bytes.
-    expect(moves).toEqual([
-      [f.input.executablePath, f.input.backupPath],
-      [f.input.stagedBinaryPath, f.input.executablePath],
-    ]);
+    expect(moves).toEqual([[f.input.stagedBinaryPath, f.input.executablePath]]);
+    expect(await Bun.file(f.input.backupPath).text()).toBe("old");
     expect(await Bun.file(foreign).text()).toBe("lando3");
     expect(await Bun.file(f.input.installRecordFile).json()).toEqual({
       ...f.record,
@@ -168,19 +173,19 @@ test.each(["other.exe", "lando4", "digest-drift", "path-mismatch"])(
   },
 );
 
-test.each(["second-move", "record-refresh"])(
+test.each(["replacement", "record-refresh"])(
   "rolls back without refreshing the record when %s fails",
   async (failure) => {
     // Given an owned binary and a recoverable original record.
     const f = await fixture();
     const before = await Bun.file(f.input.installRecordFile).text();
     const moves: string[][] = [];
-    // When either installation or record persistence fails after the backup move.
+    // When either installation or record persistence fails after backup creation.
     await Effect.runPromise(
       runWindowsReplacement(f.input, f.handoff, async (from, to) => {
         moves.push([from, to]);
-        if (from === f.input.stagedBinaryPath && failure === "second-move") throw new Error("move failed");
-        await copyFile(from, to);
+        if (from === f.input.stagedBinaryPath && failure === "replacement") throw new Error("move failed");
+        await rename(from, to);
         if (from === f.input.stagedBinaryPath && failure === "record-refresh") {
           await rm(f.input.installRecordFile);
           await mkdir(f.input.installRecordFile);
@@ -188,35 +193,61 @@ test.each(["second-move", "record-refresh"])(
       }),
     );
     // Then the backup is restored and a failure receipt is finalized.
-    expect(moves).toEqual([
-      [f.input.executablePath, f.input.backupPath],
-      [f.input.stagedBinaryPath, f.input.executablePath],
-      [f.input.backupPath, f.input.executablePath],
-    ]);
-    expect(await Bun.file(f.input.executablePath).text()).toBe("old");
-    if (failure === "second-move") expect(await Bun.file(f.input.installRecordFile).text()).toBe(before);
-    expect((await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.coreFailure?.tag).toBe(
-      failure === "second-move" ? "UpdatePermissionError" : "InstallOwnershipError",
+    expect(moves).toEqual(
+      failure === "replacement"
+        ? [[f.input.stagedBinaryPath, f.input.executablePath]]
+        : [
+            [f.input.stagedBinaryPath, f.input.executablePath],
+            [f.input.backupPath, f.input.executablePath],
+          ],
     );
+    expect(await Bun.file(f.input.executablePath).text()).toBe("old");
+    if (failure === "replacement") expect(await Bun.file(f.input.installRecordFile).text()).toBe(before);
+    const coreFailure = (await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.coreFailure;
+    expect(coreFailure?.tag).toBe(
+      failure === "replacement" ? "UpdatePermissionError" : "InstallOwnershipError",
+    );
+    // The receipt is all the next command sees, so it must name the move that failed.
+    if (failure === "replacement") {
+      expect(coreFailure?.message).toContain(`${f.input.stagedBinaryPath} to ${f.input.executablePath}`);
+    }
   },
 );
 
-test("holds the mutation lock through both moves and makes the outcome available exactly once", async () => {
+test("reports the original failure and the retained backup when rollback also fails", async () => {
+  const f = await fixture();
+  await Effect.runPromise(
+    runWindowsReplacement(f.input, f.handoff, async (from, to) => {
+      if (from === f.input.backupPath) throw new Error("restore failed");
+      await rename(from, to);
+      if (from === f.input.stagedBinaryPath) {
+        await rm(f.input.installRecordFile);
+        await mkdir(f.input.installRecordFile);
+      }
+    }),
+  );
+  const coreFailure = (await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.coreFailure;
+  expect(coreFailure?.message).toMatch(/failed \(.+\) and its backup could not be restored/u);
+  expect(coreFailure?.remediation).toContain(`restore ${f.input.backupPath} to ${f.input.executablePath}`);
+  expect(await Bun.file(f.input.backupPath).text()).toBe("old");
+});
+
+test("holds the mutation lock through replacement and makes the outcome available exactly once", async () => {
   const f = await fixture();
   expect(await Effect.runPromise(f.handoff.consumeDeferred(f.input.token))).toBeUndefined();
   let moves = 0;
-  const lock = Bun.file(join(f.input.precondition.pluginsRoot, ".lando-plugin-mutation.lock"));
+  const lockPath = pluginMutationSentinel(f.input.precondition.pluginsRoot);
   await Effect.runPromise(
     runWindowsReplacement(f.input, f.handoff, async (from, to) => {
-      expect(await lock.exists()).toBe(true);
+      expect(await Bun.file(lockPath).exists()).toBe(true);
       moves += 1;
       await rename(from, to);
     }),
   );
-  expect(moves).toBe(2);
-  expect(await Bun.file(join(f.input.precondition.pluginsRoot, ".lando-plugin-mutation.lock")).exists()).toBe(
-    false,
-  );
+  expect(moves).toBe(1);
+  const lock = Bun.file(lockPath);
+  expect(await lock.exists()).toBe(process.platform === "win32");
+  if (process.platform === "win32") expect(await lock.text()).toBe("");
   expect(await Bun.file(f.input.executablePath).text()).toBe("new");
   expect(await Bun.file(f.input.backupPath).text()).toBe("old");
   expect((await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.updatedCore).toBe(true);
@@ -225,37 +256,44 @@ test("holds the mutation lock through both moves and makes the outcome available
 
 test("a competing lock participant cannot mutate between validation and replacement", async () => {
   const f = await fixture();
-  const attempted = Promise.withResolvers<void>();
+  const waiting = Deferred.makeUnsafe<void>();
   let mutated = false;
   let competitor: Promise<void> | undefined;
-  const lockPath = join(f.input.precondition.pluginsRoot, ".lando-plugin-mutation.lock");
+  const lockPath = pluginMutationSentinel(f.input.precondition.pluginsRoot);
   await Effect.runPromise(
     runWindowsReplacement(f.input, f.handoff, async (from, to) => {
-      if (from === f.input.executablePath) {
+      if (from === f.input.stagedBinaryPath) {
         competitor = Effect.runPromise(
-          Effect.acquireUseRelease(
-            acquireAdvisoryLockAt(lockPath, "plugin:add", {
-              expireLiveOwner: false,
-              privateFileAccess: {
-                enforce: async () => undefined,
-                verify: async () => {
-                  attempted.resolve();
-                },
-              },
-            }),
-            () =>
-              Effect.promise(async () => {
-                expect(await Bun.file(f.input.executablePath).text()).toBe("new");
+          Effect.scoped(
+            Effect.gen(function* () {
+              const privateFileAccess = yield* PrivateFileAccessService;
+              yield* acquireAdvisoryLockAt(lockPath, "plugin:add", {
+                privateFileAccess,
+                wait: "operation",
+                timeoutMs: 30_000,
+              });
+              const executable = yield* Effect.promise(() => Bun.file(f.input.executablePath).text());
+              expect(executable).toBe("new");
+              yield* Effect.promise(async () => {
                 await writeFile(
                   join(f.input.precondition.pluginsRoot, "registry.json"),
                   "competing mutation",
                 );
                 mutated = true;
-              }),
-            (lock) => lock.release,
+              });
+            }),
+          ).pipe(
+            Effect.provide([eventLayer, PrivateFileAccessService.layer]),
+            Effect.provideService(EventPublicationObserver, (event) =>
+              event._tag === "lock.wait" ? Deferred.succeed(waiting, undefined) : Effect.void,
+            ),
+            Effect.timeout("4 seconds"),
           ),
         );
-        await attempted.promise;
+        await Promise.race([
+          competitor,
+          Effect.runPromise(Deferred.await(waiting).pipe(Effect.timeout("3 seconds"))),
+        ]);
       }
       expect(mutated).toBe(false);
       await rename(from, to);
@@ -298,22 +336,15 @@ test.each(["^4.0.0", "<4.2.0"])(
   },
 );
 
-test("lock timeout leaves the existing binary in place and records remediation", async () => {
+test("a plugin mutation lock failure leaves the existing binary in place and records remediation", async () => {
+  // A directory at the sentinel path can never be locked, so acquisition fails at once.
   const f = await fixture();
-  await writeFile(
-    join(f.input.precondition.pluginsRoot, ".lando-plugin-mutation.lock"),
-    JSON.stringify({
-      pid: process.pid,
-      token: "another-process",
-      createdAt: Date.now() - 60_000,
-    }),
-    { mode: 0o600 },
-  );
+  await mkdir(pluginMutationSentinel(f.input.precondition.pluginsRoot));
   await Effect.runPromise(runWindowsReplacement(f.input, f.handoff));
   expect(await Bun.file(f.input.executablePath).text()).toBe("old");
   expect(await Bun.file(f.input.stagedBinaryPath).text()).toBe("new");
   const receipt = await Effect.runPromise(f.handoff.consumeDeferred(f.input.token));
   expect(receipt?.hasFailures).toBe(true);
-  expect(receipt?.coreFailure?.message).toContain("lock");
+  expect(receipt?.coreFailure?.message).toMatch(/lock|plugin mutation/i);
   expect(receipt?.updatedPlugins).toEqual(f.result.updatedPlugins);
 });

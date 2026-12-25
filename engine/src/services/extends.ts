@@ -1,7 +1,7 @@
-import { Effect, Schema } from "effect";
-
+import { canonicalJson } from "@lando/sdk/digest";
 import { ServiceTypeCollisionError } from "@lando/sdk/errors";
-import { LandofileShape, ServiceConfig } from "@lando/sdk/schema";
+import { mergeValues } from "@lando/sdk/landofile";
+import { LandofileShape, ServiceConfig, sameImageReference } from "@lando/sdk/schema";
 import type {
   FeatureRef,
   ServiceImageIdentity,
@@ -9,8 +9,8 @@ import type {
   ServiceTypeInput,
   ServiceTypeResolution,
 } from "@lando/sdk/services";
-
-import { mergeValues } from "@lando/sdk/landofile";
+import { Effect, Schema } from "effect";
+import { launcherPrefix } from "../planner/launchers.ts";
 import { normalizeConnectionClients } from "./connection-client-resolution.ts";
 
 /** Single inheritance chain, depth-limited to at most four `extends` hops. */
@@ -94,10 +94,60 @@ const mergeLogSources = (
   return merged;
 };
 
+const replacementBuild = (config: ServiceConfig) => {
+  if (config.build === undefined || !("context" in config.build)) return undefined;
+  const { artifact: _artifact, app: _app, prepare: _prepare, ...imageBuild } = config.build;
+  return imageBuild;
+};
+
+const changed = (next: unknown, previous: unknown): boolean =>
+  next !== undefined && (previous === undefined || canonicalJson(next) !== canonicalJson(previous));
+
+/**
+ * Whether the child replaces the launcher its parent owned: a new image, a
+ * replacement Dockerfile build, a command, or an entrypoint. Additive
+ * `build.artifact`, `build.prepare` and `build.app` steps keep the parent's launcher, even
+ * beside an unchanged Dockerfile build.
+ */
+const ownershipChanged = (parent: ServiceConfig, child: ServiceConfig): boolean =>
+  changed(replacementBuild(child), replacementBuild(parent)) ||
+  changed(child.command, parent.command) ||
+  changed(child.entrypoint, parent.entrypoint) ||
+  (child.image !== undefined &&
+    (parent.image === undefined || !sameImageReference(parent.image, child.image)));
+
+/** Launchers merge by marker: a child entry replaces the parent's, omitted markers are inherited. */
+const mergeLaunchers = (
+  parent: ServiceTypeResolution["launchers"],
+  child: ServiceTypeResolution["launchers"],
+): ServiceTypeResolution["launchers"] =>
+  parent === undefined ? child : child === undefined ? parent : { ...parent, ...child };
+
+/**
+ * The service-owned generated-listener association survives inheritance unless
+ * the child replaces the launcher whose owned configuration could serve the
+ * generated certificate, including a different prefix for the command's marker.
+ */
+const mergeGeneratedCertificateEndpoint = (
+  parent: ServiceTypeResolution,
+  child: ServiceTypeResolution,
+  launchers: ServiceTypeResolution["launchers"],
+): ServiceTypeResolution["generatedCertificateEndpoint"] => {
+  if (child.generatedCertificateEndpoint !== undefined) return child.generatedCertificateEndpoint;
+  const command = parent.normalizedConfig.command;
+  const head = typeof command === "string" ? undefined : command?.[0];
+  const prefixChanged =
+    canonicalJson(launcherPrefix(head, parent.launchers) ?? null) !==
+    canonicalJson(launcherPrefix(head, launchers) ?? null);
+  return ownershipChanged(parent.normalizedConfig, child.normalizedConfig) || prefixChanged
+    ? undefined
+    : parent.generatedCertificateEndpoint;
+};
+
 /**
  * Overlay a child resolution onto its parent: deep-merge normalized config,
- * merge features by id, merge logSources by id (child wins), child-wins for
- * tooling/metadata. The child's declared `base` is authoritative.
+ * merge features by id, merge logSources by id (child wins), child-wins per key
+ * for tooling, metadata, and launchers. The child's declared `base` is authoritative.
  */
 export const mergeResolutionOverParent = (
   parent: ServiceTypeResolution,
@@ -108,16 +158,22 @@ export const mergeResolutionOverParent = (
     | Record<string, unknown>
     | undefined;
   const logSources = mergeLogSources(parent.logSources, child.logSources);
+  const launchers = mergeLaunchers(parent.launchers, child.launchers);
+  const generatedCertificateEndpoint = mergeGeneratedCertificateEndpoint(parent, child, launchers);
+  const keyValueEndpoint = child.keyValueEndpoint ?? parent.keyValueEndpoint;
   const source = child.connection !== undefined || child.nonSqlCreds !== undefined ? child : parent;
   return {
     base: child.base,
     normalizedConfig: mergeServiceConfig(parent.normalizedConfig, child.normalizedConfig),
     features: mergeFeatures(parent.features, child.features),
+    ...(launchers === undefined ? {} : { launchers }),
     ...(source.connection === undefined ? {} : { connection: source.connection }),
     ...(source.nonSqlCreds === undefined ? {} : { nonSqlCreds: source.nonSqlCreds }),
+    ...(keyValueEndpoint === undefined ? {} : { keyValueEndpoint }),
     ...(logSources === undefined ? {} : { logSources }),
     ...(tooling === undefined ? {} : { tooling }),
     ...(metadata === undefined ? {} : { metadata }),
+    ...(generatedCertificateEndpoint === undefined ? {} : { generatedCertificateEndpoint }),
   };
 };
 
@@ -208,7 +264,7 @@ const mergeIdentity = (chain: ReadonlyArray<ServiceType>): ServiceImageIdentity 
       continue;
     }
     merged = {
-      defaultUser: type.identity.defaultUser,
+      ...type.identity,
       homes: { ...merged.homes, ...type.identity.homes },
       ...(merged.preparedHomes === undefined && type.identity.preparedHomes === undefined
         ? {}

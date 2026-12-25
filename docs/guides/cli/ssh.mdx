@@ -3,7 +3,7 @@ id: ssh
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, cli, ssh]
+tags: [docs, cli, ssh]
 ---
 
 # Open a shell in a service
@@ -16,11 +16,45 @@ lando ssh
 
 Lando starts `bash -l` if bash is on the container's `PATH`; otherwise, it starts `sh -l`. It runs the shell through `app:exec` and allocates a TTY when your stdin is a terminal.
 
-Commands you type in that shell run inside the service, not on your host.
+Commands you type in that shell run inside the service, not on your host. To get a shell in a service whose own command won't let it start, run `lando start -s <service> --park` first; see [Park a service](../services/park-a-service.mdx).
+
+`lando ssh` doesn't run an SSH server, so tools that connect over SSH, such as an IDE's remote interpreter, rsync, or sftp, can't use it. For those, see [Connect to a service over SSH](../tooling/ssh-server.mdx).
+
+## Keep the service `PATH`
+
+Distribution login profiles, such as `/etc/profile` on Debian and Alpine, reset `PATH`. Lando puts it back: a login shell starts from the `PATH` the service runs with, which is the image's `PATH` or your `environment.PATH`, then appends any directories the profiles added that it doesn't already list. `go` in the stock Go image and `bundle` in the stock Ruby image work in `lando ssh` the same way they do in `lando exec`. Files that run later, such as your `~/.bash_profile`, can still put directories in front.
+
+This holds for `lando ssh`, `lando shell --service`, and a `bash -l` or `sh -l` you start yourself, in any POSIX login shell whose profile reads `/etc/profile.d` and doesn't reset `PATH` afterwards: bash, dash, and BusyBox ash with the distribution's `/etc/profile`. zsh, fish, and profiles that reset `PATH` later aren't covered. Take this Alpine service with its own `PATH`:
+
+```yaml
+services:
+  tools:
+    type: compose
+    image: alpine:3.20
+    command: sleep infinity
+    environment:
+      PATH: /opt/tools/bin:/usr/local/bin:/usr/bin:/bin
+```
+
+A login shell keeps that `PATH` first, then adds the directories Alpine's profile wanted:
+
+```sh
+lando ssh --service tools -- sh -lc 'printenv PATH'
+```
+
+```text
+/opt/tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+```
+
+Lando does this with a small read-only file it mounts at `/etc/profile.d/zz-lando-service-path.sh`, which runs the current version of the script from Lando's helper directory. An updated Lando reaches running services at their next login, without recreating them. Because the profile's additions now come after the service `PATH`, a toolchain manager installed system-wide through `/etc/profile.d`, such as rvm or sdkman, no longer takes precedence over the image's directories in a login shell. To put it first, add its directory to the front of `environment.PATH`. If your service binds its own `/etc/profile.d` or `/etc`, Lando keeps your mount and leaves the file out, so login shells use whatever `PATH` the image's profiles set.
+
+A login shell that Lando didn't start, such as an SSH login to a service that [runs sshd](../tooling/ssh-server.mdx) or the shell `su -` opens, starts with that program's environment instead of the service's. Lando fills it in. When Lando creates a service's container, it saves a copy of the service environment inside it that belongs to one account: the service's [project user](../services/file-ownership.mdx), the account `lando exec` uses, or root when the service has none. A login shell running as that account starts from the copy's `PATH`, then appends the profiles' directories the same way. It also gets every service variable the session didn't set, such as `LANDO_APP_NAME`, except account and shell variables like `HOME`, `USER`, and `TERM`. Login shells of other accounts, including root when the service has a project user, keep their own environment.
+
+Lando writes the copy only when it creates the container, so a container that predates the copy gets one the next time Lando recreates it, such as on `lando rebuild`. It skips the copy for a parked service, a read-only root filesystem, and a container where a mount covers `/etc/lando-service-environment`. A command you pass to `ssh` runs without a login shell, so it doesn't read the profiles and keeps sshd's environment.
 
 ## Pick a service or user
 
-The primary service is the default target.
+The [primary service](../landofile/your-landofile.mdx#choose-the-default-service) is the default target. If your app has no primary service, select one with `--service`.
 
 ```sh
 lando ssh --service db
@@ -31,7 +65,12 @@ Pass a command instead of the default shell:
 
 ```sh
 lando ssh -- ls -la
+lando ssh --service db -- sh -c 'echo $HOSTNAME'
 ```
+
+Lando reads its own flags (`--service`, `--user`, `--no-history`) before the command. Lando consumes `--` only before the command starts, so `lando ssh ls -- -la` passes `ls -- -la` and lists a file named `-la` instead of setting listing options. `lando ssh ls --help` shows `ls` help, while `lando ssh --help` shows Lando's. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs, so the Lando 3 spelling `lando ssh -c "echo hi"` tells you to put the command after `--` instead.
+
+To leave shell and common client history off disk for one session, pass `--no-history`. See [Keep shell and client history across rebuilds](../tooling/lando-shell.mdx#keep-shell-and-client-history-across-rebuilds).
 
 Pipe a script in, and the shell runs it without a terminal, then exits at the end of the input:
 
@@ -39,17 +78,85 @@ Pipe a script in, and the shell runs it without a terminal, then exits at the en
 lando ssh < setup.sh
 ```
 
-## Host keys
+In a terminal session, Ctrl+C goes to the shell or the command you gave it, not to Lando. When `lando ssh` itself is stopped, Lando stops the shell or command inside the service along with everything it started, then exits `130` for `SIGINT`, `143` for `SIGTERM`, or `129` when you close the terminal window. A piped or scripted `lando ssh -- <command>` stops the same way, and so does a session whose `lando` process is killed. A Ctrl+C that reaches Lando prints nothing more; other interruptions report `CommandInterruptedError`. See [Interrupt a command](./exec.mdx#interrupt-a-command).
 
-By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` directory (`id_rsa`, `id_ed25519`, and the other `ssh-add` defaults). Passphrase-protected keys are skipped. Every service sees the agent at `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`.
+If the stream ends without an exit status, Lando [reports a failure rather than a successful exit](./exec.mdx#exit-codes).
+
+## SSH identities
+
+By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` directory when it exists (`id_rsa`, `id_ed25519`, and the other `ssh-add` defaults). Passphrase-protected keys are skipped. Every service sees the agent at `SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock`.
 
 To use your own agent instead (1Password, YubiKey, gpg-agent), set `sshAgent.sidecar: false` in the Landofile or global config. The host agent is forwarded through a per-app relay and signs on the host. See [Use your host SSH agent](../subsystems/ssh-host-agent.mdx).
+
+When a service must hold a key file itself, such as a deploy key for a tool that can't use an agent, deliver it as a [secret file](../config/secret-files.mdx). Set its `uid` and `gid` to the user that runs `ssh` and its `mode` to `0400`, because `ssh` refuses a private key other users can read. Then pass the path with `ssh -i`.
 
 `lando ssh --sidecar` and `lando ssh --subsystem` are not supported.
 
 A Landofile `keys:` list is not a canonical key.
 
+## Host keys
+
+When SSH agent forwarding is active, your services trust the hosts in your host `~/.ssh/known_hosts`. If that path is a regular file, Lando binds it read-only at `/etc/ssh/ssh_known_hosts` in each eligible service, in both sidecar and host-agent modes. Git and Composer can use those trusted hosts without a host-key prompt, including in non-interactive runs and services with `home: false`. OpenSSH also checks the service user's own known hosts, so you can still add hosts there. Lando never copies or rewrites your host file.
+
+If you create or replace the host file after the app started, run `lando start` from your app directory. Lando recreates the affected service to mount the current file, including after an atomic replacement by `ssh-keygen -R` or a symlink retarget. Appending entries to the existing file keeps the same bind and does not require a restart. If the file disappears or becomes inaccessible, the next start omits the bind. The host file must be readable by the service user; OpenSSH creates it with mode `0644`.
+
+If your service mounts its own `/etc/ssh/ssh_known_hosts` or an ancestor directory such as `/etc/ssh`, `/etc`, or `/`, Lando keeps your mount instead. SSH host-key verification remains enabled.
+
 ## Next
 
 - [Run commands inside a service](./exec.mdx)
 - [Everyday commands](./everyday-commands.mdx)
+- [Connect to a service over SSH](../tooling/ssh-server.mdx)
+
+<Guide>
+  <Scenario id="ssh-command-separator" render={false} reason="Check that SSH passes the inner command's flags and separator unchanged">
+    <Step name="start">
+      <UseFixture name="login-path" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="keep-command-separator">
+      <Verify command="lando ssh ls -- -la" expect={{ stdout: "ls -- -la\n", stderr: "" }} />
+      <Verify command="lando ssh ls -h -- -dir" expect={{ stdout: "ls -h -- -dir\n", stderr: "" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="ssh-shell-help" render={false} reason="Shell access requires a running service; help can verify the documented shell selection flags without a provider.">
+    <Step name="check-shell-flags">
+      <Run command="lando ssh --help" />
+      <Verify command="lando ssh --help" expect={{ stdout: { regex: "--service" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="login-shell-path-live" layer="e2e" tags={["@smoke"]} timeout={300000} render={false} reason="Prove login shells keep image and authored PATH entries on Debian and Alpine">
+    <Step name="start">
+      <UseFixture name="login-path" />
+      <Run command="lando start --format=json" />
+    </Step>
+    <Step name="debian-image-path">
+      <Verify command={`lando ssh --service go --format=json -- bash -lc 'go_bin=$(command -v go) && printf "GO=%s;PATH=%s;" "$go_bin" "$PATH"'`} expect={{ stdout: { regex: "\"GO=/usr/local/go/bin/go;PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin;\"" } }} />
+    </Step>
+    <Hidden reason="A login shell Lando didn't start, here the one su - opens, takes the service PATH and variables from the copy Lando saved">
+      <Step name="su-login-environment">
+        <Verify command={`lando ssh --service go --user root --format=json -- su - root -c 'printf "PATH=%s;SERVICE=%s;" "$PATH" "$LANDO_SERVICE_NAME"'`} expect={{ stdout: { regex: "\"PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin;SERVICE=go;\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="alpine-authored-path">
+      <Verify command={`lando ssh --service tools --format=json -- sh -lc 'command -v busybox >/dev/null && printf "PATH=%s;" "$PATH"'`} expect={{ stdout: { regex: "\"PATH=/opt/tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin;\"" } }} />
+    </Step>
+    <Step name="documented-command">
+      <Verify command={`lando ssh --service tools -- sh -lc 'printenv PATH'`} expect={{ stdout: { regex: "^/opt/tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="ssh-rejects-unknown-leading-flag" render={false} reason="An unknown flag before the command fails before Lando needs a running service.">
+    <Step name="reject-lando3-command-flag">
+      <Run command="lando ssh --format=json -c hostname" expectExit={2} />
+      <Verify command="lando ssh --format=json -c hostname" expectExit={2} expect={{ stdout: { regex: "UnknownCliFlagError" } }} />
+    </Step>
+  </Scenario>
+</Guide>

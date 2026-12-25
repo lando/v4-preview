@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
-import { PortablePath, ProviderId, ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Schema } from "effect";
+import { PortablePath, ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
 import { servicePlanFromDraft } from "../../src/planner/extensions.ts";
 import { worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
@@ -12,20 +12,7 @@ import { makeDraft } from "../../src/services/draft.ts";
 import { finalizeDraft } from "../../src/services/finalize-service.ts";
 
 const context = { appRoot: "/canonical/app", appSlug: "app", serviceName: "web" };
-const base: ServicePlan = {
-  name: ServiceName.make("web"),
-  type: "node",
-  provider: ProviderId.make("test"),
-  primary: true,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  extensions: {},
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"), source: "test", runtime: 4 },
-};
+const base = makeServicePlanFixture({ type: "node" });
 
 test.each(["feature", "app-feature"] as const)(
   "%s finalization stamps every service-intent class",
@@ -70,9 +57,9 @@ test.each([
   const config = Schema.decodeUnknownSync(ServiceConfig)({ mounts: [{ source, target: "/packages" }] });
   const mounts = compileAuthoredMounts(context, config, undefined);
   if (mounts instanceof LandofileValidationError) throw mounts;
-  expect(mounts[0]).toMatchObject({ type: "bind", origin: "authored" });
-  expect(mounts[0]?.type === "bind" ? mounts[0].relativeTo : undefined).toBe(relativeTo);
-  if (source === "../shared") expect(mounts[0]).toMatchObject({ source: "/canonical/shared" });
+  expect(mounts.mounts[0]).toMatchObject({ type: "bind", origin: "authored" });
+  expect(mounts.mounts[0]?.type === "bind" ? mounts.mounts[0].relativeTo : undefined).toBe(relativeTo);
+  if (source === "../shared") expect(mounts.mounts[0]).toMatchObject({ source: "/canonical/shared" });
 });
 
 test.each(["./packages", "/host/packages"])(
@@ -84,7 +71,7 @@ test.each(["./packages", "/host/packages"])(
     const mounts = compileAuthoredMounts(context, config, undefined);
     if (mounts instanceof LandofileValidationError) throw mounts;
     const result = await Effect.runPromise(
-      deriveMountOverlays({ context, servicePlan: { ...base, mounts } }),
+      deriveMountOverlays({ context, servicePlan: { ...base, mounts: mounts.mounts } }),
     );
     expect(result.servicePlan.mounts.find(({ target }) => target === "/packages/vendor")).toMatchObject({
       type: "volume",
@@ -120,10 +107,9 @@ test("worktree git binds have derived origin without app-relative source metadat
       ],
     },
     {
-      gitDir: "/host/repo/.git/worktrees/app",
       commonDir: "/host/repo/.git",
-      containerGitDir: "/host/repo/.git/worktrees/app",
       containerCommonDir: "/host/repo/.git",
+      gitFileContent: null,
     },
   );
   expect(mounts).toHaveLength(1);

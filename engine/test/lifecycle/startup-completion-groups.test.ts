@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
 import { ServiceStartError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Deferred, Effect, Fiber } from "effect";
+import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
 import { plan, web } from "../operations/start-progress-topology-support.ts";
 import { failureOf, successOf } from "../subsystems/healthcheck/support.ts";
@@ -22,7 +29,7 @@ test.each([false, true])(
         timeoutSeconds: 10,
       },
     }));
-    const builtPlan: AppPlan = {
+    const builtPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       services: Object.fromEntries(services.map((s) => [s.name, s])),
       routes: [
@@ -30,11 +37,12 @@ test.each([false, true])(
           hostname: "one.test",
           service: ServiceName.make("one"),
           scheme: "http",
-          priority: 1,
+          priority: 2,
           backend: { service: ServiceName.make("one"), port: 3000, protocol: "http" },
         },
       ],
-    };
+      primaryService: plan.primaryService,
+    });
     const calls: string[] = [];
     const entered = services.map(() => Deferred.makeUnsafe<void>());
     const gates = services.map(() => Deferred.makeUnsafe<void>());
@@ -46,7 +54,6 @@ test.each([false, true])(
           service: target.service,
           providerId: plan.provider,
           status: "running" as const,
-          state: "running" as const,
           publications: { status: "unknown" as const },
           lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(0)),
           containerId: String(target.service),
@@ -84,6 +91,7 @@ test.each([false, true])(
               outcome: {
                 builtPlan,
                 services,
+                changes: {},
                 failures: fails
                   ? [
                       {
@@ -107,7 +115,10 @@ test.each([false, true])(
         expect(calls).toEqual([]);
         yield* Effect.forEach(gates, (gate) => Deferred.succeed(gate, undefined));
         return yield* Fiber.join(fiber);
-      }),
+      }).pipe(
+        withGlobalActivationScope,
+        Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      ),
     );
     // Then failed checks aggregate with apply failures; only all-ready groups publish routes.
     expect(calls.filter((call) => call !== "routes").sort()).toEqual(["one", "three", "two"]);

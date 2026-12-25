@@ -1,12 +1,12 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Context, Effect, Layer, Schema } from "effect";
-
 import * as caMkcert from "@lando/ca-mkcert";
+import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { PluginRegistry } from "@lando/engine/plugins/registry";
 import * as fileSyncMutagen from "@lando/file-sync-mutagen";
+import * as githubActions from "@lando/github-actions";
 import * as lando3 from "@lando/lando3";
 import * as lando4 from "@lando/lando4";
 import * as notifyLando from "@lando/notify-lando";
@@ -15,18 +15,15 @@ import * as providerLando from "@lando/provider-lando";
 import * as providerPodman from "@lando/provider-podman";
 import * as proxyTraefik from "@lando/proxy-traefik";
 import * as rendererLando from "@lando/renderer-lando";
+import * as schedulePlugin from "@lando/schedule";
+import { ConfigTranslateInput } from "@lando/sdk/schema";
+import { ConfigService, Logger } from "@lando/sdk/services";
 import * as secretStoreOnePassword from "@lando/secret-store-1password";
 import * as serviceLando from "@lando/service-lando";
 import * as sqlPlugin from "@lando/sql";
 import * as sshAgent from "@lando/ssh-agent";
-import * as templateHandlebars from "@lando/template-handlebars";
 import * as templateMustache from "@lando/template-mustache";
-
-import { ConfigTranslateInput } from "@lando/sdk/schema";
-import { ConfigService, Logger } from "@lando/sdk/services";
-
-import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
-import { PluginRegistry } from "@lando/engine/plugins/registry";
+import { Context, Effect, Layer, Schema } from "effect";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { BUNDLED_RENDERER_MODULES } from "../../src/plugins/generated/renderers.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
@@ -43,9 +40,10 @@ const EXPECTED_BUNDLED_PLUGIN_MODULES = [
   proxyTraefik.plugin,
   sshAgent.plugin,
   secretStoreOnePassword.plugin,
-  templateHandlebars.plugin,
   templateMustache.plugin,
   sqlPlugin.plugin,
+  schedulePlugin.plugin,
+  githubActions.plugin,
   lando4.plugin,
   lando3.plugin,
 ];
@@ -57,7 +55,6 @@ const rendererIndexPath = resolve(import.meta.dirname, "../../../plugins/rendere
 
 describe("bundled plugin descriptor tables", () => {
   test("exports every bundled plugin descriptor in ship-list order", async () => {
-    expect(BUNDLED_PLUGIN_MODULES).toHaveLength(16);
     expect(BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name)).toEqual(
       EXPECTED_BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.name),
     );
@@ -65,7 +62,9 @@ describe("bundled plugin descriptor tables", () => {
       const actual = BUNDLED_PLUGIN_MODULES[index];
       if (expected === lando3.plugin) {
         // Only loader closure identity differs from the package factory's output.
-        const composed = lando3.makeLando3Plugin(loadLando3TranslatorPorts);
+        const composed = lando3.makeLando3Plugin(() =>
+          loadLando3TranslatorPorts(serviceLando.serviceTypeFacts),
+        );
         expect({ ...actual, configTranslators: undefined }).toEqual({
           ...composed,
           configTranslators: undefined,
@@ -116,12 +115,6 @@ describe("bundled plugin descriptor tables", () => {
       serviceLando.globalServices.get("mailpit"),
     );
 
-    const handlebarsEntry = BUNDLED_PLUGIN_MODULES.find(
-      (plugin) => plugin.name === "@lando/template-handlebars",
-    );
-    expect(handlebarsEntry?.templateEngines?.get("handlebars")).toBe(
-      templateHandlebars.templateEngines.get("handlebars"),
-    );
     const mustacheEntry = BUNDLED_PLUGIN_MODULES.find((plugin) => plugin.name === "@lando/template-mustache");
     expect(mustacheEntry?.templateEngines?.get("mustache")).toBe(
       templateMustache.templateEngines.get("mustache"),

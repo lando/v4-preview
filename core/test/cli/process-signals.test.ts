@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const fixture = join(import.meta.dirname, "fixtures/process-signals.ts");
 type Execution = "source" | "compiled";
@@ -25,7 +26,7 @@ const compiledFixture = (): Promise<string> => {
   return compiled;
 };
 afterAll(async () => {
-  if (compiledRoot !== undefined) await rm(compiledRoot, { recursive: true, force: true });
+  if (compiledRoot !== undefined) await removeFixtureRoot(compiledRoot);
 });
 
 interface Recorded {
@@ -166,7 +167,7 @@ for (const execution of process.platform === "win32"
     ) => withFixture(execution, mode, run, shell, pty);
     const posix = test.skipIf(process.platform === "win32");
 
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       posix(
         `${signal} terminates the owned child by signal after command and runtime finalizers`,
         async () => {
@@ -291,6 +292,26 @@ for (const execution of process.platform === "win32"
       15000,
     );
 
+    for (const [mode, readyEvent] of [
+      ["cache-wait", "cache-write-started"],
+      ["cache-drain", "runtime-finalized"],
+    ] as const) {
+      posix(
+        `SIGINT in ${mode} cancels a pending app-plan cache write despite a successful scope Exit`,
+        async () => {
+          await withChild(mode, async (root, child) => {
+            await waitFor(root, readyEvent, child);
+            child.kill("SIGINT");
+            await waitFor(root, "cache-write-canceled", child);
+            await child.exited;
+            expect(child.signalCode).toBe("SIGINT");
+            expect(events(root).find((item) => item.event === "runtime-finalized")?.value).toBe("Success");
+          });
+        },
+        15000,
+      );
+    }
+
     posix(
       "background/nohup ignores survive both process signal adapters",
       async () => {
@@ -329,12 +350,13 @@ for (const execution of process.platform === "win32"
             if (ready === undefined || typeof ready !== "object" || ready.workingPath === undefined)
               throw new Error("Missing staging path");
             expect(ready.raw).toBe(true);
-            expect(existsSync(ready.workingPath)).toBe(true);
+            const claim = `${ready.workingPath}.lck`;
+            expect([ready.workingPath, claim].map((path) => existsSync(path))).toEqual([true, true]);
             expect(terminal.localFlags).not.toBe(before.local);
             child.kill("SIGINT");
             await child.exited;
             expect(child.signalCode).toBe("SIGINT");
-            expect(existsSync(dirname(ready.workingPath))).toBe(false);
+            expect([ready.workingPath, claim].map((path) => existsSync(path))).toEqual([false, false]);
             expect(events(root).find((item) => item.event === "raw-restored")?.value).toBe(false);
             expect({
               input: terminal.inputFlags,

@@ -4,12 +4,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-
-import { Cause, Effect, Exit, Layer, Schema } from "effect";
-
 import { PluginLoadError } from "@lando/core/errors";
-import { ConfigService, Logger, PluginRegistry } from "@lando/core/services";
 import type { ServiceTypeInput } from "@lando/core/services";
+import { ConfigService, Logger, PluginRegistry } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import {
   collectGlobalServiceContributions,
@@ -17,6 +14,7 @@ import {
 } from "@lando/engine/services/global-services";
 import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
 
 const EXPECTED_BUNDLED_PLUGIN_NAMES: ReadonlyArray<string> = [
   "@lando/provider-lando",
@@ -30,9 +28,10 @@ const EXPECTED_BUNDLED_PLUGIN_NAMES: ReadonlyArray<string> = [
   "@lando/proxy-traefik",
   "@lando/ssh-agent",
   "@lando/secret-store-1password",
-  "@lando/template-handlebars",
   "@lando/template-mustache",
   "@lando/sql",
+  "@lando/schedule",
+  "@lando/github-actions",
   "@lando/lando4",
   "@lando/lando3",
 ];
@@ -1340,7 +1339,7 @@ describe("PluginRegistryLayer.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(PluginLoadError);
-        expect(failure.value.pluginName).toBe("not-bundled");
+        expect(failure.value).toMatchObject({ pluginName: "not-bundled" });
       }
     }
   });

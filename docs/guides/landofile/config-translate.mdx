@@ -3,7 +3,7 @@ id: config-translate
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, landofile, config, translate]
+tags: [docs, landofile, config, translate]
 ---
 
 # Translate a config into a v4 Landofile
@@ -14,9 +14,9 @@ Preview a conversion without changing files. From the app directory, run:
 lando app:config:translate
 ```
 
-Run that from an app directory. Lando detects the source files, picks a translator, and prints the canonical v4 Landofile it would produce. Nothing is written. No `.lando.yml.canonical` appears next to your file.
+Lando detects the source files, picks a translator, and prints the canonical v4 Landofile it would produce. Nothing is written. No `.lando.yml.canonical` appears next to your file.
 
-The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box. Other translators come from plugins.
+The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box, with your comments and key order in place. Other translators come from plugins. If you author a recipe, declare its Landofile under `config`; `lando init` no longer runs commands from a recipe to generate it.
 
 ## Preview the result
 
@@ -26,6 +26,8 @@ lando app:config:translate --format=json
 ```
 
 The default output is the translated YAML. When a single layer is produced, you get the bare Landofile. When several layers are produced, each block is labeled with a `# <path>` comment for the file it belongs to.
+
+If the translator reports diagnostics, YAML comments after the converted Landofile summarize the counts and explain the changes in impact order. You can still parse the preview as YAML. Read the blocking and review diagnostics before deciding to write.
 
 `--format=json` prints the structured preview: `inputPath`, `translator`, `target`, `files`, `content`, `targets` (one `layer`, `path`, `content` per declared layer), `diagnostics`, and `deletions`.
 
@@ -39,24 +41,36 @@ lando app:config:translate --write
 
 `--write` replaces the declared v4 Landofile layer files through the managed-file transaction. Before any file changes, Lando keeps an immutable backup beside each replaced file, named `<file>.bak.<sha256>` after the digest of the bytes it replaces. There is no plain `.lando.yml.bak`.
 
-The write summary lists each written path, each removed source, and each backup path as a `# backup:` line. Preview and `--write` emit the same diagnostics, so what you saw in the preview is what lands on disk.
+The human write summary lists each written path and removed source. It ends with counts of written files, removed files, and backups, each backup location, counts of `needs-review` and `dropped` diagnostics, and a reminder to lint. These status lines are YAML comments, not part of the saved Landofile. The saved files contain the converted configuration and your own comments, without the diagnostic comments.
+
+From the app directory, check the written configuration before starting the app:
+
+```sh
+lando app:config:lint
+```
+
+Resolve any lint errors and review the translation diagnostics before running `lando start`. A successful write confirms the files were saved, not that the app behaves the same as before.
 
 Only the `lando4` target may write. Any other `--to` target is preview-only, and pairing it with `--write` fails with `Target <id> is preview-only.`
 
 ## Read the diagnostics
 
-Diagnostics are ordered (translator frontend first, then encoder), redacted, and identical between preview and `--write`. In YAML output they appear as comment lines with a glyph:
+Human diagnostics start with an ASCII summary counting each kind present. Blocking diagnostics come first, followed by changes that need review, omitted values, equivalent rewrites, and generated values. Each diagnostic shows its glyph, bracketed kind, message, and `source:path` location. Use the kind to distinguish the two meanings of `~`:
 
 | Glyph | Kind | Effect |
 | --- | --- | --- |
-| `+` | generated | Informational |
-| `-` | dropped | Informational |
-| `~` | rewritten | Informational |
-| `~` | non-portable | Blocks `--write` |
 | `!` | unsupported | Blocks encoding and `--write` |
-| `?` | needs-review | Informational |
+| `~` | non-portable | Blocks `--write` |
+| `?` | needs-review | Converted, but needs your review |
+| `-` | dropped | Omitted from the converted configuration |
+| `~` | rewritten | Equivalent behavior with a different spelling |
+| `+` | generated | Added by the translator |
 
-An `unsupported` diagnostic empties the preview content and refuses to write. A `non-portable` diagnostic still previews but refuses to write. The failure reads `Cannot write translation: <kind>: <message>` and tells you to resolve the diagnostics first.
+Blocking, review, and dropped diagnostics include the translator's remediation when available. Sibling fields share one line listing their leaf keys only when their kind, source, parent path, message, and remediation are identical. The summary counts diagnostics before grouping, not displayed lines.
+
+Diagnostics are redacted on both human and machine surfaces. JSON preserves the individual diagnostic entries and their original order; human grouping does not change the structured result.
+
+An `unsupported` diagnostic empties the preview content and refuses to write. A `non-portable` diagnostic still previews but refuses to write. A refused human write shows the same grouped diagnostics with remediation before the tagged `ConfigTranslateError`. No files are changed. Resolve the blockers, preview again, and retry `--write`. JSON failures keep the structured error rather than the human diagnostic comments.
 
 ## Translate one layer
 
@@ -97,9 +111,9 @@ A `--to` target without an encoder fails with `Invalid --to target "<id>": an en
 lando app:config:translate --from lando3
 ```
 
-Scalar `command` and `entrypoint` values in Lando 3 Compose fields become argument lists, not shell scripts. This applies to nested `services` fields on `type: compose` and `type: lando`, and to Compose `overrides` on typed services. For example, `command: --port 8080` becomes `["--port", "8080"]`, so both arguments reach the image's entrypoint.
+Scalar `command` and `entrypoint` values in Lando 3 Compose fields become argument lists, not shell scripts. This applies to nested `services` fields on `type: compose` and `type: lando`, and to Compose `overrides` on typed services. For example, `command: --port 8080` becomes `command: [--port, "8080"]`, so both arguments reach the image's entrypoint.
 
-Quotes keep an argument together: `sh -c "echo a b"` becomes `["sh", "-c", "echo a b"]`. Existing argument lists stay unchanged. A `~` diagnostic explains each scalar rewrite. Unmatched quotes or other unrepresentable syntax produce an `unsupported` diagnostic instead of guessing how to run the service. Fix the source or supply an explicit argument list before writing.
+Quotes keep an argument together: `sh -c "echo a b"` becomes the three arguments `sh`, `-c`, and `echo a b`. Existing argument lists keep their values and order. A `~` diagnostic explains each scalar rewrite. Unmatched quotes or other unrepresentable syntax produce an `unsupported` diagnostic instead of guessing how to run the service. Fix the source or supply an explicit argument list before writing.
 
 Compose stops reading a scalar at an unquoted `;`, `&`, `|`, `<`, or `>`, so `echo a && echo b` only ever ran `echo a`. Translation keeps that argument list and adds a `?` diagnostic. If you wanted the whole script, write `["sh", "-c", "echo a && echo b"]` instead.
 
@@ -110,7 +124,7 @@ API-4 `type: l337` services in a Lando 3 file also pass these fields to Compose,
     <Step name="preview-compose-arguments">
       <UseFixture name="lando3-compose-arguments" />
       <Run command="lando app:config:translate --from lando3" />
-      <Verify command="lando app:config:translate --from lando3" expect={{ stdout: { regex: "command:\\s*\\n\\s*- --port\\s*\\n\\s*- .8080." } }} />
+      <Verify command="lando app:config:translate --from lando3" expect={{ stdout: { regex: "command: \\[--port, \"8080\"\\]" } }} />
     </Step>
     <Step name="cleanup-compose-arguments">
       <Cleanup />
@@ -158,6 +172,13 @@ API-4 `type: l337` services in a Lando 3 file also pass these fields to Compose,
 
 Plugin authors register a translator through the `ConfigTranslator` SDK service tag. Each declares a stable `id`, a `summary`, supported input kinds, and `detect`/`translate` hooks. Optionally it declares `encode`, which is what makes an id a valid `--to` target. Core reads bounded document snapshots once; detection returns matches with source ids and confidence instead of re-reading files.
 
-The selected translator sees the whole ordered document set and returns outputs by target layer. Core validates each fragment against the authoring schema before merging, then hands the merged context and each fragment to the encoder. Duplicate translator ids fail with `ConfigTranslatorConflictError` before any translator runs.
+The selected translator sees the whole ordered document set and returns outputs by target layer. Core validates each fragment against the authoring schema before merging, then hands the merged context and each fragment to the encoder. To keep the author's comments and key order, add a `layout` to an output. It lists the authored entries in source order. Each entry names its `path` in the fragment, plus any of these:
+
+- `above` and `below`: comment lines around the entry. Each starts with `#`, and an empty string is one blank line.
+- `inline`: the comment after its value.
+
+For a source that uses Landofile YAML, `readLandofileLayout(text)` from `@lando/sdk/landofile` builds the list. Core passes `layout` to the encoder and masks secrets in it for previews. A layout never changes a value. Without one, the encoder sorts settings by name, except where their order has meaning, as in `depends_on`.
+
+Duplicate translator ids fail with `ConfigTranslatorConflictError` before any translator runs.
 
 Library consumers get the same parse and emit helpers through `@lando/core/landofile` without going through the CLI.

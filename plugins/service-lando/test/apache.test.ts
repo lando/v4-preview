@@ -1,14 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
-import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-
+import { tcpProbe } from "../src/services/_tcp-probe.ts";
 import {
   APACHE_FEATURE_ID,
   APACHE_LISTEN_BUILD_STEP_ID,
+  APACHE_REWRITE_MODULE_BUILD_STEP_ID,
+  APACHE_SSL_MODULE_BUILD_STEP_ID,
   apacheServiceFeature,
   apacheServiceType,
 } from "../src/services/apache.ts";
+import { apacheHiddenPathDirectives } from "../src/services/http-hidden-paths.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const metadata = {
@@ -105,11 +108,11 @@ describe("apache ServiceType", () => {
     ).toEqual([]);
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 80, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toEqual({
-      kind: "command",
-      command: ["sh", "-c", "nc -z 127.0.0.1 80"],
+      kind: "tcp",
+      target: { port: 80, transport: "tcp", names: [], primary: false },
       intervalSeconds: 10,
       timeoutSeconds: 5,
       retries: 5,
@@ -121,10 +124,10 @@ describe("apache ServiceType", () => {
     const plan = await composeApachePlan({ type: "apache", port: 8080 }, "backend");
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8080, protocol: "http", name: "backend", primary: true },
+      { kind: "internal", port: 8080, protocol: "http", name: "backend", primary: true },
     ]);
-    expect(plan.healthcheck?.kind).toBe("command");
-    expect(plan.healthcheck?.command).toEqual(["sh", "-c", "nc -z 127.0.0.1 8080"]);
+    expect(plan.healthcheck?.kind).toBe("tcp");
+    expect(plan.healthcheck).toEqual(tcpProbe(8080, 10));
     expect(apacheDirectives(plan.command)).toContain("Listen 8080");
     expect(plan.environment).toMatchObject({
       APACHE_DOCUMENT_ROOT: "/app",
@@ -176,8 +179,60 @@ describe("apache ServiceType", () => {
       "Require all granted",
       "-c",
       "</Directory>",
+      ...apacheHiddenPathDirectives().flatMap((directive) => ["-c", directive]),
     ]);
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("enables AllowOverride All and loads mod_rewrite when allowOverride is true", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true });
+
+    // Then
+    const directives = apacheDirectives(plan.command);
+    expect(directives).toContain("AllowOverride All");
+    expect(directives).not.toContain("AllowOverride None");
+    const step = buildStepsFor(plan).find(({ id }) => id === APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+    expect(step?.user).toBe("root");
+    const script = String((step?.command as ReadonlyArray<string> | undefined)?.[2] ?? "");
+    expect(script).toContain("/usr/local/apache2/conf/httpd.conf");
+    expect(script).toContain("rewrite_module modules/mod_rewrite.so");
+  });
+
+  test("keeps AllowOverride None and adds no rewrite build step when allowOverride is false", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: false });
+
+    // Then
+    expect(apacheDirectives(plan.command)).toContain("AllowOverride None");
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("keeps AllowOverride None and skips httpd.conf edits on a custom image", async () => {
+    // Given / When
+    const plan = await composeApachePlan({
+      type: "apache",
+      image: "registry.example.com/httpd:custom",
+      allowOverride: true,
+    });
+
+    // Then: custom images own their Apache modules, so Lando neither sets AllowOverride All nor edits httpd.conf.
+    expect(apacheDirectives(plan.command)).toContain("AllowOverride None");
+    expect(apacheDirectives(plan.command)).not.toContain("AllowOverride All");
+    expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_REWRITE_MODULE_BUILD_STEP_ID);
+  });
+
+  test("applies AllowOverride All to both plain and TLS virtual hosts when certs is true", async () => {
+    // Given / When
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true, certs: true });
+
+    // Then
+    const directives = apacheDirectives(plan.command);
+    expect(directives.filter((directive) => directive === "AllowOverride All")).toHaveLength(2);
+    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual(
+      expect.arrayContaining([APACHE_REWRITE_MODULE_BUILD_STEP_ID, APACHE_SSL_MODULE_BUILD_STEP_ID]),
+    );
   });
 
   test("an authored port of 80 still owns the listener", async () => {
@@ -195,6 +250,7 @@ describe("apache ServiceType", () => {
 
     // Then: Lando neither emits a directive nor edits the image.
     expect(plan.command).toEqual(["httpd-foreground"]);
+    expect(plan.listenerAuthority?.owner).toBe("launcher");
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
   });
 
@@ -204,6 +260,7 @@ describe("apache ServiceType", () => {
 
     // Then: Lando neither emits a directive nor edits the image.
     expect(plan.entrypoint).toEqual(["/custom-start"]);
+    expect(plan.listenerAuthority?.owner).toBe("launcher");
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
   });
 
@@ -218,8 +275,23 @@ describe("apache ServiceType", () => {
     // Then: Lando still generates the start command, but neither emits Listen
     // nor edits a config path that image may not have.
     expect(apacheDirectives(plan.command).some((directive) => directive.startsWith("Listen "))).toBe(false);
+    expect(plan.listenerAuthority).toEqual({
+      owner: "image",
+      daemon: "Apache",
+      port: 8080,
+      setting: "Listen 8080",
+    });
     expect(buildStepsFor(plan).map(({ id }) => id)).not.toContain(APACHE_LISTEN_BUILD_STEP_ID);
   });
+
+  test.each(["httpd:2.4-alpine", "library/httpd:2.4-alpine", "docker.io/library/httpd:2.4-alpine"])(
+    "catalog image %s retains listener ownership",
+    async (image) => {
+      const plan = await composeApachePlan({ type: "apache", image, port: 8080 });
+      expect(plan.listenerAuthority).toBeUndefined();
+      expect(apacheDirectives(plan.command)).toContain("Listen 8080");
+    },
+  );
 
   test("serves an authored webroot through Apache config and LANDO env", async () => {
     // Given / When
@@ -237,9 +309,9 @@ describe("apache ServiceType", () => {
 
   test("rejects line breaks in an authored webroot before generating Apache config", async () => {
     // Given / When / Then
-    expect(composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" })).rejects.toThrow(
-      /Apache webroot must be a path relative to the app mount/,
-    );
+    await expect(
+      composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" }),
+    ).rejects.toThrow(/Apache webroot must be a path relative to the app mount/);
   });
 
   test("user environment overrides Apache feature defaults after lando.env applies", async () => {
@@ -316,4 +388,5 @@ describe("apache ServiceType", () => {
     expect(directives.join("\n")).not.toContain("Include");
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

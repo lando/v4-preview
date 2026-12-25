@@ -1,24 +1,25 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-
+import { sha256Hex } from "@lando/sdk/digest";
+import { ManagedFileError } from "@lando/sdk/errors";
+import { PortablePath } from "@lando/sdk/schema";
+import type { ManagedFileService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
-import { ManagedFileError } from "@lando/sdk/errors";
-import type { ManagedFileService } from "@lando/sdk/services";
-
-import { type LedgerEntry, type ManagedFileBackend, makeManagedFileService } from "../src/service.ts";
+import { type ManagedFileBackend, makeManagedFileService } from "../src/service.ts";
 
 export interface TestManagedFileStore {
   readonly service: Context.Service.Shape<typeof ManagedFileService>;
   readonly read: (relPath: string) => string | null;
   readonly seed: (relPath: string, content: string) => void;
-  readonly ledger: () => ReadonlyArray<LedgerEntry>;
+  /** How many atomic writes this store performed. */
+  readonly writes: () => number;
 }
 
 export const makeTestManagedFileStore = Effect.fnUntraced(
   function* (): Effect.fn.Return<TestManagedFileStore> {
     const base = "/lando-managed-file-test/app";
     const files = new Map<string, string>();
-    let entries: ReadonlyArray<LedgerEntry> = [];
+    let writes = 0;
 
     const contain = (root: string, relPath: string): string | null => {
       if (isAbsolute(relPath)) return null;
@@ -44,16 +45,52 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
           : Effect.succeed(abs);
       },
       readMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
-      writeAtomic: (abs, content) => Effect.sync(() => void files.set(abs, content)),
-      removeFile: (abs) => Effect.sync(() => void files.delete(abs)),
-      peekLedger: () => Effect.succeed(entries),
-      mutateLedger: (_operation, mutate) =>
-        mutate(entries).pipe(
-          Effect.map(([result, next]) => {
-            entries = next;
-            return result;
-          }),
-        ),
+      readRawMaybe: (abs) => Effect.succeed(files.get(abs) ?? null),
+      writeAtomic: ({ abs, content, operation, guard }) => {
+        if (guard !== undefined) {
+          const resolved = contain(guard.base, guard.relPath);
+          if (resolved === null)
+            return Effect.fail(
+              new ManagedFileError({
+                reason: "path",
+                operation,
+                path: guard.relPath,
+                remediation: "Managed-file paths must stay inside the resolved base (app root).",
+              }),
+            );
+          if ((files.get(abs) ?? null) !== guard.observed) return Effect.succeed("stale" as const);
+        }
+        return Effect.sync(() => {
+          writes += 1;
+          files.set(abs, content);
+          return "committed" as const;
+        });
+      },
+      writeBackup: ({ base: root, relPath, content }) =>
+        Effect.sync(() => {
+          const backup = PortablePath.make(`${relPath}.bak.${sha256Hex(content)}`);
+          const abs = resolve(root, backup);
+          if (!files.has(abs)) files.set(abs, content);
+          return backup;
+        }),
+      removeFile: ({ abs, operation, guard }) => {
+        if (guard !== undefined) {
+          const resolved = contain(guard.base, guard.relPath);
+          if (resolved === null) {
+            return Effect.fail(
+              new ManagedFileError({
+                reason: "path",
+                operation,
+                path: guard.relPath,
+                remediation: "Managed-file paths must stay inside the resolved base (app root).",
+              }),
+            );
+          }
+          if ((files.get(abs) ?? null) !== guard.observed) return Effect.succeed("stale" as const);
+        }
+        files.delete(abs);
+        return Effect.succeed("removed" as const);
+      },
     };
 
     const service = yield* makeManagedFileService(backend);
@@ -68,7 +105,7 @@ export const makeTestManagedFileStore = Effect.fnUntraced(
         const abs = contain(base, relPath);
         if (abs !== null) files.set(abs, content);
       },
-      ledger: () => entries,
+      writes: () => writes,
     } satisfies TestManagedFileStore;
   },
 );

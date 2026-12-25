@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
 import { runServiceCompositionContract } from "@lando/sdk/test";
-
+import { Effect, Schema } from "effect";
+import { adminer6ServiceType, adminerServiceType } from "../src/services/adminer.ts";
 import { apacheServiceType } from "../src/services/apache.ts";
 import { composeServiceType } from "../src/services/compose.ts";
+import { desktopServiceType } from "../src/services/desktop.ts";
 import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "../src/services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "../src/services/elasticsearch.ts";
 import { go122ServiceType, go123ServiceType } from "../src/services/go.ts";
@@ -48,13 +48,14 @@ import { ruby33ServiceType } from "../src/services/ruby.ts";
 import { solr9ServiceType, solrServiceType } from "../src/services/solr.ts";
 import { staticCaddyServiceType, staticNginxServiceType } from "../src/services/static.ts";
 import {
-  tomcat9ServiceType,
   tomcat10ServiceType,
   tomcat11ServiceType,
+  tomcat9ServiceType,
   tomcatServiceType,
 } from "../src/services/tomcat.ts";
 import { valkeyServiceType } from "../src/services/valkey.ts";
 import { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "../src/services/varnish.ts";
+import { xhguiServiceType } from "../src/services/xhgui.ts";
 
 interface CatalogCompositionEntry {
   readonly serviceType: ServiceType;
@@ -69,6 +70,7 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
     landofileService: { type: "compose", image: "busybox:1.36" },
     serviceName: "worker",
   },
+  { serviceType: desktopServiceType, landofileService: { type: "desktop" } },
   { serviceType: dotnetServiceType, landofileService: { type: "dotnet" } },
   { serviceType: dotnet80ServiceType, landofileService: { type: "dotnet:8.0" } },
   { serviceType: dotnet90ServiceType, landofileService: { type: "dotnet:9.0" } },
@@ -88,7 +90,10 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: meilisearchServiceType, landofileService: { type: "meilisearch" } },
   { serviceType: meilisearch1ServiceType, landofileService: { type: "meilisearch:1" } },
   { serviceType: memcachedServiceType, landofileService: { type: "memcached" } },
-  { serviceType: minioServiceType, landofileService: { type: "minio", database: "uploads" } },
+  {
+    serviceType: minioServiceType,
+    landofileService: { type: "minio", image: "example.test/minio:fixture", database: "uploads" },
+  },
   { serviceType: mongodbServiceType, landofileService: { type: "mongodb" } },
   { serviceType: mssqlServiceType, landofileService: { type: "mssql" } },
   { serviceType: mssql2019ServiceType, landofileService: { type: "mssql:2019" } },
@@ -101,6 +106,8 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: node26ServiceType, landofileService: { type: "node:26" } },
   { serviceType: opensearchServiceType, landofileService: { type: "opensearch" } },
   { serviceType: opensearch2ServiceType, landofileService: { type: "opensearch:2" } },
+  { serviceType: adminerServiceType, landofileService: { type: "adminer" } },
+  { serviceType: adminer6ServiceType, landofileService: { type: "adminer:6" } },
   { serviceType: phpmyadminServiceType, landofileService: { type: "phpmyadmin" } },
   { serviceType: phpmyadmin5ServiceType, landofileService: { type: "phpmyadmin:5" } },
   { serviceType: phpmyadminLatestServiceType, landofileService: { type: "phpmyadmin:latest" } },
@@ -127,6 +134,7 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: varnishServiceType, landofileService: { type: "varnish", backend: "web" } },
   { serviceType: varnish6ServiceType, landofileService: { type: "varnish:6", backend: "web" } },
   { serviceType: varnish7ServiceType, landofileService: { type: "varnish:7", backend: "web" } },
+  { serviceType: xhguiServiceType, landofileService: { type: "xhgui" } },
 ];
 
 const decodeService = (entry: CatalogCompositionEntry) => {
@@ -165,8 +173,6 @@ describe("service catalog per-type checklist × composition contract suite", () 
           service,
           appName: "myapp",
           appRoot: "/srv/apps/myapp",
-          provider: ProviderId.make("lando"),
-          primary: serviceName === "web",
           metadata: {
             resolvedAt: "2026-05-18T08:00:00Z",
             source: "@lando/service-lando/test/service-contract",
@@ -191,8 +197,11 @@ describe("service catalog per-type checklist × composition contract suite", () 
 
   test("catalog contract covers every exported service type variant", () => {
     expect(catalogEntries.map((entry) => entry.serviceType.id).sort()).toEqual([
+      "adminer",
+      "adminer:6",
       "apache",
       "compose",
+      "desktop",
       "dotnet",
       "dotnet:8.0",
       "dotnet:9.0",
@@ -247,6 +256,7 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "varnish",
       "varnish:6",
       "varnish:7",
+      "xhgui",
     ]);
   });
 });

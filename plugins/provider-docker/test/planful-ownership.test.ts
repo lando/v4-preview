@@ -32,6 +32,7 @@ for (const labels of replacements) {
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
           platform: "linux",
+          env: {},
           appliedPlanState: state,
           dockerApi: {
             info: Effect.succeed({}),
@@ -39,7 +40,7 @@ for (const labels of replacements) {
               Effect.sync((): EngineHttpResponse => {
                 calls.push(request);
                 if (request.method !== "GET") return { status: 204, body: "" };
-                return request.path === "/containers/lando-owned-web/json"
+                return request.path === "/containers/lando-owned--web/json"
                   ? { status: 200, body: JSON.stringify(observed) }
                   : { status: 404, body: "" };
               }),
@@ -49,7 +50,7 @@ for (const labels of replacements) {
       observed = { Id: "foreign-replacement", Config: { Labels: labels } };
       // When
       const result = await Effect.runPromise(
-        provider.destroy({ app: plan.id }, { volumes: false }).pipe(Effect.result),
+        provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }).pipe(Effect.result),
       );
       // Then
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });

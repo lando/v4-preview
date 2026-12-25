@@ -30,5 +30,5 @@ export const missingPackageRemediation = (message: string): string | undefined =
   const packageName = /Cannot find package '([^']+)'/.exec(message)?.[1];
   return packageName === undefined
     ? undefined
-    : `Cannot resolve '${packageName}': Lando supplies @lando/sdk and effect; other packages must be installed in a node_modules directory above the author file.`;
+    : `Check that '${packageName}' is installed in a node_modules directory the importing file can reach, and that the package exports the entry this import requests. Lando supplies @lando/sdk and effect.`;
 };

@@ -1,30 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { runCli } from "../../src/cli/index.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const runSourcePath = resolve(repoRoot, "core/src/cli/run.ts");
 
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const runSourceCli = async (args: ReadonlyArray<string>): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-};
+const runSourceCli = (args: ReadonlyArray<string>): Promise<RunResult> => runSource({ root: repoRoot }, args);
 
 describe("native CLI dispatch unification", () => {
   test("source and compiled entries delegate to the native dispatcher", async () => {
@@ -37,7 +20,7 @@ describe("native CLI dispatch unification", () => {
     // Then no source-only OCLIF dispatch path remains.
     expect(source).not.toContain('import { execute } from "@oclif/core"');
     expect(runCliSource).not.toMatch(/\bexecute\s*\(/);
-    expect(runCliSource).toMatch(/\brunCompiledCli\s*\(\s*options\.argv\s*,\s*options\.signal\s*\)/);
+    expect(runCliSource).toMatch(/\brunCompiledCli\s*\(\s*options\.argv\s*,/);
   });
 
   test("implemented built-ins execute their resolved catalog entry without topic switch tables", async () => {
@@ -49,7 +32,7 @@ describe("native CLI dispatch unification", () => {
 
     // Then implemented commands use one generic catalog-entry executor.
     expect(source).toContain('import { runBuiltInCommand } from "./run-built-in-command"');
-    expect(executableSource).toContain("runBuiltInCommand(builtInCommand, argv.slice(1), signal)");
+    expect(executableSource).toMatch(/\brunBuiltInCommand\s*\(\s*\w+\s*,\s*\w+\s*,\s*\{/);
     expect(source).not.toContain('from "./dispatch-app"');
     expect(source).not.toContain('from "./dispatch-apps"');
     expect(source).not.toContain('from "./dispatch-meta"');
@@ -68,6 +51,28 @@ describe("native CLI dispatch unification", () => {
     expect(result.stderr).toContain("Example: lando shell [--service SERVICE]");
     expect(result.stderr).not.toContain("COMMAND_NOT_FOUND");
   }, 30_000);
+
+  test.each(["shell", "shellenv"])(
+    "rejects surplus %s positionals after -- before listing JSON keys",
+    async (name) => {
+      const io = createBufferedRendererIO();
+      const exitCodes: number[] = [];
+      await runCli({
+        rootUrl: "",
+        argv: [name, "--json", "--", "extra"],
+        context: { cwd: repoRoot, env: {}, io, setExitCode: (code) => exitCodes.push(code) },
+      });
+      expect(exitCodes).toEqual([2]);
+      expect(JSON.parse(io.stdout())).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "InvalidCliInvocationError",
+          message: "Unexpected argument: extra",
+          remediation: expect.stringContaining(`Example: lando ${name}`),
+        },
+      });
+    },
+  );
 
   test("source entry returns the version result envelope", async () => {
     // Given the canonical version command in machine-output mode.

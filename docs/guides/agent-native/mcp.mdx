@@ -3,58 +3,210 @@ id: mcp
 provider: test
 platforms: [darwin, linux, win32, wsl]
 timeout: 120000
-tags: [beta, docs, mcp, agent]
+tags: [docs, mcp, agent]
 ---
 
 # Drive Lando through MCP
 
-Configure your MCP client to launch `lando mcp` as a child process with piped
-stdin and stdout. For app-scoped tools and resources, start it in the app directory.
-Before connecting, inspect the tools the server will expose without starting the
-long-running session:
+With Lando installed, configure your MCP client to launch `lando mcp` with piped
+stdin and stdout. Start it in your app directory. Tools and resources use that
+app unless a tool call specifies another with `appPath`.
+
+From the app directory, check which tools the server will expose:
 
 ```sh
 lando mcp --list --format=json
 ```
 
-Check that the catalog includes the tools you intend to expose before connecting
-the client. Do not launch serve mode directly in a terminal or add `--format=json`
-to it; that format is for the terminating `--list` command.
+Use `--format=json` with `--list`, not serve mode. The MCP client must launch
+serve mode over pipes, not in a terminal.
 
-The server speaks MCP over newline-delimited JSON-RPC and runs until the client
-closes stdin. Closing stdin ends the session: calls still running or waiting are
-cancelled and their resources released, and shutdown generates no result for
-them, not an error and not a success. A response that was already being written
-may still arrive. So if you need a result, keep stdin open until the response
-with that request id arrives. You don't need to cancel each outstanding request
-before closing. Serve mode writes protocol frames only, not
-a Lando command-result envelope for startup or shutdown.
+For GitHub Copilot, add this server to `~/.copilot/mcp-config.json`. Replace
+`/home/you/shop` with your app's absolute path. If `lando` isn't on Copilot's
+`PATH`, use the executable's absolute path as `command`.
+
+```json
+{
+  "mcpServers": {
+    "lando": {
+      "type": "stdio",
+      "command": "lando",
+      "args": ["mcp"],
+      "cwd": "/home/you/shop",
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+Open a Copilot session and check that it lists `app:config:get` among the
+`lando` server's tools. If the server doesn't start, check the executable path
+and confirm the working directory is an app directory.
+
+The server speaks MCP over newline-delimited JSON-RPC. When the client closes
+stdin, Lando drains the requests it already read, including queued calls,
+sends the response of each one that finishes within the drain limit below, and
+exits with status 0 once all have. Serve mode writes protocol
+frames only, not a Lando command-result envelope for startup or shutdown.
+
+Calls that only end when asked to stop finish when stdin closes and return
+their normal result. An `app:logs` call with `follow` does this, as do global
+and scratch log followers and a foreground `apps:scratch:start` if you allow
+them. A foreground scratch app is destroyed before its result arrives. Every
+other call runs until it finishes.
+
+The drain has a 30-minute limit. If calls are still running then, Lando starts
+stopping them, sends no response for them, and exits with an `McpTransportError`. Their
+cleanup can take a little longer than the limit. Keep stdin open until the
+response arrives for any call that can run longer.
+
+Stopping the server with SIGTERM or SIGINT is different. Lando cancels every
+call still running or waiting, releases its resources, and sends no reply.
+A response that was already being written may still arrive.
 
 ## Initialize the client
 
 Lando negotiates MCP protocol versions `2025-06-18`, `2025-03-26`, and
 `2024-11-05`. An `initialize` that offers `2025-06-18` gets `2025-06-18` back.
 Write one complete JSON-RPC object followed by a newline for every request or
-notification. An inbound frame over 1 MiB ends the session.
+notification. `\r\n` line endings work too.
+
+If you're writing a client, send this line on stdin:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}
 ```
 
+Read the stdout response with `id: 1` and check `result.protocolVersion`. Then
+send these two lines on stdin:
+
+```json
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"app:config:get","arguments":{"args":{"key":"name"}}}}
+```
+
+Close stdin when you're done writing, even before the response arrives.
+Read the response with `id: 2` and check the app name at
+`result.structuredContent.result.value`, then wait for the child to exit.
+
+Use strings for request ids, such as `"call-2"`. Lando also echoes integer ids
+exactly within JavaScript's safe integer range, from -9007199254740991 to
+9007199254740991.
+
+Lando ignores empty lines and lines containing only spaces, tabs, or carriage
+returns. If a line's text is not valid JSON, Lando replies with one parse error
+with `id: null`. Calls already running and requests on later lines continue.
+The server sends:
+
+```json
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+```
+
+A line that is valid JSON but not a JSON-RPC message, such as `42` or
+`{"id":5}`, gets one invalid-request error instead, also with `id: null`. The
+session stays open the same way:
+
+```json
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}
+```
+
+A line over 1 MiB or one left unfinished for 5 seconds after its first byte
+ends the session.
+
 ## Call a tool and read its result
 
-Every tool in `tools/list` carries an `outputSchema`. A `tools/call` result has
+Call `meta:templates:list` with `{}` to get the IDs and titles of bundled and
+reviewed-index templates. This works outside an app and does not read local
+templates. `meta:templates:validate` is also default-allowed for previewing a
+template plan and its `approval.planDigest`. `meta:templates:describe` and
+`apps:create` require explicit `mcp.allow` or `--allow`; see
+[Create from an MCP client](../cli/create-project.mdx#create-from-an-mcp-client)
+for the preview and exact-digest apply flow.
+
+Call `app:config:lint` with `{}` after you edit a Landofile. It checks the file
+without starting anything and is allowed by default. The result matches
+`lando app:config:lint --format=json`: read `result.valid`, then `violations` for
+each problem's `path`, `message`, and `suggestion`, and `skipped` for checks that
+couldn't run. An invalid file is still a successful call, so `isError` stays
+`false`.
+
+With MCP `2025-06-18`, every tool in `tools/list` carries a compact `outputSchema`.
+It describes the envelope and the result's first-level fields, required keys,
+simple types, and union variants. Nested objects are permissive summaries rather
+than complete validation schemas, keeping tool discovery small. When a summary
+matches a public schema exactly, its description points to the full schema at
+`lando://schemas/{name}`, such as `lando://schemas/ServiceInfo`. Other summaries
+have no resource pointer; not every command-specific shape has a public schema.
+
+A `tools/call` result has
 `structuredContent` holding the redacted, bounded `CommandResultEnvelope` for the
 command, plus the same JSON as a `text` content block for clients that ignore
 structured output. `isError` is `true` whenever the envelope is not `ok`, so a
 command's own tagged failure (for example `LandofileNotFoundError`) arrives as a
 normal tool result you can read.
 
+The compact schema does not shorten the returned data. Results still use the full
+command schema for server-side encoding, including tagged errors, validation
+issues, warnings, deprecations, and bounded output with `output.truncated`.
+MCP envelopes do not include the CLI's optional timing `trace`.
+
+`deprecations` lists each deprecated surface the call used, once per surface
+with its notice and the time of first use. For example, an `app:shell` call
+that sends `flags.host: true` lists the deprecated `app:shell --host` flag, even
+though the call then fails for lack of a terminal. The list belongs to that
+call: calls running at the same time and earlier calls in the session never add
+to it, and a later call that uses the same surface lists it again. MCP calls
+print no deprecation warnings, so read this array to find what to migrate.
+
+`warnings` is scoped to the current call, even if it fails. Lando reports
+each warning once per call, including when calls run concurrently or a later
+call raises the same warning. Entries have the same fields as
+`lando <command> --format=json`: `code`, `message`, and optional `remediation`
+and string-valued `context`. Uncoded warnings use `LANDO_MESSAGE_WARN`.
+
+For example, `app:exec` can succeed even when a Node service was built with
+a different Yarn version than `package.json` declares:
+
+```json
+[
+  {
+    "code": "LANDO_NODE_PACKAGE_MANAGER_STALE",
+    "message": "Service app was built with yarn@4.18.1, but package.json now selects yarn@4.17.0.",
+    "remediation": "Run `lando start` to rebuild it.",
+    "context": {
+      "service": "app",
+      "built": "yarn@4.18.1",
+      "declared": "yarn@4.17.0"
+    }
+  }
+]
+```
+
+The `warnings` array holds at most 100 entries and 64 KiB of JSON. A warning
+that doesn't fit is left out whole, never cut short. If any are left out, the
+last entry is `LANDO_WARNINGS_OMITTED`. It counts toward both limits, and its
+`context.omitted` includes warnings left out to fit the whole response. The
+`text` block and `structuredContent` carry the same list.
+
 Rejections that never reach the command (bad input, `Server busy`) also come
-back as a tool result with `isError: true`; the
-`text` block is the tagged error as JSON and there is no `structuredContent`.
+back as a tool result with `isError: true`. Read the same envelope in
+`structuredContent` or the first `text` block: `apiVersion` is `"v4"`, `command`
+is the called tool id, `ok` is `false`, and `error` is the redacted tagged error,
+including its `_tag`, `message`, and `remediation`. `warnings` and `deprecations`
+are empty arrays. For `McpToolInputError`, `error.path` identifies the rejected
+input. These rejections have no command result or output capture.
 A tool outside the effective allowlist is never registered, so calling it gets
 the protocol's unknown-tool error, code `-32602`.
+
+A tool's input is the command's own `flags` and `args`, plus `appPath`. Each
+of `flags` and `args` is a JSON object that holds only the names the tool's
+`inputSchema` declares; any other shape or name fails with `McpToolInputError`.
+The schema marks a group `required` when one of its members is. Output
+selection is not part of it. Every call returns the JSON envelope, so no
+command or plugin tool has a `format`, `json`, or `jq` input, and a call that
+sends `flags.format` fails with `McpToolInputError` naming `flags.format`. A
+tooling task that declares its own `format` flag keeps it as input, because
+that flag belongs to the task.
 
 Send integer flags as JSON numbers without a fractional part. For example, the
 `app:logs` tool declares `flags.tail` as `integer`:
@@ -64,8 +216,11 @@ Send integer flags as JSON numbers without a fractional part. For example, the
 ```
 
 `20.5` and `"20"` are rejected with `McpToolInputError` naming `flags.tail`.
-For tooling tasks, send positional arguments by name in `args`; Lando applies
-their declared `order`, just as the CLI does. Hyphen-leading values stay positional.
+For tooling tasks, send declared flags and arguments by name in `flags` and
+`args`. Use JSON booleans, including `false`, rather than strings for boolean
+flags. Hyphen-leading strings remain values, not new options. A task marked
+`destructive: true` also accepts `flags.yes`; [Confirm changes to an app](#confirm-changes-to-an-app)
+explains what happens without it.
 
 For `app:exec`, send `args.command` as an array of exact arguments. An optional
 service name may come first; shell syntax runs only when you explicitly invoke
@@ -75,20 +230,119 @@ a shell:
 {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"app:exec","arguments":{"args":{"command":["appserver","--","printf","%s","one argument"]}}}}
 ```
 
-Positions are resolved by `order` and never compacted. A trailing positional
-with no value may be left out. Omit one that has no `default` while a later
-positional has a value (sent by you or filled from its `default`) and the call
-fails with `ToolingInputError`; `field` names the omitted argument and the
-message reads `Positional argument <name> cannot be omitted because a later
-positional argument has a value.` With a task declaring `label` at `order: 0`
-and `channel` at `order: 1` with `default: stable`, this call fails on `label`:
+## Send named tooling inputs
 
-```json
-{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"app:tag","arguments":{"args":{"channel":"beta"}}}}
+To expose app tooling, inspect the opt-in catalog from the app directory:
+
+```sh
+lando mcp --tooling --list --format=json
 ```
 
-The tag, message, and `field` are byte-identical to what the CLI emits for the
-same declaration and input.
+Launch the client session with `lando mcp --tooling` from that same directory.
+When the session starts, Lando reads your app's commands, rebuilding the index
+if the Landofile, an include, or a script changed since the last run, so the
+tool catalog matches the current Landofile. That rebuild plans the app without
+starting services or the provider. Each tooling tool's `description` ends with the
+sentence `lando <task> --help` prints about what the task runs, such as
+``Runs `composer` in appserver.`` or `Runs .lando/scripts/tag.bun.sh on the host.`,
+so an agent can tell a database reset from a lint run before calling it.
+
+A `.bun.sh` script can accept sparse named arguments. For example, save this as
+`.lando/scripts/tag.bun.sh` before starting the session:
+
+```sh
+# ---
+# desc: Inspect release inputs
+# flags:
+#   loud:
+#     boolean: true
+#     default: true
+# args:
+#   label:
+#     order: 0
+#   channel:
+#     order: 1
+#     default: stable
+#     choices: [stable, beta]
+# ---
+printf '%s\n' "$LANDO_INPUT"
+```
+
+After initializing the MCP session, send:
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"app:tag","arguments":{"flags":{"loud":false},"args":{"channel":"beta"}}}}
+```
+
+Read the tool result's collected output. The script's `LANDO_INPUT` has exactly
+`flags` and `args`: `flags.loud` is false, `args.channel` is `beta`, and `label`
+is absent. No physical argv is synthesized. An explicit empty string would
+remain present; omission alone allows a default. Lando considers only supplied
+own properties, so names such as `constructor` do not pick up inherited values.
+
+An argv-only Landofile task cannot represent the same positional gap. It fails
+with `ToolingInputError`, whose `field` identifies the absent earlier argument,
+rather than silently shifting `beta` into `label`. Required arguments remain
+required on both surfaces. For tasks with no declarations, the catalog instead
+exposes `args.args` as a string-array passthrough. Do not combine a raw tail with
+declared named inputs.
+
+Use `tools/list` as the input contract: choices are JSON Schema `enum`, defaults
+retain their string or boolean type, and required members make their containing
+`flags` or `args` group required too. The objects are closed with
+`additionalProperties: false`. The schema includes `x-lando-input-revision` and
+`x-lando-accepts-arguments`. Sensitive flags and arguments expose `writeOnly: true`;
+they cannot have defaults or choices. These fields come from the same normalized
+declaration used at execution, not prose-only hints. Send only the values you
+intend to supply; the authoritative binder applies defaults once.
+
+## Refresh a changed tooling contract
+
+The server retains the revision it advertised and passes it with each tooling
+call. Execution checks it against the resolved task after normal task precedence
+and late connection-client resolution. Changes to input order, names, aliases,
+types, defaults, choices, requiredness, sensitivity, or raw-argument policy reject
+the call with `ToolingInputError` before the body runs. Script-body and
+description-only edits keep the revision compatible.
+
+After changing metadata, read `lando://diagnostics` and inspect `tools/list`
+again. The read reloads the session app's tasks and replaces every changed tool
+contract, as described in
+[Find out why a tool is missing](#find-out-why-a-tool-is-missing). A session that
+doesn't read it keeps the tooling catalog it started with. Reconnecting also
+picks up the current commands, so no refresh command is needed. Rejected calls
+are not automatically replayed. Review the new declaration before retrying.
+
+If discovery reports `ToolingCommandUnavailableError`, its `reason` is
+`missing-cache`, `stale-cache`, or `invalid-cache`. Those appear only in a rare
+race where the app changed while Lando was reading it; run the command again.
+A name the app does not define is an ordinary `UnknownCommandError`, with the
+closest commands in `error.suggestions`, best first, when any are spelled nearby. On the host CLI, every app tooling command and help
+rebuilds a missing, stale, or unreadable index before it runs; a rebuild that
+fails makes the command fail with the real error, such as
+`LandofileValidationError`. `lando help --format=json` exposes
+`result.toolingMetadata` with `status` and, after a failed rebuild,
+`reason: "rebuild-failed"`, `remediation`, and `error` as `{ _tag, message }`.
+Calls from inside a container through the host proxy do not rebuild. Neither
+path starts a provider only to repair discovery. You do not need `lando start`
+or `lando rebuild` just for that. The same help JSON lists plugin commands as
+`result.all[]` rows with `source: "plugin"` and reports plugin discovery in
+`result.pluginMetadata`. Plugin commands can be MCP tools too; see
+[Expose plugin commands](#expose-plugin-commands).
+
+## Protect sensitive tooling and plugin values
+
+Authors mark a tooling input `sensitive: true`; secret-like tooling input names (such as `token`, `secret`, `password`, `key`, or `pass`) also mark the input sensitive, publish `writeOnly: true` in `tools/list`, and cannot be disabled with `sensitive: false`.
+Plugin commands publish `writeOnly: true` in `tools/list` for flags and arguments marked `sensitive: true`, and Lando registers supplied values for `sensitive: true` and secret-named plugin flags and arguments before validation and execution. The
+annotation works for an ordinary name such as `note`. Lando redacts supplied
+sensitive values before publishing its output, errors, events, or traces,
+including invalid, stale, and disabled calls. When authoritative metadata is
+unavailable, pre-admission records omit input values rather than guessing which
+are safe. Values remain literal, not expressions or secret-provider references.
+
+This does not redact arbitrary files or external logs written by the script,
+nor does it protect values your client records before sending them. Test with
+fake values, as in [Mark sensitive inputs](../tooling/bun-shell-scripts.mdx#mark-sensitive-inputs).
 
 ## Read streamed command output
 
@@ -113,12 +367,15 @@ to the matching output stream; it is not a separate command result.
 
 Container output is decoded incrementally as UTF-8. Invalid or incomplete final
 byte sequences become replacement characters, so progress notifications are not
-a binary transfer channel. Continuous output is buffered to a newline or 64 KiB;
-the remaining tail is sent when the command finishes. Log records are delivered
-without waiting for a newline. Known secret values are masked even when split
-between output chunks.
+a binary transfer channel. Lando buffers continuous output to a newline or 64 KiB
+and sends the remaining tail before replying to a call that isn't cancelled.
+Log records don't wait for a newline. Lando masks known secrets even when split
+between output chunks. A credential shape that wraps onto the next line, such as
+a quoted `password=` value, is masked as one value. Lando holds that unfinished
+value for at most half a second, then sends the masked line and hides the rest
+of the value as it arrives, up to its closing quote or 64 lines.
 
-Wait for the response with the original request id before closing stdin.
+Progress notifications can stop once stdin closes, while the call still drains.
 Every completed command response includes `structuredContent.output`, even without
 a progress token. Its `chunks` array holds redacted stdout and stderr text with
 the same optional `service` and `source` fields. Small output is complete. Large
@@ -135,462 +392,871 @@ instead have `ok: true` while reporting findings; inspect its result fields too.
 Without a progress token, only live notifications are omitted. Final output,
 status, and diagnostics are still returned. Cancel one unwanted request with
 `notifications/cancelled` and its `requestId`; the session stays open for your
-other requests. Closing stdin cancels every active call and releases its
-provider reads, including idle log followers. Either way, a cancelled call gets
-no fabricated result, and a change the command had already applied to the app
-stays applied. Progress notifications you already received remain valid.
+other requests. Unlike cancellation, closing stdin returns the lines a log
+follower already read. Once Lando processes cancellation, it sends no reply or
+new progress for that call. It discards buffered output
+and any output produced during cleanup. Progress already sent may still arrive,
+and cancelling doesn't undo changes the command already made to the app.
+Cancelling an exec or tooling call also stops the command inside the container
+and everything it started, so a port it held is free for your next call; you
+don't need to kill leftover processes yourself.
 
 ## Confirm changes to an app
 
 `app:rebuild` asks before it recreates containers. It is not in the default
 allowlist; expose it with `--allow app:rebuild` or `mcp.allow`. `app:destroy`
-stays forbidden unless you allowlist it explicitly the same way. Once exposed,
-either command proceeds without a question when the call sends `flags.yes: true`.
+stays forbidden unless you allowlist it explicitly the same way. Plugin commands
+follow the same rule. A command is destructive when it declares so: a built-in
+in Lando itself, a plugin command with `destructive` in its manifest, and a
+tooling task with `destructive: true` in the Landofile. It must declare that
+when it can destroy or overwrite durable state, even conditionally: `db:reset`,
+`db:import` into a non-empty database, and `db:export` over an existing file
+all do, so none of them is on by default. The command id and a `yes` flag say
+nothing by themselves, since `yes` also accepts prompt defaults and consent.
+Once exposed, a destructive command proceeds without a question when the call
+sends `flags.yes: true`.
 
-Without `yes`, what happens depends on the client. A client that advertised the
+Without `yes`, when Lando asks depends on where the command comes from:
+
+| Command | When Lando asks |
+| --- | --- |
+| Built-in, or from a bundled plugin such as `@lando/sql` | When the command would on the command line, with the same question. `db:import` of a file into a database with no tables doesn't ask. |
+| Built-in that never asks on the command line, such as `scratch:destroy` | Before every call |
+| From a plugin you installed or linked | Before every call, even when its manifest says `when-needed` |
+| Tooling task with `destructive: true` | Before every call |
+| Approved by its own flag, such as `global:reconcile --allow-disruption` | Never. That flag in `flags` approves what the command would otherwise refuse or only report. |
+
+`lando help <command> --format=json` reports which case applies in
+`result.target.confirmation`; see [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command).
+A destructive tooling task stays in the `--tooling` catalog with
+`destructive: true`, and its tool carries the `destructiveHint` annotation.
+`flags.yes` is the approval. Lando doesn't pass it to the task as input.
+
+What a question looks like depends on the client. A client that advertised the
 `elicitation` capability in `initialize` gets an `elicitation/create` request
 with a `{ confirm: boolean }` form; the message names the tool, the app's
 directory, and what the command is about to do. Accept with `confirm: true` and the command runs.
 Decline, cancel, answer `confirm: false`, or say nothing for 120 seconds and the
 call returns `isError: true` with a `CommandConfirmationError` whose `reason` is
-`declined`. A client without elicitation gets the same error with `reason`
-`non-interactive`. Elicitation never lifts a deny: a tool outside the effective
+`declined`. If the client lacks elicitation or the elicitation request fails, the
+reason is `non-interactive`. An answer you write before closing stdin still
+counts, even in the same write. A confirmation you haven't answered fails with
+reason `non-interactive` as soon as Lando reads the end of stdin, and one that
+starts after that fails the same way without sending `elicitation/create`. If
+Lando sends the request just after it reads the end of stdin, it fails with
+that reason at the 120-second timeout instead.
+Elicitation never lifts a deny: a tool outside the effective
 allowlist is still unknown to the session.
+
+`app:storage:list` is read-only and exposed by default. `app:storage:reset` and
+`app:storage:prune` are destructive and aren't exposed by default. Add them to
+`mcp.allow` to expose them. An entry in `mcp.deny` still wins. Both follow the
+confirmation rules above, with one difference: a reset always asks, and a prune
+asks only when it found a volume it can delete. A prune with nothing to delete
+returns its result without a question. For a reset, the elicitation message lists the volumes by
+service and path, the containers Lando may remove, the services it will start,
+and how to export database data first. It warns that Lando takes no snapshot and
+that removing containers can discard their anonymous volumes. For a prune, it
+lists the unused volumes Lando would delete with their creation dates, the
+leftover containers of removed services it would remove with them, and the
+unused volumes it keeps and why. It also warns that Lando takes no snapshot.
+
+To approve specific volumes instead, call `app:storage:list`. When `result.unused.observed` is `true`, review each candidate's store and any leftover containers in `usage.containers`. Send only the chosen rows' `approval` strings in `flags.approve` (an array) to `app:storage:prune`. These tokens give consent without elicitation, even on clients that support it. Lando still checks for changed volumes and holders before deletion. See [Approve specific volumes](../cli/storage.mdx#approve-specific-volumes-from-a-script-or-agent).
+
+Send this request only if you intend to recreate the app's containers:
 
 ```json
 {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"app:rebuild","arguments":{"flags":{"yes":true}}}}
 ```
 
+Global policy commands are also excluded from the default tools. If you explicitly
+allow `meta:global:disable` or `meta:global:reconcile`, the catalog marks them as
+destructive because cleanup can remove containers and routes. They preserve named
+volumes and refuse known or uncertain consumer disruption unless that call sends
+`flags["allow-disruption"]: true`. This acknowledgement is never saved and does
+not bypass ownership, dependency, or active-startup protection. These commands
+have no `yes` flag or generic confirmation prompt.
+
+## Expose plugin commands
+
+Commands that plugins contribute are MCP tools under the same allowlist as the
+built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true` is on
+by default: today `db:snapshots`, `schedule:list`, `github-actions:list`, and
+`github-actions:plan`. Every other plugin command needs an explicit
+`mcp.allow` entry or `--allow`, including commands from plugins you install
+yourself, even when their manifest declares `mcpAllowed`. Destructive plugin
+commands are never on by default and ask for confirmation as described above.
+
+```sh
+lando mcp --list --allow db:export --format=json
+```
+
+Each tool in that list carries `destructive`; plugin tools also carry
+`plugin.name` and `plugin.source` (`bundled` or `external`). The
+`diagnostics` array names plugin commands
+the catalog left out and why: a module that failed to load, a descriptor or
+alias conflict, or a destructive command that tried to self-allow. A connected
+client reads the same records from `lando://diagnostics`. An unknown id
+passed to `--allow` that no plugin provides yet stays pending: `--list` reports
+it in `diagnostics` with `_tag: "McpPendingAllowance"`, and the tool appears once
+an app that provides it is selected, as described in the next section. A malformed
+id, or one that can never be an MCP tool, fails with `McpToolInputError` before the
+server starts.
+
+A plugin command that runs a process streams its output the same way built-ins
+do. With a progress token, `schedule:run` sends the job's output, and `db:import`,
+`db:export`, `db:reset`, and `db:seed` send the database client's stderr, as
+progress notifications while the call runs. The final response carries the same
+output in `structuredContent.output`.
+
+A default allowance covers the bundled plugin that ships the command. If an app
+plugin replaces `db:snapshots` with its own implementation, that app's version
+needs its own `--allow db:snapshots` entry.
+
+## Drive another app with appPath
+
+One session can work on several apps. Every tool accepts an `appPath` argument
+next to `flags` and `args`. Set it to a directory inside the app you want; a
+relative path resolves against the directory `lando mcp` was started in. A relative database dump path resolves from the call’s `appPath`, not the directory of the MCP server. This
+call reads the app in `../shop` while the session runs in another app:
+
+```json
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"app:config:view","arguments":{"appPath":"../shop"}}}
+```
+
+To find paths of known apps, read `lando://apps` and use an entry's `appRoot`
+from its `apps` array as `appPath`. That resource lists apps known from applied
+state and provider inventory; it does not search your filesystem for every
+project. You can also supply the path of a project you already know.
+
+The call uses that app's Landofile and its app plugins under `.lando/plugins`:
+their service types, app features, and plugin commands. A plugin command that
+both apps define runs the selected app's implementation, so its flags, its
+confirmation, and its result follow that app's plugin. Calls without `appPath`
+keep using the session app.
+
+The first call that targets an app adds that app's allowed plugin commands to
+the catalog. When that adds or changes a tool, the server sends
+`notifications/tools/list_changed`. The call's result also includes a second
+model-visible `text` block identifying the app by its path and listing added
+tools separately from updated tool contracts. The first block remains the
+envelope JSON, and `structuredContent` stays the envelope. The notice appears
+even if the command fails or its call is rejected after publication. It only
+reports contracts published by that call; a later call with no catalog changes
+has no notice.
+
+The notice omits app paths longer than 8 KiB. Its JSON-encoded content block
+fits within 64 KiB. If it leaves out tool names, it says how many and tells
+you to request `tools/list` for the rest.
+
+Clients that support tool list updates refresh automatically. If yours does
+not, request `tools/list` to read the tools named in the notice. Review changed
+contracts before retrying a rejected call.
+
+Commands from installed and app plugins still need an `mcp.allow` or `--allow`
+entry. When two apps define the same command id
+differently, the tool's input schema lists each version under `anyOf`, and the
+app you select decides which version validates your input.
+
+A call can fail on `appPath` with `McpToolInputError` in two cases. If the
+selected app has no plugin that provides the command, pick an app that does. If
+the selected app's version of the command was not in the catalog when your call
+arrived, the server has just published it: list tools again, check the updated
+schema, and retry. Lando never runs a command under a contract it has not shown
+you.
+
+Lando reads each app's plugin selection on every call. Plugins you install,
+link, remove, or edit take effect on the next call, including edits to files
+imported by the plugin entry and contributions loaded later. A call already
+using the previous code finishes first; calls that need the edited plugin wait
+for it before loading the new code. This also applies when several apps share
+the plugin. A syntax error makes that plugin's tools return a `PluginLoadError`
+that names the plugin and the import error, and planning an app that uses one
+of its service types reports the same error. Built-in tools and other plugins'
+tools keep working. After fixing the file, call `app:config:view` with the
+affected `appPath` if the session dropped the tool. Refresh `tools/list` before
+retrying it. If files change during loading, finish editing and retry the call.
+
+## Find out why a tool is missing
+
+A command you expected can be absent from `tools/list` because Lando could not
+build it: a tooling task whose declaration contradicts itself, or a plugin
+command whose module fails to load. Read `lando://diagnostics` to see those
+commands and what to change:
+
+```json
+{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"lando://diagnostics"}}
+```
+
+The resource is always listed in `resources/list`. Its JSON payload has three
+fields:
+
+| Field | What it holds |
+| --- | --- |
+| `revision` | A number that rises when the published tools or these records change |
+| `diagnostics` | One record per unavailable command |
+| `omittedDiagnosticCount` | Records left out to keep the payload within 16 KiB |
+
+Every record has `commandId`, `kind` (`tooling` or `plugin`), `_tag`, and
+`message`, usually with a `remediation`. A plugin record adds `plugin.name` and
+`plugin.source`. A tooling record adds `sourceKind`: `landofile` for a task,
+`bun-script` for a `.bun.sh` script. Landofile task declaration failures
+(`ToolingCompileError`) also carry `issues` and `omittedIssueCount`, plus
+`source` (the file and task) when known and within the disclosure budget.
+These are the same fields a failed call reports under `error`.
+[Fix an unavailable task](../tooling/flags-and-args.mdx#fix-an-unavailable-task)
+explains how to read an `issues` entry.
+
+This record is from an app whose `dup` task gives two flags the same alias. It
+is one read of the resource, reindented, with the app directory shortened to
+`/home/you/app`:
+
+```json
+{
+  "commandId": "app:dup",
+  "kind": "tooling",
+  "_tag": "ToolingCompileError",
+  "message": "tooling.dup.flags.note.alias: Flag alias collides with another flag name or alias.",
+  "remediation": "Choose an alias that is not used by another flag name or alias.",
+  "sourceKind": "landofile",
+  "source": {
+    "path": "/home/you/app/.lando.yml",
+    "task": "dup"
+  },
+  "issues": [
+    {
+      "reason": "alias-collision",
+      "path": ["tooling", "dup", "flags", "note", "alias"],
+      "message": "Flag alias collides with another flag name or alias.",
+      "suggestion": "Choose an alias that is not used by another flag name or alias.",
+      "source": {
+        "file": "/home/you/app/.lando.yml",
+        "layer": "canonical",
+        "path": ["tooling", "dup", "flags", "note", "alias"]
+      },
+      "related": [
+        {
+          "path": ["tooling", "dup", "flags", "name", "alias"],
+          "source": {
+            "file": "/home/you/app/.lando.yml",
+            "layer": "canonical",
+            "path": ["tooling", "dup", "flags", "name", "alias"]
+          }
+        }
+      ]
+    }
+  ],
+  "omittedIssueCount": 0
+}
+```
+
+Reading the resource is also how a running session catches up with your edits.
+Each read checks the app's tasks and selected plugin commands again and
+republishes the tool catalog from that one snapshot. Fix the file a record
+names, read the resource again, and the record is gone and the tool is in
+`tools/list`. You don't restart the server or reconnect. The reverse holds too:
+break a working task, read the resource, and the tool leaves the list and gains
+a record. When a read changes the catalog, the server sends
+`notifications/tools/list_changed`.
+
+Refreshing the catalog does not reload global configuration. A running
+`lando mcp` server keeps the global settings it read at startup. After you edit
+`config.yml`, run `lando config set`, or change a Lando environment variable,
+restart the Lando server from your MCP client so the next session uses the
+new settings.
+
+The records cover only commands this session is allowed to expose:
+
+- Tooling records need `lando mcp --tooling`.
+- Tasks hidden with `internal: true`, disabled tasks, and ids you deny never
+  appear, and they aren't counted in `omittedDiagnosticCount` either.
+- A failing plugin command appears when its id is allowed. A command from a
+  plugin you installed needs its own `--allow` entry even when it replaces a
+  bundled command that is on by default.
+
+The resource describes the app in the directory `lando mcp` was started in and
+takes no `appPath`. It reports commands that fail on their own. With
+`--tooling`, a Landofile that cannot load at all, for example because of a YAML
+syntax error, makes the read fail instead: the JSON-RPC error's `data` carries
+the tagged error, such as `LandofileParseError`, and its remediation. Fix the
+file and read again.
+
+`lando mcp --list --format=json` prints the same records under
+`result.diagnostics`, with `result.omittedDiagnosticCount`, before you connect.
+
 ## Read resources and complete schema names
 
-The server also publishes read-only resources. Each JSON payload reuses the
-matching command result schema and is redacted and bounded the same way tool
-results are.
+The server also publishes read-only resources. App and diagnostic payloads use
+the full matching command result schema, not the compact tool-discovery
+projection, and are redacted and bounded the same way tool results are.
+Schema resources return full public JSON Schema documents on demand.
 
 | URI | What you get |
 | --- | --- |
 | `lando://app/config` | Resolved configuration for the app in the server's working directory |
-| `lando://app/info` | Services and connections for that app |
+| `lando://app/info` | Services, connections, and routes for that app |
 | `lando://apps` | Known apps and their services |
 | `lando://doctor` | Host-safe diagnostics, no fixes applied |
+| `lando://warning-codes` | Lando warning codes, remediation, context keys, and owners |
+| `lando://diagnostics` | Commands this session could not publish as tools, and why |
 | `lando://schemas/{name}` | A public Lando JSON schema by name |
 
 App-scoped resources resolve the app from the directory `lando mcp` was started
 in and fail with the usual tagged errors when there is no app there. The
 `lando://schemas/{name}` template supports `completion/complete`, so a client
 can tab through the public schema registry instead of guessing names.
+Resources have no `appPath`. To read another app, call `app:info` or
+`app:config:view` with `appPath` instead.
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"lando://schemas/{name}"},"argument":{"name":"name","value":"CommandResult"}}}
 ```
 
 <Guide>
-  <Scenario id="stdio-conversation" render>
-    <Step name="call-a-read-only-tool">
-      <Run
-        runtime="library"
-        code={`const { Fiber, Layer, Schema, Stdio } = yield* Effect.promise(() => import("effect"));
-const { mcpRegistryFromBuiltIns } = yield* Effect.promise(() => import("../../../../../core/src/cli/commands/meta/mcp.ts"));
-const { builtInCommandEntries } = yield* Effect.promise(() => import("../../../../../core/src/cli/built-in-command-registry.ts"));
-const { LandofileService } = yield* Effect.promise(() => import("@lando/sdk/services"));
-const { AbsolutePath, LoadScopedLandofile } = yield* Effect.promise(() => import("@lando/sdk/schema"));
-const landofile = LoadScopedLandofile.make({
-  stage: "load-scoped",
-  document: { name: "mcp-guide", services: {} },
-  pendingSites: [],
-  context: { appRoot: AbsolutePath.make(context.testDir), env: {} },
+  <Scenario id="plugin-tools" render={false} reason="Audit bundled plugin provenance and explicit or pending allowances">
+    <Step name="list-plugin-tools">
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"db:snapshots\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"db:export\"" } } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:list\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"github-actions:plan\"[^}]*\"source\":\"default\"[^}]*\"name\":\"@lando/github-actions\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":false" } }} />
+      <Verify command="lando mcp --list --allow db:export --format=json" expect={{ stdout: { regex: "\"id\":\"db:export\"[^}]*\"source\":\"allow\"[^}]*\"name\":\"@lando/sql\"[^}]*\"source\":\"bundled\"[^}]*\\},\"destructive\":true" } }} />
+      <Verify command="lando mcp --list --allow db:export --allow shop:reindex --format=json" expect={{ stdout: { regex: "\"_tag\":\"McpPendingAllowance\"[^}]*shop:reindex" } }} />
+      <Run command={'lando mcp --list --allow "Not An Id" --format=json'} expectExit={1} />
+      <Verify errorTag="McpToolInputError" />
+    </Step>
+  </Scenario>
+  <Scenario id="tool-input-and-call-deprecations" render={false} reason="Output selection stays out of command inputs and deprecations stay local to each call">
+    <Step name="check-inputs-and-deprecations">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp --allow meta:doctor --allow app:shell", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+let id = 0;
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return decode(yield* child.stdoutLine((line) => decode(line).id === next)).result;
 });
-const { McpRuntimeConfig, McpService } = yield* Effect.promise(() => import("../../../../../mcp/src/service.ts"));
-const { makeStdioClient } = yield* Effect.promise(() => import("../../../../../mcp/src/testing.ts"));
-const { serviceLayer: mcpServiceLayer } = yield* Effect.promise(() => import("../../../../../core/src/mcp-command-executor.ts"));
-const { RedactionService, makeRedactionService } = yield* Effect.promise(() => import("@lando/redaction/service"));
-const registry = mcpRegistryFromBuiltIns(builtInCommandEntries.filter((entry) => entry.spec.id === "app:config"));
-const runtimeLayer = Layer.succeed(LandofileService, {
-  discover: Effect.succeed(landofile),
-});
-const serviceLayer = mcpServiceLayer.pipe(Layer.provide(Layer.mergeAll(
-  Layer.succeed(McpRuntimeConfig, {
-    commandEntries: registry.commandEntries,
-    defaultAllowlist: ["app:config:get", "app:config:view"],
-    runtimeLayer,
-  }),
-  Layer.succeed(RedactionService, makeRedactionService()),
-)));
-const responses = yield* Effect.gen(function* () {
-  const client = yield* makeStdioClient();
-  const service = yield* McpService;
-  const fiber = yield* service.serve({ transport: "stdio" }).pipe(
-    Effect.provideService(Stdio.Stdio, client.stdio),
-    Effect.forkScoped,
-  );
-  const initialized = yield* client.initialize({});
-  const listed = yield* client.request("tools/list");
-  const called = yield* client.request("tools/call", {
-    name: "app:config:get",
-    arguments: { args: { key: "name" } },
-  });
-  yield* client.close;
-  yield* Fiber.join(fiber);
-  return { initialized, listed, called };
-}).pipe(Effect.scoped, Effect.provide(serviceLayer), Effect.timeout("5 seconds"));
-expect(responses.initialized).toMatchObject({
-  id: 1,
-  result: { protocolVersion: "2025-06-18", serverInfo: { name: "lando" } },
-});
-expect(responses.listed).toMatchObject({
-  result: { tools: expect.arrayContaining([
-    expect.objectContaining({ name: "app:config:get", outputSchema: expect.objectContaining({ type: "object" }) }),
-    expect.objectContaining({ name: "app:config:view", outputSchema: expect.objectContaining({ type: "object" }) }),
-  ]) },
-});
-const called = Schema.decodeUnknownSync(Schema.Struct({
-  content: Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
-}))(responses.called.result);
-const callText = called.content[0]?.text ?? "";
-expect(responses.called).toMatchObject({
-  result: {
-    isError: false,
-    content: [expect.objectContaining({ type: "text" })],
-    structuredContent: { ok: true, command: "app:config:get", result: { value: "mcp-guide" } },
-  },
-});
-expect(callText).toContain('\"command\":\"app:config:get\"');
-expect(callText).toContain('\"value\":\"mcp-guide\"');`}
-        displayCode={`const child = Bun.spawn(["lando", "mcp"], {
-  stdin: "pipe",
-  stdout: "pipe",
-  stderr: "pipe",
-});
-
-const frames = [
-  {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "my-agent", version: "1.0.0" },
-    },
-  },
-  { jsonrpc: "2.0", method: "notifications/initialized" },
-  { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-  {
-    jsonrpc: "2.0",
-    id: 3,
-    method: "tools/call",
-    params: {
-      name: "app:config:get",
-      arguments: { args: { key: "name" } },
-    },
-  },
-];
-
-const decoder = new TextDecoder();
-let buffer = "";
-const responses = [];
-const pending = new Set([1, 2, 3]);
-const reader = child.stdout.getReader();
-
-for (const frame of frames) await child.stdin.write(JSON.stringify(frame) + "\\n");
-await child.stdin.flush();
-
-const parseLines = () => {
-  let nl;
-  while ((nl = buffer.indexOf("\\n")) !== -1) {
-    const line = buffer.slice(0, nl).trim();
-    buffer = buffer.slice(nl + 1);
-    if (!line) continue;
-    const message = JSON.parse(line);
-    responses.push(message);
-    if (message.id !== undefined) pending.delete(message.id);
-  }
-};
-
-while (pending.size > 0) {
-  const { value, done } = await reader.read();
-  if (value !== undefined) buffer += decoder.decode(value, { stream: !done });
-  parseLines();
-  if (done) {
-    buffer += decoder.decode();
-    parseLines();
-    const tail = buffer.trim();
-    if (tail) {
-      const message = JSON.parse(tail);
-      responses.push(message);
-      if (message.id !== undefined) pending.delete(message.id);
-    }
-    buffer = "";
-    break;
-  }
+yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } });
+yield* send({ method: "notifications/initialized" });
+const list = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Array(Schema.Struct({ inputSchema: Schema.JsonObject })) }))(yield* request("tools/list"));
+for (const tool of list.tools)
+  for (const key of ["format", "json", "jq"]) expect(tool.inputSchema).not.toHaveProperty(["properties", "flags", "properties", key]);
+const bad = yield* request("tools/call", { name: "meta:doctor", arguments: { flags: { format: "json" } } });
+expect(bad).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags.format" } } });
+const shape = yield* request("tools/call", { name: "meta:doctor", arguments: { flags: "json" } });
+expect(shape).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags" } } });
+const call = (flags: Schema.JsonObject) => request("tools/call", { name: "app:shell", arguments: { flags } });
+const host = { kind: "flag", id: "app:shell --host", notice: expect.objectContaining({ since: "4.2.0", severity: "warn" }), timestamp: expect.any(String) };
+for (const deprecated of [true, false, true]) {
+  const flags = deprecated ? { host: true, "no-interactive": true } : { "no-interactive": true };
+  expect(yield* call(flags)).toMatchObject({ structuredContent: {
+    ok: false, error: { _tag: "ShellRequiresTtyError" }, deprecations: deprecated ? [host] : [],
+  } });
 }
-
-if (pending.size > 0) {
-  throw new Error("stdout closed with outstanding request ids: " + [...pending].join(", "));
-}
-
-await child.stdin.end();
-reader.releaseLock();
-const [stderr, exitCode] = await Promise.all([
-  new Response(child.stderr).text(),
-  child.exited,
-]);
-if (exitCode !== 0) throw new Error(stderr);
-
-// Find the response with id 3 and read result.structuredContent.`}
-      />
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
     </Step>
   </Scenario>
 
-Serve mode rejects a TTY because an MCP client must own both protocol pipes.
-It also rejects unavailable descriptors and character devices, and it rejects
-command-result machine output. Use `lando mcp --list --format=json` instead
-of `lando mcp --format=json`.
+  <Scenario id="call-warnings" render={false} reason="A plugin command's warnings reach each call's result once, and a rejected call has none">
+    <Step name="read-call-warnings">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const { mkdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = yield* Effect.promise(() => realpath(join(context.testDir, "session-app")));
+const plugin = join(root, ".lando", "plugins", "guide");
+const name = "@example/warnings-guide";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:warn", summary: "Warn without failing" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:warn", async () => (await import("./warn.ts")).spec]]);');
+yield* write(join(plugin, "warn.ts"), [
+  'import { EventService } from "@lando/sdk/services";',
+  'import { DateTime, Effect, Schema } from "effect";',
+  'export const spec = { id: "fixture:warn", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: Effect.fn("Quota.check")(function* () {',
+  '  const events = yield* EventService;',
+  '  for (const _ of [1, 2]) yield* events.publish({ _tag: "message.warn", code: "GUIDE_QUOTA_LOW", body: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" }, timestamp: DateTime.nowUnsafe() });',
+  '  yield* events.publish({ _tag: "message.warn", body: "Free-form notice.", timestamp: DateTime.nowUnsafe() });',
+  '  return "checked";',
+  '}) };',
+].join("\n"));
+const child = yield* context.startCli("lando mcp --allow fixture:warn", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+let id = 0;
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return decode(yield* child.stdoutLine((line) => decode(line).id === next)).result;
+});
+const call = (args: Schema.JsonObject) => Effect.map(
+  request("tools/call", { name: "fixture:warn", arguments: args }),
+  Schema.decodeUnknownSync(Schema.Struct({
+    isError: Schema.Boolean,
+    structuredContent: Schema.StructWithRest(Schema.Struct({ warnings: Schema.Array(Schema.Json) }), [Schema.JsonObject]),
+  })),
+);
+yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } });
+yield* send({ method: "notifications/initialized" });
+const raised = [
+  { code: "GUIDE_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
+  { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
+];
+for (const _ of [1, 2]) {
+  const result = yield* call({});
+  expect(result).toMatchObject({ isError: false, structuredContent: { ok: true, result: "checked" } });
+  expect(result.structuredContent.warnings).toEqual(raised);
+}
+const rejected = yield* call({ flags: { format: "json" } });
+expect(rejected).toMatchObject({ isError: true, structuredContent: { error: { _tag: "McpToolInputError", path: "flags.format" } } });
+expect(rejected.structuredContent.warnings).toEqual([]);
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="plugin-sensitive-inputs" render={false} reason="Plugin commands publish writeOnly for sensitive flags and args and redact supplied values across valid and rejected MCP calls">
+    <Step name="verify-plugin-writeonly-and-redaction">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const { mkdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = yield* Effect.promise(() => realpath(join(context.testDir, "session-app")));
+const plugin = join(root, ".lando", "plugins", "sensitive-guide");
+const name = "@example/sensitive-guide";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:redact", summary: "Verify sensitive plugin inputs" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:redact", async () => (await import("./redact.ts")).spec]]);');
+yield* write(join(plugin, "redact.ts"), [
+  'import { Effect, Schema } from "effect";',
+  'export const spec = {',
+  '  id: "fixture:redact",',
+  '  namespace: "fixture",',
+  '  bootstrap: "app",',
+  '  flags: {',
+  '    note: { type: "string", sensitive: true },',
+  '    tag: { type: "string" },',
+  '  },',
+  '  args: {',
+  '    label: { type: "string", sensitive: true },',
+  '  },',
+  '  resultSchema: Schema.Struct({ echoed: Schema.String }),',
+  '  run: (input: { readonly flags: Record<string, unknown>; readonly args: Record<string, unknown> }) =>',
+  '    Effect.succeed({ echoed: "flag=" + String(input.flags.note ?? "") + " arg=" + String(input.args.label ?? "") + " tag=" + String(input.flags.tag ?? "") }),',
+  '};',
+].join("\n"));
+const child = yield* context.startCli("lando mcp --allow fixture:redact", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+let id = 0;
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return decode(yield* child.stdoutLine((line) => decode(line).id === next)).result;
+});
+yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } });
+yield* send({ method: "notifications/initialized" });
+const listed = Schema.decodeUnknownSync(Schema.Struct({
+  tools: Schema.Array(Schema.Struct({
+    name: Schema.String,
+    inputSchema: Schema.Struct({
+      properties: Schema.Struct({
+        flags: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.JsonObject) }),
+        args: Schema.Struct({ properties: Schema.Record(Schema.String, Schema.JsonObject) }),
+      }),
+    }),
+  })),
+}))(yield* request("tools/list"));
+const tool = listed.tools.find((entry) => entry.name === "fixture:redact");
+expect(tool?.inputSchema.properties.flags.properties.note).toMatchObject({ type: "string", writeOnly: true });
+expect(tool?.inputSchema.properties.args.properties.label).toMatchObject({ type: "string", writeOnly: true });
+expect(tool?.inputSchema.properties.flags.properties.tag).toMatchObject({ type: "string" });
+expect(tool?.inputSchema.properties.flags.properties.tag?.writeOnly).toBeUndefined();
+const flagSecret = "plugin-flag-secret-9911";
+const argSecret = "plugin-arg-secret-8822";
+const ok = yield* request("tools/call", {
+  name: "fixture:redact",
+  arguments: { flags: { note: flagSecret, tag: "public-tag" }, args: { label: argSecret } },
+});
+const okText = JSON.stringify(ok);
+expect(okText).not.toContain(flagSecret);
+expect(okText).not.toContain(argSecret);
+expect(okText).toContain("public-tag");
+expect(ok).toMatchObject({ isError: false, structuredContent: { ok: true, result: { echoed: "flag=[redacted] arg=[redacted] tag=public-tag" } } });
+const invalidSecret = "plugin-invalid-secret-7733";
+const rejected = yield* request("tools/call", {
+  name: "fixture:redact",
+  arguments: { flags: { note: invalidSecret, format: "json" } },
+});
+const rejectedText = JSON.stringify(rejected);
+expect(rejectedText).not.toContain(invalidSecret);
+expect(rejected).toMatchObject({ isError: true, structuredContent: { ok: false, error: { _tag: "McpToolInputError" } } });
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="named-script-sparse-boolean-input" render={false} reason="MCP preserves explicit false and a later named argument without synthesizing argv">
+    <Step name="call-script-through-mcp">
+      <UseFixture name="named-inputs" />
+      <Run runtime="library" displayCode="" code={`const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
+const child = yield* context.startCli("lando mcp --tooling", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
+yield* child.stdoutLine((line) => decode(line).id === 1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"app:tag","arguments":{"flags":{"loud":false},"args":{"channel":"beta"}}}}\n');
+const reply = decode(yield* child.stdoutLine((line) => decode(line).id === 5));
+const result = Schema.decodeUnknownSync(Schema.Struct({
+  isError: Schema.Boolean,
+  structuredContent: Schema.Struct({
+    ok: Schema.Boolean,
+    result: Schema.Struct({ exitCode: Schema.Number }),
+    output: Schema.Struct({ chunks: Schema.Array(Schema.Struct({ _tag: Schema.String, chunk: Schema.String })) }),
+  }),
+}))(reply.result);
+expect(result).toMatchObject({ isError: false, structuredContent: { ok: true, result: { exitCode: 0 } } });
+const stdout = result.structuredContent.output.chunks.filter((chunk) => chunk._tag === "stdout").map((chunk) => chunk.chunk).join("");
+expect(JSON.parse(stdout)).toEqual({ flags: { loud: false }, args: { channel: "beta" } });
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stdio-conversation" render={false} reason="Drive the documented initialization, read-only call, and EOF dialogue on real pipes">
+    <Step name="call-a-read-only-tool">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0.0"}}}\n');
+expect(yield* receive(1)).toMatchObject({ id: 1, result: { protocolVersion: "2025-06-18", serverInfo: { name: "lando" } } });
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"app:config:get","arguments":{"args":{"key":"name"}}}}\n');
+const reply = yield* receive(2);
+const called = Schema.decodeUnknownSync(Schema.Struct({
+  isError: Schema.Boolean, structuredContent: Schema.JsonObject,
+  content: Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
+}))(reply.result);
+expect(called).toMatchObject({
+  isError: false, structuredContent: { ok: true, command: "app:config:get", result: { value: "mcp-guide" } },
+});
+expect(called.content).toHaveLength(1);
+expect(JSON.parse(called.content[0]?.text ?? "null")).toEqual(called.structuredContent);
+yield* child.write('{"jsonrpc":"2.0","id":3,"method":"tools/list"}\n');
+expect(yield* receive(3)).toMatchObject({ result: { tools: expect.arrayContaining([
+  expect.objectContaining({ name: "app:config:get", outputSchema: expect.objectContaining({ type: "object" }) }),
+  expect.objectContaining({ name: "app:config:view", outputSchema: expect.objectContaining({ type: "object" }) }),
+]) } });
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+    <Step name="answer-requests-written-before-an-immediate-eof">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write([
+  '{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}',
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+  '{"jsonrpc":"2.0","id":"call","method":"tools/call","params":{"name":"app:config:get","arguments":{"args":{"key":"name"}}}}',
+  "",
+].join("\n"));
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+const frames = result.stdout.trimEnd().split("\n").map((line) => decode(line));
+expect(frames.map((frame) => frame.id)).toEqual(["init", "call"]);
+expect(frames[0]).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+expect(frames[1]).toMatchObject({
+  result: { isError: false, structuredContent: { ok: true, command: "app:config:get", result: { value: "mcp-guide" } } },
+});`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="stdio-framing-recovery" render={false} reason="Bad and non-message lines get one error each without ending the real CLI session">
+    <Step name="recover-after-a-parse-error">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}\n');
+yield* child.stdoutLine((line) => decode(line).id === 1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write(' \t\r\n{"jsonrpc":"2.0","id":90,"method":"ping",}\n');
+yield* child.stdoutLine((line) => decode(line).id === null);
+yield* child.write('{"jsonrpc":"2.0","id":91,"method":"ping"}\n');
+expect(decode(yield* child.stdoutLine((line) => decode(line).id === 91))).toEqual({ jsonrpc: "2.0", id: 91, result: {} });
+yield* child.write('42\n{"id":5}\n{"jsonrpc":"2.0","id":92,"method":"ping"}\n');
+expect(decode(yield* child.stdoutLine((line) => decode(line).id === 92))).toEqual({ jsonrpc: "2.0", id: 92, result: {} });
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+expect(result.stdout.trimEnd().split("\n").map((line) => decode(line)).filter((frame) => frame.error !== undefined)).toEqual([
+  { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+  { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+  { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+]);`} />
+    </Step>
+  </Scenario>
 
   <Scenario id="startup-refusals" render>
-    <Step name="require-protocol-pipes">
-      <Run
-        runtime="library"
-code={`const { classifyMcpServeStartup } = yield* Effect.promise(() => import("../../../../../mcp/src/stdio-limits.ts"));
-const pipe = { available: true, tty: false, kind: "fifo" } as const;
-expect(classifyMcpServeStartup({ resultFormat: "text", stdin: pipe, stdout: pipe })).toBeUndefined();
-const tty = classifyMcpServeStartup({
-  resultFormat: "text",
-  stdin: { available: true, tty: true, kind: "character" },
-  stdout: pipe,
-});
-const unavailable = classifyMcpServeStartup({
-  resultFormat: "text",
-  stdin: pipe,
-  stdout: { available: false, tty: false, kind: "other" },
-});
-const machine = classifyMcpServeStartup({ resultFormat: "json", stdin: pipe, stdout: pipe });
-expect(tty?._tag).toBe("McpTransportError");
-expect(unavailable?._tag).toBe("McpTransportError");
-expect(machine?._tag).toBe("McpTransportError");
-expect(tty?.message).toBe("MCP serve mode requires usable non-TTY stdin and stdout descriptors.");
-expect(unavailable?.remediation).toContain("stdin and stdout connected as pipes");
-expect(machine?.message).toBe("MCP serve mode cannot use command-result machine output.");
-expect(machine?.remediation).toContain("add --list");`}
-        displayCode={`// Do not start serve mode directly in a terminal or with --format=json.
-// Audit the terminating, machine-readable catalog separately:
-const catalog = Bun.spawn(["lando", "mcp", "--list", "--format=json"], {
-  stdin: "pipe",
-  stdout: "pipe",
-  stderr: "pipe",
-});
-await catalog.stdin.end();
-const [stdout, stderr, exitCode] = await Promise.all([
-  new Response(catalog.stdout).text(),
-  new Response(catalog.stderr).text(),
-  catalog.exited,
-]);
-if (exitCode !== 0) throw new Error(stderr);
-const tools = JSON.parse(stdout);`}
-      />
+    <Hidden reason="Validate the refusal without asking the reader to run a failing command">
+      <Step name="refuse-machine-output-in-serve-mode">
+        <Run command="lando mcp --format=json" expectExit={1} />
+        <Verify errorTag="McpTransportError" />
+      </Step>
+    </Hidden>
+    <Step name="audit-the-catalog">
+      <Run command="lando mcp --list --format=json" />
     </Step>
   </Scenario>
 
-The two read-only tools are `app:config:get` and `app:config:view`. Both accept
-optional `flags.source` (`raw`, `merged`, or `resolved`) and `flags.path`.
-The source defaults to `resolved`. Get selects `args.key ?? flags.path`, so
-`args.key` is optional but one selector is required. View reads the complete
-source unless `flags.path` selects a value. The fixed `lando://app/config`
-resource still returns resolved configuration. Umbrella and write-capable ids:
-`app:config`, `app:config:set`, `app:config:unset`, `app:config:edit`,
-`app:config:validate` are not MCP tools, even through explicit allow
-configuration.
-
-Protocol input and output stay bounded. An inbound frame, including one
-still being read, is capped at 1 MiB. At most 256 unresolved tool calls are
-retained; request 257 gets a tool result with `isError: true` whose text is
-a `McpTransportError` reading `Server busy`, and it carries no
-`structuredContent`. Each serialized JSON payload is capped at 8 MiB, and a
-stdout write that does not finish fails after 5 seconds.
-
-  <Scenario id="bounded-read-only-regressions" render>
+  <Scenario id="bounded-read-only-regressions" render={false} reason="The CLI catalog exposes config reads rather than writes">
     <Step name="verify-read-only-tools">
-      <Run
-        runtime="library"
-code={`const { Deferred, Fiber, Layer, Schema, Stdio } = yield* Effect.promise(() => import("effect"));
-const { LandofileService } = yield* Effect.promise(() => import("@lando/sdk/services"));
-const { AbsolutePath, LoadScopedLandofile } = yield* Effect.promise(() => import("@lando/sdk/schema"));
-const landofile = LoadScopedLandofile.make({
-  stage: "load-scoped",
-  document: { name: "mcp-guide", services: {} },
-  pendingSites: [],
-  context: { appRoot: AbsolutePath.make(context.testDir), env: {} },
-});
-const { MAX_OUTSTANDING_REQUESTS } = yield* Effect.promise(() => import("../../../../../mcp/src/stdio-limits.ts"));
-const { buildCatalog, computeEffectiveAllowlist } = yield* Effect.promise(() => import("../../../../../mcp/src/catalog.ts"));
-const { McpRuntimeConfig, McpService } = yield* Effect.promise(() => import("../../../../../mcp/src/service.ts"));
-const { makeStdioClient } = yield* Effect.promise(() => import("../../../../../mcp/src/testing.ts"));
-const { serviceLayer: mcpServiceLayer } = yield* Effect.promise(() => import("../../../../../core/src/mcp-command-executor.ts"));
-const { RedactionService, makeRedactionService } = yield* Effect.promise(() => import("@lando/redaction/service"));
-const { mcpRegistryFromBuiltIns } = yield* Effect.promise(() => import("../../../../../core/src/cli/commands/meta/mcp.ts"));
-const { builtInCommandEntries } = yield* Effect.promise(() => import("../../../../../core/src/cli/built-in-command-registry.ts"));
-const registry = mcpRegistryFromBuiltIns(builtInCommandEntries.filter((entry) => entry.spec.id === "app:config"));
-const catalog = buildCatalog({
-  commandEntries: registry.commandEntries,
-  effective: computeEffectiveAllowlist({ defaults: ["app:config:get", "app:config:view"] }),
-});
-expect(catalog.tools.map((tool) => tool.toolId)).toEqual(["app:config:get", "app:config:view"]);
-const getInput = catalog.tools.find((tool) => tool.toolId === "app:config:get")?.inputSchema;
-expect(getInput).toHaveProperty("properties.args.properties.key.type", "string");
-expect(getInput).not.toHaveProperty("properties.args.required");
-for (const tool of catalog.tools) {
-  expect(tool.inputSchema).toMatchObject({
-    properties: { flags: { properties: {
-      source: { type: "string", enum: ["raw", "merged", "resolved"] },
-      path: { type: "string" },
-    } } },
-  });
-  expect(tool.inputSchema).not.toHaveProperty("properties.flags.required");
-}
-expect(catalog.tools.find((tool) => tool.toolId === "app:config:view")?.inputSchema)
-  .toHaveProperty("properties.args.properties", {});
-const release = yield* Deferred.make<void>();
-const runtimeLayer = Layer.succeed(LandofileService, {
-  discover: Deferred.await(release).pipe(Effect.as(landofile)),
-});
-const serviceLayer = mcpServiceLayer.pipe(Layer.provide(Layer.mergeAll(
-  Layer.succeed(McpRuntimeConfig, {
-    commandEntries: registry.commandEntries,
-    defaultAllowlist: ["app:config:get", "app:config:view"],
-    runtimeLayer,
-  }),
-  Layer.succeed(RedactionService, makeRedactionService()),
-)));
-const observed = yield* Effect.gen(function* () {
-  const client = yield* makeStdioClient();
-  const service = yield* McpService;
-  const fiber = yield* service.serve({ transport: "stdio" }).pipe(
-    Effect.provideService(Stdio.Stdio, client.stdio),
-    Effect.forkScoped,
-  );
-  yield* client.initialize({});
-  const calls = [];
-  for (let index = 0; index < MAX_OUTSTANDING_REQUESTS + 1; index += 1) {
-    calls.push(yield* client.sendRequest("tools/call", {
-      name: "app:config:get",
-      arguments: { args: { key: "name" } },
-    }));
-  }
-  const last = calls[MAX_OUTSTANDING_REQUESTS];
-  if (last === undefined) return yield* Effect.die(new Error("expected request 257"));
-  const busy = yield* last.response;
-  yield* Deferred.succeed(release, undefined);
-  const results = yield* Effect.forEach(calls, (call) => call.response);
-  yield* client.close;
-  yield* Fiber.join(fiber);
-  return { busyId: last.id, busy, results };
-}).pipe(Effect.scoped, Effect.provide(serviceLayer), Effect.timeout("5 seconds"));
-expect(observed.results).toHaveLength(MAX_OUTSTANDING_REQUESTS + 1);
-expect(observed.busy).toMatchObject({ jsonrpc: "2.0", id: observed.busyId });
-const busyResult = Schema.decodeUnknownSync(Schema.Struct({
-  isError: Schema.Literal(true),
-  content: Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
-  structuredContent: Schema.optionalKey(Schema.Unknown),
-}))(observed.busy.result);
-expect(busyResult.structuredContent).toBeUndefined();
-expect(JSON.parse(busyResult.content[0]?.text ?? "{}")).toEqual({
-  _tag: "McpTransportError",
-  message: "Server busy",
-  remediation: "Restart the MCP client with healthy piped stdin/stdout and retry the request.",
-});
-const succeeded = observed.results.filter((message) => {
-  const result = message.result;
-  return Schema.is(Schema.Struct({ isError: Schema.Literal(false) }))(result);
-});
-expect(succeeded).toHaveLength(MAX_OUTSTANDING_REQUESTS);`}
-        displayCode={`// Keep protocol input and output bounded. Lando rejects oversized or stalled
-// peers and caps unresolved calls at 256. Request 257 is answered with a tool
-// result with isError: true and tagged McpTransportError JSON in its text.
-// The app-config projection is intentionally read-only:
-const appConfigTools = ["app:config:get", "app:config:view"];
-console.log(appConfigTools);`}
-      />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:get\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:view\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:lint\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"app:config:set\"" } } }} />
     </Step>
   </Scenario>
 
-  <Scenario id="resources-and-schema-completion" render>
-    <Step name="list-resources-and-complete-schema-names">
-      <Run
-        runtime="library"
-code={`const { Fiber, Layer, Schema, Stdio } = yield* Effect.promise(() => import("effect"));
-const { JSON_SCHEMA_NAMES } = yield* Effect.promise(() => import("@lando/sdk/schema"));
-const { McpRuntimeConfig, McpService } = yield* Effect.promise(() => import("../../../../../mcp/src/service.ts"));
-const { makeStdioClient } = yield* Effect.promise(() => import("../../../../../mcp/src/testing.ts"));
-const { serviceLayer: mcpServiceLayer } = yield* Effect.promise(() => import("../../../../../core/src/mcp-command-executor.ts"));
-const { resources } = yield* Effect.promise(() => import("../../../../../core/src/mcp-resources.ts"));
-const { RedactionService, makeRedactionService } = yield* Effect.promise(() => import("@lando/redaction/service"));
-const serviceLayer = mcpServiceLayer.pipe(Layer.provide(Layer.mergeAll(
-  Layer.succeed(McpRuntimeConfig, {
-    commandEntries: [],
-    defaultAllowlist: [],
-    runtimeLayer: Layer.empty,
-    resources,
-  }),
-  Layer.succeed(RedactionService, makeRedactionService()),
-)));
-const observed = yield* Effect.gen(function* () {
-  const client = yield* makeStdioClient();
-  const service = yield* McpService;
-  const fiber = yield* service.serve({ transport: "stdio" }).pipe(
-    Effect.provideService(Stdio.Stdio, client.stdio),
-    Effect.forkScoped,
-  );
-  yield* client.initialize({});
-  const list = yield* client.request("resources/list");
-  const templates = yield* client.request("resources/templates/list");
-  const complete = yield* client.request("completion/complete", {
-    ref: { type: "ref/resource", uri: "lando://schemas/{name}" },
-    argument: { name: "name", value: "CommandResult" },
-  });
-  yield* client.close;
-  yield* Fiber.join(fiber);
-  return { list, templates, complete };
-}).pipe(Effect.scoped, Effect.provide(serviceLayer), Effect.timeout("5 seconds"));
+  <Scenario id="resources-and-schema-completion" render={false} reason="Discover resources and complete public schema names on real pipes">
+    <Step name="read-resource-catalog">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":3,"method":"resources/list"}\n');
 const listed = Schema.decodeUnknownSync(Schema.Struct({
   resources: Schema.Array(Schema.Struct({ uri: Schema.String, mimeType: Schema.String })),
-}))(observed.list.result);
-expect(listed.resources.map((resource) => resource.uri)).toEqual([
-  "lando://app/config",
-  "lando://app/info",
-  "lando://apps",
-  "lando://doctor",
-]);
-expect(listed.resources.every((resource) => resource.mimeType === "application/json")).toBe(true);
-expect(observed.templates).toMatchObject({
+}))((yield* receive(3)).result);
+expect(listed.resources).toEqual([
+  "lando://app/config", "lando://app/info", "lando://apps", "lando://doctor", "lando://warning-codes", "lando://diagnostics",
+].map((uri) => ({ uri, mimeType: "application/json" })));
+yield* child.write('{"jsonrpc":"2.0","id":4,"method":"resources/templates/list"}\n');
+expect(yield* receive(4)).toMatchObject({
   result: { resourceTemplates: [{ uriTemplate: "lando://schemas/{name}", mimeType: "application/json" }] },
 });
-const expected = JSON_SCHEMA_NAMES.filter((name) => name.startsWith("CommandResult"));
-expect(expected.length).toBeGreaterThan(0);
-expect(observed.complete).toMatchObject({
-  result: { completion: { values: expected, hasMore: false } },
-});`}
-        displayCode={`// With an initialized child whose stdin is still open, list resources
-// and complete a schema name. Wait for ids 4, 5, and 6 before closing stdin.
-const frames = [
-  { jsonrpc: "2.0", id: 4, method: "resources/list", params: {} },
-  { jsonrpc: "2.0", id: 5, method: "resources/templates/list", params: {} },
-  {
-    jsonrpc: "2.0",
-    id: 6,
-    method: "completion/complete",
-    params: {
-      ref: { type: "ref/resource", uri: "lando://schemas/{name}" },
-      argument: { name: "name", value: "CommandResult" },
-    },
-  },
-];
-for (const frame of frames) await child.stdin.write(JSON.stringify(frame) + "\\n");
-await child.stdin.flush();
-// id 4 lists lando://app/config, lando://app/info, lando://apps, lando://doctor.
-// id 5 lists the lando://schemas/{name} template.
-// id 6 returns every public schema name starting with "CommandResult".
-// Read one with: { method: "resources/read", params: { uri: "lando://schemas/CommandResultEnvelope" } }`}
-      />
+yield* child.write('{"jsonrpc":"2.0","id":7,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"lando://schemas/{name}"},"argument":{"name":"name","value":"CommandResult"}}}\n');
+expect(yield* receive(7)).toMatchObject({
+  result: { completion: { values: expect.arrayContaining(["CommandResultEnvelope"]), hasMore: false } },
+});
+yield* child.write('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"lando://diagnostics"}}\n');
+const read = Schema.decodeUnknownSync(Schema.Struct({
+  contents: Schema.Array(Schema.Struct({ uri: Schema.String, text: Schema.String })),
+}))((yield* receive(8)).result);
+expect(read.contents.map((content) => content.uri)).toEqual(["lando://diagnostics"]);
+expect(JSON.parse(read.contents[0]?.text ?? "null")).toEqual({
+  revision: expect.any(Number), diagnostics: [], omittedDiagnosticCount: 0,
+});
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+  <Scenario id="warning-codes" render={false} reason="Look up a warning descriptor before making any tool calls">
+    <Step name="read-warning-codes">
+      <Run runtime="library" displayCode="" code={`const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+yield* child.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"guide","version":"1"}}}\n');
+yield* receive(1);
+yield* child.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+yield* child.write('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"lando://warning-codes"}}\n');
+const { contents: [catalog] } = Schema.decodeUnknownSync(Schema.Struct({
+  contents: Schema.Tuple([Schema.Struct({ text: Schema.String })]),
+}))((yield* receive(2)).result);
+expect(decode(catalog.text).LANDO_WARNINGS_OMITTED).toEqual({
+  owner: "@lando/sdk", summary: expect.any(String), remediation: expect.any(String),
+  context: { omitted: expect.any(String) },
+});
+yield* child.closeInput;
+expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
+    </Step>
+  </Scenario>
+  <Scenario id="diagnostics-refresh" render={false} reason="Repair and break published commands while keeping the same CLI session">
+    <Step name="refresh-diagnostics-and-tools">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const { mkdir, realpath } = yield* Effect.promise(() => import("node:fs/promises"));
+const root = yield* Effect.promise(() => realpath(join(context.testDir, "session-app")));
+const landofile = join(root, ".lando.yml");
+const plugin = join(root, ".lando", "plugins", "guide");
+const name = "@example/diagnostics-guide";
+const healthy = "name: mcp-guide\nincludes:\n  - source: ./internal.yml\n    kind: tooling\n    namespace: private\n    internal: true\ntooling:\n  healthy:\n    service: ':host'\n    cmd: echo healthy\n  denied:\n    wrapper: true\n  disabled:\n    disabled: true\n    wrapper: true\n  broken:\n    service: ':host'\n";
+const broken = healthy + "    wrapper: true\n    cmds:\n      - echo one\n      - echo two\n    flags:\n      first:\n        alias: q\n      second:\n        alias: q\n";
+const repaired = healthy + "    cmd: echo repaired\n";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(landofile, broken);
+yield* write(join(root, "internal.yml"), "tooling:\n  private:\n    wrapper: true\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [{ id: "fixture:broken", summary: "An initially unavailable command" }] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map([["fixture:broken", async () => (await import("./lazy.ts")).spec]]);');
+const child = yield* context.startCli("lando mcp --tooling --allow fixture:broken --deny app:denied", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+let id = 0;
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return decode(yield* child.stdoutLine((line) => decode(line).id === next));
+});
+const list = Effect.gen(function* () {
+  const listed = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) }))((yield* request("tools/list")).result);
+  return listed.tools.map(({ name }) => name);
+});
+const read = Effect.gen(function* () {
+  const response = yield* request("resources/read", { uri: "lando://diagnostics" });
+  const { contents } = Schema.decodeUnknownSync(Schema.Struct({ contents: Schema.Array(Schema.Struct({ text: Schema.String })) }))(response.result);
+  return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+    revision: Schema.Number,
+    omittedDiagnosticCount: Schema.Number,
+    diagnostics: Schema.Array(Schema.StructWithRest(
+      Schema.Struct({ commandId: Schema.String, issues: Schema.optionalKey(Schema.Array(Schema.JsonObject)) }),
+      [Schema.JsonObject],
+    )),
+  })))(contents[0]?.text);
+});
+yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } });
+yield* send({ method: "notifications/initialized" });
+expect(yield* request("resources/list")).toMatchObject({ result: { resources: expect.arrayContaining([
+  expect.objectContaining({ uri: "lando://diagnostics", description: expect.stringContaining("session") }),
+]) } });
+const initial = yield* read;
+expect(initial.diagnostics.map(({ commandId }) => commandId).sort()).toEqual(["app:broken", "fixture:broken"]);
+expect(initial.omittedDiagnosticCount).toBe(0);
+const brokenTool = initial.diagnostics.find(({ commandId }) => commandId === "app:broken");
+expect(brokenTool).toMatchObject({ kind: "tooling", sourceKind: "landofile", _tag: "ToolingCompileError", omittedIssueCount: 0 });
+expect(brokenTool?.issues?.map(({ reason }) => reason).sort()).toEqual(["alias-collision", "wrapper-command-count", "wrapper-inputs"]);
+const issue = brokenTool?.issues?.find(({ reason }) => reason === "alias-collision");
+const first = ["tooling", "broken", "flags", "first", "alias"];
+const second = ["tooling", "broken", "flags", "second", "alias"];
+const Source = Schema.Struct({ file: Schema.String, layer: Schema.String, path: Schema.Array(Schema.String) });
+const located = Schema.decodeUnknownSync(Schema.Struct({
+  path: Schema.Array(Schema.String),
+  source: Source,
+  related: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.String), source: Source })),
+}))(issue);
+// Lando reports the path it discovered; Windows may spell the temp directory with an 8.3 short name.
+const canonical = (source: typeof Source.Type) =>
+  Effect.map(Effect.promise(() => realpath(source.file)), (file) => ({ ...source, file }));
+expect({
+  path: located.path,
+  source: yield* canonical(located.source),
+  related: yield* Effect.forEach(located.related, (entry) =>
+    Effect.map(canonical(entry.source), (source) => ({ ...entry, source }))),
+}).toEqual({
+  path: second,
+  source: { file: landofile, layer: "canonical", path: second },
+  related: [{ path: first, source: { file: landofile, layer: "canonical", path: first } }],
+});
+expect((yield* list).filter((name) => ["app:healthy", "app:broken", "fixture:broken"].includes(name))).toEqual(["app:healthy"]);
+const waitForChangeAfter = (after: number) => {
+  let pastReply = false;
+  return child.stdoutLine((line) => {
+    const frame = decode(line);
+    if (frame.id === after) pastReply = true;
+    return pastReply && frame.method === "notifications/tools/list_changed";
+  });
+};
+const beforeRepair = id;
+yield* write(landofile, repaired);
+const approval = yield* context.runCli("lando app:trust --format=json");
+expect(approval.exitCode, approval.stdout).toBe(0);
+const refreshed = yield* read;
+yield* waitForChangeAfter(beforeRepair);
+expect(refreshed.diagnostics.map(({ commandId }) => commandId)).toEqual(["fixture:broken"]);
+expect(refreshed.revision).toBeGreaterThan(initial.revision);
+expect(yield* list).toContain("app:broken");
+yield* write(join(plugin, "lazy.ts"), 'import { Effect, Schema } from "effect"; export const spec = { id: "fixture:broken", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: () => Effect.succeed("fixed") };');
+expect((yield* read).diagnostics).toEqual([]);
+for (const name of ["app:broken", "fixture:broken"])
+  expect(yield* request("tools/call", { name, arguments: {} })).toMatchObject({ result: { structuredContent: { ok: true } } });
+const beforeRegression = id;
+yield* write(landofile, broken);
+expect((yield* read).diagnostics.map(({ commandId }) => commandId)).toEqual(["app:broken"]);
+yield* waitForChangeAfter(beforeRegression);
+expect(yield* list).not.toContain("app:broken");
+expect(yield* request("tools/call", { name: "app:broken", arguments: {} })).toHaveProperty("error");
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="cross-app-reload" render={false} reason="Discover and reload a second app's plugin from one retained server">
+    <Step name="reload-a-plugin-through-app-path">
+      <UseFixture name="session-app" />
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+for (const [directory, commands] of [
+  ["session-app", ["fixture:shared"]],
+  ["shop", ["fixture:shared", "fixture:b-only"]],
+] as const) {
+  const app = join(context.testDir, directory);
+  const plugin = join(app, ".lando", "plugins", "guide");
+  const name = "@example/" + directory;
+  yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+  yield* write(join(app, ".lando.yml"), "name: " + directory + "\n");
+  yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+  yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+    name, version: "1.0.0", api: 4, entry: "index.ts",
+    contributes: { commands: commands.map((id) => ({ id, summary: "Guide command " + id })) },
+  } }));
+  yield* write(join(plugin, "value.ts"), "export const app = " + JSON.stringify(directory) + ";");
+  yield* write(join(plugin, "index.ts"),
+    'import { Effect, Schema } from "effect"; import { app } from "./value.ts"; export const commands = new Map(' +
+    JSON.stringify(commands) + '.map((id) => [id, async () => ({ id, namespace: "fixture", bootstrap: "app", resultSchema: Schema.Struct({ app: Schema.String, id: Schema.String }), run: () => Effect.succeed({ app, id }) })]));');
+}
+const child = yield* context.startCli("lando mcp --allow fixture:shared --allow fixture:b-only", { stdin: "pipe" });
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
+const send = (frame: Schema.JsonObject) => child.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const receive = (id: number) => child.stdoutLine((line) => decode(line).id === id).pipe(Effect.map(decode));
+let id = 12;
+const request = (method: string, params: Schema.JsonObject = {}) => Effect.gen(function* () {
+  const next = ++id;
+  yield* send({ id: next, method, params });
+  return yield* receive(next);
+});
+const tools = Effect.gen(function* () {
+  const listed = Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) }))((yield* request("tools/list")).result);
+  return listed.tools.map(({ name }) => name).filter((name) => name.startsWith("fixture:")).sort();
+});
+expect(yield* request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guide", version: "1" } })).toMatchObject({
+  result: { capabilities: { tools: { listChanged: true } } },
+});
+yield* send({ method: "notifications/initialized" });
+expect(yield* tools).toEqual(["fixture:shared"]);
+yield* child.write('{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"app:config:view","arguments":{"appPath":"../shop"}}}\n');
+expect(yield* receive(12)).toMatchObject({ result: { structuredContent: { ok: true, result: { app: "shop" } } } });
+const changed = yield* child.stdoutLine((line) => decode(line).method === "notifications/tools/list_changed");
+expect(decode(changed).method).toBe("notifications/tools/list_changed");
+expect(yield* tools).toEqual(["fixture:b-only", "fixture:shared"]);
+const call = (name: string, appPath?: string) => request("tools/call", { name, arguments: appPath === undefined ? {} : { appPath } });
+const ok = (app: string, id: string) => ({ result: { structuredContent: { ok: true, result: { app, id } } } });
+expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("shop", "fixture:b-only"));
+expect(yield* call("fixture:shared")).toMatchObject(ok("session-app", "fixture:shared"));
+const value = join(context.testDir, "shop", ".lando", "plugins", "guide", "value.ts");
+yield* write(value, 'export const app = "after";');
+expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("after", "fixture:b-only"));
+yield* write(value, "export const app = ;");
+expect(yield* call("fixture:b-only", "../shop")).toMatchObject({ result: { structuredContent: { ok: false, error: { _tag: "PluginLoadError" } } } });
+yield* write(value, 'export const app = "fixed";');
+expect(yield* call("app:config:view", "../shop")).toMatchObject({ result: { structuredContent: { ok: true } } });
+expect(yield* tools).toEqual(["fixture:b-only", "fixture:shared"]);
+expect(yield* call("fixture:b-only", "../shop")).toMatchObject(ok("fixed", "fixture:b-only"));
+yield* child.closeInput;
+const result = yield* child.result;
+expect(result.exitCode, result.stderr).toBe(0);`} />
     </Step>
   </Scenario>
 </Guide>

@@ -1,35 +1,35 @@
-import { type ExpressionNode, type ExpressionTemplate, parseExpressionEither } from "@lando/sdk/expressions";
+import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
+import { landofilePolicyPath } from "@lando/sdk/landofile";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
-import { Predicate, Result } from "effect";
+import { Predicate } from "effect";
+import type { EnvironmentRecorder } from "./environment-dependencies.ts";
 import type { LandofileLoadPolicy, LandofileLoadSource } from "./load-expression-file.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
-
-export const keyValueEntryPath = (path: readonly (string | number)[]): boolean =>
-  eligibleBindingPath(path) ||
-  (path[0] === "services" &&
-    ((path[2] === "labels" && path.length === 4) ||
-      (path[2] === "build" && path[3] === "args" && path.length === 5)));
-
-export const keyValueEntryHasExpression = (
-  value: string,
-  path: readonly (string | number)[],
-  filePath: string,
-): boolean => {
-  if (typeof path.at(-1) !== "number" || !keyValueEntryPath(path)) return false;
-  const equal = value.indexOf("=");
-  const key = equal < 0 ? value : value.slice(0, equal);
-  const parsed = parseExpressionEither(key, { filePath, bareShellParameters: "preserve" });
-  return (
-    Result.isFailure(parsed) || parsed.success.segments.some((segment) => segment.kind !== "LiteralSegment")
-  );
-};
+import type { LoadFailureRecorder } from "./load-failures.ts";
 
 export interface ResolveLandofileLoadExpressionsOptions {
+  readonly defaultServiceType?: string;
+  /** Decode the built-in whole-file renderer's literal key escapes during the value pass. */
+  readonly wholeFileLando?: boolean;
+  readonly pathPrefix?: readonly (string | number)[];
+  readonly document?: unknown;
+  readonly recorder?: LoadFailureRecorder | undefined;
+  /** Records static env members for every parsed expression site (deferred included). */
+  readonly environmentRecorder?: EnvironmentRecorder | undefined;
   readonly value: unknown;
   readonly source: LandofileLoadSource;
   readonly policy: LandofileLoadPolicy;
   readonly pendingSites?: ParsedPendingSite[] | undefined;
 }
+
+export const acceptsImport = (path: readonly (string | number)[]): boolean => {
+  const site = landofilePolicyPath(path);
+  return (
+    (site.length === 4 || (site.length === 5 && typeof site[4] === "number")) &&
+    site[0] === "services" &&
+    site[2] === "security" &&
+    ["ca", "cas", "certificate-authority", "certificate-authorities"].includes(String(site[3]))
+  );
+};
 
 export const invalidImportRefPath = (
   value: unknown,
@@ -37,12 +37,7 @@ export const invalidImportRefPath = (
 ): readonly (string | number)[] | undefined => {
   if (!Predicate.isObjectOrArray(value)) return undefined;
   if ("_tag" in value && value._tag === "ImportRef") {
-    const accepted =
-      (path.length === 4 || (path.length === 5 && typeof path[4] === "number")) &&
-      path[0] === "services" &&
-      path[2] === "security" &&
-      ["ca", "cas", "certificate-authority", "certificate-authorities"].includes(String(path[3]));
-    return accepted ? undefined : path;
+    return acceptsImport(path) ? undefined : path;
   }
   for (const [key, entry] of Object.entries(value)) {
     const nested = invalidImportRefPath(entry, [...path, Array.isArray(value) ? Number(key) : key]);

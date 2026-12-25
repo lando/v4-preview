@@ -4,11 +4,13 @@ import type { LandoEvent } from "@lando/sdk/services";
 import { aggregateRenderState } from "./task-tree-aggregate.ts";
 import { TaskTreeAnimationController } from "./task-tree-animation.ts";
 import { occurrenceTaskId, parseOccurrenceTaskId, rawEventTaskId } from "./task-tree-occurrence.ts";
-import { renderLogicalFrame, renderTreeFrame, styleFrame } from "./task-tree-render.ts";
+import { provisionalTitleFrame } from "./task-tree-provisional.ts";
+import { renderLogicalFrame, renderTreeFrame } from "./task-tree-render.ts";
 import {
   type TaskTreeInteractionModel,
   TaskTreeViewModel,
   type TaskTreeViewModelOptions,
+  isTaskTreeStartEvent,
 } from "./task-tree-tail.ts";
 
 interface TaskTreeCollectionOutput {
@@ -25,13 +27,6 @@ interface TaskTreeEntry {
 const stringField = (event: LandoEvent, key: string): string | undefined => {
   const value = Reflect.get(event, key);
   return typeof value === "string" ? value : undefined;
-};
-
-const childrenOf = (event: LandoEvent): ReadonlyArray<string> => {
-  const children = Reflect.get(event, "children");
-  return Array.isArray(children)
-    ? children.filter((child): child is string => typeof child === "string")
-    : [];
 };
 
 export interface TaskTreeConsumeResult {
@@ -60,29 +55,40 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
     for (const entry of this.#entries.values()) entry.animation.setVisible(true);
   }
 
+  /** The frame the session leaves behind: empty when every tree it ran was retired. */
   closeSession(): ReadonlyArray<string> {
-    const lines =
-      this.#sessionCommandId === undefined
-        ? this.#selectedModel().treeFrameLines()
-        : styleFrame(renderTreeFrame(this.#aggregateState()));
+    const commandId = this.#sessionCommandId;
     this.#sessionCommandId = undefined;
     this.#footerVisible = false;
-    return lines;
+    if (commandId === undefined) return this.#selectedModel().treeFrameLines();
+    if (this.#entries.size === 0) return [];
+    return renderTreeFrame(this.#aggregateState(commandId), this.#viewModelOptions.color);
   }
 
-  hasTasks(): boolean {
-    return this.#entries.size > 0;
+  /**
+   * Drops a finished tree that is not worth keeping, as if it had never started. A tree the
+   * reader expanded stays. Returns whether the tree was dropped.
+   */
+  retire(parentId: string): boolean {
+    const entry = this.#entries.get(parentId);
+    if (entry === undefined || entry.viewModel.expandedTaskId !== undefined) return false;
+    entry.animation.dispose();
+    this.#entries.delete(parentId);
+    for (const [taskId, owner] of this.#taskOwners) {
+      if (owner === parentId) this.#taskOwners.delete(taskId);
+    }
+    if (this.#selectedParentId === parentId) this.#selectedParentId = [...this.#entries.keys()].at(-1);
+    this.#footerVisible = this.#sessionCommandId !== undefined || this.#entries.size > 0;
+    return true;
   }
 
   consume(event: LandoEvent): TaskTreeConsumeResult {
-    if (event._tag === "task.tree.start") {
-      const parentId = stringField(event, "parentId");
-      if (parentId === undefined) return { completedLines: [] };
-      const entry = this.#startTree(parentId);
-      for (const taskId of childrenOf(event)) this.#taskOwners.set(taskId, parentId);
+    if (isTaskTreeStartEvent(event)) {
+      const entry = this.#startTree(event.parentId);
+      for (const child of event.children) this.#taskOwners.set(child.id, event.parentId);
       entry.viewModel.apply(event);
       entry.animation.consume(event);
-      this.#select(parentId);
+      this.#select(event.parentId);
       this.#footerVisible = true;
       return { completedLines: [] };
     }
@@ -111,8 +117,11 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
 
   frameLines(): ReadonlyArray<string> {
     if (!this.#footerVisible) return [];
-    if (this.#sessionCommandId !== undefined) return styleFrame(renderLogicalFrame(this.#aggregateState()));
-    return this.#selectedModel().frameLines();
+    const commandId = this.#sessionCommandId;
+    if (commandId === undefined) return this.#selectedModel().frameLines();
+    // With every tree so far retired, only the command's title is left to show.
+    if (this.#entries.size === 0) return provisionalTitleFrame(commandId, this.#viewModelOptions.color);
+    return renderLogicalFrame(this.#aggregateState(commandId), this.#viewModelOptions.color);
   }
 
   get expandedTaskId(): string | undefined {
@@ -189,9 +198,9 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
     for (const entry of this.#entries.values()) entry.animation.dispose();
   }
 
-  #aggregateState() {
+  #aggregateState(commandId: string) {
     return aggregateRenderState(
-      this.#sessionCommandId ?? "tasks",
+      commandId,
       [...this.#entries].map(([parentId, entry]) => ({
         parentId,
         state: entry.viewModel.renderState(),

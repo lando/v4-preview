@@ -1,0 +1,5 @@
+name: node-lts
+primary: app
+services:
+  app:
+    type: node

@@ -3,19 +3,24 @@ id: ci-github-actions
 provider: test
 platforms: [linux]
 timeout: 90000
-tags: [beta, docs, install, ci, github-actions]
+tags: [docs, install, ci, github-actions]
 ---
 
 # Run Lando in GitHub Actions
 
-> **Alpha status:** There is no live `get.lando.dev` installer and no `releases/latest` v4 binary. Do not curl `https://github.com/lando/core/releases/latest/download/lando-linux-x64`. That is not this product. See [Alpha install and bug reports](../../alpha-install-and-bug-reports.md).
+CI can run Lando on `ubuntu-latest` once the Linux x64 binary is on PATH. The shortest path is the installer without its setup prompt:
 
-CI can run Lando on `ubuntu-latest` if you first put the Linux x64 `v4.0.0-dev.N` binary on PATH. Pin a specific prerelease tag from [AaronFeledy/core4 releases](https://github.com/AaronFeledy/core4/releases). Download the `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx). Run the following from the checked-out app directory containing its Landofile:
+```sh
+curl -fsSL https://get.lando.dev/install.sh | LANDO_INSTALL_SKIP_SETUP=1 sh
+eval "$("$HOME/.local/share/lando/bin/lando" shellenv)"
+```
+
+To pin an exact version instead, pick a release tag from [lando/v4-preview releases](https://github.com/lando/v4-preview/releases), download its `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx). Then run the following from the checked-out app directory containing its Landofile:
 
 ```sh
 lando --version
 lando setup --yes --no-interactive
-lando start --no-interactive
+lando start
 lando app:config --format=json
 lando poweroff -y
 ```
@@ -26,7 +31,9 @@ lando poweroff -y
 lando setup --provider=docker --yes --no-interactive
 ```
 
-`--no-interactive` fails instead of waiting for a TTY when required input is missing. `poweroff` does not prompt; it accepts `-y` but does not require it. Provider rules live in [Pick a container provider](../setup/provider-selection.mdx).
+`--no-interactive` makes setup fail instead of waiting for a TTY when required input is missing. Setup runs privileged steps through `sudo` and cannot type a password in CI. Hosted Ubuntu runners have passwordless `sudo`, so it works there. On a self-hosted runner, give the job passwordless `sudo` or provision the prerequisites first; otherwise Lando's own elevated steps stop with `PrivilegeCredentialsRequiredError` before they change anything. `SUDO_ASKPASS` can satisfy every one of them, including trusting the local CA. A runner with no systemd user manager runs containers without `deploy.resources` limits unless you add `--enable-linger`, which keeps lingering enabled for the runner account. When the runner's session has no [usable runtime directory](../setup/first-run-readiness.mdx#how-the-managed-runtime-stays-isolated), neither `/run/user/<uid>` nor `XDG_RUNTIME_DIR`, as when the job runs under `su` or a service account, the managed runtime cannot start without lingering: `--enable-linger` is required, and without it setup stops with `HostChangeConsentRequiredError` before it changes anything. `start` does not prompt. `poweroff` needs `-y` only when the job left scratch apps behind, because it deletes them; a CI run can't be asked, so without `-y` or `--keep-scratch` it fails with `CommandConfirmationError` and stops nothing. `poweroff` stops each app at its recorded root and keeps the global app and managed runtime running when any app fails, so the job reports the failing app instead of tearing down the runtime first. Provider rules live in [Pick a container provider](../setup/provider-selection.mdx).
+
+To see what setup would change on the runner before it changes anything, run `lando setup --dry-run --yes --no-interactive --format=json` first. Each entry in `result.changes` is a host change with its exact commands and what a run with these flags does with it; an entry that is `blocked` or `will-skip` lists in `approvedBy` the flags (such as `--enable-linger`) that would approve it.
 
 Do not scrape human text. Assert on JSON (`ok: true`) from `--format=json`.
 
@@ -36,10 +43,10 @@ For a minimal Node app, save this as `.lando.yml` in the checked-out app directo
 
 ```yaml
 name: ci-github-actions-demo
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 <Guide>
@@ -48,7 +55,7 @@ services:
       <UseFixture name="ci-github-actions-demo" />
     </Step>
     <Step name="start">
-      <Run command="lando start --no-interactive" />
+      <Run command="lando start" />
       <Verify event="post-start" />
     </Step>
     <Step name="json-assertion">
@@ -57,11 +64,11 @@ services:
     </Step>
     <Step name="teardown">
       <Run command="lando poweroff -y" />
-      <Verify command="lando poweroff -y" expect={{ stdout: { regex: "Powered off|No Lando apps to power off" } }} />
+      <Verify command="lando poweroff -y --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 </Guide>

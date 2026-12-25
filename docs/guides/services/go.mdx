@@ -2,7 +2,7 @@
 id: go
 provider: test
 timeout: 90000
-tags: [beta, docs, go, service]
+tags: [docs, go, service]
 ---
 
 # Add Go
@@ -28,6 +28,8 @@ services:
     <Step name="start">
       <Run command="lando start" />
       <Verify event="post-start" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -37,15 +39,17 @@ services:
 
 ## Mark the primary service
 
-A service named `web` is the primary service by default, so tooling commands
-target it without an explicit `service` field. To make a differently-named
-service the default target, set `primary: true` on it:
+Set `primary:` at the top level of the Landofile to the name of your Go
+service. That makes it the default for `lando ssh` and tooling that doesn't
+name a service, even when your app also has a `web` service. Without
+`primary:`, Lando uses the only service, or `web` when the app has several.
+See [Choose the default service](../landofile/your-landofile.mdx#choose-the-default-service).
 
 ```yaml
+primary: api
 services:
   api:
     type: "go:1.23"
-    primary: true
 ```
 
 ## Run the app
@@ -61,9 +65,17 @@ lando exec web -- go build -o /tmp/app .
 lando exec web -- go run .
 ```
 
-Bind your HTTP server to port `8080` on an interface reachable from the app network, not only container loopback, so the proxy can reach it at the app URL.
+If you start your Go server with `command:`, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal) to finish in-flight requests.
 
-Go publishes its port endpoint but has no default healthcheck, even with an authored `command:`. Add `healthcheck:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running.
+## Pass `port:` to your Go server
+
+See the [Go listener reference](../../reference/service-listeners.mdx#go) for the default port and projected variable.
+
+Go has no `framework:` presets, and any `framework:` value fails planning. Lando sets `PORT` from the internal HTTP endpoint. Go's `net/http`, Echo, and Fiber don't read it automatically, and they use the same `port:` and `command:` configuration as any Go app. Read `PORT` in your application and bind a non-loopback address, for example `http.ListenAndServe(":" + os.Getenv("PORT"), handler)`. The empty host listens on all interfaces so the proxy can reach it.
+
+An authored `environment.PORT` must be a literal integer equal to the planned port; a malformed or unequal value fails planning at `services.web.environment.PORT`. This includes inherited `serviceDefaults.environment` and env-file values. Change `port:` instead of overriding `PORT`, and update any hard-coded port in your application.
+
+Go publishes its port endpoint but has no default healthcheck or readiness probe, even with an authored `command:`. Add `readiness:` when you want start to wait for application readiness; use `healthcheck:` separately for native ongoing monitoring. Without an effective readiness command, Lando checks that the process stays running.
 
 ## Pin a version
 
@@ -82,5 +94,36 @@ services:
     type: "go:1.23"
     image: golang:1.23-bookworm
 ```
+
+  <Scenario id="go-framework-contract" render={false} reason="Go has no framework presets and rejects any authored framework value including none, echo, and fiber">
+    <Step name="verify-go-frameworks">
+      <UseFixture name="go-demo" />
+      <Run runtime="library" displayCode="lando app:cache:refresh --format=json" code={`{
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const appRoot = join(context.testDir, "go-demo");
+const ok = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(ok.exitCode).toBe(0);
+expect(JSON.parse(ok.stdout).ok).toBe(true);
+const info = yield* context.runCli("lando info --format=json");
+expect(info.exitCode).toBe(0);
+expect(info.stdout).toContain('"port":8080');
+for (const framework of ["none", "echo", "fiber"]) {
+  yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), 'name: go-demo\nservices:\n  web:\n    type: "go:1.23"\n    framework: ' + framework + "\n"));
+  const rejected = yield* context.runCli("lando app:cache:refresh --format=json");
+  expect(rejected.exitCode).toBe(1);
+  const envelope = JSON.parse(rejected.stdout);
+  expect(envelope.ok).toBe(false);
+  expect(envelope.error._tag).toBe("LandofileValidationError");
+  expect(envelope.error.issues).toContainEqual(expect.objectContaining({
+    path: ["services", "web", "framework"],
+    message: expect.stringContaining('Go has no framework presets (got "' + framework + '")'),
+  }));
+}
+}`} />
+    </Step>
+    <Step name="cleanup-go-frameworks">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 </Guide>

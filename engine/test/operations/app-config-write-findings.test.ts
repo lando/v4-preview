@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
+import { PathsService, PluginRegistry, type StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Deferred, Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import { bundledPluginModules } from "../../src/composition.ts";
+import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
+import * as Plugins from "../../src/plugins/registry.ts";
+import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
+
+const LINT_CODE = "LANDO_CONFIG_LINT_FINDINGS";
+const bundled = Plugins.layerWith({ app: false, user: false }, bundledPluginModules());
+const registryListing = (list: PluginRegistry["Service"]["list"]) =>
+  Layer.effect(
+    PluginRegistry,
+    Effect.map(PluginRegistry, (registry) => PluginRegistry.of({ ...registry, list })),
+  ).pipe(Layer.provide(bundled));
+
+let root = "";
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "lando-write-findings-"));
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+const file = () => Bun.file(join(root, ".lando.yml"));
+const seed = (services: string) => Bun.write(file(), `name: findings\nservices:\n${services}`);
+const warned = <A, E>(
+  write: Effect.Effect<A, E, StateStore | PathsService | PrivateFileAccessService>,
+  registry: Layer.Layer<PluginRegistry> = bundled,
+) =>
+  captureCommandWarnings(write).pipe(
+    Effect.provide(registry),
+    Effect.provide(Events.layerRuntime),
+    Effect.provide(makeTestStateStore().layer),
+    Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
+    Effect.provide(PrivateFileAccessService.layer),
+  );
+const set = async (key: string, value: string, dryRun = false) =>
+  (await Effect.runPromise(warned(appConfigSet({ cwd: root, key, value, dryRun })))).warnings;
+const unset = async (key: string) =>
+  (await Effect.runPromise(warned(appConfigUnset({ cwd: root, key })))).warnings;
+const edit = async (content: string) =>
+  (
+    await Effect.runPromise(
+      warned(appConfigEdit({ cwd: root, editorRunner: async () => ({ kind: "edited", content }) })),
+    )
+  ).warnings;
+
+const php = "  app:\n    type: php:8.3\n    xdebug: debug\n";
+const mode = 'services.app.ini["xdebug.mode"]';
+const refusedMode = { path: ["services", "app", "ini", "xdebug.mode"], reason: "settings.managed-key" };
+const lowPost = "  other:\n    type: php:8.3\n    ini:\n      upload_max_filesize: 256M\n";
+
+test("a value the service type refuses is saved and reported with its fix", async () => {
+  await seed(php);
+  const warnings = await set(mode, "develop");
+  expect(warnings).toEqual([
+    expect.objectContaining({
+      code: LINT_CODE,
+      message: expect.stringContaining("the app won't start"),
+      context: { file: join(root, ".lando.yml"), severity: "error", total: "1" },
+      issues: [
+        expect.objectContaining({
+          ...refusedMode,
+          message: expect.stringContaining("ini sets xdebug.mode"),
+          suggestion: expect.stringContaining("Choose the mode with xdebug:"),
+        }),
+      ],
+    }),
+  ]);
+  expect(await file().text()).toContain("xdebug.mode: develop");
+});
+
+test("errors anywhere are reported, warnings only at or under the change", async () => {
+  await seed(`${php}    ini:\n      xdebug.mode: develop\n${lowPost}`);
+  expect(await set("services.app.environment.A", "b")).toMatchObject([
+    { context: { severity: "error" }, issues: [refusedMode] },
+  ]);
+
+  await seed(`${php}${lowPost}`);
+  expect(await set("services.app.environment.A", "b")).toEqual([]);
+  expect(await set("services.other.ini.upload_max_filesize", "512M")).toMatchObject([
+    {
+      code: LINT_CODE,
+      message: "Saved. Config lint has 1 warning about what you changed.",
+      context: { severity: "warning", total: "1" },
+      issues: [{ path: ["services", "other", "ini", "upload_max_filesize"] }],
+    },
+  ]);
+});
+
+test("a write that breaks another service reports that service", async () => {
+  await seed("  app:\n    type: php:8.3\n  worker:\n    type: nginx\n    depends_on: [app]\n");
+  const [warning] = await unset("services.app");
+  expect(warning).toMatchObject({ code: LINT_CODE, context: { severity: "error" } });
+  expect(warning?.issues?.some(({ path }) => path[1] === "worker")).toBe(true);
+});
+
+test("a finding inside the edited variant counts as at the change", async () => {
+  await Bun.write(
+    file(),
+    "name: findings\nvariants:\n  - when: true\n    config:\n      services:\n        app:\n          type: php:8.3\n",
+  );
+  const warnings = await set("services.app.ini.upload_max_filesize", "256M");
+  expect(warnings.map(({ code }) => code)).toEqual(["LANDO_CONFIG_VARIANT_TARGET", LINT_CODE]);
+  expect(warnings[1]).toMatchObject({ context: { severity: "warning" } });
+});
+
+test("an issue the pre-existing warning named is not repeated", async () => {
+  await seed(`${php}    brokenKey: true\n`);
+  const warnings = await set("services.app.environment.A", "b");
+  expect(warnings).toMatchObject([
+    { code: "LANDO_CONFIG_PREEXISTING_ISSUES", issues: [{ path: ["services", "app", "brokenKey"] }] },
+  ]);
+});
+
+test("the same problem at the same key in two files is two findings", async () => {
+  await seed(php);
+  const base = join(root, ".lando.base.yml");
+  await Bun.write(base, "services:\n  app:\n    environment:\n      API_TOKEN: base-literal-9f3c\n");
+  const warnings = await set("services.app.environment.API_TOKEN", "app-literal-71be");
+  expect(warnings).toMatchObject([{ code: LINT_CODE, context: { severity: "warning", total: "2" } }]);
+  expect(warnings[0]?.issues?.map(({ source }) => source && "file" in source && source.file).sort()).toEqual([
+    base,
+    join(root, ".lando.yml"),
+  ]);
+});
+
+test("a multi-step edit saves its invalid middle state and ends without a finding", async () => {
+  await seed("  app:\n    type: php:8.3\n    ini:\n      memory_limit: 1G\n");
+  expect(await set("services.app.type", "nginx")).toMatchObject([
+    { code: LINT_CODE, issues: [{ path: ["services", "app", "ini"] }] },
+  ]);
+  expect(await unset("services.app.ini")).toEqual([]);
+  expect(Bun.YAML.parse(await file().text())).toEqual({
+    name: "findings",
+    services: { app: { type: "nginx" } },
+  });
+});
+
+test("many errors are capped, with the changed key first", async () => {
+  const other = (name: string) => `  ${name}:\n    type: nginx\n    ini:\n      memory_limit: 1G\n`;
+  await seed(`${["a", "b", "c", "d", "e", "f"].map(other).join("")}${php}`);
+  const [warning] = await set(mode, "develop");
+  expect(warning).toMatchObject({
+    context: { total: "7" },
+    remediation: "Showing 5 of 7. Run `lando app:config:lint` to see them all.",
+  });
+  expect(warning?.issues).toHaveLength(5);
+  expect(warning?.issues?.[0]).toMatchObject(refusedMode);
+});
+
+test("a dry run and an unchanged write report nothing", async () => {
+  await seed(`${php}    ini:\n      xdebug.mode: develop\n`);
+  expect(await set(mode, "debug", true)).toEqual([]);
+  expect(await set(mode, "develop")).toEqual([]);
+});
+
+test("a saved editor buffer reports errors and warnings about the lines it changed", async () => {
+  await seed(`${php}${lowPost}`);
+  const buffer = `${await file().text()}primary: app\n`;
+  expect(await edit(buffer)).toEqual([]);
+  expect(await edit(buffer.replace("256M", "512M"))).toMatchObject([{ context: { severity: "warning" } }]);
+  expect(
+    await edit(
+      buffer.replace("256M", "512M").replace("debug\n", "debug\n    ini:\n      xdebug.mode: develop\n"),
+    ),
+  ).toMatchObject([{ context: { severity: "error" }, issues: [refusedMode] }]);
+});
+
+test("an edit that repairs a file that did not parse reports warnings anywhere in it", async () => {
+  await seed(`${lowPost}  broken: [\n`);
+  expect(await edit(`name: findings\nservices:\n${lowPost}`)).toMatchObject([
+    {
+      code: LINT_CODE,
+      context: { severity: "warning", total: "1" },
+      issues: [{ path: ["services", "other", "ini", "upload_max_filesize"] }],
+    },
+  ]);
+});
+
+test("a lint that crashes leaves the write successful and silent", async () => {
+  await seed(php);
+  const { value, warnings } = await Effect.runPromise(
+    warned(
+      appConfigSet({ cwd: root, key: mode, value: "develop" }),
+      registryListing(Effect.die(new Error("registry crashed"))),
+    ),
+  );
+  expect(value.changed).toBe(true);
+  expect(warnings).toEqual([]);
+  expect(await file().text()).toContain("xdebug.mode: develop");
+});
+
+test("a lint that never finishes is abandoned", async () => {
+  await seed(php);
+  const { value, warnings } = await Effect.runPromise(
+    Effect.gen(function* () {
+      const linting = yield* Deferred.make<void>();
+      const hung = registryListing(Deferred.succeed(linting, undefined).pipe(Effect.andThen(Effect.never)));
+      const write = yield* Effect.forkChild(
+        warned(appConfigSet({ cwd: root, key: mode, value: "develop" }), hung),
+      );
+      yield* Deferred.await(linting);
+      yield* TestClock.adjust("5 seconds");
+      return yield* Fiber.join(write);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(value.changed).toBe(true);
+  expect(warnings).toEqual([]);
+});

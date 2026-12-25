@@ -1,33 +1,32 @@
 import { dirname } from "node:path";
-
-import { Effect, Schema } from "effect";
-
-import type {
-  LandofileFormConflictError,
-  LandofileLoadExpressionError,
-  LandofileNotFoundError,
-  LandofileParseError,
-  LandofileSandboxError,
-  LandofileTimeoutError,
-  LandofileValidationError,
-  NotImplementedError,
-} from "@lando/sdk/errors";
-import type {
-  ComposeKeyRejectedError,
-  Lando3LandofileDetected,
-  LandofileDialectMixError,
-  LandofileIncludeError,
-  LandofileLockMismatchError,
-  ManagedFileTransactionError,
-} from "@lando/sdk/errors";
-import type { StateStore } from "@lando/sdk/services";
-
 import { scopedLandofileRuntimeInputs, updateLandofileIncludes } from "@lando/engine/services/landofile-live";
 import { includeAcquisitionView } from "@lando/landofile/include-layer-overlays";
 import type { IncludeUpdateReport, LandofileIncludeDeps } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { prepareLandofileRootLayers, validatePreparedAuthoringLayers } from "@lando/landofile/root-compile";
 import { findDiscoveredLandofilePath } from "@lando/landofile/service";
+import type {
+  ComposeKeyRejectedError,
+  HostApprovalRequiredError,
+  Lando3LandofileDetected,
+  LandofileDialectMixError,
+  LandofileFormConflictError,
+  LandofileIncludeError,
+  LandofileLoadError,
+  LandofileLoadExpressionError,
+  LandofileLockMismatchError,
+  LandofileNotFoundError,
+  LandofileParseError,
+  LandofileSandboxError,
+  LandofileTimeoutError,
+  LandofileValidationError,
+  ManagedFileTransactionError,
+  NotImplementedError,
+} from "@lando/sdk/errors";
+import type { StateStore } from "@lando/sdk/services";
+import { type UiDiffEntry, uiCallout, uiDiff, uiDocument, uiKv } from "@lando/sdk/ui";
+import { Effect, Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export type {
   IncludeUpdateEntry,
@@ -75,8 +74,10 @@ export type AppIncludesUpdateError =
   | LandofileValidationError
   | LandofileSandboxError
   | LandofileTimeoutError
+  | HostApprovalRequiredError
   | NotImplementedError
   | LandofileIncludeError
+  | LandofileLoadError
   | LandofileLockMismatchError
   | ComposeKeyRejectedError
   | LandofileLoadExpressionError;
@@ -95,19 +96,29 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
   const includes = [];
   const composeIncludes: string[] = [];
   const inputs = yield* scopedLandofileRuntimeInputs;
-  const { prepared } = yield* prepareLandofileRootLayers(appRoot, inputs).pipe(
-    Effect.flatMap(validatePreparedAuthoringLayers),
-  );
-  const loadScope = yield* buildLandofileLoadScope(
-    prepared.map(({ layer, landofile }) => ({ file: layer.filePath, value: landofile })),
-  );
+  const root = yield* prepareLandofileRootLayers(appRoot, inputs);
+  const { prepared, runtime } = root;
+  const loadScope = {
+    ...(yield* buildLandofileLoadScope(
+      prepared.map(({ layer, landofile }) => ({
+        file: layer.filePath,
+        value: landofile.value,
+        provenance: landofile.provenance,
+      })),
+      runtime.compilationContext?.env,
+      runtime.pendingSites,
+    )),
+    recorder: runtime.recorder,
+  };
   for (const { landofile: overlay } of prepared) {
-    const landofile = includeAcquisitionView(overlay);
+    const landofile = includeAcquisitionView(overlay.value);
     includes.push(...(landofile.includes ?? []));
     composeIncludes.push(...(landofile.include ?? []));
   }
   return yield* updateLandofileIncludes({
+    validate: validatePreparedAuthoringLayers(root, "all").pipe(Effect.asVoid),
     loadScope,
+    layers: prepared,
     landofile: { includes, include: composeIncludes },
     appRoot,
     ...(options.check === true ? { check: true } : {}),
@@ -137,17 +148,70 @@ const STATUS_GLYPH: Readonly<Record<IncludeUpdateReport["entries"][number]["stat
 export const renderIncludesUpdateResult = (
   report: IncludeUpdateReport,
   _format: AppIncludesUpdateFormat = "text",
+  ctx?: RenderContext,
 ): string => {
-  const lines = [summaryLine(report)];
-  for (const entry of report.entries) {
-    lines.push(`  ${STATUS_GLYPH[entry.status]} ${entry.source} -> ${entry.resolved}`);
-  }
-  for (const source of report.removed) lines.push(`  - ${source} (removed)`);
-  if (report.entries.length === 0 && report.removed.length === 0) {
-    lines.push("  (no remote includes to lock)");
-  }
-  if (report.checkMode && report.drift) {
-    lines.push("Lockfile is out of date. Run `lando app:includes:update` to refresh it.");
-  }
-  return lines.join("\n");
+  const counts = { added: 0, updated: 0, unchanged: 0 };
+  for (const entry of report.entries) counts[entry.status] += 1;
+  const countParts = Object.entries(counts).flatMap(([status, count]) =>
+    count ? [`${count} ${status}`] : [],
+  );
+  if (report.removed.length > 0) countParts.push(`${report.removed.length} removed`);
+  const diff: UiDiffEntry[] = [
+    ...report.entries.map((entry) => ({
+      kind:
+        entry.status === "added"
+          ? ("add" as const)
+          : entry.status === "updated"
+            ? ("change" as const)
+            : ("unchanged" as const),
+      path: entry.source,
+      after: entry.resolved,
+    })),
+    ...report.removed.map((source) => ({
+      kind: "remove" as const,
+      path: source,
+    })),
+  ];
+  return renderUiResult(
+    uiDocument({
+      title: report.checkMode
+        ? report.drift
+          ? "Includes lockfile out of date"
+          : "Includes lockfile current"
+        : report.wrote
+          ? "Includes updated"
+          : "Includes checked",
+      tone: report.checkMode && report.drift ? "warn" : "ok",
+      ...(report.noNetwork ? { subtitle: "offline" } : {}),
+      blocks: [
+        ...(report.checkMode && report.drift
+          ? [uiCallout("Check mode — lockfile was not modified.", { tone: "warn", title: "Preview" })]
+          : []),
+        uiKv([
+          { label: "Lockfile", value: report.lockfilePath },
+          ...(report.requestedSources.length > 0
+            ? [{ label: "Scope", value: report.requestedSources.join(", ") }]
+            : []),
+        ]),
+        uiDiff(diff, { empty: "No remote includes to lock." }),
+      ],
+      ...(report.checkMode && report.drift ? { nextSteps: ["lando app:includes:update"] } : {}),
+      ...(countParts.length === 0 ? {} : { footer: countParts.join(", ") }),
+    }),
+    ctx,
+    () => {
+      const lines = [summaryLine(report)];
+      for (const entry of report.entries) {
+        lines.push(`  ${STATUS_GLYPH[entry.status]} ${entry.source} -> ${entry.resolved}`);
+      }
+      for (const source of report.removed) lines.push(`  - ${source} (removed)`);
+      if (report.entries.length === 0 && report.removed.length === 0) {
+        lines.push("  (no remote includes to lock)");
+      }
+      if (report.checkMode && report.drift) {
+        lines.push("Lockfile is out of date. Run `lando app:includes:update` to refresh it.");
+      }
+      return lines.join("\n");
+    },
+  );
 };

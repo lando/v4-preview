@@ -1,62 +1,43 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
-import { Effect } from "effect";
-
-import { RAILS_RECIPE_ID, railsRecipeYaml } from "../../src/recipes/builtin/rails/manifest.ts";
+import { RecipeManifest } from "@lando/sdk/schema";
+import { Schema } from "effect";
+import { source } from "../../src/recipes/builtin/rails/source.ts";
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
-import { parseRecipe } from "../../src/recipes/manifest/service.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 import { decomposeBuiltinRecipe } from "../_support/recipe-output.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const CANONICAL_RECIPE_PATH = resolve(REPO_ROOT, "recipes/rails/recipe.yml");
-const PROGRAMMATIC_RECIPE_PATH = resolve(REPO_ROOT, "recipes/rails/recipe.ts");
-
+const recipe = bundledRecipe("rails");
 describe("rails canonical recipe", () => {
-  test("canonical recipes/rails/recipe.yml stays in sync with the embedded manifest", async () => {
-    const onDisk = await Bun.file(CANONICAL_RECIPE_PATH).text();
-    expect(onDisk).toBe(railsRecipeYaml);
+  test("generated artifact matches its sole author source", async () => {
+    expect(recipe.authoredSource).toEqual(source);
+    expect(await recompiledBundledDigest(recipe.manifest)).toBe(recipe.producer.contentDigest);
+    expect(Schema.decodeUnknownSync(RecipeManifest)(recipe.manifest).id).toBe("rails");
   });
-
-  test("manifest parses against the RecipeManifest schema", async () => {
-    const manifest = await Effect.runPromise(parseRecipe("rails/recipe.yml", railsRecipeYaml));
-    expect(manifest.id).toBe(RAILS_RECIPE_ID);
-    expect(manifest.title.length).toBeGreaterThan(0);
+  test("has no synthetic app-name option or Landofile asset", () => {
+    expect(recipe.manifest.prompts?.map(({ name }) => name)).toEqual(["database"]);
+    expect(recipe.manifest.files?.map(({ dest }) => dest)).toEqual(["Gemfile"]);
   });
-
-  test("every prompt has a non-interactive default", async () => {
-    const manifest = await Effect.runPromise(parseRecipe("rails/recipe.yml", railsRecipeYaml));
-    expect(manifest.prompts?.length ?? 0).toBeGreaterThan(0);
-    for (const prompt of manifest.prompts ?? []) {
-      expect(prompt.default, `prompt "${prompt.name}" must declare a default`).toBeDefined();
-    }
-  });
-
-  test("ships a single name prompt", async () => {
-    const manifest = await Effect.runPromise(parseRecipe("rails/recipe.yml", railsRecipeYaml));
-    expect(manifest.prompts).toHaveLength(1);
-    expect(manifest.prompts?.[0]?.name).toBe("name");
-  });
-
-  test("renders ruby, postgres, redis, and rails/bundle/rake tooling", () => {
-    const { fragment } = decomposeBuiltinRecipe("rails");
-    expect(fragment).toMatchObject({
+  test("renders ruby, postgres, redis and rails/bundle/rake tooling", () => {
+    expect(selectedFragment(decomposeBuiltinRecipe("rails").fragment)).toMatchObject({
       services: { web: { type: "ruby:3.3" }, database: { type: "postgres" }, cache: { type: "redis" } },
       tooling: {
         rails: { service: "web" },
         bundle: { service: "web" },
-        rake: { service: "web", description: "Run Rake inside the web service.", cmds: ["rake"] },
+        rake: {
+          service: "web",
+          description: "Run Rake inside the web service.",
+          cmd: [":ruby-local", "rake"],
+        },
       },
     });
   });
-
-  test("renders a web build.artifact that gem-installs rails and a Gemfile", async () => {
-    const { fragment } = decomposeBuiltinRecipe("rails");
-    expect(fragment).toMatchObject({
+  test("renders gem installation and retains the exact Gemfile bytes", async () => {
+    expect(selectedFragment(decomposeBuiltinRecipe("rails").fragment)).toMatchObject({
       services: {
         web: {
           build: {
             artifact: [
-              "apt-get update && apt-get install -y --no-install-recommends build-essential",
+              "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev",
               "gem install rails --no-document",
             ],
           },
@@ -66,15 +47,5 @@ describe("rails canonical recipe", () => {
     expect(await bundledRecipeContentSource("rails")({ src: "templates/Gemfile", dest: "Gemfile" })).toBe(
       'source "https://rubygems.org"\n',
     );
-  });
-
-  test("manifest files dest list includes Gemfile so init writes it", async () => {
-    const manifest = await Effect.runPromise(parseRecipe("rails/recipe.yml", railsRecipeYaml));
-    expect(manifest.files?.map((file) => file.dest)).toEqual([".lando.yml", "Gemfile"]);
-  });
-
-  test("does not ship a programmatic recipe.ts beside recipe.yml", async () => {
-    const exists = await Bun.file(PROGRAMMATIC_RECIPE_PATH).exists();
-    expect(exists).toBe(false);
   });
 });

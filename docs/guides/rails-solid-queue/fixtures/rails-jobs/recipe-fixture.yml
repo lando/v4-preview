@@ -1,0 +1,8 @@
+recipe: rails
+name: rails-jobs
+overlay:
+  services:
+    worker:
+      from: web
+      command: bin/jobs
+      restart: unless-stopped

@@ -1,27 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
-import { backdropDecomposer } from "../../src/recipes/builtin/backdrop/decomposer.ts";
-import { backdropRecipeYaml } from "../../src/recipes/builtin/backdrop/manifest.ts";
-import {
-  BACKDROP_CONTENT_DIGEST,
-  BACKDROP_SETTINGS_VALUE,
-  backdropDefaults,
-  backdropProducer,
-  backdropSnapshot,
-} from "../../src/recipes/builtin/backdrop/snapshot.ts";
+import { Effect, Result } from "effect";
+import { backdropSettings } from "../../src/recipes/builtin/backdrop/settings.ts";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: backdropDecomposer,
+  defaults: backdropDefaults,
+  producer: backdropProducer,
+  snapshot: backdropSnapshot,
+  contentDigest: BACKDROP_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("backdrop");
+const BACKDROP_SETTINGS_VALUE = backdropSettings("{{ services.database.creds.database }}");
 
 const defaults = { ...backdropDefaults };
 const alternatives = { php: "8.2", database: "mysql:8.0", composer: "2.7.7", webroot: "/app/public" };
-const composerDisabled = { ...defaults, composer: "false" };
+const composerDisabled = { ...defaults, composer: false };
 const validInput: RecipeDecomposeInput = { producer: backdropProducer, options: defaults, secrets: {} };
 const decomposer = backdropDecomposer({ redactor: createStandaloneRedactor("secrets") });
 
@@ -30,14 +30,10 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: backdropProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(backdropRecipeYaml));
 
 describe("backdrop decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -62,39 +58,41 @@ describe("backdrop decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
-          framework: "backdrop",
+          uploadDirs: ["files"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
           allowOverride: true,
           port: 80,
-          dependsOn: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
           environment: { BACKDROP_SETTINGS: BACKDROP_SETTINGS_VALUE },
         },
         database: { type: "{{ recipe.database }}" },
       },
       tooling: {
-        bee: { service: "appserver", description: "Run Bee inside the appserver service.", cmds: ["bee"] },
-        composer: {
+        bee: {
           service: "appserver",
-          description: "Run Composer inside the appserver service.",
-          cmds: ["composer"],
+          description: "Run Bee inside the appserver service.",
+          cmds: ["bee"],
+          wrapper: true,
         },
+        "create-project": createProjectTool,
         php: {
           service: "appserver",
           description: "Run the PHP CLI inside the appserver service.",
           cmds: ["php"],
+          wrapper: true,
         },
       },
     });
   });
 
-  test("defers the settings database name to the app scope and survives snapshot encoding", () => {
-    expect(BACKDROP_SETTINGS_VALUE).toContain('"database":"{{ app.name }}"');
+  test("defers the settings database name to service credentials and survives snapshot encoding", () => {
+    expect(BACKDROP_SETTINGS_VALUE).toContain('"database":"{{ services.database.creds.database }}"');
     const rendered = Result.getOrThrow(renderRecipeSnapshot(backdropSnapshot, defaults)) as {
       services: { appserver: { environment: { BACKDROP_SETTINGS: string } } };
     };
@@ -106,14 +104,15 @@ describe("backdrop decomposition", () => {
       services: { appserver: { composer: unknown } };
       tooling: Record<string, unknown>;
     };
-    expect(authoring.services.appserver.composer).toBe(false);
-    expect(Object.keys(authoring.tooling)).toEqual(["bee", "php"]);
+    expect(authoring.services.appserver.composer).toBe("{{ recipe.composer }}");
+    expect(decompose(composerDisabled).provenance.options.composer).toBe(false);
+    expect(Object.keys(authoring.tooling).sort()).toEqual(["bee", "php"]);
   });
 
   test.each([
     { options: { ...defaults, php: 83 }, path: "options.php" },
     { options: { ...defaults, database: "postgres:16" }, path: "options.database" },
-    { options: { ...defaults, composer: false }, path: "options.composer" },
+    { options: { ...defaults, composer: "false" }, path: "options.composer" },
     { options: { ...defaults, webroot: "unsafe path" }, path: "options.webroot" },
   ])("rejects a typed option failure when input is %j", ({ options, path }) => {
     const failure = Effect.runSync(
@@ -129,27 +128,21 @@ describe("backdrop decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+    expect(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(BACKDROP_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(BACKDROP_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(backdropSnapshot);
     expect(backdropSnapshot.identity.contentDigest).toBe(BACKDROP_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives, composerDisabled])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(backdropSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(backdropSnapshot, options, decompose(options)),
   );
 });

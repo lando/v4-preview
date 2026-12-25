@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { createRedactor } from "@lando/sdk/secrets";
+import { StreamFrameSink } from "@lando/sdk/services";
 import { Effect, Fiber, Layer, Schema } from "effect";
+import { fitEnvelope } from "../src/fit-envelope";
 import { DEFAULT_OUTPUT_BYTES, OutputCapture } from "../src/output-capture";
+import { testAppGenerations } from "../src/testing.ts";
+import { flushProgress, progressFixture } from "./live-progress-fixture";
 import { serverLayer, startServer } from "./server";
 
 const redactor = createRedactor("secrets", { values: [] });
@@ -47,9 +50,9 @@ describe("bounded final output capture", () => {
           Effect.provide(
             serverLayer(
               {
-                commandEntries: [{ spec }],
+                commandEntries: [{ kind: "command" as const, spec }],
                 defaultAllowlist: [spec.id],
-                runtimeLayer: Layer.succeed(RedactionService, redaction),
+                apps: testAppGenerations(Layer.succeed(RedactionService, redaction)),
               },
               [],
               redaction,
@@ -120,9 +123,9 @@ describe("bounded final output capture", () => {
           Effect.provide(
             serverLayer(
               {
-                commandEntries: [{ spec }],
+                commandEntries: [{ kind: "command" as const, spec }],
                 defaultAllowlist: [spec.id],
-                runtimeLayer: Layer.succeed(RedactionService, redaction),
+                apps: testAppGenerations(Layer.succeed(RedactionService, redaction)),
               },
               [],
               redaction,
@@ -215,8 +218,8 @@ describe("bounded final output capture", () => {
   test("reduces capture for a near-limit complete response without clipping typed data", () => {
     const capture = new OutputCapture();
     capture.append({ _tag: "stdout", chunk: "x".repeat(100_000) }, "x".repeat(100_000));
-    const result = { value: "r".repeat(3_650_000) };
-    const envelope = capture.fitEnvelope({ ok: true, result }, redactor);
+    const result = { value: "r".repeat(3_630_000) };
+    const envelope = fitEnvelope({ ok: true, result, warnings: [], output: capture.snapshot(redactor) }, 0);
     const text = JSON.stringify(envelope);
     const response = {
       jsonrpc: "2.0",
@@ -225,5 +228,56 @@ describe("bounded final output capture", () => {
     };
     expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThan(8_388_608);
     expect(envelope).toMatchObject({ result });
+    expect(envelope.output.truncated).toBe(true);
   });
+
+  test.each([
+    { resultBytes: 0, kept: 3 },
+    { resultBytes: 3_630_000, kept: 0 },
+  ])("bounds a 4000-warning flood before fitting a $resultBytes-byte result", ({ resultBytes, kept }) => {
+    const warnings = Array.from({ length: 4000 }, (_, i) => ({
+      code: `PLUGIN_${i}`,
+      message: "w".repeat(i < 4 ? 20_000 : 0),
+    }));
+    const model = fitEnvelope(
+      {
+        ok: true,
+        warnings,
+        result: "r".repeat(resultBytes),
+        output: { chunks: [], truncated: false },
+      },
+      7,
+    );
+    expect(model.warnings).toEqual([
+      ...warnings.slice(0, kept),
+      expect.objectContaining({ code: "LANDO_WARNINGS_OMITTED", context: { omitted: String(4007 - kept) } }),
+    ]);
+    expect(model.result.length).toBe(resultBytes);
+  });
+});
+
+describe("retained capture lost context", () => {
+  test.each(["bytes", "record"] as const)(
+    "fails closed when the value layer rewrote a %s before capture",
+    async (kind) => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          // Given a registered value the live value layer rewrites.
+          const { sink, owner, service } = yield* progressFixture();
+          yield* service.registerValues(["middle"]);
+          if (kind === "bytes")
+            yield* sink.emit({ kind: "bytes", _tag: "stdout", chunk: "before leftmiddleright after\n" });
+          else yield* sink.emit({ kind: "record", _tag: "stdout", chunk: "before leftmiddleright after" });
+          yield* flushProgress(owner);
+          // When the result identifies the whole value after the fact.
+          owner.capture.redactValues(["leftmiddleright"]);
+          const retained = owner.capture.snapshot(yield* service.forProfile("secrets"));
+          // Then the lost original context fails the retained capture closed, because
+          // the live chunk already carried a value-layer rewrite.
+          expect(retained.truncated).toBe(true);
+          expect(retained.chunks).toEqual([]);
+        }),
+      );
+    },
+  );
 });

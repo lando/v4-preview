@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Option, Schema } from "effect";
-
-import { PortablePath, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceFeatureDefinition, ServiceTypeHostFacts } from "@lando/sdk/services";
 import { serviceFeatures } from "@lando/service-lando";
+import { Cause, Effect, Option, Schema } from "effect";
 
 import { L337_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/l337.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
+import type { PreFinalizationServicePlan } from "../../src/services/draft.ts";
 import { type BaseSeed, type ComposeServiceInput, composeService } from "../../src/services/feature.ts";
 
 const DIGEST = "a".repeat(64);
@@ -53,19 +53,19 @@ const inputFor = (
   base: baseSeed(baseKind, options.environment),
   baseKind,
   appName: options.appName ?? "myapp",
+  appSlug: "myapp",
   appRoot: "/srv/apps/myapp",
   ...(options.withHost === true ? { host } : {}),
   normalizedConfig: { type: "node", environment: options.userEnv ?? {} },
   features: [],
 });
 
-const compose = (input: ComposeServiceInput): Promise<ServicePlan> =>
+const compose = (input: ComposeServiceInput): Promise<PreFinalizationServicePlan> =>
   Effect.runPromise(composeService(input));
 
 describe("lando base composition", () => {
-  test("seeds boot before env, certs, and security in canonical priority order", () => {
+  test("seeds env, certs, and security in canonical priority order", () => {
     expect(LANDO_BASE_DEFAULT_FEATURE_IDS).toEqual([
-      "lando.boot",
       "lando.user-id",
       "lando.storage",
       "lando.env",
@@ -95,7 +95,7 @@ describe("lando base composition", () => {
     ).not.toContainEqual({ id: "lando.security:trust-store" });
   });
 
-  test("preserves the configured CA bundle after boot and security compose", async () => {
+  test("keeps the trust-store step and CA bundle variables after security composes", async () => {
     const input = inputFor("lando");
     const security = serviceFeatures.get("lando.security");
     if (security === undefined) throw new Error("lando.security feature missing");
@@ -112,7 +112,6 @@ describe("lando base composition", () => {
           config: {
             injectCa: true,
             cas: [{ path: "/host/corp.pem", digest: DIGEST }],
-            bundlePath: "/host/ca-bundle.pem",
           },
         },
       ],
@@ -120,7 +119,6 @@ describe("lando base composition", () => {
 
     expect(plan.extensions["@lando/core/service-features"]).toMatchObject({
       featureIds: [
-        "lando.boot",
         "lando.user-id",
         "lando.storage",
         "lando.env",
@@ -132,24 +130,10 @@ describe("lando base composition", () => {
         "lando.host-proxy",
         "lando.user",
       ],
-      buildSteps: [
-        {
-          id: "lando.boot:scaffold",
-          phase: "build",
-          command: { directories: ["/etc/lando", "/etc/lando/env.d", "/etc/lando/certs"] },
-        },
-        { id: "lando.security:trust-store", phase: "build" },
-      ],
+      buildSteps: [{ id: "lando.security:trust-store", phase: "build" }],
     });
     expect(plan.environment.LANDO_CA_BUNDLE).toBe("/etc/lando/certs/ca-bundle.pem");
-    expect(plan.mounts).toContainEqual({
-      origin: "service",
-      type: "bind",
-      source: "/host/ca-bundle.pem",
-      target: PortablePath.make("/etc/lando/certs/ca-bundle.pem"),
-      readOnly: true,
-      realization: "passthrough",
-    });
+    expect(plan.mounts.some((mount) => mount.target === "/etc/lando/certs/ca-bundle.pem")).toBe(false);
   });
 
   test("carries the LANDO_* identity env via lando.env", async () => {
@@ -218,8 +202,7 @@ describe("lando base composition", () => {
 });
 
 describe("l337 base composition", () => {
-  test("does not seed lando.boot or lando.security", () => {
-    expect(L337_BASE_DEFAULT_FEATURE_IDS).not.toContain("lando.boot");
+  test("does not seed lando.security", () => {
     expect(L337_BASE_DEFAULT_FEATURE_IDS).not.toContain("lando.security");
   });
 

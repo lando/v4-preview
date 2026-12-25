@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { DestroyAppOptions } from "@lando/sdk/app";
+import type { DestroyAppError, DestroyAppOptions } from "@lando/sdk/app";
 import { AppResolveError, FileSyncStopError } from "@lando/sdk/errors";
 import type { PreDestroyEvent } from "@lando/sdk/events";
 import {
@@ -12,16 +12,21 @@ import {
 import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
-import { resolveMysqlVolumeTarget } from "../planner/mysql-volume.ts";
+import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
-import { ownedSnapshots } from "./destroy-snapshots.ts";
+import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
+import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
+import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
+import type { RetirementReceipt } from "./superseded-realizations.ts";
 
-/** Read-only evidence for one invocation, never a fabricated desired/applied plan. */
+/** Verified teardown evidence, after preparing any idle owners for live preflight. */
 export type TeardownPlan = {
   readonly evidence: PreDestroyEvent["evidence"] | undefined;
   readonly root: AbsolutePath;
+  /** Every spelling of the app folder this teardown was asked for, `root` included. */
+  readonly recordRoots: ReadonlyArray<AbsolutePath>;
   readonly name: string;
   readonly refs: ReadonlyArray<AppRef>;
   readonly applied: ResolvedAppTarget | undefined;
@@ -35,9 +40,16 @@ export type TeardownPlan = {
   readonly target: ResolvedAppTarget | undefined;
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
+  readonly workers: ReadonlyArray<WorkerRootRecord>;
+  /** The root's workers that serve a provider this scoped teardown leaves alone. */
+  readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly snapshots: ReadonlyArray<SnapshotInfo>;
+  /** Roots whose uncataloged snapshot archives a purge deletes too. */
+  readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
   readonly followUpOrphans: boolean;
   readonly options: DestroyAppOptions;
+  readonly retire?: Effect.Effect<RetirementReceipt | undefined, DestroyAppError>;
+  readonly missingStart?: Effect.Success<ReturnType<typeof prepareMissingRootStartDisposal>>;
 };
 
 export const uniqueDestroyRefs = (refs: ReadonlyArray<AppRef>): ReadonlyArray<AppRef> => [
@@ -51,6 +63,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     readonly desired: Effect.Effect<ResolvedAppTarget | undefined, E, R>;
     readonly snapshotRoots?: ReadonlyArray<AbsolutePath>;
     readonly missingRoot?: boolean;
+    /** Only snapshots and leftover workers can be removed, so an unfinished start is another teardown's work. */
+    readonly leftoversOnly?: boolean;
   },
 ) {
   let applied: ResolvedAppTarget | undefined;
@@ -85,18 +99,32 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       return unreachable;
     }
   }
-  const snapshots =
-    options.purgeSnapshots === true ? yield* ownedSnapshots(request.snapshotRoots ?? [root]) : [];
-  const recorded = uniqueDestroyRefs([
+  const snapshotPurgeRoots = options.purgeSnapshots === true ? (request.snapshotRoots ?? [root]) : [];
+  const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
+  const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
+  const scopedProvider = yield* TeardownProvider;
+  // With nothing else recorded, a worker here is one an earlier teardown could not stop. A scoped
+  // teardown always looks, because the root's workers may serve the app on another provider.
+  const findWorkers =
+    scopedProvider !== undefined ||
+    request.missingRoot === true ||
+    (applied === undefined && groups.length === 0 && inventory.length === 0);
+  const recordedWorkers = findWorkers ? yield* workerRecordsForRoot(root) : [];
+  const workers = recordedWorkers.filter(
+    (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
+  );
+  const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
+  const engineRefs: ReadonlyArray<AppRef> = [
     ...(applied === undefined ? [] : [applied.app]),
     ...groups.map((group): AppRef => ({ kind: "user", id: group.appId, root })),
     ...inventory.flatMap((hint) =>
       hint.appIds.map((id): AppRef => ({ kind: "user", id, root: hint.appRoot })),
     ),
     ...snapshots.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
-  ]);
+  ];
+  const recorded = uniqueDestroyRefs([...engineRefs, ...workerRefs]);
   const desiredResult =
-    recorded.length === 0 && request.missingRoot !== true
+    engineRefs.length === 0 && request.missingRoot !== true
       ? yield* request.desired.pipe(Effect.result)
       : undefined;
   const desired = desiredResult === undefined ? undefined : Result.getOrUndefined(desiredResult);
@@ -106,14 +134,22 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     ...(desired === undefined ? [] : [desired.app]),
   ]);
   // The accelerated-start journal is keyed by app root, so read it once per distinct root.
-  const journalRoots = [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
+  const journalRoots =
+    request.leftoversOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
   const pending = yield* Effect.forEach(journalRoots, (app) =>
     readDiscardableStart(app).pipe(Effect.map(({ pending }) => ({ app, pending }))),
   );
   const unfinished = pending.filter(({ pending }) => pending !== null && pending.phase !== "completed");
+  const registry = yield* RuntimeProviderRegistry;
   let retained: ResolvedAppTarget | undefined;
   const first = unfinished[0];
-  if (first !== undefined) {
+  const missingStart =
+    request.missingRoot === true && first?.pending != null
+      ? yield* prepareMissingRootStartDisposal(first.app, first.pending, {
+          volumes: options.volumes === true,
+        })
+      : undefined;
+  if (first !== undefined && missingStart === undefined) {
     retained =
       desiredResult === undefined
         ? yield* request.desired.pipe(Effect.catch(() => Effect.succeed(undefined)))
@@ -124,7 +160,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
           engineId: first.pending?.engineId ?? "unavailable",
           sessionRef: first.pending?.appId ?? first.app.id,
           message: "Retained sync state cannot be matched to a readable app plan for safe destroy.",
-          remediation: "Restore the matching Landofile and retry destroy.",
+          remediation: "Restore the matching Landofile, then run the same command again.",
         }),
       );
     }
@@ -144,38 +180,53 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     }
     yield* pendingStartDisposal(retained.app, retained.plan);
   }
-  if (desiredResult !== undefined && Result.isFailure(desiredResult) && !landofilePresent)
+  if (
+    desiredResult !== undefined &&
+    Result.isFailure(desiredResult) &&
+    !landofilePresent &&
+    leftoverRoots.length === 0
+  )
     return yield* Effect.fail(desiredResult.failure);
   const authored =
     applied !== undefined && retained === undefined ? yield* resolveLandofileEventPlan(applied) : undefined;
-  const registry = yield* RuntimeProviderRegistry;
-  if (desired !== undefined) yield* registry.assertAppliedStateReadable?.(desired.plan) ?? Effect.void;
-  const disposal = retained ?? applied;
-  const target = disposal === undefined ? undefined : yield* resolveMysqlVolumeTarget(disposal, registry);
-  const refs = uniqueDestroyRefs([...recorded, ...(retained === undefined ? [] : [retained.app])]);
-  if (inventory.length > 0 && refs.length === 0)
+  if (desired !== undefined) yield* registry.readAppliedPlanStrict(desired.plan);
+  const target = retained ?? applied;
+  const evidenceRefs = uniqueDestroyRefs([
+    ...recorded,
+    ...(retained === undefined ? [] : [retained.app]),
+    ...(missingStart === undefined ? [] : [missingStart.app]),
+  ]);
+  if (inventory.length > 0 && evidenceRefs.length === 0)
     return yield* Effect.fail(
       new AppResolveError({
         reason: "mismatch",
         detail: "app-ref",
         message: "The ownership inventory has no recorded app identity.",
-        remediation: "Repair the provider ownership inventory before retrying destroy.",
+        remediation: "Repair the provider ownership inventory, then run the same command again.",
       }),
     );
+  // An uncataloged archive records no app, so its bracket names the desired app, else the root.
+  const refs =
+    evidenceRefs.length > 0
+      ? evidenceRefs
+      : leftoverRoots.map(
+          (owner): AppRef => desired?.app ?? { kind: "user", id: AppId.make(owner), root: owner },
+        );
   return {
     evidence:
-      retained !== undefined
+      retained !== undefined || missingStart !== undefined
         ? "retained"
         : applied !== undefined
           ? "applied"
           : groups.length > 0
             ? "orphans"
-            : inventory.length > 0
+            : inventory.length > 0 || workerRefs.length > 0
               ? "inventory"
-              : snapshots.length > 0
+              : snapshots.length > 0 || leftoverRoots.length > 0
                 ? "snapshots"
                 : undefined,
     root,
+    recordRoots: [root, ...(request.snapshotRoots ?? [])],
     name:
       applied?.plan.name ?? retained?.plan.name ?? recorded[0]?.id ?? desired?.plan.name ?? basename(root),
     refs,
@@ -185,8 +236,17 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     target,
     groups,
     inventory,
+    workers,
+    otherProviderWorkers:
+      scopedProvider === undefined
+        ? []
+        : recordedWorkers.filter(
+            (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
+          ),
     snapshots,
+    leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,
     options,
+    ...(missingStart === undefined ? {} : { missingStart }),
   } satisfies TeardownPlan;
 });

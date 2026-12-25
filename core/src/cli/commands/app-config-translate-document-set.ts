@@ -1,8 +1,9 @@
 import { basename, relative } from "node:path";
 import { LANDOFILE_LAYER_POSITIONS, presentLandofileLayers } from "@lando/landofile/layers";
 import { parseLandofile } from "@lando/landofile/parser";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError, type LandofileFormConflictError } from "@lando/sdk/errors";
-import { decodeLandofileAuthoringLayer } from "@lando/sdk/landofile";
+import { decodeLandofileAuthoringLayer, mergeLandofiles } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDocument,
   ConfigTranslateLayerFragment,
@@ -111,6 +112,7 @@ export const lowerV4LayerFragments: (
         !args.selectedSourceIds.includes(relative(args.appRoot, filePath).replaceAll("\\", "/")),
     )
     .toSorted((left, right) => left.order - right.order);
+  let prefix: Readonly<Record<string, unknown>> = {};
   return yield* Effect.forEach(lower, ({ layer, filePath }) => {
     const relativePath = relative(args.appRoot, filePath).replaceAll("\\", "/");
     const invalidFragment = (cause: unknown) =>
@@ -130,14 +132,19 @@ export const lowerV4LayerFragments: (
       );
     const content = new TextDecoder().decode(document.bytes);
     return parseLandofile({ file: filePath, content, cwd: args.appRoot }).pipe(
-      Effect.tap((value) => decodeLandofileAuthoringLayer(filePath, value)),
+      Effect.flatMap((value) => decodeLandofileAuthoringLayer(filePath, value, prefix)),
+      Effect.tap((value) =>
+        Effect.sync(() => {
+          prefix = mergeLandofiles([prefix, value]);
+        }),
+      ),
       Effect.flatMap((value) =>
         Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
       ),
       Effect.flatMap((value) =>
         Schema.encodeEffect(LandofileAuthoringFragment)(value, { onExcessProperty: "error" }),
       ),
-      Effect.mapError(invalidFragment),
+      mapFailures(invalidFragment),
       Effect.map((fragment): ConfigTranslateLayerFragment => ({ layerId: layer, fragment })),
     );
   });

@@ -1,338 +1,145 @@
 import { JsonSchema, Schema } from "effect";
 import * as AST from "effect/SchemaAST";
-import { listLayerMergeRules } from "../landofile/layer-merge-trie.ts";
-import { pruneUnusedDefinitions } from "./json-schema-definitions.ts";
-import { getLayerMergeRule } from "./layer-merge.ts";
-
 import {
   type DeprecationNotice,
-  formatDeprecationNotice,
+  SchemaDeprecationAnnotationId,
   getSchemaDeprecation,
   validateDeprecationNotice,
 } from "./deprecation.ts";
+import { pruneUnusedDefinitions } from "./json-schema-definitions.ts";
+import { getLayerMergeRule } from "./layer-merge.ts";
+import { propertyNameRecordProjection } from "./property-name-check.ts";
 
 type JsonObject = Record<string, unknown>;
 type SchemaLike = Schema.Top;
-type TupleElement = AST.AST;
-type TraversalContext = {
-  readonly root: JsonObject;
-  /**
-   * Guard against recursive schemas. A `Suspend` unrolls to the same AST node
-   * every time, so a self-referential grammar would otherwise re-enter the same
-   * target forever instead of terminating at its emitted reference.
-   */
-  readonly visited: WeakMap<object, WeakSet<object>>;
-};
-
-const alreadyVisited = (target: unknown, ast: AST.AST, context: TraversalContext): boolean => {
-  if (target === null || typeof target !== "object") return false;
-  const seen = context.visited.get(target as object);
-  if (seen === undefined) {
-    context.visited.set(target as object, new WeakSet([ast as unknown as object]));
-    return false;
-  }
-  if (seen.has(ast as unknown as object)) return true;
-  seen.add(ast as unknown as object);
-  return false;
-};
-
-const cloneJson = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const jsonObject = (value: unknown): JsonObject | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
 
-const findSchemaDeprecation = (ast: AST.AST): DeprecationNotice | undefined => {
+const ownSchemaDeprecation = (ast: AST.AST): DeprecationNotice | undefined => {
+  const raw = ast.annotations?.[SchemaDeprecationAnnotationId];
+  return validateDeprecationNotice(raw) ? raw : undefined;
+};
+
+const hasKeyDeprecation = (ast: AST.AST): boolean =>
+  ast.context?.annotations !== undefined &&
+  Object.hasOwn(ast.context.annotations, SchemaDeprecationAnnotationId);
+
+const extraSchemaAnnotations = (
+  ast: AST.AST,
+  inherited?: Record<string, unknown>,
+  includeKeyAnnotations = false,
+): Record<string, unknown> | undefined => {
+  const notice = includeKeyAnnotations
+    ? getSchemaDeprecation(ast)
+    : ast.annotations?.["x-deprecation"] !== undefined
+      ? undefined
+      : ownSchemaDeprecation(ast);
+  const merge = getLayerMergeRule(ast);
+  if (notice === undefined && merge === undefined && inherited === undefined) return ast.annotations;
+  const merged: Record<string, unknown> = { ...(inherited ?? {}), ...(ast.annotations ?? {}) };
+  if (notice !== undefined) {
+    merged.deprecated = true;
+    merged["x-deprecation"] = notice;
+  }
+  if (merge !== undefined) {
+    merged["x-lando-merge"] = merge;
+  }
+  return merged;
+};
+
+const withInheritedAnnotations = (
+  ast: AST.AST,
+  inherited: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined => {
   const notice = getSchemaDeprecation(ast);
-  if (notice !== undefined) return notice;
+  const merge = getLayerMergeRule(ast);
+  if (notice === undefined && merge === undefined) return inherited;
+  return {
+    ...(inherited ?? {}),
+    ...(notice === undefined ? {} : { deprecated: true, "x-deprecation": notice }),
+    ...(merge === undefined ? {} : { "x-lando-merge": merge }),
+  };
+};
 
-  if (AST.isSuspend(ast)) return findSchemaDeprecation(ast.thunk());
-  if (ast.encoding !== undefined) return findSchemaDeprecation(AST.toEncoded(ast));
-  if (AST.isUnion(ast)) {
-    for (const member of ast.types) {
-      const memberNotice = findSchemaDeprecation(member);
-      if (memberNotice !== undefined) return memberNotice;
+const copyAnnotations = (
+  base: Record<string, unknown> | undefined,
+  extra: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined => {
+  if (extra === undefined) return base;
+  return { ...extra, ...(base ?? {}) };
+};
+
+const makeJsonInputAst = () => {
+  const plainMemo = new WeakMap<AST.AST, AST.AST>();
+
+  const visit = (rawAst: AST.AST, inherited?: Record<string, unknown>, promoteKey = false): AST.AST => {
+    const canMemo = inherited === undefined && !promoteKey;
+    if (canMemo) {
+      const cached = plainMemo.get(rawAst);
+      if (cached !== undefined) return cached;
     }
-  }
 
-  return undefined;
-};
-
-const findJsonNodeDeprecation = (ast: AST.AST): DeprecationNotice | undefined => {
-  const notice = getSchemaDeprecation(ast);
-  if (notice !== undefined) return notice;
-
-  if (AST.isSuspend(ast)) return findJsonNodeDeprecation(ast.thunk());
-  if (ast.encoding !== undefined) return findJsonNodeDeprecation(AST.toEncoded(ast));
-  return undefined;
-};
-
-const findTupleElementDeprecation = (element: TupleElement): DeprecationNotice | undefined =>
-  getSchemaDeprecation(element) ?? findSchemaDeprecation(element);
-
-const schemaReferenceAst = (ast: AST.AST): AST.AST => {
-  if (AST.isSuspend(ast)) return schemaReferenceAst(ast.thunk());
-  if (ast.encoding !== undefined) return schemaReferenceAst(AST.toEncoded(ast));
-  return ast;
-};
-
-const findSchemaReferenceDeprecation = (ast: AST.AST): DeprecationNotice | undefined => {
-  const notice = findSchemaDeprecation(ast);
-  if (notice !== undefined) return notice;
-
-  const referenceAst = schemaReferenceAst(ast);
-  if (AST.isArrays(referenceAst)) {
-    for (const element of referenceAst.elements) {
-      const elementNotice = getSchemaDeprecation(element) ?? findSchemaReferenceDeprecation(element);
-      if (elementNotice !== undefined) return elementNotice;
+    // Preserve deprecation / merge annotations declared on the decoded side before encoding.
+    if (rawAst.encoding !== undefined) {
+      const carried = withInheritedAnnotations(rawAst, inherited);
+      const encoded = AST.toEncoded(rawAst);
+      const result = visit(encoded, carried, false);
+      if (canMemo) plainMemo.set(rawAst, result);
+      return result;
     }
-    for (const rest of referenceAst.rest) {
-      const restNotice = getSchemaDeprecation(rest) ?? findSchemaReferenceDeprecation(rest);
-      if (restNotice !== undefined) return restNotice;
-    }
-  }
 
-  return undefined;
-};
+    const annotations = extraSchemaAnnotations(rawAst, inherited, promoteKey);
+    const context =
+      promoteKey && rawAst.context !== undefined
+        ? new AST.Context(
+            rawAst.context.isOptional,
+            rawAst.context.isMutable,
+            rawAst.context.constructorDefault,
+            undefined,
+          )
+        : rawAst.context;
 
-const setDeprecation = (target: unknown, notice: DeprecationNotice | undefined): void => {
-  if (target === null || typeof target !== "object") return;
-  if (notice === undefined) return;
-  const record = target as JsonObject;
-  record.deprecated = true;
-  record["x-deprecation"] = notice;
-};
-
-const applyDeprecation = (target: unknown, ast: AST.AST): void =>
-  setDeprecation(target, findJsonNodeDeprecation(ast));
-
-const decodeJsonPointerSegment = (segment: string): string => {
-  const decoded = segment.includes("%") ? decodeURIComponent(segment) : segment;
-  return decoded.replace(/~1/g, "/").replace(/~0/g, "~");
-};
-
-const localRefTarget = (target: unknown, context: Pick<TraversalContext, "root">): unknown => {
-  const ref = jsonObject(target)?.$ref;
-  if (typeof ref !== "string" || !ref.startsWith("#/")) return undefined;
-
-  let current: unknown = context.root;
-  for (const segment of ref.slice(2).split("/").map(decodeJsonPointerSegment)) {
-    const currentObject = jsonObject(current);
-    if (currentObject === undefined) return undefined;
-    current = currentObject[segment];
-  }
-  return current;
-};
-
-const jsonSchemaTarget = (target: unknown, context: TraversalContext): unknown =>
-  localRefTarget(target, context) ?? target;
-
-const schemaProperties = (target: unknown): Record<string, unknown> | undefined => {
-  const properties = jsonObject(target)?.properties;
-  return properties !== null && typeof properties === "object" && !Array.isArray(properties)
-    ? (properties as Record<string, unknown>)
-    : undefined;
-};
-
-const unionBranchSchemas = (target: unknown): readonly unknown[] | undefined => {
-  const targetObject = jsonObject(target);
-  if (targetObject === undefined) return undefined;
-  if (Array.isArray(targetObject.anyOf)) return targetObject.anyOf;
-  if (Array.isArray(targetObject.oneOf)) return targetObject.oneOf;
-  return undefined;
-};
-
-const applyTupleElementDeprecations = (
-  target: unknown,
-  element: TupleElement,
-  context: TraversalContext,
-): void => {
-  setDeprecation(target, findTupleElementDeprecation(element));
-  applyDeprecationsFromAst(target, element, context);
-};
-
-const applyTupleDeprecations = (target: unknown, ast: AST.Arrays, context: TraversalContext): void => {
-  const targetObject = jsonObject(target);
-  if (targetObject === undefined) return;
-
-  const fixedItems = Array.isArray(targetObject.prefixItems)
-    ? targetObject.prefixItems
-    : Array.isArray(targetObject.items)
-      ? targetObject.items
-      : undefined;
-
-  if (fixedItems !== undefined) {
-    for (const [index, element] of ast.elements.entries()) {
-      const itemSchema = fixedItems[index];
-      if (itemSchema !== undefined) applyTupleElementDeprecations(itemSchema, element, context);
-    }
-  }
-
-  const restSchema = Array.isArray(targetObject.items) ? targetObject.additionalItems : targetObject.items;
-  const rest = ast.rest[0];
-  if (rest !== undefined && restSchema !== undefined)
-    applyTupleElementDeprecations(restSchema, rest, context);
-};
-
-const emittedUnionMember = (ast: AST.Union): AST.AST | undefined => {
-  const emittedMembers = ast.types.filter((member) => member._tag !== "Never");
-  return emittedMembers.length === 1 ? emittedMembers[0] : undefined;
-};
-
-const applyUnionDeprecations = (target: unknown, ast: AST.Union, context: TraversalContext): void => {
-  const branches = unionBranchSchemas(target);
-  if (branches !== undefined) {
-    const emittedMembers = ast.types.filter((member) => member._tag !== "Never");
-    if (branches.length === emittedMembers.length) {
-      for (const [index, member] of emittedMembers.entries())
-        applyDeprecationsFromAst(branches[index], member, context);
-      return;
-    }
-  }
-
-  const member = emittedUnionMember(ast);
-  if (member !== undefined) applyDeprecationsFromAst(target, member, context);
-};
-
-const indexSignatureJsonSchema = (target: unknown, signature: AST.IndexSignature): unknown => {
-  const outer = jsonObject(target);
-  if (outer === undefined) return undefined;
-  // A struct with rest signatures emits its record under `allOf`, beside the explicit properties.
-  const targetObject =
-    outer.additionalProperties === undefined &&
-    outer.patternProperties === undefined &&
-    Array.isArray(outer.allOf)
-      ? (outer.allOf
-          .map(jsonObject)
-          .find(
-            (member) => member?.additionalProperties !== undefined || member?.patternProperties !== undefined,
-          ) ?? outer)
-      : outer;
-
-  switch (signature.parameter._tag) {
-    case "String":
-    case "Symbol":
-      return signature.parameter.checks === undefined
-        ? targetObject.additionalProperties
-        : Object.values(jsonObject(targetObject.patternProperties) ?? {})[0];
-    case "TemplateLiteral":
-      return Object.values(jsonObject(targetObject.patternProperties) ?? {})[0];
-  }
-};
-
-const applyIndexSignatureDeprecations = (
-  target: unknown,
-  ast: AST.Objects,
-  context: TraversalContext,
-): void => {
-  for (const signature of ast.indexSignatures) {
-    const indexSchema = indexSignatureJsonSchema(target, signature);
-    if (indexSchema !== undefined) applyDeprecationsFromAst(indexSchema, signature.type, context);
-  }
-};
-
-const applyDeprecationsFromAst = (target: unknown, ast: AST.AST, context: TraversalContext): void => {
-  const targetSchema = jsonSchemaTarget(target, context);
-  if (alreadyVisited(targetSchema, ast, context)) return;
-
-  const projection = jsonObject(ast.annotations?.jsonSchemaProjection);
-  const targetObject = jsonObject(targetSchema);
-  const mergeRule = getLayerMergeRule(ast);
-  if (targetObject !== undefined && mergeRule !== undefined) targetObject["x-lando-merge"] = mergeRule;
-  if (projection !== undefined && targetObject !== undefined) {
-    for (const key of Object.keys(targetObject)) delete targetObject[key];
-    Object.assign(targetObject, cloneJson(projection));
-    const description = AST.resolveDescription(ast);
-    if (description !== undefined) targetObject.description = description;
-    return;
-  }
-
-  if (AST.isUnion(ast)) {
-    setDeprecation(targetSchema, getSchemaDeprecation(ast));
-    applyUnionDeprecations(targetSchema, ast, context);
-    return;
-  }
-
-  applyDeprecation(targetSchema, ast);
-
-  if (AST.isSuspend(ast)) {
-    applyDeprecationsFromAst(targetSchema, ast.thunk(), context);
-    return;
-  }
-
-  if (ast.encoding !== undefined) {
-    applyDeprecationsFromAst(targetSchema, AST.toEncoded(ast), context);
-    return;
-  }
-
-  if (AST.isArrays(ast)) {
-    applyTupleDeprecations(targetSchema, ast, context);
-    return;
-  }
-
-  if (AST.isObjects(ast)) {
-    const properties = schemaProperties(targetSchema);
-    if (properties !== undefined) {
-      for (const property of ast.propertySignatures) {
-        if (typeof property.name !== "string") continue;
-        const propertySchema = properties[property.name];
-        if (propertySchema === undefined) continue;
-        setDeprecation(propertySchema, getSchemaDeprecation(property));
-        applyDeprecationsFromAst(propertySchema, property.type, context);
-      }
-    }
-    applyIndexSignatureDeprecations(targetSchema, ast, context);
-  }
-};
-
-export const withSchemaDeprecations = <S extends SchemaLike, T>(schema: S, jsonSchema: T): T => {
-  const copy = cloneJson(jsonSchema);
-  const root = jsonObject(copy);
-  if (root !== undefined) applyDeprecationsFromAst(root, schema.ast, { root, visited: new WeakMap() });
-  return copy;
-};
-
-const jsonInputAst = (root: AST.AST): AST.AST => {
-  const memo = new WeakMap<AST.AST, AST.AST>();
-  const visit = (ast: AST.AST): AST.AST => {
-    const cached = memo.get(ast);
-    if (cached !== undefined) return cached;
     let result: AST.AST;
-    switch (ast._tag) {
+    switch (rawAst._tag) {
       case "String":
-        result = new AST.String(ast.annotations, ast.checks, undefined, ast.context);
+        result = new AST.String(annotations, rawAst.checks, undefined, context);
         break;
       case "Number":
         // JSON numbers are finite; do not widen file artifacts to Effect's non-finite string codec.
         result = new AST.Number(
-          ast.annotations,
+          annotations,
           [
-            ...(ast.checks ?? []),
+            ...(rawAst.checks ?? []),
             Schema.isFinite({
-              identifier: AST.resolveIdentifier(ast),
-              title: AST.resolveTitle(ast),
-              description: AST.resolveDescription(ast),
+              identifier: AST.resolveIdentifier(rawAst),
+              title: AST.resolveTitle(rawAst),
+              description: AST.resolveDescription(rawAst),
             }),
           ],
           undefined,
-          ast.context,
+          context,
         );
         break;
       case "Objects":
         result = new AST.Objects(
-          ast.propertySignatures.map((property) => {
+          rawAst.propertySignatures.map((property) => {
             const type = property.type;
+            const encodedType = type.encoding !== undefined ? AST.toEncoded(type) : type;
+            const propInherited =
+              type.encoding !== undefined ? withInheritedAnnotations(type, undefined) : undefined;
             const input =
-              AST.isOptional(type) && AST.isUnion(type)
+              AST.isOptional(encodedType) && AST.isUnion(encodedType)
                 ? new AST.Union(
-                    type.types.filter((member) => !AST.isUndefined(member)),
-                    type.options,
-                    type.annotations,
-                    type.checks,
+                    encodedType.types.filter((member) => !AST.isUndefined(member)),
+                    encodedType.options,
+                    encodedType.annotations,
+                    encodedType.checks,
                     undefined,
-                    type.context,
-                    type.encodingChecks,
+                    encodedType.context,
+                    encodedType.encodingChecks,
                   )
-                : type;
+                : encodedType;
             const onlyMember =
               AST.isUnion(input) &&
               input.types.length === 1 &&
@@ -341,102 +148,195 @@ const jsonInputAst = (root: AST.AST): AST.AST => {
                 ? input.types[0]
                 : undefined;
             const projected =
-              input !== type && onlyMember !== undefined
+              input !== encodedType && onlyMember !== undefined
                 ? Schema.optionalKey(
-                    Schema.make<Schema.Codec<unknown>>(visit(onlyMember)).annotate(input.annotations ?? {}),
+                    Schema.make<Schema.Codec<unknown>>(visit(onlyMember, propInherited)).annotate(
+                      copyAnnotations(input.annotations, propInherited) ?? {},
+                    ),
                   ).annotateKey(input.context?.annotations ?? {}).ast
-                : visit(input);
+                : visit(input, propInherited);
             return new AST.PropertySignature(property.name, projected);
           }),
-          ast.indexSignatures.map(
-            (index) => new AST.IndexSignature(visit(index.parameter), visit(index.type)),
+          rawAst.indexSignatures.map(
+            (index) =>
+              new AST.IndexSignature(
+                visit(index.parameter),
+                visit(index.type, undefined, hasKeyDeprecation(index.type)),
+              ),
           ),
-          ast.annotations,
-          ast.checks,
+          annotations,
+          rawAst.checks,
           undefined,
-          ast.context,
-          ast.encodingChecks,
+          context,
+          rawAst.encodingChecks,
         );
         break;
-      case "Arrays":
+      case "Arrays": {
+        // Authoring replaces container checks with semantic replay. Publish opted-in
+        // cardinality checks on the literal array arm, not on the expression alternative.
+        const check = rawAst.annotations?.["lando/authoring-array-check"];
+        const checks =
+          check instanceof AST.Filter && !rawAst.checks?.includes(check)
+            ? ([check, ...(rawAst.checks ?? [])] satisfies AST.Checks)
+            : rawAst.checks;
         result = new AST.Arrays(
-          ast.isMutable,
-          ast.elements.map(visit),
-          ast.rest.map(visit),
-          ast.annotations,
-          ast.checks,
+          rawAst.isMutable,
+          rawAst.elements.map((element) => visit(element, undefined, hasKeyDeprecation(element))),
+          rawAst.rest.map((rest) => visit(rest, undefined, hasKeyDeprecation(rest))),
+          annotations,
+          checks,
           undefined,
-          ast.context,
-          ast.encodingChecks,
+          context,
+          rawAst.encodingChecks,
         );
         break;
-      case "Union":
+      }
+      case "Union": {
+        // If a nested union carries a merge rule or deprecation without an identifier, Effect
+        // flattens its arms into the parent union; forward those annotations onto its arms.
+        const nonTrivialMembers = rawAst.types.filter(
+          (member) => !AST.isUndefined(member) && !AST.isNever(member),
+        );
+        const forwardToMembers =
+          nonTrivialMembers.length === 1 ? withInheritedAnnotations(rawAst, inherited) : undefined;
         result = new AST.Union(
-          ast.types.map(visit),
-          ast.options,
-          ast.annotations,
-          ast.checks,
+          rawAst.types.map((member) => {
+            const memberEncoded = member.encoding !== undefined ? AST.toEncoded(member) : member;
+            const nestedUnionAnnotations =
+              AST.isUnion(memberEncoded) && AST.resolveIdentifier(memberEncoded) === undefined
+                ? withInheritedAnnotations(member, withInheritedAnnotations(memberEncoded, forwardToMembers))
+                : forwardToMembers;
+            return visit(member, nestedUnionAnnotations);
+          }),
+          rawAst.options,
+          annotations,
+          rawAst.checks,
           undefined,
-          ast.context,
-          ast.encodingChecks,
+          context,
+          rawAst.encodingChecks,
         );
         break;
+      }
       case "Suspend":
         result = new AST.Suspend(
-          () => visit(ast.thunk()),
-          ast.annotations,
-          ast.checks,
+          () => visit(rawAst.thunk(), inherited, false),
+          annotations,
+          rawAst.checks,
           undefined,
-          ast.context,
+          context,
         );
         break;
-      default:
-        result = ast;
+      default: {
+        const projection = AST.isDeclaration(rawAst) ? propertyNameRecordProjection(rawAst) : undefined;
+        if (projection !== undefined) {
+          const metadata = { ...AST.resolve(rawAst), ...annotations };
+          const carried = Object.fromEntries(
+            Object.entries(metadata).filter(([key]) => NATIVE_ANNOTATION_KEYS.has(key)),
+          );
+          // Keep per-use metadata on a transparent wrapper so aliases share one record definition.
+          result =
+            Object.keys(carried).length === 0 && context === undefined
+              ? visit(projection)
+              : new AST.Suspend(() => visit(projection), carried, undefined, undefined, context);
+          break;
+        }
+        result =
+          annotations === rawAst.annotations && context === rawAst.context
+            ? rawAst
+            : Schema.make<Schema.Codec<unknown>>(rawAst).annotate(annotations ?? {}).ast;
+      }
     }
-    memo.set(ast, result);
+
+    if (canMemo) plainMemo.set(rawAst, result);
     return result;
   };
-  return visit(AST.toEncoded(root));
+
+  return (root: AST.AST) => visit(root);
 };
 
-export const jsonSchemaDocument = <S extends SchemaLike>(
-  schema: S,
-  options: Schema.ToJsonSchemaOptions = { onExcessProperty: "error" },
-): JsonSchema.Document<"draft-2020-12"> => {
-  const rootIdentifier = AST.resolveIdentifier(jsonInputAst(schema.ast));
-  return Schema.toJsonSchemaDocument(Schema.make<Schema.Codec<unknown>>(jsonInputAst(schema.ast)), {
-    referencePolicy: ({ identifier }) => (identifier === rootIdentifier ? undefined : identifier),
-    includeAnnotationKey: (key) => key === "acceptsImportRef",
-    ...options,
-  });
+const jsonInputAst = makeJsonInputAst();
+
+const KEY_DEPRECATION_KEYS = new Set(["deprecated", "x-deprecation"]);
+
+const isOnlyKeyDeprecation = (value: unknown): value is JsonObject => {
+  const object = jsonObject(value);
+  if (object === undefined) return false;
+  const keys = Object.keys(object);
+  return keys.length > 0 && keys.every((key) => KEY_DEPRECATION_KEYS.has(key));
 };
+
+/**
+ * Effect emits property-key annotations (`annotateKey`) as an `allOf` member alongside the
+ * property schema. Flatten deprecation-only `allOf` entries onto the owning node so consumers
+ * read `deprecated` and `x-deprecation` directly on the property.
+ */
+const flattenDeprecationAllOf = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(flattenDeprecationAllOf);
+  const object = jsonObject(value);
+  if (object === undefined) return value;
+  const flattened: Record<string, unknown> = {};
+  const mergedDeprecations: Record<string, unknown> = {};
+  let nextAllOf: unknown[] | undefined;
+  let hadAllOf = false;
+  if (Array.isArray(object.allOf)) {
+    hadAllOf = true;
+    const remaining: unknown[] = [];
+    for (const member of object.allOf) {
+      if (isOnlyKeyDeprecation(member)) {
+        Object.assign(mergedDeprecations, member);
+      } else {
+        remaining.push(flattenDeprecationAllOf(member));
+      }
+    }
+    if (remaining.length > 0) nextAllOf = remaining;
+  }
+  for (const [key, child] of Object.entries(object)) {
+    if (key === "allOf" && hadAllOf) {
+      if (nextAllOf !== undefined) flattened.allOf = nextAllOf;
+      continue;
+    }
+    flattened[key] = flattenDeprecationAllOf(child);
+  }
+  return Object.assign(flattened, mergedDeprecations);
+};
+
+const defaultJsonSchemaOptions = { onExcessProperty: "error" } as const;
+
+const NATIVE_ANNOTATION_KEYS = new Set(["acceptsImportRef", "deprecated", "x-deprecation", "x-lando-merge"]);
 
 export const getJsonSchemaWithDeprecations = <S extends SchemaLike>(
   schema: S,
-  options: Schema.ToJsonSchemaOptions = { onExcessProperty: "error" },
+  options: Schema.ToJsonSchemaOptions = defaultJsonSchemaOptions,
 ): JsonSchema.JsonSchema => {
-  const document = jsonSchemaDocument(schema, options);
-  return pruneUnusedDefinitions(
-    withSchemaDeprecations(schema, {
-      $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12,
-      ...document.schema,
-      ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions }),
-    }),
-  );
+  const input = jsonInputAst(schema.ast);
+  const rootIdentifier = AST.resolveIdentifier(input);
+  const document = Schema.toJsonSchemaDocument(Schema.make(input), {
+    referencePolicy: ({ identifier }) => (identifier === rootIdentifier ? undefined : identifier),
+    ...options,
+    includeAnnotationKey: (key) =>
+      NATIVE_ANNOTATION_KEYS.has(key) || options.includeAnnotationKey?.(key) === true,
+  });
+  const root: JsonSchema.JsonSchema = {
+    $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12,
+    ...document.schema,
+    ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions }),
+  };
+  const flattened = flattenDeprecationAllOf(root) as JsonSchema.JsonSchema;
+  return pruneUnusedDefinitions(flattened);
 };
 
 const validateJsonSchemaDeprecations = (value: unknown, path: string, invalidPaths: string[]): void => {
   if (Array.isArray(value)) {
-    value.forEach((child, index) => validateJsonSchemaDeprecations(child, `${path}[${index}]`, invalidPaths));
+    value.forEach((child, index) => {
+      validateJsonSchemaDeprecations(child, `${path}[${index}]`, invalidPaths);
+    });
     return;
   }
-  if (value === null || typeof value !== "object") return;
-
-  const record = value as JsonObject;
+  const record = jsonObject(value);
+  if (record === undefined) return;
   if (Object.hasOwn(record, "x-deprecation") && !validateDeprecationNotice(record["x-deprecation"])) {
     invalidPaths.push(path);
   }
-
   for (const [key, child] of Object.entries(record)) {
     validateJsonSchemaDeprecations(child, path === "$" ? `$.${key}` : `${path}.${key}`, invalidPaths);
   }
@@ -459,15 +359,15 @@ const collectJsonSchemaDeprecations = (
   entries: Array<SchemaDeprecationEntry>,
 ): void => {
   if (Array.isArray(value)) {
-    value.forEach((child, index) => collectJsonSchemaDeprecations(child, `${path}[${index}]`, entries));
+    value.forEach((child, index) => {
+      collectJsonSchemaDeprecations(child, `${path}[${index}]`, entries);
+    });
     return;
   }
-  if (value === null || typeof value !== "object") return;
-
-  const record = value as JsonObject;
+  const record = jsonObject(value);
+  if (record === undefined) return;
   const notice = record["x-deprecation"];
   if (validateDeprecationNotice(notice)) entries.push({ path, notice });
-
   for (const [key, child] of Object.entries(record)) {
     collectJsonSchemaDeprecations(child, path === "$" ? `$.${key}` : `${path}.${key}`, entries);
   }
@@ -479,471 +379,4 @@ export const schemaDeprecationsFromJsonSchema = (
   const entries: Array<SchemaDeprecationEntry> = [];
   collectJsonSchemaDeprecations(jsonSchema, "$", entries);
   return entries;
-};
-
-const schemaTitle = (name: string, ast: AST.AST): string => {
-  const title = AST.resolveTitle(ast);
-  return typeof title === "string" ? title : name;
-};
-
-const schemaDescription = (ast: AST.AST): string | undefined => {
-  const description = AST.resolveDescription(ast);
-  return typeof description === "string" ? description : undefined;
-};
-
-const frontmatterString = (value: string): string =>
-  /^[A-Za-z0-9 ._-]+$/.test(value) ? value : JSON.stringify(value);
-
-const mdxText = (value: string): string =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/{/g, "&#123;")
-    .replace(/}/g, "&#125;");
-
-const markdownCell = (value: string): string => value.replace(/\|/g, "\\|").replace(/\n+/g, " ");
-
-const markdownTextCell = (value: string): string => mdxText(value);
-
-const codeValue = (value: unknown): string => `\`${String(value)}\``;
-
-const resolveLocalSchemaRef = (target: JsonObject, root: JsonObject): JsonObject | undefined => {
-  const resolved = jsonObject(localRefTarget(target, { root }));
-  if (resolved === undefined) return undefined;
-  const defs = jsonObject(root.definitions ?? root.$defs);
-  return defs === undefined ? resolved : { ...resolved, definitions: defs, $defs: defs };
-};
-
-const resolveRootJsonSchemaRef = (jsonSchema: JsonObject): JsonObject => {
-  const resolved = resolveLocalSchemaRef(jsonSchema, jsonSchema);
-  if (resolved === undefined) return jsonSchema;
-  const defs = jsonObject(jsonSchema.definitions ?? jsonSchema.$defs);
-  return defs === undefined ? resolved : { ...resolved, definitions: defs, $defs: defs };
-};
-
-const schemaReferenceJsonObject = (schema: SchemaLike): JsonObject =>
-  resolveRootJsonSchemaRef(getJsonSchemaWithDeprecations(schema) as JsonObject);
-
-const fieldDescription = (property: AST.PropertySignature): string | undefined => {
-  const own = property.type.context?.annotations?.description;
-  if (typeof own === "string") return own;
-  const description = schemaDescription(property.type) ?? property.type.annotations?.description;
-  if (typeof description === "string") return description;
-  if (AST.isOptional(property.type)) return undefined;
-  const expected = AST.resolveAt<unknown>("expected")(property.type);
-  if (typeof expected === "string") return expected;
-  switch (property.type._tag) {
-    case "String":
-      return "a string";
-    case "Number":
-      return "a number";
-    case "Boolean":
-      return "a boolean";
-    default:
-      return undefined;
-  }
-};
-
-const unwrapUndefinedUnion = (ast: AST.AST): AST.AST => {
-  if (!AST.isUnion(ast)) return ast;
-  const nonUndefined = ast.types.filter((member) => member._tag !== "Undefined");
-  return nonUndefined.length === 1 ? (nonUndefined[0] as AST.AST) : ast;
-};
-
-const jsonValueType = (value: unknown): string => {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  return typeof value;
-};
-
-const jsonSchemaEnumValues = (jsonSchema: JsonObject | undefined): ReadonlyArray<unknown> => {
-  if (jsonSchema === undefined) return [];
-  const values = Array.isArray(jsonSchema.enum) ? [...jsonSchema.enum] : [];
-  if (Object.hasOwn(jsonSchema, "const")) values.push(jsonSchema.const);
-  return values;
-};
-
-const unionBranches = (
-  jsonSchema: JsonObject | undefined,
-  root: JsonObject = jsonSchema ?? {},
-): ReadonlyArray<JsonObject> => {
-  const branches = Array.isArray(jsonSchema?.anyOf)
-    ? jsonSchema.anyOf
-    : Array.isArray(jsonSchema?.oneOf)
-      ? jsonSchema.oneOf
-      : [];
-  return branches.flatMap((branch) => {
-    const branchObject = jsonObject(branch);
-    if (branchObject === undefined) return [];
-    return [resolveLocalSchemaRef(branchObject, root) ?? branchObject];
-  });
-};
-
-const uniqueValues = (values: ReadonlyArray<unknown>): ReadonlyArray<unknown> => {
-  const seen = new Set<string>();
-  const unique: unknown[] = [];
-  for (const value of values) {
-    const key = JSON.stringify(value) ?? String(value);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(value);
-  }
-  return unique;
-};
-
-const jsonSchemaAcceptedValues = (
-  jsonSchema: JsonObject | undefined,
-  root: JsonObject = jsonSchema ?? {},
-): ReadonlyArray<unknown> => {
-  const values: unknown[] = [];
-  const collect = (schema: JsonObject): void => {
-    const resolved = resolveLocalSchemaRef(schema, root) ?? schema;
-    values.push(...jsonSchemaEnumValues(resolved));
-    for (const branch of unionBranches(resolved, root)) collect(branch);
-  };
-  if (jsonSchema !== undefined) collect(jsonSchema);
-  return uniqueValues(values);
-};
-
-const jsonSchemaTypes = (
-  jsonSchema: JsonObject | undefined,
-  root: JsonObject = jsonSchema ?? {},
-): ReadonlyArray<string> => {
-  const types = new Set<string>();
-  const collect = (schema: JsonObject): void => {
-    const resolved = resolveLocalSchemaRef(schema, root) ?? schema;
-    if (typeof resolved.type === "string") types.add(resolved.type);
-    for (const value of jsonSchemaEnumValues(resolved)) types.add(jsonValueType(value));
-    for (const branch of unionBranches(resolved, root)) collect(branch);
-  };
-  if (jsonSchema !== undefined) collect(jsonSchema);
-  return [...types];
-};
-
-const astDisplayType = (ast: AST.AST, options: { readonly showUnknown?: boolean } = {}): string => {
-  const unwrapped = schemaReferenceAst(unwrapUndefinedUnion(ast));
-  if (AST.isUnion(unwrapped) && unwrapped.types.every((member) => member._tag === "Literal"))
-    return "literal";
-  if (unwrapped._tag === "String") return "`string`";
-  if (unwrapped._tag === "Number") return "`number`";
-  if (unwrapped._tag === "Boolean") return "`boolean`";
-  if (options.showUnknown === true && unwrapped._tag === "Unknown") return "`unknown`";
-  if (AST.isArrays(unwrapped)) return "`array`";
-  if (AST.isObjects(unwrapped)) return "`object`";
-  return "—";
-};
-
-const astFieldType = (property: AST.PropertySignature): string => {
-  const ast = schemaReferenceAst(unwrapUndefinedUnion(property.type));
-  if (AST.isUnion(ast) && ast.types.every((member) => member._tag === "Literal")) return "literal";
-  return astDisplayType(property.type);
-};
-
-const fieldType = (
-  property: AST.PropertySignature | undefined,
-  jsonSchemas: ReadonlyArray<JsonObject | undefined>,
-  jsonSchemaRoot: JsonObject,
-): string => {
-  const jsonTypes = uniqueValues(
-    jsonSchemas.flatMap((jsonSchema) => jsonSchemaTypes(jsonSchema, jsonSchemaRoot)),
-  );
-  if (jsonTypes.length > 0) return jsonTypes.map(codeValue).join(", ");
-  return property === undefined ? "—" : astFieldType(property);
-};
-
-const literalValues = (ast: AST.AST): ReadonlyArray<unknown> => {
-  const unwrapped = schemaReferenceAst(unwrapUndefinedUnion(ast));
-  if (unwrapped._tag === "Literal" && "literal" in unwrapped) return [unwrapped.literal];
-  if (AST.isUnion(unwrapped)) return unwrapped.types.flatMap(literalValues);
-  return [];
-};
-
-const acceptedValues = (
-  property: AST.PropertySignature | undefined,
-  jsonSchemas: ReadonlyArray<JsonObject | undefined>,
-  jsonSchemaRoot: JsonObject,
-): string => {
-  const values = uniqueValues(
-    jsonSchemas.flatMap((jsonSchema) => jsonSchemaAcceptedValues(jsonSchema, jsonSchemaRoot)),
-  );
-  const fallbackValues = values.length > 0 || property === undefined ? values : literalValues(property.type);
-  return fallbackValues.length > 0 ? fallbackValues.map(codeValue).join(", ") : "—";
-};
-
-const formattedJsonValue = (value: unknown): string =>
-  typeof value === "string" ? String(value) : JSON.stringify(value);
-
-const defaultValue = (jsonSchema: JsonObject | undefined): string =>
-  Object.hasOwn(jsonSchema ?? {}, "default") ? codeValue(formattedJsonValue(jsonSchema?.default)) : "—";
-
-const exampleValue = (value: unknown): string =>
-  typeof value === "string" ? codeValue(value) : codeValue(JSON.stringify(value));
-
-const exampleValues = (values: unknown): string =>
-  !Array.isArray(values) || values.length === 0 ? "—" : values.map(exampleValue).join(", ");
-
-const examples = (property: AST.PropertySignature): string =>
-  exampleValues(property.type.context?.annotations?.examples ?? AST.resolveAt("examples")(property.type));
-
-const defaultValues = (
-  jsonSchemas: ReadonlyArray<JsonObject | undefined>,
-  jsonSchemaRoot: JsonObject,
-): string => {
-  const values = uniqueValues(
-    jsonSchemas.flatMap((jsonSchema) => {
-      const resolved =
-        jsonSchema === undefined
-          ? undefined
-          : (resolveLocalSchemaRef(jsonSchema, jsonSchemaRoot) ?? jsonSchema);
-      return Object.hasOwn(resolved ?? {}, "default") ? [formattedJsonValue(resolved?.default)] : [];
-    }),
-  );
-  return values.length > 0 ? values.map(codeValue).join(", ") : "—";
-};
-
-const schemaExamples = (ast: AST.AST): string => exampleValues(AST.resolveAt("examples")(ast));
-
-const schemaAcceptedValues = (ast: AST.AST, jsonSchema: JsonObject): string => {
-  const values = jsonSchemaAcceptedValues(jsonSchema, jsonSchema);
-  const fallbackValues = values.length > 0 ? values : literalValues(ast);
-  return fallbackValues.length > 0 ? fallbackValues.map(codeValue).join(", ") : "—";
-};
-
-type SchemaReferenceField = {
-  readonly name: string;
-  readonly required: boolean;
-  readonly property?: AST.PropertySignature;
-  readonly jsonSchemas: ReadonlyArray<JsonObject | undefined>;
-  readonly jsonSchemaRoot: JsonObject;
-};
-
-const isRequiredJsonSchemaProperty = (jsonSchema: JsonObject, name: string): boolean =>
-  Array.isArray(jsonSchema.required) && jsonSchema.required.includes(name);
-
-const typeLiteralFields = (ast: AST.Objects, jsonSchema: JsonObject): ReadonlyArray<SchemaReferenceField> => {
-  const properties = jsonObject(jsonSchema.properties);
-  return ast.propertySignatures.flatMap((property) => {
-    if (typeof property.name !== "string") return [];
-    return [
-      {
-        name: property.name,
-        required: !AST.isOptional(AST.toEncoded(property.type)),
-        property: new AST.PropertySignature(property.name, AST.toEncoded(property.type)),
-        jsonSchemas: [properties === undefined ? undefined : jsonObject(properties[property.name])],
-        jsonSchemaRoot: jsonSchema,
-      },
-    ];
-  });
-};
-
-const unionTypeLiterals = (ast: AST.AST): ReadonlyArray<AST.Objects> => {
-  const referenceAst = schemaReferenceAst(ast);
-  if (AST.isObjects(referenceAst)) return [referenceAst];
-  if (!AST.isUnion(referenceAst)) return [];
-  return referenceAst.types.flatMap((member) => {
-    const memberAst = schemaReferenceAst(member);
-    return AST.isObjects(memberAst) ? [memberAst] : [];
-  });
-};
-
-const objectUnionFields = (ast: AST.AST, jsonSchema: JsonObject): ReadonlyArray<SchemaReferenceField> => {
-  const propertiesByName = new Map<string, AST.PropertySignature>();
-  for (const typeLiteral of unionTypeLiterals(ast)) {
-    for (const property of typeLiteral.propertySignatures) {
-      if (typeof property.name === "string" && !propertiesByName.has(property.name)) {
-        propertiesByName.set(property.name, property);
-      }
-    }
-  }
-
-  const objectBranches = unionBranches(jsonSchema, jsonSchema).filter((branch) => branch.type === "object");
-  const fields = new Map<
-    string,
-    { appearances: number; requiredInPresentBranches: boolean; jsonSchemas: Array<JsonObject | undefined> }
-  >();
-  for (const branch of objectBranches) {
-    const properties = jsonObject(branch.properties);
-    if (properties === undefined) continue;
-    for (const name of Object.keys(properties)) {
-      const branchRequiresField = isRequiredJsonSchemaProperty(branch, name);
-      const existing = fields.get(name) ?? {
-        appearances: 0,
-        requiredInPresentBranches: true,
-        jsonSchemas: [],
-      };
-      existing.appearances += 1;
-      existing.requiredInPresentBranches = existing.requiredInPresentBranches && branchRequiresField;
-      existing.jsonSchemas.push(jsonObject(properties[name]));
-      fields.set(name, existing);
-    }
-  }
-  return [...fields.entries()].map(([name, field]) => {
-    const property = propertiesByName.get(name);
-    return {
-      name,
-      required: field.appearances === objectBranches.length && field.requiredInPresentBranches,
-      ...(property === undefined ? {} : { property }),
-      jsonSchemas: field.jsonSchemas,
-      jsonSchemaRoot: jsonSchema,
-    };
-  });
-};
-
-const renderFieldRows = (fields: ReadonlyArray<SchemaReferenceField>): ReadonlyArray<string> => {
-  const rows: string[] = [
-    "| Field | Required | Type | Description | Default | Accepted values | Examples | Deprecation | Layer merge |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-  ];
-  for (const field of fields) {
-    const propertyNotice =
-      field.property === undefined
-        ? undefined
-        : (getSchemaDeprecation(field.property) ?? findSchemaReferenceDeprecation(field.property.type));
-    rows.push(
-      [
-        codeValue(field.name),
-        field.required ? "Yes" : "No",
-        fieldType(field.property, field.jsonSchemas, field.jsonSchemaRoot),
-        field.property === undefined ? "—" : markdownTextCell(fieldDescription(field.property) ?? "—"),
-        defaultValues(field.jsonSchemas, field.jsonSchemaRoot),
-        acceptedValues(field.property, field.jsonSchemas, field.jsonSchemaRoot),
-        field.property === undefined ? "—" : examples(field.property),
-        propertyNotice === undefined ? "—" : markdownTextCell(formatDeprecationNotice(propertyNotice)),
-        field.property === undefined || getLayerMergeRule(field.property.type) === undefined
-          ? "—"
-          : codeValue(JSON.stringify(getLayerMergeRule(field.property.type))),
-      ]
-        .map(markdownCell)
-        .join(" | ")
-        .replace(/^/, "| ")
-        .replace(/$/, " |"),
-    );
-  }
-  return rows;
-};
-
-const indexSignatureKeyType = (signature: AST.IndexSignature): string => {
-  switch (signature.parameter._tag) {
-    case "String":
-    case "Symbol":
-      return signature.parameter.checks === undefined ? "`string`" : "patterned `string`";
-    case "TemplateLiteral":
-      return "patterned `string`";
-    default:
-      return "—";
-  }
-};
-
-const renderIndexSignatureRows = (ast: AST.Objects, jsonSchema: JsonObject): ReadonlyArray<string> => {
-  if (ast.indexSignatures.length === 0) return [];
-  const rows = ["| Keys | Values |", "| --- | --- |"];
-  for (const signature of ast.indexSignatures) {
-    const indexSchema = jsonObject(indexSignatureJsonSchema(jsonSchema, signature));
-    const jsonTypes = jsonSchemaTypes(indexSchema, jsonSchema);
-    const valueType =
-      jsonTypes.length > 0
-        ? jsonTypes.map(codeValue).join(", ")
-        : astDisplayType(signature.type, { showUnknown: true });
-    rows.push(`| ${indexSignatureKeyType(signature)} | ${valueType} |`);
-  }
-  return rows;
-};
-
-export const renderSchemaReferenceMarkdown = <S extends SchemaLike>(
-  name: string,
-  schema: S,
-  options: {
-    readonly jsonSchema?: JsonObject;
-    readonly jsonSchemaPath?: string;
-    readonly title?: string;
-    readonly description?: string;
-  } = {},
-): string => {
-  const title = options.title ?? schemaTitle(name, schema.ast);
-  const description = options.description ?? schemaDescription(schema.ast);
-  const jsonSchemaPath = options.jsonSchemaPath;
-  const lines: string[] = [
-    "---",
-    `title: ${frontmatterString(title)}`,
-    ...(description === undefined ? [] : [`description: ${frontmatterString(description)}`]),
-    "---",
-    "",
-    `# ${mdxText(title)}`,
-    "",
-  ];
-  if (description !== undefined) lines.push(mdxText(description), "");
-  if (jsonSchemaPath !== undefined) {
-    lines.push(`[JSON Schema artifact](../../../${jsonSchemaPath})`, "");
-  }
-
-  const notice = getSchemaDeprecation(schema.ast);
-  if (notice !== undefined) lines.push("> [!WARNING]", `> ${mdxText(formatDeprecationNotice(notice))}`, "");
-
-  const jsonSchema =
-    options.jsonSchema === undefined
-      ? schemaReferenceJsonObject(schema)
-      : resolveRootJsonSchemaRef(options.jsonSchema);
-  const ast = schemaReferenceAst(schema.ast);
-  const fields = AST.isObjects(ast) ? typeLiteralFields(ast, jsonSchema) : objectUnionFields(ast, jsonSchema);
-  if (fields.length > 0 || AST.isObjects(ast)) {
-    lines.push(...renderFieldRows(fields), "");
-  }
-
-  if (AST.isObjects(ast) && ast.indexSignatures.length > 0) {
-    lines.push("## Schema details", "", ...renderIndexSignatureRows(ast, jsonSchema), "");
-  }
-
-  if (
-    [
-      "LandofileShape",
-      "ServiceConfig",
-      "ServiceConfigInput",
-      "ToolingTaskShape",
-      "IncludeEntry",
-      "LandofileEvents",
-    ].includes(name)
-  ) {
-    const rules = listLayerMergeRules(schema);
-    if (rules.length > 0) {
-      lines.push(
-        "## Layer merge rules",
-        "",
-        "Later layers deep-merge maps and override scalar values. An empty array clears inherited entries. Opaque extension arrays replace.",
-        "",
-        "| Path | Rule |",
-        "| --- | --- |",
-      );
-      for (const { path, rule } of rules) {
-        const policy =
-          rule.kind === "replace"
-            ? "Replace wholesale"
-            : `Keyed by ${rule.identity}; unkeyed entries replace; matches ${rule.onMatch}`;
-        lines.push(`| ${codeValue(path)} | ${policy} |`);
-      }
-      lines.push("");
-    }
-  }
-
-  const schemaTypes = jsonSchemaTypes(jsonSchema, jsonSchema);
-  const hasNonObjectRootBranch = schemaTypes.some((type) => type !== "object");
-  if (!AST.isObjects(ast) && (fields.length === 0 || hasNonObjectRootBranch)) {
-    const rows = [
-      "| Type | Default | Accepted values | Examples |",
-      "| --- | --- | --- | --- |",
-      [
-        schemaTypes.length > 0 ? schemaTypes.map(codeValue).join(", ") : "—",
-        defaultValue(jsonSchema),
-        schemaAcceptedValues(ast, jsonSchema),
-        schemaExamples(schema.ast),
-      ]
-        .map(markdownCell)
-        .join(" | ")
-        .replace(/^/, "| ")
-        .replace(/$/, " |"),
-    ];
-    lines.push("## Schema details", "", ...rows, "");
-  }
-
-  return `${lines.join("\n").trimEnd()}\n`;
 };

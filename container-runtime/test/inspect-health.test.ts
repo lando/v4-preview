@@ -1,23 +1,19 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { makeRedactionService } from "@lando/redaction/service";
-import { Cause, DateTime, Duration, Effect, Exit } from "effect";
-
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  type PlanMetadata,
   PortablePath,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
-import { commonContainerLabels } from "../src/plan.ts";
-import { bringUpRecreateReasons } from "../src/podman/bring-up-recreate.ts";
-import { waitForServiceHealth } from "../src/podman/health.ts";
+import { inspectBindSources, inspectNetworkNames } from "../src/podman/bring-up-recreate.ts";
 import { inspect } from "../src/podman/inspect.ts";
 
 const ctx = {
@@ -38,20 +34,13 @@ const appId = AppId.make("healthapp");
 const appRoot = AbsolutePath.make("/tmp/lando-health-app");
 const serviceName = ServiceName.make("web");
 const target = { app: appId, service: serviceName };
-const metadata: PlanMetadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-14T00:00:00Z"),
-  source: "inspect-health.test",
-  runtime: 4,
-};
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "-e", "setInterval(() => {}, 1000)"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -64,31 +53,22 @@ const service: ServicePlan = {
       includes: [],
     },
   ],
-  endpoints: [{ _tag: "internal", port: 31080, protocol: "http", name: "http" }],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+  endpoints: [{ kind: "internal", port: 31080, protocol: "http", name: "http" }],
+});
 
-const plan: AppPlan = {
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "Health App",
   slug: "healthapp",
   root: appRoot,
   provider: providerId,
   services: { [service.name]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+  primaryService: undefined,
+});
 
 const inspectBody = (health?: string): string =>
   JSON.stringify({
-    Id: "lando-healthapp-web-id",
+    Id: "lando-healthapp--web-id",
     Image: "sha256:runtime-image",
     State: {
       Running: true,
@@ -101,7 +81,7 @@ const inspectBody = (health?: string): string =>
 
 const stoppedInspectBody = (health?: string): string =>
   JSON.stringify({
-    Id: "lando-healthapp-web-id",
+    Id: "lando-healthapp--web-id",
     State: {
       Running: false,
       Status: "exited",
@@ -127,18 +107,6 @@ const apiFromResponses = (responses: ReadonlyArray<EngineHttpResponse>) => {
 };
 
 const apiWithHealth = (health?: string) => apiFromResponses([{ status: 200, body: inspectBody(health) }]);
-
-const expectProviderUnavailable = (exit: Exit.Exit<unknown, unknown>): ProviderUnavailableError => {
-  expect(Exit.isFailure(exit)).toBe(true);
-  if (Exit.isFailure(exit)) {
-    const failure = Cause.findErrorOption(exit.cause);
-    expect(failure._tag).toBe("Some");
-    if (failure._tag === "Some" && failure.value instanceof ProviderUnavailableError) {
-      return failure.value;
-    }
-  }
-  throw new Error("Expected ProviderUnavailableError");
-};
 
 describe("podman inspect health", () => {
   test.each<Readonly<Record<string, string>> | undefined>([
@@ -171,7 +139,7 @@ describe("podman inspect health", () => {
       },
     ]);
     const observed = await Effect.runPromise(inspect(plan, target, { api: fake.api, ctx }));
-    expect(observed.state).toBe("restarting");
+    expect(observed.status).toBe("restarting");
     expect(observed).not.toHaveProperty("exitCode");
   });
   test("omits placeholder exit zero for a never-started created container", async () => {
@@ -197,9 +165,9 @@ describe("podman inspect health", () => {
     const fake = apiFromResponses([{ status: 200, body: stoppedInspectBody() }]);
     const observed = await Effect.runPromise(inspect(plan, target, { api: fake.api, ctx }));
     expect(observed).toMatchObject({
-      status: "stopped",
+      status: "exited",
       exitCode: 17,
-      containerId: "lando-healthapp-web-id",
+      containerId: "lando-healthapp--web-id",
     });
   });
   test("redacts runtime-registered values in a failed inspect response", async () => {
@@ -221,27 +189,42 @@ describe("podman inspect health", () => {
     expect(failure.providerId).toBe(ctx.providerId);
   });
 
+  test("projects observed labels without restart-preflight evidence", async () => {
+    const labels = { "dev.lando.create-config": "v1:observed", unrelated: "preserved" };
+    const fake = apiFromResponses([
+      {
+        status: 200,
+        body: JSON.stringify({
+          State: { Running: true },
+          Config: { Labels: labels },
+          Mounts: [{ Type: "bind", Source: "/observed/app", Destination: "/app" }],
+          HostConfig: { PortBindings: { "31080/tcp": [{ HostIp: "127.0.0.1", HostPort: "32768" }] } },
+          NetworkSettings: { Networks: { "observed-network": {} } },
+        }),
+      },
+    ]);
+
+    const info = await Effect.runPromise(inspect(plan, target, { api: fake.api, ctx }));
+
+    expect(info.labels).toEqual(labels);
+    expect(info).not.toHaveProperty("publishFingerprint");
+    expect(info).not.toHaveProperty("bindSources");
+    expect(info).not.toHaveProperty("networkNames");
+  });
+
   test.each([
-    { fields: {}, reasons: [] },
-    { fields: { Mounts: null, NetworkSettings: { Networks: null } }, reasons: [] },
-    { fields: { Mounts: [], NetworkSettings: { Networks: {} } }, reasons: ["network"] },
+    { fields: {}, bindSources: undefined, networkNames: undefined },
+    {
+      fields: { Mounts: null, NetworkSettings: { Networks: null } },
+      bindSources: undefined,
+      networkNames: undefined,
+    },
+    { fields: { Mounts: [], NetworkSettings: { Networks: {} } }, bindSources: {}, networkNames: [] },
   ])(
     "distinguishes unavailable inspect fields from known-empty attachments: $fields",
-    async ({ fields, reasons }) => {
-      const fake = apiFromResponses([
-        {
-          status: 200,
-          body: JSON.stringify({
-            State: { Running: true },
-            Config: { Labels: commonContainerLabels(plan, service) },
-            ...fields,
-          }),
-        },
-      ]);
-
-      const info = await Effect.runPromise(inspect(plan, target, { api: fake.api, ctx }));
-
-      expect(bringUpRecreateReasons(plan, service, info, { skipAbsentFields: true })).toEqual(reasons);
+    ({ fields, bindSources, networkNames }) => {
+      expect(inspectBindSources(fields)).toEqual(bindSources);
+      expect(inspectNetworkNames(fields)).toEqual(networkNames);
     },
   );
 
@@ -333,150 +316,5 @@ describe("podman inspect health", () => {
     expect(error).toBeInstanceOf(ProviderUnavailableError);
     expect(error).toMatchObject({ _tag: "ProviderUnavailableError", providerId: "podman" });
     expect(error.message).toContain("provider-podman");
-  });
-});
-
-describe("waitForServiceHealth", () => {
-  test("resolves immediately when the service is healthy", async () => {
-    const fake = apiWithHealth("healthy");
-
-    const info = await Effect.runPromise(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 3, delay: Duration.zero },
-      }),
-    );
-
-    expect(info.health).toBe("healthy");
-    expect(fake.calls()).toBe(1);
-  });
-
-  test("retries starting services until they become healthy", async () => {
-    const fake = apiFromResponses([
-      { status: 200, body: inspectBody("starting") },
-      { status: 200, body: inspectBody("healthy") },
-    ]);
-
-    const info = await Effect.runPromise(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 3, delay: Duration.zero },
-      }),
-    );
-
-    expect(info.health).toBe("healthy");
-    expect(fake.calls()).toBe(2);
-  });
-
-  test("fails with ProviderUnavailableError when the service stays unhealthy", async () => {
-    const fake = apiWithHealth("unhealthy");
-
-    const exit = await Effect.runPromiseExit(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 2, delay: Duration.zero },
-      }),
-    );
-
-    const error = expectProviderUnavailable(exit);
-    expect(error._tag).toBe("ProviderUnavailableError");
-    expect(error.providerId).toBe("podman");
-    expect(error.message).toContain(String(serviceName));
-    expect(JSON.stringify(error.details)).toContain('"attempts":2');
-  });
-
-  test("resolves immediately when the service has no container healthcheck", async () => {
-    const fake = apiWithHealth();
-
-    const info = await Effect.runPromise(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 3, delay: Duration.zero },
-      }),
-    );
-
-    expect(info.health).toBeUndefined();
-    expect(fake.calls()).toBe(1);
-  });
-
-  test("fails when a stopped service has no container healthcheck", async () => {
-    const fake = apiFromResponses([{ status: 200, body: stoppedInspectBody() }]);
-
-    const exit = await Effect.runPromiseExit(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 1, delay: Duration.zero },
-      }),
-    );
-
-    const error = expectProviderUnavailable(exit);
-    expect(error._tag).toBe("ProviderUnavailableError");
-    expect(error.message).toContain(String(serviceName));
-  });
-
-  test("fails when a stopped service reports stale healthy status", async () => {
-    const fake = apiFromResponses([{ status: 200, body: stoppedInspectBody("healthy") }]);
-
-    const exit = await Effect.runPromiseExit(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 1, delay: Duration.zero },
-      }),
-    );
-
-    const error = expectProviderUnavailable(exit);
-    expect(error._tag).toBe("ProviderUnavailableError");
-    expect(error.message).toContain(String(serviceName));
-  });
-
-  test("maps probe timeout to ProviderUnavailableError", async () => {
-    const fake = apiWithHealth("starting");
-
-    const exit = await Effect.runPromiseExit(
-      waitForServiceHealth(plan, target, {
-        api: fake.api,
-        ctx,
-        policy: { maxAttempts: 50, delay: Duration.millis(1), timeout: Duration.millis(1) },
-      }),
-    );
-
-    const error = expectProviderUnavailable(exit);
-    expect(error._tag).toBe("ProviderUnavailableError");
-    expect(error.message).toContain(String(serviceName));
-  });
-
-  test("redacts probe lastError before surfacing failure details", async () => {
-    const secretUrl = "https://user:secretpass@registry.example.com/x";
-    const api: EngineHttpApi = {
-      request: () =>
-        Effect.fail(
-          new ProviderUnavailableError({
-            providerId: ctx.providerId,
-            operation: "inspect",
-            message: `failed to reach ${secretUrl}`,
-            details: { url: secretUrl },
-            remediation:
-              "Install or start the selected runtime provider and confirm it can perform `inspect`.",
-          }),
-        ),
-    };
-
-    const exit = await Effect.runPromiseExit(
-      waitForServiceHealth(plan, target, {
-        api,
-        ctx,
-        policy: { maxAttempts: 1, delay: Duration.zero },
-      }),
-    );
-
-    const error = expectProviderUnavailable(exit);
-    expect(error.message).not.toContain("secretpass");
-    expect(JSON.stringify(error.details)).not.toContain("secretpass");
   });
 });

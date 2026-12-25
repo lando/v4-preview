@@ -1,18 +1,19 @@
 import { expect } from "bun:test";
+import { RequestPolicy } from "@lando/http-client/live";
+import { RedactionService, type RedactionServiceShape, makeRedactionService } from "@lando/redaction/service";
+import {
+  AppId,
+  type EndpointRef,
+  type PublishedEndpoint,
+  type ServiceConnection,
+  type ServiceName,
+} from "@lando/sdk/schema";
+import type { Redactor } from "@lando/sdk/secrets";
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Layer, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
-
-import { RequestPolicy } from "@lando/http-client/live";
-
-import type { ScannerError } from "@lando/sdk/errors";
-import { AppId, type PublishedEndpoint, type ServiceName } from "@lando/sdk/schema";
-import type { Redactor } from "@lando/sdk/secrets";
-
-import { RedactionService, type RedactionServiceShape, makeRedactionService } from "@lando/redaction/service";
-import type { ScanSourceEndpoint } from "../../../src/subsystems/scanner/live.ts";
 
 export const drive = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
   Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
@@ -59,7 +60,9 @@ export const publishedEndpoint = (
   service: ServiceName,
   protocol: PublishedEndpoint["protocol"],
   port: number,
-): ScanSourceEndpoint => ({
+): Extract<ServiceConnection, { readonly source: "publication"; readonly binding: "assigned" }> & {
+  readonly service: ServiceName;
+} => ({
   scope: "host",
   source: "publication",
   binding: "assigned",
@@ -73,26 +76,16 @@ export const publishedEndpoint = (
   port,
 });
 
-export const endpointsOf = (
-  endpoints: ReadonlyArray<ScanSourceEndpoint>,
-): {
-  readonly calls: AppId[];
-  readonly listEndpoints: (app: AppId) => Effect.Effect<ReadonlyArray<ScanSourceEndpoint>, ScannerError>;
-} => {
-  const calls: AppId[] = [];
-  return {
-    calls,
-    listEndpoints: (app) =>
-      Effect.sync(() => {
-        calls.push(app);
-        return endpoints;
-      }),
-  };
-};
+/** The complete URLs a caller hands the scanner for these publications, each with its endpoint ref. */
+export const urlsOf = (
+  endpoints: readonly ReturnType<typeof publishedEndpoint>[],
+  path = "/",
+): ReadonlyArray<{ readonly service: ServiceName; readonly url: string; readonly endpoint: EndpointRef }> =>
+  endpoints.map(({ service, url, endpoint }) => ({ service, url: `${url}${path}`, endpoint }));
 
 export type ScriptedRequestResult =
   | { readonly kind: "status"; readonly status: number; readonly headers?: Readonly<Record<string, string>> }
-  | { readonly kind: "failure"; readonly message: string }
+  | { readonly kind: "failure"; readonly message: string; readonly cause?: unknown }
   | { readonly kind: "sleep"; readonly duration: Duration.Input; readonly status: number };
 
 export const httpStatus = (
@@ -100,7 +93,10 @@ export const httpStatus = (
   headers?: Readonly<Record<string, string>>,
 ): ScriptedRequestResult => ({ kind: "status", status, ...(headers === undefined ? {} : { headers }) });
 
-export const httpFailure = (message: string): ScriptedRequestResult => ({ kind: "failure", message });
+export const httpFailure = (cause: string | Error): ScriptedRequestResult =>
+  typeof cause === "string"
+    ? { kind: "failure", message: cause }
+    : { kind: "failure", message: cause.message, cause };
 
 export const httpSleep = (duration: Duration.Input, status: number): ScriptedRequestResult => ({
   kind: "sleep",
@@ -151,7 +147,7 @@ export const requestSequence = (
           new HttpClientError.HttpClientError({
             reason: new HttpClientError.TransportError({
               request,
-              cause: scripted.message,
+              cause: scripted.cause ?? scripted.message,
               description: scripted.message,
             }),
           }),
@@ -182,12 +178,16 @@ const fakeRedactValue = (value: unknown): unknown => {
   return value;
 };
 
-const fakeRedactor: Redactor = { redactString: fakeRedactString, redactValue: fakeRedactValue };
+const fakeRedactor: Redactor = {
+  redactString: fakeRedactString,
+  redactPrefix: fakeRedactString,
+  redactValue: fakeRedactValue,
+};
 
 const fakeRedactionService = {
   ...makeRedactionService(),
   forProfile: () => Effect.succeed(fakeRedactor),
-  payloadValues: () => Effect.succeed(() => [secret]),
+  payloadValues: () => Effect.succeed(() => ({ substring: [secret], wholeToken: [] })),
 } satisfies RedactionServiceShape;
 
 export const withFakeRedaction = <A, E>(effect: Effect.Effect<A, E, never>): Effect.Effect<A, E, never> =>

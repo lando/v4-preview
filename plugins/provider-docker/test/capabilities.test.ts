@@ -1,15 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { type Server, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
 import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-knobs";
-import { Effect, Exit, Stream } from "effect";
-
 import {
   dockerCapabilitiesForHost,
   dockerCapabilitiesForPlatform,
+  introspectProviderCapabilities,
   linuxDockerCapabilities,
   macosDockerCapabilities,
   makeDockerApiClient,
@@ -22,6 +21,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
 import { ProviderCapabilities } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
+import { Effect, Exit, Result, Stream } from "effect";
 
 const listen = (server: Server, socketPath: string): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -87,7 +87,25 @@ const listenTcp = (server: Server): Promise<number> =>
     });
   });
 
-const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["composePreservedPaths"];
+// The offline declaration carries `composePreservedPaths` only to withhold `start_interval`.
+const UNDECLARED_COMPOSE_CAPABILITY_FIELDS = ["fileSyncTargets", "privateStorageReclaim"];
+
+const withoutPreservedPaths = ({ composePreservedPaths: _paths, ...rest }: ProviderCapabilities) => rest;
+
+const expectStartIntervalAwaitsLiveEvidence = (capabilities: ProviderCapabilities) => {
+  expect(capabilities.composePreservedPaths?.supported).toEqual([]);
+  expect(capabilities.composePreservedPaths?.withheld).toMatchObject([
+    { key: "healthcheck.start_interval", remediation: expect.stringContaining("API 1.44") },
+  ]);
+};
+
+// A live endpoint below API 1.44 withholds start_interval with the upgrade or the unpin step.
+const expectStartIntervalNeedsNewerApi = (capabilities: ProviderCapabilities) => {
+  expect(capabilities.composePreservedPaths?.supported).toEqual([]);
+  expect(capabilities.composePreservedPaths?.withheld).toMatchObject([
+    { key: "healthcheck.start_interval", remediation: expect.stringContaining("DOCKER_API_VERSION") },
+  ]);
+};
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
@@ -112,6 +130,56 @@ describe("provider-docker capabilities", () => {
       expect(capabilities.agentSocket).toEqual({ delivery: "volume-relay" });
   });
 
+  test("declares image-renumber only on a local rootful engine", () => {
+    const rootful = dockerCapabilitiesForHost("linux", "/var/run/docker.sock");
+    expect(rootful.projectUserMapping).toBe("image-renumber");
+    expect(rootful.bindOwnership).toBe("host-ids");
+
+    const rootless = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", { rootless: true });
+    expect(rootless.projectUserMapping).toBe("unsupported");
+    expect(rootless.bindOwnership).toBe("root-is-host-user");
+
+    const remapped = dockerCapabilitiesForHost("linux", "/var/run/docker.sock", { usernsRemap: true });
+    expect(remapped.projectUserMapping).toBe("unsupported");
+    expect(remapped.bindOwnership).toBe("userns-remap");
+
+    const remote = dockerCapabilitiesForHost("linux", "tcp://127.0.0.1:2375");
+    expect(remote.projectUserMapping).toBe("unsupported");
+    expect(remote.bindOwnership).toBe("unknown");
+  });
+
+  test("reports rootless and userns-remap from the engine's security options", async () => {
+    const rootless = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: { info: Effect.succeed({ SecurityOptions: ["name=seccomp", "name=rootless"] }) },
+          }),
+        ),
+      ),
+    );
+    expect(rootless.capabilities.rootless).toBe(true);
+    expect(rootless.capabilities.bindOwnership).toBe("root-is-host-user");
+    expect(rootless.capabilities.projectUserMapping).toBe("unsupported");
+
+    const remapped = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({
+            platform: "linux",
+            env: {},
+            dockerApi: { info: Effect.succeed({ SecurityOptions: ["name=userns"] }) },
+          }),
+        ),
+      ),
+    );
+    expect(remapped.capabilities.rootless).toBe(false);
+    expect(remapped.capabilities.bindOwnership).toBe("userns-remap");
+    expect(remapped.capabilities.projectUserMapping).toBe("unsupported");
+  });
+
   test("declares every ProviderCapabilities field for Linux and macOS", () => {
     const linux = dockerCapabilitiesForPlatform("linux");
     const macos = dockerCapabilitiesForPlatform("darwin");
@@ -127,10 +195,34 @@ describe("provider-docker capabilities", () => {
     expect(macos.bindMounts).toBe(true);
     expect(linux.sharedCrossAppNetwork).toBe(true);
     expect(macos.sharedCrossAppNetwork).toBe(true);
-    expect(linux.composePreservedPaths).toBeUndefined();
-    expect(macos.composePreservedPaths).toBeUndefined();
+    expectStartIntervalAwaitsLiveEvidence(linux);
+    expectStartIntervalAwaitsLiveEvidence(macos);
     expect(linux.composeProjectFields).toEqual({ supported: ["configs"] });
     expect(macos.composeProjectFields).toEqual({ supported: ["configs"] });
+  });
+
+  test.each([
+    ["1.44", true],
+    ["1.48", true],
+    ["1.43", false],
+    [undefined, false],
+  ] as const)(
+    "declares healthcheck.start_interval from live requests at API %s: %p",
+    async (version, honored) => {
+      // Given a live endpoint whose start-interval requests would use this API version
+      const api = { info: Effect.succeed({}), requestApiVersion: () => version };
+      // When capabilities are introspected
+      const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
+      // Then only an endpoint that honors StartInterval declares it; an older one names the fix
+      if (honored)
+        expect(capabilities.composePreservedPaths).toEqual({ supported: ["healthcheck.start_interval"] });
+      else expectStartIntervalNeedsNewerApi(capabilities);
+    },
+  );
+
+  test("leaves native healthchecks to the Docker daemon", () => {
+    expect(dockerCapabilitiesForHost("linux", "unix:///var/run/docker.sock").serviceHealth).toBe("native");
+    expect(dockerCapabilitiesForHost("darwin", "unix:///var/run/docker.sock").serviceHealth).toBe("native");
   });
 
   test("classifies Docker host bind mount performance", () => {
@@ -167,8 +259,10 @@ describe("provider-docker capabilities", () => {
 
     expect(provider.platform).toBe("wsl");
     expect(
-      resolveDockerHost({ platform: "wsl", env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" } }),
-    ).toBe("/home/alice/.docker/desktop/docker.sock");
+      Result.getOrThrow(
+        resolveDockerHost({ platform: "wsl", env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" } }),
+      ).host,
+    ).toBe("unix:///home/alice/.docker/desktop/docker.sock");
     expect(provider.capabilities.bindMountPerformance).toBe("slow");
   });
 
@@ -188,8 +282,15 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(linuxProvider.capabilities).toEqual({ ...linuxDockerCapabilities, serviceLogSources: false });
-    expect(macosProvider.capabilities).toEqual({ ...macosDockerCapabilities, serviceLogSources: false });
+    // A live endpoint without API 1.44 evidence withholds start_interval with the upgrade step.
+    expectStartIntervalNeedsNewerApi(linuxProvider.capabilities);
+    expect(withoutPreservedPaths(linuxProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...linuxDockerCapabilities, serviceLogSources: false }),
+    );
+    expectStartIntervalNeedsNewerApi(macosProvider.capabilities);
+    expect(withoutPreservedPaths(macosProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...macosDockerCapabilities, serviceLogSources: false }),
+    );
   });
 
   test("falls back to static capabilities when default Docker API construction cannot inspect info", async () => {
@@ -366,8 +467,8 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: {},
-            dockerApiFactory: (dockerHost) => {
-              createdHosts.push(dockerHost);
+            dockerApiFactory: (endpoint) => {
+              createdHosts.push(endpoint.host);
               return { info: Effect.succeed({}) };
             },
           }),
@@ -380,8 +481,8 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "linux",
             env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" },
-            dockerApiFactory: (dockerHost) => {
-              createdHosts.push(dockerHost);
+            dockerApiFactory: (endpoint) => {
+              createdHosts.push(endpoint.host);
               return { info: Effect.succeed({}) };
             },
           }),
@@ -389,25 +490,12 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(createdHosts).toEqual(["/var/run/docker.sock", "/home/alice/.docker/desktop/docker.sock"]);
+    expect(createdHosts).toEqual([
+      "unix:///var/run/docker.sock",
+      "unix:///home/alice/.docker/desktop/docker.sock",
+    ]);
     expect(provider.capabilities.bindMountPerformance).toBe("native");
     expect(desktopProvider.capabilities.bindMountPerformance).toBe("slow");
-  });
-
-  test("supports explicit config and env Docker host discovery", () => {
-    expect(resolveDockerHost({ dockerHost: "tcp://127.0.0.1:2375", env: {}, platform: "linux" })).toBe(
-      "tcp://127.0.0.1:2375",
-    );
-    expect(
-      resolveDockerHost({ env: { LANDO_TEST_DOCKER_SOCKET: "/tmp/docker.sock" }, platform: "linux" }),
-    ).toBe("/tmp/docker.sock");
-    expect(resolveDockerHost({ env: { DOCKER_HOST: "unix:///tmp/docker.sock" }, platform: "linux" })).toBe(
-      "unix:///tmp/docker.sock",
-    );
-    expect(
-      resolveDockerHost({ env: { HOME: "/home/alice", LANDO_DOCKER_DESKTOP: "1" }, platform: "linux" }),
-    ).toBe("/home/alice/.docker/desktop/docker.sock");
-    expect(resolveDockerHost({ env: {}, platform: "darwin" })).toBe("/var/run/docker.sock");
   });
 
   test("declares the Windows capability matrix with slow bind mount performance", () => {
@@ -418,7 +506,7 @@ describe("provider-docker capabilities", () => {
     expect(windows.bindMountPerformance).toBe("slow");
     expect(windows.bindMounts).toBe(true);
     expect(windows.sharedCrossAppNetwork).toBe(true);
-    expect(windows.composePreservedPaths).toBeUndefined();
+    expectStartIntervalAwaitsLiveEvidence(windows);
     expect(windows.composeProjectFields).toEqual({ supported: ["configs"] });
     expect(windows).toEqual(windowsDockerCapabilities);
   });
@@ -430,45 +518,6 @@ describe("provider-docker capabilities", () => {
     expect(dockerCapabilitiesForHost("win32", "tcp://127.0.0.1:2375").bindMountPerformance).toBe("slow");
   });
 
-  test("resolves the Windows Docker Desktop named pipe by default", () => {
-    expect(resolveDockerHost({ env: {}, platform: "win32" })).toBe("npipe://./pipe/docker_engine");
-  });
-
-  test("Windows discovery honors precedence: explicit > LANDO_TEST_WINDOWS_DOCKER_SOCKET > LANDO_TEST_DOCKER_SOCKET > DOCKER_HOST > default", () => {
-    expect(
-      resolveDockerHost({
-        dockerHost: "tcp://127.0.0.1:2375",
-        env: { LANDO_TEST_WINDOWS_DOCKER_SOCKET: "npipe://./pipe/skip" },
-        platform: "win32",
-      }),
-    ).toBe("tcp://127.0.0.1:2375");
-
-    expect(
-      resolveDockerHost({
-        env: {
-          LANDO_TEST_WINDOWS_DOCKER_SOCKET: "tcp://win.example:2375",
-          LANDO_TEST_DOCKER_SOCKET: "tcp://generic.example:2375",
-          DOCKER_HOST: "tcp://env.example:2375",
-        },
-        platform: "win32",
-      }),
-    ).toBe("tcp://win.example:2375");
-
-    expect(
-      resolveDockerHost({
-        env: {
-          LANDO_TEST_DOCKER_SOCKET: "tcp://generic.example:2375",
-          DOCKER_HOST: "tcp://env.example:2375",
-        },
-        platform: "win32",
-      }),
-    ).toBe("tcp://generic.example:2375");
-
-    expect(resolveDockerHost({ env: { DOCKER_HOST: "tcp://env.example:2375" }, platform: "win32" })).toBe(
-      "tcp://env.example:2375",
-    );
-  });
-
   test("introspects the Windows Docker capability matrix after API discovery", async () => {
     const windowsProvider = await Effect.runPromise(
       RuntimeProvider.pipe(
@@ -478,7 +527,10 @@ describe("provider-docker capabilities", () => {
       ),
     );
 
-    expect(windowsProvider.capabilities).toEqual({ ...windowsDockerCapabilities, serviceLogSources: false });
+    expectStartIntervalNeedsNewerApi(windowsProvider.capabilities);
+    expect(withoutPreservedPaths(windowsProvider.capabilities)).toEqual(
+      withoutPreservedPaths({ ...windowsDockerCapabilities, serviceLogSources: false }),
+    );
     expect(windowsProvider.capabilities.bindMountPerformance).toBe("slow");
   });
 
@@ -490,8 +542,8 @@ describe("provider-docker capabilities", () => {
           makeProviderLayer({
             platform: "win32",
             env: {},
-            dockerApiFactory: (dockerHost) => {
-              createdHosts.push(dockerHost);
+            dockerApiFactory: (endpoint) => {
+              createdHosts.push(endpoint.host);
               return { info: Effect.succeed({}) };
             },
           }),
@@ -504,7 +556,10 @@ describe("provider-docker capabilities", () => {
   });
 
   test("constructs an npipe Docker API client without invoking the transport", () => {
-    const client = makeDockerApiClient("npipe://./pipe/docker_engine");
+    const client = makeDockerApiClient({
+      host: "npipe://./pipe/docker_engine",
+      transport: { kind: "socket" },
+    });
     expect(typeof client.request).toBe("function");
     expect(typeof client.stream).toBe("function");
   });
@@ -527,7 +582,7 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient(`npipe:${socketPath}`);
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       await Effect.runPromise(client.info);
 
       expect(requests).toHaveLength(1);
@@ -551,10 +606,10 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient(`npipe:${socketPath}`);
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
-        client.stream({ method: "GET", path: "/containers/lando-myapp-web/logs?stdout=true" }).pipe(
+        client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(
           Stream.runCollect,
           Effect.map((collected) => Array.from(collected)),
         ),
@@ -564,6 +619,27 @@ describe("provider-docker capabilities", () => {
     } finally {
       await close(server);
       await rm(socketDir, { recursive: true, force: true });
+    }
+  });
+  test("plain https:// rejects a self-signed engine and names the TLS files step", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "lando-provider-docker-https-plain-"));
+    const { key, cert } = await createSelfSignedCertificate(tempDir);
+    const server = createTlsServer({ key, cert }, (socket) => socket.end());
+    try {
+      const port = await listenTcp(server);
+      const client = makeDockerApiClient({
+        host: `https://127.0.0.1:${port}`,
+        transport: { kind: "system-ca" },
+      });
+      if (client.request === undefined) throw new Error("Expected HTTPS Docker API client to expose request");
+      const error = await Effect.runPromise(
+        client.request({ method: "GET", path: "/info" }).pipe(Effect.flip),
+      );
+      expect(error.message).toContain("did not verify against the system CA roots");
+      expect(error.remediation).toContain("DOCKER_CERT_PATH");
+    } finally {
+      await close(server);
+      await rm(tempDir, { recursive: true, force: true });
     }
   });
   test("streams attached stdin over HTTPS Docker API sockets", async () => {
@@ -578,12 +654,21 @@ describe("provider-docker capabilities", () => {
         socket.end(body);
       });
     });
-    const previousDockerTlsVerify = process.env.DOCKER_TLS_VERIFY;
-
     try {
-      process.env.DOCKER_TLS_VERIFY = "0";
+      // The self-signed engine certificate is its own CA; DOCKER_TLS_VERIFY reads it (plus the
+      // client pair) from DOCKER_CERT_PATH, so the stream connects over verified TLS.
+      await copyFile(join(tempDir, "cert.pem"), join(tempDir, "ca.pem"));
       const port = await listenTcp(server);
-      const client = makeDockerApiClient(`https://127.0.0.1:${port}`);
+      const endpoint = resolveDockerHost({
+        platform: "linux",
+        env: {
+          DOCKER_HOST: `https://127.0.0.1:${port}`,
+          DOCKER_TLS_VERIFY: "1",
+          DOCKER_CERT_PATH: tempDir,
+        },
+      });
+      if (Result.isFailure(endpoint)) throw new Error(endpoint.failure.message);
+      const client = makeDockerApiClient(endpoint.success);
       if (client.stream === undefined) throw new Error("Expected HTTPS Docker API client to expose stream");
       const chunks = await Effect.runPromise(
         client
@@ -604,11 +689,6 @@ describe("provider-docker capabilities", () => {
       expect(requests[0]).toStartWith("POST /v1.43/exec/session/start HTTP/1.1");
       expect(chunks).toEqual([body]);
     } finally {
-      if (previousDockerTlsVerify === undefined) {
-        process.env.DOCKER_TLS_VERIFY = undefined;
-      } else {
-        process.env.DOCKER_TLS_VERIFY = previousDockerTlsVerify;
-      }
       await close(server);
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -630,10 +710,10 @@ describe("provider-docker capabilities", () => {
 
     try {
       await listen(server, socketPath);
-      const client = makeDockerApiClient(`npipe:${socketPath}`);
+      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
       if (client.stream === undefined) throw new Error("Expected npipe Docker API client to expose stream");
       const chunks = await Effect.runPromise(
-        client.stream({ method: "GET", path: "/containers/lando-myapp-web/logs?stdout=true" }).pipe(
+        client.stream({ method: "GET", path: "/containers/lando-myapp--web/logs?stdout=true" }).pipe(
           Stream.runCollect,
           Effect.map((collected) => Array.from(collected)),
         ),

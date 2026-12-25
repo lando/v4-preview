@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeTestRuntime } from "@lando/core/testing";
-import { StartAppResultSchema, startApp } from "@lando/engine/operations/start";
+import { startApp } from "@lando/engine/operations/start";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import * as RoutedSecretStore from "@lando/engine/services/secret-store-registry";
-import * as BunShellRunner from "@lando/engine/services/shell-runner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { makeLandoPaths } from "@lando/paths";
@@ -11,21 +10,34 @@ import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { SecretStoreUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { CommandResultEnvelope, CurrentExecutableAppPlan, PluginManifest } from "@lando/sdk/schema";
-import { LandofileService } from "@lando/sdk/services";
+import {
+  AbsolutePath,
+  AppId,
+  CommandResultEnvelope,
+  PluginManifest,
+  ProviderId,
+  ServiceName,
+  StartAppResult,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   AppPlanner,
   BuildOrchestrator,
+  LandofileService,
   PathsService,
   RouterService,
   SecretStore,
   StateStore,
 } from "@lando/sdk/services";
-import { TestRouterService, TestRuntimeProvider } from "@lando/sdk/test";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+} from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import * as TestLandofileLayers from "../_support/landofile-layer.ts";
+import * as BunShellRunner from "../_support/shell-runner.ts";
 
 const unavailable = new SecretStoreUnavailableError({
   storeId: "fake-vault",
@@ -79,36 +91,20 @@ const renderStartFailure = async (reference: string) => {
   const store = RoutedSecretStore.layer.pipe(
     Layer.provide(Layer.mergeAll(base.layer, paths, RoutedSecretStore.SecretStoreRegistry.layer([plugin]))),
   );
-  const metadata = { resolvedAt: "2026-06-01T00:00:00Z", source: "cli-test", runtime: 4 };
   const plan = () =>
-    Schema.decodeUnknownSync(CurrentExecutableAppPlan)({
-      valueModel: 1,
-      id: "cli-secrets",
+    makeExecutableAppPlanFixture({
+      id: AppId.make("cli-secrets"),
       name: "cli-secrets",
       slug: "cli-secrets",
-      root: process.cwd(),
-      provider: provider.id,
+      root: AbsolutePath.make(process.cwd()),
+      provider: ProviderId.make(provider.id),
       services: {
-        web: {
-          name: "web",
+        [ServiceName.make("web")]: makeServicePlanFixture({
           type: "test",
-          provider: provider.id,
-          primary: true,
+          provider: ProviderId.make(provider.id),
           environment: { DISPLAY_VALUE: { _tag: "SecretRef", reference } },
-          mounts: [],
-          endpoints: [],
-          routes: [],
-          dependsOn: [],
-          hostAliases: [],
-          metadata,
-          extensions: {},
-        },
+        }),
       },
-      routes: [],
-      stores: [],
-      fileSync: [],
-      metadata,
-      extensions: {},
     });
   const runtime = Layer.mergeAll(
     base.layer,
@@ -119,7 +115,6 @@ const renderStartFailure = async (reference: string) => {
       Layer.fresh,
       Layer.provide(Layer.mergeAll(store, RedactionService.layer)),
     ),
-    TestLandofileLayers.layerTransactionGuard,
     Layer.succeed(StateStore, makeTestStateStore().service),
     Layer.succeed(
       LandofileService,
@@ -145,7 +140,7 @@ const renderStartFailure = async (reference: string) => {
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
-        build: (value) => Effect.succeed(value),
+        build: (value) => Effect.succeed({ plan: value, artifacts: new Map() }),
         buildApp: () => Effect.void,
       }),
     ),
@@ -161,7 +156,7 @@ const renderStartFailure = async (reference: string) => {
     rendererMode: "json",
     resultFormat: "json",
     command: "app:start",
-    resultSchema: StartAppResultSchema,
+    resultSchema: StartAppResult,
     formatError: ({ error }) => String(error),
     setExitCode: (code) => {
       exits.push(code);

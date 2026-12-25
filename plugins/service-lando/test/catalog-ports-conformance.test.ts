@@ -17,6 +17,7 @@ test.each([...serviceTypes].filter(([type]) => type !== "node"))(
       type,
       home: false,
       ...(type === "compose" || type === "lando" ? { image: "alpine:3" } : {}),
+      ...(type === "minio" ? { image: "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z" } : {}),
       ...(type.startsWith("varnish") ? { backend: "origin" } : {}),
     };
     const compose = (service: ServiceConfig) =>
@@ -46,9 +47,9 @@ test.each([...serviceTypes].filter(([type]) => type !== "node"))(
       }),
     );
     // Then
-    expect(plan.endpoints.filter((endpoint) => endpoint._tag === "internal")).toEqual([
-      ...baseline.endpoints.filter((endpoint) => endpoint._tag === "internal"),
-      { _tag: "internal", port: 19091, protocol: "tcp" },
+    expect(plan.endpoints.filter((endpoint) => endpoint.kind === "internal")).toEqual([
+      ...baseline.endpoints.filter((endpoint) => endpoint.kind === "internal"),
+      { kind: "internal", port: 19091, protocol: "tcp" },
     ]);
     for (const listener of listeners) {
       const declaration = baseline.endpoints.find(
@@ -58,23 +59,24 @@ test.each([...serviceTypes].filter(([type]) => type !== "node"))(
         throw new Error("Catalog network listener declaration missing");
       }
       expect(plan.endpoints).toContainEqual({
-        _tag: "published",
+        kind: "published",
         port: listener.port,
         protocol: declaration.protocol,
         ...(listener.primary ? { primary: true } : {}),
         name: `published-${listener.port}`,
         appProtocol: "opaque/hint",
+        ...(declaration.scan === undefined ? {} : { scan: declaration.scan }),
         publication: { hostPort: listener.port, bindAddress: "127.0.0.1" },
       });
     }
     expect(plan.endpoints).toContainEqual({
-      _tag: "published",
+      kind: "published",
       port: 19090,
       protocol: "tcp",
       publication: { hostPort: 19090 },
     });
     expect(plan.endpoints).toContainEqual({
-      _tag: "published",
+      kind: "published",
       port: 19090,
       protocol: "udp",
       publication: { hostPort: 19090 },

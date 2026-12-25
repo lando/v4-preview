@@ -1,8 +1,7 @@
-import { Cause, Effect, Schema } from "effect";
-
 import { EventError } from "@lando/sdk/errors";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import type { EventWaitSpec, LandoEvent } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 export const eventError = (event: string, message: string, cause?: unknown): EventError =>
   new EventError({
@@ -34,18 +33,6 @@ export const readEventName = (event: LandoEvent): Effect.Effect<string, EventErr
         ? Effect.succeed(eventName)
         : Effect.fail(eventError("<unknown>", "Event failed schema validation: <unknown>")),
     ),
-  );
-
-export const decodeDeliverableEvent = (
-  event: LandoEvent,
-  eventName: string,
-): Effect.Effect<LandoEvent, EventError> =>
-  Schema.decodeUnknownEffect(DeliverableEventSchema)(event, { onExcessProperty: "error" }).pipe(
-    Effect.mapError((cause) => eventError(eventName, `Event failed schema validation: ${eventName}`, cause)),
-    Effect.catchCauseIf(Cause.hasDies, (cause) =>
-      Effect.fail(eventError(eventName, `Event failed schema validation: ${eventName}`, cause)),
-    ),
-    Effect.as(event),
   );
 
 export const matchesName = (name: string, event: LandoEvent): boolean => name === "*" || event._tag === name;

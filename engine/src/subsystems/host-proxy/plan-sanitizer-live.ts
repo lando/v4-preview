@@ -1,19 +1,15 @@
-import { Layer } from "effect";
-
+import { appliedPlanRecord } from "@lando/container-runtime/plan";
 import { AppPlanSanitizer } from "@lando/sdk/services";
+import { Layer } from "effect";
 import { attachInvocationAuthority, invocationAuthorityForPlan } from "../../planner/invocation-authority.ts";
 
-import { stripGpgAgentOverlay } from "../gpg-agent/overlay.ts";
-import { stripSshAgentOverlay } from "../ssh-agent/overlay.ts";
-import { stripHostProxyRunLando } from "./transport-feature.ts";
+import { stripStartOverlays } from "../start-overlay-registry.ts";
 
 export const layer = Layer.succeed(
   AppPlanSanitizer,
   AppPlanSanitizer.of({
     sanitizeForPersistence: (plan) => {
-      const { events: _events, ...applied } = stripGpgAgentOverlay(
-        stripSshAgentOverlay(stripHostProxyRunLando(plan)),
-      );
+      const applied = appliedPlanRecord(stripStartOverlays(plan));
       const authority = invocationAuthorityForPlan(applied);
       return authority === undefined
         ? applied

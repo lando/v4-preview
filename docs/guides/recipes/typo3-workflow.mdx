@@ -1,0 +1,285 @@
+---
+id: typo3-workflow
+provider: test
+tags: [beta, docs, recipes, typo3, lamp, php, mariadb]
+---
+
+# Run a TYPO3 site on the LAMP recipe
+
+TYPO3 needs Composer, a `public/` webroot, working `.htaccess` rewrites, and a `fileadmin/` that never runs PHP. The LAMP recipe enables `.htaccess`; two commands add the remaining configuration below. Run these commands from your host terminal.
+
+```sh
+lando init --recipe lamp --name=typo3-demo --answer=webroot=public --yes
+cd typo3-demo
+```
+
+The named init creates `typo3-demo/` and writes only `.lando.yml` there. `--answer=webroot=public` points Apache at the directory TYPO3 serves. `--yes` keeps PHP 8.4, MariaDB 11.4, and Composer 2. TYPO3 14 needs PHP 8.2 or newer, so don't pass `--answer=php=8.1`.
+
+## Add the TYPO3 pieces
+
+```sh
+lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json
+lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json
+lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'
+```
+
+`app:config:set` checks the new Landofile before it writes `.lando.yml`.
+
+- `uploadDirs` is relative to the webroot, so `fileadmin` covers `public/fileadmin`. A PHP request there gets Lando's 403 page instead of running.
+- `lando typo3` runs the TYPO3 CLI. `wrapper: true` sends everything after `lando typo3` to it, including `--help`, `--version`, and flags Lando also has, such as `--verbose`. Lando's own flags go before `typo3`.
+- `TYPO3_SETUP_CREATE_SITE` is the variable `typo3 setup` reads for the site URL when you leave out `--create-site`. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints. Lando fills it in when it creates the container.
+
+Check the file, then start the app:
+
+```sh
+lando app:config:lint
+lando start
+```
+
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens. `TYPO3_SETUP_CREATE_SITE` carries that port too:
+
+```sh
+lando exec appserver -- printenv TYPO3_SETUP_CREATE_SITE
+```
+
+## Install TYPO3
+
+```sh
+lando create-project typo3/cms-base-distribution "^14"
+```
+
+`lando create-project` installs the project in the app root without overwriting `.lando.yml`. It puts `composer.json`, `config/`, and `public/` there and installs `vendor/` next to them.
+
+Run the rest of this section from a POSIX shell on your host (WSL on Windows). The password step also needs `openssl`.
+
+TYPO3's default password policy requires an uppercase letter, a lowercase letter, a digit, and a special character. Random base64 doesn't always include a special character, so the `Aa1-` prefix guarantees all four.
+
+`--dbname` matches the app name (here `typo3-demo`). The command has no `--create-site`: setup creates the site at the URL in `TYPO3_SETUP_CREATE_SITE`.
+
+Generate the admin password, then run setup. The password stays out of shell history, but it's on the command line, so process lists can see it while setup runs.
+
+```sh
+TYPO3_ADMIN_PASSWORD="Aa1-$(openssl rand -base64 24)"
+printf 'Save this TYPO3 admin password: %s\n' "$TYPO3_ADMIN_PASSWORD"
+lando typo3 setup \
+  --driver=mysqli \
+  --host=database \
+  --port=3306 \
+  --dbname=typo3-demo \
+  --username=lando \
+  --password=lando \
+  --admin-username=admin \
+  --admin-user-password="$TYPO3_ADMIN_PASSWORD" \
+  --admin-email=admin@example.com \
+  --project-name='TYPO3 Demo' \
+  --server-type=apache \
+  --force \
+  -n
+unset TYPO3_ADMIN_PASSWORD
+```
+
+`--server-type=apache` writes `public/.htaccess`.
+
+Setup wrote the URL it read into the site configuration as a fixed value. Point the site at the variable instead, so it follows the router. In `config/sites/main/config.yaml`, change the top-level `base:` line to:
+
+```yaml
+base: '%env(TYPO3_SETUP_CREATE_SITE)%'
+```
+
+Leave the indented `base: /` under `languages` alone. TYPO3 caches the site configuration with the variable already filled in, so flush the caches:
+
+```sh
+lando typo3 cache:flush
+```
+
+When the router moves to another port, the next `lando start` recreates `appserver` with the new URL. Run `lando typo3 cache:flush` again after that, or TYPO3 keeps answering on the old one.
+
+On Linux, the default `lando` provider, rootless `podman`, and rootful `podman` or `docker` run `lando typo3`, `lando composer`, and `lando exec` as `www-data`, the account Apache uses to serve TYPO3, and make that account's writes belong to your host user. `config/`, `var/`, and `public/fileadmin/` stay yours and writable by the site. Other providers and platforms keep their own command and ownership defaults, which [Who owns your app files](../services/file-ownership.mdx) covers.
+
+## Check the tools and the site
+
+Confirm the tools answer and the admin user exists. The last command's output includes `admin`:
+
+```sh
+lando typo3 --version
+lando typo3 site:list
+lando composer --version
+lando mariadb -e 'SELECT username FROM be_users;'
+```
+
+Open the HTTPS URL `lando info` prints. A fresh install serves the `Home` page that setup created, with the text "Welcome to your default website". HTTP requests redirect to HTTPS.
+
+## Open the backend
+
+```sh
+lando open --print
+```
+
+Add `/typo3/` to the URL it prints and sign in as `admin` with the password you saved.
+
+## See what you built
+
+| Piece | What you get |
+| --- | --- |
+| `appserver` | `php:8.4`, Apache on port `80`, webroot `public`, `.htaccess` on, PHP blocked in `fileadmin`, depends on `database` |
+| `database` | `type: mariadb:11.4` |
+| Tooling | `lando typo3`, `lando composer`, `lando create-project`, and `lando php` on `appserver`, plus `lando mariadb` from the database service |
+
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. On the `--answer=database=mysql:8.0` path, use `lando mysql` instead of `lando mariadb`. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change a LAMP stack after init](./lamp-stack-variants.mdx).
+
+## Add an extension
+
+After Composer adds or removes an extension, set it up and flush the caches:
+
+```sh
+lando composer require typo3/cms-redirects:"^14.3"
+lando typo3 extension:setup
+lando typo3 cache:flush
+```
+
+`extension:setup` creates the extension's tables. The flush clears caches built before the extension existed.
+
+## Run the TYPO3 scheduler
+
+Scheduler tasks need `scheduler:run` on a timer. The command comes from the `typo3/cms-scheduler` extension; if `lando typo3 list` doesn't show it, install that extension the way the section above does. Then add a `schedule:` job to `appserver` in `.lando.yml` and run `lando restart`:
+
+```yaml
+services:
+  appserver:
+    schedule:
+      - name: typo3-scheduler
+        every: "@every 5m"
+        run: [php, /app/vendor/bin/typo3, "scheduler:run"]
+        user: www-data
+```
+
+The job runs as `www-data`, like `lando typo3`. Run it once with `lando schedule:run typo3-scheduler`. For timed runs, read its output with `lando logs --service appserver-schedule-www-data`. See [Run scheduled jobs](../services/schedule.mdx#choose-the-user) for how to choose a different account.
+
+## Connect TYPO3 to MariaDB
+
+| Setting | Value |
+| --- | --- |
+| Host | `database` |
+| Database | app name (here `typo3-demo`) |
+| User | `lando` |
+| Password | `lando` |
+| Port | `3306` |
+
+Use the service key `database`, not `127.0.0.1` or `localhost`. Setup saved these in `config/system/settings.php`.
+
+## Export and import the database
+
+Import runs the dump's SQL, which can change or replace existing data. Export first if you need to keep it.
+
+```sh
+lando db:export typo3.sql.gz
+lando db:import typo3.sql.gz --yes
+lando typo3 cache:flush
+```
+
+The app has one database service, so neither command needs `--service`. `.gz` dumps compress and decompress on the way through. Importing into a non-empty database asks first, and `--yes` skips the prompt. Flush the caches after an import so TYPO3 stops serving pages built from the old data.
+
+Take a snapshot before an extension install or a core update. Run the second command only to roll back:
+
+```sh
+lando db:snapshot --label before-update
+lando db:restore before-update --yes
+```
+
+`db:restore` takes the label or the id `lando db:snapshots` lists. It asks before it replaces data, and `--yes` skips the prompt. Flush the caches after a restore too.
+
+[Import and export app databases](../tooling/db-import-export.mdx) covers the other dump formats and the recovery snapshot `db:import` takes.
+
+## Check the config
+
+`lando app:config --format=json` shows the planned config, not a running site. This run repeats the init and `app:config:set` commands above and checks the result:
+
+<Guide>
+  <Scenario id="reader-path" render>
+    <Step name="scaffold">
+      <Variable name="appName" value="typo3-demo" display="typo3-demo" />
+      <Run command="lando init --recipe lamp --name={{appName}} --answer=webroot=public --yes" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json`} />
+      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
+      <Run command={`lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'`} />
+    </Step>
+    <Step name="confirm-config">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"allowOverride\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"fileadmin\"\\s*\\]" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"typo3\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"typo3\":\\s*\\{[^}]*\"wrapper\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"TYPO3_SETUP_CREATE_SITE\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="install-path" layer="e2e" timeout={900000} render={false} reason="Live regression for the install, ownership, native router TLS, upload, and database steps">
+    <Step name="scaffold">
+      <Run command="lando init --recipe lamp --name=typo3-demo --answer=webroot=public --yes" />
+      <Run command={`lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json`} />
+      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
+      <Run command={`lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'`} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="install">
+      <Run command={`lando create-project typo3/cms-base-distribution "^14"`} />
+      <Verify command="lando exec appserver -- test -f /app/vendor/bin/typo3" />
+    </Step>
+    <Step name="setup">
+      <Run command="lando typo3 setup --driver=mysqli --host=database --port=3306 --dbname=typo3-demo --username=lando --password=lando --admin-username=admin --admin-user-password=Aa1-typo3-e2e-only --admin-email=admin@example.com --project-name=TYPO3 --server-type=apache --force -n" />
+      <Verify command="lando exec appserver -- test -f /app/public/.htaccess" />
+      <Verify command="lando exec appserver -- printenv TYPO3_SETUP_CREATE_SITE" expect={{ stdout: { regex: "^https://typo3-demo\\.lndo\\.site(:\\d+)?/?\\s*$" } }} />
+      <Run command={`lando exec appserver -- sed -i "s|^base: .*|base: '%env(TYPO3_SETUP_CREATE_SITE)%'|" config/sites/main/config.yaml`} />
+      <Verify command="lando exec appserver -- grep -c TYPO3_SETUP_CREATE_SITE config/sites/main/config.yaml" expect={{ stdout: { regex: "^1\\s*$" } }} />
+      <Run command="lando typo3 cache:flush" />
+    </Step>
+    <Step name="ownership">
+      <Verify command={`lando exec appserver -- sh -c 'test "$(stat -c %u config/system/settings.php)" = "$(stat -c %u .lando.yml)" && test "$(stat -c %u var)" = "$(stat -c %u .lando.yml)"'`} />
+    </Step>
+    <Step name="tools">
+      <Verify command="lando typo3 --version" expect={{ stdout: { regex: "TYPO3 CMS 14\\." } }} />
+      <Verify command="lando typo3 site:list" expect={{ stdout: { regex: "https://typo3-demo\\.lndo\\.site" } }} />
+      <Verify command={`lando mariadb -e "SELECT username FROM be_users;"`} expect={{ stdout: { regex: "admin" } }} />
+    </Step>
+    <Step name="router-tls">
+      <Verify command={`lando exec appserver -- sh -c 'curl -fsS --connect-to ::127.0.0.1:443 --cacert "$LANDO_SERVICE_CERT" "$TYPO3_SETUP_CREATE_SITE"'`} expect={{ stdout: { regex: "Welcome to your default website" } }} />
+    </Step>
+    <Step name="upload-directory">
+      <Run command="lando exec appserver -- cp public/index.php public/fileadmin/probe.php" />
+      <Verify command={`lando exec appserver -- curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/fileadmin/probe.php`} expect={{ stdout: { regex: "403" } }} />
+    </Step>
+    <Step name="database">
+      <Verify command="lando db:export typo3.sql.gz --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:import typo3.sql.gz --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:snapshot --label before-update --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+      <Verify command="lando db:restore before-update --yes --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Destroy the app
+
+```sh
+lando destroy --keep-data
+```
+
+This removes containers and networks. Without `--keep-data`, Lando also deletes the app's named data volumes, including any databases stored there.
+
+## Next
+
+- [Change a LAMP stack after init](./lamp-stack-variants.mdx)
+- [Add PHP](../services/php.mdx) for `uploadDirs` and `allowOverride`
+- [Who owns your app files](../services/file-ownership.mdx)
+- [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)

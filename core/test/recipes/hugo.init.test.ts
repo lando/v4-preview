@@ -22,9 +22,7 @@ const fixture = async () => {
     userDataRoot: journalRoot,
     name: "hugo-probe",
     recipe: "hugo",
-    full: false,
     nonInteractive: true,
-    runPostInit: false,
   };
 };
 
@@ -67,10 +65,10 @@ test("init writes a complete theme-free Hugo site beside the Landofile", async (
     services: {
       builder: {
         build: { artifact: [...HUGO_BUILD_ARTIFACT] },
-        command: "hugo server --bind 0.0.0.0 --port 1313",
+        command: "hugo server --bind 0.0.0.0 --port {{ service.port }}",
       },
     },
-    tooling: { hugo: { cmds: ["hugo"] }, npm: { cmds: ["npm"] } },
+    tooling: { hugo: { cmds: ["hugo"] } },
   });
 });
 
@@ -108,7 +106,7 @@ test("init refuses an existing Landofile before writing site assets", async () =
   const result = initApp(request);
 
   // Then the transaction refuses, preserving the app and writing no scaffold.
-  expect(result).rejects.toMatchObject({ _tag: "InitTargetExistsError" });
+  await expect(result).rejects.toMatchObject({ _tag: "InitTargetExistsError" });
   expect(await Bun.file(join(request.destination, ".lando.yml")).text()).toBe("name: existing\nruntime: 4\n");
   expect(await Bun.file(join(request.destination, "content/posts/first.md")).text()).toBe(
     "Existing content\n",

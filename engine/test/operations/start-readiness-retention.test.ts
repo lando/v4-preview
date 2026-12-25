@@ -15,7 +15,12 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import { TestFileSyncEngine, TestRouterService } from "@lando/sdk/test";
+import {
+  TestFileSyncEngine,
+  TestRouterService,
+  makeAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
 import * as composition from "../../src/composition.ts";
 import { readJournal } from "../../src/operations/accelerated-start-journal.ts";
@@ -34,7 +39,7 @@ import { failureOf } from "../subsystems/healthcheck/support.ts";
 import { acceleratedPlan } from "./accelerated-start-recovery-support.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const routedPlan: AppPlan = {
+const routedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
   routes: [
     {
@@ -46,7 +51,8 @@ const routedPlan: AppPlan = {
       backend: { service: web.name, protocol: "http", port: 3000 },
     },
   ],
-};
+  primaryService: plan.primaryService,
+});
 
 const phases = ["apply", "dependency-gate", "app-build", "routes", "gpg-home", "readiness"] as const;
 for (const phase of phases) {
@@ -195,8 +201,13 @@ for (const phase of phases) {
         };
         return (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session));
       });
-      const barrier = spyOn(readiness, "waitForServiceReadiness").mockImplementation(() =>
-        phase === "readiness" ? gate(errors.readiness) : Effect.succeed([]),
+      const globalReadiness = readiness.waitForServiceReadiness;
+      const barrier = spyOn(readiness, "waitForServiceReadiness").mockImplementation((input) =>
+        input.plan.id === "global"
+          ? globalReadiness(input)
+          : phase === "readiness"
+            ? gate(errors.readiness)
+            : Effect.succeed([]),
       );
       try {
         const operation = startApp(
@@ -205,29 +216,35 @@ for (const phase of phases) {
             plan: planned,
             root: planned.root,
             app,
-            landofile: literalTestLandofile({
-              name: planned.name,
-              services: {},
-              sshAgent: { sidecar: false },
-              gpgAgent: { forward: true },
-            }),
+            landofile: literalTestLandofile(
+              {
+                name: planned.name,
+                services: {},
+                sshAgent: { sidecar: false },
+                gpgAgent: { forward: true },
+              },
+              planned.root,
+            ),
           },
           { scope },
         ).pipe(
-          Effect.provideService(RuntimeProviderRegistry, {
-            ...harness.runtimeProviderRegistry,
-            select: () =>
-              Effect.succeed({
-                ...provider,
-                capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
-                exec: () =>
-                  phase === "gpg-home" && outcome === "interrupt"
-                    ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-                    : Effect.succeed({ exitCode: phase === "gpg-home" ? 1 : 0, stdout: "", stderr: "" }),
-              }),
-          }),
+          Effect.provideService(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              base: harness.runtimeProviderRegistry,
+              select: () =>
+                Effect.succeed({
+                  ...provider,
+                  capabilities: { ...provider.capabilities, agentSocket: { delivery: "bind-directory" } },
+                  exec: () =>
+                    phase === "gpg-home" && outcome === "interrupt"
+                      ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                      : Effect.succeed({ exitCode: phase === "gpg-home" ? 1 : 0, stdout: "", stderr: "" }),
+                }),
+            }),
+          ),
           Effect.provideService(BuildOrchestrator, {
-            build: (plan) => Effect.succeed(plan),
+            build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
             buildApp: () => (phase === "app-build" ? gate(errors["app-build"]) : Effect.void),
           }),
           Effect.provideService(ProcessRunner, {
@@ -237,13 +254,14 @@ for (const phase of phases) {
           }),
           Effect.provideService(RouterService, {
             ...TestRouterService,
-            applyRoutes: (routes, app) =>
-              phase === "routes" ? gate(errors.routes) : TestRouterService.applyRoutes(routes, app),
+            applyRoutes: (routes, owner) =>
+              phase === "routes" ? gate(errors.routes) : TestRouterService.applyRoutes(routes, owner),
             removeRoutes: () =>
               Effect.sync(() => {
                 cleanup.push("remove-routes");
               }),
           }),
+          Effect.provide(approvedAgentFixture(planned.root)),
           Effect.provide(harness.layer),
         );
         const fiber = Effect.runFork(operation);
@@ -269,10 +287,13 @@ for (const phase of phases) {
         expect(byTag(harness.events, "post-app-start")).toEqual([]);
         expect(cleanup).toEqual([]);
         const journal = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
-        expect(journal.pending?.phase).toBe(
-          phase === "apply" || phase === "dependency-gate" ? "apply-intent" : "completed",
-        );
-        expect(journal.pending?.sessions).toMatchObject([{ name: "web/app-mount" }]);
+        if (phase === "apply" || phase === "dependency-gate") {
+          expect(journal.pending?.phase).toBe("apply-intent");
+          expect(journal.pending?.sessions).toMatchObject([{ name: "web/app-mount" }]);
+        } else {
+          // The provider applied the plan, so completing the attempt removed its journal.
+          expect(journal.pending).toBeNull();
+        }
         await Effect.runPromise(Scope.close(scope, Exit.void));
         expect(cleanup.sort()).toEqual(["gpg", "host-proxy", "ssh"]);
       } finally {
@@ -310,12 +331,10 @@ test.each(["restart", "rebuild"] as const)(
           app: plan.id,
           service: target.service,
           providerId: plan.provider,
-          status: applied ? "stopped" : "running",
+          ...(applied ? { status: "exited" as const, exitCode: 17 } : { status: "running" as const }),
           publications: { status: "unknown" },
-          state: applied ? "stopped" : "running",
           containerId: "container",
           lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
-          exitCode: 17,
         }),
     });
     const target = {
@@ -329,4 +348,6 @@ test.each(["restart", "rebuild"] as const)(
     expect(cleanupAfterApply).toBe(0);
   },
 );
+
+import { approvedAgentFixture } from "../_support/project-agent-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";

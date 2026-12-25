@@ -1,18 +1,19 @@
-import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
-
 import { MessageErrorEvent, MessageInfoEvent, MessageWarnEvent } from "@lando/sdk/events";
 import {
+  RENDERER_CAPABILITIES_COLOR,
   RENDERER_CAPABILITIES_NONE,
-  RENDERER_CAPABILITIES_VERBOSE_TTY,
   type RendererCapabilities,
   renderJsonLine,
   renderPlainLine,
   renderVerboseLine,
+  streamStyle,
 } from "@lando/sdk/renderer";
 import { EventService, type LandoEvent, Renderer } from "@lando/sdk/services";
+import { DateTime, Effect, Fiber, Layer, Option, Queue } from "effect";
 
 import { type RendererIO, type RendererNarrationIO, withStdioTerminalNewlines } from "./io.ts";
 import { waitForRendererOutput } from "./output-drain.ts";
+import { formatPlainDocument } from "./ui.ts";
 
 type LineFormatter = (event: LandoEvent) => string | null;
 
@@ -116,17 +117,27 @@ const makeMessageContract = (formatter: LineFormatter, io: RendererNarrationIO) 
  * or newline injection), unlike `message.*`. Carries already-formatted command
  * results (stdout) and process-level failure diagnostics (stderr).
  */
-const makeOutputChannel = (io: RendererIO) => ({
-  stdout: (chunk: string | Uint8Array): Effect.Effect<void> =>
-    Effect.sync(() => io.writeStdout(chunk)).pipe(Effect.andThen(waitForRendererOutput(io, "stdout"))),
-  stderr: (chunk: string | Uint8Array): Effect.Effect<void> =>
-    Effect.sync(() => io.writeStderr(chunk)).pipe(Effect.andThen(waitForRendererOutput(io, "stderr"))),
-});
-
-const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities => {
-  if (id === "verbose" && io.isTTY === true) return RENDERER_CAPABILITIES_VERBOSE_TTY;
-  return RENDERER_CAPABILITIES_NONE;
+const makeOutputChannel = (io: RendererIO): Renderer["Service"]["output"] => {
+  const stdout = (chunk: string | Uint8Array): Effect.Effect<void> =>
+    Effect.sync(() => io.writeStdout(chunk)).pipe(Effect.andThen(waitForRendererOutput(io, "stdout")));
+  const stderr = (chunk: string | Uint8Array): Effect.Effect<void> =>
+    Effect.sync(() => io.writeStderr(chunk)).pipe(Effect.andThen(waitForRendererOutput(io, "stderr")));
+  return {
+    stdout,
+    stderr,
+    document: (doc, options) => {
+      const body = options?.plain ?? formatPlainDocument(doc);
+      if (body.length === 0) return Effect.void;
+      const rendered = body.endsWith("\n") ? body : `${body}\n`;
+      return options?.channel === "stderr" ? stderr(rendered) : stdout(rendered);
+    },
+  };
 };
+
+const capabilitiesForFallback = (id: "plain" | "json" | "verbose", io: RendererIO): RendererCapabilities =>
+  id === "verbose" && streamStyle(io.isTTY === true, io.colorMode).color
+    ? RENDERER_CAPABILITIES_COLOR
+    : RENDERER_CAPABILITIES_NONE;
 
 export const makePlainRenderer = (io: RendererIO) =>
   Renderer.of({

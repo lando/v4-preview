@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Option, Schema } from "effect";
-
 import { AppFeatureSelectorMatchedNothingError, PhpMyAdminHostsCredsError } from "@lando/sdk/errors";
 import {
   type Environment,
@@ -16,6 +14,7 @@ import type {
   AppFeatureServiceView,
   ServiceType,
 } from "@lando/sdk/services";
+import { Cause, Effect, Option, Schema } from "effect";
 
 import { mariadbServiceType } from "../src/services/mariadb.ts";
 import { mysqlServiceType } from "../src/services/mysql.ts";
@@ -83,9 +82,11 @@ const unusedMutators = {
   setCerts: () => undefined,
   setEntrypoint: () => undefined,
   setCommand: () => undefined,
+  setInit: () => undefined,
   setArtifact: () => undefined,
   setUser: () => undefined,
   setWorkingDirectory: () => undefined,
+  setDocumentRoot: () => undefined,
 } satisfies Omit<AppFeatureServiceMutators, "service" | "addEnv" | "addDependency">;
 
 type WireCapture = {
@@ -171,13 +172,14 @@ const applyWire = (views: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/myapp",
     config: {},
     selected: views,
-    forEachSelected: (mutate) => {
-      for (const view of views) mutate(mutatorsFor(view));
+    forEachMutable: (mutate) => {
+      for (const view of views) if (view.serviceType === "phpmyadmin") mutate(mutatorsFor(view));
     },
     select: (name) => {
       const view = views.find((candidate) => candidate.serviceName === name);
       return view === undefined ? undefined : mutatorsFor(view);
     },
+    addClonedService: () => undefined,
   };
 
   return { context, captures };
@@ -195,7 +197,7 @@ const expectHostsCredsFailure = (result: Awaited<ReturnType<typeof Effect.runPro
   expect(error).toBeInstanceOf(PhpMyAdminHostsCredsError);
   if (!(error instanceof PhpMyAdminHostsCredsError)) return;
   expect(error._tag).toBe("PhpMyAdminHostsCredsError");
-  expect(error.remediation).toContain("creds:");
+  expect(error.remediation).toMatch(/creds\.(user|password)/);
 };
 
 describe("phpmyadmin ServiceType", () => {
@@ -213,16 +215,17 @@ describe("phpmyadmin ServiceType", () => {
         expect(plan.type).toBe("phpmyadmin");
         expect(plan.artifact).toEqual({ kind: "ref", ref: image });
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 80, protocol: "http", name: "pma", primary: true },
+          { kind: "internal", port: 80, protocol: "http", name: "pma", primary: true },
         ]);
         expect(plan.healthcheck).toEqual({
-          kind: "command",
-          command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/80"],
+          kind: "tcp",
+          target: { port: 80, transport: "tcp", names: [], primary: false },
           intervalSeconds: 10,
           timeoutSeconds: 5,
           retries: 5,
           startPeriodSeconds: 20,
         });
+        expect(plan.environment?.UPLOAD_LIMIT).toBe("512M");
         expect(plan.environment?.PMA_HOST).toBeUndefined();
         expect(plan.environment?.PMA_HOSTS).toBeUndefined();
       });
@@ -238,7 +241,7 @@ describe("phpmyadmin ServiceType", () => {
 
         expect(resolution.normalizedConfig.environment?.PMA_HOSTS).toBeUndefined();
         expect(resolution.normalizedConfig.environment?.PMA_HOST).toBeUndefined();
-        expect(resolution.normalizedConfig.dependsOn).toBeUndefined();
+        expect(resolution.normalizedConfig.depends_on).toBeUndefined();
       });
 
       test("preserves authored routes", async () => {
@@ -259,13 +262,22 @@ describe("phpmyadmin ServiceType", () => {
 
         expect(plan.artifact).toEqual({ kind: "ref", ref: "phpmyadmin:custom" });
         expect(plan.endpoints).toEqual([
-          { _tag: "internal", port: 8080, protocol: "http", name: "pma", primary: true },
+          { kind: "internal", port: 8080, protocol: "http", name: "pma", primary: true },
         ]);
         expect(plan.command).toEqual(["apache2-foreground"]);
         expect(plan.user).toBe("1000:1000");
       });
     });
   }
+
+  test.each(["1G", ""])("keeps an authored UPLOAD_LIMIT of %p", async (uploadLimit) => {
+    const plan = await planPhpMyAdminService(phpmyadminServiceType, {
+      type: "phpmyadmin",
+      environment: { UPLOAD_LIMIT: uploadLimit },
+    });
+
+    expect(plan.environment?.UPLOAD_LIMIT).toBe(uploadLimit);
+  });
 
   test("declares supported versions and artifacts", () => {
     expect(phpmyadminServiceType.versions).toEqual(["5", "latest"]);
@@ -521,6 +533,47 @@ describe("phpMyAdmin AppFeature", () => {
     expectHostsCredsFailure(result);
   });
 
+  test("overlays an authored password on credentials agreed by the selected siblings", async () => {
+    const { context, captures } = applyWire([
+      viewOf({
+        serviceName: "pma",
+        serviceType: "phpmyadmin",
+        hosts: "database",
+        creds: { password: "authored-pass" },
+      }),
+      viewOf({
+        serviceName: "database",
+        serviceType: "mysql",
+        creds: { user: "alice", password: "sibling-pass", database: "app" },
+      }),
+    ]);
+
+    await Effect.runPromise(phpMyAdminWireFeature.apply(context));
+
+    expect(captures.get("pma")?.env).toMatchObject({
+      PMA_USER: "alice",
+      PMA_PASSWORD: "authored-pass",
+    });
+  });
+
+  test("names the missing member when an authored block cannot cover an external host", async () => {
+    const { result } = await applyWireExit([
+      viewOf({
+        serviceName: "pma",
+        serviceType: "phpmyadmin",
+        hosts: "remote.example.com",
+        creds: { user: "pmauser" },
+      }),
+    ]);
+
+    expect(result._tag).toBe("Failure");
+    if (result._tag !== "Failure") return;
+    const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
+    expect(error).toBeInstanceOf(PhpMyAdminHostsCredsError);
+    if (!(error instanceof PhpMyAdminHostsCredsError)) return;
+    expect(error.remediation).toContain("creds.password");
+  });
+
   test("uses phpmyadmin creds when hosts is unmatched", async () => {
     const { context, captures } = applyWire([
       viewOf({
@@ -558,5 +611,22 @@ describe("phpMyAdmin AppFeature", () => {
     expect(error._tag).toBe("SelectorMatchedNothing");
     expect(error.remediation).toContain("hosts:");
     expect(error.remediation).toContain("mysql");
+  });
+
+  describe("phpmyadmin credential applicability", () => {
+    test.each([
+      ["database", { database: "app" }],
+      ["rootPassword", { rootPassword: "root-secret" }],
+    ] as const)(
+      "rejects creds.%s because phpMyAdmin signs in with user and password",
+      async (member, creds) => {
+        await expect(
+          resolvePhpMyAdminService(phpmyadminServiceType, { type: "phpmyadmin", creds }),
+        ).rejects.toMatchObject({
+          _tag: "ServiceTypeError",
+          issues: [expect.objectContaining({ path: ["creds", member] })],
+        });
+      },
+    );
   });
 });

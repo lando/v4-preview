@@ -1,25 +1,26 @@
-import { Struct } from "effect";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { GlobalConfig } from "./config.ts";
 
 // Effective public config, explicitly selected so new loader state stays private.
 export const GlobalConfigView = Schema.toType(
   Schema.Struct(
     Struct.pick(GlobalConfig.fields, [
+      "debugger",
       "userDataRoot",
       "userConfRoot",
       "userCacheRoot",
       "systemPluginRoot",
       "defaultProviderId",
+      "defaultFileSyncEngine",
       "defaultRouterService",
       "sshAgent",
       "gpgAgent",
       "defaultSecretStore",
-      "appEnv",
-      "appLabels",
+      "serviceDefaults",
       "telemetry",
       "renderer",
       "logLevel",
+      "color",
       "allowLoadOutsideRoot",
       "loadMaxFileBytes",
       "loadMaxFilesPerExpression",
@@ -29,8 +30,10 @@ export const GlobalConfigView = Schema.toType(
       "router",
       "scanner",
       "mcp",
+      "hostProxy",
       "agentEnv",
       "notify",
+      "commandAliases",
       "events",
       "hostEvents",
       "tracing",

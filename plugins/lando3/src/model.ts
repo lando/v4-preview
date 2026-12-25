@@ -27,6 +27,7 @@ export const Lando3Scanner = open({
 });
 export const Lando3Healthcheck = open({
   command: optional(TextOrList),
+  cmd: optional(TextOrList),
   user: optional(Text),
   retry: optional(Schema.Number),
   delay: optional(Schema.Number),
@@ -51,6 +52,7 @@ const api3 = {
   scanner,
   ssl: optional(Schema.Union([Schema.Boolean, Port])),
   sslExpose: optional(Schema.Boolean),
+  sport: optional(Port),
   app_mount: optional(Toggle),
   moreHttpPorts: optional(Schema.Array(Port)),
   meUser: optional(Text),
@@ -83,6 +85,7 @@ export const Lando3Api3CatalogService = open({
   authentication: optional(Text),
   port: optional(Port),
   command: optional(TextOrList),
+  user: optional(Text),
   globals: optional(Bag),
   password: optional(Text),
   persist: optional(Schema.Boolean),
@@ -105,7 +108,6 @@ export const Lando3Api3RawService = open({
   services: optional(Bag),
   user: optional(Text),
   scriptsDir: optional(Text),
-  sport: optional(Port),
   healthcheck,
   volumes: optional(Bag),
   networks: optional(Bag),
@@ -121,12 +123,17 @@ const Mount = open({
   type: optional(Text),
   owner: optional(Text),
   permissions: optional(Port),
+  perms: optional(Port),
   user: optional(Text),
   group: optional(Text),
   content: optional(Text),
   contents: optional(Text),
-  includes: optional(Strings),
-  excludes: optional(Strings),
+  include: optional(TextOrList),
+  exclude: optional(TextOrList),
+  includes: optional(TextOrList),
+  excludes: optional(TextOrList),
+  read_only: optional(Schema.Boolean),
+  readOnly: optional(Schema.Boolean),
   scope: optional(Text),
   instructions: optional(Schema.Union([TextOrList, Schema.Array(Bag)])),
 });
@@ -158,9 +165,11 @@ export const Lando3Api4Service = open({
   primary: optional(Schema.Boolean),
   image: optional(Schema.Union([Text, Lando3Image])),
   mounts: optional(Mounts),
+  mount: optional(Mounts),
   storage: optional(Mounts),
   "persistent-storage": optional(Mounts),
   appMount: optional(Schema.Union([Toggle, Mount])),
+  appmount: optional(Schema.Union([Toggle, Mount])),
   "app-mount": optional(Schema.Union([Toggle, Mount])),
   certs: optional(Schema.Union([Toggle, open({ cert: optional(Text), key: optional(Text) })])),
   security: optional(
@@ -322,13 +331,13 @@ export const decodeLando3Landofile = (value: unknown): Lando3DecodeResult => {
     ancestors.add(node);
     const ast = structuralAst(shape, node);
     if (Array.isArray(node)) {
-      node.forEach((item: unknown, index) =>
+      node.forEach((item: unknown, index) => {
         visit(
           item,
           [...path, index],
           ast?._tag === "Arrays" ? (ast.elements[index] ?? ast.rest[0]) : undefined,
-        ),
-      );
+        );
+      });
     } else if (Predicate.isObject(node) && !isLegacyTagged(node)) {
       const selected =
         path.length === 2 && path[0] === "services" && shape !== undefined ? serviceAst(node) : ast;

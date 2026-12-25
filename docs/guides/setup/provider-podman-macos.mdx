@@ -3,12 +3,12 @@ id: provider-podman-macos
 provider: test
 platforms: [darwin]
 timeout: 120000
-tags: [beta, docs, provider-podman, setup, macos, podman-desktop]
+tags: [docs, provider-podman, setup, macos, podman-desktop]
 ---
 
 # Use Podman Desktop on macOS
 
-Download the macOS binary for your architecture from a `v4.0.0-dev.N` [GitHub prerelease](../install/github-releases.mdx), then [put it on PATH](../install/path-and-setup.mdx). System Podman is an opt-in provider; setup does not install it for you.
+Install Lando with the [POSIX installer](../install/posix-installer.mdx), or download the macOS binary for your architecture from a [GitHub release](../install/github-releases.mdx) and [put it on PATH](../install/path-and-setup.mdx). System Podman is an opt-in provider; setup does not install it for you.
 
 Start your existing Podman Desktop machine before running:
 
@@ -27,6 +27,8 @@ LANDO_PODMAN_MACHINE=podman-machine-default-root
 ```
 
 Bind mounts are VM-mediated on macOS Podman Desktop, so `bindMountPerformance` reports `slow`.
+
+A Podman machine on macOS can't publish ports 80 and 443 on the default address, `127.0.0.1`, so setup can offer to install a port forwarder that needs no administrator access. Without it, Lando falls back to the next free ports, usually 8080 and 8443. Run `lando info` from the app directory for the URLs. See [Serve ports 80 and 443 on macOS](../subsystems/proxy-traefik.mdx#serve-ports-80-and-443-on-macos).
 
 If the machine socket is unreachable, Lando raises `PodmanMachineNotRunningError`. Start the machine from the CLI:
 

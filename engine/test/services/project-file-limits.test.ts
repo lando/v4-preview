@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { Effect, Result, Stream } from "effect";
-
 import { FileSystem } from "@lando/sdk/services";
+import { Effect, Result, Stream } from "effect";
 import { loadServiceTypeProjectFiles } from "../../src/planner/project-files.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 test.each([undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -1, 1.5])(
-  "rejects maxBytes %s before filesystem access",
+  "rejects maxBytes %p before filesystem access",
   async (maxBytes) => {
     // Given a malformed SDK declaration, including an omitted required property.
     const declaration = { path: ".nvmrc", maxBytes: 64 };
@@ -42,7 +41,7 @@ test.each([undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFI
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) {
       expect(result.failure._tag).toBe("LandofileValidationError");
-      expect(result.failure.message).toContain("maxBytes");
+      expect(result.failure.issues[0]?.message).toContain("maxBytes");
     }
     expect(accesses).toEqual([]);
   },
@@ -84,7 +83,7 @@ test.each(["stat", "stream"] as const)("clamps large valid limits at the %s size
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) {
     expect(result.failure._tag).toBe("LandofileValidationError");
-    expect(result.failure.message).toContain("1048576-byte read limit");
+    expect(result.failure.issues[0]?.message).toContain("1048576-byte read limit");
   }
   expect(reads).toBe(check === "stat" ? 0 : 1);
 });

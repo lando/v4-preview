@@ -1,12 +1,23 @@
 import { expect, spyOn, test } from "bun:test";
 import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { AppPlan } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import * as composition from "../../src/composition.ts";
-import { withStartedHostProxy } from "../../src/operations/start-host-proxy.ts";
+import { rebuildApp } from "../../src/operations/rebuild.ts";
+import { startApp } from "../../src/operations/start.ts";
+import { projectHostProxyOverlay, withStartedHostProxy } from "../../src/operations/start-host-proxy.ts";
+import {
+  HOST_PROXY_SOCKET_NAME,
+  hostProxyContainerDirectory,
+  hostProxyContainerGeneration,
+} from "../../src/subsystems/host-proxy/run-directory.ts";
 import type { HostProxyRunLandoSession } from "../../src/subsystems/host-proxy/transport.ts";
 import * as worker from "../../src/subsystems/host-proxy/worker.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import { writeHostProxyWorker } from "./start-worker-retirement-support.ts";
 
 const selected = {
   ...plan,
@@ -32,7 +43,7 @@ for (const lifetime of ["detached", "managed", "failure", "interrupted"] as cons
       sessionId: "proxy-session",
       token: "token",
       controlToken: "control-token",
-      socketPath: "/relay/proxy.sock",
+      socketPath: "/relay/container/sock",
       shimPath: "/relay/shim",
       transport: "unix-socket",
       closed: Promise.resolve(),
@@ -80,7 +91,7 @@ for (const lifetime of ["detached", "managed", "failure", "interrupted"] as cons
       const closedBeforeScope = closed;
       await Effect.runPromise(Scope.close(scope, Exit.void));
       // Then
-      expect(socket).toBe("/run/lando/host-proxy.sock");
+      expect(socket).toBe("/run/lando/host-proxy/sock");
       expect(closedBeforeScope).toBe(0);
       expect(closed).toBe(lifetime === "detached" ? 0 : 1);
       switch (lifetime) {
@@ -127,7 +138,7 @@ for (const reused of [false, true]) {
           sessionId: "proxy-session",
           token: "token",
           controlToken: "control-token",
-          socketPath: "/relay/proxy.sock",
+          socketPath: "/relay/container/sock",
           shimPath: "/relay/shim",
           transport: "unix-socket",
           reused,
@@ -164,3 +175,123 @@ for (const reused of [false, true]) {
     });
   }
 }
+
+test("a whole-app start retires a host-proxy worker the desired plan no longer needs", async () => {
+  // Given an app whose plan has no host-proxy service and its recorded worker.
+  const harness = makeHarness();
+  const recordPath = await writeHostProxyWorker(harness, app);
+  try {
+    expect(await Bun.file(recordPath).exists()).toBe(true);
+    // When the whole app starts.
+    await Effect.runPromise(startApp({}, { plan, root: plan.root, app }).pipe(Effect.provide(harness.layer)));
+    // Then the recorded worker and its run-directory state are gone.
+    expect(await Bun.file(recordPath).exists()).toBe(false);
+  } finally {
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("a whole-app start keeps the host-proxy worker a needed service still uses", async () => {
+  // Given a plan with a host-proxy service and its recorded worker.
+  const harness = makeHarness();
+  const recordPath = await writeHostProxyWorker(harness, app);
+  const session: HostProxyRunLandoSession = {
+    appId: selected.id,
+    sessionId: "proxy-session",
+    token: "token",
+    controlToken: "control-token",
+    socketPath: "/relay/container/sock",
+    shimPath: "/relay/shim",
+    transport: "unix-socket",
+    closed: Promise.resolve(),
+    close: async () => undefined,
+  };
+  const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
+    Effect.succeed(stubContainerHelper("/shim")),
+  );
+  const spawn = spyOn(worker, "startDetachedHostProxyWorker").mockImplementation((options) =>
+    (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session)),
+  );
+  try {
+    // When the whole app starts.
+    await Effect.runPromise(
+      startApp({}, { plan: selected, root: selected.root, app }).pipe(Effect.provide(harness.layer)),
+    );
+    // Then the worker is acquired and its recorded state is retained.
+    expect(spawn.mock.calls).toHaveLength(1);
+    expect(await Bun.file(recordPath).exists()).toBe(true);
+  } finally {
+    prepare.mockRestore();
+    spawn.mockRestore();
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("a selected rebuild leaves the host-proxy worker alone", async () => {
+  // Given an app whose selected plan has no host-proxy service and its recorded worker.
+  const harness = makeHarness();
+  const recordPath = await writeHostProxyWorker(harness, app);
+  try {
+    // When only the ordinary service is rebuilt.
+    await Effect.runPromise(
+      rebuildApp({ services: [web.name] }, { plan, root: plan.root, app }).pipe(
+        Effect.provide(harness.layer),
+      ),
+    );
+    // Then the unselected services' worker is still recorded for a later whole-app start.
+    expect(await Bun.file(recordPath).exists()).toBe(true);
+  } finally {
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("a preview finds the host-proxy contract that the next local session gives", async () => {
+  const harness = makeHarness();
+  const provider = await Effect.runPromise(harness.runtimeProviderRegistry.select());
+  const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(harness.layer)));
+  const runDir = paths.hostProxyRunDir(app.id, app.root);
+  const local = {
+    shimPath: join(runDir, "lando"),
+    socketPath: join(hostProxyContainerDirectory(runDir), HOST_PROXY_SOCKET_NAME),
+  };
+  const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
+    Effect.succeed(stubContainerHelper("/shim")),
+  );
+  const spawn = spyOn(worker, "startDetachedHostProxyWorker").mockImplementation((options) =>
+    Effect.promise(async () => ({
+      appId: selected.id,
+      sessionId: "next-session",
+      token: "token",
+      controlToken: "control-token",
+      transport: "unix-socket" as const,
+      ...local,
+      containerGeneration: await hostProxyContainerGeneration(runDir),
+      closed: Promise.resolve(),
+      close: () => Promise.resolve(),
+    })).pipe(Effect.tap((session) => options.publish?.(session) ?? Effect.void)),
+  );
+  const project = () =>
+    Effect.runPromise(
+      projectHostProxyOverlay<AppPlan>(selected, app, provider.capabilities).pipe(
+        Effect.provide(harness.layer),
+      ),
+    );
+  try {
+    expect(await project()).toBeUndefined();
+    const record = await writeHostProxyWorker(harness, app, local);
+    expect(await project()).toBeUndefined();
+    const started = await Effect.runPromise(
+      withStartedHostProxy(selected, app, provider.capabilities, {
+        use: (overlaid) => Effect.succeed<AppPlan>(overlaid),
+      }).pipe(Effect.provide(harness.layer)),
+    );
+    expect(await project()).toEqual(started);
+    // A socket bridged from a provider machine is new in every session.
+    await rm(record);
+    await writeHostProxyWorker(harness, app, { ...local, socketPath: "/bridge/one.sock" });
+    expect(await project()).toBeUndefined();
+  } finally {
+    prepare.mockRestore();
+    spawn.mockRestore();
+  }
+});

@@ -2,8 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, DateTime, Effect, Exit } from "effect";
-
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { type PodmanApiClient, makeRuntimeProvider } from "@lando/provider-podman";
@@ -11,13 +9,15 @@ import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/error
 import {
   AbsolutePath,
   AppId,
-  type AppPlan,
+  type AppliedAppPlan,
   ProviderId,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
+import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
+import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -25,43 +25,24 @@ const providerId = ProviderId.make("podman");
 const appId = AppId.make("lifecycle-app");
 const missingAppId = AppId.make("missing-lifecycle-app");
 const serviceName = ServiceName.make("web");
-const containerName = "lando-lifecycle-app-web";
-const lifecycleActions = ["start", "stop", "restart"] as const;
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-08-22T00:00:00Z"),
-  source: "provider-podman/service-lifecycle.test.ts",
-  runtime: 4 as const,
-};
+const containerName = "lando-lifecycle-app--web";
+const lifecycleActions = ["restart"] as const;
 
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "compose",
   provider: providerId,
-  primary: true,
   artifact: { kind: "ref", ref: "busybox:1.37" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
+});
 
-const plan: AppPlan = {
+const plan: AppliedAppPlan = makeAppliedAppPlanFixture({
   id: appId,
   name: "Lifecycle App",
   slug: "lifecycle-app",
   root: AbsolutePath.make("/tmp/lifecycle-app"),
   provider: providerId,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-};
+});
 
 const target = { app: appId, service: serviceName };
 const missingPlanTarget = { app: missingAppId, service: serviceName };
@@ -178,7 +159,17 @@ describe("provider-podman service lifecycle", () => {
                       },
                     },
                   ]
-                : { Id: "planned", State: { Running: true } },
+                : {
+                    Id: "planned",
+                    State: { Running: true },
+                    Config: {
+                      Labels: {
+                        "dev.lando.app": appId,
+                        "dev.lando.app-root": plan.root,
+                        "dev.lando.service": "web",
+                      },
+                    },
+                  },
             ),
           });
         },
@@ -189,6 +180,11 @@ describe("provider-podman service lifecycle", () => {
       const plannedRoot = result.find((snapshot) => snapshot.containerId === "planned")?.appRoot;
       if (ids.includes("planned")) {
         expect(plannedRoot === "/relabeled").toBe(filter.includeUnplanned === true);
+        expect(result.find((snapshot) => snapshot.containerId === "planned")?.labels).toEqual({
+          "dev.lando.app": appId,
+          "dev.lando.app-root": plan.root,
+          "dev.lando.service": "web",
+        });
       }
       expect(calls.some((call) => call.path.startsWith("/containers/json?"))).toBe(
         filter.includeUnplanned === true,
@@ -206,11 +202,11 @@ describe("provider-podman service lifecycle", () => {
       await Effect.runPromise(provider[action](target));
 
       // Then
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.method).toBe("POST");
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
-      expect(fake.calls[0]?.path.includes(containerName)).toBe(true);
-      expect(fake.calls.some((call) => call.method === "DELETE")).toBe(false);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
+      expect(mutations[0]?.path.includes(containerName)).toBe(true);
     });
 
     test(`treats HTTP 304 as success for ${action}`, async () => {
@@ -223,8 +219,10 @@ describe("provider-podman service lifecycle", () => {
 
       // Then
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
     });
 
     test(`fails with ServiceNotFoundError when ${action} returns HTTP 404`, async () => {

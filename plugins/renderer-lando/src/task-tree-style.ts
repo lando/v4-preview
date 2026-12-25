@@ -1,6 +1,6 @@
+import { type TerminalPalette, csi, terminalPalette } from "@lando/renderer/palette";
 import {
   type BodyStyleSegment,
-  csi,
   styleBodyFrame,
   styleBodyFrameSegments,
   styleBottomFrame,
@@ -36,15 +36,13 @@ const isRunningGlyphRow = (line: string): boolean => {
 const isSettledGlyphRow = (line: string): boolean =>
   SETTLED_GLYPHS.some((glyph) => line.startsWith(`│ ${glyph} `));
 
-const selectBodyStyle = (line: string): BodyStyle | undefined => {
+const selectBodyStyle = (line: string, csi: TerminalPalette, cached: boolean): BodyStyle | undefined => {
   if (line.startsWith(`│ ${INFO_MARKER} `)) return DIM_DURATION;
-  if (line.includes("✗")) return { start: csi.red, end: csi.reset };
-  if (line.includes("  cached")) return { start: csi.cyan, end: csi.reset };
-  if (line.includes("  skipped"))
-    return { start: `${csi.dim}${csi.cyan}`, end: `${csi.dimReset}${csi.reset}` };
-  if (line.includes("✓")) return { start: csi.green, end: csi.reset };
+  if (line.startsWith("│ ✗ ")) return { start: csi.red, end: csi.reset };
+  if (line.startsWith("│ – ")) return { start: `${csi.dim}${csi.cyan}`, end: `${csi.dimReset}${csi.reset}` };
+  if (line.startsWith("│ ✓ ")) return { start: cached ? csi.cyan : csi.green, end: csi.reset };
   if (line.startsWith(`│ ${WARNED_MARKER} `)) return { start: csi.amber, end: csi.reset };
-  if (line.includes(PENDING_MARKER)) return { start: csi.amber, end: csi.reset };
+  if (line.startsWith(`│ ${PENDING_MARKER} `)) return { start: csi.amber, end: csi.reset };
   if (line.startsWith("│   ")) return { start: csi.dim, end: `${csi.dimReset}${csi.reset}` };
   if (isRunningGlyphRow(line)) return { start: csi.cyan, end: csi.reset };
   return undefined;
@@ -67,7 +65,11 @@ const completedBodySegments = (content: string, style: BodyStyle): ReadonlyArray
   ];
 };
 
-const runningBodySegments = (content: string, style: BodyStyle): ReadonlyArray<BodyStyleSegment> => {
+const runningBodySegments = (
+  content: string,
+  style: BodyStyle,
+  csi: TerminalPalette,
+): ReadonlyArray<BodyStyleSegment> => {
   if (!content.startsWith(" ")) return [{ text: content, start: style.start, end: style.end }];
   const rest = content.slice(1);
   const glyph = rest[0];
@@ -80,16 +82,21 @@ const runningBodySegments = (content: string, style: BodyStyle): ReadonlyArray<B
   ];
 };
 
-const paintBody = (line: string, style: BodyStyle, settled: boolean): string => {
+const paintBody = (line: string, style: BodyStyle, settled: boolean, csi: TerminalPalette): string => {
   const content = bodyContent(line);
-  const segments = settled ? completedBodySegments(content, style) : runningBodySegments(content, style);
-  return styleBodyFrameSegments(line, segments);
+  const segments = settled ? completedBodySegments(content, style) : runningBodySegments(content, style, csi);
+  return styleBodyFrameSegments(line, segments, csi);
 };
 
-export const styleFrame = (logical: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const styleFrame = (
+  logical: ReadonlyArray<string>,
+  color: boolean,
+  cachedRows?: ReadonlySet<number>,
+): ReadonlyArray<string> => {
+  const csi = terminalPalette(color);
   let rowStyle: BodyStyle | undefined;
   let settledRow = false;
-  return logical.map((line) => {
+  return logical.map((line, index) => {
     if (line.startsWith("╭─")) {
       rowStyle = undefined;
       settledRow = false;
@@ -98,19 +105,19 @@ export const styleFrame = (logical: ReadonlyArray<string>): ReadonlyArray<string
     if (line.startsWith("╰─")) {
       rowStyle = undefined;
       settledRow = false;
-      return styleBottomFrame(line);
+      return styleBottomFrame(line, csi);
     }
-    const selected = selectBodyStyle(line);
+    const selected = selectBodyStyle(line, csi, cachedRows?.has(index) === true);
     if (selected !== undefined) {
       rowStyle = selected;
       settledRow = isSettledGlyphRow(line);
-      return paintBody(line, selected, settledRow);
+      return paintBody(line, selected, settledRow, csi);
     }
     if (line.startsWith("│") && rowStyle !== undefined) {
-      return paintBody(line, rowStyle, settledRow);
+      return paintBody(line, rowStyle, settledRow, csi);
     }
     rowStyle = undefined;
     settledRow = false;
-    return line.startsWith("│") ? styleBodyFrame(line, csi.cyan, csi.reset) : line;
+    return line.startsWith("│") ? styleBodyFrame(line, csi.cyan, csi.reset, csi) : line;
   });
 };

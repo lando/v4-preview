@@ -1,31 +1,26 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-
+import { getAtPath } from "@lando/engine/config-write/dot-path";
+import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
+import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
-import { parseExpressionEither } from "@lando/sdk/expressions";
-import {
-  isBareRecipeReference,
-  renderRecipeSnapshot,
-  validateLandofileRecipeProvenance,
-} from "@lando/sdk/recipes";
+import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-
-import { getAtPath } from "@lando/engine/config-write/dot-path";
-import { parseLandofile } from "@lando/landofile/parser";
-
 import { lookupRecipeSnapshot } from "../../recipes/builtin/snapshots.ts";
+import { CliInvocation } from "../../runtime/invocation-context";
 import type { AppConfigExplainResult, ExplainBlockedReason } from "./app-config-explain-output.ts";
 import {
   CANONICAL_LANDOFILE,
   PROGRAMMATIC_LANDOFILE,
-  applyServiceMap,
-  collectRecipeSites,
   discoverRecipeAnalysisRoot,
   generatedServiceNames,
+  matchesRecipeExpression,
   provenanceWithoutServiceMap,
+  recipePaths,
   renderCurrentValue,
+  renderForDocument,
 } from "./app-config-recipe-analysis.ts";
 
 export {
@@ -38,6 +33,7 @@ export const APP_CONFIG_EXPLAIN_MAX_BYTES = 1_048_576;
 const EXPLAIN_MAX_SERVICES = 128;
 const EXPLAIN_MAX_OPTIONS = 128;
 const EXPLAIN_MAX_SITES_PER_OPTION = 128;
+
 export type { AppConfigExplainResult } from "./app-config-explain-output.ts";
 
 export interface AppConfigExplainOptions {
@@ -131,10 +127,10 @@ const compareAgainstSnapshot = (
     };
   }
 
-  const rendered = renderRecipeSnapshot(snapshot, provenance.options);
+  const rendered = renderForDocument(snapshot, provenance.options, document);
   if (Result.isFailure(rendered)) {
     return {
-      comparison: blocked("render-failed", rendered.failure.message),
+      comparison: blocked("render-failed", rendered.failure),
       takenOver: empty,
       services: [],
     };
@@ -173,17 +169,15 @@ const compareAgainstSnapshot = (
   }
 
   const takenOver = new Map<string, ExplainTakenOverSite[]>();
-  for (const site of collectRecipeSites(rendered.success, filePath)) {
-    const path = applyServiceMap(site.path, serviceMap);
-    const current = getAtPath(document, path);
-    if (typeof current === "string") {
-      const parsed = parseExpressionEither(current, { filePath });
-      if (Result.isSuccess(parsed) && isDeepStrictEqual(parsed.success, site.template)) continue;
-    }
+  const paths = recipePaths(rendered.success, document, serviceMap);
+  for (const site of collectRecipeSites(rendered.success, filePath).sites) {
+    const path = paths.path(site.path);
+    const current = path === undefined ? undefined : getAtPath(document, path);
+    if (matchesRecipeExpression(current, site.template, serviceMap)) continue;
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({
-        path,
+        path: path ?? site.path,
         generatedExpression: site.source,
         currentValue: renderCurrentValue(current),
       });
@@ -260,7 +254,7 @@ const readProvenance = (
 export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* (
   options: AppConfigExplainOptions = {},
 ): Effect.fn.Return<AppConfigExplainResult, AppConfigExplainError, never> {
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = options.cwd ?? (yield* CliInvocation).cwd;
   const discovered = yield* discoverRecipeAnalysisRoot(cwd);
   const { appRoot, dualForm } = discovered;
 
@@ -316,7 +310,7 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
   const { recipe: recipeField, ...authoring } = document;
-  const currentSites = collectRecipeSites(authoring, landofilePath);
+  const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
   const read = readProvenance(recipeField);
 
   const includes = document.includes !== undefined;

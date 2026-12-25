@@ -1,1 +1,6 @@
+# lando-lint: expect-invalid app:config:lint script.front-matter@.
 name: scripts-bad
+tooling:
+  healthy:
+    service: :host
+    cmd: echo healthy-task

@@ -1,0 +1,36 @@
+{
+  "open": "# >>> lando:dotenv >>>",
+  "close": "# <<< lando:dotenv <<<",
+  "cases": [
+    {
+      "name": "seed with trailing newline",
+      "seed": "APP_NAME=Laravel\nAPP_KEY=\n",
+      "stub": "# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n",
+      "expected": "APP_NAME=Laravel\nAPP_KEY=\n\n# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n"
+    },
+    {
+      "name": "seed without trailing newline",
+      "seed": "APP_NAME=Laravel\nAPP_KEY=",
+      "stub": "# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n",
+      "expected": "APP_NAME=Laravel\nAPP_KEY=\n\n# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n"
+    },
+    {
+      "name": "empty seed",
+      "seed": "",
+      "stub": "# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n",
+      "expected": "# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n"
+    },
+    {
+      "name": "CRLF seed",
+      "seed": "APP_NAME=Laravel\r\nAPP_KEY=\r\n",
+      "stub": "# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n",
+      "expected": "APP_NAME=Laravel\r\nAPP_KEY=\r\n\n# >>> lando:dotenv >>>\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\nDB_CONNECTION=mysql\nDB_HOST=database\n# <<< lando:dotenv <<<\n"
+    },
+    {
+      "name": "CRLF stub",
+      "seed": "APP_NAME=Laravel\n",
+      "stub": "# >>> lando:dotenv >>>\r\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\r\nDB_CONNECTION=mysql\r\nDB_HOST=database\r\n# <<< lando:dotenv <<<\r\n",
+      "expected": "APP_NAME=Laravel\n\n# >>> lando:dotenv >>>\r\n# Lando rewrites this block from the app's Landofile on every start. Put your own settings below it; later lines win.\r\nDB_CONNECTION=mysql\r\nDB_HOST=database\r\n# <<< lando:dotenv <<<\r\n"
+    }
+  ]
+}

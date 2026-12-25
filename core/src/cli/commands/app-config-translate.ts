@@ -1,10 +1,14 @@
 import { dirname } from "node:path";
-import type { TransactionOptions } from "@lando/managed-file/transaction";
-import { resolveSecretsRedactor } from "./secrets-redactor";
-
-import { Effect, Option } from "effect";
-
 import {
+  detectConfigTranslators,
+  resolveConfigTranslators,
+  runConfigTranslator,
+} from "@lando/landofile/config-translate";
+import { findDiscoveredLandofilePath, withConsistentRootRead } from "@lando/landofile/service";
+import type { BatchOptions } from "@lando/managed-file/batch";
+import { mapFailures } from "@lando/sdk/command-result";
+import {
+  type ConfigError,
   ConfigTranslateError,
   ConfigTranslateNoTranslatorsError,
   type ConfigTranslatorConflictError,
@@ -15,17 +19,12 @@ import {
   type PluginDescriptorMismatchError,
   type PluginLoadError,
 } from "@lando/sdk/errors";
-import { ConfigTranslateSourceId } from "@lando/sdk/schema";
+import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { ConfigTranslatorRegistry, type ConfigTranslatorShape } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-
-import {
-  detectConfigTranslators,
-  resolveConfigTranslators,
-  runConfigTranslator,
-} from "@lando/landofile/config-translate";
-import { findDiscoveredLandofilePath } from "@lando/landofile/service";
-
+import { Effect, Option } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
+import { invocationSnapshotBoundary } from "./app-config-migrate-write.ts";
 import {
   buildDocumentSetShape,
   lowerV4LayerFragments,
@@ -33,10 +32,15 @@ import {
 } from "./app-config-translate-document-set.ts";
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
+import { maskOutputLayouts } from "./app-config-translate-layout.ts";
+import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
 import { readTranslateDocuments } from "./app-config-translate-read.ts";
+import { resolveSecretsRedactor } from "./secrets-redactor";
+
 export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
+
 import { orderTranslateDiagnostics } from "@lando/engine/planner/home-expectations";
 import { selectTranslator } from "./app-config-translate-selection.ts";
 import {
@@ -45,11 +49,12 @@ import {
   rejectUndiscoveredSources,
 } from "./app-config-translate-sources.ts";
 import { writeTranslateTargets } from "./app-config-translate-write.ts";
+
+export type { AppConfigTranslateFormat, AppConfigTranslateResult } from "./app-config-translate-output.ts";
 export {
   AppConfigTranslateResultSchema,
   renderConfigTranslateResult,
 } from "./app-config-translate-output.ts";
-export type { AppConfigTranslateFormat, AppConfigTranslateResult } from "./app-config-translate-output.ts";
 
 export interface AppConfigTranslateOptions {
   readonly cwd?: string;
@@ -66,11 +71,14 @@ export interface AppConfigTranslateOptions {
    */
   readonly translators?: ReadonlyArray<ConfigTranslatorShape>;
   readonly privateFileAccess?: PrivateFileAccess;
-  readonly transactionCheckpoint?: TransactionOptions["checkpoint"];
+  readonly transactionCheckpoint?: BatchOptions["checkpoint"];
+  /** CLI-only presentation hook; the tagged failure and machine payload stay unchanged. */
+  readonly onWriteBlocked?: (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>) => Effect.Effect<void>;
 }
 
 export type AppConfigTranslateError =
   | LandofileNotFoundError
+  | ConfigError
   | LandofileFormConflictError
   | LandofileParseError
   | NotImplementedError
@@ -121,11 +129,29 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   }
 
   const appRoot = dirname(inputPath);
-  const discovered = yield* discoverSourceFiles(appRoot);
   const explicit = yield* Effect.all((options.files ?? []).map(parseSourceFilePath));
-  yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
-  const paths = orderSourcePaths(discovered);
-  const documents = yield* readTranslateDocuments(appRoot, paths, explicit);
+  const snapshotBoundary = yield* invocationSnapshotBoundary(options.privateFileAccess);
+  const documents = yield* withConsistentRootRead(
+    appRoot,
+    { readOnly: options.write !== true, snapshotBoundary },
+    () =>
+      Effect.gen(function* () {
+        const discovered = yield* discoverSourceFiles(appRoot);
+        yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
+        const paths = orderSourcePaths(discovered);
+        return yield* readTranslateDocuments(appRoot, paths, explicit);
+      }),
+  ).pipe(
+    mapFailures((cause) =>
+      cause._tag === "ConfigTranslateError"
+        ? cause
+        : new ConfigTranslateError({
+            message: `Translation ${cause.phase}/${cause.reason}: ${cause.path}`,
+            cause: cause.cause,
+            remediation: cause.remediation,
+          }),
+    ),
+  );
   const files = documents.map((document) => String(document.sourceId));
 
   if (options.detect === true) {
@@ -181,25 +207,31 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encoded = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : yield* encodeTranslateOutputs(
         { appRoot, inputPath },
-        { outputs, currentLowerV4Fragments, ...(expectations === undefined ? {} : { expectations }) },
+        {
+          outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
+          currentLowerV4Fragments,
+          ...(expectations === undefined ? {} : { expectations }),
+        },
         target.encode,
       );
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: { ...process.env } });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
-  const diagnostics = orderTranslateDiagnostics([...encodingDiagnostics, ...includeDiagnostics], files).map(
-    (diagnostic) => ({
-      ...diagnostic,
-      message: redactor.redactString(diagnostic.message),
-      ...(diagnostic.remediation === undefined
-        ? {}
-        : { remediation: redactor.redactString(diagnostic.remediation) }),
-    }),
-  );
+  const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
+  const diagnostics = orderTranslateDiagnostics(
+    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics],
+    files,
+  ).map((diagnostic) => ({
+    ...diagnostic,
+    message: redactor.redactString(diagnostic.message),
+    ...(diagnostic.remediation === undefined
+      ? {}
+      : { remediation: redactor.redactString(diagnostic.remediation) }),
+  }));
   const targets = encodingDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : encoded.map((result) => result.target);
@@ -232,5 +264,6 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     documents,
     privateFileAccess: options.privateFileAccess,
     transactionCheckpoint: options.transactionCheckpoint,
+    ...(options.onWriteBlocked === undefined ? {} : { onWriteBlocked: options.onWriteBlocked }),
   });
 });

@@ -1,18 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
 import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererOutput from "@lando/renderer/output";
 import * as RendererRuntime from "@lando/renderer/runtime";
-
-import { StreamFrameSink } from "../src/operations/stream-frame-sink";
+import { StreamFrameSink } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 
 const identityRedaction = Layer.succeed(
   RedactionService,
   RedactionService.of({
     ...makeRedactionService(),
-    payloadValues: () => Effect.succeed(() => []),
+    payloadValues: () => Effect.succeed(() => ({ substring: [], wholeToken: [] })),
     forProfile: () => Effect.succeed(createStandaloneRedactor("secrets", { sourceEnv: {} })),
   }),
 );

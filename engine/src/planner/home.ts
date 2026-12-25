@@ -8,13 +8,28 @@
  * the type nor the author names a home for the planned user, no home store is
  * planned rather than guessing a path.
  */
-import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import type { ServiceConfig, ServiceHomePlan, ServicePlan } from "@lando/sdk/schema";
-import { AbsoluteContainerPath, sameImageReference } from "@lando/sdk/schema";
+import type { ServiceConfig, ServiceHomePlan, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
+import { AbsoluteContainerPath, landoServiceHomeStoreName, sameImageReference } from "@lando/sdk/schema";
 import type { ServiceImageIdentity } from "@lando/sdk/services";
 
 import { plannedContainerDestination } from "./storage.ts";
+
+type HomeMountKind = Extract<ServiceHomePlan, { readonly state: "authored" }>["mount"];
+
+/** Providers realize an inline file as a read-only bind. */
+const homeMountKind = (mount: ServicePlan["mounts"][number]): HomeMountKind => {
+  switch (mount.type) {
+    case "bind":
+    case "inline":
+      return "bind";
+    case "volume":
+    case "tmpfs":
+      return mount.type;
+    default:
+      return mount satisfies never;
+  }
+};
 
 /** What planning knows about one service's home before the plan is finalized. */
 export interface ServiceHomeIntent {
@@ -24,7 +39,7 @@ export interface ServiceHomeIntent {
   readonly identity?: ServiceImageIdentity;
   /** Authored `home:` value; `undefined` means enabled with no explicit path. */
   readonly home?: ServiceConfig["home"];
-  /** True when the Landofile supplied the image, so `identity` cannot describe it. */
+  /** True when the effective image is custom, so `identity` cannot describe it. */
   readonly customImage?: boolean;
 }
 
@@ -61,21 +76,21 @@ export const serviceHomeIntent = (input: {
   };
 };
 
+export const homeIntentForArtifact = (
+  intent: ServiceHomeIntent,
+  artifact: ServicePlan["artifact"],
+): ServiceHomeIntent => {
+  const stockImage = intent.identity?.projectUserDefault?.launcherImage;
+  if (stockImage === undefined || (artifact?.kind === "ref" && sameImageReference(stockImage, artifact.ref)))
+    return intent;
+  const { identity: _identity, ...home } = intent;
+  return { ...home, customImage: true };
+};
+
 /** The user principal a home is keyed by: the identity without its `:group`. */
 const userPrincipal = (user: string): string => {
   const separator = user.indexOf(":");
   return separator === -1 ? user : user.slice(0, separator);
-};
-
-export const homeStoreName = (appSlug: string, serviceName: string, principal?: string): string => {
-  const base = `lando-${appSlug}-${serviceName}-home`;
-  if (principal === undefined) return base;
-  const readable = principal
-    .toLowerCase()
-    .replace(/[^a-z0-9_.-]/gu, "-")
-    .replace(/^-+|-+$/gu, "")
-    .slice(0, 32);
-  return `${base}-${readable}-${sha256Hex(`${serviceName}\0${principal}`).slice(0, 8)}`;
 };
 
 /**
@@ -106,18 +121,25 @@ export const resolveHomePath = (input: {
 export const applyServiceHome = (input: {
   readonly servicePlan: ServicePlan;
   readonly serviceName: string;
+  /** Service whose name keys the home store; defaults to `serviceName`. */
+  readonly storeOwner?: string;
   readonly appSlug: string;
   readonly appRoot: string;
   readonly intent: ServiceHomeIntent;
+  /**
+   * The realized project user, whose home a user command runs in. It wins over
+   * the planned process user because the process may still be root (Apache).
+   */
+  readonly projectUser?: ServiceProjectUser;
 }): LandofileValidationError | (ServicePlan & { readonly home: ServiceHomePlan }) => {
-  const user =
-    input.servicePlan.user ?? (input.intent.customImage ? undefined : input.intent.identity?.defaultUser);
+  const commandUser = input.projectUser?.name ?? input.servicePlan.user;
+  const user = commandUser ?? (input.intent.customImage ? undefined : input.intent.identity?.defaultUser);
   const principal = user === undefined ? undefined : userPrincipal(user);
   const knownUser = principal === undefined ? {} : { user: principal };
   const resolved = resolveHomePath({
     serviceName: input.serviceName,
     intent: input.intent,
-    plannedUser: input.servicePlan.user,
+    plannedUser: commandUser,
   });
   if (resolved === undefined)
     return {
@@ -152,11 +174,14 @@ export const applyServiceHome = (input: {
       "home",
       "path",
     ]) === target;
-  const occupied = input.servicePlan.mounts.find((mount) => matches(mount.target))?.type;
+  const occupied = input.servicePlan.mounts.find((mount) => matches(mount.target));
   if (occupied !== undefined)
-    return { ...input.servicePlan, home: { state: "authored", target: homeTarget, mount: occupied } };
+    return {
+      ...input.servicePlan,
+      home: { state: "authored", target: homeTarget, mount: homeMountKind(occupied) },
+    };
 
-  const store = homeStoreName(input.appSlug, input.serviceName, principal);
+  const store = landoServiceHomeStoreName(input.appSlug, input.storeOwner ?? input.serviceName, principal);
 
   return {
     ...input.servicePlan,

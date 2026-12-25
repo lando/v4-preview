@@ -6,9 +6,7 @@
  * native merge directives; the non-native Fragment codec expects wire tags).
  */
 import { dirname, resolve } from "node:path";
-
-import { Effect, Predicate, Result, Schema } from "effect";
-
+import { detectTemplateDirective, renderLandofileTemplate } from "@lando/landofile/template-render";
 import { type LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
 import { decodeLandofileAuthoringLayer, parseLandofile } from "@lando/sdk/landofile";
 import {
@@ -19,7 +17,10 @@ import {
   formatValidationIssueLine,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
+import { landoTemplateEngine } from "@lando/sdk/template";
+import { Effect, Predicate, Result, Schema } from "effect";
 
+import type { MdxNode } from "./guides/mdx.ts";
 import type { GuideLintDiagnostic } from "./lint-guides.ts";
 
 const YAML_FENCE_LANGS = new Set(["yaml", "yml"]);
@@ -27,15 +28,9 @@ const YAML_FENCE_LANGS = new Set(["yaml", "yml"]);
 const LANDOFILE_KEYS = new Set(Object.keys(LandofileShape.schema.fields));
 const SERVICE_KEYS = new Set([...Object.keys(ServiceConfig.fields), "working_dir", "env_file", "depends_on"]);
 const GLOBAL_CONFIG_KEYS = new Set(Object.keys(GlobalConfig.fields));
+const AmbiguousConfig = Schema.Union([LandofileAuthoringFragmentNative, GlobalConfig]);
 
-export type YamlFenceMdxNode = {
-  readonly type: string;
-  readonly value?: unknown;
-  readonly lang?: string | null;
-  readonly meta?: string | null;
-  readonly children?: ReadonlyArray<YamlFenceMdxNode>;
-  readonly position?: { readonly start?: { readonly line?: number; readonly column?: number } };
-};
+export type YamlFenceMdxNode = MdxNode;
 
 const walkAllNodes = (node: YamlFenceMdxNode, visitor: (node: YamlFenceMdxNode) => void): void => {
   visitor(node);
@@ -46,6 +41,7 @@ export type ClassifiedForm =
   | { readonly kind: "full" }
   | { readonly kind: "fragment"; readonly value: unknown }
   | { readonly kind: "global" }
+  | { readonly kind: "ambiguous" }
   | { readonly kind: "skip" };
 
 /**
@@ -72,6 +68,8 @@ export const classifyYamlFenceDocument = (value: unknown): ClassifiedForm => {
   )
     return { kind: "skip" };
   if (Object.hasOwn(value, "name")) return { kind: "full" };
+  if (keys.length > 0 && keys.every((key) => LANDOFILE_KEYS.has(key) && GLOBAL_CONFIG_KEYS.has(key)))
+    return { kind: "ambiguous" };
   if (hasLandofileKey || keys.every((key) => LANDOFILE_KEYS.has(key) || key.startsWith("x-")))
     return { kind: "fragment", value };
   if (
@@ -143,6 +141,9 @@ export const validateClassified = (context: YamlLintContext, value: unknown, for
     case "global":
       decoding = decodeStrict(GlobalConfig, value);
       break;
+    case "ambiguous":
+      decoding = decodeStrict(AmbiguousConfig, value);
+      break;
     case "fragment":
       decoding = decodeStrict(LandofileAuthoringFragmentNative, form.value);
       break;
@@ -168,6 +169,7 @@ export const lintYamlDocument = (options: {
   const { sourcePath, content, cwd, fence, formOverride, code, parseCode, diagnostics } = options;
   const context = { sourcePath, fence, code, diagnostics };
   if (formOverride === undefined && content.trim().length === 0) return;
+  const engineId = detectTemplateDirective(content)?.engineId;
   if (formOverride === undefined) {
     // Project only root block keys, before the restricted parser sees foreign YAML.
     // Values and tags are never parsed or validated by this applicability check.
@@ -177,14 +179,24 @@ export const lintYamlDocument = (options: {
     if (classifyYamlFenceDocument(Object.fromEntries(keys.map((key) => [key, null]))).kind === "skip") return;
   }
 
+  if (engineId === landoTemplateEngine.id) {
+    // Authored template syntax is static; the executable guide checks the rendered YAML.
+    const compiled = Effect.runSync(
+      Effect.result(landoTemplateEngine.compile({ id: sourcePath, source: content })),
+    );
+    if (Result.isFailure(compiled))
+      diagnostics.push(
+        fenceDiagnostic({ ...context, code: parseCode }, compiled.failure.message, compiled.failure),
+      );
+    return;
+  }
+
+  const rendered =
+    engineId === "none"
+      ? renderLandofileTemplate({ filePath: sourcePath, content })
+      : Effect.succeed(content);
   const parsed = Effect.runSync(
-    Effect.result(
-      parseLandofile({
-        file: sourcePath,
-        content,
-        cwd,
-      }),
-    ),
+    Effect.result(Effect.flatMap(rendered, (content) => parseLandofile({ file: sourcePath, content, cwd }))),
   );
   if (Result.isFailure(parsed)) {
     const error = parsed.failure;

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Schema } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -11,62 +9,45 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import { dockerLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
-import { commonContainerLabels } from "../src/plan.ts";
-import { bringUp } from "../src/podman/bring-up.ts";
 import { SERVICE_PUBLISH_PORT_MIN, type ServicePublishProbe } from "../src/service-publish-ports.ts";
+import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
 
 const providerId = ProviderId.make("lando");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 const appId = AppId.make("publish-ports");
 const serviceName = ServiceName.make("web");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-  source: "container-runtime/bring-up-publish-ports.test.ts",
-  runtime: 4 as const,
-};
-const containerName = "lando-publish-ports-web";
+const containerName = "lando-publish-ports--web";
 
 const planWithPublication = (publication: EndpointPublication): AppPlan => {
-  const service: ServicePlan = {
+  const service: ServicePlan = makeServicePlanFixture({
     name: serviceName,
     type: "web",
     provider: providerId,
-    primary: true,
     artifact: { kind: "ref", ref: "nginx:1.27-alpine" },
-    environment: {},
-    mounts: [],
     endpoints: [
       {
-        _tag: "published",
+        kind: "published",
         port: 8080,
         protocol: "http",
         name: "http",
         publication,
       },
     ],
-    routes: [],
-    dependsOn: [],
-    hostAliases: [],
-    metadata,
-    extensions: {},
-  };
-  return {
+  });
+  return makeExecutableAppPlanFixture({
     id: appId,
-    valueModel: 1,
     name: "Publish Ports",
     slug: "publish-ports",
     root: AbsolutePath.make("/tmp/lando-publish-ports"),
     provider: providerId,
     services: { [service.name]: service },
-    routes: [],
     networking: { perAppBridge: { name: "publish-ports-network", driver: "bridge" } },
-    stores: [],
-    fileSync: [],
-    metadata,
-    extensions: {},
-  };
+    primaryService: undefined,
+  });
 };
 
 const inspectBody = (hostPort: string, running: boolean): string =>
@@ -104,6 +85,9 @@ const makeFakeApi = (input: {
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
         calls.push(request);
+        if (request.method === "GET" && request.path.startsWith("/containers/json?")) {
+          return { status: 200, body: "[]" };
+        }
         const containerMatch = request.path.match(/^\/containers\/([^/?]+)(?:\/([^?]+))?/u);
         const name = containerMatch === null ? "" : decodeURIComponent(containerMatch[1] ?? "");
         const action = containerMatch?.[2];
@@ -210,9 +194,7 @@ describe("create-body service publish ports", () => {
     expect(plan.services[serviceName]?.endpoints[0]).toMatchObject({
       publication: { bindAddress: "127.0.0.1" },
     });
-    expect(
-      "hostPort" in (plan.services[serviceName]?.endpoints[0] as { publication: object }).publication,
-    ).toBe(false);
+    expect(plan.services[serviceName]?.endpoints[0]).not.toHaveProperty(["publication", "hostPort"]);
     expect(createHostPort(fake.calls)).toBe(String(SERVICE_PUBLISH_PORT_MIN));
   });
 
@@ -226,10 +208,10 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({ bindAddress: "127.0.0.1" });
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           environment: { LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock" },
           mounts: [
@@ -241,9 +223,10 @@ describe("create-body service publish ports", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(
       bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind: successProbe }),
@@ -253,9 +236,7 @@ describe("create-body service publish ports", () => {
     expect(plan.services[serviceName]?.endpoints[0]).toMatchObject({
       publication: { bindAddress: "127.0.0.1" },
     });
-    expect(
-      "hostPort" in (plan.services[serviceName]?.endpoints[0] as { publication: object }).publication,
-    ).toBe(false);
+    expect(plan.services[serviceName]?.endpoints[0]).not.toHaveProperty(["publication", "hostPort"]);
   });
 
   test("an explicit hostPort is untouched", async () => {
@@ -268,10 +249,10 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({ bindAddress: "127.0.0.1", hostPort: 18_080 });
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
           environment: { LANDO_HOST_PROXY_SOCKET: "/run/lando/host-proxy.sock" },
           mounts: [
@@ -283,9 +264,10 @@ describe("create-body service publish ports", () => {
               realization: "passthrough",
             },
           ],
-        },
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(
       bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind: successProbe }),
@@ -352,15 +334,16 @@ describe("create-body service publish ports", () => {
     const base = planWithPublication({});
     const service = base.services[serviceName];
     if (service === undefined) throw new Error("Test service is missing.");
-    const plan: AppPlan = {
+    const plan: AppPlan = makeAppPlanFixture({
       ...base,
       services: {
-        [serviceName]: {
+        [serviceName]: makeServicePlanFixture({
           ...service,
-          endpoints: [{ _tag: "published", port: 8080, protocol: "udp", publication: {} }],
-        },
+          endpoints: [{ kind: "published", port: 8080, protocol: "udp", publication: {} }],
+        }),
       },
-    };
+      primaryService: base.primaryService,
+    });
 
     await Effect.runPromise(bringUp(plan, { api: fake.api, ctx, platform: "linux", probeBind }));
 
@@ -407,40 +390,6 @@ describe("create-body service publish ports", () => {
     expect(createHostPort(fake.calls, 1)).toBe(String(SERVICE_PUBLISH_PORT_MIN + 1));
     expect(ports[0]).toBe(SERVICE_PUBLISH_PORT_MIN);
     expect(ports).toContain(SERVICE_PUBLISH_PORT_MIN + 1);
-  });
-
-  test("forbidRecreate fails a start bind rejection instead of recreating", async () => {
-    const fake = makeFakeApi({
-      exists: true,
-      running: false,
-      inspectHostPort: "30000",
-      inspectBindingHostPort: "30000",
-      startStatuses: [500],
-      startBodies: ["address already in use"],
-    });
-    const result = await Effect.runPromise(
-      bringUp(planWithPublication({}), {
-        api: fake.api,
-        ctx,
-        platform: "linux",
-        forbidRecreate: true,
-        probeBind: () => Effect.succeed({ kind: "success" }),
-      }).pipe(Effect.result),
-    );
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new TypeError("expected host-port restart to fail");
-    expect(result.failure).toMatchObject({
-      _tag: "ServiceRestartWouldRecreateError",
-      reason: "host-port",
-      service: "web",
-    });
-    expect(result.failure.message).toContain("was stopped and is still down");
-    expect(result.failure.message).toContain("lando rebuild -s web");
-    expect(result.failure.message).not.toContain("would recreate");
-    expect(createCalls(fake.calls)).toEqual([]);
-    expect(
-      fake.calls.filter((call) => call.method === "DELETE" && call.path.startsWith("/containers/")),
-    ).toHaveLength(0);
   });
 
   test("a start bind rejection recreates once and excludes the failed port", async () => {
@@ -490,8 +439,9 @@ describe("create-body service publish ports", () => {
   test.each([false, true])(
     "shared-only Docker start recovery reconnects only the existing container (existing=%s)",
     async (existing) => {
-      const plan: AppPlan = {
-        ...planWithPublication({}),
+      const base = planWithPublication({});
+      const plan: AppPlan = makeExecutableAppPlanFixture({
+        ...base,
         networking: {
           perAppBridge: null,
           sharedNetworkMembership: {
@@ -499,7 +449,8 @@ describe("create-body service publish ports", () => {
             aliases: { [serviceName]: ["web.global.internal"] },
           },
         },
-      };
+        primaryService: base.primaryService,
+      });
       const fake = makeFakeApi({
         plan,
         exists: existing,
@@ -540,8 +491,11 @@ describe("create-body service publish ports", () => {
     },
   );
 
-  test("a pinned start bind rejection does not retry", async () => {
-    const fake = makeFakeApi({ startStatuses: [500], startBodies: ["address already in use"] });
+  test("a pinned start bind rejection reports the occupied port and does not retry", async () => {
+    const fake = makeFakeApi({
+      startStatuses: [500],
+      startBodies: ["listen tcp 127.0.0.1:31500: bind: address already in use"],
+    });
     const result = await Effect.runPromise(
       bringUp(planWithPublication({ hostPort: 31500 }), { api: fake.api, ctx, platform: "linux" }).pipe(
         Effect.result,
@@ -549,10 +503,38 @@ describe("create-body service publish ports", () => {
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ServiceStartError", operation: "bringUp.start" },
+      failure: {
+        _tag: "ServiceStartError",
+        operation: "bringUp.start",
+        publishRefusal: { reason: "occupied", hostPorts: [31500] },
+        remediation: expect.stringMatching(/31500.*\bfree\b.*\bpublish another port\b.*\bretry\b/iu),
+      },
     });
     expect(createCalls(fake.calls)).toHaveLength(1);
     expect(fake.calls.filter((call) => call.path.endsWith("/start"))).toHaveLength(1);
+  });
+
+  test("a pinned create permission denial reports the refused port and engine remediation", async () => {
+    const fake = makeFakeApi({
+      createStatuses: [500],
+      createBodies: ["listen tcp 127.0.0.1:80: bind: permission denied"],
+    });
+
+    const result = await Effect.runPromise(
+      Effect.result(
+        bringUp(planWithPublication({ hostPort: 80 }), { api: fake.api, ctx, platform: "linux" }),
+      ),
+    );
+
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ServiceStartError",
+        operation: "bringUp.create",
+        publishRefusal: { reason: "permission-denied", hostPorts: [80] },
+        remediation: expect.stringMatching(/\b80\b.*\bpublish a port it allows\b.*\bretry\b/iu),
+      },
+    });
   });
 
   test("a second start failure retains both responses and keeps the recreated container", async () => {

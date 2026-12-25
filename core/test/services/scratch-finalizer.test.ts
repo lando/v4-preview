@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
-
 import { ProviderUnavailableError } from "@lando/core/errors";
 import { type AppPlan, type ProviderCapabilities, ProviderId } from "@lando/core/schema";
 import {
@@ -11,12 +9,9 @@ import {
   type LandoEvent,
   PathsService,
   RuntimeProvider,
-  RuntimeProviderRegistry,
   type RuntimeProviderShape,
   ScratchAppService,
 } from "@lando/core/services";
-import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
-
 import * as BunDataMover from "@lando/data-mover/service";
 import * as AppCacheService from "@lando/engine/cache/service";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
@@ -30,16 +25,21 @@ import * as LandoEventService from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
+import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererRuntime from "@lando/renderer/runtime";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
+
 const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
+
 import { scratchStart } from "../../src/cli/commands/scratch.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
+import { scratchGlobalAdmissionFixture } from "../_support/scratch-global-admission.ts";
 
 const providerId = ProviderId.make("lando");
 
@@ -47,20 +47,7 @@ const landofileRuntimeInputs = {
   ports: {
     resolveUserCacheRoot: () => process.env.LANDO_USER_CACHE_ROOT ?? tmpdir(),
     resolveUserIncludesDir: () => tmpdir(),
-    npmRecipeSource: {
-      resolve: (packageSpec) =>
-        Promise.resolve({
-          packageName: packageSpec,
-          version: "0.0.0",
-          dist: { tarball: "https://example.test/unused.tgz" },
-        }),
-    },
-    git: { clone: () => Promise.resolve({ commitSha: "unused" }) },
-    tarball: {
-      fetch: () => Promise.resolve(new Uint8Array()),
-      extract: () => Promise.resolve(),
-    },
-    publication: { publish: () => Promise.resolve() },
+    sources: {},
   },
   templates: { modules: BUNDLED_PLUGIN_MODULES },
 } satisfies LandofileRuntimeInputs;
@@ -84,6 +71,7 @@ const capabilities: ProviderCapabilities = {
   buildSsh: false,
   multiServiceApply: true,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: true,
   serviceLogSources: true,
   serviceHealth: "lando",
@@ -92,7 +80,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -103,6 +90,8 @@ const capabilities: ProviderCapabilities = {
   routeProvider: false,
   tlsCertificates: "lando",
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "portable",
@@ -113,10 +102,10 @@ const forkLandofile = [
   "name: forkme",
   "runtime: 4",
   "provider: lando",
+  "primary: appserver",
   "services:",
   "  appserver:",
   "    image: node:20-alpine",
-  "    primary: true",
   "    home: false",
   "",
 ].join("\n");
@@ -146,13 +135,10 @@ const withTempProject = async <T>(run: (dir: string) => Promise<T>): Promise<T> 
     return await run(dir);
   } finally {
     process.chdir(previousCwd);
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousCacheRoot === undefined) delete process.env.LANDO_USER_CACHE_ROOT;
     else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
     else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-    // biome-ignore lint/performance/noDelete: env delete avoids Bun coercing undefined to "undefined".
     if (previousConfRoot === undefined) delete process.env.LANDO_USER_CONF_ROOT;
     else process.env.LANDO_USER_CONF_ROOT = previousConfRoot;
     await rm(dir, { recursive: true, force: true });
@@ -184,11 +170,12 @@ const makeRecordingLayer = (
     capabilities,
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true, message: "ready" }),
+    getStatus: Effect.succeed({ state: "running" as const, message: "ready" }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () => die("buildArtifact"),
     pullArtifact: () => die("pullArtifact"),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply:
       options.apply ??
       ((plan) =>
@@ -207,18 +194,16 @@ const makeRecordingLayer = (
               : Effect.succeed({ changed: true }),
           ),
         )),
-    start: () => die("start"),
-    stop: () => die("stop"),
     restart: () => die("restart"),
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
-    destroy: (target, options) =>
+    bringDown: (target, options) =>
       Effect.sync(() => {
         destroyCalls.push({
           app: String(target.app),
-          volumes: options.volumes,
+          volumes: options.volumes === true,
           removeState: options.removeState,
         });
-        return { kind: "destroyed" as const };
+        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
     exec: () => die("exec"),
     execStream: () => Stream.die("scratch finalizer test provider should not call execStream"),
@@ -241,19 +226,13 @@ const makeRecordingLayer = (
   const plannerLive = AppPlannerLayer.layer.pipe(
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
   );
-  const registryLive = Layer.succeed(
-    RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
-      list: Effect.succeed([providerId]),
-      capabilities: Effect.succeed(capabilities),
-      select: () => Effect.succeed(provider),
-    }),
-  );
+  const { registryLayer: registryLive, admissionLayer } = scratchGlobalAdmissionFixture(provider);
   const scratchDeps = Layer.mergeAll(
+    stateStoreLayer,
+    admissionLayer,
     environmentResolverLayer(),
+    stateStoreLayer,
+    Layer.succeed(PathsService, makeLandoPaths()),
     Layer.effect(
       EventService,
       Effect.map(EventService, (events) =>
@@ -274,7 +253,7 @@ const makeRecordingLayer = (
     landofileServiceLayer,
     plannerLive,
     registryLive,
-    ScratchRegistryLayer.ScratchRegistry.layer,
+    ScratchRegistryLayer.ScratchRegistry.layer.pipe(Layer.provide(stateStoreLayer)),
     ScratchResourceScannerLayer.ScratchResourceScanner.layer,
     scratchInitAppPortLive,
     BunDataMover.layer.pipe(
@@ -313,6 +292,14 @@ const waitUntil = Effect.fnUntraced(function* (predicate: () => boolean) {
   }
 });
 
+const waitForScratchPhase = <A, E>(entered: Deferred.Deferred<void>, fiber: Fiber.Fiber<A, E>) =>
+  Effect.raceFirst(
+    Deferred.await(entered),
+    Fiber.join(fiber).pipe(
+      Effect.andThen(Effect.die("Scratch acquisition completed before the expected phase.")),
+    ),
+  ).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? Fiber.interrupt(fiber) : Effect.void)));
+
 describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
   test.each([false, true])("apply interrupt obeys scratch keep-on-failure=%s", async (keepOnFailure) => {
     await withTempProject(async () => {
@@ -325,7 +312,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
           const fiber = yield* Effect.forkChild(
             Effect.scoped(service.acquire({ source: { kind: "fork" }, detached: false, keepOnFailure })),
           );
-          yield* Deferred.await(created);
+          yield* waitForScratchPhase(created, fiber);
           yield* Fiber.interrupt(fiber);
           return yield* Fiber.await(fiber);
         }).pipe(
@@ -341,10 +328,10 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
       );
       expect(Exit.hasInterrupts(exit)).toBe(true);
       expect(appliedPlans).toHaveLength(1);
-      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 2);
+      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 3);
       expect(
         await directoryExists(
-          join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
+          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
         ),
       ).toBe(keepOnFailure);
     });
@@ -376,7 +363,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
                   app: target.app,
                   service: target.service,
                   providerId,
-                  status: "stopped",
+                  status: "exited" as const,
                   exitCode: 17,
                   publications: { status: "present", bindings: [] },
                 }),
@@ -386,10 +373,10 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
       );
       expect(retained.outcome._tag).toBe("Failure");
       expect(retained.entries).toHaveLength(keepOnFailure ? 1 : 0);
-      expect(destroyCalls.length).toBe(keepOnFailure ? 0 : 2);
+      expect(destroyCalls.length).toBe(keepOnFailure ? 0 : 3);
       expect(
         await directoryExists(
-          join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
+          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
         ),
       ).toBe(keepOnFailure);
     });
@@ -412,7 +399,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
               }),
             ),
           );
-          yield* Deferred.await(inspecting);
+          yield* waitForScratchPhase(inspecting, fiber);
           yield* Fiber.interrupt(fiber);
           return yield* Fiber.await(fiber);
         }).pipe(
@@ -424,10 +411,10 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
         ),
       );
       expect(Exit.hasInterrupts(exit)).toBe(true);
-      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 2);
+      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 3);
       expect(
         await directoryExists(
-          join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
+          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
         ),
       ).toBe(keepOnFailure);
     });
@@ -454,10 +441,10 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
 
       expect(retained.outcome._tag).toBe("Failure");
       expect(retained.entries).toHaveLength(keepOnFailure ? 1 : 0);
-      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 2);
+      expect(destroyCalls).toHaveLength(keepOnFailure ? 0 : 3);
       expect(
         await directoryExists(
-          join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
+          join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", String(appliedPlans[0]?.id)),
         ),
       ).toBe(keepOnFailure);
     });
@@ -475,26 +462,44 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
           ),
         )
           .pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls, { events })))
-          .pipe(Effect.map((id) => join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", id))),
+          .pipe(Effect.map((id) => join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", id))),
       );
 
       expect(appliedPlans).toHaveLength(1);
       const appliedPlan = appliedPlans.at(0);
       if (appliedPlan === undefined) throw new Error("scratch acquire did not apply a plan");
-      expect(destroyCalls).toHaveLength(2);
+      expect(destroyCalls).toHaveLength(3);
       expect(destroyCalls[0]?.app).toBe(String(appliedPlan.id));
       expect(destroyCalls[0]?.volumes).toBe(false);
-      expect(destroyCalls[1]?.volumes).toBe(true);
+      expect(destroyCalls[1]).toMatchObject({ volumes: true, removeState: false });
+      expect(destroyCalls[2]).toMatchObject({ volumes: false, removeState: true });
       expect(await directoryExists(instanceRoot)).toBe(false);
       expect(events.filter((event) => !event._tag.startsWith("task.")).map((event) => event._tag)).toEqual([
+        "pre-scratch-acquire",
+        "pre-scratch-materialize",
+        "post-scratch-materialize",
+        "pre-scratch-start",
+        "pre-app-start",
+        "pre-start",
+        "pre-global-start",
+        "post-global-start",
+        "post-app-start",
+        "post-start",
+        "post-scratch-start",
+        "post-scratch-acquire",
         "pre-scratch-destroy",
+        "pre-scratch-stop",
         "pre-stop",
         "post-stop",
+        "post-scratch-stop",
         "pre-destroy",
         "post-destroy",
         "post-scratch-destroy",
       ]);
-      expect(events.at(0)).toMatchObject({ reason: "scope-close", app: { kind: "scratch" } });
+      expect(events.find((event) => event._tag === "pre-scratch-destroy")).toMatchObject({
+        reason: "scope-close",
+        app: { kind: "scratch" },
+      });
       expect(events.at(-1)).toMatchObject({ reason: "scope-close", app: { kind: "scratch" } });
     });
   });
@@ -512,12 +517,12 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
             const handle = yield* service.acquire({ source: { kind: "fork" }, detached: false });
             const registry = yield* ScratchRegistry;
             yield* registry.remove(handle.id);
-            return join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", handle.id);
+            return join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", handle.id);
           }),
         ).pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls, { events }))),
       );
       // When the scope closes, then the scope's plan still reaps provider resources and the root.
-      expect(destroyCalls).toHaveLength(2);
+      expect(destroyCalls).toHaveLength(3);
       expect(await directoryExists(instanceRoot)).toBe(false);
       expect(events.filter((event) => event._tag === "post-scratch-destroy")).toHaveLength(1);
     });
@@ -539,7 +544,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
         ).pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls, { events }))),
       );
       // When the scope closes, then only the explicit destroy bracket was published.
-      expect(destroyCalls).toHaveLength(2);
+      expect(destroyCalls).toHaveLength(3);
       expect(events.filter((event) => event._tag === "pre-scratch-destroy")).toHaveLength(1);
       expect(events.find((event) => event._tag === "pre-scratch-destroy")).toMatchObject({
         reason: "explicit",
@@ -558,7 +563,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
           ),
         )
           .pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls)))
-          .pipe(Effect.map((id) => join(process.env.LANDO_USER_CACHE_ROOT ?? "", "scratch", id))),
+          .pipe(Effect.map((id) => join(process.env.LANDO_USER_DATA_ROOT ?? "", "scratch", id))),
       );
 
       expect(appliedPlans).toHaveLength(1);
@@ -583,7 +588,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
               ),
             ),
           );
-          yield* Deferred.await(ready);
+          yield* waitForScratchPhase(ready, fiber);
           yield* Fiber.interrupt(fiber);
           return yield* Fiber.await(fiber);
         }).pipe(Effect.provide(makeRecordingLayer(appliedPlans, destroyCalls))),
@@ -591,7 +596,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
 
       expect(Exit.hasInterrupts(exit)).toBe(true);
       expect(appliedPlans).toHaveLength(1);
-      expect(destroyCalls).toHaveLength(2);
+      expect(destroyCalls).toHaveLength(3);
       expect(destroyCalls[0]?.app).toBe(String(appliedPlans.at(0)?.id));
     });
   });
@@ -621,7 +626,7 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
       expect(result.detached).toBe(false);
       expect(result.rendered).toBe(true);
       expect(appliedPlans).toHaveLength(1);
-      expect(destroyCalls).toHaveLength(2);
+      expect(destroyCalls).toHaveLength(3);
       expect(io.stdout()).toContain(`started: ${result.handle.id}`);
     });
   });
@@ -643,4 +648,5 @@ describe("ScratchAppServiceLayer.layer scope-bound finalizer", () => {
     });
   });
 });
+
 import { environmentResolverLayer } from "../_support/value-contracts.ts";

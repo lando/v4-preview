@@ -2,37 +2,42 @@ import { describe, expect, test } from "bun:test";
 
 import {
   DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS,
+  DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS,
+  DRUPAL_JOURNEY_START_TIMEOUT_MS,
   runWorkflowPerformanceCommand,
   timeoutMsForPerformanceCommand,
   workflowPerformanceDeadlineRunner,
 } from "../../../scripts/workflow-performance-command.ts";
+import { buildMeasuredCommands } from "../../../scripts/workflow-performance-measurement.ts";
+import { buildWorkflowPerformancePlan } from "../../../scripts/workflow-performance-plan.ts";
 
 describe("workflow performance command runner", () => {
   test("kills and reaps a stalled child while retaining its failure evidence", async () => {
     // Given a real child that ignores graceful termination and emits evidence.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 100);
-    // When its command deadline expires (the external abort bounds the red test).
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    // When its command deadline expires (the external abort bounds the red test). The deadline leaves
+    // a loaded machine time to start the child and print.
     const result = await runWorkflowPerformanceCommand({
       id: "prepare:start",
       argv: [
         process.execPath,
         "-e",
-        "process.on('SIGTERM',()=>{}); process.stdout.write(String(process.pid)); process.stderr.write('stalled'); setTimeout(()=>process.exit(7),1500)",
+        "process.on('SIGTERM',()=>{}); process.stdout.write(String(process.pid)); process.stderr.write('stalled'); setTimeout(()=>process.exit(7),30000)",
       ],
       cwd: import.meta.dir,
       env: process.env,
-      timeoutMs: 50,
+      timeoutMs: 2_000,
       signal: controller.signal,
     });
     clearTimeout(timer);
     // Then this is a timeout, not a fast successful sample.
     expect(result.exitCode).toBe(124);
     expect(result.stderr).toContain("stalled");
-    expect(result.durationMs).toBeGreaterThanOrEqual(50);
-    expect(result.durationMs).toBeLessThan(1000);
+    expect(result.durationMs).toBeGreaterThanOrEqual(2_000);
+    expect(result.durationMs).toBeLessThan(10_000);
     expect(() => process.kill(Number(result.stdout), 0)).toThrow();
-  });
+  }, 15_000);
   test("records duration and preserves a nonzero correctness failure", async () => {
     const result = await runWorkflowPerformanceCommand({
       id: "prepare:failure",
@@ -97,6 +102,22 @@ describe("workflow performance command runner", () => {
     expect(timeoutMsForPerformanceCommand("prepare:snapshot")).toBe(120_000);
     expect(DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS).toBe(900_000);
     expect(DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS).toBeLessThan(360 * 60_000);
+    // Drupal scaffold-on-start is lane-local; global start and sample defaults stay put.
+    expect(timeoutMsForPerformanceCommand("start")).toBe(180_000);
+    expect(DRUPAL_JOURNEY_START_TIMEOUT_MS).toBe(900_000);
+    expect(DRUPAL_JOURNEY_START_TIMEOUT_MS).toBeGreaterThan(timeoutMsForPerformanceCommand("start"));
+    expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBe(1_800_000);
+    expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeGreaterThan(DEFAULT_WORKFLOW_PERFORMANCE_SAMPLE_TIMEOUT_MS);
+    expect(DRUPAL_JOURNEY_SAMPLE_TIMEOUT_MS).toBeLessThan(360 * 60_000);
+  });
+
+  test("gives Drupal site installation a five-minute command deadline", () => {
+    const lane = buildWorkflowPerformancePlan({ runId: "inputs" }).lanes.find(
+      (lane) => lane.id === "drupal-journey",
+    );
+    if (lane === undefined) throw new Error("missing Drupal journey lane");
+    const commands = buildMeasuredCommands({ lane, binary: "/lando", appRoot: "/app", env: {} });
+    expect(commands.find((command) => command.id === "site-install")?.timeoutMs).toBe(300_000);
   });
 
   test("deadline runner uses the phase budget unless a command timeout is set", async () => {

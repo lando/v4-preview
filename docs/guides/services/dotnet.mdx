@@ -2,7 +2,7 @@
 id: dotnet
 provider: test
 timeout: 90000
-tags: [beta, docs, dotnet, service]
+tags: [docs, dotnet, service]
 ---
 
 # Add .NET
@@ -16,10 +16,8 @@ services:
     type: dotnet
     command:
       - dotnet
-      - watch
       - run
-      - --urls
-      - http://0.0.0.0:5000
+      - --no-launch-profile
 ```
 
 <Guide>
@@ -30,6 +28,20 @@ services:
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\"[\\s\\S]*\"type\":\\s*\"dotnet\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="idle-without-command" render={false} reason="Without command, the keep-alive runs directly instead of through the image entrypoint">
+    <Step name="scaffold">
+      <UseFixture name="dotnet-demo" />
+      <Run command="lando app:config:unset services.appserver.command" />
+    </Step>
+    <Step name="keep-alive-runs-directly">
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "appserver") | .createConfig | [.entrypointSource, (.entrypoint | tojson), (.command | join(" "))] | join(" ")'`} expect={{ stdout: { regex: "^\\s*plan \\[\\] tail -f /dev/null\\s*$" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "appserver") | .listenerAuthority.keepAlive'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -50,12 +62,28 @@ services:
 
 ## Run the app
 
-Set `command:` to your project's development-server command. The example uses `dotnet watch run` and binds it to `0.0.0.0:5000` so the default route can reach it.
+Set `command:` to your project's development-server command. The example uses `dotnet run --no-launch-profile`, which lets ASP.NET Core use the port Lando supplies. Run `lando start` after saving the Landofile, then `lando info --format=json` to find the app route.
+
+Without `command:`, Lando runs its idle process in place of the image's entrypoint, so the container stays up for `lando exec` and tooling even with a custom `image:` whose entrypoint starts something else.
+
+If ASP.NET Core needs more time to shut down, [set the stop grace period](./stop-cleanly.mdx#set-the-signal-and-grace-period).
+
+## Pass `port:` to ASP.NET Core
+
+ASP.NET Core 8+ reads `ASPNETCORE_HTTP_PORTS` and binds HTTP on all interfaces at that port. See the [.NET listener reference](../../reference/service-listeners.mdx#dotnet) for the default port and projected variable.
+
+Lando uses the same port for this variable and the internal HTTP endpoint, replacing the official SDK image's `8080` environment default. To move the listener, set `port:` on `appserver`; you do not need `--urls` for the normal case.
+
+An authored `environment.ASPNETCORE_HTTP_PORTS` must be one literal integer equal to the planned port. Malformed values, port lists, and unequal values fail planning at `services.appserver.environment.ASPNETCORE_HTTP_PORTS`, including inherited `serviceDefaults.environment` and env-file values. Set `port:` instead.
+
+Use `--no-launch-profile`: `launchSettings.json` can set `applicationUrl`, which becomes `ASPNETCORE_URLS` and overrides `ASPNETCORE_HTTP_PORTS`. An authored `ASPNETCORE_URLS`, a `--urls` argument, or application code configuring Kestrel also takes precedence. Lando does not validate or rewrite those URLs. If you set `--urls` in a Landofile `command:`, use `"http://0.0.0.0:{{ service.port }}"` as the argument to follow the [planned port](../landofile/expressions.mdx#your-services-own-port).
+
+Projecting a port does not infer a healthcheck.
 
 ## Cache and the default route
 
 NuGet packages land in a shared cache at `/root/.nuget/packages`. The
-service listens on `5000`, gets a default hostname route, and turns on
+service declares an HTTP endpoint at `5000`, gets a default hostname route, and turns on
 `lando.certs`. Set `certs: false` if you do not want a leaf certificate.
 
 ```sh

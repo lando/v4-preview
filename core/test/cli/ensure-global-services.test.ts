@@ -2,15 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, DateTime, Effect, Exit } from "effect";
-
 import { GlobalServiceMissingError } from "@lando/core/errors";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/core/schema";
 import {
   ensureGlobalServicesRunning,
   requiredGlobalServicesForPlan,
 } from "@lando/engine/operations/ensure-global-services";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Exit } from "effect";
 import { type Harness, makeHarness } from "../_support/ensure-global-harness.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 
 const providerId = ProviderId.make("docker");
 
@@ -48,24 +49,15 @@ const withHarness = async <T>(
     }
   });
 
-const appPlan: AppPlan = {
+const appPlan: AppPlan = makeAppPlanFixture({
   id: AppId.make("ensure-global-services"),
   name: "ensure-global-services",
   slug: "ensure-global-services",
   root: AbsolutePath.make("/tmp/ensure-global-services"),
   provider: providerId,
   services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: {
-    resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-    source: "ensure-global-services.test",
-    runtime: 4,
-  },
-  extensions: {},
   requires: { globalServices: ["traefik"] },
-};
+});
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): unknown => {
   expect(Exit.isFailure(exit)).toBe(true);
@@ -104,6 +96,7 @@ describe("ensureGlobalServicesRunning", () => {
       });
       expect(harness.applyCalls[0]?.plan.services[ServiceName.make("traefik")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(harness.operations).toEqual(["build", "apply"]);
@@ -128,20 +121,49 @@ describe("ensureGlobalServicesRunning", () => {
     });
   });
 
-  test("subset starts retain the complete global plan for later poweroff", async () => {
+  test("a cold selected ensure excludes never-started siblings from recorded metadata", async () => {
     await withHarness(
       async (harness) => {
-        // Given two independently started global services, ensure only the router.
+        // Given two available contributions, ensure only the router.
         await Effect.runPromise(
           ensureGlobalServicesRunning({ services: ["traefik"] }).pipe(Effect.provide(harness.layer)),
         );
-        // Then apply only the router, but retain both services for app-wide teardown.
+        // Then execution and recorded evidence include only the service actually started.
         const call = harness.applyCalls[0];
         expect(Object.keys(call?.plan.services ?? {})).toEqual(["traefik"]);
-        expect(Object.keys(call?.options.recordedPlan?.services ?? {}).sort()).toEqual([
+        expect(Object.keys(call?.options.recordedPlan?.services ?? {})).toEqual(["traefik"]);
+      },
+      ["traefik", "ssh-agent"],
+    );
+  });
+
+  test("selected ensure preserves an observed previously started sibling in recorded metadata", async () => {
+    await withHarness(
+      async (harness) => {
+        await Effect.runPromise(
+          ensureGlobalServicesRunning({ services: ["ssh-agent"] }).pipe(Effect.provide(harness.layer)),
+        );
+        const prior = harness.applyCalls[0]?.options.recordedPlan;
+        const sibling = prior?.services[ServiceName.make("ssh-agent")];
+        if (prior === undefined || sibling === undefined) throw new Error("fixture must start the sibling");
+        await Effect.runPromise(
+          ensureGlobalServicesRunning({ services: ["traefik"] }).pipe(Effect.provide(harness.layer)),
+        );
+        expect(harness.applyCalls).toHaveLength(2);
+        const selected = harness.applyCalls[1];
+        expect(Object.keys(selected?.plan.services ?? {})).toEqual(["traefik"]);
+        expect(Object.keys(selected?.options.recordedPlan?.services ?? {}).sort()).toEqual([
           "ssh-agent",
           "traefik",
         ]);
+        const recorded = selected?.options.recordedPlan;
+        const retained = recorded?.services[ServiceName.make("ssh-agent")];
+        if (recorded === undefined || retained === undefined)
+          throw new Error("fixture must retain the sibling");
+        expect({ ...retained, routes: [] }).toEqual({ ...sibling, routes: [] });
+        expect(retained.routes.map((ref) => recorded.routes[ref.index])).toEqual(
+          sibling.routes.map((ref) => prior.routes[ref.index]),
+        );
       },
       ["traefik", "ssh-agent"],
     );

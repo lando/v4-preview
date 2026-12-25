@@ -5,8 +5,8 @@ import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
 import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
 
+export { type RouteFilterIdentity, routeFilterIdentity, routeFilterMatches } from "./layer-merge-rules.ts";
 export { isPlainRecord } from "./record.ts";
-export { routeFilterIdentity, routeFilterMatches, type RouteFilterIdentity } from "./layer-merge-rules.ts";
 
 const ABSENT = Symbol("absent");
 const untracked: ValueOrigins<undefined> = { source: undefined, deleted: false, children: new Map() };
@@ -75,7 +75,8 @@ class OverlayMerge<Source> {
     if (right.origins.replaced)
       return right.origins.deleted ? this.result(right, ABSENT) : this.materialize(right);
     const rule = resolveLayerMergeRule(this.root, path);
-    if (Array.isArray(right.value) && right.value.length === 0) return this.materialize(right);
+    if ((Array.isArray(right.value) && right.value.length === 0) || rule.replacesRecord)
+      return this.materialize(right);
     if (rule.descriptor.kind === "keyed") {
       const project = (node: ValueWithOrigins<Source>) => {
         const values = rule.entries(node.value);
@@ -94,6 +95,18 @@ class OverlayMerge<Source> {
         const baseKeys = base.map((node) => rule.key(node.value));
         const overlayKeys = overlay.map((node) => rule.key(node.value));
         if (baseKeys.includes(undefined) || overlayKeys.includes(undefined)) return this.materialize(right);
+        if (
+          rule.requiresUniqueKeys &&
+          (new Set(baseKeys).size !== baseKeys.length || new Set(overlayKeys).size !== overlayKeys.length)
+        )
+          return this.materialize(right);
+        const normalize = (
+          node: ValueWithOrigins<Source>,
+          side: "left" | "right",
+        ): ValueWithOrigins<Source> => {
+          const next = rule.normalizeEntry(node.value, side, left.value, right.value);
+          return next === node.value ? node : { ...node, value: next };
+        };
         const mergeEntry = (
           item: ValueWithOrigins<Source>,
           higher: ValueWithOrigins<Source>,
@@ -101,27 +114,28 @@ class OverlayMerge<Source> {
         ) => {
           if (
             rule.descriptor.kind === "keyed" &&
-            rule.descriptor.onMatch === "replace-on-type-change" &&
+            rule.descriptor.onMatch === "replace-on-kind-change" &&
             isPlainRecord(item.value) &&
             isPlainRecord(higher.value) &&
-            typeof item.value.type === "string" &&
-            typeof higher.value.type === "string" &&
-            item.value.type !== higher.value.type
+            typeof item.value.kind === "string" &&
+            typeof higher.value.kind === "string" &&
+            item.value.kind !== higher.value.kind
           )
             return this.materialize(higher);
-          return this.merge(
+          const mergedItem = this.merge(
             { ...item, value: rule.matched(item.value) },
             { ...higher, value: rule.matched(higher.value) },
             [...path, index],
           );
+          return normalize(mergedItem, "right");
         };
         let merged: ValueWithOrigins<Source>[] | undefined;
         if (!rule.preserveDuplicates) {
-          merged = [...base];
+          merged = base.map((item) => normalize(item, "left"));
           for (const higher of overlay) {
             const index = merged.findIndex((item) => rule.key(item.value) === rule.key(higher.value));
             const item = merged[index];
-            if (item === undefined) merged.push(this.materialize(higher));
+            if (item === undefined) merged.push(this.materialize(normalize(higher, "right")));
             else merged[index] = mergeEntry(item, higher, index);
           }
         } else if (Array.isArray(left.value) && Array.isArray(right.value)) {
@@ -152,12 +166,10 @@ class OverlayMerge<Source> {
           });
           merged = [...retained, ...appended.map((node) => this.materialize(node))];
         }
-        if (merged !== undefined)
-          return this.result(
-            right,
-            merged.map((node) => node.value),
-            this.tracked ? new Map(merged.map((node, index) => [index, node.origins])) : undefined,
-          );
+        if (merged !== undefined) {
+          const finalized = rule.finalize(left.value, right.value, merged);
+          return this.result(right, finalized.value, this.tracked ? new Map(finalized.children) : undefined);
+        }
       }
     }
     if (!isPlainRecord(left.value) || !isPlainRecord(right.value)) {
@@ -175,7 +187,8 @@ class OverlayMerge<Source> {
     const result: Record<string, unknown> = { ...left.value };
     const children = this.tracked ? new Map(left.origins.children) : undefined;
     for (const [key, value] of Object.entries(right.value)) {
-      const merged = this.merge(this.child(left, key, left.value[key]), this.child(right, key, value), [
+      const previous = Object.hasOwn(left.value, key) ? left.value[key] : undefined;
+      const merged = this.merge(this.child(left, key, previous), this.child(right, key, value), [
         ...path,
         key,
       ]);

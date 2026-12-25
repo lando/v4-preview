@@ -1,182 +1,25 @@
-import { DateTime, Effect, Schema } from "effect";
+import type { GlobalStartResult } from "@lando/engine/operations/global-start";
+import { uiVerdict, worstUiTone } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { joinServiceRows, lifecycleLine, serviceSummaryRow } from "../service-summary";
+import { renderGlobalServiceRow } from "./global-common";
 
-import { routerEnabled } from "@lando/engine/config/router-config";
-import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
-import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
-import { includeAvailableDependencies } from "@lando/engine/operations/ensure-global-services";
-
-import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
-import { withBuildProvider } from "@lando/engine/services/build-orchestrator";
-import type {
-  GlobalAppError,
-  GlobalDistConflictError,
-  GlobalLandofilePathConflictError,
-  GlobalServiceCollisionError,
-  PluginManifestError,
-  ProviderConfigError,
-  ProviderUnavailableError,
-  ProxyApplyError,
-  SecretNotFoundError,
-  SecretReferenceInvalidError,
-  SecretStoreUnavailableError,
-  ServiceNotReadyError,
-} from "@lando/sdk/errors";
-import type { ToolingExecError } from "@lando/sdk/errors";
-import { PostGlobalStartEvent, PreGlobalStartEvent } from "@lando/sdk/events";
-import { StartedService } from "@lando/sdk/schema";
-import {
-  type AppPlanner,
-  type BuildError,
-  BuildOrchestrator,
-  EventService,
-  type FileSystem,
-  type GlobalAppService,
-  type PluginRegistry,
-  type ProviderError,
-  RouterService,
-  RuntimeProviderRegistry,
-} from "@lando/sdk/services";
-import { joinServiceRows, lifecycleLine } from "../service-summary";
-import {
-  globalAppRef,
-  renderGlobalServiceRow,
-  selectGlobalServices,
-  withGlobalLifecycleEvents,
-} from "./global-common";
-
-import { globalInstall } from "@lando/engine/operations/global-install";
-import { type LoadGlobalPlanError, loadGlobalPlan } from "@lando/engine/operations/global-plan";
-
-const now = () => DateTime.nowUnsafe();
-
-export interface GlobalStartOptions {
-  readonly services?: ReadonlyArray<string>;
-  readonly signal?: AbortSignal;
-}
-
-export const GlobalStartResultSchema = Schema.Struct({
-  app: Schema.String,
-  servicesStarted: Schema.Array(StartedService),
-});
-export type GlobalStartResult = typeof GlobalStartResultSchema.Type;
-
-export type GlobalStartError =
-  | ServiceNotReadyError
-  | GlobalAppError
-  | LoadGlobalPlanError
-  | BuildError
-  | GlobalDistConflictError
-  | GlobalLandofilePathConflictError
-  | GlobalServiceCollisionError
-  | PluginManifestError
-  | SecretNotFoundError
-  | ProviderConfigError
-  | ProviderError
-  | ProviderUnavailableError
-  | ProxyApplyError
-  | SecretStoreUnavailableError
-  | SecretReferenceInvalidError
-  | ToolingExecError;
-
-export type GlobalStartServices =
-  | import("@lando/sdk/services").StateStore
-  | import("@lando/sdk/services").EnvironmentValueResolver
-  | AppPlanner
-  | BuildOrchestrator
-  | EventService
-  | FileSystem
-  | GlobalAppService
-  | PluginRegistry
-  | RuntimeProviderRegistry
-  | RouterService;
-
-export const renderGlobalStartResult = (result: GlobalStartResult): string => {
-  const services = joinServiceRows(result.servicesStarted.map(renderGlobalServiceRow));
-  return lifecycleLine("ready", result.app, services);
-};
-
-export const globalStart = Effect.fn("GlobalStart.start")(function* (
-  options: GlobalStartOptions = {},
-): Effect.fn.Return<GlobalStartResult, GlobalStartError, GlobalStartServices> {
-  yield* globalInstall({});
-  const loaded = yield* loadGlobalPlan();
-  if (!loaded.materialized) return { app: "global", servicesStarted: [] };
-
-  const router = yield* RouterService;
-  let services = yield* selectGlobalServices({
-    commandId: "meta:global:start",
-    services: loaded.plan.services,
-    requested: options.services,
-    expandDependencies: true,
-  });
-  const available = Object.values(loaded.plan.services);
-  if (
-    (options.services?.length ?? 0) > 0 &&
-    routerEnabled(loaded.plan) &&
-    available.some((service) => service.name === router.id) &&
-    loaded.plan.routes.some((route) => services.some((service) => service.name === route.service))
-  ) {
-    const selected = includeAvailableDependencies(
-      [...services.map((service) => service.name), router.id],
-      available,
-    );
-    services = available.filter((service) => selected.has(service.name));
-  }
-  const events = yield* EventService;
-  const registry = yield* RuntimeProviderRegistry;
-  const provider = yield* registry.select(loaded.plan.provider);
-
-  return yield* withGlobalLifecycleEvents(
-    {
-      pre: () =>
-        events.publish(
-          PreGlobalStartEvent.make({
-            scope: "global",
-            app: globalAppRef(loaded.plan),
-            plan: loaded.plan,
-            triggeredBy: "meta:global:start",
-            ensuringServices: [],
-            cached: false,
-            timestamp: now(),
-          }),
-        ),
-      post: () =>
-        events.publish(
-          PostGlobalStartEvent.make({
-            scope: "global",
-            app: globalAppRef(loaded.plan),
-            plan: loaded.plan,
-            cached: false,
-            timestamp: now(),
-          }),
-        ),
-    },
-    Effect.gen(function* () {
-      const builds = yield* BuildOrchestrator;
-      const applied = yield* applyGlobalServiceGroups(
-        loaded.plan,
-        {
-          provider,
-          services,
-          options: {
-            reconcile: false,
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-          },
-        },
-        (plan) => withBuildProvider(builds.build(plan), provider),
-      );
-      const outcome = yield* completeStartup({
-        policy: "global-groups",
-        operation: "start",
-        provider,
-        router,
-        outcome: applied,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      });
-      const servicesStarted = startedServices(
-        yield* collectObservedConnections(outcome.builtPlan, outcome.ready),
-      );
-      return { app: loaded.plan.name, servicesStarted };
+export const renderGlobalStartResult = (result: GlobalStartResult, ctx?: RenderContext): string => {
+  const hasUnhealthy = result.servicesStarted.some(({ state }) => state === "unhealthy");
+  const rows = result.servicesStarted.map((service) => serviceSummaryRow(service));
+  const tone = rows.length === 0 ? "ok" : worstUiTone(rows.map((row) => row.tone ?? "info"));
+  return renderUiResult(
+    uiVerdict({
+      title: hasUnhealthy ? `Started ${result.app}` : `Ready · ${result.app}`,
+      tone,
+      rows,
+      footer: `${result.servicesStarted.length} ${result.servicesStarted.length === 1 ? "service" : "services"}`,
     }),
+    ctx,
+    () => {
+      const services = joinServiceRows(result.servicesStarted.map(renderGlobalServiceRow));
+      const verb = hasUnhealthy ? "started" : "ready";
+      return lifecycleLine(verb, result.app, services);
+    },
   );
-});
+};

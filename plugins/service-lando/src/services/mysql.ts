@@ -1,9 +1,9 @@
-import { sha256Hex } from "@lando/sdk/digest";
-import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
-
-import { Effect, Schema } from "effect";
-
-import { ServiceTypeError } from "@lando/sdk/errors";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  mysqlFamilyToolArgv,
+  mysqlFamilyToolNames,
+  mysqlFamilyToolShellWord,
+} from "@lando/sdk/database-creds";
 import {
   AbsolutePath,
   type LogSource,
@@ -11,10 +11,24 @@ import {
   PortablePath,
   type ServiceConfig,
   type ServiceCreds,
+  ServiceName,
 } from "@lando/sdk/schema";
-import { ServiceName } from "@lando/sdk/schema";
 import { MysqlServiceConfig } from "@lando/sdk/schema/services/mysql";
+import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { dataNameFor } from "../app-name.ts";
+import { connectionFor } from "./_connection-helpers.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import {
+  MYSQL_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseClientVersionMetadata,
+  databaseVersionFeature,
+  hasKnownLauncher,
+} from "./_data-version.ts";
+import { applyDatabaseCnf, claimsCredsAndCnf, setsBinaryLog, validateDatabaseCnf } from "./_database-cnf.ts";
+import { MYSQL_FAMILY_EXTRA_ARGS, configFileDbExtraArgsRemediation } from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
@@ -22,11 +36,7 @@ import {
   serviceFeatureApply,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-
-import { appNameFor } from "../app-name.ts";
-import { connectionFor } from "./_connection-helpers.ts";
-import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { assertListenerConfig, plannedPort, servicePortEndpoints } from "./_port-helpers.ts";
+import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
@@ -39,15 +49,31 @@ export const MYSQL_ARTIFACTS = {
 const DEFAULT_IMAGE = MYSQL_ARTIFACTS["8.0"];
 export const MYSQL_LISTENER = {
   port: 3306,
-  variable: "MYSQL_TCP_PORT",
+  variables: ["MYSQL_TCP_PORT"],
   daemon: "MySQL",
+  when: "All MySQL services",
   reserved: [{ port: 33060, use: "X Protocol listener" }],
 } as const;
-const DATA_TARGET = PortablePath.make("/var/lib/mysql");
 export const MYSQL_FEATURE_ID = "service-lando.mysql";
 // Read directly by mysqld, even when host AppArmor blocks the image's
 // /etc/my.cnf and its conf.d include directive.
 export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
+// The image client dials this path from /etc/my.cnf. The same AppArmor denial
+// leaves mysqld on its compiled socket, so the launcher Lando owns pins
+// this path unless the author supplied config.server.
+export const MYSQL_IMAGE_SOCKET = "/var/run/mysqld/mysqld.sock";
+
+/**
+ * An option the server rejects stops its first start halfway, and the data directory it
+ * leaves behind never starts again. Check the options before the entrypoint creates it.
+ * MySQL before 8.0.16 has no --validate-config and would write data files when given it.
+ */
+const FIRST_START_OPTION_CHECK_SCRIPT = `if [ ! -d "${DATA_TARGET}/mysql" ] && mysqld --no-defaults --verbose --help 2>/dev/null | grep -q "^validate-config"; then
+  mysqld "$@" --user=mysql --validate-config || exit 1
+fi
+exec docker-entrypoint.sh mysqld "$@"`;
+
+const LOCAL_CLIENT_ARGS = DATABASE_FAMILY_LOCAL_CLIENT_ARGS.mysql;
 
 const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   {
@@ -70,37 +96,19 @@ const MYSQL_LOG_SOURCES: ReadonlyArray<LogSource> = [
   },
 ];
 
-const defaultRootPassword = (appId: string, serviceName: string): string =>
-  `lando-${sha256Hex(`${appId}:${serviceName}:root`).slice(0, 24)}`;
-
-const mysqlCredsFor = (appName: string, serviceName: string, service: ServiceConfig): ServiceCreds => {
+const mysqlCredsFor = (dataName: string, service: ServiceConfig): ServiceCreds => {
   const authored = service.creds;
   return resolveServiceCreds({
     family: "mysql",
-    defaults: {
-      user: "lando",
-      password: DEFAULT_PASSWORD,
-      database: appName,
-      rootPassword: defaultRootPassword(appName, serviceName),
-    },
-    ...(authored === undefined
-      ? {}
-      : {
-          authored: {
-            user: authored.user,
-            password: authored.password,
-            database: authored.database,
-            ...(authored.rootPassword === undefined ? {} : { rootPassword: authored.rootPassword }),
-          },
-        }),
+    dataName,
+    defaults: { user: "lando", password: DEFAULT_PASSWORD, rootPassword: DEFAULT_PASSWORD },
+    ...(authored === undefined ? {} : { authored }),
     ...(service.environment === undefined ? {} : { environment: service.environment }),
-    ...(service.database === undefined ? {} : { topLevelDatabase: service.database }),
   });
 };
 
 const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
-  const appName = appNameFor(ctx);
   const { creds, port } = connectionFor(ctx);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? DEFAULT_IMAGE });
@@ -108,7 +116,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   addEnvRecord(ctx, landoDbEnvFor(creds, port));
   ctx.addEnv("MYSQL_TCP_PORT", String(port));
   ctx.addStorage({
-    store: `${appName}-${ctx.serviceName}-mysql-data`,
+    store: ctx.serviceStoreName("mysql-data"),
     target: DATA_TARGET,
     readOnly: false,
   });
@@ -117,7 +125,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
       [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqladmin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mysql", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" ${LOCAL_CLIENT_ARGS.join(" ")} --silent`,
         "mysql-healthcheck",
         String(port),
       ],
@@ -127,19 +135,39 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
 
   applyAuthoredProcessFields(ctx);
 
-  if (
-    addServerConfigMount(ctx, MYSQL_CONFIG_TARGET) &&
-    service.command === undefined &&
-    service.entrypoint === undefined
-  ) {
-    ctx.setCommand(["mysqld", `--port=${port}`]);
+  const knownLauncher = hasKnownLauncher(service, "mysql");
+  const processOwned = service.command !== undefined || service.entrypoint !== undefined;
+  const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
+  const hasCnf = applyDatabaseCnf(ctx, "mysql");
+  const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
+  // The socket flag keeps the image client's path working when /etc/my.cnf is unreadable.
+  // Binary logging is off so the app user can create triggers and stored functions. A flag
+  // overrides option files, so each is left out when the author's file or cnf decides it.
+  if (!processOwned && (serverConfig || knownLauncher)) {
+    const pinPort = serverConfig || hasExtraArgs;
+    const pinSocket = knownLauncher && !serverConfig;
+    const checkOptions = knownLauncher && (hasCnf || serverConfig || hasExtraArgs);
+    const disableBinaryLog = knownLauncher && !serverConfig && !setsBinaryLog(service.cnf);
+    ctx.setCommand(
+      [
+        ...(checkOptions
+          ? ["sh", "-c", FIRST_START_OPTION_CHECK_SCRIPT, "lando-mysql"]
+          : [mysqlFamilyToolNames("mysql", "server")[0]]),
+        ...(pinPort ? [`--port=${port}`] : []),
+        ...(pinSocket ? [`--socket=${MYSQL_IMAGE_SOCKET}`] : []),
+        ...(disableBinaryLog ? ["--skip-log-bin"] : []),
+      ],
+      knownLauncher ? MYSQL_FAMILY_EXTRA_ARGS : undefined,
+    );
   }
+  applyDatabaseVersion(ctx);
 };
 
 export const mysqlServiceFeature: ServiceFeatureDefinition = {
   id: MYSQL_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
+  validateEffective: claimsCredsAndCnf(MYSQL_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(MYSQL_FEATURE_ID, "mysql service feature failed to apply", applyMysqlFeature),
@@ -153,69 +181,59 @@ const mysqlToolingForConnection: NonNullable<ServiceType["toolingForConnection"]
           description: "Open the MySQL client for this service.",
           dir: PortablePath.make("/"),
           service: name,
-          cmd: [
-            "mysql",
+          cmd: mysqlFamilyToolArgv("mysql", "client", [
             "-h",
             "127.0.0.1",
             "-P",
             String(connection.port),
             "-u",
             connection.creds.user,
+            ...LOCAL_CLIENT_ARGS,
             connection.creds.database,
-          ],
+          ]),
+          wrapper: true,
           env: { MYSQL_PWD: connection.creds.password },
         },
       };
 
-const makeMysqlServiceType = (id: string, image?: string): ServiceType => ({
-  id,
+const selectPort = primaryPortSelector(MYSQL_LISTENER);
+export const mysqlServiceType: ServiceType = {
+  id: "mysql",
   name: "mysql",
   base: "lando",
+  plannedPort: selectPort,
+  extraArgsRemediation: configFileDbExtraArgsRemediation("mysql", "MySQL"),
   versions: MYSQL_VERSIONS,
   artifacts: MYSQL_ARTIFACTS,
   identity: rootIdentity(),
   schema: MysqlServiceConfig,
   toolingForConnection: mysqlToolingForConnection,
-  resolve: (input) => {
-    if (id !== "mysql" && input.service.image !== undefined && input.service.image !== image) {
-      return Effect.fail(
-        new ServiceTypeError({
-          message: "A versioned MySQL type cannot be combined with image.",
-          issues: [
-            {
-              path: ["image"],
-              message: "A versioned MySQL type cannot be combined with image.",
-              suggestion: "Remove image or use unversioned type: mysql for an unverified custom image.",
-            },
-          ],
-          serviceType: id,
-          remediation: "Remove image or use unversioned type: mysql for an unverified custom image.",
-        }),
-      );
-    }
-    return serviceTypeResolve(id, "mysql service type failed to resolve", () => {
-      const creds = mysqlCredsFor(appNameFor(input), input.name, input.service);
-      const port = plannedPort(input.service, MYSQL_LISTENER);
+  resolve: (input) =>
+    serviceTypeResolve("mysql", "mysql service type failed to resolve", () => {
+      const creds = mysqlCredsFor(dataNameFor(input), input.service);
+      const port = selectPort(input.service);
       assertListenerConfig(input.service, MYSQL_LISTENER);
+      validateDatabaseCnf(input.service, "mysql");
+      const clientVersionMetadata = databaseClientVersionMetadata("mysql", input.service);
       return {
         base: "lando",
         connection: { family: "mysql", creds, port },
         normalizedConfig: {
           ...input.service,
-          type: id,
-          ...(image === undefined ? {} : { image }),
+          type: "mysql",
           creds,
           environment: { ...input.service.environment, ...familyEnvFor("mysql", creds) },
         },
         logSources: MYSQL_LOG_SOURCES,
-        features: [{ id: MYSQL_FEATURE_ID }],
+        features: [
+          databaseVersionFeature("mysql", {
+            id: MYSQL_FEATURE_ID,
+            service: input.service,
+            image: input.service.image ?? DEFAULT_IMAGE,
+          }),
+        ],
         tooling: mysqlToolingForConnection(ServiceName.make(input.name), { family: "mysql", creds, port }),
+        ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };
-    });
-  },
-});
-
-export const mysql80ServiceType = makeMysqlServiceType("mysql:8.0", MYSQL_ARTIFACTS["8.0"]);
-export const mysql84ServiceType = makeMysqlServiceType("mysql:8.4", MYSQL_ARTIFACTS["8.4"]);
-export const mysql97ServiceType = makeMysqlServiceType("mysql:9.7", MYSQL_ARTIFACTS["9.7"]);
-export const mysqlServiceType = makeMysqlServiceType("mysql");
+    }),
+};

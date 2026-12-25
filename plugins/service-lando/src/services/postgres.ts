@@ -1,71 +1,108 @@
-import { sha256Hex } from "@lando/sdk/digest";
-
-import { Effect, Schema } from "effect";
-
 import { PortablePath, type ServiceConfig, type ServiceCreds, ServiceName } from "@lando/sdk/schema";
+import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+import { dataNameFor } from "../app-name.ts";
+import { connectionFor } from "./_connection-helpers.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import {
+  POSTGRES_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseClientVersionMetadata,
+  databaseVersionFeature,
+  hasKnownLauncher,
+} from "./_data-version.ts";
+import {
+  DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION,
+  PORT_EXTRA_ARGS_REMEDIATION,
+  configFileDbExtraArgsRemediation,
+  extraArgsCommandOptions,
+} from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
+  serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-
-import { appNameFor } from "../app-name.ts";
-import { connectionFor } from "./_connection-helpers.ts";
-import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { assertListenerConfig, plannedPort, servicePortEndpoints } from "./_port-helpers.ts";
+import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
+import { postgresConfArgs, validatePostgresConf } from "./_postgres-conf.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
-const VERSIONS = ["15", "16", "17", "18"] as const;
+export const POSTGRES_VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
   "15": "postgres:15",
   "16": "postgres:16",
   "17": "postgres:17",
   "18": "postgres:18",
+  "19": "postgres:19",
 } as const;
 const DEFAULT_IMAGE = ARTIFACTS["16"];
-const POSTGRES_LISTENER = { port: 5432, variable: "PGPORT", daemon: "Postgres" } as const;
-const DATA_TARGET = PortablePath.make("/var/lib/postgresql/data");
+export const POSTGRES_LISTENER = {
+  port: 5432,
+  variables: ["PGPORT"],
+  daemon: "Postgres",
+  when: "All PostgreSQL services",
+} as const;
 export const POSTGRES_FEATURE_ID = "service-lando.postgres";
 export const POSTGRES_CONFIG_TARGET = PortablePath.make("/etc/lando/postgresql.conf");
 
-const defaultPassword = (appId: string): string => `lando-${sha256Hex(appId).slice(0, 16)}`;
+/**
+ * A setting the server rejects stops its first start halfway, and later starts accept the
+ * data directory it leaves behind without ever creating the app's user and database there.
+ * Check the settings before the entrypoint creates that directory.
+ * PostgreSQL 15 and later also size shared memory for the check, which loads the preload
+ * libraries and settles limits that depend on each other. That needs a data directory, so
+ * the check makes a throwaway one with the image's default initdb options.
+ */
+const FIRST_START_SETTINGS_CHECK_SCRIPT = `drop=
+if [ ! -s "$PGDATA/PG_VERSION" ] &&
+  { [ "$(id -u)" != 0 ] || drop=$(command -v gosu || command -v su-exec); } &&
+  scratch=$(mktemp -d 2>/dev/null); then
+  as_postgres() { if [ -n "$drop" ]; then "$drop" postgres "$@"; else "$@"; fi; }
+  refuse() { rm -rf "$scratch"; exit 1; }
+  : > "$scratch/postgresql.conf"
+  : > "$scratch/postgresql.auto.conf"
+  [ -z "$drop" ] || chown -R postgres "$scratch"
+  as_postgres postgres -D "$scratch" -C data_directory "$@" > /dev/null || refuse
+  data="$scratch/data"
+  if [ "\${PG_MAJOR%%.*}" -ge 15 ] 2>/dev/null && [ -z "$POSTGRES_INITDB_ARGS" ] &&
+    as_postgres initdb --no-sync -U postgres -A trust -D "$data" > /dev/null 2>&1; then
+    as_postgres postgres -D "$data" -c "data_directory=$data" -C shared_memory_size "$@" > /dev/null || refuse
+  fi
+  rm -rf "$scratch"
+fi
+exec docker-entrypoint.sh postgres "$@"`;
+
+const CONFIG_FILE_REMEDIATION = "Set config.server instead of setting config_file in extraArgs.";
+const POSTGRES_EXTRA_ARGS = extraArgsCommandOptions([
+  { form: "short", name: "p", remediation: PORT_EXTRA_ARGS_REMEDIATION, takesValue: true },
+  { form: "short", name: "D", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION, takesValue: true },
+  { form: "postgres-setting", name: "port", remediation: PORT_EXTRA_ARGS_REMEDIATION },
+  { form: "postgres-setting", name: "data_directory", remediation: DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION },
+  { form: "postgres-setting", name: "config_file", remediation: CONFIG_FILE_REMEDIATION },
+]);
 
 const credsFor = (input: {
   readonly appName?: string | undefined;
+  readonly dataName?: string | undefined;
   readonly appRoot: string;
   readonly service: ServiceConfig;
 }): ServiceCreds => {
-  const appName = appNameFor(input);
   const authored = input.service.creds;
   return resolveServiceCreds({
     family: "postgres",
-    defaults: {
-      user: "lando",
-      password: defaultPassword(appName),
-      database: appName,
-    },
-    ...(authored === undefined
-      ? {}
-      : {
-          authored: {
-            user: authored.user,
-            password: authored.password,
-            database: authored.database,
-            ...(authored.rootPassword === undefined ? {} : { rootPassword: authored.rootPassword }),
-          },
-        }),
+    dataName: dataNameFor(input),
+    defaults: { user: "lando", password: DEFAULT_PASSWORD },
+    ...(authored === undefined ? {} : { authored }),
     ...(input.service.environment === undefined ? {} : { environment: input.service.environment }),
-    ...(input.service.database === undefined ? {} : { topLevelDatabase: input.service.database }),
   });
 };
 
 const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
-  const appName = appNameFor(ctx);
   const { creds, port } = connectionFor(ctx);
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? DEFAULT_IMAGE });
@@ -77,7 +114,7 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
   // The server, the image's init scripts, and in-container clients all read PGPORT.
   ctx.addEnv("PGPORT", String(port));
   ctx.addStorage({
-    store: `${appName}-postgresql-data`,
+    store: ctx.serviceStoreName("postgresql-data"),
     target: DATA_TARGET,
     readOnly: false,
   });
@@ -89,19 +126,35 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
     ),
   );
 
-  if (addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET)) {
-    if (service.command === undefined && service.entrypoint === undefined) {
-      ctx.setCommand(["postgres", "-c", `config_file=${POSTGRES_CONFIG_TARGET}`, "-c", `port=${port}`]);
-    }
+  const knownLauncher = hasKnownLauncher(service, "postgres");
+  const processOwned = service.command !== undefined || service.entrypoint !== undefined;
+  const serverConfig = addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET);
+  const confArgs = postgresConfArgs(service.conf);
+  const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
+  if (!processOwned && (serverConfig || (knownLauncher && (confArgs.length > 0 || hasExtraArgs)))) {
+    ctx.setCommand(
+      [
+        ...(knownLauncher ? ["sh", "-c", FIRST_START_SETTINGS_CHECK_SCRIPT, "lando-postgres"] : ["postgres"]),
+        ...(serverConfig ? ["-c", `config_file=${POSTGRES_CONFIG_TARGET}`] : []),
+        ...confArgs,
+        "-c",
+        `port=${port}`,
+      ],
+      knownLauncher ? POSTGRES_EXTRA_ARGS : undefined,
+    );
   }
 
   applyAuthoredProcessFields(ctx);
+  applyDatabaseVersion(ctx);
 };
 
 export const postgresServiceFeature: ServiceFeatureDefinition = {
   id: POSTGRES_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
+  validateEffective: serviceFeatureValidateEffective(POSTGRES_FEATURE_ID, () => ({
+    handledServiceFields: ["creds", "conf"],
+  })),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -128,15 +181,19 @@ const postgresToolingForConnection: NonNullable<ServiceType["toolingForConnectio
             "-d",
             connection.creds.database,
           ],
+          wrapper: true,
           env: { PGPASSWORD: connection.creds.password },
         },
       };
 
+const selectPort = primaryPortSelector(POSTGRES_LISTENER);
 export const postgresServiceType: ServiceType = {
   id: "postgres",
   name: "postgres",
   base: "lando",
-  versions: VERSIONS,
+  plannedPort: selectPort,
+  extraArgsRemediation: configFileDbExtraArgsRemediation("postgres", "Postgres"),
+  versions: POSTGRES_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,
@@ -144,8 +201,10 @@ export const postgresServiceType: ServiceType = {
   resolve: (input) => {
     return serviceTypeResolve("postgres", "postgres service type failed to resolve", () => {
       const creds = credsFor(input);
-      const port = plannedPort(input.service, POSTGRES_LISTENER);
+      const port = selectPort(input.service);
       assertListenerConfig(input.service, POSTGRES_LISTENER);
+      validatePostgresConf(input.service);
+      const clientVersionMetadata = databaseClientVersionMetadata("postgres", input.service);
       return {
         base: "lando",
         connection: { family: "postgres", creds, port },
@@ -158,12 +217,19 @@ export const postgresServiceType: ServiceType = {
             ...familyEnvFor("postgres", creds),
           },
         },
-        features: [{ id: POSTGRES_FEATURE_ID }],
+        features: [
+          databaseVersionFeature("postgres", {
+            id: POSTGRES_FEATURE_ID,
+            service: input.service,
+            image: input.service.image ?? DEFAULT_IMAGE,
+          }),
+        ],
         tooling: postgresToolingForConnection(ServiceName.make(input.name), {
           family: "postgres",
           creds,
           port,
         }),
+        ...(clientVersionMetadata === undefined ? {} : { metadata: clientVersionMetadata }),
       };
     });
   },

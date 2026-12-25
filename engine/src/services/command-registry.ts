@@ -1,4 +1,12 @@
+import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
+import { findAppRoot } from "@lando/landofile/discovery";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { provenanceOf } from "@lando/landofile/provenance";
+import { getLandofileValueSource } from "@lando/landofile/validation";
+import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
+import { createRedactor } from "@lando/sdk/secrets";
+import { CommandRegistry, LandofileService, PathsService, type RegisteredCommand } from "@lando/sdk/services";
 /**
  * `CommandRegistry` Live Layer.
  *
@@ -23,115 +31,126 @@ import type { CommandAliasConflictError, CommandAliasTargetError } from "@lando/
  * `RegisteredCommand[]`.
  */
 import { Effect, Layer } from "effect";
-
-import type { LandofileShape, PluginManifest } from "@lando/sdk/schema";
-import {
-  CommandRegistry,
-  LandofileService,
-  PathsService,
-  PluginRegistry,
-  type RegisteredCommand,
-} from "@lando/sdk/services";
-
-import { type DiscoveredBunShellScript, discoverBunShellScripts } from "@lando/landofile/bun-sh-discovery";
-import { findAppRoot } from "@lando/landofile/discovery";
-import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { compileAppCommands } from "../cache/command-compiler.ts";
-import {
-  readFreshAppCommandCacheForCwd,
-  writeAppCommandCache,
-  writePluginCommandCache,
-} from "../cache/command-index-writer.ts";
+import { compileInspectedAppCommands } from "../cache/command-compiler.ts";
 import type { CommandIndexEntry } from "../cache/command-index.ts";
+import { readFreshAppCommandCacheForCwd, writeAppCommandCache } from "../cache/command-index-writer.ts";
+import { fingerprintsFromInspection } from "../cache/command-script-freshness.ts";
+import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
+import { globalCommandAliasPolicy } from "../commands/global-alias-policy.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
+import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
+import { HostExecutionDefaults } from "./host-execution-context.ts";
 
-const discoverScriptsForCwd = Effect.fnUntraced(function* (
-  cwd: string,
-): Effect.fn.Return<ReadonlyArray<DiscoveredBunShellScript>, never> {
+const discoverScriptsForCwd = Effect.fnUntraced(function* (cwd: string) {
   const appRoot = yield* findAppRoot(cwd);
-  if (appRoot === undefined) return [] as ReadonlyArray<DiscoveredBunShellScript>;
-  return yield* discoverBunShellScripts({ appRoot }).pipe(
-    Effect.catch(() => Effect.succeed([] as ReadonlyArray<DiscoveredBunShellScript>)),
-  );
+  if (appRoot === undefined) return { discoveredPaths: [], scripts: [], problems: [], files: [] };
+  return yield* inspectBunShellScripts({ appRoot });
 });
 
 const toRegisteredCommands = (entries: ReadonlyArray<CommandIndexEntry>): ReadonlyArray<RegisteredCommand> =>
-  entries.map((entry) => ({
-    id: entry.id,
-    summary: entry.summary,
-    hidden: entry.hidden,
-    ...(entry.input === undefined ? {} : { input: entry.input }),
-  }));
-
-const writeCachesForLandofile = (
-  landofile: LandofileShape,
-  entries: ReadonlyArray<CommandIndexEntry>,
-  pluginManifests?: ReadonlyArray<PluginManifest>,
-  cacheRoot?: string,
-): Effect.Effect<void, never> =>
-  Effect.all(
-    [
-      writeAppCommandCache({ landofile, entries, ...(cacheRoot === undefined ? {} : { cacheRoot }) }),
-      writePluginCommandCache({
-        ...(pluginManifests === undefined ? {} : { manifests: pluginManifests }),
-        ...(cacheRoot === undefined ? {} : { cacheRoot }),
-      }),
-    ],
-    {
-      concurrency: 2,
-      discard: true,
-    },
-  );
+  entries.map((entry): RegisteredCommand => {
+    const identity = {
+      id: entry.id,
+      summary: entry.summary,
+      hidden: entry.visibility === "internal",
+    };
+    switch (entry._tag) {
+      case "Ready":
+        return {
+          ...identity,
+          _tag: "Ready",
+          input: entry.input,
+          ...(entry.runs === undefined ? {} : { runs: entry.runs }),
+          ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
+        };
+      case "Disabled":
+        return { ...identity, _tag: "Disabled", source: entry.source };
+      case "Unavailable":
+        return { ...identity, _tag: "Unavailable", diagnostic: entry.diagnostic };
+      default:
+        return entry satisfies never;
+    }
+  });
 
 export const layerWith = (
-  registrationError: (
-    policy: LandofileShape["commandAliases"],
-    entries: ReadonlyArray<CommandIndexEntry>,
-  ) => CommandAliasConflictError | CommandAliasTargetError | undefined,
+  registrationError: (check: {
+    readonly app: CommandAliasPolicy | undefined;
+    readonly global: CommandAliasPolicy | undefined;
+    readonly entries: ReadonlyArray<CommandIndexEntry>;
+    readonly pluginIds: readonly string[];
+  }) => CommandAliasConflictError | CommandAliasTargetError | undefined,
 ) =>
   Layer.effect(
     CommandRegistry,
     Effect.gen(function* () {
       const landofileService = yield* LandofileService;
       const paths = yield* Effect.serviceOption(PathsService);
-      const cacheOptions = paths._tag === "Some" ? { cacheRoot: paths.value.roots.userCacheRoot } : {};
-      const pluginRegistryOption = yield* Effect.serviceOption(PluginRegistry);
+      const graph = yield* Effect.serviceOption(PluginContributionGraph);
+      const pluginCommandIds = graph._tag === "Some" ? graph.value.commands.map((entry) => entry.id) : [];
+      const globalAliases = yield* globalCommandAliasPolicy;
+      const cacheOptions = paths._tag === "Some" ? { roots: paths.value.roots } : {};
       return CommandRegistry.of({
         list: Effect.gen(function* () {
+          // Direct embedders without host defaults retain ambient discovery at this boundary.
+          const env = (yield* HostExecutionDefaults)?.env ?? { ...process.env };
           const cached = yield* readFreshAppCommandCacheForCwd({
+            env,
             ...cacheOptions,
             includeScriptInventory: true,
           }).pipe(Effect.catch(() => Effect.succeed(null)));
           if (cached !== null) {
-            const error = registrationError(cached.aliasPolicy, cached.entries);
+            const error = registrationError({
+              app: cached.aliasPolicy,
+              global: globalAliases,
+              entries: cached.entries,
+              pluginIds: pluginCommandIds,
+            });
             if (error !== undefined) return yield* Effect.fail(error);
             return toRegisteredCommands(cached.entries);
           }
 
-          const landofile = (yield* loadUserLandofile(landofileService)).document;
+          const loaded = yield* loadUserLandofile(landofileService, { env });
+          const landofile = loaded.document;
+          const provenance = provenanceOf(loaded);
+          const sourcePath = getLandofileValueSource(provenance, [])?.file ?? loaded.context.appRoot;
           const scripts = yield* discoverScriptsForCwd(yield* discoveryCwd());
-          const pluginManifests =
-            pluginRegistryOption._tag === "Some"
-              ? yield* pluginRegistryOption.value.list.pipe(Effect.catch(() => Effect.succeed(undefined)))
-              : undefined;
           const hasServices = Object.keys(landofile.services ?? {}).length > 0;
           if (hasServices) {
-            yield* writePluginCommandCache({
-              ...cacheOptions,
-              ...(pluginManifests === undefined ? {} : { manifests: pluginManifests }),
-            });
             return [];
           }
-          const entries = compileAppCommands(landofile, scripts);
-          const error = registrationError(landofile.commandAliases, entries);
+          const redaction = yield* Effect.serviceOption(RedactionService);
+          const redactor =
+            redaction._tag === "Some"
+              ? yield* redaction.value.forProfile("secrets", { sourceEnv: env })
+              : createRedactor("secrets", { values: collectSecretEnvValues(env) });
+          const entries = compileInspectedAppCommands({
+            landofile,
+            provenance,
+            sourcePath,
+            toolingSource: (name) => ({
+              path: getLandofileValueSource(provenance, ["tooling", name])?.file ?? sourcePath,
+              locate: (path) => getLandofileValueSource(provenance, path),
+            }),
+            inspection: scripts,
+            redact: redactor.redactString,
+          });
+          const error = registrationError({
+            app: landofile.commandAliases,
+            global: globalAliases,
+            entries,
+            pluginIds: pluginCommandIds,
+          });
           if (error !== undefined) return yield* Effect.fail(error);
-          yield* writeCachesForLandofile(landofile, entries, pluginManifests, cacheOptions.cacheRoot);
+          yield* writeAppCommandCache({
+            env,
+            sourceScripts: fingerprintsFromInspection(scripts),
+            landofile,
+            provenance,
+            entries,
+            ...cacheOptions,
+          });
           return toRegisteredCommands(entries);
-        }).pipe(
-          Effect.catchCause(() =>
-            writePluginCommandCache(cacheOptions).pipe(Effect.as([] as ReadonlyArray<RegisteredCommand>)),
-          ),
-        ),
+        }).pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<RegisteredCommand>))),
       });
     }),
   );

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { libpodPullDialect } from "@lando/container-runtime/dialect";
 import type {
   EngineHttpRequest,
@@ -17,6 +15,8 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { DateTime, Effect } from "effect";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
@@ -33,37 +33,27 @@ const makeService = (
   ref: string,
   compose?: Record<string, unknown>,
   artifact: ServicePlan["artifact"] = { kind: "ref", ref },
-): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "test",
-  provider: providerId,
-  primary: true,
-  artifact,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+): ServicePlan =>
+  makeServicePlanFixture({
+    name: ServiceName.make(name),
+    type: "test",
+    provider: providerId,
+    artifact,
+    extensions: compose === undefined ? {} : { compose },
+  });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => ({
-  valueModel: 1,
-  id: appId,
-  name: "Mailpit App",
-  slug: "mailpit-app",
-  root: AbsolutePath.make("/tmp/mailpit-app"),
-  provider: providerId,
-  services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
-  routes: [],
-  networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
-  stores: [],
-  fileSync: [],
-  metadata,
-  extensions: {},
-});
+const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
+  makeExecutableAppPlanFixture({
+    id: appId,
+    name: "Mailpit App",
+    slug: "mailpit-app",
+    root: AbsolutePath.make("/tmp/mailpit-app"),
+    provider: providerId,
+    services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
+    primaryService: undefined,
+    networking: { perAppBridge: { name: "lando-mailpit-app", driver: "bridge" } },
+    metadata,
+  });
 
 interface FakeApiOptions {
   readonly inspectStatus?: number;
@@ -83,6 +73,7 @@ const makeFakeApi = (options: FakeApiOptions = {}) => {
     request: (request: EngineHttpRequest) => {
       requests.push(`${request.method} ${request.path}`);
       const responseFor = (): EngineHttpResponse => {
+        if (request.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
         if (request.method === "GET" && request.path.startsWith("/networks/"))
           return { status: 404, body: "" };
         if (request.path === "/networks/create" || request.path === "/libpod/networks/create")
@@ -187,6 +178,28 @@ describe("provider-podman apply image pull", () => {
       ]);
     },
   );
+
+  test("forwards the requested platform on an artifact pull", async () => {
+    // Given
+    const ref = "docker.io/library/alpine:3.20";
+    const fake = makeFakeApi({ inspectStatus: 200 });
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        platform: "linux",
+        env: {},
+        podmanApi: fake.api,
+        conflictDetector: () => Effect.void,
+      }),
+    );
+
+    // When
+    await Effect.runPromise(provider.pullArtifact({ ref, policy: "always", platform: "linux/arm64" }));
+
+    // Then
+    expect(fake.requests).toContain(
+      `POST ${buildImagePullRequest(ref, libpodPullDialect, { platform: "linux/arm64" }).path}`,
+    );
+  });
 
   test("apply forwards the complete resolved environment callback", async () => {
     // Given

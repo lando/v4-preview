@@ -15,6 +15,8 @@ import {
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
+import { StateStore } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -31,14 +33,10 @@ export const withInventory = async <A>(use: (fixture: ReturnType<typeof fixtureA
 const fixtureAt = (directory: string) => {
   const root = AbsolutePath.make(directory);
   const stateRoot = AbsolutePath.make(join(directory, "plugin-state"));
-  const state = makePluginStateStore(
-    makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    stateRoot,
-    ownerOnlyFileAccess,
-  );
+  const stateStore = makeStateStore({ privateFileAccess: ownerOnlyFileAccess });
+  const state = makePluginStateStore(stateStore, stateRoot, ownerOnlyFileAccess);
   const store = makeResourceOwnershipStore("docker", state);
-  const plan: AppPlan = {
-    valueModel: 1,
+  const plan: AppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("owned"),
     slug: "owned",
     name: "owned",
@@ -46,12 +44,8 @@ const fixtureAt = (directory: string) => {
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     provider: ProviderId.make("docker"),
     services: {},
-    stores: [],
-    routes: [],
-    fileSync: [],
-    extensions: {},
     metadata: { source: "ownership-test", runtime: 4, resolvedAt: DateTime.makeUnsafe(0) },
-  };
+  });
   const calls: EngineHttpRequest[] = [];
   const observations = new Map<string, object>();
   let deleteStatus = 204;
@@ -66,11 +60,14 @@ const fixtureAt = (directory: string) => {
           : { status: 200, body: JSON.stringify(observation) };
       }),
   };
-  const cleanup = makeOwnedResourcesCleanup({
+  const clean = makeOwnedResourcesCleanup({
     store,
     api,
+    endpointNamespace: `test:${directory}`,
     ctx: { providerId: "docker", remediation: "Retry cleanup.", env: {} },
   });
+  const cleanup: typeof clean = (root, options) =>
+    clean(root, options).pipe(Effect.provideService(StateStore, stateStore));
   const path = join(stateRoot, "resource-ownership", `${plan.identity?.ownerKey}.json`);
   const network = (appId = plan.id) => ({
     Id: `network-${appId}`,
@@ -97,24 +94,20 @@ const fixtureAt = (directory: string) => {
   };
 };
 
-export const webFor = (plan: AppPlan): AppPlan => ({
-  ...plan,
-  services: {
-    [ServiceName.make("web")]: {
-      name: ServiceName.make("web"),
-      type: "node",
-      provider: plan.provider,
-      primary: true,
-      artifact: { kind: "ref", ref: "node:22" },
-      command: [],
-      environment: { PRIVATE: "never-persist-this" },
-      mounts: [],
-      endpoints: [],
-      routes: [],
-      dependsOn: [],
-      hostAliases: [],
-      metadata: plan.metadata,
-      extensions: {},
+export const webFor = (plan: AppPlan): AppPlan => {
+  const webPlan = makeAppPlanFixture({
+    ...plan,
+    services: {
+      [ServiceName.make("web")]: makeServicePlanFixture({
+        type: "node",
+        provider: plan.provider,
+        artifact: { kind: "ref", ref: "node:22" },
+        command: [],
+        environment: { PRIVATE: "never-persist-this" },
+        metadata: plan.metadata,
+      }),
     },
-  },
-});
+    primaryService: plan.primaryService,
+  });
+  return webPlan;
+};

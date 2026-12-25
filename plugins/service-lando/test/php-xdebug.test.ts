@@ -1,26 +1,30 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
+import {
+  DEBUGGER_HOST_ALIAS,
+  HOST_GATEWAY_TARGET,
+  LandofileShape,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-
-import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import type { ServiceType } from "@lando/sdk/services";
 
 import {
   PHP_FEATURE_ID,
+  SUPPORTED_PHP_VERSIONS,
   php81ServiceType,
   php82ServiceType,
+  php83ServiceType,
+  php84ServiceType,
   php85ServiceType,
   php86ServiceType,
   phpServiceFeature,
 } from "../src/services/php.ts";
+import pins from "../src/services/php-xdebug-pins.json" with { type: "json" };
 import { composeServicePlan } from "./support/compose-harness.ts";
 
-const PHP_XDEBUG_RELEASE = {
-  version: "3.5.3",
-  sha256: "f073de91bea046106abf4d6071c963ea71e58571df6ce58948ceca89d121cb2d",
-  url: "https://pecl.php.net/get/xdebug-3.5.3.tgz",
-} as const;
-const PHP_XDEBUG_CLIENT_HOST = "host.lando.internal";
+const PHP_XDEBUG_CLIENT_HOST = "debugger.lando.internal";
 const PHP_XDEBUG_PORT = 9003;
 
 const BuildSteps = Schema.Struct({
@@ -31,6 +35,7 @@ const BuildSteps = Schema.Struct({
         command: Schema.Unknown,
         user: Schema.optionalKey(Schema.String),
         buildKeyInputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+        acquisitions: Schema.optionalKey(Schema.Array(ServiceBuildAcquisition)),
       }),
     ),
   ),
@@ -109,6 +114,10 @@ describe("PHP xdebug option", () => {
     const plan = await composePhpPlan({ xdebug: true, environment: { XDEBUG_CONFIG } });
     // Then
     expect(plan.environment.XDEBUG_CONFIG).toBe(XDEBUG_CONFIG);
+    expect(plan.hostAliases).toContainEqual({
+      hostname: DEBUGGER_HOST_ALIAS,
+      ip: HOST_GATEWAY_TARGET,
+    });
   });
   test("Given no xdebug key, when planning, then it installs nothing and contributes no tooling", async () => {
     const plan = await composePhpPlan();
@@ -119,6 +128,7 @@ describe("PHP xdebug option", () => {
     expect(plan.environment.XDEBUG_MODE).toBeUndefined();
     expect(plan.environment.XDEBUG_CONFIG).toBeUndefined();
     expect(resolution.tooling?.xdebug).toBeUndefined();
+    expect(plan.hostAliases.some((alias) => alias.hostname === DEBUGGER_HOST_ALIAS)).toBe(false);
   });
 
   test("Given xdebug false, when planning, then it installs nothing", async () => {
@@ -131,7 +141,7 @@ describe("PHP xdebug option", () => {
     expect(resolution.tooling?.xdebug).toBeUndefined();
   });
 
-  test("Given xdebug true, when planning, then it installs the pinned extension with debug mode and host gateway", async () => {
+  test("Given xdebug true, when planning, then it installs in debug mode with the debugger host alias", async () => {
     const plan = await composePhpPlan({ xdebug: true });
     const steps = buildStepsFor(plan);
     const xdebugStep = steps.find((step) => step.id === "service-lando.php:xdebug");
@@ -141,13 +151,8 @@ describe("PHP xdebug option", () => {
     ).find((step) => (step as { id?: string }).id === "service-lando.php:xdebug");
     const command = String(xdebugStep?.command);
 
-    expect(xdebugStep?.buildKeyInputs).toEqual({
-      xdebug: { ...PHP_XDEBUG_RELEASE, phpVersion: "8.2", mode: "debug" },
-    });
     expect(xdebugStep?.user).toBe("root");
     expect("privileged" in (rawXdebug ?? {})).toBe(false);
-    expect(command).toContain(PHP_XDEBUG_RELEASE.url);
-    expect(command).toContain(PHP_XDEBUG_RELEASE.sha256);
     expect(command).toContain("xdebug.mode=debug");
     expect(command).toContain(`xdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}`);
     expect(command).toContain(`xdebug.client_port=${PHP_XDEBUG_PORT}`);
@@ -156,12 +161,20 @@ describe("PHP xdebug option", () => {
     expect(plan.environment.XDEBUG_CONFIG).toBe(
       `client_host=${PHP_XDEBUG_CLIENT_HOST} client_port=${PHP_XDEBUG_PORT}`,
     );
+    expect(plan.hostAliases).toContainEqual({
+      hostname: DEBUGGER_HOST_ALIAS,
+      ip: HOST_GATEWAY_TARGET,
+    });
   });
 
   test("Given an explicitly authored XDEBUG_CONFIG, when planning, then it remains untouched", async () => {
     const value = "client_host=debugger.example.test client_port=9003";
     const plan = await composePhpPlan({ xdebug: true, environment: { XDEBUG_CONFIG: value } });
     expect(plan.environment.XDEBUG_CONFIG).toBe(value);
+    expect(plan.hostAliases).toContainEqual({
+      hostname: DEBUGGER_HOST_ALIAS,
+      ip: HOST_GATEWAY_TARGET,
+    });
   });
 
   test("Given an explicit mode string, when planning, then xdebug.mode and buildKey use that mode", async () => {
@@ -171,7 +184,7 @@ describe("PHP xdebug option", () => {
     expect(String(xdebugStep?.command)).toContain("xdebug.mode=debug,develop");
     expect(String(xdebugStep?.command)).not.toMatch(/[\r\n]/);
     expect(xdebugStep?.buildKeyInputs).toMatchObject({
-      xdebug: { mode: "debug,develop", version: PHP_XDEBUG_RELEASE.version },
+      xdebug: { mode: "debug,develop" },
     });
   });
 
@@ -185,16 +198,17 @@ describe("PHP xdebug option", () => {
     expect(command).toMatch(/\bon\b/);
     expect(command).toMatch(/\boff\b/);
     expect(command).toMatch(/\bstatus\b/);
-    expect(command).toContain('function_exists("xdebug_info")');
-    expect(command).toContain('xdebug_info("mode")');
-    expect(command).toContain("Xdebug enabled (");
-    expect(command).toContain("Xdebug disabled");
     expect(command).toMatch(/on\) write_ini "\$mode"; reload; status/);
     expect(command).toContain(`"${PHP_XDEBUG_CLIENT_HOST}" "${PHP_XDEBUG_PORT}"`);
     expect(command).toMatch(/off\) write_ini off; reload; status/);
     expect(command).toMatch(/status\) status/);
+    expect(command).toContain("getent hosts");
+    expect(command).toContain('printf "Client: %s:%s');
+    expect(command).toContain("xdebug.client_host=");
+    expect(command).toContain("xdebug.client_port=");
     expect(command).not.toContain("php -m");
-    expect(command).not.toContain("ini_get");
+    expect(command).toContain('ini_get("xdebug.client_host")');
+    expect(command).toContain('ini_get("xdebug.client_port")');
   });
 
   test.each(["apache", "fpm", "cli"] as const)(
@@ -228,12 +242,10 @@ describe("PHP xdebug option", () => {
     const steps = buildStepsFor(await composePhpPlan({ composer: false, xdebug: true }));
 
     expect(steps.map(({ id }) => id)).toEqual([
-      "lando.boot:scaffold",
       "service-lando.php:baseline",
       "service-lando.php:prerequisites",
       "service-lando.php:xdebug",
       "service-lando.php:apache-default-site",
-      "service-lando.http-errors:pages",
     ]);
   });
 
@@ -255,21 +267,49 @@ describe("PHP xdebug option", () => {
     await expectRejectsToThrow(planned, /Unsupported Xdebug mode/);
   });
 
-  test("Given php:8.6 and xdebug true, when planning, then it fails closed because the shipped pin stops at 8.5", async () => {
-    const planned = composePhpPlan({ xdebug: true }, php86ServiceType);
-    await expectRejectsToThrow(planned, /Xdebug is not available on PHP 8\.6/);
-    await expectRejectsToThrow(planned, /Remove xdebug: or set type to php:8\.5/);
-  });
+  const phpTypes = {
+    "8.1": php81ServiceType,
+    "8.2": php82ServiceType,
+    "8.3": php83ServiceType,
+    "8.4": php84ServiceType,
+    "8.5": php85ServiceType,
+    "8.6": php86ServiceType,
+  } satisfies Record<(typeof SUPPORTED_PHP_VERSIONS)[number], ServiceType>;
+
+  test.each([...SUPPORTED_PHP_VERSIONS])(
+    "Given php:%s and xdebug true, planning uses its committed pin",
+    async (phpVersion) => {
+      const { url, sha256, version } = pins.releases[phpVersion];
+      const plan = await composePhpPlan({ xdebug: true }, phpTypes[phpVersion]);
+      const step = buildStepsFor(plan).find(({ id }) => id === "service-lando.php:xdebug");
+
+      expect(step?.acquisitions).toMatchObject([
+        { kind: "file", url, sha256, path: `/tmp/lando-xdebug-${version}.tgz`, executable: false },
+      ]);
+      expect(step?.buildKeyInputs).toEqual({
+        xdebug: { version, sha256, phpVersion, mode: "debug" },
+      });
+    },
+  );
 
   test("Given a custom image and xdebug true, when planning, then it skips the install step without XDEBUG_MODE", async () => {
     const plan = await composePhpPlan({ image: "registry.example.com/php:8.2-custom", xdebug: true });
     const resolution = await resolvePhp({ image: "registry.example.com/php:8.2-custom", xdebug: true });
 
-    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual(["lando.boot:scaffold"]);
+    expect(buildStepsFor(plan).map(({ id }) => id)).toEqual([]);
     expect(plan.environment.XDEBUG_MODE).toBeUndefined();
     expect(plan.environment.XDEBUG_CONFIG).toBe(
       `client_host=${PHP_XDEBUG_CLIENT_HOST} client_port=${PHP_XDEBUG_PORT}`,
     );
+    expect(plan.hostAliases).toContainEqual({
+      hostname: DEBUGGER_HOST_ALIAS,
+      ip: HOST_GATEWAY_TARGET,
+    });
     expect(resolution.tooling?.xdebug).toBeDefined();
+  });
+
+  test("Given xdebug false, when planning, then it does not request the debugger host alias", async () => {
+    const plan = await composePhpPlan({ xdebug: false });
+    expect(plan.hostAliases.some((alias) => alias.hostname === DEBUGGER_HOST_ALIAS)).toBe(false);
   });
 });

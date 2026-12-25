@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { layer as plannerLayer } from "@lando/engine/services/planner";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
@@ -11,7 +12,8 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makePodmanApiClient, makeRuntimeProvider } from "@lando/provider-lando";
 import { PluginLoadError } from "@lando/sdk/errors";
 import { AbsolutePath, LoadScopedLandofile, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { PathsService, PluginRegistry, type ServiceType } from "@lando/sdk/services";
+import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -23,7 +25,7 @@ test.skipIf(liveSocket === undefined)(
     // Given
     const token = crypto.randomUUID();
     const name = `host-tcp-${token}`;
-    const stateDir = await mkdtemp(join(tmpdir(), "lando-host-tcp-"));
+    const api = makePodmanApiClient(liveSocket?.socketPath ?? "");
     const listener = Bun.listen({
       hostname: "0.0.0.0",
       port: 0,
@@ -58,38 +60,44 @@ test.skipIf(liveSocket === undefined)(
         loadServiceType: () => Effect.succeed(serviceType),
         loadServiceFeature: () =>
           Effect.succeed({
-            id: "probe.image",
-            priority: 100,
-            apply: (ctx) =>
-              Effect.sync(() => {
-                ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
-                ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
-              }),
+            pluginId: "test",
+            definition: {
+              id: "probe.image",
+              priority: 100,
+              apply: (ctx) =>
+                Effect.sync(() => {
+                  ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
+                  ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
+                }),
+            },
           }),
         loadAppFeature: unsupported,
       }),
     );
     try {
-      const provider = await Effect.runPromise(
-        makeRuntimeProvider({
-          sanitizeAppliedPlan: stripHostProxyRunLando,
-          platform: "linux",
-          podmanApi: makePodmanApiClient(liveSocket?.socketPath ?? ""),
-          appliedPlanState: makePluginStateStore(
-            makeTestStateStore().service,
-            AbsolutePath.make(stateDir),
-            ownerOnlyFileAccess,
-          ),
-        }),
-      );
-      const service = ServiceName.make("probe");
-      const plan = await Effect.runPromise(
-        Effect.flatMap(AppPlanner, (planner) =>
-          planner.plan(
+      await withLiveDataRoot({ api, prefix: "lando-host-tcp-", providerId: "lando" }, async (root) => {
+        const stateDir = join(root.directory, "state");
+        await mkdir(stateDir, { recursive: true });
+        const provider = await Effect.runPromise(
+          makeRuntimeProvider({
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+            podmanApi: api,
+            resolveContainerHelper: resolveBuiltContainerHelperForTest,
+            appliedPlanState: makePluginStateStore(
+              makeTestStateStore().service,
+              AbsolutePath.make(stateDir),
+              ownerOnlyFileAccess,
+            ),
+          }),
+        );
+        const service = ServiceName.make("probe");
+        const plan = await Effect.runPromise(
+          planWithCapabilities(
             LoadScopedLandofile.make({
               stage: "load-scoped",
               pendingSites: [],
-              context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
+              context: { appRoot: root.appRoot, env: {} },
               document: {
                 name,
                 runtime: 4,
@@ -98,10 +106,11 @@ test.skipIf(liveSocket === undefined)(
               },
             }),
             provider.capabilities,
+          ).pipe(
+            Effect.provide(plannerLayer.pipe(Layer.provide(Layer.succeed(PathsService, root.paths)))),
+            Effect.provide(registry),
           ),
-        ).pipe(Effect.provide(plannerLayer), Effect.provide(registry)),
-      );
-      try {
+        );
         // When
         await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
         for (const host of ['"host.lando.internal"', "process.env.LANDO_HOST_IP"]) {
@@ -120,12 +129,14 @@ test.skipIf(liveSocket === undefined)(
           // Then
           expect(result).toMatchObject({ exitCode: 0, stdout: token, stderr: "" });
         }
-      } finally {
-        await Effect.runPromise(provider.destroy({ app: plan.id, plan }, { volumes: true }));
-      }
+        await Effect.runPromise(
+          provider
+            .bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true })
+            .pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     } finally {
       listener.stop(true);
-      await rm(stateDir, { recursive: true, force: true });
     }
   },
   120_000,

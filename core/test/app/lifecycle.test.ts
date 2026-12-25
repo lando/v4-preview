@@ -1,16 +1,15 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { describe, expect, spyOn, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, spyOn, test } from "bun:test";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
-
 import { makeLandoRuntime, openLandoRuntime, resolveApp } from "@lando/core";
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   type FileSyncSessionSpec,
@@ -18,6 +17,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/core/schema";
 import {
   AppPlanner,
@@ -33,80 +33,71 @@ import { beginOrResumeAcceleratedStart } from "@lando/engine/operations/accelera
 import * as hostProxyWorker from "@lando/engine/subsystems/host-proxy/worker";
 import { stubContainerHelper } from "@lando/engine/testing/container-helper";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import type { FileSyncEngineShape } from "@lando/sdk/services";
-import { TestRouterService } from "@lando/sdk/test";
+import type { BringDownOptions, FileSyncEngineShape } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
+import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
+import { lifecycleFileSyncPlugin } from "./lifecycle-file-sync-plugin.ts";
 
 const fixedDateTime = DateTime.makeUnsafe("2026-06-22T00:00:00Z");
 
-const metadata = {
-  resolvedAt: fixedDateTime,
-  source: "lifecycle.test",
-  runtime: 4 as const,
-};
-
-const webService: ServicePlan = {
-  name: ServiceName.make("web"),
+const webService: ServicePlan = makeServicePlanFixture({
   type: "node",
   provider: ProviderId.make(TestRuntimeProvider.id),
-  primary: true,
   artifact: { kind: "ref", ref: "node:lts" },
   command: ["node", "server.js"],
-  environment: {},
-  mounts: [],
   endpoints: [
-    { _tag: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
+    { kind: "published", port: 3000, protocol: "http", name: "http", publication: { hostPort: 3000 } },
   ],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-
-const planWithFileSync = (root: string): AppPlan => ({
-  id: AppId.make("embedded-app"),
-  name: "embedded-app",
-  slug: "embedded-app",
-  root: AbsolutePath.make(root),
-  provider: ProviderId.make(TestRuntimeProvider.id),
-  services: {
-    [webService.name]: {
-      ...webService,
-      mounts: [
-        {
-          type: "bind",
-          source: AbsolutePath.make(root),
-          target: PortablePath.make("/app"),
-          readOnly: false,
-          realization: "accelerated",
-          role: "app",
-          excludes: [],
-          includes: [],
-          mountKey: "app-mount",
-        },
-      ],
-    },
-  },
-  routes: [],
-  stores: [],
-  fileSync: [
-    {
-      engineId: "test",
-      session: {
-        app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
-        service: ServiceName.make("web"),
-        mountKey: "app-mount",
-        source: AbsolutePath.make(root),
-        target: { _tag: "volume", name: "embedded-app-web-app-mount", path: PortablePath.make("/app") },
-        mode: "two-way-safe",
-        excludes: [".git"],
-      },
-    },
-  ],
-  metadata,
-  extensions: {},
 });
+
+const planWithFileSync = (root: string): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("embedded-app"),
+    name: "embedded-app",
+    slug: "embedded-app",
+    root: AbsolutePath.make(root),
+    provider: ProviderId.make(TestRuntimeProvider.id),
+    services: {
+      [webService.name]: makeServicePlanFixture({
+        ...webService,
+        mounts: [
+          {
+            type: "bind",
+            source: AbsolutePath.make(root),
+            target: PortablePath.make("/app"),
+            readOnly: false,
+            realization: "accelerated",
+            role: "app",
+            excludes: [],
+            includes: [],
+            mountKey: "app-mount",
+          },
+        ],
+      }),
+    },
+    fileSync: [
+      {
+        engineId: "test",
+        session: {
+          app: { kind: "user", id: AppId.make("embedded-app"), root: AbsolutePath.make(root) },
+          service: ServiceName.make("web"),
+          mountKey: "app-mount",
+          source: AbsolutePath.make(root),
+          target: { _tag: "volume", name: "embedded-app-web-app-mount", path: PortablePath.make("/app") },
+          mode: "two-way-safe",
+          excludes: [".git"],
+        },
+      },
+    ],
+    primaryService: undefined,
+  });
 
 const planWithTwoFileSyncEntries = (root: string): AppPlan => {
   const plan = planWithFileSync(root);
@@ -115,10 +106,10 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
   if (first === undefined || service === undefined) {
     throw new Error("File-sync lifecycle fixture is missing its web service or app-mount session");
   }
-  return {
+  return makeAppPlanFixture({
     ...plan,
     services: {
-      [webService.name]: {
+      [webService.name]: makeServicePlanFixture({
         ...service,
         mounts: [
           ...service.mounts,
@@ -131,7 +122,7 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
             mountKey: "mount-0",
           },
         ],
-      },
+      }),
     },
     fileSync: [
       first,
@@ -145,7 +136,8 @@ const planWithTwoFileSyncEntries = (root: string): AppPlan => {
         },
       },
     ],
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 type SessionFilter = Parameters<FileSyncEngineShape["listSessions"]>[0];
@@ -185,11 +177,12 @@ const matchingStoredSessions = (
   );
 
 const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape => {
-  let appliedPlan: AppPlan | undefined;
+  let appliedPlan: AppliedAppPlan | undefined;
   return RuntimeProvider.of({
     ...provider,
+    capabilities: { ...provider.capabilities, fileSyncTargets: "prepared-volume" },
     appliedPlans: Effect.sync(() => (appliedPlan === undefined ? [] : [appliedPlan])),
-    prepareFileSyncTargets: (syncPlan: AppPlan) =>
+    prepareFileSyncTargets: (syncPlan: AppPlanBase) =>
       Effect.succeed({ targets: preparedFileSyncTargets(syncPlan) }),
     inspectAppliedFileSync: () =>
       Effect.succeed(
@@ -203,20 +196,20 @@ const lifecycleProvider = (provider: RuntimeProviderShape): RuntimeProviderShape
                 sessions: appliedPlan.fileSync.map((entry) => entry.session),
               },
       ),
-    quiesceForFileSync: () => Effect.void,
+    quiesceForFileSync: () => Effect.succeed({}),
     apply: (plan, options) =>
       provider.apply(plan, options).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            appliedPlan = plan;
+            appliedPlan = appliedPlanRecord(options?.recordedPlan ?? plan);
           }),
         ),
       ),
-    destroy: (selector, options) =>
-      provider.destroy(selector, options).pipe(
+    bringDown: (selector, options) =>
+      provider.bringDown(selector, options).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            if (options.removeState !== false) appliedPlan = undefined;
+            if (options.containers === "remove" && options.removeState !== false) appliedPlan = undefined;
           }),
         ),
       ),
@@ -289,16 +282,13 @@ const appLayer = (
     bootstrap: "app",
     plugins: {
       policy: "bundled-only",
+      manifests: [lifecycleFileSyncPlugin(engine)],
       layers: [
         Layer.succeed(RuntimeProvider, RuntimeProvider.of(fixtureProvider)),
         Layer.succeed(
           RuntimeProviderRegistry,
-          RuntimeProviderRegistry.of({
-            resolveAppliedPlan: (root) =>
-              (fixtureProvider.appliedPlans ?? Effect.succeed([])).pipe(
-                Effect.map((plans) => plans.find((candidate) => candidate.root === root)),
-              ),
-            resolveTeardownEvidence: (root) =>
+          makeTestRuntimeProviderRegistry({
+            appliedState: (root) =>
               (fixtureProvider.appliedPlans ?? Effect.succeed([])).pipe(
                 Effect.map((plans) => {
                   const applied = plans.find((candidate) => candidate.root === root);
@@ -307,109 +297,165 @@ const appLayer = (
                     : { kind: "applied" as const, plan: applied };
                 }),
               ),
-            appliedPlansFor: () => Effect.succeed([]),
+            appliedPlansFor: (root) =>
+              (fixtureProvider.appliedPlans ?? Effect.succeed([])).pipe(
+                Effect.map((plans) => plans.filter((candidate) => candidate.root === root)),
+                Effect.orDie,
+              ),
             list: Effect.succeed([ProviderId.make(fixtureProvider.id)]),
-            capabilities: Effect.succeed(fixtureProvider.capabilities),
             select: () => Effect.succeed(fixtureProvider),
           }),
         ),
         Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plan)) })),
-        Layer.succeed(FileSyncEngine, FileSyncEngine.of(engine)),
         Layer.succeed(RouterService, RouterService.of(TestRouterService)),
       ],
     },
   });
 };
 
-const landofileYaml = `name: embedded-app\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    image: node:lts\n    primary: true\n`;
+const landofileYaml = `name: embedded-app\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n`;
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lifecycle-")));
   await Bun.write(join(dir, ".lando.yml"), landofileYaml);
-  const original = process.cwd();
-  process.chdir(dir);
+  // A start writes durable state (an accelerated-start journal, applied-state records)
+  // that must not outlive the test in the process-wide roots: a later test reading
+  // ambient state then sees an app whose folder is gone. Give every root this test's own
+  // directory, which the teardown below removes.
+  const roots = {
+    LANDO_USER_DATA_ROOT: join(dir, "host", "data"),
+    LANDO_USER_CACHE_ROOT: join(dir, "host", "cache"),
+    LANDO_USER_CONF_ROOT: join(dir, "host", "config"),
+    LANDO_SYSTEM_PLUGIN_ROOT: join(dir, "host", "system-plugins"),
+  };
+  await Promise.all(Object.values(roots).map((root) => mkdir(root, { recursive: true })));
   try {
-    return await run(dir);
+    return await withEnvVar("LANDO_USER_DATA_ROOT", roots.LANDO_USER_DATA_ROOT, () =>
+      withEnvVar("LANDO_USER_CACHE_ROOT", roots.LANDO_USER_CACHE_ROOT, () =>
+        withEnvVar("LANDO_USER_CONF_ROOT", roots.LANDO_USER_CONF_ROOT, () =>
+          withEnvVar("LANDO_SYSTEM_PLUGIN_ROOT", roots.LANDO_SYSTEM_PLUGIN_ROOT, () =>
+            withCwd(dir, () => run(dir), [dir]),
+          ),
+        ),
+      ),
+    );
   } finally {
-    process.chdir(original);
     await rm(dir, { recursive: true, force: true });
   }
 };
 
 describe("App handle managed lifecycle scopes", () => {
-  test.each([false, true])(
-    "selected rebuild owns a fresh host-proxy worker without replacing current sessions, current=%s",
-    async (priorCurrent) => {
-      // Given a handle with no healthy worker and optionally an existing managed sync session.
-      await withTempApp(async (dir) => {
-        const tracking = makeTrackingEngine();
-        const base = planWithFileSync(dir);
-        const service = base.services[webService.name];
-        if (service === undefined) throw new TypeError("Missing web fixture");
-        const selected = {
-          ...base,
-          services: {
-            [webService.name]: {
-              ...service,
-              extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
-            },
-          },
-        };
-        const targets: Array<{ readonly os: "linux"; readonly arch: "x64" }> = [];
-        if (!priorCurrent) targets.push({ os: "linux", arch: "x64" });
-        let closed = 0;
-        const provider: RuntimeProviderShape = {
-          ...TestRuntimeProvider,
-          capabilities: {
-            ...TestRuntimeProvider.capabilities,
-            hostReachability: "emulated",
-            hostProxy: { containerTargets: targets },
-          },
-        };
-        const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
-          Effect.succeed(stubContainerHelper("/shim")),
+  const hostProxyFixture = (dir: string, targets: Array<{ readonly os: "linux"; readonly arch: "x64" }>) => {
+    const base = planWithFileSync(dir);
+    const service = base.services[webService.name];
+    if (service === undefined) throw new TypeError("Missing web fixture");
+    const selected = {
+      ...base,
+      services: {
+        [webService.name]: {
+          ...service,
+          extensions: { "@lando/core/service-features": { featureIds: ["lando.host-proxy"] } },
+        },
+      },
+    };
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      capabilities: {
+        ...TestRuntimeProvider.capabilities,
+        hostReachability: "emulated",
+        hostProxy: { containerTargets: targets },
+      },
+    };
+    return { base, selected, provider };
+  };
+
+  const spyOnHostProxyWorker = (appId: string) => {
+    const worker = { closed: 0 };
+    const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
+      Effect.succeed(stubContainerHelper("/shim")),
+    );
+    const spawn = spyOn(hostProxyWorker, "startDetachedHostProxyWorker").mockImplementation((options) => {
+      const session = {
+        appId,
+        sessionId: "fresh-selected-worker",
+        token: "token",
+        controlToken: "control",
+        socketPath: "/relay/proxy.sock",
+        shimPath: "/shim",
+        transport: "unix-socket" as const,
+        closed: Promise.resolve(),
+        close: async () => {
+          worker.closed++;
+        },
+      };
+      return (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session));
+    });
+    const restore = () => {
+      prepare.mockRestore();
+      spawn.mockRestore();
+    };
+    return { worker, spawn, restore };
+  };
+
+  test("selected rebuild owns a fresh host-proxy worker without replacing the current sync session", async () => {
+    // Given a started app with a managed sync session and no healthy host-proxy worker.
+    await withTempApp(async (dir) => {
+      const tracking = makeTrackingEngine();
+      const targets: Array<{ readonly os: "linux"; readonly arch: "x64" }> = [];
+      const { base, selected, provider } = hostProxyFixture(dir, targets);
+      const { worker, spawn, restore } = spyOnHostProxyWorker(base.id);
+      try {
+        // When selected rebuild starts a new worker under the library handle.
+        const inside = await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const app = yield* resolveApp();
+              yield* app.start();
+              targets.push({ os: "linux", arch: "x64" });
+              yield* app.rebuild({ services: [webService.name] });
+              return { closed: worker.closed, sessions: tracking.sessions.size };
+            }),
+          ).pipe(Effect.provide(appLayer(tracking.engine, dir, selected, provider))),
         );
-        const spawn = spyOn(hostProxyWorker, "startDetachedHostProxyWorker").mockImplementation((options) => {
-          const session = {
-            appId: base.id,
-            sessionId: "fresh-selected-worker",
-            token: "token",
-            controlToken: "control",
-            socketPath: "/relay/proxy.sock",
-            shimPath: "/shim",
-            transport: "unix-socket" as const,
-            closed: Promise.resolve(),
-            close: async () => {
-              closed++;
-            },
-          };
-          return (options.publish?.(session) ?? Effect.void).pipe(Effect.as(session));
-        });
-        try {
-          // When selected rebuild starts a new worker under the library handle.
-          const inside = await Effect.runPromise(
+        // Then the sync session is undisturbed and the fresh worker closes with the handle.
+        expect(inside).toEqual({ closed: 0, sessions: 1 });
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(worker.closed).toBe(1);
+        expect(tracking.sessions.size).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+  });
+
+  test("selected rebuild of a never-started accelerated app refuses before starting a host-proxy worker", async () => {
+    // Given an accelerated app that was never started, so no sync target was ever prepared.
+    await withTempApp(async (dir) => {
+      const tracking = makeTrackingEngine();
+      const { base, selected, provider } = hostProxyFixture(dir, [{ os: "linux", arch: "x64" }]);
+      const { spawn, restore } = spyOnHostProxyWorker(base.id);
+      try {
+        // When a selected rebuild runs under the library handle.
+        const error = await Effect.runPromise(
+          Effect.flip(
             Effect.scoped(
               Effect.gen(function* () {
                 const app = yield* resolveApp();
-                if (priorCurrent) yield* app.start();
-                if (priorCurrent) targets.push({ os: "linux", arch: "x64" });
-                yield* app.rebuild({ services: [webService.name] });
-                return { closed, sessions: tracking.sessions.size };
+                return yield* app.rebuild({ services: [webService.name] });
               }),
-            ).pipe(Effect.provide(appLayer(tracking.engine, dir, selected, provider))),
-          );
-          // Then the old owner is undisturbed and the fresh worker closes with the handle.
-          expect(inside).toEqual({ closed: 0, sessions: priorCurrent ? 1 : 0 });
-          expect(spawn).toHaveBeenCalledTimes(1);
-          expect(closed).toBe(1);
-          expect(tracking.sessions.size).toBe(0);
-        } finally {
-          prepare.mockRestore();
-          spawn.mockRestore();
-        }
-      });
-    },
-  );
+            ),
+          ).pipe(Effect.provide(appLayer(tracking.engine, dir, selected, provider))),
+        );
+        // Then it refuses with the start remedy and acquires no worker or session.
+        expect(error).toBeInstanceOf(FileSyncStartError);
+        expect(error.remediation).toContain("lando start");
+        expect(spawn).not.toHaveBeenCalled();
+        expect(tracking.sessions.size).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+  });
   for (const method of ["restart", "rebuild"] as const) {
     for (const priorCurrent of [false, true]) {
       for (const mode of ["failure", "interrupt"] as const) {
@@ -431,9 +477,9 @@ describe("App handle managed lifecycle scopes", () => {
             });
             const provider: RuntimeProviderShape = {
               ...TestRuntimeProvider,
-              apply: () =>
+              apply: (plan, options) =>
                 !failApply
-                  ? Effect.succeed({ changed: true })
+                  ? TestRuntimeProvider.apply(plan, options)
                   : resume && mode === "interrupt"
                     ? Deferred.succeed(applying, undefined).pipe(Effect.andThen(Effect.never))
                     : Effect.fail(primary),
@@ -516,9 +562,9 @@ describe("App handle managed lifecycle scopes", () => {
           });
           const provider: RuntimeProviderShape = {
             ...TestRuntimeProvider,
-            apply: () =>
+            apply: (plan, options) =>
               !failApply
-                ? Effect.succeed({ changed: true })
+                ? TestRuntimeProvider.apply(plan, options)
                 : mode === "failure"
                   ? Effect.fail(primary)
                   : Deferred.succeed(applying, undefined).pipe(Effect.andThen(Effect.never)),
@@ -705,6 +751,31 @@ describe("App handle managed lifecycle scopes", () => {
     });
   });
 
+  test("selected stop keeps the managed start scope that running siblings still use", async () => {
+    await withTempApp(async (dir) => {
+      const tracking = makeTrackingEngine();
+      const base = planWithFileSync(dir);
+      const worker = { ...webService, name: ServiceName.make("worker"), primary: false, endpoints: [] };
+      const plan: AppPlan = makeAppPlanFixture({
+        ...base,
+        services: { ...base.services, [worker.name]: worker },
+        primaryService: base.primaryService,
+      });
+      const sizes = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const app = yield* resolveApp();
+            yield* app.start();
+            yield* app.stop({ services: [worker.name] });
+            return tracking.sessions.size;
+          }),
+        ).pipe(Effect.provide(appLayer(tracking.engine, dir, plan))),
+      );
+
+      expect(sizes).toBe(1);
+    });
+  });
+
   test("successful destroy closes the managed start scope before returning", async () => {
     await withTempApp(async (dir) => {
       const tracking = makeTrackingEngine();
@@ -759,16 +830,16 @@ describe("App handle managed lifecycle scopes", () => {
       });
     });
   }
-  test("repeated accelerated stop fails closed after the managed session was drained", async () => {
+  test("repeated accelerated stop succeeds after the managed session was drained", async () => {
     await withTempApp(async (dir) => {
       const tracking = makeTrackingEngine();
-      const destroys: Array<{ volumes: boolean; removeState: boolean | undefined }> = [];
+      const destroys: Array<BringDownOptions> = [];
       const provider: RuntimeProviderShape = {
         ...TestRuntimeProvider,
-        destroy: (selector, options) =>
+        bringDown: (selector, options) =>
           Effect.sync(() => {
-            destroys.push({ volumes: options.volumes, removeState: options.removeState });
-          }).pipe(Effect.andThen(TestRuntimeProvider.destroy(selector, options))),
+            destroys.push(options);
+          }).pipe(Effect.andThen(TestRuntimeProvider.bringDown(selector, options))),
       };
       const secondStop = await Effect.runPromise(
         Effect.scoped(
@@ -781,9 +852,8 @@ describe("App handle managed lifecycle scopes", () => {
         ).pipe(Effect.provide(appLayer(tracking.engine, dir, planWithFileSync(dir), provider))),
       );
 
-      expect(secondStop._tag).toBe("Failure");
-      if (secondStop._tag === "Failure") expect(secondStop.failure._tag).toBe("FileSyncStopError");
-      expect(destroys).toEqual([{ volumes: false, removeState: false }]);
+      expect(secondStop._tag).toBe("Success");
+      expect(destroys).toEqual([{ containers: "stop" }, { containers: "stop" }]);
       expect(tracking.sessions.size).toBe(0);
     });
   });
@@ -796,7 +866,7 @@ describe("App handle managed lifecycle scopes", () => {
         let finalizerCalls = 0;
         const provider: RuntimeProviderShape = {
           ...TestRuntimeProvider,
-          destroy: Effect.fnUntraced(function* () {
+          bringDown: Effect.fnUntraced(function* () {
             destroyCalls += 1;
             return yield* Effect.fail(
               new ProviderUnavailableError({
@@ -879,10 +949,10 @@ describe("App handle managed lifecycle scopes", () => {
       let finalizerCalls = 0;
       const provider: RuntimeProviderShape = {
         ...TestRuntimeProvider,
-        destroy: (selector, options) =>
+        bringDown: (selector, options) =>
           Effect.sync(() => {
             destroyCalls += 1;
-            return TestRuntimeProvider.destroy(selector, options);
+            return TestRuntimeProvider.bringDown(selector, options);
           }).pipe(Effect.flatten),
       };
       const engine: FileSyncEngineShape = {
@@ -1127,7 +1197,7 @@ describe("App handle managed lifecycle scopes", () => {
       let finalizerCalls = 0;
       const provider: RuntimeProviderShape = {
         ...TestRuntimeProvider,
-        apply: Effect.fnUntraced(function* () {
+        apply: Effect.fnUntraced(function* (plan, options) {
           applyCalls += 1;
           if (applyCalls === 2) {
             return yield* Effect.fail(
@@ -1140,7 +1210,7 @@ describe("App handle managed lifecycle scopes", () => {
               }),
             );
           }
-          return { changed: false };
+          return yield* TestRuntimeProvider.apply(plan, options);
         }),
       };
       const engine: FileSyncEngineShape = {
@@ -1355,16 +1425,13 @@ describe("App handle managed lifecycle scopes", () => {
               cwd: dir,
               plugins: {
                 policy: "bundled-only",
+                manifests: [lifecycleFileSyncPlugin(tracking.engine)],
                 layers: [
                   Layer.succeed(RuntimeProvider, RuntimeProvider.of(fixtureProvider)),
                   Layer.succeed(
                     RuntimeProviderRegistry,
-                    RuntimeProviderRegistry.of({
-                      resolveAppliedPlan: () => Effect.succeed(undefined),
-                      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                      appliedPlansFor: () => Effect.succeed([]),
+                    makeTestRuntimeProviderRegistry({
                       list: Effect.succeed([ProviderId.make(fixtureProvider.id)]),
-                      capabilities: Effect.succeed(fixtureProvider.capabilities),
                       select: () => Effect.succeed(fixtureProvider),
                     }),
                   ),
@@ -1372,7 +1439,6 @@ describe("App handle managed lifecycle scopes", () => {
                     AppPlanner,
                     AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(planWithFileSync(dir))) }),
                   ),
-                  Layer.succeed(FileSyncEngine, FileSyncEngine.of(tracking.engine)),
                   Layer.succeed(RouterService, RouterService.of(TestRouterService)),
                 ],
               },
@@ -1389,4 +1455,5 @@ describe("App handle managed lifecycle scopes", () => {
     });
   });
 });
+
 import { currentTestPlan } from "../_support/value-contracts.ts";

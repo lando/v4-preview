@@ -1,4 +1,6 @@
-import { Cause, Effect, Exit, Result } from "effect";
+import { Cause, Effect, Exit } from "effect";
+import { mapFailures, primaryFailureReason } from "../command-result/failure.ts";
+import { ServiceStartError } from "../errors/provider.ts";
 
 import {
   AbsolutePath,
@@ -10,6 +12,7 @@ import {
   type ServicePlan,
   appIdentityKey,
   landoAppNetworkName,
+  landoServiceContainerName,
 } from "../schema/index.ts";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "../services/index.ts";
 import {
@@ -36,6 +39,8 @@ export interface ProviderStartRetentionHooks {
    * Pass an empty array to clear. Called by the contract before each failing apply.
    */
   readonly setFailStartFor: (containerNames: ReadonlyArray<string>) => void;
+  /** Whether the fake refused this container's start since the fault was armed. */
+  readonly didRefuseStartFor: (containerName: string) => boolean;
   /**
    * After `count` successful container starts in the current apply, abort `controller`.
    * Pass `count: 0` to clear. Used for mid-start interruption.
@@ -47,9 +52,9 @@ export interface ProviderStartRetentionHooks {
   readonly hasVolume: (volumeName: string) => boolean;
 }
 
-/** Native container name convention shared by bundled providers (`lando-<slug>-<service>`). */
+/** Native container name shared by bundled providers (see `landoServiceContainerName`). */
 const retentionContainerName = (slug: string, service: string): string =>
-  `lando-${slug}-${service}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+  landoServiceContainerName(slug, String(service));
 
 const DB = ServiceName.make("db");
 const WEB = ServiceName.make("web");
@@ -57,11 +62,10 @@ const WEB = ServiceName.make("web");
 const makeService = (
   providerId: ProviderId,
   name: ServiceName,
-  overrides: Partial<Pick<ServicePlan, "dependsOn" | "primary" | "mounts">> = {},
+  overrides: Partial<Pick<ServicePlan, "dependsOn" | "mounts">> = {},
 ): ServicePlan => ({
   ...makeTestServicePlan(providerId),
   name,
-  primary: name === WEB,
   command: ["sh", "-c", "sleep infinity"],
   ...overrides,
 });
@@ -71,7 +75,7 @@ const makeRetentionPlan = (providerId: ProviderId): AppPlan => {
   const root = AbsolutePath.make(`/tmp/${id}`);
   const dataStore = `${id}-data`;
   const base = makeTestAppPlan(providerId);
-  const db = makeService(providerId, DB, { primary: false });
+  const db = makeService(providerId, DB);
   const web = makeService(providerId, WEB, {
     dependsOn: [{ service: DB, condition: "service_started", required: true }],
     mounts: [
@@ -91,6 +95,7 @@ const makeRetentionPlan = (providerId: ProviderId): AppPlan => {
     root,
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     services: { [DB]: db, [WEB]: web },
+    primaryService: WEB,
     stores: [{ name: dataStore, scope: "app", kind: "data" }],
     metadata: planMetadata,
   };
@@ -108,7 +113,7 @@ const inspectService = (
 ): Effect.Effect<ServiceRuntimeInfo, ContractFailure> =>
   provider
     .inspect({ app: plan.id, service, plan })
-    .pipe(Effect.mapError(mapProviderFailure(`inspect ${String(service)} returns a structured snapshot`)));
+    .pipe(mapFailures(mapProviderFailure(`inspect ${String(service)} returns a structured snapshot`)));
 
 /**
  * Prove that a failed or interrupted multi-service apply retains containers,
@@ -129,8 +134,24 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
   // --- Second-service start failure retains first + failing resources ---
   hooks.setFailStartFor([webName]);
   hooks.setAbortAfterStarts(0);
-  const failed = yield* Effect.result(Effect.scoped(provider.apply(plan, { reconcile: false })));
-  yield* requireContract(Result.isFailure(failed), "second-service start failure fails apply", failed);
+  const failed = yield* Effect.exit(Effect.scoped(provider.apply(plan, { reconcile: false })));
+  const primary = Exit.isFailure(failed) ? primaryFailureReason(failed.cause) : undefined;
+  const error = primary !== undefined && Cause.isFailReason(primary) ? primary.error : undefined;
+  const refused = hooks.didRefuseStartFor(webName);
+  const actual =
+    error !== undefined
+      ? `${error._tag}: ${error.message}`
+      : Exit.isFailure(failed)
+        ? Cause.pretty(failed.cause)
+        : "apply succeeded";
+  yield* requireContract(
+    error instanceof ServiceStartError &&
+      error.service === WEB &&
+      error.operation === "bringUp.start" &&
+      refused,
+    `expected the injected bringUp.start refusal for ${WEB}; got ${actual}`,
+    { error, refused },
+  );
 
   const failedDb = yield* inspectService(provider, plan, DB);
   const failedWeb = yield* inspectService(provider, plan, WEB);
@@ -163,7 +184,7 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
   // --- Retry clears the fault, converges, and preserves the first container id ---
   hooks.setFailStartFor([]);
   yield* Effect.scoped(provider.apply(plan, { reconcile: false })).pipe(
-    Effect.mapError(mapProviderFailure("retry after start failure converges")),
+    mapFailures(mapProviderFailure("retry after start failure converges")),
   );
   const retryDb = yield* inspectService(provider, plan, DB);
   const retryWeb = yield* inspectService(provider, plan, WEB);
@@ -183,9 +204,9 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
   );
 
   // --- Destroy with volumes cleans store volumes and the private network ---
-  yield* Effect.scoped(provider.destroy({ app: plan.id, plan }, { volumes: true })).pipe(
-    Effect.mapError(mapProviderFailure("destroy with volumes after retention converges")),
-  );
+  yield* Effect.scoped(
+    provider.bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true }),
+  ).pipe(mapFailures(mapProviderFailure("destroy with volumes after retention converges")));
   yield* requireContract(
     !hooks.hasVolume(volumeName),
     "destroy with volumes removes the retained data store",
@@ -254,7 +275,7 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
 
   hooks.setAbortAfterStarts(0);
   yield* Effect.scoped(provider.apply(interruptPlan, { reconcile: false })).pipe(
-    Effect.mapError(mapProviderFailure("retry after mid-start interruption converges")),
+    mapFailures(mapProviderFailure("retry after mid-start interruption converges")),
   );
   const afterInterruptDb = yield* inspectService(provider, interruptPlan, DB);
   const afterInterruptWeb = yield* inspectService(provider, interruptPlan, WEB);
@@ -270,6 +291,9 @@ export const runProviderStartRetentionContract = Effect.fnUntraced(function* (
   );
 
   yield* Effect.scoped(
-    provider.destroy({ app: interruptPlan.id, plan: interruptPlan }, { volumes: true }),
-  ).pipe(Effect.mapError(mapProviderFailure("interrupt retention contract cleanup succeeds")));
+    provider.bringDown(
+      { app: interruptPlan.id, plan: interruptPlan },
+      { containers: "remove", volumes: true },
+    ),
+  ).pipe(mapFailures(mapProviderFailure("interrupt retention contract cleanup succeeds")));
 });

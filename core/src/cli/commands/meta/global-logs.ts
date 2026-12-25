@@ -1,14 +1,8 @@
-import { Effect } from "effect";
-
-import type { LogsAppError } from "@lando/sdk/app";
-import type { ComposeKeyRejectedError, LandofileLoadExpressionError } from "@lando/sdk/errors";
-import type { RuntimeProviderRegistry } from "@lando/sdk/services";
-
 import {
   type LoadGlobalPlanServices,
   type LoadObservedGlobalPlanError,
   loadObservedGlobalPlan,
-} from "@lando/engine/operations/global-plan";
+} from "@lando/engine/global-app/catalog";
 import {
   type FollowLogsAppOptions,
   type LogsAppOptions,
@@ -17,10 +11,12 @@ import {
   logsForPlan,
   validateSince,
 } from "@lando/engine/operations/logs";
-import type { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
+import type { LogsAppError } from "@lando/sdk/app";
+import type { ComposeKeyRejectedError, LandofileLoadExpressionError } from "@lando/sdk/errors";
+import type { RuntimeProviderRegistry, StreamFrameSink } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 export { renderLogsAppResult as renderGlobalLogsResult } from "../logs";
-export type { LogsAppOptions as GlobalLogsOptions, FollowLogsAppOptions as FollowGlobalLogsOptions };
 
 export type GlobalLogsResult = LogsAppResult;
 export type GlobalLogsError =

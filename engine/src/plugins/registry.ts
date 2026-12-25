@@ -1,25 +1,21 @@
 import { join } from "node:path";
-
-import { Context, Effect, Layer, Result } from "effect";
-
+import { findAppRoot } from "@lando/landofile/discovery";
+import { makeLandoPaths } from "@lando/paths";
+import type { ConfigError } from "@lando/sdk/errors";
 import { PluginLoadError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { ConfigService, Logger, PluginRegistry } from "@lando/sdk/services";
-
-import { findAppRoot } from "@lando/landofile/discovery";
-import { makeLandoPaths } from "@lando/paths";
+import { Context, Effect, Layer, Result } from "effect";
 import { bundledPluginModules } from "../composition.ts";
-import { resolveUserDataRoot } from "../config/roots.ts";
+import { resolveUserDataRoot, withConfigRootResolution } from "../config/roots.ts";
 import { composeExtendedServiceType } from "../services/extends.ts";
-import { PluginContributionGraph } from "./contribution-graph.ts";
+import { type LoadedPluginContribution, PluginContributionGraph } from "./contribution-graph.ts";
 import { GlobalPluginManifests } from "./global-manifests.ts";
 import { type PluginCapabilityIndex, makePluginCapabilityIndex } from "./module-set.ts";
 import {
   type DiscoveredPlugin,
   discoverInstalledPlugins,
-  ensureScopedAppFeature,
-  externalAppFeature,
-  findExternalServiceType,
+  findExternalContribution,
   mergeDiscoveredPlugins,
   systemPluginsFromModules,
 } from "./plugin-discovery.ts";
@@ -40,9 +36,18 @@ interface PluginRegistryInput {
   readonly discovery: PluginRegistryDiscoveryOptions;
   readonly bundledPlugins: ReadonlyArray<DiscoveredPlugin>;
   readonly capabilities: PluginCapabilityIndex;
-  readonly staticPlugins?: ReadonlyArray<DiscoveredPlugin>;
+  readonly staticPlugins?: ReadonlyArray<LoadedPluginContribution>;
   readonly staticGlobalPlugins?: ReadonlyArray<DiscoveredPlugin>;
+  readonly fallbackUserDataRoot?: string;
 }
+
+const serviceFeatureMissing = (id: string, requestedBy: string) =>
+  new PluginLoadError({
+    message: `Service feature ${id} requested by service type ${requestedBy} is not registered.`,
+    pluginName: "@lando/core",
+    remediation: `Install or enable a plugin that contributes service feature ${id}, or correct the feature ID in service type ${requestedBy}.`,
+    cause: { kind: "serviceFeatures", id, requestedBy },
+  });
 
 const makePluginRegistry = (
   configService: Context.Service.Shape<typeof ConfigService> | undefined,
@@ -55,7 +60,7 @@ const makePluginRegistry = (
   const discoverGlobalPlugins = Effect.gen(function* () {
     if (input.staticGlobalPlugins !== undefined) return input.staticGlobalPlugins;
     const userDataRoot =
-      configService === undefined ? resolveUserDataRoot() : yield* configService.get("userDataRoot");
+      configService === undefined ? input.fallbackUserDataRoot : yield* configService.get("userDataRoot");
     const userPlugins =
       discovery.user === false || userDataRoot === undefined
         ? []
@@ -109,12 +114,20 @@ const makePluginRegistry = (
       }
 
       const plugins = yield* discoverPlugins;
-      const externalType = findExternalServiceType(plugins, id);
-      if (externalType !== undefined) {
-        return yield* composeExtendedServiceType(
-          externalType,
-          (parentId) => findExternalServiceType(plugins, parentId) ?? capabilities.serviceTypes.get(parentId),
-        );
+      const externalType = findExternalContribution(plugins, { kind: "serviceTypes", id });
+      if (Result.isFailure(externalType)) return yield* Effect.fail(externalType.failure);
+      if (externalType.success !== undefined) {
+        let parentFailure: PluginLoadError | undefined;
+        return yield* composeExtendedServiceType(externalType.success.definition, (parentId) => {
+          const bundledParent = capabilities.serviceTypes.get(parentId);
+          if (bundledParent !== undefined) return bundledParent;
+          const parent = findExternalContribution(plugins, { kind: "serviceTypes", id: parentId });
+          if (Result.isFailure(parent)) {
+            parentFailure = parent.failure;
+            return undefined;
+          }
+          return parent.success?.definition;
+        }).pipe(Effect.catch((error) => Effect.fail(parentFailure ?? error)));
       }
 
       return yield* Effect.fail(
@@ -125,39 +138,43 @@ const makePluginRegistry = (
         }),
       );
     }),
-    loadServiceFeature: (id) => {
-      if (discovery.bundled === false) {
-        return Effect.fail(
-          new PluginLoadError({
-            message: `Bundled service feature ${id} is not registered.`,
-            pluginName: "@lando/core",
-            remediation: `Enable bundled plugins that contribute service feature ${id}, or remove the feature from the Landofile.`,
-          }),
-        );
-      }
-
-      const serviceFeature = capabilities.serviceFeatures.get(id);
-      if (serviceFeature !== undefined) return Effect.succeed(serviceFeature);
-
-      return Effect.fail(
-        new PluginLoadError({
-          message: `Bundled service feature ${id} is not registered.`,
-          pluginName: "@lando/core",
-          remediation: `Enable bundled plugins that contribute service feature ${id}, or remove the feature from the Landofile.`,
-        }),
-      );
-    },
-    loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
+    loadServiceFeature: Effect.fn("PluginRegistry.loadServiceFeature")(function* (id, requestedBy) {
       if (discovery.bundled !== false) {
-        const appFeature = capabilities.appFeatures.get(id);
-        if (appFeature !== undefined) return yield* ensureScopedAppFeature(appFeature);
+        const serviceFeature = capabilities.serviceFeatures.get(id);
+        if (serviceFeature !== undefined) return serviceFeature;
       }
 
       const plugins = yield* discoverPlugins;
-      for (const plugin of plugins) {
-        const appFeature = externalAppFeature(plugin, id);
-        if (appFeature !== undefined) return yield* ensureScopedAppFeature(appFeature);
+      const serviceFeature = findExternalContribution(plugins, { kind: "serviceFeatures", id });
+      if (Result.isFailure(serviceFeature)) return yield* Effect.fail(serviceFeature.failure);
+      if (serviceFeature.success !== undefined) return serviceFeature.success;
+
+      return yield* Effect.fail(serviceFeatureMissing(id, requestedBy));
+    }),
+    loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
+      if (discovery.bundled !== false) {
+        const appFeature = capabilities.appFeatures.get(id);
+        if (appFeature !== undefined) {
+          if (
+            appFeature.definition.activatedBy === undefined &&
+            appFeature.definition.selectors === undefined
+          ) {
+            return yield* Effect.fail(
+              new PluginLoadError({
+                message: `App feature ${id} declares neither activatedBy nor selectors.`,
+                pluginName: appFeature.pluginId,
+                remediation: `Declare activatedBy or selectors on app feature ${id}.`,
+              }),
+            );
+          }
+          return appFeature;
+        }
       }
+
+      const plugins = yield* discoverPlugins;
+      const appFeature = findExternalContribution(plugins, { kind: "appFeatures", id });
+      if (Result.isFailure(appFeature)) return yield* Effect.fail(appFeature.failure);
+      if (appFeature.success !== undefined) return appFeature.success;
 
       return yield* Effect.fail(
         new PluginLoadError({
@@ -173,15 +190,27 @@ const makePluginRegistry = (
 
 export { PluginRegistry };
 
-export const layerWith = (
+export function layerWith(
+  discovery: PluginRegistryDiscoveryOptions & { readonly user: false },
+  modules?: ReadonlyArray<LandoPluginModule>,
+): Layer.Layer<PluginRegistry | GlobalPluginManifests>;
+export function layerWith(
+  discovery?: PluginRegistryDiscoveryOptions,
+  modules?: ReadonlyArray<LandoPluginModule>,
+): Layer.Layer<PluginRegistry | GlobalPluginManifests, ConfigError>;
+export function layerWith(
   discovery: PluginRegistryDiscoveryOptions = {},
   modules: ReadonlyArray<LandoPluginModule> = bundledPluginModules(),
-) =>
-  Layer.effectContext(
+) {
+  return Layer.effectContext(
     Effect.gen(function* () {
       const configService = yield* Effect.serviceOption(ConfigService);
       const logger = yield* Effect.serviceOption(Logger);
       const graph = yield* Effect.serviceOption(PluginContributionGraph);
+      const fallbackUserDataRoot =
+        configService._tag === "None" && graph._tag === "None" && discovery.user !== false
+          ? yield* withConfigRootResolution(resolveUserDataRoot)
+          : undefined;
       const staticPlugins = graph._tag === "Some" ? graph.value.plugins : undefined;
       let enabledModules: ReadonlyArray<LandoPluginModule>;
       if (staticPlugins !== undefined) {
@@ -206,6 +235,7 @@ export const layerWith = (
           discovery,
           bundledPlugins: systemPluginsFromModules(enabledModules),
           capabilities,
+          ...(fallbackUserDataRoot === undefined ? {} : { fallbackUserDataRoot }),
           ...(staticPlugins === undefined ? {} : { staticPlugins }),
           ...(graph._tag === "Some" ? { staticGlobalPlugins: graph.value.globalPlugins } : {}),
         },
@@ -215,5 +245,6 @@ export const layerWith = (
       );
     }),
   );
+}
 
 export const layer = Layer.suspend(() => layerWith());

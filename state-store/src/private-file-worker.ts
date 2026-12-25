@@ -1,11 +1,12 @@
 import { win32 } from "node:path";
 import { Schema } from "effect";
+import { withAclDeadline } from "./private-file-worker-deadline.ts";
 
 const POWERSHELL_RELATIVE_PATH = ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"] as const;
 const PWSH_RELATIVE_PATH = ["PowerShell", "7", "pwsh.exe"] as const;
 const MAX_RESPONSE_BYTES = 4_096;
-// Fail fast on a hung worker. Windows ARM uses native pwsh so a cold start
-// stays inside this window; emulated Windows PowerShell 5.1 does not.
+// A new PowerShell process may need to load the security module before replying.
+const DEFAULT_COLD_START_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 const windowsPowerShellWorkerEnv = (
@@ -21,28 +22,85 @@ const windowsPowerShellWorkerEnv = (
   return childEnv;
 };
 
-const ACL_ASSERTIONS = `
-$actual = Get-Acl -LiteralPath $path
+const aclAssertions = (inheritance: string, read = "Get-Acl -LiteralPath $path") =>
+  `
+$actual = ${read}
 $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1) { throw 'Private file ACL is not exclusive.' }
 $actualRule = $rules[0]
-if ($actualRule.IdentityReference.Value -ne $sid.Value -or $actualRule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $actualRule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $actualRule.IsInherited -or $actualRule.InheritanceFlags -ne [Security.AccessControl.InheritanceFlags]::None -or $actualRule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private file ACL does not grant exactly FullControl to only the current user.' }
+if ($actualRule.IdentityReference.Value -ne $sid.Value -or $actualRule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $actualRule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $actualRule.IsInherited -or $actualRule.InheritanceFlags -notin ${inheritance} -or $actualRule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private file ACL does not grant exactly FullControl to only the current user.' }
+`.trim();
+
+const NO_INHERITANCE = "[Security.AccessControl.InheritanceFlags]::None";
+const DIRECTORY_INHERITANCE =
+  "$([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)";
+const FILE_ACL_ASSERTIONS = aclAssertions(NO_INHERITANCE, "Read-FileAcl $path");
+const DIRECTORY_ACL_ASSERTIONS = aclAssertions(DIRECTORY_INHERITANCE);
+
+const FILE_ACL_OPERATIONS = `
+$isCore = $PSVersionTable.PSEdition -eq 'Core'
+if ($isCore) { Add-Type -AssemblyName System.IO.FileSystem.AccessControl }
+$accessSection = [Security.AccessControl.AccessControlSections]::Access
+$specialFile = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+function Read-FileAcl([string]$path) {
+  if (([IO.File]::GetAttributes($path) -band $specialFile) -ne 0) {
+    return Get-Acl -LiteralPath $path
+  }
+  if ($isCore) {
+    return [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($path), $accessSection)
+  }
+  return [IO.File]::GetAccessControl($path, $accessSection)
+}
+function Test-PrivateDirectory([string]$path) {
+  return ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::Directory) -ne 0
+}
+# Set-Acl needs SeSecurityPrivilege to replace the ACL of a directory that is already protected.
+function Write-DirectoryAcl([string]$path, $acl) {
+  if ($isCore) {
+    [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($path), $acl)
+  } else {
+    [IO.Directory]::SetAccessControl($path, $acl)
+  }
+}
+function Write-FileAcl([string]$path, $acl, [IO.FileAttributes]$attributes) {
+  if (($attributes -band $specialFile) -ne 0) {
+    Set-Acl -LiteralPath $path -AclObject $acl
+  } elseif ($isCore) {
+    [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($path), $acl)
+  } else {
+    [IO.File]::SetAccessControl($path, $acl)
+  }
+}
 `.trim();
 
 export const OWNER_ONLY_FILE_ACL_BODY = `
+$attributes = [IO.File]::GetAttributes($path)
 $acl = New-Object Security.AccessControl.FileSecurity
 $acl.SetAccessRuleProtection($true, $false)
 $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)
 $acl.SetAccessRule($rule)
-Set-Acl -LiteralPath $path -AclObject $acl
-${ACL_ASSERTIONS}
+Write-FileAcl $path $acl $attributes
+${FILE_ACL_ASSERTIONS}
 `.trim();
 
-export const VERIFY_OWNER_ONLY_FILE_ACL_BODY = ACL_ASSERTIONS;
+export const VERIFY_OWNER_ONLY_FILE_ACL_BODY = FILE_ACL_ASSERTIONS;
+
+/** Directories made private by an earlier Lando grant this user alone too, but new entries do not inherit it. */
+const VERIFY_DIRECTORY_ACL_BODY = aclAssertions(`@(${NO_INHERITANCE}, ${DIRECTORY_INHERITANCE})`);
+const DIRECTORY_ACL_BODY = `
+if (-not (Test-PrivateDirectory $path)) { throw 'Expected a private directory.' }
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+$rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, ${DIRECTORY_INHERITANCE}, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+$acl.SetAccessRule($rule)
+Write-DirectoryAcl $path $acl
+${DIRECTORY_ACL_ASSERTIONS}
+`.trim();
 
 export const OWNER_ONLY_FILE_ACL_WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+${FILE_ACL_OPERATIONS}
 while (($line = [Console]::In.ReadLine()) -ne $null) {
   $id = $null
   try {
@@ -53,8 +111,15 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     if ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($path)) -cne $pathBase64 -or $path.Contains([char]0)) { throw 'Invalid private file path encoding.' }
     $operation = [string]$request.operation
     if ([String]::IsNullOrWhiteSpace($id) -or [String]::IsNullOrWhiteSpace($path)) { throw 'Invalid private file request.' }
-    if ($operation -eq 'enforce') {
+    if ($operation -eq 'enforce-directory' -or ($operation -eq 'enforce' -and (Test-PrivateDirectory $path))) {
+      ${DIRECTORY_ACL_BODY}
+    } elseif ($operation -eq 'enforce') {
       ${OWNER_ONLY_FILE_ACL_BODY}
+    } elseif ($operation -eq 'verify-directory') {
+      if (-not (Test-PrivateDirectory $path)) { throw 'Expected a private directory.' }
+      ${DIRECTORY_ACL_ASSERTIONS}
+    } elseif ($operation -eq 'verify' -and (Test-PrivateDirectory $path)) {
+      ${VERIFY_DIRECTORY_ACL_BODY}
     } elseif ($operation -eq 'verify') {
       ${VERIFY_OWNER_ONLY_FILE_ACL_BODY}
     } else {
@@ -111,10 +176,11 @@ export interface PrivateFileAccessWorkerOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly spawn: PrivateFileAccessSpawn;
   readonly timeoutMs?: number;
+  readonly coldStartTimeoutMs?: number;
   readonly powershellPath?: string;
 }
 
-type WorkerOperation = "enforce" | "verify";
+type WorkerOperation = "enforce" | "verify" | "enforce-directory" | "verify-directory";
 interface ByteReader {
   readonly read: () => Promise<{ readonly done: boolean; readonly value: Uint8Array | undefined }>;
 }
@@ -125,7 +191,7 @@ const encodedCommand = Buffer.from(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT, "utf16le")
 
 const readLine = async (reader: ByteReader, state: { buffer: string }): Promise<string> => {
   const decoder = new TextDecoder();
-  for (;;) {
+  while (true) {
     const newline = state.buffer.indexOf("\n");
     if (newline >= 0) {
       const line = state.buffer.slice(0, newline).replace(/\r$/u, "");
@@ -144,6 +210,8 @@ const readLine = async (reader: ByteReader, state: { buffer: string }): Promise<
 };
 
 export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOptions) => {
+  const operationTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const coldStartTimeoutMs = options.coldStartTimeoutMs ?? options.timeoutMs ?? DEFAULT_COLD_START_TIMEOUT_MS;
   let processHandle: PrivateFileAccessProcess | undefined;
   let reader: ByteReader | undefined;
   let stderrDrained: Promise<void> | undefined;
@@ -152,23 +220,6 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
   let queue = Promise.resolve();
   let closed = false;
 
-  const bounded = async <A>(work: Promise<A>): Promise<A> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        work,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new TypeError("Private file ACL worker timed out.")),
-            options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
   const closeProcess = async (): Promise<void> => {
     const current = processHandle;
     processHandle = undefined;
@@ -176,7 +227,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     lineState.buffer = "";
     if (current === undefined) return;
     if (current.exitCode === null) current.kill();
-    await bounded(Promise.all([current.exited, stderrDrained]));
+    await withAclDeadline(() => Promise.all([current.exited, stderrDrained]), operationTimeoutMs);
     stderrDrained = undefined;
   };
 
@@ -204,7 +255,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     reader = child.stdout.getReader();
     stderrDrained = (async () => {
       const stderr = child.stderr.getReader();
-      for (;;) {
+      while (true) {
         const next = await stderr.read();
         if (next.done) return;
       }
@@ -217,32 +268,37 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
 
   const execute = async (operation: WorkerOperation, path: string): Promise<void> => {
     if (closed) throw new TypeError("Private file ACL worker is closed.");
-    const child = processHandle?.exitCode === null ? processHandle : start();
-    const stdout = reader;
-    if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
+    const running = processHandle?.exitCode === null ? processHandle : undefined;
     sequence += 1;
     const id = String(sequence);
+    let ok: boolean;
     try {
       const pathBase64 = Buffer.from(path, "utf16le").toString("base64");
-      const result = await bounded(
-        (async () => {
+      const result = await withAclDeadline(
+        async () => {
+          const child = running ?? start();
+          const stdout = reader;
+          if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
           await child.stdin.write(`${JSON.stringify({ id, operation, pathBase64 })}\n`);
           await child.stdin.flush();
           return Promise.race([
             readLine(stdout, lineState).then((line) => ({ kind: "response" as const, line })),
             child.exited.then((exitCode) => ({ kind: "exit" as const, exitCode })),
           ]);
-        })(),
+        },
+        running === undefined ? coldStartTimeoutMs : operationTimeoutMs,
       );
       if (result.kind === "exit")
         throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);
       const response = decodeResponse(JSON.parse(result.line));
-      if (response.id !== id || !response.ok)
-        throw new TypeError("Private file ACL worker rejected the request.");
+      if (response.id !== id) throw new TypeError("Private file ACL worker answered another request.");
+      ok = response.ok;
     } catch (cause) {
       await closeProcess();
       throw cause;
     }
+    // A refusal is an answer: the process stays usable, and starting another takes longer than a probe allows.
+    if (!ok) throw new TypeError("Private file ACL worker rejected the request.");
   };
 
   const run = (operation: WorkerOperation, path: string): Promise<void> => {
@@ -256,8 +312,10 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
   };
 
   return {
-    enforce: (path: string) => run("enforce", path),
-    verify: (path: string) => run("verify", path),
+    enforce: (path: string, kind?: "directory") =>
+      run(kind === "directory" ? "enforce-directory" : "enforce", path),
+    verify: (path: string, kind?: "directory") =>
+      run(kind === "directory" ? "verify-directory" : "verify", path),
     close: async () => {
       closed = true;
       await closeProcess();

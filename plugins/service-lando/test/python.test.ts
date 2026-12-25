@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { Schema } from "effect";
-
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import type { ServiceType } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import {
   PYTHON_FEATURE_ID,
@@ -21,6 +20,20 @@ const metadata = {
 };
 
 const APP_ROOT = "/srv/apps/myapp";
+test.each([
+  ["flask", "FLASK_RUN_HOST"],
+  ["fastapi", "UVICORN_HOST"],
+  ["django", "FORWARDED_ALLOW_IPS"],
+])("%s environment default %s remains overridable", async (framework, host) => {
+  // Given / When
+  const plan = await composePythonPlan(python312ServiceType, {
+    type: "python:3.12",
+    framework,
+    environment: { [host]: "127.0.0.2" },
+  });
+  // Then
+  expect(plan.environment[host]).toBe("127.0.0.2");
+});
 const featureOverrides = new Map([[PYTHON_FEATURE_ID, pythonServiceFeature]]);
 
 const decodeService = (raw: unknown): ServiceConfig => {
@@ -82,14 +95,13 @@ describe("python:3.12 ServiceType", () => {
 
     expect(plan.type).toBe("python:3.12");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "python:3.12-slim" });
-    expect(plan.primary).toBe(true);
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
     expect(serviceAppMount(plan)?.readOnly).toBe(false);
-    expect(serviceAppMount(plan)?.excludes).toContain("__pycache__");
+    expect(serviceAppMount(plan)?.excludes).toEqual(expect.arrayContaining(["__pycache__", ".venv"]));
 
     expect(
       plan.mounts.filter(
@@ -98,7 +110,7 @@ describe("python:3.12 ServiceType", () => {
     ).toEqual([]);
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 8000, protocol: "http", name: "web", primary: true },
     ]);
 
     expect(plan.healthcheck).toBeUndefined();
@@ -115,6 +127,7 @@ describe("python:3.12 ServiceType", () => {
       LANDO_SERVICE_TYPE: "python:3.12",
       PYTHONUNBUFFERED: "1",
       PYTHONDONTWRITEBYTECODE: "1",
+      FORWARDED_ALLOW_IPS: "*",
     });
 
     expect(plan.extensions["lando-service-python"]).toEqual({
@@ -124,48 +137,50 @@ describe("python:3.12 ServiceType", () => {
     });
   });
 
-  test("framework=django sets port 8000 and django env while keeping the service alive", async () => {
+  test("framework=django sets port 8000 without exporting DJANGO_SETTINGS_MODULE", async () => {
     const plan = await composePythonPlan(python312ServiceType, { type: "python:3.12", framework: "django" });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 8000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(plan.extensions["lando-service-python"]).toMatchObject({
       framework: "django",
       port: 8000,
     });
-    expect(plan.environment.DJANGO_SETTINGS_MODULE).toBe("config.settings");
+    expect(plan.environment.DJANGO_SETTINGS_MODULE).toBeUndefined();
   });
 
   test("framework=fastapi sets port 8000 while keeping the service alive", async () => {
     const plan = await composePythonPlan(python312ServiceType, { type: "python:3.12", framework: "fastapi" });
+    expect(plan.environment.UVICORN_HOST).toBe("0.0.0.0");
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 8000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(plan.extensions["lando-service-python"]).toMatchObject({
       framework: "fastapi",
       port: 8000,
     });
   });
 
-  test("framework=flask sets port 5000 and Flask env while keeping the service alive", async () => {
+  test("framework=flask sets port 5000 and host defaults without exporting FLASK_APP", async () => {
     const plan = await composePythonPlan(python312ServiceType, { type: "python:3.12", framework: "flask" });
 
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 5000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 5000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
     expect(plan.extensions["lando-service-python"]).toMatchObject({
       framework: "flask",
       port: 5000,
     });
-    expect(plan.environment.FLASK_APP).toBe("app");
+    expect(plan.environment.FLASK_APP).toBeUndefined();
+    expect(plan.environment.FLASK_RUN_HOST).toBe("0.0.0.0");
   });
 
   test("derives appName from appRoot basename when no explicit appName is provided", async () => {
@@ -203,7 +218,7 @@ describe("python:3.12 ServiceType", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/python:3.12-custom" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 9000, protocol: "http", name: "web", primary: true },
+      { kind: "internal", port: 9000, protocol: "http", name: "web", primary: true },
     ]);
     expect(plan.healthcheck).toBeUndefined();
     expect(plan.extensions["lando-service-python"]).toMatchObject({ port: 9000 });
@@ -243,4 +258,5 @@ describe("python:3.12 ServiceType", () => {
     );
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

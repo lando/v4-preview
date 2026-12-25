@@ -1,30 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { nodePostgresDecomposer } from "../../src/recipes/builtin/node-postgres/decomposer.ts";
-import { nodePostgresRecipeYaml } from "../../src/recipes/builtin/node-postgres/manifest.ts";
 import {
   NODE_POSTGRES_PACKAGE_JSON_TEMPLATE,
   NODE_POSTGRES_SERVER_JS,
 } from "../../src/recipes/builtin/node-postgres/scaffold.ts";
-import {
-  NODE_POSTGRES_CONTENT_DIGEST,
-  nodePostgresDefaults,
-  nodePostgresProducer,
-  nodePostgresSnapshot,
-} from "../../src/recipes/builtin/node-postgres/snapshot.ts";
+import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+
+const {
+  decomposer: nodePostgresDecomposer,
+  defaults: nodePostgresDefaults,
+  producer: nodePostgresProducer,
+  snapshot: nodePostgresSnapshot,
+  contentDigest: NODE_POSTGRES_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("node-postgres");
+
 import { bundledRecipeContentSource } from "../../src/recipes/builtin/scaffold-assets.ts";
 import { recipeAssetDigest } from "../../src/recipes/builtin/snapshot-asset.ts";
-import { renderAuxiliaryScaffold } from "../../src/recipes/init-pipeline/files.ts";
-import { parseRecipeYaml } from "../../src/recipes/manifest/parser.ts";
+import { renderRecipeTemplate } from "../_support/render-recipe-template.ts";
 
 const defaults = { ...nodePostgresDefaults };
 const validInput: RecipeDecomposeInput = { producer: nodePostgresProducer, options: defaults, secrets: {} };
@@ -39,11 +36,6 @@ const authoringOf = (options: RecipeDecomposeInput["options"]) => {
   )(decompose(options).fragment);
   return authoring;
 };
-
-// The production recipe parser represents bare mapping keys as empty maps, not YAML nulls.
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(
-  Effect.runSync(parseRecipeYaml({ source: "node-postgres/recipe.yml", content: nodePostgresRecipeYaml })),
-);
 
 describe("node-postgres decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -70,11 +62,10 @@ describe("node-postgres decomposition", () => {
         web: {
           type: "node:lts",
           ports: ["3000:3000"],
-          environment: { NODE_ENV: "development" },
           volumes: ["./:/app"],
           command: ["node", "/app/server.js"],
-          dependsOn: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres" },
       },
@@ -108,36 +99,30 @@ describe("node-postgres decomposition", () => {
     }
   });
 
-  test("publishes the auxiliary inventory with declared files and postInit", () => {
+  test("publishes the auxiliary inventory with declared files and messages", () => {
     expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-      { src: "templates/package.json.tmpl", dest: "package.json", template: true },
-      { src: "assets/server.js", dest: "server.js", template: false },
+      { src: "templates/package.json.tmpl", dest: "package.json" },
+      { src: "assets/server.js", dest: "server.js" },
     ]);
-    expect(manifest.postInit).toHaveLength(1);
+    expect(manifest.messages).toHaveLength(1);
     expect(manifest.snapshot?.assets).toEqual([
       {
         dest: "package.json",
         digest: recipeAssetDigest(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE),
-        template: true,
       },
-      { dest: "server.js", digest: recipeAssetDigest(NODE_POSTGRES_SERVER_JS), template: false },
+      { dest: "server.js", digest: recipeAssetDigest(NODE_POSTGRES_SERVER_JS) },
     ]);
     expect(recipeAssetDigest(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE)).toBe(
       "sha256:cd208e8ba15a4a27975d8769942fabf2251fe14adfe5495fc559f94b6605d916",
     );
     expect(recipeAssetDigest(NODE_POSTGRES_SERVER_JS)).toBe(
-      "sha256:e7b7541520c6ef09061663706248abab525d815f7e50fa81fd3ddd132d3b6605",
+      "sha256:5a049f4c5e837e659db1b9bad61895573fb5312df52215371ed18e5bd418a236",
     );
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(
-      NODE_POSTGRES_CONTENT_DIGEST,
-    );
-    expect(NODE_POSTGRES_CONTENT_DIGEST).toBe(
-      "sha256:61f39ad12c9a28a6ce451bc80947d89fbf7a2fde52d0f756d0645dc45ca0be9b",
-    );
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(NODE_POSTGRES_CONTENT_DIGEST);
+    expect(NODE_POSTGRES_CONTENT_DIGEST).toBe(nodePostgresSnapshot.identity.contentDigest);
     expect(manifest.snapshot).toEqual(nodePostgresSnapshot);
     expect(nodePostgresSnapshot.identity.contentDigest).toBe(NODE_POSTGRES_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
@@ -152,7 +137,7 @@ describe("node-postgres decomposition", () => {
     const packageJson = await source({ src: "templates/package.json", dest: "package.json" });
     expect(packageJson).toBe(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE);
     if (packageJson === undefined) throw new Error("Missing package scaffold");
-    const rendered = renderAuxiliaryScaffold(packageJson, "probe");
+    const rendered = await renderRecipeTemplate(packageJson, "probe");
     expect(rendered).toBe(NODE_POSTGRES_PACKAGE_JSON_TEMPLATE.replaceAll("{{ app.name }}", "probe"));
     expect(rendered).toBe(
       `${JSON.stringify({ name: "probe", scripts: { start: "node server.js" } }, null, 2)}\n`,

@@ -1,0 +1,19 @@
+name: "@lando/schedule"
+version: "4.0.0-dev"
+api: 4
+description: "Bundled per-service scheduled jobs for Lando."
+enabled: true
+entry: ./src/index.ts
+
+contributes:
+  appFeatures:
+    - schedule.compile
+  commands:
+    - id: schedule:list
+      summary: List scheduled jobs with their next run, last run, and scheduler state.
+      mcpAllowed: true
+    - id: schedule:run
+      summary: Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.
+
+requires:
+  "@lando/core": "^4.0.0"

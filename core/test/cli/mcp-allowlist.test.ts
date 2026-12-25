@@ -1,21 +1,28 @@
 import { describe, expect, test } from "bun:test";
-
-import { McpAllowlistConflictError } from "@lando/sdk/errors";
-
 import {
   MCP_ALLOWLIST_FORBIDDEN_IDS,
+  MCP_NEVER_ALLOWED_IDS,
   assertMcpAllowlistSafe,
   computeMcpDefaultAllowlist,
   isMcpAllowlistForbidden,
+  isMcpNeverAllowed,
 } from "@lando/mcp/allowlist";
+import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
-import type { McpCommandSpec } from "@lando/mcp/registry";
-import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { type McpCommandSpec, deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
+import { McpAllowlistConflictError, McpToolInputError } from "@lando/sdk/errors";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
+import { type DestructivePolicy, destructivePolicyOf } from "../../src/cli/destructive-policy.ts";
+import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const EXPECTED_DEFAULT_ALLOWLIST = [
+  "app:check",
+  "app:config:describe",
   "app:config:get",
+  "app:config:lint",
   "app:config:view",
   "app:exec",
   "app:info",
@@ -23,32 +30,39 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:restart",
   "app:start",
   "app:stop",
+  "app:storage:list",
   "apps:list",
   "apps:scratch:list",
+  "db:snapshots",
+  "github-actions:list",
+  "github-actions:plan",
   "meta:doctor",
   "meta:recipes:describe",
   "meta:recipes:list",
   "meta:recipes:validate",
+  "meta:templates:list",
+  "meta:templates:validate",
   "meta:version",
+  "schedule:list",
 ];
 
 const specFor = (id: string): LandoCommandSpec => {
-  const spec = builtInCommandEntries.find((entry) => entry.spec.id === id)?.spec;
+  const spec = loadedBuiltIns.find((entry) => entry.spec.id === id)?.spec;
   if (spec === undefined) throw new Error(`No landoSpec for command id ${id}`);
   return spec;
 };
 
-const mcpSpecFor = (id: string): McpCommandSpec => {
-  const spec = mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.find(
-    (entry) => entry.spec.id === id,
-  )?.spec;
+const mcpSpecFor = (id: string): Pick<McpCommandSpec, "id" | "mcpAllowed"> => {
+  const spec =
+    mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.find((entry) => entry.spec.id === id)?.spec ??
+    BUNDLED_COMMAND_DESCRIPTORS.find((entry) => entry.id === id);
   if (spec === undefined) throw new Error(`No MCP registry spec for tool id ${id}`);
   return spec;
 };
 
 describe("MCP allowlist forbidden-id guard", () => {
   test("flags the explicitly destructive ids", () => {
-    for (const id of ["app:destroy", "apps:poweroff", "meta:uninstall"]) {
+    for (const id of ["app:destroy", "apps:poweroff", "meta:uninstall", "db:creds:apply"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
       expect(MCP_ALLOWLIST_FORBIDDEN_IDS).toContain(id);
     }
@@ -57,6 +71,22 @@ describe("MCP allowlist forbidden-id guard", () => {
   test("flags every plugin mutation id", () => {
     for (const id of ["meta:plugin:add", "meta:plugin:remove", "meta:plugin:trust"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
+    }
+  });
+
+  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+      expect(isMcpAllowlistForbidden(id)).toBe(true);
+      expect(isMcpNeverAllowed(id)).toBe(true);
+      expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
+      expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
+      expect(computeMcpDefaultAllowlist([{ id, mcpAllowed: true, destructive: "always" }])).toEqual([]);
+      const catalog = buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        commandEntries: [],
+        effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
+      });
+      expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
     }
   });
 
@@ -71,14 +101,21 @@ describe("assertMcpAllowlistSafe", () => {
   const makeSpec = (
     id: string,
     mcpAllowed: boolean | undefined,
+    destructive?: DestructivePolicy,
   ): Pick<LandoCommandSpec, "id"> & {
     readonly mcpAllowed?: boolean;
-  } => {
-    if (mcpAllowed === undefined) return { id };
-    return { id, mcpAllowed };
-  };
+    readonly destructive?: DestructivePolicy;
+  } => ({
+    id,
+    ...(mcpAllowed === undefined ? {} : { mcpAllowed }),
+    ...(destructive === undefined ? {} : { destructive }),
+  });
 
   test("rejects a destructive built-in that self-allows", () => {
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true, "always"))).toThrow(
+      McpAllowlistConflictError,
+    );
+    // The forbidden-id policy layer refuses self-allowance even without a declaration.
     expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true))).toThrow(McpAllowlistConflictError);
     expect(() => assertMcpAllowlistSafe(makeSpec("meta:plugin:add", true))).toThrow(
       McpAllowlistConflictError,
@@ -95,9 +132,19 @@ describe("assertMcpAllowlistSafe", () => {
     );
   });
 
+  test("sources:gc is destructive like snapshots:gc and must not self-allow", () => {
+    const sources = specFor("meta:sources:gc");
+    const snapshots = specFor("meta:snapshots:gc");
+    expect(sources.flags?.yes).toBeDefined();
+    expect(snapshots.flags?.yes).toBeDefined();
+    expect(sources.flags?.prune).toBeDefined();
+    expect(() => assertMcpAllowlistSafe({ ...sources, mcpAllowed: true })).toThrow(McpAllowlistConflictError);
+    expect(MCP_DEFAULT_ALLOWLIST).not.toContain("meta:sources:gc");
+  });
+
   test("allows a destructive command that does not self-allow", () => {
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false))).not.toThrow();
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false, "always"))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined, "always"))).not.toThrow();
   });
 
   test("allows a safe command that self-allows", () => {
@@ -105,14 +152,63 @@ describe("assertMcpAllowlistSafe", () => {
   });
 });
 
+const bundledSpecs = BUNDLED_COMMAND_DESCRIPTORS.map(({ destructive: declared, ...descriptor }) => {
+  const destructive = destructivePolicyOf(declared);
+  return destructive === undefined ? descriptor : { ...descriptor, destructive };
+});
+
 describe("MCP default allowlist derivation", () => {
+  test.each(["app:start", "app:info"])("%s keeps local web reports out of MCP tool inputs", (id) => {
+    const spec = specFor(id);
+    expect(spec.flags?.web).toBeDefined();
+    const tool = mcpRegistryFromBuiltIns([{ spec }]).commandEntries[0]?.spec;
+    if (tool === undefined) throw new Error(`Missing MCP tool for ${id}`);
+
+    expect(deriveToolInputSchema(tool)).not.toHaveProperty("properties.flags.properties.web");
+    expect(() => validateToolInput(tool, { flags: { web: true } })).toThrow(McpToolInputError);
+    expect(validateToolInput(tool, { flags: { service: ["api"] } }).flags).toEqual({ service: ["api"] });
+  });
+
+  test.each(["meta:global:disable", "meta:global:reconcile"])(
+    "explicitly allowed %s reports destructive cleanup with invocation-only acknowledgement",
+    (id) => {
+      const registry = mcpRegistryFromBuiltIns(loadedBuiltIns);
+      const catalog = buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        commandEntries: registry.commandEntries,
+        effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST, allow: [id] }),
+      });
+      expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
+      expect(catalog.tools.find((tool) => tool.commandId === id)).toMatchObject({
+        destructive: true,
+        inputSchema: {
+          properties: {
+            flags: {
+              properties: { "allow-disruption": { type: "boolean" } },
+            },
+          },
+        },
+      });
+      expect(specFor(id).flags?.yes).toBeUndefined();
+      expect(() => assertMcpAllowlistSafe({ ...specFor(id), mcpAllowed: true })).toThrow(
+        McpAllowlistConflictError,
+      );
+    },
+  );
+
   test("derives exactly the shipped opt-ins, sorted", () => {
-    const specs = mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec);
+    const specs = [
+      ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
+      ...bundledSpecs,
+    ];
     expect([...computeMcpDefaultAllowlist(specs)]).toEqual([...EXPECTED_DEFAULT_ALLOWLIST]);
   });
 
   test("the generated cache matches the live derivation (no drift)", () => {
-    const specs = mcpRegistryFromBuiltIns(builtInCommandEntries).commandEntries.map((entry) => entry.spec);
+    const specs = [
+      ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
+      ...bundledSpecs,
+    ];
     expect([...MCP_DEFAULT_ALLOWLIST]).toEqual([...computeMcpDefaultAllowlist(specs)]);
   });
 
@@ -126,7 +222,19 @@ describe("MCP default allowlist derivation", () => {
     expect(specFor("app:config").mcpAllowed).toBeUndefined();
     expect(mcpSpecFor("app:config:get").id).toBe("app:config:get");
     expect(mcpSpecFor("app:config:view").id).toBe("app:config:view");
+    expect(
+      mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.filter(
+        ({ spec }) => spec.id === "app:config:describe",
+      ),
+    ).toHaveLength(1);
     expect(MCP_DEFAULT_ALLOWLIST).not.toContain("app:config");
+  });
+
+  test("keeps the large template description preview explicit-only", () => {
+    expect(mcpSpecFor("meta:templates:validate").mcpAllowed).toBe(true);
+    expect(mcpSpecFor("meta:templates:describe").mcpAllowed).toBeUndefined();
+    expect(MCP_DEFAULT_ALLOWLIST).not.toContain("meta:templates:describe");
+    expect(MCP_DEFAULT_ALLOWLIST).not.toContain("apps:create");
   });
 
   test("no destructive id is in the default allowlist", () => {

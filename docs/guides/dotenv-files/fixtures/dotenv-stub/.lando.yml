@@ -1,0 +1,12 @@
+name: dotenv-stub
+primary: web
+services:
+  web:
+    type: "php:8.4"
+    dotenv:
+      seed: .env.example
+      values:
+        DB_HOST: database
+        DB_PORT: "{{ services.database.port }}"
+  database:
+    type: "mariadb:11.4"

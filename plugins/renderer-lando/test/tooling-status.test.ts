@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
 import { TaskTreeCompleteEvent, TaskTreeStartEvent } from "@lando/sdk/events";
+import { DateTime, Effect } from "effect";
 
 import {
   createToolingStatusPainter,
@@ -22,8 +21,8 @@ describe("tooling live status", () => {
 
   test("formats a dim footer with the tool name and quiet duration", () => {
     // Given / When
-    const [underSecond] = formatToolingStatusLines("composer", 400);
-    const [overSecond] = formatToolingStatusLines("composer", 12400);
+    const [underSecond] = formatToolingStatusLines("composer", 400, true);
+    const [overSecond] = formatToolingStatusLines("composer", 12400, true);
 
     // Then
     expect(strip(underSecond ?? "")).toBe("╰─ executing composer  400ms");
@@ -34,7 +33,7 @@ describe("tooling live status", () => {
     // Given
     const footers: Array<ReadonlyArray<string>> = [];
     let cleared = 0;
-    const painter = createToolingStatusPainter(() => 0);
+    const painter = createToolingStatusPainter(true, () => 0);
     const handle = {
       setFooter: (lines: ReadonlyArray<string>) => {
         footers.push(lines);
@@ -47,7 +46,7 @@ describe("tooling live status", () => {
     const start = TaskTreeStartEvent.make({
       parentId: "tooling:composer",
       label: "composer",
-      children: ["tooling:composer:exec"],
+      children: [{ id: "tooling:composer:exec", label: "Run composer" }],
       timestamp: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
     });
     const complete = TaskTreeCompleteEvent.make({
@@ -69,5 +68,47 @@ describe("tooling live status", () => {
     expect(footers.length).toBeGreaterThan(0);
     expect(strip(footers[0]?.[0] ?? "")).toContain("executing composer");
     expect(cleared).toBeGreaterThan(0);
+  });
+  test("closing does not acquire or restart tooling status while draining", async () => {
+    const start = TaskTreeStartEvent.make({
+      parentId: "tooling:composer",
+      label: "composer",
+      children: [],
+      timestamp: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+    });
+    let closing = true;
+    let acquisitions = 0;
+    let cleared = 0;
+    let paints = 0;
+    const painter = createToolingStatusPainter(
+      false,
+      () => 0,
+      () => closing,
+    );
+    const acquire = Effect.sync(() => {
+      acquisitions += 1;
+      closing = true; // teardown starts during acquisition
+      return {
+        controller: {
+          setFooter: () => {
+            paints += 1;
+          },
+          clearFooter: () => {
+            cleared += 1;
+          },
+        },
+      };
+    });
+    try {
+      expect(await Effect.runPromise(painter.consume(start, acquire))).toBe(true);
+      expect(acquisitions).toBe(0);
+      closing = false;
+      expect(await Effect.runPromise(painter.consume(start, acquire))).toBe(true);
+      expect(acquisitions).toBe(1);
+      expect(paints).toBe(0);
+    } finally {
+      painter.stop();
+    }
+    expect(cleared).toBe(0); // No handle or timer was retained after closing.
   });
 });

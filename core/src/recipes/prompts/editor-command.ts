@@ -13,51 +13,56 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export interface EditorRunInput {
-  /** Prompt name — used to build a readable temp-file name. */
-  readonly name: string;
-  /** Seed content written to the buffer before the editor opens. */
-  readonly content: string;
-  /** Working directory for the editor invocation. */
-  readonly cwd: string;
-}
+import type { EditorRunner } from "@lando/engine/config-write/editor";
 
-export type EditorRunResult =
-  | { readonly kind: "edited"; readonly content: string }
-  | { readonly kind: "no-editor" }
-  | { readonly kind: "failed"; readonly reason: string; readonly exitCode?: number };
-
-/** Open a buffer in the configured editor and return the edited content. */
-export type EditorRunner = (input: EditorRunInput) => Promise<EditorRunResult>;
+export type { EditorRunner } from "@lando/engine/config-write/editor";
 
 export interface EditorSpawnerOptions {
   readonly cmd: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
+  readonly signal?: AbortSignal;
 }
 
 export interface EditorSpawner {
   readonly spawn: (options: EditorSpawnerOptions) => Promise<{ readonly exitCode: number }>;
 }
 
+const EDITOR_TERMINATION_GRACE_MS = 1_000;
+
 /**
- * Default editor spawner: inherits the parent stdio so an interactive
- * editor (vim, nano, …) drives the terminal directly. Mirrors the
- * `ProcessRunner` spawn seam but keeps stdio attached to the TTY.
+ * Spawn the editor on inherited stdio, optionally using the prompt terminal
+ * for its stdout so the invoking command can keep stdout for its result.
  */
-export const defaultEditorSpawner: EditorSpawner = {
-  spawn: async ({ cmd, args, cwd }) => {
+const makeEditorSpawner = (stdoutToStderr: boolean): EditorSpawner => ({
+  spawn: async ({ cmd, args, cwd, signal }) => {
+    signal?.throwIfAborted();
     const proc = Bun.spawn({
       cmd: [cmd, ...args],
       cwd,
       stdin: "inherit",
-      stdout: "inherit",
+      stdout: stdoutToStderr ? 2 : "inherit",
       stderr: "inherit",
     });
-    const exitCode = await proc.exited;
-    return { exitCode };
+    const running = () => proc.exitCode === null && proc.signalCode === null;
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => {
+      if (!running()) return;
+      // Give the editor a chance to restore its own terminal state.
+      proc.kill("SIGTERM");
+      escalation = setTimeout(() => {
+        if (running()) proc.kill("SIGKILL");
+      }, EDITOR_TERMINATION_GRACE_MS);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      return { exitCode: await proc.exited };
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      clearTimeout(escalation);
+    }
   },
-};
+});
 
 /**
  * Resolve the editor command argv-precisely from `$VISUAL` then
@@ -140,6 +145,8 @@ const sanitizeName = (name: string): string => name.replace(/[^a-zA-Z0-9._-]/g, 
 export interface DefaultEditorRunnerOptions {
   readonly spawner?: EditorSpawner;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly beforeSpawn?: () => Promise<void>;
+  readonly stdoutToStderr?: boolean;
   /** Override the temp-directory root (tests). */
   readonly tmpRoot?: string;
 }
@@ -151,9 +158,9 @@ export interface DefaultEditorRunnerOptions {
  * file. Reports `no-editor` when no editor is configured.
  */
 export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = {}): EditorRunner => {
-  const spawner = options.spawner ?? defaultEditorSpawner;
+  const spawner = options.spawner ?? makeEditorSpawner(options.stdoutToStderr ?? false);
   const env = options.env ?? process.env;
-  return async ({ name, content, cwd }) => {
+  return async ({ name, content, cwd, signal }) => {
     const editor = resolveEditorCommand(env);
     if (editor === undefined) return { kind: "no-editor" };
     const dir = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "lando-editor-"));
@@ -166,7 +173,14 @@ export const createDefaultEditorRunner = (options: DefaultEditorRunnerOptions = 
       }
       let result: Awaited<ReturnType<EditorSpawner["spawn"]>>;
       try {
-        result = await spawner.spawn({ cmd: editor.cmd, args: [...editor.args, file], cwd });
+        if (options.beforeSpawn !== undefined) await options.beforeSpawn();
+        signal?.throwIfAborted();
+        result = await spawner.spawn({
+          cmd: editor.cmd,
+          args: [...editor.args, file],
+          cwd,
+          ...(signal === undefined ? {} : { signal }),
+        });
       } catch (cause) {
         return { kind: "failed", reason: `editor failed to run: ${describeCause(cause)}` };
       }

@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import * as ConfigLayer from "@lando/engine/services/config";
-import { ServiceName } from "@lando/sdk/schema";
-import { Effect, Exit, Layer, Schema } from "effect";
-import { literalLandofile } from "../_support/value-contracts.ts";
-
+import { join } from "node:path";
 import {
   type AppConfigResult,
   AppConfigResultSchema,
@@ -14,21 +9,19 @@ import {
   renderAppConfigResult,
 } from "@lando/core/cli/operations";
 import { LandofileService } from "@lando/core/services";
-import { rememberLandofileIncludeSources } from "@lando/landofile/include-provenance";
+import * as ConfigLayer from "@lando/engine/services/config";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
+import { ServiceName } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Layer, Schema } from "effect";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
+import { literalLandofile } from "../_support/value-contracts.ts";
+import { fixtureProvenance } from "../provenance-support.ts";
+import { type RunResult, runSource } from "./subprocess-support.ts";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
-const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
 const containerNameRemediation = composeServiceDispositions.container_name?.remediation;
 if (containerNameRemediation === undefined) {
   throw new Error("container_name must declare Compose rejection remediation");
-}
-
-interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
 }
 
 const parseEnvelopeResult = <A>(stdout: string): A => {
@@ -46,35 +39,21 @@ const withTempCwd = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   }
 };
 
-const runCli = async (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> => {
-  const proc = Bun.spawn({
-    cmd: [process.execPath, cliEntry, ...args],
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  return { exitCode, stdout, stderr };
-};
+const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
+  runSource({ root: cwd }, args);
 
 describe("lando app:config", () => {
   test("returns the discovered Landofile name, recipe, and service list", async () => {
-    const landofile = rememberLandofileIncludeSources(
-      {
-        name: "test-app-config",
-        recipe: "node",
-        services: {},
-      },
-      [{ id: "user:corp.yml", sha256: "a".repeat(64) }],
+    const landofile = {
+      name: "test-app-config",
+      recipe: "node",
+      services: {},
+    };
+    const compiled = literalLandofile(
+      landofile,
+      process.cwd(),
+      fixtureProvenance({ includeSources: [{ id: "user:corp.yml", sha256: "a".repeat(64) }] }),
     );
-    const compiled = literalLandofile(landofile, process.cwd());
-    rememberLandofileIncludeSources(compiled.document, [{ id: "user:corp.yml", sha256: "a".repeat(64) }]);
     const layer = Layer.succeed(
       LandofileService,
       LandofileService.of({
@@ -86,6 +65,7 @@ describe("lando app:config", () => {
       appConfig().pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 
@@ -139,6 +119,7 @@ describe("lando app:config", () => {
           appConfig({ cwd: dir }).pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -179,7 +160,8 @@ describe("lando app:config", () => {
       );
       const landofile = {
         name: "host-status",
-        services: { web: { type: "node:22", primary: true } },
+        primary: ServiceName.make("web"),
+        services: { web: { type: "node:22" } },
         events: { "post-start": ["echo shared"] },
       };
       const layer = Layer.succeed(
@@ -193,6 +175,7 @@ describe("lando app:config", () => {
           appConfig().pipe(
             Effect.provide(Layer.merge(layer, testStateStoreLayer)),
             Effect.provide(ConfigLayer.layer),
+            Effect.provide(PrivateFileAccessService.layer),
           ),
         );
         if (!("hostEvents" in result)) throw new Error("Expected resolved host-event status");
@@ -239,6 +222,7 @@ describe("lando app:config", () => {
       appConfig({ subcommand: "get", key: "services.web.type" }).pipe(
         Effect.provide(Layer.merge(layer, testStateStoreLayer)),
         Effect.provide(ConfigLayer.layer),
+        Effect.provide(PrivateFileAccessService.layer),
       ),
     );
 
@@ -277,24 +261,26 @@ describe("lando app:config", () => {
     expect(renderAppConfigResult(result, "table")).toBe("");
   });
 
-  test("rejects an unrecognized subcommand instead of silently defaulting to view", async () => {
-    const layer = Layer.succeed(
-      LandofileService,
-      LandofileService.of({
-        discover: Effect.succeed(
-          literalLandofile({ name: "test-app-config", recipe: "node", services: {} }, process.cwd()),
-        ),
-      }),
-    );
-
-    const exit = await Effect.runPromiseExit(
-      appConfig({ subcommand: "bogus" as never }).pipe(
-        Effect.provide(Layer.merge(layer, testStateStoreLayer)),
-        Effect.provide(ConfigLayer.layer),
+  test("event input rejects an undeclared app config verb before app resolution", async () => {
+    const { appConfigSpec } = await import("../../src/cli/command-specs/app-config.ts");
+    const { validateEventCommandInput } = await import("../../src/cli/event-command-input.ts");
+    const error = await Effect.runPromise(
+      Effect.flip(
+        validateEventCommandInput(appConfigSpec, {
+          flags: {},
+          args: { subcommand: "bogus" },
+          raw: [],
+        }),
       ),
     );
-
-    expect(Exit.isFailure(exit)).toBe(true);
+    expect(error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      target: "app:config",
+      field: "subcommand",
+      kind: "arg",
+      reason: "option",
+      remediation: "subcommand takes one of: view, get, set, unset, edit, validate, describe.",
+    });
   });
 
   test("CLI rejects a mistyped subcommand instead of succeeding as a view", async () => {
@@ -305,13 +291,21 @@ describe("lando app:config", () => {
       );
       const result = await runCli(["app:config", "bogus", "--format", "json"], dir);
 
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(2);
       const envelope = JSON.parse(result.stdout) as {
         readonly ok?: boolean;
         readonly error?: { readonly message?: string };
       };
       expect(envelope.ok).toBe(false);
-      expect(envelope.error?.message).toContain("bogus");
+      expect(envelope.error?.message).toContain("subcommand");
+      expect(JSON.parse(result.stdout).error).toMatchObject({
+        _tag: "CommandInputValidationError",
+        target: "app:config",
+        field: "subcommand",
+        kind: "arg",
+        reason: "option",
+        remediation: "subcommand takes one of: view, get, set, unset, edit, validate, describe.",
+      });
     });
   });
 

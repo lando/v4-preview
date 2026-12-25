@@ -1,22 +1,22 @@
 import { expect, test } from "bun:test";
-import { Effect, Layer, Option, Schema } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-
 import { StartFailureLogRedactor } from "@lando/container-runtime/redact";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { RedactionService } from "@lando/redaction/service";
-import { PluginLoadError } from "@lando/sdk/errors";
+import { PluginLoadError, ServiceStartError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { PluginManifest } from "@lando/sdk/schema";
+import { PluginManifest, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ContainerHelperAssets,
   Downloader,
+  HostEnvironment,
   ManagedFileService,
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import { Effect, Layer, Option, Schema } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { startApp } from "../../src/operations/start.ts";
 import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
@@ -39,7 +39,9 @@ const registryLayerFor = (harness: ReturnType<typeof makeHarness>) => {
         {
           id: plan.provider,
           appliedPlans: () => Effect.succeed([]),
-          make: () => harness.runtimeProviderRegistry.select(),
+          appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
+          readAppliedPlanStrict: () => Effect.succeed(undefined),
+          make: () => harness.selectProvider(),
         },
       ],
     ]),
@@ -74,7 +76,10 @@ const registryLayerFor = (harness: ReturnType<typeof makeHarness>) => {
       ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
     ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
-    Layer.succeed(AppPlanSanitizer, AppPlanSanitizer.of({ sanitizeForPersistence: (value) => value })),
+    Layer.succeed(
+      AppPlanSanitizer,
+      AppPlanSanitizer.of({ sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
+    ),
   );
   return makeRuntimeProviderRegistry([module], {
     enforce: async () => undefined,
@@ -92,8 +97,9 @@ test("start supplies a canonical redactor with registered plan secrets to provid
   const harness = makeHarness({
     plannedApp,
     applyEffect: Effect.gen(function* () {
-      const redactor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      captured = redactor.redactString(`failed with ${password}`);
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor({ authoritativeTokens: ["log-pass"], wholeTokenValues: ["short"] });
+      captured = redactor.redactString(`failed with ${password}, log-pass, short, shorter`);
       return { changed: true };
     }),
   });
@@ -109,7 +115,7 @@ test("start supplies a canonical redactor with registered plan secrets to provid
     ).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted]");
+  expect(captured).toBe("failed with [redacted], [redacted], [redacted], shorter");
 });
 
 test("selected provider apply redacts new plan and resolved environment secrets without start", async () => {
@@ -118,8 +124,9 @@ test("selected provider apply redacts new plan and resolved environment secrets 
   let captured: string | undefined;
   const harness = makeHarness({
     applyEffect: Effect.gen(function* () {
-      const redactor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      captured = redactor.redactString(`failed with ${password} and ${resolved}`);
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor({ authoritativeTokens: ["log-pass"], wholeTokenValues: ["short"] });
+      captured = redactor.redactString(`failed with ${password} and ${resolved}, log-pass, short, shorter`);
       return { changed: true };
     }),
   });
@@ -145,5 +152,48 @@ test("selected provider apply redacts new plan and resolved environment secrets 
     }).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted] and [redacted]");
+  expect(captured).toBe("failed with [redacted] and [redacted], [redacted], [redacted], shorter");
+});
+
+// The provider boundary redacts the finished error again, with the environment the provider was selected
+// under. A secret only that environment has must not reach it with a piece already replaced.
+test.each([
+  ["another environment", { ASSET_TOKEN: "walnut" }],
+  ["an environment without it", {}],
+])("a failed start under %s leaves no part of a secret the selection knew", async (_label, applyEnv) => {
+  const secret = "alpha-walnut-omega-7731";
+  const harness = makeHarness({
+    applyEffect: Effect.gen(function* () {
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor({ authoritativeTokens: ["omega"], wholeTokenValues: [] });
+      return yield* new ServiceStartError({
+        providerId: plan.provider,
+        service: web.name,
+        operation: "bringUp.start",
+        message: "The container start failed.",
+        remediation: "Fix it.",
+        logTail: {
+          service: web.name,
+          lines: [redactor.redactString(`got ${secret}, walnut`)],
+          truncated: false,
+        },
+      });
+    }),
+  });
+
+  const error = await Effect.runPromise(
+    Effect.gen(function* () {
+      const registry = yield* RuntimeProviderRegistry;
+      const provider = yield* registry
+        .select(plan)
+        .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: secret }));
+      return yield* Effect.scoped(provider.apply(plan, { reconcile: false })).pipe(
+        Effect.provideService(HostEnvironment, applyEnv),
+        Effect.flip,
+      );
+    }).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
+  );
+
+  expect(error).toMatchObject({ _tag: "ServiceStartError" });
+  expect(JSON.stringify(error)).not.toMatch(/alpha|7731/u);
 });

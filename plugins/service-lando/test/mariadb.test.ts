@@ -1,9 +1,7 @@
-import { createHash } from "node:crypto";
-
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
+import { mysqlFamilyToolArgv, mysqlFamilyToolShellWord } from "@lando/sdk/database-creds";
 import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 
 import {
   MARIADB_CONFIG_TARGET,
@@ -18,7 +16,7 @@ nativeListenPortSuite({
   serviceType: mariadbServiceType,
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
-  serverCommand: "mariadbd",
+  startupCommand: "sh",
 });
 
 const metadata = {
@@ -35,9 +33,6 @@ const authoredCreds = {
   database: "appdb",
   rootPassword: "root-secret",
 } as const;
-
-const defaultRootPassword = (appName: string, serviceName: string): string =>
-  `lando-${createHash("sha256").update(`${appName}:${serviceName}:root`).digest("hex").slice(0, 24)}`;
 
 const serviceConfig = (serviceDefinition: Record<string, unknown>) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
@@ -77,20 +72,21 @@ describe("mariadb ServiceType", () => {
 
     expect(plan.type).toBe("mariadb");
     expect(plan.artifact).toEqual({ kind: "ref", ref: "mariadb:11.4" });
+    expect(plan.environment.MARIADB_AUTO_UPGRADE).toBe("1");
     expect(plan.environment.MARIADB_USER).toBe("lando");
     expect(plan.environment.MARIADB_PASSWORD).toBe("lando");
     expect(plan.environment.MARIADB_DATABASE).toBe("myapp");
-    expect(plan.environment.MARIADB_ROOT_PASSWORD).toMatch(/^lando-[a-f0-9]{24}$/);
+    expect(plan.environment.MARIADB_ROOT_PASSWORD).toBe("lando");
     expect(plan.environment.MYSQL_USER).toBe(plan.environment.MARIADB_USER);
     expect(plan.environment.MYSQL_PASSWORD).toBe(plan.environment.MARIADB_PASSWORD);
     expect(plan.environment.MYSQL_DATABASE).toBe(plan.environment.MARIADB_DATABASE);
     expect(plan.environment.MYSQL_ROOT_PASSWORD).toBe(plan.environment.MARIADB_ROOT_PASSWORD);
     const volumes = plan.mounts.filter((mount) => mount.type === "volume");
     expect(volumes).toHaveLength(1);
-    expect(volumes[0]?.store).toBe("myapp-mariadb-data");
+    expect(volumes[0]?.store).toBe("lando-myapp--db--mariadb-data");
     expect(String(volumes[0]?.target)).toBe("/var/lib/mysql");
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 3306, protocol: "tcp", name: "db", primary: true },
+      { kind: "internal", port: 3306, protocol: "tcp", name: "db", primary: true },
     ]);
   });
 
@@ -154,8 +150,6 @@ describe("mariadb ServiceType", () => {
   test("omitted creds stay lando/lando/appName plus generated root", async () => {
     // Given
     const definition = { type: "mariadb" };
-    const rootPassword = defaultRootPassword("myapp", "db");
-
     // When
     const resolution = await resolveMariadb(definition);
 
@@ -164,7 +158,7 @@ describe("mariadb ServiceType", () => {
       user: "lando",
       password: "lando",
       database: "myapp",
-      rootPassword,
+      rootPassword: "lando",
     });
   });
 
@@ -190,15 +184,26 @@ describe("mariadb ServiceType", () => {
 
     // Then
     expect(resolution.tooling?.mariadb).toEqual({
+      wrapper: true,
       description: "Open the MariaDB client for this service.",
       dir: PortablePath.make("/"),
       service: "db",
-      cmd: ["mariadb", "-h", "127.0.0.1", "-P", "3306", "-u", authoredCreds.user, authoredCreds.database],
+      cmd: mysqlFamilyToolArgv("mariadb", "client", [
+        "-h",
+        "127.0.0.1",
+        "-P",
+        "3306",
+        "-u",
+        authoredCreds.user,
+        "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
+        authoredCreds.database,
+      ]),
       env: { MYSQL_PWD: authoredCreds.password },
     });
   });
 
-  test("plans a mariadb-admin ping healthcheck that authenticates the app user", async () => {
+  test("plans an admin-tool ping healthcheck that authenticates the app user", async () => {
     // Given
     const definition = { type: "mariadb" };
 
@@ -211,7 +216,7 @@ describe("mariadb ServiceType", () => {
       command: [
         "sh",
         "-c",
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mariadb-admin ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --silent',
+        `MYSQL_PWD="$MYSQL_PASSWORD" exec ${mysqlFamilyToolShellWord("mariadb", "admin")} ping -h 127.0.0.1 -P "$1" -u "$MYSQL_USER" --skip-ssl-verify-server-cert --default-character-set=utf8mb4 --silent`,
         "mariadb-healthcheck",
         "3306",
       ],
@@ -243,7 +248,7 @@ describe("mariadb ServiceType", () => {
       },
     ]);
     expect(String(MARIADB_CONFIG_TARGET)).toBe("/etc/mysql/conf.d/99-lando.cnf");
-    expect(plan.command).toEqual(["mariadbd", "--port=3306"]);
+    expect(plan.command?.slice(-2)).toEqual(["lando-mariadb", "--port=3306"]);
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
@@ -256,8 +261,38 @@ describe("mariadb ServiceType", () => {
 
     // Then
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
-    expect(plan.command).toBeUndefined();
     expect(plan.entrypoint).toBeUndefined();
+  });
+
+  test.each([{ port: 4306 }, { port: 4306, environment: { MYSQL_TCP_PORT: "4306" } }])(
+    "passes the planned port on argv with a mounted option file for %j",
+    async (definition) => {
+      const plan = await planMariadb({ type: "mariadb", ...definition, config: { server: "config/my.cnf" } });
+      expect(plan.command?.slice(-2)).toEqual(["lando-mariadb", "--port=4306"]);
+    },
+  );
+
+  test.each(["command", "entrypoint"] as const)("mounts config.server with an authored %s", async (field) => {
+    const plan = await planMariadb({
+      type: "mariadb",
+      port: 4306,
+      [field]: ["custom-server"],
+      config: { server: "config/my.cnf" },
+    });
+    expect(plan[field]).toEqual(["custom-server"]);
+    if (field === "entrypoint") expect(plan.command).toBeUndefined();
+    expect(plan.mounts).toContainEqual(expect.objectContaining({ target: MARIADB_CONFIG_TARGET }));
+  });
+
+  test("pins the port without the guard on a non-official image with config.server", async () => {
+    const plan = await planMariadb({
+      type: "mariadb",
+      image: "myorg/mariadb",
+      port: 4306,
+      config: { server: "config/my.cnf" },
+    });
+    expect(plan.command).toEqual(["mariadbd", "--port=4306"]);
+    expect(plan.mounts).toContainEqual(expect.objectContaining({ target: MARIADB_CONFIG_TARGET }));
   });
 
   test.each([
@@ -278,5 +313,14 @@ describe("mariadb ServiceType", () => {
       realization: "passthrough",
       ...(relativeTo === undefined ? {} : { relativeTo }),
     });
+  });
+
+  test("a password-only creds block keeps the default user and database", async () => {
+    const plan = await planMariadb({ type: "mariadb", creds: { password: "hunter2" } });
+    const environment = plan.environment ?? {};
+
+    expect(environment.MARIADB_USER).toBe("lando");
+    expect(environment.MARIADB_PASSWORD).toBe("hunter2");
+    expect(environment.MARIADB_DATABASE).toBe("myapp");
   });
 });

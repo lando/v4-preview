@@ -2,6 +2,7 @@ export type ComposePlanAssertion =
   | "artifact-build"
   | "artifact-ref"
   | "configs"
+  | "secrets"
   | "dependencies"
   | "direct"
   | "environment"
@@ -21,17 +22,20 @@ export const COMPOSE_FIXTURE_ASSERTIONS: Readonly<Record<string, ComposeFixtureA
   build: { assertion: "artifact-build" },
   command: { assertion: "direct" },
   configs: { assertion: "configs" },
-  depends_on: { assertion: "dependencies", configTarget: "dependsOn" },
+  depends_on: { assertion: "dependencies" },
   entrypoint: { assertion: "direct" },
-  env_file: { assertion: "environment", configTarget: "envFile" },
+  env_file: { assertion: "environment" },
   environment: { assertion: "environment" },
   expose: { assertion: "internal-endpoints" },
   healthcheck: { assertion: "healthcheck" },
   image: { assertion: "artifact-ref" },
+  init: { assertion: "direct" },
   networks: { assertion: "networks" },
   ports: { assertion: "published-endpoints" },
+  pull_policy: { assertion: "direct" },
+  secrets: { assertion: "secrets" },
   tmpfs: { assertion: "tmpfs" },
   user: { assertion: "direct" },
   volumes: { assertion: "volumes" },
-  working_dir: { assertion: "direct", configTarget: "workingDirectory" },
+  working_dir: { assertion: "direct" },
 };

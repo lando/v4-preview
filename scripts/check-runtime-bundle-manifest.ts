@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT } from "./build-runtime-bundle.ts";
+import { RELEASE_REPOSITORY } from "./release-repository.ts";
 
 /**
  * Runtime host keys the committed manifest must cover — one bundle entry per
@@ -34,7 +34,7 @@ export interface CheckManifestInvariantInput {
 /**
  * A committed manifest entry MUST pin a real, published asset. A checksum is a
  * placeholder when it is not a well-formed SHA-256, or when it is "all-zero
- * style" — the pre-release scaffolding pattern (`0000…0001`) — which we detect
+ * style" — the placeholder scaffolding pattern (`0000…0001`) — which we detect
  * as fewer than five non-zero hex nibbles. A genuine SHA-256 has ~60 non-zero
  * nibbles; the odds of a real digest tripping this are ~16^-60.
  */
@@ -247,7 +247,7 @@ export const resolveManifestRepository = async (
   if (fromEnv) return fromEnv;
   const fromGit = await gitOriginRepository();
   if (fromGit) return fromGit;
-  return LANDO_RUNTIME_BUNDLE_REPOSITORY_DEFAULT;
+  return RELEASE_REPOSITORY;
 };
 
 const runCli = async (argv: ReadonlyArray<string>): Promise<number> => {

@@ -1,8 +1,7 @@
+import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
-import { CommandResultEnvelope } from "@lando/sdk/schema";
-
-import { type FileSyncStatus, SetupResultSchema } from "../core/src/cli/command-specs/meta/setup-inputs.ts";
+import { type FileSyncStatus, SetupResultSchema } from "../core/src/cli/commands/setup/setup-inputs.ts";
 import {
   FAILURE_EVIDENCE_PREFIX,
   FailureEvidenceSchema,
@@ -41,7 +40,7 @@ export const setupFileSyncStatusFromStdout = (stdout: string): FileSyncStatus | 
     if (Result.isFailure(envelope) || envelope.success.command !== "meta:setup" || !envelope.success.ok)
       continue;
     const result = Schema.decodeUnknownResult(SetupResultSchema)(envelope.success.result);
-    if (Result.isSuccess(result)) return result.success.fileSyncStatus;
+    if (Result.isSuccess(result) && !result.success.dryRun) return result.success.fileSyncStatus;
   }
   return undefined;
 };

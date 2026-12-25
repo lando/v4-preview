@@ -1,11 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
-
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { AbsolutePath, landoNetworkingPlan } from "@lando/sdk/schema";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
-
+import { Effect } from "effect";
 import { savePublishedContainerReceipt } from "../src/windows-nft-receipt.ts";
 import {
   WINDOWS_COMPAT_NETWORK_LIST_PATH,
@@ -15,8 +12,8 @@ import {
   publishedFactsFromCompatResponses,
   publishedFactsFromPodman,
   supportsWindowsPublishedRecovery,
-  withPublishedRecoveryAfterLifecycle,
 } from "../src/windows-publish-recovery.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const chain = "nv_3aedd499_10_89_3_0_nm24_dnat";
 const networkId = "3aedd499152655a20462dcc5c661a54070e0677a5a1b40ab1a323300bf0dd0a1";
@@ -54,19 +51,6 @@ const oldRules = [
   { handle: 2, chain, hostPort: 28443, containerAddress: "10.89.3.8", containerPort: 443 },
 ];
 
-test("refreshes published ownership after start and restart but not stop", async () => {
-  for (const action of ["start", "restart", "stop"] as const) {
-    const events: string[] = [];
-    await Effect.runPromise(
-      withPublishedRecoveryAfterLifecycle(
-        action,
-        Effect.sync(() => events.push(action)),
-        Effect.sync(() => events.push("reconcile")),
-      ),
-    );
-    expect(events).toEqual(action === "stop" ? ["stop"] : [action, "reconcile"]);
-  }
-});
 test("limits optional recovery to shared-only loopback TCP publications", () => {
   const networking = landoNetworkingPlan({
     slug: "any-app-id",
@@ -75,7 +59,7 @@ test("limits optional recovery to shared-only loopback TCP publications", () => 
     sharedCrossAppNetwork: true,
   });
   const endpoint = {
-    _tag: "published" as const,
+    kind: "published" as const,
     protocol: "http",
     port: 80,
     publication: { bindAddress: "127.0.0.1" },
@@ -123,13 +107,13 @@ test("treats internal facets of a published listener as the same physical public
     sharedCrossAppNetwork: true,
   });
   const published = {
-    _tag: "published",
+    kind: "published",
     protocol: "http",
     port: 80,
     publication: { bindAddress: "127.0.0.1" },
   } as const;
-  const facet = { _tag: "internal", protocol: "http", port: 80, name: "web" } as const;
-  const internalOnly = { _tag: "internal", protocol: "tcp", port: 9000 } as const;
+  const facet = { kind: "internal", protocol: "http", port: 80, name: "web" } as const;
+  const internalOnly = { kind: "internal", protocol: "tcp", port: 9000 } as const;
   // When / Then only an unpublished physical listener disables recovery.
   const attachments = [{ name: "shared", aliases: [] }];
   expect(supportsWindowsPublishedRecovery({ networking, attachments, endpoints: [facet, published] })).toBe(
@@ -159,7 +143,7 @@ test("uses strict Docker-compatible network responses from the production endpoi
       Id: networkId,
       Name: "lando-vm-generation",
       IPAM: { Config: [{ Subnet: "10.89.3.0/24" }] },
-      Containers: { router: { Name: "lando-global-traefik", IPv4Address: "10.89.3.3/24" } },
+      Containers: { router: { Name: "lando-global--traefik", IPv4Address: "10.89.3.3/24" } },
     }),
     networkListBody: JSON.stringify([{ Id: networkId }]),
   });
@@ -223,7 +207,7 @@ test("Podman facts reject invalid container ports and ambiguous attachments", ()
     },
     network: {
       ...input.network,
-      Containers: { router: { Name: "lando-global-traefik", IPv4Address: "10.89.3.3/24" } },
+      Containers: { router: { Name: "lando-global--traefik", IPv4Address: "10.89.3.3/24" } },
     },
   });
   expect(compatible.liveAddresses).toEqual(new Set(["10.89.3.3"]));
@@ -270,6 +254,7 @@ describe("Windows published-port recovery", () => {
     const recovery = makeWindowsPublishedRecovery({
       stateStore,
       facts: () => Effect.succeed(facts),
+      containerExists: () => Effect.succeed(true),
       machineCreated: Effect.succeed("created"),
       guestSnapshot: Effect.sync(() => ({ kernelBootId: base.kernelBootId, nftJson: nft })),
       hostPortOwners: (ports) => Effect.succeed(new Map(ports.map((port) => [port, "wslrelay" as const]))),
@@ -376,6 +361,7 @@ describe("Windows published-port recovery", () => {
           makeWindowsPublishedRecovery({
             stateStore,
             facts: () => Effect.succeed(facts),
+            containerExists: () => Effect.succeed(true),
             machineCreated: Effect.succeed("created"),
             guestSnapshot: Effect.succeed({ kernelBootId: base.kernelBootId, nftJson }),
             hostPortOwners: (ports) =>
@@ -432,6 +418,7 @@ describe("Windows published-port recovery", () => {
       makeWindowsPublishedRecovery({
         stateStore,
         facts: () => Effect.succeed(facts),
+        containerExists: () => Effect.succeed(true),
         machineCreated: Effect.succeed("created"),
         guestSnapshot: Effect.succeed({
           kernelBootId: base.kernelBootId,

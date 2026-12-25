@@ -3,7 +3,7 @@ id: setup-uninstall-and-purge
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, setup, uninstall]
+tags: [docs, setup, uninstall]
 ---
 
 # Uninstall and purge
@@ -14,7 +14,7 @@ Without `--yes`, Lando refuses destructive execution and tells you to rerun afte
 
 ## Keep data vs purge
 
-Choose one mode after reviewing the dry run. `--keep-data` removes the managed CLI while leaving runtime state available. `--purge` removes Lando-owned runtime resources and the data, cache, and config roots; back up any application data you need before using it. Purge can also remove Lando 3 leftovers identified by their ownership labels.
+Choose one mode after reviewing the dry run. `--keep-data` removes the managed CLI while leaving runtime state available. `--purge` removes Lando-owned runtime resources and the data, cache, and config roots; back up any application data you need before using it. Use `lando uninstall --purge --dry-run` to see the engine connections, private storage counts, and resource counts before confirming.
 
 ```sh
 # Removes the managed CLI while preserving app data, the managed VM,
@@ -27,26 +27,50 @@ lando uninstall --yes --purge
 
 `--keep-data` leaves running apps and their managed VM in place. It also retains the provider setup state, runtime service, host-proxy sessions, and Mutagen tools so those apps can keep using them. The managed CLI binary is removed; keep the retained runtime files until you no longer need the app data.
 
-With `--purge`, Lando removes the container-runtime resources it can prove it owns before it deletes anything on disk. It never runs a label-wide prune. For each available runtime (Docker, system Podman, and the managed `lando` runtime) it:
+On shared Docker and Podman engines, `--purge` uses each provider's own engine connection, such as `DOCKER_HOST`, the active Docker context, a Unix socket, or a Windows named pipe. It does not look for the `docker` or `podman` command on `PATH`. The plan names each reachable connection and counts the containers, networks, volumes, and built images in scope.
 
-- Finds candidate containers, private networks, and volumes through Lando's ownership labels, including the supported Lando 3 container marker. A label match alone does not authorize deletion.
-- Inspects each candidate and verifies its ownership metadata. It rechecks a named volume's identity immediately before deletion; a mismatch stops that cleanup.
-- Removes verified containers and networks by native ID, and verified volumes by name. Container removal also requests cleanup of unused anonymous volumes. Named volumes are never force-deleted.
-- Stops if cleanup is incomplete and reports what was removed, retained, or failed. Unverified candidate resources and shared cross-app networks are not deleted through this cleanup path.
+Purge can only clean an engine it is connected to. Lando records the engine that holds each app's resources, so the dry run also lists every recorded engine it cannot verify from here: its short id, endpoint, the app roots, and whether the record is an applied plan or an ownership inventory. Plain `--purge --yes` refuses while those claims exist and names the exact waiver to use. It never claims a clean purge for resources another engine still holds.
 
-Any retained or failed entry fails the purge and preserves the managed runtime, storage, and uninstall state. On the managed `lando` runtime, Lando then confirms that the private installation holds zero containers and zero local volumes. Unlabeled volumes that an earlier Lando build left behind inside that storage count there and block the purge; they do not disappear silently. Recover or remove them explicitly, then rerun. On Docker or system Podman, unlabeled or externally owned volumes stay in that runtime untouched.
+## Forget an engine you no longer have
 
-Only after that check passes, together with the ownership and Windows file-sync guards below, does `--purge` remove the Lando-owned managed VM, runtime service, provider bundle, and file-sync tools. This also removes built-in and residual network configuration inside the verified private installation roots. It does not authorize deletion of unverified networks in system Docker or Podman, or files outside those roots. Purge removes:
+A Docker Desktop reset, a reinstalled runtime, or a deleted machine can leave records whose engine no longer exists. Reconnect to that engine if you still have it: purge then cleans it as usual.
+
+If the engine is gone for good, forget its records with the id the dry run printed:
+
+```sh
+lando uninstall --purge --dry-run
+lando uninstall --purge --yes --forget-engine 9f1c0b7e2a41
+```
+
+Lando then drops its own records for that engine and removes nothing from it. The result reports the engine under `forgottenEngines`, with the app roots and the resource names that may remain there. Treat a forgotten engine as unverified: its resources are no longer Lando's to find or delete.
+
+`--forget-engine` needs `--purge`, and each id is checked again when the purge runs. An id that matches no unverifiable claim, or one that verifies now because you reconnected, fails before anything changes. An unreadable record still fails purge, with or without a waiver. A record that names no engine, such as an app plan saved before Lando could identify the engine, cannot be waived either: the dry run lists it separately and the purge stays refused until you destroy that app.
+
+## What purge treats as Lando's
+
+Purge treats storage Lando created as Lando's by placement. That means the Linux managed runtime storage under `<userDataRoot>/runtime/` when both `runtime` and `runtime/storage` are real directories, and on macOS and Windows a VM that this installation created and proved against the current VM. Shared Docker and Podman engines and a VM Lando reused stay scoped by this data root's labels and ownership checks. Back up any application data you need before you run a purge.
+
+On shared Docker and Podman engines, and in a VM Lando reused, Lando inspects each container, network, or named volume labeled for this data root before removing it. It stops and removes owned containers first, including their unused anonymous volumes. It then removes private networks, this root's shared bridge if nothing remains attached, and named volumes whose identity still matches. Named volumes and images are never force-deleted. Lando leaves other installations' resources and older resources without a data-root label alone.
+
+Lando also removes images built for this cache root. It removes owned tags by name and keeps images with foreign tags or containers still using them. If in-scope cleanup is incomplete, Lando reports what it removed, kept, or could not delete and stops before removing the installation's files. `--keep-data` leaves images alone.
+
+On Linux, in the private managed `lando` storage Lando created, purge removes every container and pod in that storage, then verifies both lists are empty before deleting the storage and its images. It never deletes networks or volumes by name. On macOS and Windows, a VM this installation created and verified against the current VM is removed whole, with no in-VM sweep, and a stopped VM Lando created is removed without being started; VM removal requires that created-by-Lando record and matching current VM. If Lando reused the VM, purge applies the data-root-scoped rules above, cleans only this data root's resources, and keeps the VM.
+
+Relocated storage is not purgeable. If `runtime` or `runtime/storage` is a symbolic link to an existing target, `--purge` and its dry run stop with a manual `running-apps` step naming the link and its remediation, and a confirmed purge refuses before it changes anything. Back up what you need, then move the storage back to a real directory at `runtime/storage` or delete the link target yourself, and retry. A dangling link is not storage: purge proceeds and unlinks it without following it. `--keep-data` is unaffected.
+
+On Linux, an interrupted setup can leave a partial `runtime/` directory with no Podman storage (`runtime/storage` is missing or empty). When there is no managed storage to inspect, `lando uninstall --purge` removes that directory without needing a working Podman binary or a session runtime directory. If populated or unreadable managed storage exists without a working Podman binary, purge stops and keeps that storage and Lando state in place so you do not lose data Lando cannot inspect.
+
+`--purge` removes the Lando-owned managed VM, runtime service, provider bundle, and file-sync tools only after their gates pass: the managed storage reset gates Linux runtime teardown, and the ownership checks and Windows file-sync guard below gate VM removal. On macOS and Windows a verified Lando-created VM has no in-VM reset. This also removes built-in and residual network configuration inside the verified private installation roots. It does not authorize deletion of unverified networks in system Docker or Podman, or files outside those roots. Purge removes:
 
 - User data root (`~/.local/share/lando` or `$LANDO_USER_DATA_ROOT`)
-- User cache root (`~/.cache/lando` or `$LANDO_USER_CACHE_ROOT`)
+- User cache root (`~/.cache/lando` or `$LANDO_USER_CACHE_ROOT`), including the remote source store that [`lando sources:gc`](../cli/sources-gc.mdx) otherwise trims
 - User config root (`~/.config/lando` or `$LANDO_USER_CONF_ROOT`)
+
+Purge stops the runtime service and the file sync process before it removes their files. If one keeps running, purge fails, names the program, and keeps `lando` and your data. End that program, then run `lando uninstall --purge` again.
 
 On Windows, Podman keeps network definitions in the Windows host config outside its managed VM. Removing the VM does not remove those definitions. Current definitions have no Lando ownership label, so the purge plan reports them for manual review. Check `$env:APPDATA\containers\networks` after purge, and leave any entry whose ownership you cannot verify. Lando does not delete those files.
 
-**If Lando cannot verify recorded user apps or safely complete runtime cleanup**, `--purge` fails and preserves the data roots rather than deleting their state. Fresh roots or setup-only state do not require an installed runtime when no user apps are recorded.
-
-On Windows, purge also refuses when accelerated file-sync state is active, unreadable, or still has helpers or sync volumes. Run `lando stop` for the affected app to flush pending file changes, then `lando destroy --volumes` only after backing up any database or other volume data you need. That destroy deletes the app’s data volumes as well as verified sync resources. Resolve any reported sync errors before retrying purge.
+On Windows, purge also refuses when accelerated file-sync state is active, unreadable, or still has helpers or sync volumes. Run `lando stop` for the affected app to flush pending file changes, then `lando destroy --volumes` only after backing up any database or other volume data you need. That destroy deletes the app’s data volumes as well as verified sync resources. Resolve any reported sync errors before retrying purge. If `lando stop` says that file sync stopped itself, don't go on to destroy or purge: nothing has been deleted, but the app's volume may hold the only copy of some files. See [When sync stops itself](./file-sync-mutagen.mdx#when-sync-stops-itself).
 
 You can still stop or destroy apps yourself first. Purge no longer depends on it:
 
@@ -60,6 +84,84 @@ lando uninstall --yes --purge
 
 A binary outside Lando's managed bin directory is never removed automatically. The plan prints exact manual removal steps for it instead.
 
+## Socket proxy helper ownership
+
+On Linux and WSL, `lando setup` can install a systemd socket proxy so Traefik can serve ports 80 and 443. The proxy plugin owns that helper's uninstall step, `socket-proxy-helper`. Uninstall removes the helper (its units under `/etc/systemd/system/` and the polkit rule) only when this install's data root installed it. The units carry the owner root's path, and Lando compares it to the data root you are uninstalling.
+
+`--keep-data` keeps this install's helper in place, because it serves the apps keep-data leaves running. `--purge` removes it before deleting the data root. If that removal fails, purge keeps the data root and writes the resumable report so you can fix the cause and rerun.
+
+Removal runs under `flock` from util-linux. Without it, the step reports `Install flock (util-linux), then rerun lando uninstall. No helper artifacts were changed.`
+
+Helpers this install did not install are never removed:
+
+- A helper installed by another Lando install that still exists is `user-owned`. The plan names that install's data root and leaves the helper running.
+- Files at those paths with no Lando marker are also `user-owned`; Lando never touches them.
+- A helper whose owner cannot be verified (the owner root is gone, the units carry Lando's marker but no owner stamp, or the files disagree with each other) is a `manual` step. The plan prints the exact commands:
+
+```sh
+sudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service
+sudo rm -f /etc/systemd/system/lando-proxy-http.socket /etc/systemd/system/lando-proxy-http.service /etc/systemd/system/lando-proxy-https.socket /etc/systemd/system/lando-proxy-https.service /etc/polkit-1/rules.d/10-lando-proxy.rules
+sudo systemctl daemon-reload
+```
+
+Review who owns those units before you run them. If you would rather hand the helper to this install than remove it, run `lando setup` instead; see [Use the Traefik proxy](../subsystems/proxy-traefik.mdx).
+
+## Undo the host changes setup made
+
+`lando setup` records each system change it makes, such as enabling lingering, adding subordinate user and group IDs, writing the systemd cgroup delegation drop-in, or trusting the local CA in the system store. The uninstall plan lists each recorded change as a step named after it, the name `--undo` takes, such as `provider-lando:enable-linger` or `ca-mkcert:trust-system-store`, with the exact commands that undo it. A recorded change Lando never undoes, such as installing the shared uidmap package, is listed too, with why it stays and how to remove it yourself. Lando offers to undo a change only while your system still shows exactly what setup recorded: the lingering flag for your account, the drop-in file with the content setup wrote, the exact subordinate ID line, or the local CA certificate setup added to the system store. If something changed it since, the step tells you what differs and leaves it alone.
+
+`--keep-data`, the default, leaves every change in place, including the local CA in the system store, because the apps it keeps still use them. `--undo` works only with `--purge`; without it, uninstall stops with `UninstallUndoNeedsPurgeError` before it changes anything. `--purge` also leaves these changes in place by default, because another Lando installation or your own tools may rely on them now: the step is manual and names the commands. To let Lando undo one, name it with `--undo`, or pass `--undo all`:
+
+```sh
+lando uninstall --purge --undo provider-lando:enable-linger --dry-run
+lando uninstall --purge --undo provider-lando:enable-linger --yes
+```
+
+Uninstall asks for administrator access once, before the first step, when a step it will run needs it. Without a terminal it stops with `PrivilegeCredentialsRequiredError` before it changes anything; see [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access). An `--undo` name Lando has no record of stops with `UninstallUndoUnknownError`, which lists the names it can undo. If Lando cannot read its record of these changes, for example because the file is damaged, uninstall still runs: the plan says which file it could not read and why, it undoes nothing it recorded, `--undo` stops with `UninstallUndoUnavailableError`, and `--purge` removes the file with the rest of the data root. If an undo command fails, Lando keeps its record and the data root, so you can fix the problem and run the same command again.
+
+Changes made before Lando kept these records are not listed this way. If `/etc/systemd/system/user@.service.d/delegate.conf` exists without a record, uninstall leaves it and tells you how to remove it:
+
+```sh
+sudo rm -- /etc/systemd/system/user@.service.d/delegate.conf
+sudo systemctl daemon-reload
+```
+
+If lingering was enabled without a record and nothing else needs a user manager running while you are logged out, disable it with `loginctl disable-linger $USER`.
+
+## Remove the local CA
+
+Uninstall leaves the local CA that `lando setup` created in place and trusted, in both `--keep-data` and `--purge`. Every Lando installation on this machine shares that CA, and so does `mkcert` if you use it directly, so uninstalling one installation can't tell whether anything else still needs it. The one exception is the system-store entry setup itself wrote: `--purge --undo ca-mkcert:trust-system-store` removes it while it still holds the certificate setup recorded. Every other Lando installation on this machine then needs `lando setup` again to trust the CA.
+
+If the shared mkcert directory (`CAROOT`) sits inside a directory purge would delete, purge keeps that directory and deletes the rest. The dry run names the path it will keep. Uninstall still finishes, including removal of the CLI. `CAROOT` stays because other tools and other Lando installs on this machine may use it. Keep `rootCA-key.pem` private. If purge cannot tell whether a protected path is inside a directory it would delete, it stops and leaves the CLI in place so you can fix access and run it again.
+
+The plan lists the CA as a manual step in both modes, with what you need to remove it from the trust stores Lando knows about: its fingerprint, the directory that holds it and its private key, and one command for each of those stores on this machine that may hold it. That covers the system trust store (on Windows and under WSL, both your user store and, if the CA was added for all users, the machine store), browser certificate databases, Homebrew's CA bundle, and the Java keystore older Lando setups wrote when `JAVA_HOME` is set. If you added the CA anywhere else by hand, such as a browser's own certificate settings, remove it there too. The commands use your operating system's tools, not Lando, so they still work after `--purge` removes Lando. Preview them with:
+
+```sh
+lando uninstall --purge --dry-run
+```
+
+Run them after you've uninstalled every Lando installation that uses the CA. Then delete the directory the step names, unless another tool uses it.
+
+## Shell profile entries
+
+`lando setup` can write a `# >>> LANDO4 shellenv >>>` block to the startup file of your shell, such as `~/.zshrc` or `~/.config/fish/config.fish`. [Keep lando on PATH in new terminals](../install/path-and-setup.mdx#keep-lando-on-path-in-new-terminals) lists the file for each shell. Uninstall looks in the file setup would write today, `LANDO_SHELL_PROFILE` when set or otherwise the file for your current `$SHELL`, and in every file setup wrote a block to, which setup lists in the install record of a copy the Lando installer put in place. So a block stays findable after you change your shell or `LANDO_SHELL_PROFILE`, and running the installer again keeps the list. A copy installed another way has no install record: if you changed your login shell after setup, remove the block from the old file by hand. Each block sets the `LANDO_USER_DATA_ROOT` it was written for. `--purge` strips only the block written for the data root you are uninstalling. Blocks for other installs stay, and the plan names their data roots as `user-owned`. A block whose data root is missing or unreadable is a `manual` step: remove it by hand if it belongs to this install. `--keep-data` leaves every block in place.
+
+The block is also what turns on [Tab completion](../cli/shell-completion.mdx), so completion goes with it in new terminals. A completion file you saved yourself with `lando completion` is yours to delete.
+
+## Review global Git ignore rules
+
+`--keep-data` leaves the [Git ignore rules setup added](../install/path-and-setup.mdx#keep-personal-landofiles-out-of-git) in place. `--purge` removes only an unchanged block for this installation's data root from your current global Git ignore file. Your own rules, edited blocks, and blocks for other installations stay in place. If you changed `core.excludesFile` since setup, check the previous file for a leftover block.
+
+## Private runtime directory
+
+On Linux, the managed `lando` runtime keeps its rootless Podman state (the pause process, user namespace handles, and temporary files) in a private directory under `/run/user/<uid>/` (or under your `XDG_RUNTIME_DIR` when [`/run/user/<uid>` is unusable](./first-run-readiness.mdx#how-the-managed-runtime-stays-isolated)), named `lando-<id>` where the id is derived from this data root's runtime path. It lives outside the data root, so removing the data root alone would leave it behind. `--purge` stops this root's Podman pause process and removes that private directory after the runtime directory is gone. It never touches another data root's private runtime directory or pause process. `--keep-data` leaves both in place so retained apps keep working.
+
 ## Resume a failed uninstall
 
 A failed confirmed uninstall writes a resumable report of completed, failed, skipped, and manual steps. The report lands at `<userDataRoot>/uninstall/report.json`, or under a private tmpdir if purge already removed the data root. After you fix the failure, rerun the same `--keep-data` or `--purge` command to resume.
+
+In JSON output and the report, each step's `status` keeps its planning classification: `owned`, `user-owned`, `skipped`, or `manual`. Execution adds an `outcome` of `completed`, `skipped`, `manual`, or `failed`. Only failed outcomes carry an `error`; `detail` explains a manual outcome or why a target was preserved. Dry-run plans have no outcome.
+
+For example, a data root classified as `owned` stays `owned` if removal is deferred. Its outcome is `manual` while the install record still needs cleanup, or `failed` if a host-maintainer step prevents safe removal. If the install record is removed later in the same run and nothing blocks deletion, the data root's outcome becomes `completed`.
+
+JSON output and `report.json` also carry a top-level `engines` array when purge inspected or touched at least one engine. Each entry describes one engine: the shared Docker or Podman endpoint or the private managed runtime or created machine, its endpoint, and its inspection counts or the reason it could not be inspected. Once cleanup runs, the entry adds a `result` with its action and complete `removed`, `retained`, and `failed` lists; a dry run leaves `result` absent. The text view prints one row per engine and caps each list at five names followed by how many more there are, while the JSON keeps the full lists. A failed cleanup still reports the entries collected so far, so you can see which engine kept or failed which resources before you resume.

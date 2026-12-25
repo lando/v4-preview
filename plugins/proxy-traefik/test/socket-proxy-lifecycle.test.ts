@@ -1,18 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { type Context, Effect } from "effect";
-
-import type {
-  PrivilegeService,
-  ProcessResult,
-  ProcessRunner,
-  ProcessSpawnOptions,
-} from "@lando/sdk/services";
+import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
 import { makeTestCertificateAuthority } from "@lando/sdk/test";
-
+import { type Context, Effect } from "effect";
 import { defaultAcquisitionFingerprint } from "../src/port-acquisition.ts";
+import { makeTraefikRouterService } from "../src/proxy.ts";
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
 import type { SocketProxyDependencies } from "../src/proxy-types.ts";
-import { makeTraefikRouterService } from "../src/proxy.ts";
+import {
+  SOCKET_PROXY_POLKIT_PATH,
+  SOCKET_PROXY_UNIT_PATHS,
+  socketProxyPolkitHeader,
+  socketProxyUnitHeader,
+} from "../src/socket-proxy-helper.ts";
+import { socketProxyControlCommands } from "./_support/socket-proxy-commands.ts";
+import { makeAckStore } from "./observe-routes-fixture.ts";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "" });
 
@@ -46,33 +47,19 @@ const makeRunner = (
   };
 };
 
-const makePrivilege = (
-  result: ProcessResult = ok(),
-): {
-  readonly service: Context.Service.Shape<typeof PrivilegeService>;
-  readonly calls: () => ReadonlyArray<ReadonlyArray<string>>;
-} => {
-  const calls: Array<ReadonlyArray<string>> = [];
-  return {
-    service: {
-      elevate: (command) =>
-        Effect.sync(() => {
-          calls.push([...command]);
-          return result;
-        }),
-    },
-    calls: () => [...calls],
-  };
-};
-
 const makeLifecycleHarness = (input: {
-  readonly mode: "socket-helper" | "occupied-hop";
+  readonly mode: "socket-helper" | "fallback";
   readonly helperInstalled: boolean;
+  readonly helperOwner?: string;
 }) => {
   const files = new Map<string, string>();
   const runner = makeRunner();
-  const privilege = makePrivilege();
   const paths = { platform: "linux" as const, globalAppRoot: "/lando/global" };
+  if (input.helperInstalled) {
+    const owner = input.helperOwner ?? "/lando";
+    for (const path of SOCKET_PROXY_UNIT_PATHS) files.set(path, socketProxyUnitHeader(owner));
+    files.set(SOCKET_PROXY_POLKIT_PATH, socketProxyPolkitHeader(owner));
+  }
   files.set(
     acquisitionStateFile(paths),
     `${JSON.stringify({
@@ -81,21 +68,25 @@ const makeLifecycleHarness = (input: {
       httpsPort: input.mode === "socket-helper" ? 443 : 8443,
       notices: [],
       fingerprint: defaultAcquisitionFingerprint(),
+      ...(input.mode === "fallback" ? { fallbackReasons: { http: "occupied", https: "occupied" } } : {}),
       helperInstalled: input.helperInstalled,
       socketsActive: input.mode === "socket-helper",
+      ...(input.mode === "socket-helper" ? { bindHttpPort: 38080, bindHttpsPort: 38443 } : {}),
     })}\n`,
   );
   const socketProxy: SocketProxyDependencies = {
     user: "lando-dev",
+    userDataRoot: "/lando",
     hasHostSystemd: () => true,
     exists: (path) => Effect.succeed(files.has(path)),
     readText: (path) =>
       files.has(path) ? Effect.succeed(files.get(path) ?? "") : Effect.fail(new Error(path)),
     processRunner: runner.service,
-    privilege: privilege.service,
     probeForward: () => Effect.succeed({ kind: "success" }),
   };
   const service = makeTraefikRouterService({
+    stateStore: makeAckStore([]),
+    readTraefikState: () => Effect.succeed("stopped"),
     probeForward: () => Effect.succeed({ kind: "success" }),
     certificateAuthority: makeTestCertificateAuthority(),
     fileSystem: {
@@ -120,20 +111,17 @@ const makeLifecycleHarness = (input: {
     },
     socketProxy,
   });
-  return { service, runner, privilege, files, paths };
+  return { service, runner, files, paths };
 };
 
-const stopInvocations = (
-  runner: ReturnType<typeof makeRunner>,
-  privilege: ReturnType<typeof makePrivilege>,
-) =>
-  [
-    ...runner.calls().filter((call) => call.cmd === "systemctl" && call.args[0] === "stop"),
-    ...privilege.calls().filter((command) => command[0] === "systemctl" && command[1] === "stop"),
-  ] as const;
+const stopInvocations = (runner: ReturnType<typeof makeRunner>) =>
+  runner
+    .calls()
+    .flatMap((call) => socketProxyControlCommands([call.cmd, ...call.args]))
+    .filter((command) => command[0] === "stop");
 
 describe("socket proxy lifecycle stop", () => {
-  test("stop clears sockets only in socket-helper mode when the helper is installed", async () => {
+  test("stop clears installed helper sockets and acquisition after Traefik has stopped", async () => {
     // Given: persisted acquisition is socket-helper with units installed.
     const harness = makeLifecycleHarness({ mode: "socket-helper", helperInstalled: true });
 
@@ -141,18 +129,28 @@ describe("socket proxy lifecycle stop", () => {
     await Effect.runPromise(harness.service.stop);
 
     // Then: systemctl stop is issued for the helper sockets and acquisition state is cleared.
-    expect(stopInvocations(harness.runner, harness.privilege).length).toBeGreaterThan(0);
+    expect(stopInvocations(harness.runner)).toHaveLength(1);
     expect(harness.files.has(acquisitionStateFile(harness.paths))).toBe(false);
   });
 
   test("stop leaves sockets running when acquisition is not socket-helper", async () => {
-    // Given: persisted acquisition is occupied-hop even if units exist.
-    const harness = makeLifecycleHarness({ mode: "occupied-hop", helperInstalled: true });
+    // Given: persisted acquisition is fallback even if units exist.
+    const harness = makeLifecycleHarness({ mode: "fallback", helperInstalled: true });
 
     // When: the global proxy stops.
     await Effect.runPromise(harness.service.stop);
 
     // Then: no socket stop is issued.
-    expect(stopInvocations(harness.runner, harness.privilege)).toEqual([]);
+    expect(stopInvocations(harness.runner)).toEqual([]);
+  });
+
+  test("stop never controls a helper now owned by another data root", async () => {
+    const harness = makeLifecycleHarness({
+      mode: "socket-helper",
+      helperInstalled: true,
+      helperOwner: "/other",
+    });
+    await Effect.runPromise(harness.service.stop);
+    expect(harness.runner.calls()).toEqual([]);
   });
 });

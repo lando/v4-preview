@@ -1,0 +1,225 @@
+---
+id: laravel-testing
+provider: test
+timeout: 120000
+tags: [docs, recipes, laravel, php, phpunit, testing]
+---
+
+# Run Laravel tests
+
+Run `lando artisan test` with a new Laravel app's `phpunit.xml` to use SQLite in memory instead of your development database, even with `RefreshDatabase`. That holds as long as the `appserver` environment doesn't set a name `phpunit.xml` sets, `DB_URL` doesn't override the resolved connection, and Laravel's configuration isn't cached.
+
+This page starts from an app on the Laravel recipe with Laravel installed by `lando create-project laravel/laravel`, as [Run the Laravel recipe](./laravel-workflow.mdx) sets up. Run the commands from the app directory on your host.
+
+## Check which database each side uses
+
+Keep these entries in `phpunit.xml`:
+
+```xml
+<env name="DB_CONNECTION" value="sqlite"/>
+<env name="DB_DATABASE" value=":memory:"/>
+<env name="DB_URL" value=""/>
+```
+
+Lando writes the development database settings to `.env`. Only `DB_PASSWORD` is set in the container, and the stock `phpunit.xml` doesn't use it. PHPUnit sets its values first, and Laravel never lets `.env` replace a variable that's already set. Other commands read `.env` and get the recipe's database:
+
+```sh
+lando artisan about --only=drivers
+```
+
+With the default MariaDB database, the `Database` line reads `mysql`, the Laravel driver that talks to MariaDB. [Write service settings to a dotenv file](../services/dotenv-files.mdx) explains the block and how to override a value in it.
+
+If your `appserver` `environment:` or `env_file:` sets a name `phpunit.xml` also sets, the container's value wins and tests read it. Lando tells you: `lando start` prints a `LANDO_PHPUNIT_ENV_SHADOWED` warning that names the variable, and lint reports it as `service.phpunit-env` without starting anything:
+
+```sh
+lando app:config:lint
+```
+
+How you fix it depends on the value. A literal value can move into the service's `dotenv.values`, or into `.env` below Lando's block; then run `lando start`. A secret binding stays in `environment`, because Lando can't write a secret into `.env`; remove it from the environment or stop declaring that name in `phpunit.xml`. A route binding has the same limit. A `force="true"` entry is reported too, because PHP keeps the container's value in `$_SERVER`, which Laravel reads before `getenv()`.
+
+A cached configuration is a separate condition. If you've run `lando artisan config:cache`, Laravel reads `bootstrap/cache/config.php` and tests get the cached development connection. Run `lando artisan config:clear` before the suite. The test below refuses to migrate if you forget.
+
+## Write a test
+
+```sh
+lando artisan make:test UserCountTest
+```
+
+Laravel writes `tests/Feature/UserCountTest.php`. Replace its contents with a test that checks it starts from an empty database:
+
+```php fixture="laravel-testing/files/UserCountTest.php.txt"
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class UserCountTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function beforeRefreshingDatabase(): void
+    {
+        $connection = $this->app['db']->connection();
+
+        $this->assertSame('sqlite', $connection->getDriverName(), 'Refusing to migrate: tests must use the sqlite connection.');
+        $this->assertSame(':memory:', $connection->getDatabaseName(), 'Refusing to migrate: tests must use an in-memory database.');
+    }
+
+    public function test_it_starts_from_an_empty_database(): void
+    {
+        $this->assertSame(0, User::count());
+
+        User::factory()->create();
+
+        $this->assertSame(1, User::count());
+    }
+}
+```
+
+`RefreshDatabase` migrates the in-memory database for the test, so the `users` table starts empty.
+
+`beforeRefreshingDatabase()` is the guard. Laravel calls it at the start of `RefreshDatabase`, before it runs any migration, so a failed assertion there stops the test while the database is still untouched. The guard resolves the default connection instead of reading config keys, so a `DB_URL` override fails it as well. An assertion inside the test method would be too late: by then `migrate:fresh` has already dropped every table on whatever connection the test got. To protect every test that uses `RefreshDatabase`, move the method into `tests/TestCase.php`.
+
+## Run the suite
+
+```sh
+lando artisan test
+lando artisan test --filter=UserCountTest
+```
+
+`lando artisan test` runs PHPUnit in `appserver`. Each test class gets a `PASS` line, and the `Tests:` summary should read `3 passed`: the two example tests Laravel ships plus yours. `--filter` runs only the tests whose names match.
+
+When an AI coding agent runs the command, Lando passes the agent's environment markers into the container and Laravel prints a one-line JSON summary, such as `{"tool":"phpunit","result":"passed","tests":3}` followed by more fields, instead of the `Tests:` line.
+
+## Check your development data
+
+```sh
+lando mariadb -e "SELECT email FROM users"
+```
+
+Your development rows are still there.
+
+<Guide>
+  <Scenario id="laravel-tests" layer="e2e" timeout={600000} tags={["@smoke"]} render={false} reason="Prove the stock phpunit.xml runs tests on SQLite in memory while development commands keep MariaDB and development data survives the suite">
+    <Step name="app">
+      <UseFixture name="laravel-testing" />
+      <Run command="lando init . --recipe laravel --name=laravel-testing --yes" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Regression for #2802: start writes the database settings to .env and keeps them out of the appserver environment">
+      <Step name="settings-in-dotenv">
+        <Verify file="laravel-testing/.env" expect={{ regex: "^# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=mysql\nDB_DATABASE=laravel-testing\nDB_HOST=database\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
+        <Verify command="lando exec appserver -- printenv DB_CONNECTION" expectExit={1} />
+        <Verify command="lando exec appserver -- printenv DB_HOST" expectExit={1} />
+      </Step>
+    </Hidden>
+    <Step name="install">
+      <Run command="lando create-project laravel/laravel" />
+    </Step>
+    <Hidden reason="create-project puts Laravel's .env.example above the Lando block, so Laravel generates its key and the first migration reaches MariaDB">
+      <Step name="first-run">
+        <Verify file="laravel-testing/.env" expect={{ regex: "^(?!# >>> lando:dotenv)[\\s\\S]*\nAPP_KEY=base64:[^\n]+\n[\\s\\S]*\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=mysql\nDB_DATABASE=laravel-testing\nDB_HOST=database\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
+        <Verify command={`lando mariadb -e "SELECT migration FROM migrations"`} expect={{ stdout: { regex: "create_users_table" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Stand in for development data">
+      <Step name="dev-data">
+        <Run command="lando artisan db:seed --force" />
+        <Verify command={`lando mariadb -e "SELECT email FROM users"`} expect={{ stdout: { regex: "test@example\\.com" } }} />
+      </Step>
+    </Hidden>
+    <Step name="dev-connection">
+      <Verify command="lando artisan about --only=drivers" expect={{ stdout: { regex: "Database\\W+mysql" } }} />
+    </Step>
+    <Hidden reason="Regression for #2802: with the stock phpunit.xml a test sees SQLite, not the recipe's connection">
+      <Step name="stock-config-uses-sqlite">
+        <Run command="lando exec appserver -- cp files/ConnectionProbeTest.php.txt tests/Feature/ConnectionProbeTest.php" />
+        <Verify command="lando artisan test --filter=ConnectionProbeTest" expect={{ stdout: { regex: "probe-connection=sqlite\\s[\\s\\S]*probe-database=:memory:\\s" } }} />
+        <Run command="lando exec appserver -- rm tests/Feature/ConnectionProbeTest.php" />
+      </Step>
+    </Hidden>
+    <Step name="write-test">
+      <Run command="lando artisan make:test UserCountTest" />
+    </Step>
+    <Hidden reason="Replace the generated test with the page's version from the fixture">
+      <Step name="test-file">
+        <Run command="lando exec appserver -- cp files/UserCountTest.php.txt tests/Feature/UserCountTest.php" />
+      </Step>
+    </Hidden>
+    <Hidden reason="With development config cached, the guard fails before RefreshDatabase migrates, so the seeded row survives">
+      <Step name="guard-stops-cached-config">
+        <Run command="lando artisan config:cache" />
+        <Verify command="lando artisan test --filter=UserCountTest" expectExit={1} expect={{ stdout: { regex: "Refusing to migrate: tests must use the sqlite connection" } }} />
+        <Verify command={`lando mariadb -e "SELECT email FROM users"`} expect={{ stdout: { regex: "test@example\\.com" } }} />
+        <Run command="lando artisan config:clear" />
+      </Step>
+    </Hidden>
+    <Hidden reason="DB_URL changes the resolved connection even though phpunit.xml sets DB_CONNECTION, so the guard refuses before migrating and the seeded row survives">
+      <Step name="guard-stops-url-override">
+        <Verify command="lando exec appserver -- env DB_URL=mysql://lando:lando@database:3306/laravel-testing php artisan test --filter=UserCountTest" expectExit={1} expect={{ stdout: { regex: "Refusing to migrate: tests must use the sqlite connection" } }} />
+        <Verify command={`lando mariadb -e "SELECT email FROM users"`} expect={{ stdout: { regex: "test@example\\.com" } }} />
+      </Step>
+    </Hidden>
+    <Step name="run-suite">
+      <Verify command="lando artisan test" expect={{ stdout: { regex: "UserCountTest[\\s\\S]*Tests\\b[^\\n]*3 passed" } }} />
+      <Verify command="lando artisan test --filter=UserCountTest" expect={{ stdout: { regex: "Tests\\b[^\\n]*1 passed" } }} />
+    </Step>
+    <Step name="dev-data-kept">
+      <Verify command={`lando mariadb -e "SELECT email FROM users"`} expect={{ stdout: { regex: "test@example\\.com" } }} />
+      <Verify command={`lando mariadb -e "SELECT migration FROM migrations"`} expect={{ stdout: { regex: "create_users_table" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="existing-checkout" render={false} reason="A checkout that already ships .env.example and a stock phpunit.xml gets .env as that file plus the recipe's block on first start, keeps only DB_PASSWORD in the environment, and earns no shadow warning">
+    <Step name="start">
+      <UseFixture name="laravel-existing" />
+      <Run command="lando init . --recipe laravel --name=laravel-existing --yes --answer=worker=true" />
+      <Run command="lando start" />
+      <Verify file="laravel-existing/.env" expect={{ regex: "^APP_NAME=Laravel\nAPP_ENV=local\nAPP_KEY=\n\nDB_CONNECTION=sqlite\n# DB_HOST=127[.]0[.]0[.]1\n# DB_PORT=3306\n# DB_DATABASE=laravel\n# DB_USERNAME=root\n# DB_PASSWORD=\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=mysql\nDB_DATABASE=laravel-existing\nDB_HOST=database\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"environment\":\\s*\\{[^}]*\"DB_(CONNECTION|HOST|PORT|DATABASE|USERNAME)\"" } } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"environment\":\\s*\\{\\s*\"DB_PASSWORD\":" } }} />
+    </Step>
+    <Step name="no-shadow-warning">
+      <Verify command="lando restart --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_PHPUNIT_ENV_SHADOWED" } } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env")] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+  <Scenario id="phpunit-env-shadowed" render={false} reason="A PHP service that sets a name phpunit.xml also sets earns the lint violation and the start warning that name the service and variable, including stock Laravel's empty DB_URL">
+    <Step name="lint">
+      <UseFixture name="phpunit-shadow" />
+      <Run command="lando app:config:set services.worker '{from: appserver, command: php artisan queue:work}' --type yaml" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_CONNECTION"])] | length'`} expect={{ stdout: "1\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_CONNECTION"])][0] | {rule, severity, path, message, suggestion}'`} expect={{ stdout: { regex: "^\\{\"rule\":\"service[.]phpunit-env\",\"severity\":\"warning\",\"path\":\\[\"services\",\"appserver\",\"environment\",\"DB_CONNECTION\"\\],\"message\":\"phpunit[.]xml sets DB_CONNECTION for tests[^\"]*\",\"suggestion\":\"Move DB_CONNECTION into services[.]appserver[.]dotenv[.]values[^\"]*\"\\}" } }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_URL"])] | length'`} expect={{ stdout: "1\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "service.phpunit-env" and .path == ["services","appserver","environment","DB_URL"])][0] | {rule, severity, path, message, suggestion}'`} expect={{ stdout: { regex: "^\\{\"rule\":\"service[.]phpunit-env\",\"severity\":\"warning\",\"path\":\\[\"services\",\"appserver\",\"environment\",\"DB_URL\"\\],\"message\":\"phpunit[.]xml sets DB_URL to an empty value for tests[^\"]*\",\"suggestion\":\"Move DB_URL into services[.]appserver[.]dotenv[.]values[^\"]*\"\\}" } }} />
+    </Step>
+    <Step name="start">
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PHPUNIT_ENV_SHADOWED") | .context.name] | sort | join(",")'`} expect={{ stdout: "DB_CONNECTION,DB_URL\n" }} />
+      <Verify command={`lando start --jq '[.warnings[] | select(.code == "LANDO_PHPUNIT_ENV_SHADOWED" and .context.name == "DB_URL")][0].message'`} expect={{ stdout: { regex: "^phpunit[.]xml sets DB_URL to an empty value for tests" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run the Laravel recipe](./laravel-workflow.mdx)
+- [Write service settings to a dotenv file](../services/dotenv-files.mdx)
+- [Import and export app databases](../tooling/db-import-export.mdx)
+- [Run Laravel Horizon queues](./laravel-horizon.mdx)

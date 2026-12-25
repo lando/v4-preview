@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
+import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { type LiveDataRoot, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
 import {
-  AbsolutePath,
   AppId,
   type AppPlan,
   type CurrentExecutableAppPlan,
@@ -12,14 +13,16 @@ import {
   ServiceName,
   type ServicePlan,
   landoAppNetworkName,
+  landoServiceContainerName,
 } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { DateTime, Effect } from "effect";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 
 const providerId = ProviderId.make("lando");
 const webName = ServiceName.make("web");
 const dbName = ServiceName.make("db");
 const webPort = 31082;
-const sourceRoot = AbsolutePath.make("/tmp/lando-forksrc");
 
 interface ContainerInspect {
   readonly Id?: string;
@@ -42,48 +45,37 @@ const webScript = [
   `}).listen(${webPort}, '0.0.0.0');`,
 ].join("\n");
 
-const webService = (): ServicePlan => ({
-  name: webName,
-  type: "compose",
-  provider: providerId,
-  primary: true,
-  artifact: { kind: "ref", ref: "docker.io/library/node:22-alpine" },
-  command: ["node", "-e", webScript],
-  environment: { PORT: String(webPort) },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const webService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: webName,
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "docker.io/library/node:22-alpine" },
+    command: ["node", "-e", webScript],
+    environment: { PORT: String(webPort) },
+  });
 
-const postgresService = (): ServicePlan => ({
-  name: dbName,
-  type: "compose",
-  provider: providerId,
-  primary: false,
-  artifact: { kind: "ref", ref: "docker.io/library/postgres:16-alpine" },
-  environment: { POSTGRES_PASSWORD: "lando" },
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const postgresService = (): ServicePlan =>
+  makeServicePlanFixture({
+    name: dbName,
+    type: "compose",
+    provider: providerId,
+    artifact: { kind: "ref", ref: "docker.io/library/postgres:16-alpine" },
+    environment: { POSTGRES_PASSWORD: "lando" },
+  });
 
-const appPlan = (slug: string): CurrentExecutableAppPlan => {
+const appPlan = (root: LiveDataRoot, slug: string): CurrentExecutableAppPlan => {
   const web = webService();
   const db = postgresService();
   return currentTestPlan({
     id: AppId.make(slug),
     name: slug,
     slug,
-    root: sourceRoot,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [web.name, db.name]),
     provider: providerId,
+    primaryService: web.name,
     services: { [web.name]: web, [db.name]: db },
     routes: [],
     stores: [],
@@ -93,16 +85,17 @@ const appPlan = (slug: string): CurrentExecutableAppPlan => {
   });
 };
 
-const cloneService = (service: ServicePlan): ServicePlan => ({
-  ...service,
-  environment: { ...service.environment },
-  mounts: [...service.mounts],
-  endpoints: [...service.endpoints],
-  routes: [...service.routes],
-  dependsOn: [...service.dependsOn],
-  hostAliases: [...service.hostAliases],
-  extensions: { ...service.extensions },
-});
+const cloneService = (service: ServicePlan): ServicePlan =>
+  makeServicePlanFixture({
+    ...service,
+    environment: { ...service.environment },
+    mounts: [...service.mounts],
+    endpoints: [...service.endpoints],
+    routes: [...service.routes],
+    dependsOn: [...service.dependsOn],
+    hostAliases: [...service.hostAliases],
+    extensions: { ...service.extensions },
+  });
 
 const requireService = (plan: AppPlan, serviceName: ServiceName): ServicePlan => {
   const service = plan.services[serviceName];
@@ -110,20 +103,26 @@ const requireService = (plan: AppPlan, serviceName: ServiceName): ServicePlan =>
   return service;
 };
 
-const rewritePlanIdentity = (plan: CurrentExecutableAppPlan, slug: string): CurrentExecutableAppPlan => {
+const rewritePlanIdentity = (
+  root: LiveDataRoot,
+  plan: CurrentExecutableAppPlan,
+  slug: string,
+): CurrentExecutableAppPlan => {
   const web = cloneService(requireService(plan, webName));
   const db = cloneService(requireService(plan, dbName));
-  return {
+  return makeExecutableAppPlanFixture({
     ...plan,
     id: AppId.make(slug),
     name: slug,
     slug,
+    networking: root.networkingFor(slug, [web.name, db.name]),
     services: { [web.name]: web, [db.name]: db },
-  };
+    primaryService: plan.primaryService,
+  });
 };
 
 const containerName = (plan: AppPlan, service: ServicePlan): string =>
-  `lando-${plan.slug}-${service.name}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+  landoServiceContainerName(plan.slug, String(service.name));
 
 const inspectContainers = async (plan: AppPlan, api: ReturnType<typeof makePodmanApiClient>) => {
   const request = api.request;
@@ -156,22 +155,22 @@ describe("scratch fork app resources — live integration", () => {
       expect(socketPath).toBeTruthy();
 
       const api = makePodmanApiClient(socketPath);
-      const sourcePlan = appPlan("forksrc");
-      const forkPlan = rewritePlanIdentity(sourcePlan, "scratch-forksrc-abc123");
+      const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+      await withLiveDataRoot({ api, prefix: "lando-scratch-fork-live-" }, async (root) => {
+        const sourcePlan = appPlan(root, root.uniqueName("forksrc"));
+        const forkPlan = rewritePlanIdentity(root, sourcePlan, root.uniqueName("scratch-forksrc"));
 
-      await Effect.runPromise(Effect.result(bringDown(forkPlan, { api, volumes: true })));
-      await Effect.runPromise(Effect.result(bringDown(sourcePlan, { api, volumes: true })));
-
-      try {
-        const sourceApplied = await Effect.runPromise(bringUp(sourcePlan, { api }));
+        await Effect.runPromise(acquirePlanImages(sourcePlan, api));
+        const sourceApplied = await Effect.runPromise(bringUp(sourcePlan, { api, ...helperOptions }));
         expect(sourceApplied.changed).toBe(true);
 
-        const forkApplied = await Effect.runPromise(bringUp(forkPlan, { api }));
+        await Effect.runPromise(acquirePlanImages(forkPlan, api));
+        const forkApplied = await Effect.runPromise(bringUp(forkPlan, { api, ...helperOptions }));
         expect(forkApplied.changed).toBe(true);
 
         expect(forkPlan.root).toBe(sourcePlan.root);
-        expect(landoAppNetworkName(sourcePlan)).toBe("lando-forksrc");
-        expect(landoAppNetworkName(forkPlan)).toBe("lando-scratch-forksrc-abc123");
+        expect(landoAppNetworkName(sourcePlan)).toBe(`lando-${sourcePlan.slug}`);
+        expect(landoAppNetworkName(forkPlan)).toBe(`lando-${forkPlan.slug}`);
         expect(landoAppNetworkName(sourcePlan)).not.toBe(landoAppNetworkName(forkPlan));
 
         const sourceContainers = await inspectContainers(sourcePlan, api);
@@ -186,10 +185,13 @@ describe("scratch fork app resources — live integration", () => {
         for (const containerId of sourceContainerIds) {
           expect(forkContainerIds).not.toContain(containerId);
         }
-      } finally {
-        await Effect.runPromise(Effect.result(bringDown(forkPlan, { api, volumes: true })));
-        await Effect.runPromise(Effect.result(bringDown(sourcePlan, { api, volumes: true })));
-      }
+        await Effect.runPromise(
+          bringDown(forkPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+        await Effect.runPromise(
+          bringDown(sourcePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     240_000,
   );

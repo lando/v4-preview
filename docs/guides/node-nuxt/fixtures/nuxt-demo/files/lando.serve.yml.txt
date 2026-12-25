@@ -1,0 +1,12 @@
+name: nuxt-demo
+primary: web
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    command: [":node-install-run", "dev"]
+    readiness:
+      kind: http
+      url: http://localhost:3000/api/hello
+      intervalSeconds: 2
+      retries: 30

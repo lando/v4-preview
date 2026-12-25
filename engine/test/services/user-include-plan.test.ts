@@ -2,18 +2,17 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
-
 import { resolveLandofileIncludes } from "@lando/landofile/includes";
 import { buildLandofileLoadScope } from "@lando/landofile/pipeline/materialize";
 import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
+import { Effect, Layer } from "effect";
 import { landofileRuntimeInputs } from "../../src/composition.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
 
 test("plans user profile build context and env_file from the consuming app root", async () => {
   // Given: app and profile directories contain deliberately different env files.
@@ -49,12 +48,15 @@ test("plans user profile build context and env_file from the consuming app root"
 
     // When: the real planner consumes the merged fragment.
     const plan = await Effect.runPromise(
-      Effect.flatMap(AppPlanner, (planner) =>
-        planner.plan(landofile, { ...TestRuntimeProvider.capabilities, artifactBuild: true }),
-      ).pipe(
+      planWithCapabilities(landofile, { ...TestRuntimeProvider.capabilities, artifactBuild: true }).pipe(
         Effect.provide(
           AppPlannerLayer.layer.pipe(
-            Layer.provide(Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer)),
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer),
+                pathsServiceLayer(),
+              ),
+            ),
           ),
         ),
       ),

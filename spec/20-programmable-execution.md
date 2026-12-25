@@ -1,7 +1,7 @@
 # Lando v4: Programmable Execution
 
-> **Part 20 of 20** · [Index](./README.md)
-> **Read next:** *(end of spec)*
+> **Part 20 of 22** · [Index](./README.md)
+> **Read next:** [21 Templates and `lando create`](./21-templates-and-create.md)
 
 **Programmable execution** lets a library host, plugin Effect, or agent retain an environment, run typed or interactive work in it, and collect bounded results. It composes the existing runtime (§16), App handle (§16.3), scratch apps (§21), runners (§3.4), and event bus (§11). It is authored design, not a shipped feature.
 
@@ -37,7 +37,7 @@ Exec, tooling, logs, and lifecycle methods delegate to the wrapped App or scratc
 
 ### 22.4 Programmatic environment inputs
 
-`ScratchSource` gains `kind: "config"` beside the existing `fork` and `recipe` discriminants, which keep their spelling (§21.4). The form carries `config: Schema.Encoded<typeof LandofileAuthoringShapeWire>` and an authoritative `sourceRoot: AbsolutePath`; validation, one-time conversion, managed copy, canonical composition, retained-target provenance, and registry summaries follow §21.4.3, and session admission (§22.6) precedes materialization. Within a session, invalid wire input fails with existing Landofile errors before any copy or provider action, `sourceRoot` MUST be within `policy.sourceRoots` (§22.6.1), absolute mounts and shared global storage require affirmative admission, and persisted applied plans use safe environment descriptors (§5.5.2). There is no caller-supplied `AppPlan` and no temporary YAML reload.
+`ScratchSource` gains `kind: "config"` beside the existing `fork` and `recipe` discriminants, which keep their spelling (§21.4). The form carries `config: Schema.Encoded<typeof LandofileAuthoringShapeWire>` and an authoritative `sourceRoot: AbsolutePath`; validation, one-time conversion, managed copy, canonical composition, retained-target provenance, and registry summaries follow §21.4.3, and session admission (§22.6) precedes materialization. Within a session, invalid wire input fails with existing Landofile errors before any copy or provider action, `sourceRoot` MUST be within `policy.sourceRoots` (§22.6.1), absolute mounts and shared global storage require affirmative admission, and persisted applied plans use safe environment descriptors (§5.5.2). There is no caller-supplied `AppPlan` and no temporary YAML reload. `apps:create` is the first built-in consumer: it opens one session per run with host execution denied (§23.8).
 
 ### 22.5 Operations and process handles
 
@@ -62,6 +62,8 @@ Every variant uses captured or explicit cwd (§22.6.1) and environment descripto
 | `interrupt` | Idempotent; requests real child cancellation through the owning runner or provider. Closing `output` is not cancellation. |
 
 `ExecutionProcessResult` is the await value for an observed exit (real exit code, bounded stdout/stderr capture, capture metadata), nonzero included. Terminal observations distinguish `exited`, `failed`, `timed-out`, and `cancelled` and never turn failure or interruption into successful awaits; a missing exit raises `ExecutionProcessStateError`, never a fabricated code. The output stream is lossy by design; the CLI unified sink (§3.7, §8.2), `app:exec` passthrough, and `DataMover` (§10.11) remain the exact-byte paths. One process scope has one idempotent release owner: caller scope and session both hold release access, whichever closes first releases the child exactly once, and one request starts at most one child.
+
+Service-process cancellation uses the mounted helper and single supervised exec defined in §5.3 (#1600), with framed stdin control for TTY and non-TTY commands, including its cancellation/disconnect join budget, normal background-child survival, missing-mount refusal with `lando start` remediation, raw exemption, and known managed Windows non-TTY limitation (§5.8.1, #2149); sessions MUST NOT implement a second supervision path or claim stronger cancellation guarantees.
 
 ### 22.6 Admission and credentials
 

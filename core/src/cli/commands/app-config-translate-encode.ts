@@ -1,7 +1,9 @@
 import { assessTranslateExpectations } from "@lando/engine/planner/home-expectations";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { rejectUnsupportedToolingFeatures } from "@lando/landofile/tooling-unsupported";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
+import { containsReservedBinding } from "@lando/sdk/expressions";
 import { decodeLandofileAuthoringLayer, mergeLandofiles } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateExpectation,
@@ -31,6 +33,11 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   ].sort((a, b) => layerOrder(a.layer) - layerOrder(b.layer));
   let merged: Record<string, unknown> = {};
   for (const entry of ordered) {
+    if (containsReservedBinding(entry.fragment))
+      return yield* new ConfigTranslateError({
+        message: `The translation for ${entry.layer} contains a reserved environment binding object.`,
+        remediation: "Write an authored expression rather than a runtime environment descriptor.",
+      });
     const invalidPrefix = (cause: unknown) =>
       new ConfigTranslateError({
         message: `Invalid merge prefix at layer ${entry.layer}.`,
@@ -43,19 +50,18 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
       Effect.flatMap((value) =>
         Schema.encodeEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
       ),
-      Effect.mapError(invalidPrefix),
+      mapFailures(invalidPrefix),
     );
     const mapping = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(
       native,
-    ).pipe(Effect.mapError(invalidPrefix));
-    yield* decodeLandofileAuthoringLayer(entry.layer, mapping).pipe(Effect.mapError(invalidPrefix));
-    merged = mergeLandofiles([merged, mapping]);
-    yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(merged, {
-      onExcessProperty: "error",
-    }).pipe(Effect.mapError(invalidPrefix));
+    ).pipe(mapFailures(invalidPrefix));
+    const layer = yield* decodeLandofileAuthoringLayer(entry.layer, mapping, merged).pipe(
+      mapFailures(invalidPrefix),
+    );
+    merged = mergeLandofiles([merged, layer]);
   }
   yield* Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, { onExcessProperty: "error" }).pipe(
-    Effect.mapError(
+    mapFailures(
       (cause) =>
         new ConfigTranslateError({
           message: "Translation is not a complete Landofile.",
@@ -85,7 +91,11 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
             remediation: `Remove ${layer.typescriptPath} or convert it manually before writing YAML with --to lando4.`,
           }),
         );
-      const result = yield* encode({ context: merged, fragment: output.fragment });
+      const result = yield* encode({
+        context: merged,
+        fragment: output.fragment,
+        ...(output.layout === undefined ? {} : { layout: output.layout }),
+      });
       return {
         target: { layer: output.targetLayer, path: layer.yamlPath, content: result.text },
         diagnostics:

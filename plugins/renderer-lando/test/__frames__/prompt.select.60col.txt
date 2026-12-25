@@ -1,5 +1,7 @@
 ╭─Choose a flavor────────────────────────────────────────╮
 │                                                        │
+│ Type to filter (2)                                     │
+│                                                        │
 │  ▶ Vanilla                                             │
 │    Chocolate                                           │
 │                                                        │

@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { Result, Schema } from "effect";
-
 import { ToolingStepConditionError, ToolingStepSelectorUnavailableError } from "@lando/sdk/errors";
-import { AppLifecycleEventName, EventStep, LandofileEvents, PortablePath } from "@lando/sdk/schema";
 import * as schemas from "@lando/sdk/schema";
+import { AppLifecycleEventName, EventStep, LandofileEvents, PortablePath } from "@lando/sdk/schema";
+import { Result, Schema } from "effect";
 
 const decodeOptions = [undefined, { onExcessProperty: "error" }] as const;
 
 const acceptedSteps = [
   "echo string",
   { cmd: "echo object", if: "{{ event.ready }}", silent: true },
+  { cmd: "npm ci", service: "web", ephemeral: true },
   { task: "prepare", vars: { MODE: "fast", RETRIES: 2, ENABLED: true }, if: true, silent: false },
   {
     command: "app:info",
@@ -22,6 +22,7 @@ const acceptedSteps = [
   },
   { defer: "php artisan down", service: "appserver", if: true, silent: true },
   { defer: true, task: "cleanup", vars: { MODE: "safe" } },
+  { task: "reset", flags: { yes: true } },
   { defer: true, command: "app:info", raw: ["--json"], ignoreError: true },
   { for: ["one", "two"], cmd: "echo {{ item }}" },
   { for: { var: "TARGETS" }, task: "build" },
@@ -44,7 +45,18 @@ describe("EventStep", () => {
     "if",
     "silent",
   ] as const;
-  const taskKeys = ["cmd", "task", "command", "defer", "for", "vars", "ignoreError", "if", "silent"] as const;
+  const taskKeys = [
+    "cmd",
+    "task",
+    "command",
+    "defer",
+    "for",
+    "vars",
+    "flags",
+    "ignoreError",
+    "if",
+    "silent",
+  ] as const;
   const cmdKeys = [
     "cmd",
     "task",
@@ -55,6 +67,7 @@ describe("EventStep", () => {
     "dir",
     "env",
     "user",
+    "ephemeral",
     "ignoreError",
     "if",
     "silent",
@@ -117,6 +130,7 @@ describe("EventStep", () => {
       { for: { sources: false }, cmd: "echo" },
       { for: { generates: "dist/**" }, cmd: "echo" },
       { cmd: "echo", unknown: true },
+      { task: "reset", flags: { yes: true, force: true } },
     ] as const;
 
     // When / Then

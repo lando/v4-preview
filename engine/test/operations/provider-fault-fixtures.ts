@@ -12,6 +12,13 @@ const fields = {
 // A Record, rather than an array, makes adding a ProviderError tag fail typecheck
 // until its in-process lifecycle coverage is supplied, including nested unions.
 export const providerFaults = {
+  HealthcheckTargetUnsupportedError: new Errors.HealthcheckTargetUnsupportedError({
+    message: fields.message,
+    remediation: fields.remediation,
+    service: "web",
+    target: "host",
+    probeRole: "readiness",
+  }),
   PlanReplanRequiredError: new Errors.PlanReplanRequiredError({ ...fields, app: "test-start" }),
   EnvironmentValueResolutionError: new Errors.EnvironmentValueResolutionError({
     ...fields,
@@ -23,6 +30,10 @@ export const providerFaults = {
     storeId: "test-store",
     reason: "locked",
   }),
+  SecretsUnavailableError: new Errors.SecretsUnavailableError({
+    ...fields,
+    failures: [{ ...fields, _tag: "SecretNotFoundError", id: "database-password", services: ["web"] }],
+  }),
   SecretReferenceInvalidError: new Errors.SecretReferenceInvalidError({ ...fields, reference: "secret:" }),
   ArtifactBuildError: new Errors.ArtifactBuildError(fields),
   ProviderCapabilityError: new Errors.ProviderCapabilityError({
@@ -33,31 +44,20 @@ export const providerFaults = {
   }),
   ProviderConfigError: new Errors.ProviderConfigError(fields),
   ProviderInternalError: new Errors.ProviderInternalError(fields),
-  ProviderSetupConsentDeniedError: new Errors.ProviderSetupConsentDeniedError({
-    ...fields,
-    change: "install-uidmap",
-  }),
-  ProviderSetupPrivilegeUnavailableError: new Errors.ProviderSetupPrivilegeUnavailableError({
-    ...fields,
-    change: "install-uidmap",
-  }),
-  ProviderSetupProvisioningError: new Errors.ProviderSetupProvisioningError({
-    ...fields,
-    change: "install-uidmap",
-    stage: "install",
-  }),
   ProviderSetupUnsupportedHostError: new Errors.ProviderSetupUnsupportedHostError({
     ...fields,
     prerequisite: "supported-host",
   }),
   ProviderUnavailableError: new Errors.ProviderUnavailableError(fields),
+  AppliedStateVersionError: new Errors.AppliedStateVersionError({
+    ...fields,
+    path: "/applied.json",
+    storedVersion: 11,
+    supportedVersion: 10,
+    scope: "app",
+  }),
   ServiceExecError: new Errors.ServiceExecError({ ...fields, service: "web" }),
   ServiceNotFoundError: new Errors.ServiceNotFoundError({ ...fields, service: "web" }),
-  ServiceRestartWouldRecreateError: new Errors.ServiceRestartWouldRecreateError({
-    ...fields,
-    service: "web",
-    reason: "config",
-  }),
   ServiceStartError: new Errors.ServiceStartError({ ...fields, service: "web" }),
   VolumeOperationError: new Errors.VolumeOperationError(fields),
   ServiceCopyError: new Errors.ServiceCopyError({ ...fields, service: "web" }),

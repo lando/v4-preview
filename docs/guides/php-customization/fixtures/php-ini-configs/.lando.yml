@@ -1,8 +1,8 @@
 name: php-customization-ini-configs
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true
     configs:
       - source: phpini
         target: /usr/local/etc/php/conf.d/zz-custom.ini

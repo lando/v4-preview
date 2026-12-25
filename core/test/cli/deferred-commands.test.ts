@@ -1,19 +1,17 @@
+import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-
-import { beforeAll, describe, expect, test } from "bun:test";
 import {
   builtInCommandCatalog,
   builtInCommandEntries,
-  deferredBuiltInCommandIds,
   isBuiltInCommandImplemented,
   notImplementedErrorForCommand,
+  unavailableBuiltInCommandIds,
 } from "../../src/cli/built-in-command-registry.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
 interface FixtureEntry {
   readonly id: string;
-  readonly phase: "4.1";
 }
 
 interface FixtureFile {
@@ -27,8 +25,8 @@ const fixturePath = resolve(import.meta.dirname, "fixtures/deferred-commands.jso
 
 const fixture: FixtureFile = JSON.parse(readFileSync(fixturePath, "utf-8")) as FixtureFile;
 
-const deferredCommandPlan = (commandId: string) =>
-  builtInCommandEntries.find((entry) => entry.spec.id === commandId)?.spec.deferred;
+const unavailableCommandPlan = (commandId: string) =>
+  builtInCommandEntries.find((entry) => entry.id === commandId)?.meta.unavailable;
 
 interface RunResult {
   readonly exitCode: number;
@@ -99,9 +97,6 @@ const expectDeferredRemediation = (stderr: string, entry: FixtureEntry): void =>
   expect(stderr, `${entry.id}: stderr must echo the commandId`).toContain(`commandId: ${entry.id}`);
   expect(stderr, `${entry.id}: stderr must include remediation`).toContain("↳");
   expect(stderr, `${entry.id}: stderr must explain availability`).toContain("available");
-  expect(stderr, `${entry.id}: stderr must identify the planned phase`).toContain(
-    `Planned for Lando ${entry.phase}.`,
-  );
 
   const errorBlock = extractErrorBlock(stderr);
   expect(errorBlock.length, `${entry.id}: error block must be non-empty`).toBeGreaterThan(0);
@@ -111,19 +106,18 @@ const expectDeferredRemediation = (stderr: string, entry: FixtureEntry): void =>
 describe("deferred command remediation contract", () => {
   test("fixture covers every required command surface", () => {
     const ids = fixture.commands.map((entry) => entry.id);
-    expect(ids).toEqual(["meta:events:follow", "meta:plugin:login", "meta:plugin:logout"]);
+    expect(ids).toEqual(["meta:events:follow"]);
   });
 
   test("meta:global:rebuild is implemented, not deferred", () => {
-    expect(deferredCommandPlan("meta:global:rebuild")).toBeUndefined();
+    expect(unavailableCommandPlan("meta:global:rebuild")).toBeUndefined();
     expect(isBuiltInCommandImplemented("meta:global:rebuild")).toBe(true);
   });
 
-  test("registry-owned deferred metadata covers every fixture entry", () => {
+  test("registry-owned unavailable metadata covers every fixture entry", () => {
     for (const entry of fixture.commands) {
-      const plan = deferredCommandPlan(entry.id);
-      expect(plan, `${entry.id} must have a registered deferral plan`).toBeDefined();
-      expect(plan?.phase, `${entry.id} must target the fixture phase`).toBe(entry.phase);
+      const plan = unavailableCommandPlan(entry.id);
+      expect(plan, `${entry.id} must have registered unavailability metadata`).toBeDefined();
     }
   });
 
@@ -133,16 +127,15 @@ describe("deferred command remediation contract", () => {
       expect(error._tag).toBe("NotImplementedError");
       expect(error.commandId).toBe(entry.id);
       expect(error.message).toContain("not implemented");
-      expect(error.remediation).toContain("not available yet");
-      expect(error.remediation).toContain(`Planned for Lando ${entry.phase}.`);
+      expect(error.remediation).toContain("not available");
       expect(error.remediation).not.toMatch(STACK_FRAME_PATTERN);
       expect(error.remediation).not.toMatch(SOURCE_FILE_PATH_PATTERN);
     }
   });
 
-  test("every non-MVP compiled command has a registered deferral plan", () => {
-    const missing = deferredBuiltInCommandIds.filter((id) => deferredCommandPlan(id) === undefined);
-    expect(missing, "every deferred built-in command id must carry a deferral plan").toEqual([]);
+  test("every unavailable compiled command has registered unavailability metadata", () => {
+    const missing = unavailableBuiltInCommandIds.filter((id) => unavailableCommandPlan(id) === undefined);
+    expect(missing, "every unavailable built-in command id must carry unavailability metadata").toEqual([]);
   });
 
   test("fixture only contains canonical command ids that exist in the compiled registry", () => {
@@ -178,7 +171,7 @@ describe("deferred command remediation contract", () => {
         .replace(/\s+/g, " ");
 
     const crossEntrypointProbes: ReadonlyArray<FixtureEntry> = [
-      fixture.commands.find((entry) => entry.id === "meta:plugin:login") as FixtureEntry,
+      fixture.commands.find((entry) => entry.id === "meta:events:follow") as FixtureEntry,
     ];
 
     for (const entry of crossEntrypointProbes) {
@@ -194,15 +187,16 @@ describe("deferred command remediation contract", () => {
     }
   });
 
-  test("every plan entry surfaces actionable remediation", () => {
-    for (const entry of builtInCommandEntries.filter((candidate) => candidate.status.kind === "deferred")) {
-      const commandId = entry.spec.id;
-      const plan = entry.status.kind === "deferred" ? entry.status.plan : undefined;
+  test("every unavailable entry surfaces actionable remediation", () => {
+    for (const entry of builtInCommandEntries.filter(
+      (candidate) => candidate.meta.unavailable !== undefined,
+    )) {
+      const commandId = entry.id;
+      const plan = entry.meta.unavailable;
       expect(plan).toBeDefined();
       if (plan === undefined) continue;
-      expect(plan.phase, `${commandId}: phase must target the deferred release`).toBe("4.1");
       expect(plan.remediation, `${commandId}: remediation must explain availability`).toContain(
-        "not available yet",
+        "not available",
       );
       expect(plan.remediation, `${commandId}: remediation must not contain stack frames`).not.toMatch(
         STACK_FRAME_PATTERN,

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import {
   type LandoEvent,
   TaskCompleteEvent,
@@ -8,6 +6,7 @@ import {
   TaskStartEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
+import { Schema } from "effect";
 
 import { DEFAULT_KEYMAP, TaskTreeInputController, parseKey } from "../src/keybindings.ts";
 import { TaskTreeViewModel } from "../src/task-tree-tail.ts";
@@ -30,9 +29,15 @@ const event = (value: Readonly<Record<string, unknown>>): LandoEvent => {
 };
 
 const completedTask = (): TaskTreeViewModel => {
-  const viewModel = new TaskTreeViewModel({ terminalRows: 8 });
+  const viewModel = new TaskTreeViewModel({ color: true, terminalRows: 8 });
   viewModel.apply(
-    event({ _tag: "task.tree.start", parentId: "build", label: "Building", children: ["web"], timestamp }),
+    event({
+      _tag: "task.tree.start",
+      parentId: "build",
+      label: "Building",
+      children: [{ id: "web", label: "web" }],
+      timestamp,
+    }),
   );
   viewModel.apply(
     event({
@@ -72,9 +77,15 @@ describe("task-tree full-tail navigation", () => {
   });
 
   test("Enter does not fake a full tail when the task has no transcript path", () => {
-    const viewModel = new TaskTreeViewModel();
+    const viewModel = new TaskTreeViewModel({ color: true });
     viewModel.apply(
-      event({ _tag: "task.tree.start", parentId: "build", label: "Building", children: ["web"], timestamp }),
+      event({
+        _tag: "task.tree.start",
+        parentId: "build",
+        label: "Building",
+        children: [{ id: "web", label: "web" }],
+        timestamp,
+      }),
     );
     viewModel.apply(event({ _tag: "task.start", taskId: "web", label: "web", timestamp }));
     const controller = new TaskTreeInputController(viewModel, { now: () => timestamp });

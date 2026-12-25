@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
-import { Cause, Exit, Option } from "effect";
-
 import { McpTransportError } from "@lando/sdk/errors";
+import { Cause, Exit, Option } from "effect";
 
 export const expectMcpTransportFailure = (
   exit: Exit.Exit<unknown, unknown>,
@@ -13,11 +12,4 @@ export const expectMcpTransportFailure = (
   if (Option.isNone(failure)) return undefined;
   expect(failure.value).toBeInstanceOf(McpTransportError);
   return failure.value instanceof McpTransportError ? failure.value : undefined;
-};
-
-export const expectPolledMcpTransportFailure = (
-  completion: Option.Option<Exit.Exit<unknown, unknown>>,
-): McpTransportError | undefined => {
-  expect(Option.isSome(completion)).toBe(true);
-  return Option.isSome(completion) ? expectMcpTransportFailure(completion.value) : undefined;
 };

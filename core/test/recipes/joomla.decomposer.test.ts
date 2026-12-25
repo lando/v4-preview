@@ -1,26 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  computeRecipeContentDigest,
-  fullRecipeMigratability,
-  recipeContentDigestProjection,
-  renderRecipeSnapshot,
-} from "@lando/sdk/recipes";
-import { type RecipeDecomposeInput, RecipeManifest } from "@lando/sdk/schema";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
+import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
-import { joomlaDecomposer } from "../../src/recipes/builtin/joomla/decomposer.ts";
-import { joomlaRecipeYaml } from "../../src/recipes/builtin/joomla/manifest.ts";
-import {
-  JOOMLA_CONTENT_DIGEST,
-  joomlaDefaults,
-  joomlaProducer,
-  joomlaSnapshot,
-} from "../../src/recipes/builtin/joomla/snapshot.ts";
+import { Effect, Result } from "effect";
+import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
+
+const {
+  decomposer: joomlaDecomposer,
+  defaults: joomlaDefaults,
+  producer: joomlaProducer,
+  snapshot: joomlaSnapshot,
+  contentDigest: JOOMLA_CONTENT_DIGEST,
+  manifest,
+} = bundledRecipe("joomla");
 
 const defaults = { ...joomlaDefaults };
 const alternatives = { php: "8.1", database: "mysql:8.0", composer: "2.7.7", webroot: "/app/public" };
-const composerDisabled = { ...defaults, composer: "false" };
+const composerDisabled = { ...defaults, composer: false };
 const validInput: RecipeDecomposeInput = { producer: joomlaProducer, options: defaults, secrets: {} };
 const decomposer = joomlaDecomposer({ redactor: createStandaloneRedactor("secrets") });
 
@@ -29,14 +28,10 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: joomlaProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
-
-const manifest = Schema.decodeUnknownSync(RecipeManifest)(Bun.YAML.parse(joomlaRecipeYaml));
 
 describe("joomla decomposition", () => {
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -62,17 +57,17 @@ describe("joomla decomposition", () => {
     });
     expect(authoringOf(defaults)).toEqual({
       runtime: 4,
+      primary: "appserver",
       services: {
         appserver: {
           type: "php:{{ recipe.php }}",
-          primary: true,
-          framework: "joomla",
+          uploadDirs: ["images"],
           webroot: "{{ recipe.webroot }}",
           composer: "{{ recipe.composer }}",
           allowOverride: true,
           port: 80,
-          dependsOn: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          depends_on: ["database"],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -80,17 +75,15 @@ describe("joomla decomposition", () => {
         joomla: {
           service: "appserver",
           description: "Run the Joomla CLI inside the appserver service.",
-          cmds: ["php cli/joomla.php"],
+          cmd: [":php-local", "cli/joomla.php"],
+          wrapper: true,
         },
-        composer: {
-          service: "appserver",
-          description: "Run Composer inside the appserver service.",
-          cmds: ["composer"],
-        },
+        "create-project": createProjectTool,
         php: {
           service: "appserver",
           description: "Run the PHP CLI inside the appserver service.",
           cmds: ["php"],
+          wrapper: true,
         },
       },
     });
@@ -101,8 +94,9 @@ describe("joomla decomposition", () => {
       services: { appserver: { composer: unknown } };
       tooling: Record<string, unknown>;
     };
-    expect(authoring.services.appserver.composer).toBe(false);
-    expect(Object.keys(authoring.tooling)).toEqual(["joomla", "php"]);
+    expect(authoring.services.appserver.composer).toBe("{{ recipe.composer }}");
+    expect(decompose(composerDisabled).provenance.options.composer).toBe(false);
+    expect(Object.keys(authoring.tooling).sort()).toEqual(["joomla", "php"]);
   });
 
   test.each([
@@ -125,25 +119,21 @@ describe("joomla decomposition", () => {
     }
   });
 
-  test("publishes an explicit empty auxiliary inventory with declared files and postInit", () => {
-    expect(manifest.files).toEqual([
-      { src: "templates/.lando.yml.tmpl", dest: ".lando.yml", template: true },
-    ]);
-    expect(manifest.postInit).toHaveLength(1);
+  test("publishes an explicit empty auxiliary inventory with declared files and messages", () => {
+    expect(manifest.files).toEqual([]);
+    expect(manifest.messages).toHaveLength(2);
     expect(manifest.snapshot?.assets).toEqual([]);
   });
 
-  test("publishes a self-consistent migratable snapshot with a matching content identity", () => {
-    expect(computeRecipeContentDigest(recipeContentDigestProjection(manifest))).toBe(JOOMLA_CONTENT_DIGEST);
+  test("publishes a self-consistent migratable snapshot with a matching content identity", async () => {
+    expect(await recompiledBundledDigest(manifest)).toBe(JOOMLA_CONTENT_DIGEST);
     expect(manifest.snapshot).toEqual(joomlaSnapshot);
     expect(joomlaSnapshot.identity.contentDigest).toBe(JOOMLA_CONTENT_DIGEST);
     expect(fullRecipeMigratability(manifest, "bundled").status).toBe("migratable");
   });
 
   test.each([defaults, alternatives, composerDisabled])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(joomlaSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(joomlaSnapshot, options, decompose(options)),
   );
 });

@@ -3,24 +3,37 @@ id: exec
 provider: test
 platforms: [linux, darwin, win32, wsl]
 timeout: 60000
-tags: [beta, docs, cli, exec]
+tags: [docs, cli, exec]
 ---
 
 # Run commands inside a service
 
-`lando exec` runs a one-off command inside a running service. At a terminal it doesn't attach your keyboard, so commands finish without waiting for input. Add `-i` when you want to type into the command. Piped or redirected input always reaches the command.
+`lando exec` runs a one-off command inside a running service. If the service's own command won't let it start, [park it](../services/park-a-service.mdx) with `lando start -s <service> --park` and run the command there. At a terminal it attaches your keyboard, so `lando exec db -- psql` is a live session and Ctrl+C goes to the command. Pass `--no-interactive` to keep the keyboard out of it. Piped or redirected input always reaches the command.
 
-Run these commands from your app directory on the host. A service name before `--` selects that service; otherwise Lando uses the primary service. Everything after `--` belongs to the command inside the service, including its flags. Replace `appserver`, the user, and the working directory with values from your app.
+Run these commands from your app directory on the host. Select a service with `-s` / `--service` or a service name before `--`; otherwise Lando uses the [primary service](../landofile/your-landofile.mdx#choose-the-default-service). If your app has no primary service, name one. Replace `appserver`, `db`, the user, and the working directory with values from your app.
 
 ```sh
 lando exec -- echo hello world
-lando exec -i -- cat
 lando exec appserver -- echo hello world
+lando exec -s db -- psql
+lando exec db -- psql
 lando exec --user www-data -- whoami
 lando exec --cwd /srv/app -- pwd
 ```
 
+Put Lando's own flags (`-s`, `-i`, `--no-interactive`, `--user`, `--cwd`) before the command. Lando consumes `--` only before the command starts, so `lando exec app cat -- -n` passes `cat -- -n` and reads the file named `-n` instead of enabling line numbers. An unknown flag in front of the command fails with `UnknownCliFlagError` before anything runs. A service name followed directly by a flag, as in `lando exec web -c 'echo hi'`, fails with `ToolingExecError` because Lando can't tell where the command starts; write `lando exec -s web -- sh -c 'echo hi'` instead.
+
+You can combine short flags in front of the command: `lando exec -ij -- cat` reads `-i` and `-j`. Lando's `-h`, `-v`, and `-V` controls must stand alone. A flag that takes a value uses the rest of the token, so `-sweb` means `--service web`, and `-sj` asks for a service named `j`, not for JSON. If one letter isn't a flag `exec` knows, Lando rejects the whole token and names that letter. After `--`, or from the first command word on, a token such as `-ij` reaches the command as typed.
+
+`-i` / `--interactive` asks for your terminal keyboard explicitly. At a terminal that's already the default. `--no-interactive` detaches it: the command still gets a terminal for its output, but it reads end of input instead of your keystrokes. Passing both fails with `CommandInputValidationError` and exit status `2` before anything runs. Neither flag changes piped input.
+
 Open a shell with `lando ssh` or `lando shell --service <name>`.
+
+With a realized project user, `exec`, `ssh`, service shells, and tooling default
+to that account. For stock PHP on Linux with the default managed provider, that
+is `www-data`, whose app-file writes belong to your host user. `--user` overrides
+the default. See [Who owns your app files](../services/file-ownership.mdx) for
+identity precedence and the limits on macOS, Windows, and Docker.
 
 ## Pipe input in
 
@@ -31,11 +44,11 @@ printf 'hello\n' | lando exec -- cat
 lando exec db -- mysql -u lando -plando myapp < dump.sql
 ```
 
-The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text.
+The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text. Lando doesn't pass `--color=always` or `FORCE_COLOR` into the service, because piped output is usually data. To keep a tool's color in a pipe, ask the tool, as in `lando exec web -- env FORCE_COLOR=1 npm test | tee test.log`. See [Color from tools inside a service](./verbosity-and-debug.mdx#color-from-tools-inside-a-service).
 
 ## Back up and restore service files
 
-Redirected stdout is not a terminal, so `lando exec` allocates no PTY and streams raw bytes without keeping a second copy in its result. Use that to archive a directory inside a service and land the archive on the host. `-C <path> .` stores the contents of that path, not a top-level folder named after it. Human formats mask only registered secret values, even across chunk boundaries. Uncompressed tar files and text assignments such as `PASSWORD=public` keep their bytes unless a registered value appears in them. Terminal and redirected output follow the same rule.
+Redirected stdout is not a terminal, so `lando exec` allocates no PTY and streams raw bytes without keeping a second copy in its result. Use that to archive a directory inside a service and land the archive on the host. `-C <path> .` stores the contents of that path, not a top-level folder named after it. Human formats mask only known secret values, even across chunk boundaries. Uncompressed tar files and text assignments such as `PASSWORD=public` keep their bytes unless a known value appears in them. Terminal and redirected output follow the same rule.
 
 These one-liners are for a POSIX shell (bash or zsh). PowerShell and cmd.exe are unverified.
 
@@ -75,14 +88,41 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec -- echo hello world" />
       <Verify command="lando exec -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />
     </Step>
-    <Step name="exec-with-stdin">
-      <Run command="lando exec -i -- cat" />
-      <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
+    <Step name="exec-without-keyboard">
+      <Run command="lando exec --no-interactive -- npm test" />
+      <Verify command="lando exec --no-interactive -- npm test" expect={{ stdout: "npm test\n", stderr: "" }} />
     </Step>
+    <Hidden reason="An explicit -i still runs the command, and -i with --no-interactive is refused before it runs">
+      <Step name="exec-interactive-flags">
+        <Verify command="lando exec -i -- cat" expect={{ stdout: "cat\n", stderr: "" }} />
+        <Verify command="lando exec --interactive --no-interactive --format=json -- true" expectExit={2} expect={{ stdout: { regex: "\"ok\":false[\\s\\S]*\"_tag\":\"CommandInputValidationError\"[\\s\\S]*--interactive cannot be combined with --no-interactive" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Short options select JSON before the command tail and stay literal inside it">
+      <Step name="short-options-and-command-tail">
+        <Verify command="lando exec -ij -- true" expect={{ stdout: { regex: "\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\",\"command\":\"app:exec\",\"ok\":true" } }} />
+        <Verify command="lando exec -- true -ij" expect={{ stdout: "true -ij\n", stderr: "" }} />
+        <Verify command="lando exec -sapp -- true" expect={{ stdout: "true\n", stderr: "" }} />
+        <Verify command="lando exec -ijX -- true" expectExit={2} expect={{ stdout: "", stderr: { regex: "Nonexistent flag: -X\\n" } }} />
+      </Step>
+    </Hidden>
     <Step name="exec-positional-service">
       <Run command="lando exec app -- echo hello world" />
       <Verify command="lando exec app -- echo hello world" expect={{ stdout: "echo hello world\n", stderr: "" }} />
     </Step>
+    <Hidden reason="Only the first -- after a service name is Lando's; a second one reaches the command">
+      <Step name="exec-positional-service-keeps-command-separator">
+        <Verify command="lando exec app -- -- -n" expect={{ stdout: "-- -n\n", stderr: "" }} />
+      </Step>
+      <Step name="exec-positional-service-flags-keep-command-separator">
+        <Verify command="lando exec app --user www-data -- -- -n" expect={{ stdout: "-- -n\n", stderr: "" }} />
+      </Step>
+      <Step name="exec-keeps-command-separator">
+        <Verify command="lando exec app cat -- -n" expect={{ stdout: "cat -- -n\n", stderr: "" }} />
+        <Verify command="lando exec app node -v -- x" expect={{ stdout: "node -v -- x\n", stderr: "" }} />
+        <Verify command="lando exec app printf --format=inner -- x" expect={{ stdout: "printf --format=inner -- x\n", stderr: "" }} />
+      </Step>
+    </Hidden>
     <Step name="exec-as-user">
       <Run command="lando exec --user www-data -- whoami" />
       <Verify command="lando exec --user www-data -- whoami" expect={{ stdout: "whoami\n", stderr: "" }} />
@@ -91,35 +131,100 @@ lando exec appserver -- tar -x -I zstd -f - -C /app/web/sites/default/files < fi
       <Run command="lando exec --cwd /srv/app -- pwd" />
       <Verify command="lando exec --cwd /srv/app -- pwd" expect={{ stdout: "pwd\n", stderr: "" }} />
     </Step>
+    <Step name="exec-as-ndjson">
+      <Run command="lando exec --format=ndjson -- echo hello world" />
+      <Verify command="lando exec --format=ndjson -- echo hello world" expect={{ stdout: { regex: "\"_tag\":\"stdout\"[\\s\\S]*\"_tag\":\"result\",\"envelope\":\\{\"apiVersion\":\"v4\",\"command\":\"app:exec\",\"ok\":true" } }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+
+  <Scenario id="container-restarts-mid-command" layer="e2e" timeout={300000} render={false} reason="A command whose service container restarts under it exits 137, not with a provider error (#3641), and a command for a service that already failed names its exit code">
+    <Step name="start-worker">
+      <UseFixture name="exec-restart" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="kill-main-process-mid-command">
+      <Verify command={`lando exec worker -- sh -c 'echo started; (sleep 1; pkill -KILL -f "^sleep 3600") & sleep 30'`} expectExit={137} expect={{ stdout: "started\n", stderr: { not: { regex: "ServiceExecError|ProviderUnavailableError" } } }} />
+    </Step>
+    <Step name="machine-readable-exit">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+      <Verify command={`lando exec worker --format=ndjson -- sh -c 'echo started; (sleep 1; pkill -KILL -f "^sleep 3600") & sleep 30'`} expectExit={137} expect={{ stdout: { regex: "^(?![\\s\\S]*(ServiceExecError|ProviderUnavailableError))[\\s\\S]*\"_tag\":\"stdout\"[\\s\\S]*\"exitCode\":137" } }} />
+    </Step>
+    <Step name="json-warning">
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+      <Verify command={`lando exec worker --format=json -- sh -c 'echo started; (sleep 1; pkill -KILL -f "^sleep 3600") & sleep 30'`} expectExit={137} expect={{ stdout: { regex: "^(?![\\s\\S]*(ServiceExecError|ProviderUnavailableError))(?=[\\s\\S]*\"code\":\"LANDO_EXEC_CONTAINER_ENDED\")(?=[\\s\\S]*\"context\":\\{[^}]*\"service\":\"worker\"[^}]*\\})(?=[\\s\\S]*\"state\":\"(?:running|restarting|exited|dead|created|removing|paused|unknown)\")[\\s\\S]*\"exitCode\":137" } }} />
+    </Step>
+    <Step name="service-already-failed">
+      <Run command="lando app:config:set services.crash '{type: compose, image: docker.io/library/busybox:1.37, appMount: false, command: [sh, -c, exit 4]}' --type yaml" />
+      <Run command="lando start -s crash" expectExit={1} />
+      <Verify command={`lando exec crash --jq '.error | [.message, .remediation] | join("|")' -- true`} expectExit={1} expect={{ stdout: "Service crash is not running: its command exited with code 4.|Run `lando logs -s crash` to see why its command exited, then run `lando start` and retry.\n" }} />
+    </Step>
+    <Step name="cleanup-worker">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 </Guide>
 
-The fixture's `app` service is `node:22` and marked `primary: true`, so it is the default target when no service name is given.
+The fixture's `app` service is `node:22`, and the Landofile sets `primary: app`, so it is the default target when no service name is given.
 
 ## Exit codes
 
 `app:exec` sets its own command exit code to the executed command's `exitCode`. A non-zero result is mirrored onto the CLI process, so `lando exec` propagates the target command's failure to the shell.
 
+If the service isn't running, the command never starts and `lando exec` fails with `ServiceExecError`. After `lando stop`, run `lando start` and retry. When the service's own command failed, the error also names its exit code and the logs command to run before you start the app again. With `--format=json`, `error.details.exitCode` has the code whenever the runtime reported one. See [Inspect a failed start](../services/wait-for-your-app.mdx#inspect-a-failed-start).
+
+If the service's container stops or restarts while the command runs, the command dies with it. That covers a crash the service's `restart:` policy recovers from and `lando stop -s <service>`. Lando reports exit status `137`, the status of a process killed with `SIGKILL`, and `lando exec` exits `137`. Lando also adds a `LANDO_EXEC_CONTAINER_ENDED` warning naming the service and the container state the provider observed (`context.service` and `context.state`), and its remediation tells you to run `lando logs -s <service>` to see why the container stopped or restarted. The same warning applies to `lando ssh`, `lando shell --service`, `lando run`, and container tooling and event steps. Check what the command changed before you rerun it.
+
+A command killed with `SIGKILL` inside a container that keeps running, such as `sh -c 'kill -9 $$'`, also exits `137`, but no container run ended under it, so Lando adds no warning.
+
+Otherwise, if the output stream ends on its own before Lando sees the command's exit status, `lando exec` fails with `ServiceExecError` instead of reporting a successful exit. The same happens when the stream breaks off partway through a piece of output: Lando passes on the output that arrived intact, and the error's details give how many bytes of the cut-off piece arrived and how many were expected, even if the command itself succeeded. Lando does not run the command again. The command may have finished or may still be running, so check what it changed before you rerun it. The same rule applies to `lando ssh`, `lando shell --service`, `lando run`, and streamed tooling tasks.
+
+## Interrupt a command
+
+At a terminal, your keyboard is attached to the command, so Ctrl+C goes to the command the same as in any shell. `lando exec` exits with the command's own status: `130` when the interrupt ends it, or whatever the command returns if it handles the interrupt itself.
+
+With `--no-interactive`, Ctrl+C goes to Lando instead. Lando stops the command and everything it started inside the container, waits for them to exit, and exits `130`. It prints nothing after the terminal's own `^C`, because you already know what you did. A port the command was listening on is free for the next run, so you don't need to hunt down leftover processes or restart the service.
+
+A script, editor task, CI step, or agent that signals `lando exec` gets the same cleanup. `SIGINT` exits `130`, `SIGTERM` exits `143`, and a closed terminal (`SIGHUP`) exits `129`. Lando asks the processes to stop, kills any that ignore the request, and allows six seconds in total. If it can't confirm by then that they're gone, it reports a cleanup failure instead of a clean interrupt.
+
+The command also stops when `lando` dies without a chance to clean up. Kill it with `kill -9`, or cut its connection to the container engine, and the command and its child processes still end.
+
+Only a Ctrl+C that interrupts nothing else is silent. `SIGTERM`, a closed terminal, and an interrupt that arrives alongside another failure still print the `CommandInterruptedError` report, and [machine-readable output](#machine-readable-output) always carries it.
+
+When the command exits on its own, processes it deliberately backgrounded keep running, as with `docker exec`.
+
+Lando stops commands through a helper it mounts into every service it creates. If a service's container doesn't have that mount, `lando exec` fails with `ServiceExecError` before the command runs instead of running a command it couldn't stop. Run `lando start` to recreate the service, then try again. On native Windows with the default `lando` provider, a command that runs without a terminal doesn't get this cleanup yet.
+
+The same rules apply to `lando ssh`, `lando shell --service`, and `lando run`, and to tooling commands.
+
 ## Masked output
 
 Human modes for `lando exec`, tooling, and `lando run` mask only known secret values on the live byte stream. Pattern classes stay off that path so binary dumps keep their shape. `lando logs` and other structured surfaces still use the full secrets profile. The service itself still gets the real value.
 
-Lando does not add its published defaults, `lando` and `landolando`, to the list of known secret values just because they appear under a sensitive configuration key. The same exception applies to a database password or root password that exactly matches its own user or database name. For example, with `creds: { user: magento, password: magento, database: magento }`, the word `magento` remains readable in package names and paths.
+A secret-store value is masked wherever it appears, even inside a longer word. A password written as a plain literal in a committed YAML Landofile layer is masked only where it stands alone as a whole token: `PASSWORD=wordpress` and `user:wordpress@host` are masked, while `wp-content/plugins/wordpress-seo` and `/srv/wordpress/` print as written. Copies of that value in other plan inputs keep the whole-token rule. Other collected values, including passwords that come only from an env file or a generator, are masked everywhere. Because a whole-token value needs the next byte to decide, the stream may hold back at most the length of the longest known value before printing. See [What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where) for the token rules and which sources fall into each mode.
+
+Lando does not add its published defaults, `lando` and `landolando`, to the list of known secret values just because they appear under a sensitive configuration key. The same exception applies to a database password or root password that exactly matches its own user or database name. For example, when `creds` sets `user`, `password`, and `database` all to `magento`, the word `magento` remains readable in package names and paths.
 
 These exceptions apply to values discovered from configuration, not values explicitly registered as secrets or resolved from a [secret store](../config/secret-stores.mdx). Those remain masked. Password fields in structured output, such as `lando info --format=json`, also remain masked.
 
 ## Machine-readable output
 
-`--format json` emits newline-delimited JSON stream frames, then exactly one result frame:
+Use `--format=ndjson` to read newline-delimited JSON stream frames. Exactly one result frame comes last:
 
 ```sh
-lando exec --format json -- <command>
+lando exec --format=ndjson -- <command>
 ```
+
+For `exec`, `--format=json` also emits the frame stream. Both formats run the command without a terminal session, even when you call them from a terminal. They never attach your keyboard, with or without `-i`. An interrupted run ends with `ok: false` and `error._tag: "CommandInterruptedError"` in the final envelope.
 
 Each data frame carries a complete line of stdout or stderr, or up to 64 KiB when a line is longer. Registered values are masked on bytes first, including across frames. Invalid UTF-8 becomes the replacement character, then the full secrets profile masks the decoded text. A partial final line is emitted at end of stream. Pattern matching restarts at each 64 KiB fragment; the registered-value matcher does not.
 
-An empty stream emits no data frames. Exactly one result frame follows the data, carrying the app, service, command, and exit code. Its stdout and stderr are empty because the data frames already delivered them. YAML and library calls without a live sink collect stdout and stderr in the result instead; that uses memory proportional to the output.
+The stream also carries `event` frames, shaped `{"_tag":"event","event":"<name>","payload":{...}}`. They carry progress events starting with `cli-app:exec-init`, plus `message.warn` and `message.info` from Lando or plugins, but omit internal startup markers. A `message.warn` payload has the warning's text in `body` and any `code`, `remediation`, and `context`. A warning carried by the event subscription appears as a `message.warn` frame. Read the terminal `envelope.warnings` for the bounded list, including warnings raised after the subscription closes, subject to the [warning limits](../scripting-with-json.mdx). Events keep their own order, but a data frame waits for a complete line and can arrive before or after a nearby event. Read frames by `_tag`, not by position.
+
+An empty stream emits no data frames. When Lando observes the command exit, the result frame carries an [`ExecAppResult`](../../reference/schemas/exec-app-result.mdx) with the app, service, command, and exit code. A command that died with its service's container, because the container stopped or restarted while it ran, counts as an observed exit: the result carries exit code `137`. If the stream ends on its own without an exit status while the container keeps running, or breaks off partway through output, any output frames already received still count as output, not proof of completion. The final envelope has `ok: false` and `error._tag: "ServiceExecError"`, with no `result` or command exit code. Lando itself exits with status `1`.
+
+If your reader falls far enough behind that Lando has to drop events rather than stall the command, the result's `warnings` include `LANDO_EVENT_FRAMES_DROPPED` with the count; output frames are never dropped. A container that stops or restarts mid-command puts `LANDO_EXEC_CONTAINER_ENDED` in `warnings` with `context.service` and `context.state`, and emits a `message.warn` event frame with the same fields. The result omits stdout and stderr when the live frames delivered them. YAML and library calls without a live sink collect stdout and stderr in the result instead, including empty strings for an empty capture; that uses memory proportional to the output.

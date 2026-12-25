@@ -1,3 +1,4 @@
+import type { TaskCompleteEvent } from "@lando/sdk/events";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import type { TaskDetailRing } from "./task-detail-ring.ts";
 import { wrapFrameLines } from "./task-tree-frame.ts";
@@ -13,6 +14,7 @@ export interface TaskState {
   /** Set on a `done` task that completed with warnings. */
   warned?: boolean;
   info?: boolean;
+  disposition?: TaskCompleteEvent["disposition"];
   summary: string | undefined;
   durationMs: number | undefined;
   exitCode: number | undefined;
@@ -29,6 +31,8 @@ export interface TreeState {
   succeeded: number;
   failed: number;
   durationMs: number | undefined;
+  /** Set when the tree's work failed or was interrupted; absent means it succeeded. */
+  outcome?: "failure" | "interrupted" | undefined;
 }
 
 export interface TaskTreeRenderState {
@@ -44,9 +48,6 @@ export interface TaskTreeRenderState {
 
 export { SPINNER_FRAMES, styleFrame };
 
-type CompletionStatus = "ONLINE" | "CACHED" | "SKIPPED";
-const COMPLETION_STATUS_MARKER = /(?:\s*\((cached|skipped)\)|\s+·\s*(cached|skipped))\s*$/i;
-
 const assertNever = (value: never): never => {
   throw new Error(`Unexpected task-tree variant: ${String(value)}`);
 };
@@ -55,21 +56,6 @@ const formatQuietDuration = (durationMs: number | undefined): string => {
   if (durationMs === undefined) return "";
   if (durationMs < 1000) return `  ${Math.round(durationMs)}ms`;
   return `  ${(durationMs / 1000).toFixed(1)}s`;
-};
-
-const classifyCompletion = (
-  summary: string | undefined,
-  fallbackLabel: string,
-): { readonly status: CompletionStatus; readonly label: string } => {
-  if (summary === undefined) return { status: "ONLINE", label: fallbackLabel };
-  const match = COMPLETION_STATUS_MARKER.exec(summary);
-  if (match === null) return { status: "ONLINE", label: summary };
-  const marker = (match[1] ?? match[2] ?? "").toLowerCase();
-  const stripped = summary.slice(0, match.index).trim();
-  return {
-    status: marker === "cached" ? "CACHED" : "SKIPPED",
-    label: stripped.length > 0 ? stripped : fallbackLabel,
-  };
 };
 
 const runningCount = (state: TaskTreeRenderState): number =>
@@ -87,20 +73,12 @@ const parentLine = (state: TaskTreeRenderState): string | undefined => {
 };
 
 const doneLine = (task: TaskState): string => {
-  const { status, label } = classifyCompletion(task.summary, task.label);
+  const label = task.summary ?? task.label;
   const duration = formatQuietDuration(task.durationMs);
   if (task.warned === true) return `│ ${WARNED_MARKER} ${label}${duration}`;
-  if (task.info === true) return `│ ${INFO_MARKER} ${task.summary ?? task.label}${duration}`;
-  switch (status) {
-    case "CACHED":
-      return `│ ✓ ${label}  cached${duration}`;
-    case "SKIPPED":
-      return `│ – ${label}  skipped${duration}`;
-    case "ONLINE":
-      return `│ ✓ ${label}${duration}`;
-    default:
-      return assertNever(status);
-  }
+  if (task.info === true) return `│ ${INFO_MARKER} ${label}${duration}`;
+  const marker = task.disposition === "skipped" ? "–" : "✓";
+  return `│ ${marker} ${label}${duration}`;
 };
 
 const childGlyphLine = (state: TaskTreeRenderState, task: TaskState): string => {
@@ -126,20 +104,48 @@ const footerLine = (state: TaskTreeRenderState): string | undefined => {
   if (tree === undefined) return undefined;
   if (!tree.done) return `╰─ ${runningCount(state)}/${tree.childCount} running`;
   const duration = formatQuietDuration(tree.durationMs);
-  if (tree.failed === 0) return `╰─ done${duration}`;
+  if (tree.failed === 0) {
+    switch (tree.outcome) {
+      case undefined:
+        return `╰─ done${duration}`;
+      case "failure":
+        return `╰─ failed${duration}`;
+      case "interrupted":
+        return `╰─ interrupted${duration}`;
+      default:
+        return assertNever(tree.outcome);
+    }
+  }
   if (tree.succeeded === 0) return `╰─ ${tree.failed} failed${duration}`;
   return `╰─ ${tree.succeeded} ok · ${tree.failed} failed${duration}`;
 };
 
-export const renderTreeFrame = (state: TaskTreeRenderState): ReadonlyArray<string> => {
+// Cache hits and ordinary completions share ✓. Keep their colors distinct across wrapping.
+const renderRows = (
+  state: TaskTreeRenderState,
+  rows: readonly (string | TaskState)[],
+  color?: boolean,
+): ReadonlyArray<string> => {
   const lines: string[] = [];
+  const cachedRows = new Set<number>();
+  for (const row of rows) {
+    if (typeof row !== "string" && row.status === "done" && row.disposition === "cached")
+      cachedRows.add(lines.length);
+    const line = typeof row === "string" ? row : childGlyphLine(state, row);
+    lines.push(...wrapFrameLines([line], state.terminalColumns));
+  }
+  return color === undefined ? lines : styleFrame(lines, color, cachedRows);
+};
+
+export const renderTreeFrame = (state: TaskTreeRenderState, color?: boolean): ReadonlyArray<string> => {
+  const lines: (string | TaskState)[] = [];
   const parent = parentLine(state);
   if (parent !== undefined) lines.push(parent);
   for (const id of state.order) {
     const task = state.tasks.get(id);
     if (task === undefined) continue;
     if (task.status === "pending" && state.tree?.done === true) continue;
-    lines.push(childGlyphLine(state, task));
+    lines.push(task);
     if (task.status === "running") {
       for (const detail of task.ring.lines()) lines.push(`│    ${detail}`);
     }
@@ -147,20 +153,19 @@ export const renderTreeFrame = (state: TaskTreeRenderState): ReadonlyArray<strin
   }
   const footer = footerLine(state);
   if (footer !== undefined) lines.push(footer);
-  return wrapFrameLines(lines, state.terminalColumns);
+  return renderRows(state, lines, color);
 };
 
-const renderExpandedFrame = (state: TaskTreeRenderState, task: TaskState): ReadonlyArray<string> => {
-  const lines = [
-    `╭─ ${task.label}`,
-    childGlyphLine(state, task),
-    ...state.expandedLines.map((line) => `│    ${line}`),
-    "╰─ tail",
-  ];
-  return wrapFrameLines(lines, state.terminalColumns);
+const renderExpandedFrame = (
+  state: TaskTreeRenderState,
+  task: TaskState,
+  color?: boolean,
+): ReadonlyArray<string> => {
+  const lines = [`╭─ ${task.label}`, task, ...state.expandedLines.map((line) => `│    ${line}`), "╰─ tail"];
+  return renderRows(state, lines, color);
 };
 
-export const renderLogicalFrame = (state: TaskTreeRenderState): ReadonlyArray<string> => {
+export const renderLogicalFrame = (state: TaskTreeRenderState, color?: boolean): ReadonlyArray<string> => {
   const expanded = state.expandedTaskId === undefined ? undefined : state.tasks.get(state.expandedTaskId);
-  return expanded === undefined ? renderTreeFrame(state) : renderExpandedFrame(state, expanded);
+  return expanded === undefined ? renderTreeFrame(state, color) : renderExpandedFrame(state, expanded, color);
 };

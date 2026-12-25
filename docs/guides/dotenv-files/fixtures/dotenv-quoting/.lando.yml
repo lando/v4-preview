@@ -1,0 +1,18 @@
+name: dotenv-quoting
+primary: web
+services:
+  web:
+    type: "php:8.4"
+    dotenv:
+      values:
+        PLAIN: plain-value_1
+        EMPTY: ""
+        SPACED: two words
+        HASHED: "a #b"
+        DOUBLE: 'say "hi"'
+        SINGLE: "it's"
+        DOLLAR: "cost $5"
+        BACKSLASH: 'C:\new'
+        MIXED: 'it''s "$HOME" \n #x'
+        COUNT: 3
+        FLAG: true

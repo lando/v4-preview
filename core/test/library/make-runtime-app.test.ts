@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer } from "effect";
-
-import { AppPlanner, RuntimeProvider, RuntimeProviderRegistry, makeLandoRuntime } from "@lando/core";
+import { RuntimeProvider, RuntimeProviderRegistry, makeLandoRuntime } from "@lando/core";
 import { type LandofileShape, ProviderId, ServiceName } from "@lando/core/schema";
 import { TestRuntimeProvider } from "@lando/core/testing";
+import { makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { literalLandofile } from "../_support/value-contracts.ts";
 
@@ -16,14 +16,13 @@ describe("library makeLandoRuntime app bootstrap", () => {
         runtime: 4,
         provider: ProviderId.make(TestRuntimeProvider.id),
         services: {
-          [service]: { image: "node:lts", primary: true, home: false },
+          [service]: { image: "node:lts", home: false },
         },
       };
 
       const result = await Effect.runPromise(
         Effect.gen(function* () {
-          const planner = yield* AppPlanner;
-          const plan = yield* planner.plan(
+          const plan = yield* planWithCapabilities(
             literalLandofile(landofile, process.cwd()),
             TestRuntimeProvider.capabilities,
           );
@@ -32,7 +31,13 @@ describe("library makeLandoRuntime app bootstrap", () => {
           const apply = yield* provider.apply(plan, { reconcile: false });
           const exec = yield* provider.exec({ app: plan.id, service, plan }, { command: ["echo", "ok"] });
 
-          return { apply, exec, planProvider: String(plan.provider), providerId: provider.id };
+          return {
+            apply,
+            exec,
+            stores: plan.stores.map((store) => store.name),
+            planProvider: String(plan.provider),
+            providerId: provider.id,
+          };
         }).pipe(
           Effect.provide(
             makeLandoRuntime({
@@ -43,13 +48,8 @@ describe("library makeLandoRuntime app bootstrap", () => {
                   Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
                   Layer.succeed(
                     RuntimeProviderRegistry,
-                    RuntimeProviderRegistry.of({
-                      resolveAppliedPlan: () => Effect.succeed(undefined),
-                      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-                      appliedPlansFor: () => Effect.succeed([]),
+                    makeTestRuntimeProviderRegistry({
                       list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-                      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-                      select: () => Effect.succeed(TestRuntimeProvider),
                     }),
                   ),
                 ],
@@ -62,7 +62,8 @@ describe("library makeLandoRuntime app bootstrap", () => {
 
       expect(result.providerId).toBe(TestRuntimeProvider.id);
       expect(result.planProvider).toBe(TestRuntimeProvider.id);
-      expect(result.apply).toEqual({ changed: false });
-      expect(result.exec).toEqual({ exitCode: 0, stdout: "echo ok", stderr: "" });
+      expect(result.apply.changed).toBe(true);
+      expect(result.apply.createdVolumes?.map((fact) => fact.nativeName)).toEqual(result.stores);
+      expect(result.exec).toEqual({ exitCode: 0, stdout: "echo ok\n", stderr: "" });
     }));
 });

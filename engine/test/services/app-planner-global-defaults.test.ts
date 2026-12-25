@@ -2,17 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Effect, Layer, Schema } from "effect";
-
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { AppPlanner, ConfigService, PathsService } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
-import { literalTestLandofile } from "../compiled-landofile.ts";
-
+import { ConfigService, PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 
 const configLayer = (config: GlobalConfig) => {
   const load = Effect.succeed(config);
@@ -39,8 +36,9 @@ const plan = (input: {
   );
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
   return Effect.runPromise(
-    Effect.flatMap(AppPlanner, (service) =>
-      service.plan(literalTestLandofile(input.landofile, input.appRoot), TestRuntimeProvider.capabilities),
+    planWithCapabilities(
+      literalTestLandofile(input.landofile, input.appRoot),
+      TestRuntimeProvider.capabilities,
     ).pipe(Effect.provide(planner)),
   );
 };
@@ -83,8 +81,10 @@ test("global app defaults apply below user-app service-authored environment and 
       appRoot,
       paths,
       config: Schema.decodeUnknownSync(GlobalConfig)({
-        appEnv: { DEFAULT_ONLY: "global", SHARED: "global" },
-        appLabels: { "com.example.default": "global", "com.example.shared": "global" },
+        serviceDefaults: {
+          environment: { DEFAULT_ONLY: "global", SHARED: "global" },
+          labels: { "com.example.default": "global", "com.example.shared": "global" },
+        },
       }),
       landofile: composeLandofile("user-app", { SHARED: "service" }, { "com.example.shared": "service" }),
     });
@@ -120,8 +120,10 @@ test.each(["global", "scratch"] as const)("global app defaults do not apply to %
       appRoot,
       paths,
       config: Schema.decodeUnknownSync(GlobalConfig)({
-        appEnv: { DEFAULT_ONLY: "global" },
-        appLabels: { "com.example.default": "global" },
+        serviceDefaults: {
+          environment: { DEFAULT_ONLY: "global" },
+          labels: { "com.example.default": "global" },
+        },
       }),
       landofile: composeLandofile(kind === "global" ? "global" : "scratch-example"),
     });

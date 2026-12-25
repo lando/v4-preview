@@ -28,6 +28,9 @@ const reviewed = [
   "*",
   "8080:80",
   "every_1h",
+  "@hourly",
+  "true",
+  "1",
   "127.0.0.1",
   0,
   1,
@@ -37,6 +40,7 @@ const reviewed = [
   {},
   { cmd: "echo ok" },
   { dockerfile: "Dockerfile" },
+  { app: "echo ok" },
 ];
 const missingRequired = (ast: SchemaAST.AST, value: unknown): boolean => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -217,7 +221,7 @@ export const diagnosticCorpus = (root: SchemaAST.AST) => {
     }
     const valid = branches.filter((branch) => accepts(ast, branch.witness));
     if (valid.length === 0) {
-      const witness = [...reviewed, true, null, [], "x-example", "8080:80", "10M"].find((value) =>
+      const witness = [...reviewed, true, null, [], "x-example", "8080:80", "http:80", "10M"].find((value) =>
         accepts(ast, value),
       );
       if (witness !== undefined) valid.push({ witness, mutations: [] });

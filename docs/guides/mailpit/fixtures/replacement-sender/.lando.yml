@@ -1,0 +1,12 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@appFeatures
+name: mailpit-replacement-sender
+services:
+  app:
+    type: php:8.3
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+  inbox:
+    type: mailpit
+    mailFrom:
+      - app

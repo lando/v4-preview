@@ -12,7 +12,7 @@ import {
 } from "@lando/container-runtime/engine-api";
 import { pullImage } from "@lando/container-runtime/image-pull";
 import { AGENT_SESSION_LABEL } from "@lando/container-runtime/labels";
-import { annotateFailureRole, failureDefectCause } from "@lando/sdk/command-result";
+import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { type AgentSocketBridgeInput, type AgentSocketBridgeResult, ProviderId } from "@lando/sdk/schema";
@@ -78,6 +78,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
   readonly api: EngineApiClient;
   readonly hostGateway: string;
   readonly relayImage: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }) =>
   Effect.fn("RuntimeProvider.openAgentSocketBridge")(function* (
     input: AgentSocketBridgeInput,
@@ -107,7 +108,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
           duration: Duration.seconds(15),
           orElse: () => Effect.fail((() => failure("Docker agent relay request timed out."))()),
         }),
-        Effect.mapError((cause) => failure("Docker agent relay API request failed.", cause)),
+        mapFailures((cause) => failure("Docker agent relay API request failed.", cause)),
       );
     const checked = (req: EngineHttpRequest) =>
       request(req).pipe(
@@ -174,9 +175,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
               ? Effect.void
               : Effect.fail(failure("Could not remove the Docker agent relay volume.")),
           ),
-          Effect.catchCause((cause) =>
-            Effect.failCause(failureDefectCause(annotateFailureRole(cause, "cleanup"))),
-          ),
+          orDieWithRole("cleanup"),
         ),
     );
     const createRequest: EngineHttpRequest = {
@@ -206,17 +205,17 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
             ctx: {
               providerId: "docker",
               remediation: "Pull the agent relay image and retry.",
-              env: { ...process.env },
+              env: { ...(options.env ?? process.env) },
             },
             dialect: dockerPullDialect,
-          }).pipe(Effect.mapError((cause) => failure("Could not pull the Docker agent relay image.", cause)));
+          }).pipe(mapFailures((cause) => failure("Could not pull the Docker agent relay image.", cause)));
         }
         const response = initial.status === 404 ? yield* checked(createRequest) : initial;
         if (response.status !== 201)
           return yield* Effect.fail(failure("Could not create the Docker agent relay container."));
         return yield* Schema.decodeUnknownEffect(Identifier)(response.body).pipe(
           Effect.map((value) => value.Id),
-          Effect.mapError(() => failure("Docker returned an invalid relay container identifier.")),
+          mapFailures(() => failure("Docker returned an invalid relay container identifier.")),
         );
       }),
       (id) =>
@@ -226,9 +225,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
               ? Effect.void
               : Effect.fail(failure("Could not stop the Docker agent relay container.")),
           ),
-          Effect.catchCause((cause) =>
-            Effect.failCause(failureDefectCause(annotateFailureRole(cause, "cleanup"))),
-          ),
+          orDieWithRole("cleanup"),
           Effect.ensuring(
             request(buildContainerRemoveRequest(id)).pipe(
               Effect.flatMap((response) =>
@@ -236,9 +233,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
                   ? Effect.void
                   : Effect.fail(failure("Could not remove the Docker agent relay container.")),
               ),
-              Effect.catchCause((cause) =>
-                Effect.failCause(failureDefectCause(annotateFailureRole(cause, "cleanup"))),
-              ),
+              orDieWithRole("cleanup"),
             ),
           ),
         ),
@@ -269,7 +264,7 @@ export const makeDockerDesktopAgentSocketBridge = (options: {
         if (status.Running || status.ExitCode !== 0)
           return yield* Effect.fail(failure("Agent relay socket is not ready."));
       }),
-    ).pipe(Effect.mapError(() => failure("Docker agent relay readiness probe failed.")));
+    ).pipe(mapFailures(() => failure("Docker agent relay readiness probe failed.")));
     if (ready.outcome !== "green")
       return yield* Effect.fail(failure("Docker agent relay socket did not become ready."));
     return { _tag: "volume", volume };

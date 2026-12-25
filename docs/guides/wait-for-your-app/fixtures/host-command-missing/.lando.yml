@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid app:config:lint readiness.execution-target@services.database.readiness
+name: wait-host-command-missing
+services:
+  database:
+    type: mongodb
+    readiness:
+      target: host
+      intervalSeconds: 1

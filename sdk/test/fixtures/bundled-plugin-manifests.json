@@ -23,7 +23,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/ca-mkcert"
   },
@@ -32,7 +32,25 @@
       "api": 4,
       "bootstrap": "app",
       "contributes": {
-        "fileSyncEngines": ["mutagen"]
+        "fileSyncEngines": [
+          {
+            "capabilities": {
+              "conflictReporting": true,
+              "exclusionPatterns": true,
+              "modes": ["two-way-safe", "two-way-resolved", "one-way-safe", "one-way-replica"],
+              "progressReporting": true,
+              "remoteAgentDeployment": "auto"
+            },
+            "defaultFor": {
+              "bindMountPerformance": ["slow"],
+              "platform": ["win32"]
+            },
+            "id": "mutagen",
+            "supports": {
+              "platform": ["win32"]
+            }
+          }
+        ]
       },
       "description": "Mutagen-backed FileSyncEngine for accelerated bind mounts on slow-bind-mount providers.",
       "enabled": true,
@@ -41,9 +59,37 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/file-sync-mutagen"
+  },
+  {
+    "manifest": {
+      "api": 4,
+      "bootstrap": "app",
+      "contributes": {
+        "commands": [
+          {
+            "id": "github-actions:list",
+            "mcpAllowed": true,
+            "summary": "Inspect local GitHub Actions workflows without executing or fetching anything."
+          },
+          {
+            "id": "github-actions:plan",
+            "mcpAllowed": true,
+            "summary": "Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything."
+          }
+        ]
+      },
+      "description": "Offline GitHub Actions workflow inspection and planning for Lando.",
+      "enabled": true,
+      "name": "@lando/github-actions",
+      "requires": {
+        "@lando/core": "^4.0.0"
+      },
+      "version": "4.0.0-dev"
+    },
+    "name": "@lando/github-actions"
   },
   {
     "manifest": {
@@ -67,7 +113,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/lando3"
   },
@@ -93,7 +139,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/lando4"
   },
@@ -122,7 +168,7 @@
           ]
         }
       ],
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/notify-lando"
   },
@@ -140,7 +186,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-docker"
   },
@@ -166,6 +212,11 @@
               "description": "Verify container run, image build, and healthcheck operations during setup.",
               "name": "smoke",
               "type": "boolean"
+            },
+            {
+              "description": "Approve enabling systemd lingering when no systemd user manager runs for you; setup cannot finish without it when your session has no runtime directory. It stays enabled across logout and reboot; --yes does not approve it.",
+              "name": "enable-linger",
+              "type": "boolean"
             }
           ]
         }
@@ -177,7 +228,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-lando"
   },
@@ -195,7 +246,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/provider-podman"
   },
@@ -230,7 +281,10 @@
               "platform": ["darwin", "linux", "win32"]
             },
             "id": "traefik",
-            "module": "./src/proxy.ts"
+            "module": "./src/proxy.ts",
+            "requires": {
+              "globalServices": ["traefik"]
+            }
           }
         ]
       },
@@ -241,7 +295,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/proxy-traefik"
   },
@@ -259,9 +313,38 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/renderer-lando"
+  },
+  {
+    "manifest": {
+      "api": 4,
+      "bootstrap": "app",
+      "contributes": {
+        "appFeatures": ["schedule.compile"],
+        "commands": [
+          {
+            "id": "schedule:list",
+            "mcpAllowed": true,
+            "summary": "List scheduled jobs with their next run, last run, and scheduler state."
+          },
+          {
+            "id": "schedule:run",
+            "summary": "Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap."
+          }
+        ]
+      },
+      "description": "Bundled per-service scheduled jobs for Lando.",
+      "enabled": true,
+      "entry": "./src/index.ts",
+      "name": "@lando/schedule",
+      "requires": {
+        "@lando/core": "^4.0.0"
+      },
+      "version": "4.0.0-dev"
+    },
+    "name": "@lando/schedule"
   },
   {
     "manifest": {
@@ -283,7 +366,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/secret-store-1password"
   },
@@ -295,8 +378,20 @@
         "appFeatures": [
           "service-lando.mailpit.wire",
           "service-lando.php.db-client",
+          "service-lando.adminer.wire",
           "service-lando.phpmyadmin.wire",
-          "service-lando.nginx.php-fpm.wire"
+          "service-lando.nginx.php-fpm.wire",
+          "service-lando.xhgui.wire"
+        ],
+        "commands": [
+          {
+            "id": "profile:list",
+            "summary": "List the PHP requests and scripts XHProf profiled, newest first."
+          },
+          {
+            "id": "profile:show",
+            "summary": "Show which functions took the time in a PHP profile, and what called them."
+          }
         ],
         "globalServices": [
           {
@@ -310,7 +405,6 @@
           }
         ],
         "serviceFeatures": [
-          "lando.boot",
           "lando.user-id",
           "lando.gpg-agent",
           "lando.storage",
@@ -324,6 +418,7 @@
           "lando.user",
           "service-lando.apache",
           "service-lando.compose",
+          "service-lando.desktop",
           "service-lando.dotnet",
           "service-lando.elasticsearch",
           "service-lando.go",
@@ -340,8 +435,10 @@
           "service-lando.mysql",
           "service-lando.nginx",
           "service-lando.node",
+          "service-lando.node-package-cache",
           "service-lando.opensearch",
           "service-lando.php",
+          "service-lando.adminer",
           "service-lando.phpmyadmin",
           "service-lando.postgres",
           "service-lando.python",
@@ -352,11 +449,13 @@
           "service-lando.static",
           "service-lando.tomcat",
           "service-lando.valkey",
-          "service-lando.varnish"
+          "service-lando.varnish",
+          "service-lando.xhgui"
         ],
         "serviceTypes": [
           "apache",
           "compose",
+          "desktop",
           "dotnet",
           "dotnet:8.0",
           "dotnet:9.0",
@@ -378,9 +477,6 @@
           "mssql:2019",
           "mssql:2022",
           "mysql",
-          "mysql:8.0",
-          "mysql:8.4",
-          "mysql:9.7",
           "nginx",
           "node",
           "node:lts",
@@ -395,6 +491,8 @@
           "php:8.4",
           "php:8.5",
           "php:8.6",
+          "adminer",
+          "adminer:6",
           "phpmyadmin",
           "phpmyadmin:5",
           "phpmyadmin:latest",
@@ -417,7 +515,8 @@
           "valkey",
           "varnish",
           "varnish:6",
-          "varnish:7"
+          "varnish:7",
+          "xhgui"
         ]
       },
       "description": "The opinionated `lando` service base.",
@@ -427,7 +526,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/service-lando"
   },
@@ -437,14 +536,51 @@
       "bootstrap": "app",
       "contributes": {
         "commands": [
-          "db:import",
-          "db:export",
-          "db:snapshot",
-          "db:snapshots",
-          "db:snapshots:prune",
-          "db:restore",
-          "db:reset",
-          "db:seed"
+          {
+            "destructive": "when-needed",
+            "id": "db:import",
+            "summary": "Import a database dump into a service."
+          },
+          {
+            "destructive": "when-needed",
+            "id": "db:export",
+            "summary": "Export a database dump from a service."
+          },
+          {
+            "id": "db:snapshot",
+            "summary": "Create a named snapshot of a database service."
+          },
+          {
+            "id": "db:snapshots",
+            "mcpAllowed": true,
+            "summary": "List database snapshots and recovery points."
+          },
+          {
+            "destructive": "when-needed",
+            "id": "db:snapshots:prune",
+            "summary": "Preview or apply database snapshot retention."
+          },
+          {
+            "destructive": "when-needed",
+            "id": "db:restore",
+            "summary": "Restore a database service from a snapshot."
+          },
+          {
+            "destructive": "when-needed",
+            "id": "db:reset",
+            "summary": "Reset a database service to an empty state."
+          },
+          {
+            "destructive": {
+              "acknowledgeWith": "yes"
+            },
+            "id": "db:creds:apply",
+            "summary": "Preview or repair credentials for a running database service."
+          },
+          {
+            "id": "db:seed",
+            "summary": "Seed a fresh database from a dump, snapshot, or running app."
+          }
         ]
       },
       "description": "Bundled database import, export, snapshot, restore, and reset commands.",
@@ -454,7 +590,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/sql"
   },
@@ -491,27 +627,9 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/ssh-agent"
-  },
-  {
-    "manifest": {
-      "api": 4,
-      "bootstrap": "app",
-      "contributes": {
-        "templateEngines": ["handlebars"]
-      },
-      "description": "Handlebars whole-file template engine for Lando v4.",
-      "enabled": true,
-      "entry": "./src/index.ts",
-      "name": "@lando/template-handlebars",
-      "requires": {
-        "@lando/core": "^4.0.0"
-      },
-      "version": "0.0.0"
-    },
-    "name": "@lando/template-handlebars"
   },
   {
     "manifest": {
@@ -527,7 +645,7 @@
       "requires": {
         "@lando/core": "^4.0.0"
       },
-      "version": "0.0.0"
+      "version": "4.0.0-dev"
     },
     "name": "@lando/template-mustache"
   }

@@ -1,19 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { ServiceName } from "@lando/sdk/schema";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-
-import { ServiceName } from "@lando/sdk/schema";
 import { makeUrlScanner } from "../../../src/subsystems/scanner/live.ts";
-import { appId, endpointsOf, publishedEndpoint, runExitUnderClock, successOf } from "./support.ts";
+import { appId, publishedEndpoint, runExitUnderClock, successOf, urlsOf } from "./support.ts";
 
 const web = ServiceName.make("web");
-const source = endpointsOf([publishedEndpoint(web, "http", 8080)]);
+const webUrls = { urls: urlsOf([publishedEndpoint(web, "http", 8080)]) };
 
-const transport = (http: HttpClient.HttpClient) => ({
-  http,
-  listEndpoints: source.listEndpoints,
-});
+const transport = (http: HttpClient.HttpClient) => ({ http });
 
 const scriptedHttp = (
   run: (
@@ -61,7 +57,7 @@ describe("bounded scanner", () => {
       { retry: 1, deadlineMs: 250 },
     );
     // When: the deadline can advance if the scanner waits for the body.
-    const timed = await runExitUnderClock(scanner.scan(appId), "1 second");
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "1 second");
     // Then: status alone decides the verdict and scope cleanup still runs.
     expect(successOf(timed.exit).endpoints[0]?.outcome).toBe("green");
     expect(successOf(timed.exit).endpoints[0]?.verdict).toBe("ready");
@@ -92,7 +88,7 @@ describe("bounded scanner", () => {
     // When: interrupt only after the request has entered its scope.
     const exit = await Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(scanner.scan(appId));
+        const fiber = yield* Effect.forkChild(scanner.scan(appId, webUrls));
         yield* Deferred.await(acquired);
         yield* Fiber.interrupt(fiber);
         return yield* Fiber.await(fiber);
@@ -142,7 +138,7 @@ describe("bounded scanner", () => {
   });
 
   test.each([0, 25])(
-    "reports measured deadline instead of a stale response with %ims cleanup",
+    "keeps the last completed response when the deadline interrupts the next attempt (%dms cleanup)",
     async (cleanupMs) => {
       // Given: one rejected response followed by a request stuck before headers.
       let attempts = 0;
@@ -161,12 +157,13 @@ describe("bounded scanner", () => {
         { retry: 3, delaySeconds: 0.1, timeoutSeconds: 5, deadlineMs: 250 },
       );
       // When: the overall deadline interrupts the second attempt.
-      const timed = await runExitUnderClock(scanner.scan(appId), "1 second");
-      // Then: the deadline, not stale HTTP 502 or configured five seconds, is reported.
+      const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "1 second");
+      // Then: the completed response is reported and the deadline only bounds the run.
       expect(successOf(timed.exit).endpoints[0]).toMatchObject({
-        outcome: "red",
-        verdict: "lando-error",
-        detail: `deadline exceeded after ${250 + cleanupMs}ms`,
+        outcome: "yellow",
+        verdict: "service-error",
+        statusCode: 502,
+        detail: "HTTP 502",
       });
       expect(timed.elapsedMs).toBe(250 + cleanupMs);
       expect(attempts).toBe(2);
@@ -182,7 +179,7 @@ describe("bounded scanner", () => {
       deadlineMs: 1000,
     });
     // When: both per-attempt timers expire before the overall deadline.
-    const timed = await runExitUnderClock(scanner.scan(appId), "1 second");
+    const timed = await runExitUnderClock(scanner.scan(appId, webUrls), "1 second");
     // Then: the diagnostic includes the entire wait, not just one attempt's limit.
     expect(successOf(timed.exit).endpoints[0]).toMatchObject({
       outcome: "red",
@@ -200,7 +197,7 @@ describe("bounded scanner", () => {
     });
     const started = performance.now();
     // When: the actual timer expires.
-    const result = await Effect.runPromise(scanner.scan(appId));
+    const result = await Effect.runPromise(scanner.scan(appId, webUrls));
     const elapsed = performance.now() - started;
     // Then: diagnostic time agrees with elapsed time, not the five-second setting.
     const detail = result.endpoints[0]?.detail ?? "";

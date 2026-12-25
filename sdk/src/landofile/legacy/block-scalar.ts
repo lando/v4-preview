@@ -22,7 +22,7 @@ export const parseBlockScalar = (scan: LegacyScanner, parentIndent: number): Leg
   const chomp = match[3] ?? match[4];
   // The indicator is relative to the parent, and the document root parent is -1.
   let indent = digit === undefined ? undefined : parentIndent + Number(digit);
-  const lines: { readonly text: string; readonly break: boolean; readonly more: boolean }[] = [];
+  const lines: { readonly text: string; readonly more: boolean }[] = [];
   scan.nextLine();
   let leadingIndent = 0;
   while (!scan.done) {
@@ -43,7 +43,8 @@ export const parseBlockScalar = (scan: LegacyScanner, parentIndent: number): Leg
     if (!blank && spaces < (indent ?? 0)) break;
     if (blank && indent === undefined) leadingIndent = Math.max(leadingIndent, spaces);
     const text = raw.slice(indent ?? spaces);
-    lines.push({ text, break: end < scan.content.length, more: /^[ \t]/.test(text) });
+    // js-yaml appends a terminal newline even to a whitespace-only last line.
+    lines.push({ text, more: /^[ \t]/.test(text) });
     scan.nextLine();
   }
   let text = "";
@@ -53,7 +54,6 @@ export const parseBlockScalar = (scan: LegacyScanner, parentIndent: number): Leg
     if (line === undefined) continue;
     const next = lines[index + 1];
     text += line.text;
-    if (!line.break) continue;
     if (style === "literal" || next === undefined || line.more || next.more) text += "\n";
     else if (line.text !== "" && next.text !== "") text += " ";
     else if (line.text === "" || index >= lastContent) text += "\n";
@@ -73,9 +73,6 @@ export const parseBlockScalar = (scan: LegacyScanner, parentIndent: number): Leg
     }
   }
   if (chomp === "-") text = trimTrailing(text, "\n");
-  else if (chomp !== "+") {
-    const trimmed = trimTrailing(text, "\n");
-    text = lastContent < 0 || trimmed === text ? trimmed : `${trimmed}\n`;
-  }
+  else if (chomp !== "+") text = lastContent < 0 ? "" : `${trimTrailing(text, "\n")}\n`;
   return scan.scalar(text, style, start);
 };

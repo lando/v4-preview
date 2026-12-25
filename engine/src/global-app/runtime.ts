@@ -1,167 +1,217 @@
+import {
+  ownsAppliedGlobalService,
+  resolveAppliedGlobalPlan,
+} from "@lando/container-runtime/applied-global-service";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { AppPlacementError, DebuggerHostUnavailableError, GlobalAppError } from "@lando/sdk/errors";
+import { type PortNumber, ProviderId, type ServiceName, canonicalBindAddress } from "@lando/sdk/schema";
+import {
+  type ConfigService,
+  GlobalAppService,
+  PathsService,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-
-import { AppPlacementError, GlobalAppError } from "@lando/sdk/errors";
-import { AppId } from "@lando/sdk/schema";
-import { type ConfigService, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 
 import {
   type EnsureGlobalServicesServices,
   ensureGlobalServicesRunning,
 } from "../operations/ensure-global-services.ts";
-import { taggedErrorRemediation } from "../providers/managed.ts";
-import { globalCreateProviderId, globalObserveProviderId } from "./placement.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
+import { prepareProvider } from "../providers/prepared.ts";
+import { reconcileGlobalServiceAppNetworks } from "./app-networks.ts";
+import { globalObserveProviderId, resolveGlobalPlacement, selectGlobalCreateProvider } from "./placement.ts";
+
+const runtimeError = (
+  operation: string,
+  message: string,
+  cause: unknown,
+  fallback = "Run `lando doctor` and fix the selected runtime provider, then retry.",
+) => new GlobalAppError({ message, operation, remediation: causeRemediation(cause) ?? fallback, cause });
 
 export const layer = Layer.effect(
   GlobalAppService,
   Effect.gen(function* () {
     const globalApp = yield* GlobalAppService;
     const registry = yield* RuntimeProviderRegistry;
+    const paths = yield* PathsService;
     const context = yield* Effect.context<EnsureGlobalServicesServices | ConfigService>();
     const observedProviderId = globalObserveProviderId.pipe(Effect.provide(context));
     const observedProvider = observedProviderId.pipe(Effect.flatMap((id) => registry.select(id)));
-    const createProvider = globalCreateProviderId().pipe(
+    const createProvider = selectGlobalCreateProvider().pipe(
       Effect.provide(context),
-      Effect.flatMap((id) => registry.select(id)),
+      Effect.map(({ provider }) => provider),
+    );
+
+    const ownedServices = (onlyRunning: boolean) =>
+      observedProvider.pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (provider) {
+            const { root } = yield* globalApp.paths;
+            const plan = yield* resolveAppliedGlobalPlan(registry, {
+              appRoot: root,
+              dataRoot: paths.roots.userDataRoot,
+            });
+            yield* requireOwningEngine(provider, "global", [plan]);
+            const online = !onlyRunning || (yield* provider.getStatus).state !== "idle";
+            const services =
+              online && plan?.provider === provider.id
+                ? (yield* provider.list({ app: plan.id })).filter((service) =>
+                    ownsAppliedGlobalService(plan, service),
+                  )
+                : [];
+            return { provider, services, plan };
+          }),
+        ),
+      );
+
+    const publishEngine = Effect.fn("GlobalApp.publishEngine")(
+      function* (options: { readonly ready: boolean }) {
+        const provider = options.ready
+          ? yield* createProvider.pipe(Effect.flatMap(prepareProvider))
+          : yield* resolveGlobalPlacement().pipe(
+              Effect.provide(context),
+              Effect.flatMap(({ desired }) => registry.select(desired)),
+            );
+        return {
+          providerId: ProviderId.make(provider.id),
+          rootless: provider.capabilities.rootless,
+          ...(provider.engineIdentity === undefined
+            ? {}
+            : { fingerprint: provider.engineIdentity.fingerprint }),
+        };
+      },
+      mapFailures((cause) =>
+        cause instanceof AppPlacementError
+          ? cause
+          : runtimeError(
+              "ensureProviderReady",
+              "Unable to prepare the global service runtime for port selection.",
+              cause,
+            ),
+      ),
+    );
+
+    const observePublishPorts = Effect.fn("GlobalApp.observePublishPorts")(
+      function* (serviceId: ServiceName, ports: ReadonlyArray<PortNumber>, bindAddress?: string) {
+        const { provider, services } = yield* ownedServices(false);
+        const owned = new Set<number>();
+        const running = new Set<number>();
+        for (const service of services) {
+          if (service.service !== serviceId) continue;
+          // Providers without a validator cannot reserve a stopped service's configured ports.
+          if (service.status !== "running" && provider.matchingPublishPorts === undefined) continue;
+          const published = ports.filter(
+            (port) =>
+              service.publications.status === "present" &&
+              service.publications.bindings.some(
+                (binding) =>
+                  binding.transport === "tcp" &&
+                  binding.hostPort === port &&
+                  (bindAddress === undefined ||
+                    canonicalBindAddress(binding.bindAddress) === canonicalBindAddress(bindAddress)),
+              ),
+          );
+          if (published.length === 0) continue;
+          const verified =
+            provider.matchingPublishPorts === undefined
+              ? published
+              : service.containerId === undefined
+                ? []
+                : yield* provider.matchingPublishPorts(service.containerId, published);
+          for (const port of verified) {
+            owned.add(port);
+            if (service.status === "running") running.add(port);
+          }
+        }
+        return {
+          owned: ports.filter((port) => owned.has(port)),
+          running: ports.filter((port) => running.has(port)),
+        };
+      },
+      mapFailures((cause) =>
+        runtimeError("ownedPublishPorts", "Unable to inspect Lando-owned global service ports.", cause),
+      ),
+    );
+    // Read the applied apps under the leaf membership lock inside reconcileGlobalServiceAppNetworks,
+    // so concurrent operations cannot apply an older picture. Stopped apps stay members, so starting
+    // or stopping an app changes nothing for the others; only a destroy or a route change moves names.
+    const reconcileAppNetworks = Effect.fn("GlobalApp.reconcileAppNetworks")(
+      function* (serviceId: ServiceName) {
+        const { provider, services, plan } = yield* ownedServices(true);
+        if (plan === undefined) return undefined;
+        const observed = services.find((service) => service.service === serviceId);
+        if (observed?.containerId === undefined || observed.status !== "running") return undefined;
+        return yield* reconcileGlobalServiceAppNetworks(provider, plan, serviceId).pipe(
+          Effect.provide(context),
+        );
+      },
+      mapFailures((cause) =>
+        runtimeError(
+          "reconcileAppNetworks",
+          "Unable to update the global service's membership of app networks.",
+          cause,
+        ),
+      ),
     );
     return GlobalAppService.of({
       ...globalApp,
+      reconcileAppNetworks,
       providerId: observedProviderId.pipe(
-        Effect.mapError(
-          (cause) =>
-            new GlobalAppError({
-              message: "Unable to resolve the global runtime provider.",
-              operation: "placement",
-              remediation:
-                taggedErrorRemediation(cause) ??
-                "Run `lando setup` and ensure a runtime provider is selected, then retry.",
-              cause,
-            }),
+        mapFailures((cause) =>
+          runtimeError(
+            "placement",
+            "Unable to resolve the global runtime provider.",
+            cause,
+            "Run `lando setup` and ensure a runtime provider is selected, then retry.",
+          ),
         ),
       ),
-      ensureProviderReady: createProvider.pipe(
-        Effect.flatMap((provider) => provider.ensureReady ?? Effect.void),
-        Effect.mapError((cause) =>
-          cause instanceof AppPlacementError
-            ? cause
-            : new GlobalAppError({
-                message: "Unable to start the global service runtime before port selection.",
-                operation: "ensureProviderReady",
-                remediation:
-                  taggedErrorRemediation(cause) ??
-                  "Run `lando doctor` and fix the selected runtime provider, then retry.",
-                cause,
-              }),
-        ),
-      ),
+      ensureProviderReady: publishEngine({ ready: true }).pipe(Effect.asVoid),
+      publishEngine,
       occupiedPublishPorts: (ports) =>
         createProvider.pipe(
           Effect.flatMap((provider) => provider.occupiedPublishPorts?.(ports) ?? Effect.succeed([])),
-          Effect.mapError((cause) =>
+          mapFailures((cause) =>
             cause instanceof AppPlacementError
               ? cause
-              : new GlobalAppError({
-                  message: "Unable to inspect provider-host published TCP ports.",
-                  operation: "occupiedPublishPorts",
-                  remediation:
-                    taggedErrorRemediation(cause) ??
-                    "Run `lando doctor` and fix the selected runtime provider, then retry.",
+              : runtimeError(
+                  "occupiedPublishPorts",
+                  "Unable to inspect provider-host published TCP ports.",
                   cause,
-                }),
-          ),
-        ),
-      ownedPublishPorts: (serviceId, ports) =>
-        observedProvider.pipe(
-          Effect.flatMap((provider) =>
-            provider.list({ app: AppId.make("global") }).pipe(
-              Effect.flatMap((services) =>
-                Effect.gen(function* () {
-                  const owned = new Set<number>();
-                  for (const service of services) {
-                    if (service.service !== serviceId) continue;
-                    const running = (service.state ?? service.status).toLowerCase() === "running";
-                    // Only a provider with an explicit ownership validator may
-                    // reserve a stopped service's persisted pair. Providers
-                    // without that capability retain running-only behavior.
-                    if (!running && provider.matchingPublishPorts === undefined) continue;
-                    const published = ports.filter(
-                      (port) =>
-                        service.publications.status === "present" &&
-                        service.publications.bindings.some(
-                          (binding) => binding.transport === "tcp" && binding.hostPort === port,
-                        ),
-                    );
-                    if (published.length === 0) continue;
-                    const verified =
-                      provider.matchingPublishPorts === undefined
-                        ? published
-                        : service.containerId === undefined
-                          ? []
-                          : yield* provider.matchingPublishPorts(service.containerId, published);
-                    for (const port of verified) owned.add(port);
-                  }
-                  return ports.filter((port) => owned.has(port));
-                }),
-              ),
-            ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new GlobalAppError({
-                message: "Unable to inspect Lando-owned global service ports.",
-                operation: "ownedPublishPorts",
-                remediation:
-                  taggedErrorRemediation(cause) ??
-                  "Run `lando doctor` and fix the selected runtime provider, then retry.",
-                cause,
-              }),
-          ),
-        ),
-      restartRunningService: (serviceId) =>
-        observedProvider.pipe(
-          Effect.flatMap((provider) =>
-            provider
-              .list({ app: AppId.make("global") })
-              .pipe(
-                Effect.flatMap((services) =>
-                  services.some(
-                    (service) =>
-                      service.service === serviceId &&
-                      (service.state ?? service.status).toLowerCase() === "running",
-                  )
-                    ? provider
-                        .restart({ app: AppId.make("global"), service: serviceId })
-                        .pipe(Effect.as(true))
-                    : Effect.succeed(false),
                 ),
-              ),
           ),
-          Effect.mapError(
-            (cause) =>
-              new GlobalAppError({
-                message: "Unable to reload the running global service.",
-                operation: "restartRunningService",
-                remediation:
-                  taggedErrorRemediation(cause) ??
-                  "Run `lando doctor` and fix the selected runtime provider, then retry.",
-                cause,
-              }),
+        ),
+      observePublishPorts,
+      ownedPublishPorts: (serviceId, ports) =>
+        Effect.map(observePublishPorts(serviceId, ports, undefined), ({ owned }) => owned),
+      restartRunningService: (serviceId) =>
+        ownedServices(true).pipe(
+          Effect.flatMap(
+            Effect.fnUntraced(function* ({ provider, services, plan }) {
+              return plan !== undefined &&
+                services.some((service) => service.service === serviceId && service.status === "running")
+                ? yield* provider.restart({ app: plan.id, service: serviceId, plan }).pipe(Effect.as(true))
+                : false;
+            }),
+          ),
+          mapFailures((cause) =>
+            runtimeError("restartRunningService", "Unable to reload the running global service.", cause),
           ),
         ),
       ensureRunning: (services) =>
         ensureGlobalServicesRunning({ services }).pipe(
           Effect.provide(context),
           Effect.map((result) => result.servicesStarted),
-          Effect.mapError((cause) =>
-            cause instanceof AppPlacementError
+          mapFailures((cause) =>
+            cause instanceof AppPlacementError || cause instanceof DebuggerHostUnavailableError
               ? cause
-              : new GlobalAppError({
-                  message: "Unable to ensure global services are running.",
-                  operation: "ensureRunning",
-                  remediation:
-                    taggedErrorRemediation(cause) ??
-                    "Lando tried to install and start the required global services automatically. Fix the underlying error, then retry.",
+              : runtimeError(
+                  "ensureRunning",
+                  "Unable to ensure global services are running.",
                   cause,
-                }),
+                  "Lando tried to install and start the required global services automatically. Fix the underlying error, then retry.",
+                ),
           ),
         ),
     });

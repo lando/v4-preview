@@ -1,41 +1,50 @@
-import { Effect, Predicate, Result } from "effect";
-
 import {
-  LandofileExpressionEvalError,
-  LandofileExpressionForbiddenError,
-  LandofileExpressionParseError,
   LandofileImportRefMisuseError,
   LandofileLoadLimitError,
-  LandofileLoadOutsideRootError,
-  LandofileParseError,
+  type LandofileLoadOutsideRootError,
+  type LandofileParseError,
   LandofileValidationError,
+  NotImplementedError,
 } from "@lando/sdk/errors";
 import {
+  type ExpressionCause,
+  containsExpressionOpener,
   containsReservedBinding,
   evaluateTemplateEither,
-  expressionInterpolationsTouchOnlyScopes,
-  expressionScopeMembers,
-  parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
-import { isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
-
+import {
+  inertLandofilePath,
+  isLandofileOverride,
+  isLandofileReset,
+  landofilePolicyPath,
+  override,
+} from "@lando/sdk/landofile";
+import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
-import { INVOCATION_SCOPES, authoredSiteId, executableExpressionPath } from "./compiled-sites.ts";
-import { decodeImplicitFileRef, makeLandofileLoadHelperOverrides } from "./load-expression-decoders.ts";
+import { numberText } from "@lando/sdk/yaml";
+import { Effect, Predicate, Result } from "effect";
+import { authoredSiteId } from "./compiled-sites.ts";
+import { recordExpressionEnvironment } from "./environment-dependencies.ts";
+import { compileExtraHostParts } from "./extra-host-sites.ts";
+import {
+  LANDOFILE_LOAD_HELPER_NAMES,
+  decodeImplicitFileRef,
+  makeLandofileLoadHelperOverrides,
+} from "./load-expression-decoders.ts";
+import { normalizeLoadExpressionFailure } from "./load-expression-failure.ts";
 import { LandofileFileSession } from "./load-expression-file.ts";
-import type { LandofileReferencedFile } from "./load-expression-provenance.ts";
+import { authoredValueRefusal, unsupportedFormRefusal } from "./load-expression-refusal.ts";
 import {
   type ResolveLandofileLoadExpressionsOptions,
   callDepth,
   containsContextPath,
   containsLoad,
   invalidImportRefPath,
-  keyValueEntryHasExpression,
-  keyValueEntryPath,
   templateExpression,
 } from "./load-expression-shape.ts";
-import { LOAD_DEFERRED_EXPRESSION_SCOPES } from "./recipe-expressions.ts";
-import { eligibleBindingPath } from "./secret-reference.ts";
+import { loadExpressionFailureKind } from "./load-failures.ts";
+import type { LandofileReferencedFile } from "./provenance.ts";
 
 export type { ResolveLandofileLoadExpressionsOptions } from "./load-expression-shape.ts";
 
@@ -47,108 +56,129 @@ export interface ResolvedLandofileLoadExpressions {
 }
 
 export type ResolveLandofileLoadExpressionError =
+  | NotImplementedError
   | LandofileImportRefMisuseError
   | LandofileLoadLimitError
   | LandofileLoadOutsideRootError
   | LandofileParseError
   | LandofileValidationError;
 
+const loadHelpers: ReadonlySet<string> = new Set(LANDOFILE_LOAD_HELPER_NAMES);
+export const refusesOnlyLoadHelpers = (cause: ExpressionCause): boolean =>
+  cause._tag === "HelperNotAdmitted" && cause.names.every((name) => loadHelpers.has(name));
+
+// The whole-file renderer escapes every opener it outputs for the value pass to decode. Keys and
+// inert values never reach the value parser, so they decode those escapes here.
+const decodeRenderedOpeners = (text: string): string => text.replaceAll("{{{{", "{{").replaceAll("$${", "${");
+
 export const resolveLandofileLoadExpressions = (
   options: ResolveLandofileLoadExpressionsOptions,
 ): Effect.Effect<ResolvedLandofileLoadExpressions, ResolveLandofileLoadExpressionError> =>
   Effect.try({
     try: () => {
-      const session = new LandofileFileSession(options.source, options.policy);
+      const session = new LandofileFileSession(options.source, options.policy, undefined, (path) =>
+        options.recorder?.refusedReads.add(path),
+      );
       const pendingSites: ParsedPendingSite[] = [];
-      const unsupported = (path: ReadonlyArray<string | number>, description: string): never => {
-        const message = `${description} are not supported at ${path.join(".")}.`;
-        const suggestion =
-          "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope.";
-        throw new LandofileValidationError({
-          file: options.source.sourcePath,
-          message,
-          remediation: suggestion,
-          issues: [
-            {
-              path,
-              message,
-              rule: "unsupported-expression",
-              suggestion,
-              source: { file: options.source.sourcePath, layer: options.source.layer, path },
-            },
-          ],
-        });
+      const valueContext = {
+        filePath: options.source.sourcePath,
+        loads: true,
+        ...(options.pathPrefix === undefined ? { document: options.value } : { document: options.document }),
+        ...(options.defaultServiceType === undefined
+          ? {}
+          : { defaultServiceType: options.defaultServiceType }),
       };
-      const visit = (value: unknown, path: ReadonlyArray<string | number>): unknown => {
+      const unsupported = (path: ReadonlyArray<string | number>, description: string): never => {
+        throw unsupportedFormRefusal(options.source, path, description);
+      };
+      const visit = (
+        value: unknown,
+        path: ReadonlyArray<string | number>,
+        authoredKey = path.at(-1),
+      ): unknown => {
+        try {
+          return visitValue(value, path, authoredKey);
+        } catch (cause) {
+          if (options.recorder === undefined) throw cause;
+          const source = { file: options.source.sourcePath, layer: options.source.layer, path };
+          const failure = normalizeLoadExpressionFailure(cause, options.source, path);
+          if (failure instanceof NotImplementedError) options.recorder.deferRefusal(failure, source);
+          else options.recorder.record(failure, { kind: loadExpressionFailureKind(path), source });
+          return value;
+        }
+      };
+      const visitValue = (
+        value: unknown,
+        path: ReadonlyArray<string | number>,
+        key: string | number | undefined,
+      ): unknown => {
+        if (path.length === 1 && path[0] === "variants") return value;
+        if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
+        if (typeof key === "string" && containsExpressionOpener(key)) {
+          const parsed = parseLandofileValueEither(key, {
+            filePath: options.source.sourcePath,
+          });
+          if (
+            Result.isFailure(parsed) ||
+            parsed.success.segments.some((segment) => segment.kind !== "LiteralSegment")
+          )
+            return unsupported(path, "Key expressions");
+        }
         if (
           Predicate.isObject(value) &&
           "_tag" in value &&
-          (value._tag === "SecretRef" || value._tag === "BoundText")
+          (value._tag === "SecretRef" || value._tag === "BoundText" || value._tag === "RouteText")
         )
           return unsupported(path, "Reserved binding objects");
-        if (
-          typeof value === "string" &&
-          path[0] !== "recipe" &&
-          (value.includes("{{") || value.includes("${"))
-        ) {
+        if (typeof value === "string" && options.wholeFileLando && inertLandofilePath(path))
+          return decodeRenderedOpeners(value);
+        if (typeof value === "string") {
+          const decision = decideAuthoredValue(value, path, valueContext);
+          if (decision._tag === "Literal") return value;
           session.beginExpression();
-          if (keyValueEntryHasExpression(value, path, options.source.sourcePath))
-            return unsupported(path, "Key expressions");
-          const text =
-            typeof path.at(-1) === "number" && keyValueEntryPath(path) && value.includes("=")
-              ? value.slice(value.indexOf("=") + 1)
-              : value;
-          const parsed = parseExpressionEither(text, {
-            filePath: options.source.sourcePath,
-            bareShellParameters: "preserve",
-          });
-          if (Result.isFailure(parsed))
-            throw new LandofileValidationError({
-              file: options.source.sourcePath,
-              message: parsed.failure.message,
-              remediation: parsed.failure.remediation,
-              issues: [
-                {
-                  path,
-                  message: parsed.failure.message,
-                  source: { file: options.source.sourcePath, layer: options.source.layer, path },
-                },
-              ],
-            });
-          if (
-            parsed.success.segments.some(
-              (segment) =>
-                segment.kind === "ShellParamSegment" ||
-                (segment.kind === "SecretRefSegment" && !eligibleBindingPath(path)),
-            )
-          )
-            return unsupported(path, "Configuration expressions");
-          const secretMembers = expressionScopeMembers(parsed.success, "secrets");
-          const scopes =
-            eligibleBindingPath(path) && secretMembers.analyzable
-              ? [...LOAD_DEFERRED_EXPRESSION_SCOPES, "secrets"]
-              : LOAD_DEFERRED_EXPRESSION_SCOPES;
-          const admittedScopes = executableExpressionPath(path) ? [...scopes, ...INVOCATION_SCOPES] : scopes;
-          if (expressionInterpolationsTouchOnlyScopes(parsed.success, admittedScopes)) {
+          const parsed = decision._tag === "Admitted" ? decision : decision.parsed;
+          if (parsed !== undefined && options.environmentRecorder !== undefined)
+            recordExpressionEnvironment(options.environmentRecorder, parsed.template);
+          if (decision._tag === "Admitted") {
+            const { text, template } = decision;
             if (
-              parsed.success.segments.every(
+              template.segments.every(
                 (segment) => segment.kind === "LiteralSegment" || segment.kind === "CommentSegment",
               )
             ) {
-              const literal = evaluateTemplateEither(parsed.success, {});
+              const literal = evaluateTemplateEither(template, {});
               if (Result.isFailure(literal)) throw literal.failure;
               return text === value
                 ? literal.success
                 : `${value.slice(0, value.indexOf("=") + 1)}${String(literal.success)}`;
             }
             const source = { file: options.source.sourcePath, layer: options.source.layer, path };
-            pendingSites.push({ id: authoredSiteId(source), path, source, template: parsed.success });
+            pendingSites.push({
+              id: authoredSiteId(source),
+              path,
+              source,
+              template:
+                decision.extraHost === undefined
+                  ? template
+                  : compileExtraHostParts(template, text, decision.extraHost),
+            });
             return value;
           }
-          const expression = templateExpression(parsed.success);
-          if (expression === undefined || !containsLoad(expression) || containsContextPath(expression)) {
-            return unsupported(path, "Template expressions");
-          }
+          const { refusal } = decision;
+          // A template refused only for load helpers still runs as one whole load or import of a literal path.
+          const expression =
+            refusal.reason === "expression" && parsed !== undefined
+              ? templateExpression(parsed.template)
+              : undefined;
+          if (
+            refusal.reason !== "expression" ||
+            parsed === undefined ||
+            !refusal.causes.every(refusesOnlyLoadHelpers) ||
+            expression === undefined ||
+            !containsLoad(expression) ||
+            containsContextPath(expression)
+          )
+            throw authoredValueRefusal(options.source, path, refusal);
           const depth = callDepth(expression);
           if (depth > options.policy.maxRecursionDepth) {
             throw new LandofileLoadLimitError({
@@ -160,8 +190,9 @@ export const resolveLandofileLoadExpressions = (
               remediation: "Raise loadMaxRecursionDepth or simplify the expression.",
             });
           }
+          const { text } = parsed;
           const evaluated = evaluateTemplateEither(
-            parsed.success,
+            parsed.template,
             {},
             {
               filePath: options.source.sourcePath,
@@ -185,34 +216,66 @@ export const resolveLandofileLoadExpressions = (
               message: `import() is not accepted at ${producedImportRefPath.join(".")}.`,
               sourcePath: options.source.sourcePath,
               configPath: producedImportRefPath.join("."),
-              acceptingPath: `services.${String(path[1] ?? "<name>")}.security.ca`,
+              acceptingPath: `services.${String(landofilePolicyPath(path)[1] ?? "<name>")}.security.ca`,
               remediation: "Use load() for plain values or move import() under service security.ca.",
             });
           }
-          return text === value ? result : `${value.slice(0, value.indexOf("=") + 1)}${String(result)}`;
+          return text === value
+            ? result
+            : `${value.slice(0, value.indexOf("=") + 1)}${typeof result === "number" ? numberText(result) : String(result)}`;
         }
+        if (!Predicate.isObjectOrArray(value)) return value;
         if (isLandofileReset(value)) return value;
-        if (isLandofileOverride(value)) return override(visit(value.value, path));
-        if (Array.isArray(value)) return value.map((entry, index) => visit(entry, [...path, index]));
-        if (!Predicate.isObject(value)) return value;
-        return Object.fromEntries(
-          Object.entries(value).map(([key, entry]) => {
-            if (key.includes("{{") || key.includes("${")) {
-              const parsed = parseExpressionEither(key, {
-                filePath: options.source.sourcePath,
-                bareShellParameters: "preserve",
-              });
-              if (
-                Result.isFailure(parsed) ||
-                parsed.success.segments.some((segment) => segment.kind !== "LiteralSegment")
-              )
-                return unsupported([...path, key], "Key expressions");
+        if (isLandofileOverride(value)) {
+          const resolved = visit(value.value, path, key);
+          return resolved === value.value ? value : override(resolved);
+        }
+        if (options.wholeFileLando && !Array.isArray(value)) {
+          const keys = Object.keys(value);
+          if (keys.some((key) => key.includes("{{{{") || key.includes("$${"))) {
+            const decodedKeys = new Map<string, string>();
+            for (const key of keys) {
+              const decoded = decodeRenderedOpeners(key);
+              if (decodedKeys.has(decoded)) {
+                const source = options.source;
+                const keyPath = [...path, decoded];
+                const message = "Two mapping keys become the same key after template rendering.";
+                const remediation = "Give those entries distinct names after rendering.";
+                throw new LandofileValidationError({
+                  file: source.sourcePath,
+                  message,
+                  remediation,
+                  issues: [
+                    {
+                      path: keyPath,
+                      message,
+                      suggestion: remediation,
+                      source: { file: source.sourcePath, layer: source.layer, path: keyPath },
+                    },
+                  ],
+                });
+              }
+              decodedKeys.set(decoded, key);
             }
-            return [key, visit(entry, [...path, key])];
-          }),
-        );
+            return Object.fromEntries(
+              [...decodedKeys].map(([decoded, key]) => [
+                decoded,
+                visit(Reflect.get(value, key), [...path, decoded], key),
+              ]),
+            );
+          }
+        }
+        let resolved: object | undefined;
+        for (const key of Object.keys(value)) {
+          const entry = Reflect.get(value, key);
+          const next = visit(entry, [...path, Array.isArray(value) ? Number(key) : key]);
+          if (next === entry) continue;
+          resolved ??= Array.isArray(value) ? [...value] : { ...value };
+          Reflect.set(resolved, key, next);
+        }
+        return resolved ?? value;
       };
-      const value = visit(options.value, []);
+      const value = visit(options.value, options.pathPrefix ?? []);
       options.pendingSites?.push(...pendingSites);
       return {
         value,
@@ -221,35 +284,5 @@ export const resolveLandofileLoadExpressions = (
         relaxedReads: session.relaxedReads,
       };
     },
-    catch: (cause): ResolveLandofileLoadExpressionError => {
-      if (
-        cause instanceof LandofileImportRefMisuseError ||
-        cause instanceof LandofileLoadLimitError ||
-        cause instanceof LandofileLoadOutsideRootError ||
-        cause instanceof LandofileValidationError
-      )
-        return cause;
-      if (
-        cause instanceof LandofileExpressionEvalError ||
-        cause instanceof LandofileExpressionForbiddenError ||
-        cause instanceof LandofileExpressionParseError
-      ) {
-        return new LandofileParseError({
-          message: cause.message,
-          filePath: options.source.sourcePath,
-          line: undefined,
-          column: undefined,
-          remediation: cause.remediation,
-          cause,
-        });
-      }
-      return new LandofileParseError({
-        message: cause instanceof Error ? cause.message : "Landofile load/import evaluation failed.",
-        filePath: options.source.sourcePath,
-        line: undefined,
-        column: undefined,
-        remediation: "Check the load/import expression and referenced local file.",
-        cause,
-      });
-    },
+    catch: (cause) => normalizeLoadExpressionFailure(cause, options.source),
   });

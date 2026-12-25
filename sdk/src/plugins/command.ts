@@ -1,6 +1,7 @@
-import type { Effect, Schema } from "effect";
+import type { Effect, Schema, Stream } from "effect";
 
-import type { CommandCompletion } from "../schema/machine-output.ts";
+import type { CommandStdioError } from "../errors/command.ts";
+import type { CommandCompletion, CommandStreamingMode } from "../schema/machine-output.ts";
 import type { BootstrapLevel } from "../schema/primitives.ts";
 
 /** Built-in command namespaces (`app`, `apps`, `meta`). */
@@ -22,13 +23,16 @@ export interface ExecutableCommandFlagSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly multiple?: boolean;
   readonly options?: ReadonlyArray<string>;
+  /** True when the flag carries secret material that must stay masked in lifecycle events, logs, and MCP. */
+  readonly sensitive?: boolean;
   /**
    * Optional per-value parser.
    *
    * Invoked once per supplied scalar occurrence after primitive conversion
    * (string / number / boolean) and before options validation. May return a
    * value synchronously or via `Promise`. A throw or rejection surfaces as
-   * `CommandInputValidationError`.
+   * `CommandInputValidationError`. The message of a thrown `Error` is shown to
+   * the user, except for a `sensitive` flag.
    */
   readonly parse?: (input: string) => unknown | Promise<unknown>;
 }
@@ -41,6 +45,26 @@ export interface ExecutableCommandArgSpec {
   readonly default?: ExecutableCommandValue | undefined;
   readonly options?: ReadonlyArray<string>;
   readonly multiple?: boolean;
+  /** True when the positional arg carries secret material that must stay masked in logs, events, and MCP. */
+  readonly sensitive?: boolean;
+  /**
+   * The bare value `-` selects the CLI process stream as the command's data payload.
+   * Only non-multiple string/option args may declare this, once per stream per command.
+   * Only the CLI grants streams; MCP rejects `-`, and event/library calls never grant them.
+   * Commands must fail with CommandStdioError reason "unavailable" when a grant is absent.
+   * Granted stdout is byte-exact without payload redaction; write nothing else to stdout.
+   */
+  readonly stdio?: "stdin" | "stdout";
+}
+
+/**
+ * Streams granted only by the CLI. MCP, event, and library invocations never grant them.
+ * A command must fail with CommandStdioError reason "unavailable" when a requested stream is absent.
+ * Granted stdout is byte-exact, without payload redaction; the command must write nothing else to stdout.
+ */
+export interface ExecutableCommandStdio {
+  readonly stdin?: Stream.Stream<Uint8Array, CommandStdioError>;
+  readonly stdout?: (chunk: Uint8Array) => Effect.Effect<void>;
 }
 
 export interface ExecutableCommandInput {
@@ -48,6 +72,7 @@ export interface ExecutableCommandInput {
   readonly parsedArgv: ReadonlyArray<string>;
   readonly flags: Readonly<Record<string, unknown>>;
   readonly args: Readonly<Record<string, unknown>>;
+  readonly stdio?: ExecutableCommandStdio;
 }
 
 /**
@@ -74,26 +99,48 @@ export interface ExecutableCommandSpec<
   Input = ExecutableCommandInput,
 > {
   readonly id: string;
-  readonly summary: string;
+  readonly summary?: string;
   readonly namespace: ExecutableCommandNamespace;
   readonly bootstrap: BootstrapLevel;
-  /** The CLI owns `yes` (`--yes`/`-y`). Declare it as a plain `type: "boolean"` flag defaulting to false; any other `yes` declaration fails to load. */
+  /**
+   * The CLI owns `yes` (`--yes`/`-y`) and adds it to a command whose manifest declares
+   * `destructive: true` or `destructive: when-needed`. Declare it only to describe it or to use it
+   * for something else, as a plain `type: "boolean"` flag defaulting to false; any other `yes`
+   * declaration fails to load.
+   */
   readonly flags?: Readonly<Record<string, ExecutableCommandFlagSpec>>;
   readonly args?: Readonly<Record<string, ExecutableCommandArgSpec>>;
   readonly strict?: boolean;
-  readonly run: (input: Input) => Effect.Effect<A, E, R>;
-  readonly resultSchema: Schema.Codec<unknown, unknown>;
-  readonly completion?: (result: A, input: Input) => CommandCompletion;
   /**
-   * Optional post-run render hook. Receives the validated input, result, and
-   * captured streams; returns an Effect that performs framework-neutral output.
+   * Declare `"live"` when `run` emits child output to `StreamFrameSink` (from
+   * `@lando/sdk/services`) as it runs. The CLI then provides the sink: a terminal
+   * shows the output as it arrives, `--format=json` and `--format=ndjson` emit
+   * stream frames that end in one `result` frame, and help advertises `ndjson`.
+   * MCP delivers the same frames as progress. Read the sink with
+   * `Effect.serviceOption` and collect output into the result only when it is
+   * absent (`--format=yaml`, a caller that does not stream); `collectExecStream`
+   * applies that rule to a provider exec stream.
+   */
+  readonly streamingMode?: CommandStreamingMode;
+  readonly run: (input: Input) => Effect.Effect<A, E, R>;
+  readonly resultSchema: Schema.Codec<A, unknown>;
+  readonly completion?: {
+    bivarianceHack(result: A, input: Input): CommandCompletion;
+  }["bivarianceHack"];
+  /**
+   * Optional post-run render hook for human output. Receives the validated input
+   * and result after `run` completes; returns an Effect that performs
+   * framework-neutral output. A live command's output already reached the
+   * terminal through the sink, so render only what the result carries.
    */
   readonly render?: ExecutableCommandRender<A, E, R, Input>;
   /**
    * Exact secret values to seed RedactionService when encoding the command
    * envelope. Tokens must not be required fields on resultSchema.
    */
-  readonly redactionTokens?: (result: A) => ReadonlyArray<string>;
+  readonly redactionTokens?: {
+    bivarianceHack(result: A): ReadonlyArray<string>;
+  }["bivarianceHack"];
 }
 
 export type ExecutableCommandLoader = () => Promise<ExecutableCommandSpec>;

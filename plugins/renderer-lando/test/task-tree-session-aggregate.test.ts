@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import {
   type LandoEvent,
   TaskCompleteEvent,
@@ -9,6 +7,7 @@ import {
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
 import { AbsolutePath } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import { TaskTreeInputController } from "../src/keybindings.ts";
 import { TaskDetailRing } from "../src/task-detail-ring.ts";
@@ -25,7 +24,7 @@ const treeStart = (parentId: string, label: string, children: ReadonlyArray<stri
     _tag: "task.tree.start",
     parentId,
     label,
-    children,
+    children: children.map((id) => ({ id, label: id })),
     timestamp: ts,
   });
 const taskStart = (taskId: string, label: string, parentId: string, transcriptPath?: string): LandoEvent =>
@@ -37,9 +36,14 @@ const taskStart = (taskId: string, label: string, parentId: string, transcriptPa
     ...(transcriptPath === undefined ? {} : { transcriptPath }),
     timestamp: ts,
   });
-const taskComplete = (taskId: string, summary: string): LandoEvent =>
+const taskComplete = (
+  taskId: string,
+  summary: string,
+  disposition?: TaskCompleteEvent["disposition"],
+): LandoEvent =>
   Schema.decodeUnknownSync(TaskCompleteEvent)({
     _tag: "task.complete",
+    disposition,
     taskId,
     summary,
     durationMs: 10,
@@ -58,7 +62,7 @@ const treeComplete = (parentId: string, summary: string): LandoEvent =>
 
 const makeCollection = (): TaskTreeCollection =>
   new TaskTreeCollection(
-    { terminalColumns: 80 },
+    { color: true, terminalColumns: 80 },
     { render: () => {}, requestLive: () => {}, dropLive: () => {} },
   );
 
@@ -128,6 +132,24 @@ describe("TaskTreeCollection session aggregate", () => {
     expect(closed).toContain("✓ appserver ready");
     expect(closed.match(/╰─/g)).toHaveLength(1);
     expect(closed).toContain("╰─ done");
+  });
+
+  test("retire drops a finished tree unless the reader expanded one of its tasks", () => {
+    const collection = makeCollection();
+    collection.openSession("app:start");
+    for (const id of ["kept", "gone"]) {
+      collection.consume(treeStart(id, id, [`${id}-step`]));
+      collection.consume(taskStart(`${id}-step`, `${id}-step`, id, "/lando/builds/step.log"));
+      collection.consume(taskComplete(`${id}-step`, `${id} cached`, "cached"));
+      collection.consume(treeComplete(id, id));
+    }
+    collection.expandTask("kept-step");
+
+    expect([collection.retire("kept"), collection.retire("gone")]).toEqual([false, true]);
+    collection.collapse();
+    const frame = plainFrame(collection);
+    expect(frame).toContain("✓ kept cached");
+    expect(frame).not.toContain("gone");
   });
 
   test("without a session, tree.complete still returns per-tree lines", () => {

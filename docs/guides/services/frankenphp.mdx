@@ -2,7 +2,7 @@
 id: frankenphp
 provider: test
 timeout: 90000
-tags: [beta, docs, frankenphp, compose, php, service]
+tags: [docs, frankenphp, compose, php, service]
 ---
 
 # Add FrankenPHP with Compose
@@ -147,12 +147,12 @@ From another service, call that URL. Do not use `localhost` inside another conta
   </Scenario>
 </Guide>
 
-`lando destroy -y` removes containers and networks. Named volumes stay unless you pass `--volumes` or `--purge`.
+`lando destroy` removes containers, networks, and the app's named data volumes. Use `lando destroy --keep-data` to keep the volumes.
 
 ## Next
 
-- [Add a Compose service](../compose-passthrough/)
-- [Add PHP](../php/)
-- [Keep a service home across rebuilds and reach your host](../home-and-host/)
-- [How services find each other](../../subsystems/service-dns/)
-- [Run the Laravel recipe](../../recipes/laravel-workflow/)
+- [Add a Compose service](./compose-passthrough.mdx)
+- [Add PHP](./php.mdx)
+- [Keep a service home across rebuilds and reach your host](./home-and-host.mdx)
+- [How services find each other](../subsystems/service-dns.mdx)
+- [Run the Laravel recipe](../recipes/laravel-workflow.mdx)

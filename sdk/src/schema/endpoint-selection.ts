@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { type EndpointPlan, EndpointRef } from "./endpoint.ts";
+import { type EndpointPlan, EndpointRef, type EndpointScan } from "./endpoint.ts";
 
 // ============================================================================
 // Pure logical listener grouping, invariants, and HTTP route selection.
@@ -15,7 +15,12 @@ export const LogicalEndpoint = EndpointRef.pipe(
 export type LogicalEndpoint = typeof LogicalEndpoint.Type;
 
 export const EndpointInvariantIssue = Schema.Struct({
-  kind: Schema.Literals(["alias-collision", "protocol-conflict", "multiple-primary"]).annotate({
+  kind: Schema.Literals([
+    "alias-collision",
+    "protocol-conflict",
+    "multiple-primary",
+    "scan-conflict",
+  ]).annotate({
     description: "Logical listener invariant violated by the declarations.",
   }),
   identities: Schema.Array(Schema.String).annotate({
@@ -85,6 +90,24 @@ export const endpointInvariantIssues = (
   const groups = groupLogicalEndpoints(endpoints);
   const issues: EndpointInvariantIssue[] = [];
   const aliases = new Map<string, Set<string>>();
+  const scans = new Map<string, EndpointScan>();
+  const scanConflicts = new Set<string>();
+  for (const endpoint of endpoints) {
+    if (endpoint.scan === undefined) continue;
+    const identity = logicalEndpointIdentity(endpoint);
+    const previous = scans.get(identity);
+    const { path, okCodes } = endpoint.scan;
+    if (
+      (previous?.path !== undefined && path !== undefined && previous.path !== path) ||
+      (previous?.okCodes !== undefined &&
+        okCodes !== undefined &&
+        (previous.okCodes.some((code) => !okCodes.includes(code)) ||
+          okCodes.some((code) => !previous.okCodes?.includes(code))))
+    )
+      scanConflicts.add(identity);
+    scans.set(identity, { ...previous, ...endpoint.scan });
+  }
+  for (const identity of scanConflicts) issues.push({ kind: "scan-conflict", identities: [identity] });
   for (const group of groups) {
     const identity = logicalEndpointIdentity(group);
     if (group.protocols.length > 1) issues.push({ kind: "protocol-conflict", identities: [identity] });
@@ -107,9 +130,38 @@ export const endpointInvariantIssues = (
   return issues;
 };
 
+/** The HTTP(S) protocol a route prefers when its authored selector names no listener. */
+export type HttpSchemePreference = "http" | "https";
+
+/**
+ * The listener preference one route scheme contributes.
+ *
+ * An HTTP route prefers an HTTP listener. An HTTPS route prefers an HTTPS
+ * listener only when the router can verify it, which means the service holds a
+ * Lando-generated certificate and finalization stamps `backend.tls` on the
+ * result. Without one, an HTTPS route takes the ordinary explicit-primary or
+ * unique-listener rule and falls back to the full HTTP(S) set.
+ */
+export const routeListenerPreference = (
+  scheme: HttpSchemePreference,
+  generatedCertificate: boolean,
+): HttpSchemePreference | undefined =>
+  scheme === "http" ? "http" : generatedCertificate ? "https" : undefined;
+
+/**
+ * Select one logical HTTP(S) listener.
+ *
+ * An authored name or port selector is authoritative and ignores the scheme
+ * preference entirely. Without a selector, the preference narrows the candidate
+ * set to listeners that serve that protocol when any exist, and the ordinary
+ * primary/unique-listener rule then picks within it. When no listener serves the
+ * preferred protocol the full HTTP(S) set keeps its current meaning. Order is
+ * never used to break a tie, and a mixed-protocol listener stays ambiguous.
+ */
 export const selectHttpEndpoint = (
   endpoints: readonly EndpointPlan[],
   selector?: string | number,
+  preferredScheme?: HttpSchemePreference,
 ): HttpEndpointSelection => {
   const groups = groupLogicalEndpoints(endpoints);
   const matching =
@@ -121,8 +173,13 @@ export const selectHttpEndpoint = (
   const http = matching.filter((group) =>
     group.protocols.some((protocol) => protocol === "http" || protocol === "https"),
   );
-  const primary = http.filter((group) => group.primary);
-  const candidates = selector === undefined && primary.length > 0 ? primary : http;
+  const preferred =
+    selector !== undefined || preferredScheme === undefined
+      ? http
+      : http.filter((group) => group.protocols.includes(preferredScheme));
+  const pool = preferred.length > 0 ? preferred : http;
+  const primary = pool.filter((group) => group.primary);
+  const candidates = selector === undefined && primary.length > 0 ? primary : pool;
   const candidate = candidates[0];
   if (candidate === undefined) return { status: "none" };
   const protocol = candidate.protocols[0];

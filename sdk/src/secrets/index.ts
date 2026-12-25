@@ -6,12 +6,45 @@
  * the single value-redactor every renderer / logger uses to keep resolved
  * secret values out of user-visible output.
  */
-export * from "./redactor.ts";
-export * from "./redactor-profiles.ts";
+
+export { inlineMountContentMask } from "./inline-content.ts";
+export { type SensitiveInputFieldSpec, collectSensitiveInputTokens } from "./input-redaction.ts";
+export {
+  type RedactionMatch,
+  type TieredRedactionValues,
+  isRedactionTokenBoundaryUnit,
+} from "./literal-matcher.ts";
 export * from "./payload-redactor.ts";
 export * from "./public-default-credentials.ts";
-export { isSecretEnvName, isSecretFieldName, isSecretStructuralName } from "./secret-names.ts";
-export { parseSecretReference, type ParsedSecretReference } from "./reference.ts";
+export * from "./redactor.ts";
+export * from "./redactor-profiles.ts";
+export { type ParsedSecretReference, parseSecretReference } from "./reference.ts";
+export type { OpenSecretConstruct } from "./secret-constructs.ts";
+export {
+  type ContinuationBoundary,
+  type ContinuationSuffix,
+  type SecretContinuation,
+  type SecretContinuationStep,
+  continueSecretValue,
+  startSecretContinuation,
+} from "./secret-continuation.ts";
+export {
+  isSecretEnvName,
+  isSecretFieldName,
+  isSecretStructuralName,
+  isSignedQueryName,
+  nameSegments,
+} from "./secret-names.ts";
+export { redactProseField } from "./secret-prose.ts";
+export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
+export { encodeUriComponent } from "./uri-component.ts";
+export {
+  type SecretFieldRedaction,
+  type ValueRedactionScope,
+  redactSecretField,
+  redactValueWith,
+  resolveRedactedObjectKey,
+} from "./value-redaction.ts";
 
 /** Container transport credentials recovered only for app output redaction. */
 export const HOST_PROXY_CREDENTIAL_ENV_NAMES = [

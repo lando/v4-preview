@@ -1,18 +1,18 @@
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
+import { HttpTrustError } from "@lando/sdk/errors";
+import type { DownloadRequest, DownloadResult } from "@lando/sdk/schema";
+import { Downloader } from "@lando/sdk/services";
 import { Effect, Fiber, Layer, Result } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import type { DownloadRequest, DownloadResult } from "@lando/sdk/schema";
-import { Downloader } from "@lando/sdk/services";
-
 import { layer as DownloaderLayer } from "../src/downloader.ts";
+import { CaPemLoadError } from "../src/network-trust.ts";
 import { RequestPolicy, type RequestPolicyShape } from "../src/policy.ts";
 
 const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -145,32 +145,35 @@ describe("Downloader layer", () => {
     });
   });
 
-  test("S2 cache hit: verified existing destination short-circuits with zero network", async () => {
-    await withTempDir(async (dir) => {
-      const payload = bytes("already on disk");
-      await writeFile(join(dir, "cached.bin"), payload);
-      const url = "https://example.test/cached.bin";
-      const fake = makeFakeHttpClient({
-        bodies: { [url]: { kind: "bytes", data: bytes("SHOULD NOT FETCH") } },
+  for (const offline of [false, true]) {
+    test(`S2 cache hit: verified existing destination short-circuits with zero network (offline: ${offline})`, async () => {
+      await withTempDir(async (dir) => {
+        const payload = bytes("already on disk");
+        await writeFile(join(dir, "cached.bin"), payload);
+        const url = "https://example.test/cached.bin";
+        const fake = makeFakeHttpClient({
+          bodies: { [url]: { kind: "bytes", data: bytes("SHOULD NOT FETCH") } },
+        });
+
+        const result = expectRight(
+          await download(
+            {
+              url,
+              destination: { kind: "file", directory: dir, filename: "cached.bin" },
+              expectedSha256: sha256Hex(payload),
+              offline,
+            },
+            fake.layer,
+          ),
+        );
+
+        expect(result.fromCache).toBe(true);
+        expect(result.sha256).toBe(sha256Hex(payload));
+        expect(result.sizeBytes).toBe(payload.length);
+        expect(fake.calls.length).toBe(0);
       });
-
-      const result = expectRight(
-        await download(
-          {
-            url,
-            destination: { kind: "file", directory: dir, filename: "cached.bin" },
-            expectedSha256: sha256Hex(payload),
-          },
-          fake.layer,
-        ),
-      );
-
-      expect(result.fromCache).toBe(true);
-      expect(result.sha256).toBe(sha256Hex(payload));
-      expect(result.sizeBytes).toBe(payload.length);
-      expect(fake.calls.length).toBe(0);
     });
-  });
+  }
 
   test("S3 offline cache miss: fails before opening a connection", async () => {
     await withTempDir(async (dir) => {
@@ -193,6 +196,40 @@ describe("Downloader layer", () => {
       expect(fake.calls.length).toBe(0);
     });
   });
+
+  for (const offline of [true, false]) {
+    test(`matching symlink destination is a cache miss (offline: ${offline})`, async () => {
+      await withTempDir(async (dir) => {
+        const payload = bytes("verified target bytes");
+        const victim = join(dir, "victim.bin");
+        const target = join(dir, "cached.bin");
+        await writeFile(victim, payload);
+        await symlink(victim, target);
+        const url = "https://example.test/cached.bin";
+        const fake = makeFakeHttpClient({ bodies: { [url]: { kind: "bytes", data: payload } } });
+        const result = await download(
+          {
+            url,
+            destination: { kind: "file", directory: dir, filename: "cached.bin" },
+            expectedSha256: sha256Hex(payload),
+            expectedSizeBytes: payload.length,
+            offline,
+          },
+          fake.layer,
+        );
+        if (offline) {
+          expect(expectLeft(result)._tag).toBe("DownloadOfflineError");
+          expect(fake.calls).toHaveLength(0);
+          expect((await lstat(target)).isSymbolicLink()).toBe(true);
+        } else {
+          expect(expectRight(result).fromCache).toBe(false);
+          expect(fake.calls).toHaveLength(1);
+          expect((await lstat(target)).isFile()).toBe(true);
+        }
+        expect(await readFile(victim)).toEqual(Buffer.from(payload));
+      });
+    });
+  }
 
   test("S4 scheme gating: http rejected, file gated, allowed file flows through", async () => {
     await withTempDir(async (dir) => {
@@ -285,6 +322,49 @@ describe("Downloader layer", () => {
       expect((await readdir(dir)).filter((e) => e.includes(".tmp-"))).toEqual([]);
     });
   });
+
+  for (const kind of ["file", "memory"] as const) {
+    test(`size overflow cancels the ${kind} response stream`, async () => {
+      await withTempDir(async (dir) => {
+        let pulls = 0;
+        let cancellations = 0;
+        const client = HttpClient.make((request) =>
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                new ReadableStream<Uint8Array>(
+                  {
+                    pull(controller) {
+                      pulls += 1;
+                      controller.enqueue(bytes("ab"));
+                      if (pulls === 3) controller.close();
+                    },
+                    cancel() {
+                      cancellations += 1;
+                    },
+                  },
+                  { highWaterMark: 0 },
+                ),
+              ),
+            ),
+          ),
+        );
+        const result = await download(
+          {
+            url: "https://example.test/oversized.bin",
+            destination: kind === "file" ? { kind, directory: dir, filename: "artifact.bin" } : { kind },
+            expectedSizeBytes: 3,
+          },
+          Layer.succeed(HttpClient.HttpClient, client),
+        );
+        expect(expectLeft(result)._tag).toBe("DownloadSizeMismatchError");
+        expect(pulls).toBe(2);
+        expect(cancellations).toBe(1);
+        expect(await readdir(dir)).toEqual([]);
+      });
+    });
+  }
 
   test("S7 fetch/body failure: DownloadFetchError, no temp", async () => {
     await withTempDir(async (dir) => {
@@ -525,5 +605,91 @@ describe("Downloader layer", () => {
     expect(error._tag).toBe("DownloadFetchError");
     expect(error.cause).toEqual(trustCause);
     expect(error.remediation).toBe("Supply the issuer CA through network.ca.certs.");
+  });
+
+  test("a body reset after HTTP 200 reports a transport failure, not an HTTP status (#1598)", async () => {
+    // Given: Bun's mid-body close after a 200, without Bun's developer hint in the user message.
+    const url = "https://deb.debian.org/nftables.deb";
+    const fake = makeFakeHttpClient({
+      bodies: {
+        [url]: {
+          kind: "fail-body",
+          prefix: bytes("partial"),
+          message:
+            "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+        },
+      },
+    });
+    // When
+    const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
+    // Then
+    expect(error).toMatchObject({
+      status: undefined,
+      reason: "transport",
+      message:
+        "Couldn't download from https://deb.debian.org: The socket connection was closed unexpectedly.",
+      remediation:
+        "Inspect the transport failure for https://deb.debian.org (DNS, TLS, proxy, or connectivity).",
+    });
+  });
+
+  test("an HttpTrustError cause sets DownloadFetchError.trustCause to its kind", async () => {
+    const url = "https://example.test/expired.bin";
+    const fake = makeFakeHttpClient({
+      bodies: {
+        [url]: {
+          kind: "fail-open",
+          cause: new HttpTrustError({
+            message: "TLS trust verification failed for https://example.test: certificate has expired",
+            urlOrigin: "https://example.test",
+            kind: "certificate-invalid",
+            remediation: "Check the host clock.",
+          }),
+        },
+      },
+    });
+    const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
+    expect(error).toMatchObject({
+      _tag: "DownloadFetchError",
+      trustCause: "certificate-invalid",
+      remediation: "Check the host clock.",
+    });
+  });
+
+  test.each([
+    {
+      name: "a refused proxy tunnel",
+      trustCause: "proxy-tunnel-refused",
+      cause: undefined,
+      message: /\bproxy\b.*\brefused\b/iu,
+    },
+    {
+      name: "an unreadable CA file",
+      trustCause: "missing-custom-ca",
+      cause: new CaPemLoadError({
+        path: "/certs/team.pem",
+        message: "Could not read /certs/team.pem",
+        remediation: "Check the path.",
+      }),
+      message: /\/certs\/team\.pem/u,
+    },
+  ] as const)("$name is not reported as a certificate problem", async ({ trustCause, cause, message }) => {
+    const url = "https://example.test/trust.bin";
+    const fake = makeFakeHttpClient({
+      bodies: {
+        [url]: {
+          kind: "fail-open",
+          cause: new HttpTrustError({
+            message: cause?.message ?? "Proxy answered 403",
+            urlOrigin: "https://example.test",
+            kind: trustCause,
+            remediation: "Fix the setting.",
+            cause,
+          }),
+        },
+      },
+    });
+    const error = expectLeft(await download({ url, destination: { kind: "memory" } }, fake.layer));
+    expect(error).toMatchObject({ reason: "trust", trustCause, message: expect.stringMatching(message) });
   });
 });

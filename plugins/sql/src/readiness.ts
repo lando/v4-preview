@@ -1,8 +1,7 @@
-import { Duration, Effect } from "effect";
-
 import { SqlCommandFailedError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { Environment } from "@lando/sdk/schema";
+import { Duration, Effect } from "effect";
 
 import type { SqlExec } from "./actions.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
@@ -34,7 +33,9 @@ export const waitForSqlDatabase = Effect.fn("Sql.waitForDatabase")(function* (
         failure: () => "red",
       },
     },
-    Effect.suspend(() => checkedSqlExecution(exec(target.service, target.command, env), { ...target, env })),
+    Effect.suspend(() =>
+      checkedSqlExecution(exec(target.service, target.command, env), { ...target, env, stdout: "discard" }),
+    ),
   ).pipe(
     Effect.flatMap((result) =>
       result.outcome === "green"

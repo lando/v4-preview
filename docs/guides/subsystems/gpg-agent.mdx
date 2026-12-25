@@ -3,7 +3,7 @@ id: gpg-agent
 provider: test
 platforms: [darwin, linux, win32]
 timeout: 60000
-tags: [beta, docs, subsystems, gpg]
+tags: [docs, subsystems, gpg]
 ---
 
 # Sign commits with your host gpg-agent
@@ -26,10 +26,10 @@ directory:
 name: signed
 gpgAgent:
   forward: true
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
 ```
 
 ```sh

@@ -3,8 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { serviceTypes } from "../src/index.ts";
 
 const CATALOG_FAMILIES = [
+  "adminer",
   "apache",
   "compose",
+  "desktop",
   "dotnet",
   "elasticsearch",
   "go",
@@ -33,6 +35,7 @@ const CATALOG_FAMILIES = [
   "tomcat",
   "valkey",
   "varnish",
+  "xhgui",
 ] as const;
 
 const ALLOWED_EXTRA_FAMILIES = ["lando"] as const;

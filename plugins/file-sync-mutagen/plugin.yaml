@@ -1,7 +1,7 @@
 # @lando/file-sync-mutagen — Mutagen-backed FileSyncEngine.
 
 name: "@lando/file-sync-mutagen"
-version: "0.0.0"
+version: "4.0.0-dev"
 api: 4
 description: "Mutagen-backed FileSyncEngine for accelerated bind mounts on slow-bind-mount providers."
 enabled: true
@@ -10,7 +10,18 @@ entry: ./src/index.ts
 
 contributes:
   fileSyncEngines:
-    - mutagen
+    - id: mutagen
+      supports:
+        platform: [win32]
+      capabilities:
+        modes: [two-way-safe, two-way-resolved, one-way-safe, one-way-replica]
+        remoteAgentDeployment: auto
+        exclusionPatterns: true
+        conflictReporting: true
+        progressReporting: true
+      defaultFor:
+        platform: [win32]
+        bindMountPerformance: [slow]
 
 requires:
   "@lando/core": "^4.0.0"

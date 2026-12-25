@@ -1,23 +1,30 @@
 import { describe, expect, test } from "bun:test";
-
-import { Effect } from "effect";
-
-import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError, appliedStateVersionError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-
+import {
+  AppId,
+  type AppPlan,
+  type AppliedAppPlan,
+  ProviderId,
+  ServiceName,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { makeAppliedPlanCache } from "../src/applied-plan-cache.ts";
-import { plan as valuePlan } from "./fixtures/environment-values.ts";
+import { plan as valuePlan, service as valueService } from "./fixtures/environment-values.ts";
 
 const appId = AppId.make("app");
 
-const appPlan = (name: string, services: ReadonlyArray<string>): AppPlan =>
-  ({
-    id: appId,
-    name,
-    slug: "app",
-    services: Object.fromEntries(services.map((service) => [service, { name: service }])),
-  }) as AppPlan;
+const appPlan = (name: string, services: ReadonlyArray<string>): AppliedAppPlan => ({
+  ...appliedPlanRecord(valuePlan),
+  id: appId,
+  name,
+  slug: "app",
+  services: Object.fromEntries(
+    services.map((service) => [service, { ...valueService, name: ServiceName.make(service) }]),
+  ),
+});
 
 const stateStore = (lockFails: boolean): PluginStateStore => ({
   open: () => Effect.die("unused"),
@@ -35,8 +42,8 @@ const stateStore = (lockFails: boolean): PluginStateStore => ({
 
 describe("applied plan cache", () => {
   test.each([false, true])(
-    "refuses unreadable durable state before persisting reconcile=%s",
-    async (reconcile) => {
+    "refuses unreadable durable state before persisting complete=%s",
+    async (complete) => {
       const error = new ProviderUnavailableError({
         providerId: "docker",
         operation: "applied-state.read",
@@ -61,23 +68,24 @@ describe("applied plan cache", () => {
       readable = false;
       expect(
         await Effect.runPromise(
-          cache.rememberPlan(appPlan("incoming", ["web"]), reconcile).pipe(Effect.flip),
+          cache.rememberPlan(appPlan("incoming", ["web"]), { complete }).pipe(Effect.flip),
         ),
       ).toBe(error);
       expect(writes).toBe(0);
-      expect(await Effect.runPromise(cache.resolvePlan(appId))).toBeUndefined();
+      expect(await Effect.runPromise(cache.resolvePlan(appId).pipe(Effect.flip))).toBe(error);
     },
   );
   test.each([false, true])(
     "projects hooks before memory caching with persistent state=%s",
     async (persistent) => {
-      const desired: AppPlan = {
+      const desired: AppPlan = makeAppPlanFixture({
         ...valuePlan,
         events: { "pre-stop": [{ step: "stale", source: "project", sourceIndex: 0, status: "active" }] },
         extensions: { eventSites: ["stale"], retainedTooling: { task: "cleanup" } },
-      };
-      const written: AppPlan[] = [];
-      let stored: AppPlan | undefined;
+        primaryService: valuePlan.primaryService,
+      });
+      const written: AppliedAppPlan[] = [];
+      let stored: AppliedAppPlan | undefined;
       const cache = makeAppliedPlanCache({
         providerId: desired.provider,
         providerName: "test",
@@ -94,43 +102,44 @@ describe("applied plan cache", () => {
           }),
         remove: () => Effect.void,
       });
-      await Effect.runPromise(cache.rememberPlan(desired, true));
+      await Effect.runPromise(cache.rememberPlan(desired, { complete: true }));
       const observed = await Effect.runPromise(cache.resolvePlan(desired.id));
-      const { events: _events, ...record } = desired;
+      const record = appliedPlanRecord(desired);
       const expected = { ...record, extensions: { retainedTooling: { task: "cleanup" } } };
       expect(observed).toEqual(expected);
       expect(written).toEqual(persistent ? [expected] : []);
       expect(desired.events?.["pre-stop"]).toHaveLength(1);
     },
   );
-  test("reuses the cached plan for observation and reads fresh state for mutation", async () => {
-    const stored = new Map<AppId, AppPlan>([[appId, appPlan("stored", ["db"])]]);
-    let loads = 0;
+  test("a warm decision read diagnoses an external newer-version write", async () => {
+    const firstPlan = appPlan("stored", ["db"]);
+    let newer = false;
+    const protection = appliedStateVersionError({
+      providerId: "docker",
+      operation: "applied-state.read",
+      path: "/state/applied.json",
+      appId,
+      scope: "app",
+      storedVersion: 12,
+      supportedVersion: 11,
+    });
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("docker"),
       providerName: "Docker",
       appliedPlanState: stateStore(false),
-      load: (_state, id) =>
-        Effect.sync(() => {
-          loads += 1;
-          return stored.get(id);
-        }),
+      load: () => Effect.suspend(() => (newer ? Effect.fail(protection) : Effect.succeed(firstPlan))),
       persist: () => Effect.void,
       remove: () => Effect.void,
     });
 
-    const first = await Effect.runPromise(cache.resolvePlan(appId));
-    const second = await Effect.runPromise(cache.resolvePlan(appId));
-    expect(second).toBe(first);
-    expect(loads).toBe(1);
-
-    await Effect.runPromise(cache.resolveMutationPlan(appId));
-    expect(loads).toBe(2);
+    expect(await Effect.runPromise(cache.resolvePlan(appId))).toBe(firstPlan);
+    newer = true;
+    expect(await Effect.runPromise(cache.resolvePlan(appId).pipe(Effect.flip))).toBe(protection);
   });
 
-  test("merges and persists the sanitized plan when reconcile is false", async () => {
-    const stored = new Map<AppId, AppPlan>([[appId, appPlan("stored", ["db"])]]);
-    const persisted: AppPlan[] = [];
+  test("merges and persists the sanitized plan when it does not name every service", async () => {
+    const stored = new Map([[appId, appPlan("stored", ["db"])]]);
+    const persisted: AppliedAppPlan[] = [];
     let loads = 0;
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("docker"),
@@ -150,7 +159,7 @@ describe("applied plan cache", () => {
       remove: () => Effect.void,
     });
 
-    await Effect.runPromise(cache.rememberPlan(appPlan("incoming", ["web"]), false));
+    await Effect.runPromise(cache.rememberPlan(appPlan("incoming", ["web"]), { complete: false }));
 
     expect(loads).toBe(1);
     expect(persisted).toHaveLength(1);
@@ -158,9 +167,9 @@ describe("applied plan cache", () => {
     expect(Object.keys(persisted[0]?.services ?? {}).sort()).toEqual(["db", "web"]);
   });
 
-  test("verifies the previous plan even when reconcile is true", async () => {
-    const stored = new Map<AppId, AppPlan>([[appId, appPlan("stored", ["db"])]]);
-    const persisted: AppPlan[] = [];
+  test("verifies the previous plan even when the incoming plan is complete", async () => {
+    const stored = new Map([[appId, appPlan("stored", ["db"])]]);
+    const persisted: AppliedAppPlan[] = [];
     let loads = 0;
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("docker"),
@@ -179,7 +188,7 @@ describe("applied plan cache", () => {
       remove: () => Effect.void,
     });
 
-    await Effect.runPromise(cache.rememberPlan(appPlan("incoming", ["web"]), true));
+    await Effect.runPromise(cache.rememberPlan(appPlan("incoming", ["web"]), { complete: true }));
 
     expect(loads).toBe(1);
     expect(Object.keys(persisted[0]?.services ?? {})).toEqual(["web"]);
@@ -187,7 +196,7 @@ describe("applied plan cache", () => {
   });
 
   test("forgets a plan from the cache and from state", async () => {
-    const stored = new Map<AppId, AppPlan>([[appId, appPlan("stored", ["db"])]]);
+    const stored = new Map([[appId, appPlan("stored", ["db"])]]);
     const removed: AppId[] = [];
     let loads = 0;
     const cache = makeAppliedPlanCache({
@@ -217,7 +226,7 @@ describe("applied plan cache", () => {
   });
 
   test("keeps the cached plan when state removal fails", async () => {
-    let stored: AppPlan | undefined;
+    let stored: AppliedAppPlan | undefined;
     const cache = makeAppliedPlanCache({
       providerId: ProviderId.make("podman"),
       providerName: "provider-podman",
@@ -239,7 +248,7 @@ describe("applied plan cache", () => {
         ),
     });
 
-    await Effect.runPromise(cache.rememberPlan(appPlan("sticky", ["web"]), true));
+    await Effect.runPromise(cache.rememberPlan(appPlan("sticky", ["web"]), { complete: true }));
     const failure = await Effect.runPromise(cache.forgetPlan(appId).pipe(Effect.flip));
     const stillCached = await Effect.runPromise(cache.resolvePlan(appId));
 
@@ -269,7 +278,7 @@ describe("applied plan cache", () => {
         }),
     });
 
-    await Effect.runPromise(cache.rememberPlan(appPlan("memory", ["web"]), false));
+    await Effect.runPromise(cache.rememberPlan(appPlan("memory", ["web"])));
     const cached = await Effect.runPromise(cache.resolvePlan(appId));
     await Effect.runPromise(cache.forgetPlan(appId));
     const forgotten = await Effect.runPromise(cache.resolvePlan(appId));
@@ -292,7 +301,7 @@ describe("applied plan cache", () => {
     });
 
     const error = await Effect.runPromise(
-      cache.rememberPlan(appPlan("incoming", ["web"]), true).pipe(Effect.flip),
+      cache.rememberPlan(appPlan("incoming", ["web"]), { complete: true }).pipe(Effect.flip),
     );
 
     expect(error).toBeInstanceOf(ProviderUnavailableError);

@@ -1,29 +1,50 @@
 import { describe, expect, test } from "bun:test";
+import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect } from "effect";
 
 import {
   attachExecHostIo,
   attachedHostTerminal,
+  resolveCliExecHostIo,
+  resolveCliToolingHostIo,
+  resolveCliToolingStdinMode,
   withInheritedStdinRawMode,
 } from "../../src/cli/exec-host-io.ts";
 
 describe("attachedHostTerminal", () => {
+  test.each([
+    ["never", true],
+    ["auto", undefined],
+    ["always", undefined],
+  ] as const)("forwards the color opt-out only for color mode %s", (colorMode, expected) => {
+    // Given
+    const output = { isTTY: true };
+    // When
+    const terminal = attachedHostTerminal(output, { env: { NO_COLOR: "1" }, colorMode });
+    // Then
+    expect(terminal?.noColor).toBe(expected);
+  });
+
   test("returns terminal facts only for an attached output TTY", () => {
     // Given
     const output = { isTTY: true, columns: 132, rows: 43 };
 
     // When
-    const terminal = attachedHostTerminal(output, { TERM: "dumb", COLORTERM: "truecolor" });
+    const terminal = attachedHostTerminal(output, {
+      env: { TERM: "dumb", COLORTERM: "truecolor" },
+      colorMode: "never",
+    });
 
     // Then
-    expect(terminal).toEqual({ term: "dumb", colorterm: "truecolor", columns: 132, rows: 43 });
+    expect(terminal).toEqual({ noColor: true, term: "dumb", colorterm: "truecolor", columns: 132, rows: 43 });
   });
 
   test("returns no descriptor for a pipe even when terminal env is present", () => {
     // When
     const terminal = attachedHostTerminal(
       { isTTY: false, columns: 132, rows: 43 },
-      { TERM: "xterm-256color", COLORTERM: "truecolor" },
+      { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, colorMode: "auto" },
     );
 
     // Then
@@ -32,7 +53,10 @@ describe("attachedHostTerminal", () => {
 
   test("omits absent, empty, and invalid attached facts without synthesizing values", () => {
     // When
-    const terminal = attachedHostTerminal({ isTTY: true, columns: 0 }, { TERM: "", COLORTERM: undefined });
+    const terminal = attachedHostTerminal(
+      { isTTY: true, columns: 0 },
+      { env: { TERM: "", COLORTERM: undefined }, colorMode: "auto" },
+    );
 
     // Then
     expect(terminal).toEqual({});
@@ -254,5 +278,61 @@ describe("withInheritedStdinRawMode", () => {
     // Then
     expect(raw).toBe(false);
     expect(flowing).toBe(true);
+  });
+});
+
+describe("resolveCli*HostIo for injected non-stdio RendererIO", () => {
+  test("uses invocation terminal facts instead of process streams", () => {
+    withCliOutputSelections(() => {
+      const io = createBufferedRendererIO({
+        stdinIsTTY: true,
+        stdoutIsTTY: true,
+        terminalColumns: 132,
+        terminalRows: 43,
+        stdin: "keystroke",
+        colorMode: "never",
+      });
+      const env = { TERM: "screen-256color" };
+
+      const execResolved = resolveCliExecHostIo({
+        invocation: { io, env },
+        base: { command: ["cat"] },
+        machine: false,
+        interactive: true,
+        ttyRequested: true,
+      });
+      expect(execResolved.rawMode).toBe(false);
+      expect(execResolved.options.tty).toBe(true);
+      expect(execResolved.options.stdinStream).toBe(io.stdin);
+      expect(execResolved.options.hostTerminal).toEqual({
+        noColor: true,
+        term: "screen-256color",
+        columns: 132,
+        rows: 43,
+      });
+
+      const toolingIo = resolveCliToolingHostIo({ io, env }, true);
+      expect(toolingIo.tty).toBe(true);
+      expect(toolingIo.stdinStream).toBe(io.stdin);
+      expect(toolingIo.hostTerminal).toEqual({
+        noColor: true,
+        term: "screen-256color",
+        columns: 132,
+        rows: 43,
+      });
+      toolingIo.restore();
+
+      expect(resolveCliToolingStdinMode({ io }, true)).toBe("keyboard");
+      const omittedStdinIo = createBufferedRendererIO({ stdinIsTTY: true, stdoutIsTTY: true });
+      expect(resolveCliToolingStdinMode({ io: omittedStdinIo }, true)).toBe("none");
+      const omittedStdinToolingIo = resolveCliToolingHostIo({ io: omittedStdinIo, env }, true);
+      expect(omittedStdinToolingIo.tty).toBe(false);
+      expect(omittedStdinToolingIo.stdinStream).toBeUndefined();
+      expect(omittedStdinToolingIo.hostTerminal).toBeUndefined();
+      omittedStdinToolingIo.restore();
+      expect(resolveCliToolingStdinMode({ io: createBufferedRendererIO({ stdinIsTTY: false }) }, true)).toBe(
+        "none",
+      );
+    });
   });
 });

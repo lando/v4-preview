@@ -14,7 +14,11 @@ const spec = {
   run: (input: { readonly args: Record<string, unknown> }) =>
     Effect.succeed({ service: input.args.service ?? "appserver" }),
 };
-const layer = serverLayer({ commandEntries: [{ spec }], defaultAllowlist: [spec.id], version: "4.0.0-test" });
+const layer = serverLayer({
+  commandEntries: [{ kind: "command" as const, spec }],
+  defaultAllowlist: [spec.id],
+  version: "4.0.0-test",
+});
 
 test.each(["2025-06-18", "2025-03-26", "2024-11-05"])(
   "negotiates %s, lists tools with outputSchema, and closes on EOF",
@@ -101,7 +105,12 @@ test("writes MCP-shaped progress notifications with increasing tokens and skips 
         return yield* client.messages;
       }),
     ).pipe(
-      Effect.provide(serverLayer({ commandEntries: [{ spec: streaming }], defaultAllowlist: [spec.id] })),
+      Effect.provide(
+        serverLayer({
+          commandEntries: [{ kind: "command" as const, spec: streaming }],
+          defaultAllowlist: [spec.id],
+        }),
+      ),
     ),
   );
   expect(messages.filter((message) => message.method === "notifications/progress")).toEqual([
@@ -134,6 +143,7 @@ test("denied tools are absent from tools/list and rejected as unknown without ex
         serverLayer({
           commandEntries: [
             {
+              kind: "command" as const,
               spec: {
                 ...spec,
                 run: () =>
@@ -161,7 +171,29 @@ test("undecodable tools/call parameters stay protocol errors", async () => {
         const client = yield* startServer();
         return yield* client.request("tools/call", { arguments: {} });
       }),
-    ).pipe(Effect.provide(layer)),
+    ).pipe(Effect.provide(layer), Effect.timeout("3 seconds")),
   );
   expect(response).toMatchObject({ error: { code: -32602 } });
+  expect(response.error).not.toHaveProperty("_tag");
+});
+
+test("ignores Effect RPC control notifications and continues serving MCP requests", async () => {
+  const observed = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* startServer();
+        const before = (yield* client.messages).length;
+        for (const method of ["@effect/rpc/Ping", "@effect/rpc/Eof"]) {
+          yield* client.send({ jsonrpc: "2.0", method });
+        }
+        const ping = yield* (yield* client.sendRequest("ping", {}, "ping-after-controls")).response;
+        yield* client.close;
+        yield* Fiber.join(client.fiber);
+        return { ping, messages: (yield* client.messages).slice(before) };
+      }),
+    ).pipe(Effect.provide(layer), Effect.timeout("3 seconds")),
+  );
+  const expectedPing = { jsonrpc: "2.0", id: "ping-after-controls", result: {} };
+  expect(observed.ping).toEqual(expectedPing);
+  expect(observed.messages).toEqual([expectedPing]);
 });

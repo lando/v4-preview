@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { type IncomingMessage, createServer, request as httpRequest } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { Cause, Effect, Exit, Layer, Option, Stream } from "effect";
+import { basename, dirname, join, resolve } from "node:path";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 
 import {
   HostProxyAuthenticationError,
@@ -16,18 +16,26 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath, type CommandResultEnvelope } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { Cause, Context, Effect, Exit, Layer, Option, Stream } from "effect";
 import { resolveCompiledBinaryVersion } from "../../../../scripts/compiled-binary-version.ts";
 import type { HostProxyRunLandoExecutor } from "../../../src/subsystems/host-proxy/dispatch.ts";
-import { listenHostProxyServer } from "../../../src/subsystems/host-proxy/transport-listener.ts";
-import { requestPathname } from "../../../src/subsystems/host-proxy/transport-response.ts";
 import {
   createHostProxyRunLandoSession,
   hostProxyRunLandoStateDir,
   scopedHostProxyRunLandoSession,
   sendHostProxyRunLando,
 } from "../../../src/subsystems/host-proxy/transport.ts";
+import { makeHostProxyRunLandoHandler } from "../../../src/subsystems/host-proxy/transport-handler.ts";
+import type { HostProxyInFlightRequest } from "../../../src/subsystems/host-proxy/transport-handler-options.ts";
+import {
+  closeListeningServer,
+  listenHostProxyServer,
+} from "../../../src/subsystems/host-proxy/transport-listener.ts";
+import { bodyText } from "../../../src/subsystems/host-proxy/transport-request.ts";
+import { requestPathname } from "../../../src/subsystems/host-proxy/transport-response.ts";
+import type { HostProxyCallDiagnostic } from "../../../src/subsystems/host-proxy/transport-session.ts";
+import { sessionPaths } from "../../../src/subsystems/host-proxy/transport-session.ts";
+import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../../src/subsystems/host-proxy/worker-records.ts";
 
 const tempDirs: string[] = [];
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -39,11 +47,32 @@ afterEach(async () => {
 const tempRoot = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "lando-host-proxy-"));
   tempDirs.push(dir);
-  return dir;
+  // On POSIX, the win32 path cases create `<root>\\run\\...` beside the root, so nest the root.
+  const root = join(dir, "r");
+  await mkdir(root);
+  return root;
 };
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };
 const mount = { containerRoot: "/app", hostRoot: "/srv/apps/demo" };
+
+test("a gateway selects TCP without changing host run-directory or shim coordinates", () => {
+  const options = {
+    app,
+    mountInfo: mount,
+    allowlist: [],
+    callerService: "web",
+    executor: () => Effect.die("unused"),
+    paths: { userDataRoot: "/host/data", platform: "linux" },
+  };
+  const unix = sessionPaths(options);
+  const tcp = sessionPaths({ ...options, hostGatewayName: "host.containers.internal" });
+  expect(unix.transport).toBe("unix-socket");
+  expect(tcp.transport).toBe("tcp-host-gateway");
+  expect(tcp.stateDir).toBe(unix.stateDir);
+  expect(tcp.shimPath).toBe(join(unix.stateDir, "lando"));
+  expect(tcp.socketPath).toBeUndefined();
+});
 
 const envelope: CommandResultEnvelope = {
   apiVersion: "v4",
@@ -78,6 +107,7 @@ const eventLayerFor = (events: CapturedEvent[] = []) =>
         }),
       subscribe: () => Stream.die("unused"),
       subscribeQueue: Effect.die("unused"),
+      subscribeWithHistory: () => Effect.never,
       waitForAny: () => Effect.die("unused"),
       query: () => Effect.die("unused"),
       waitFor: () => Effect.die("unused"),
@@ -101,6 +131,7 @@ const unusedEventLayer = Layer.succeed(
     publish: () => Effect.void,
     subscribe: () => Stream.die("unused"),
     subscribeQueue: Effect.die("unused"),
+    subscribeWithHistory: () => Effect.never,
     waitForAny: () => Effect.die("unused"),
     query: () => Effect.die("unused"),
     waitFor: () => Effect.die("unused"),
@@ -121,6 +152,8 @@ const sessionFor = async (
     readonly shimArtifactPath?: string;
     readonly configDigest?: string;
     readonly configure?: (body: unknown) => Promise<void>;
+    readonly diagnostic?: (entry: HostProxyCallDiagnostic) => void;
+    readonly bridgeState?: () => "none" | "alive" | "dead";
   } = {},
 ) => {
   const shimArtifactPath = overrides.shimArtifactPath ?? (await fakeExecutable());
@@ -140,9 +173,55 @@ const sessionFor = async (
       ...(overrides.configDigest === undefined ? {} : { configDigest: overrides.configDigest }),
       ...(overrides.configure === undefined ? {} : { configure: overrides.configure }),
       providerId: "lando",
+      ...(overrides.diagnostic === undefined ? {} : { diagnostic: overrides.diagnostic }),
+      ...(overrides.bridgeState === undefined ? {} : { bridgeState: overrides.bridgeState }),
     }),
   );
 };
+
+const startUnderDeepDataRoot = async (root: string) =>
+  runExit(
+    createHostProxyRunLandoSession({
+      app,
+      mountInfo: mount,
+      allowlist: [],
+      callerService: "web",
+      executor: () => Effect.die("unused"),
+      // Deep enough that the socket path does not fit in sockaddr_un.
+      paths: { userCacheRoot: await tempRoot(), userDataRoot: join(root, "a".repeat(120)) },
+      shimArtifactPath: await fakeExecutable(),
+    }),
+  );
+
+test.skipIf(process.platform !== "linux")(
+  "a socket path longer than sockaddr_un still serves on Linux",
+  async () => {
+    const exit = await startUnderDeepDataRoot(await tempRoot());
+    if (!Exit.isSuccess(exit))
+      throw new TypeError(`Expected the session to start: ${Cause.pretty(exit.cause)}`);
+    const session = exit.value;
+    try {
+      expect(Buffer.byteLength(session.socketPath ?? "")).toBeGreaterThan(107);
+      expect((await stat(session.socketPath ?? "")).isSocket()).toBe(true);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+test.skipIf(process.platform === "linux" || process.platform === "win32")(
+  "a socket path over the Unix limit fails with its remediation before the session writes anything",
+  async () => {
+    const root = await tempRoot();
+    const exit = await startUnderDeepDataRoot(root);
+    // Then it fails with the tagged, actionable reason and creates no run directory, credentials, or shim.
+    if (!Exit.isFailure(exit)) throw new TypeError("Expected the session to fail");
+    const failure = Cause.squash(exit.cause);
+    expect(failure).toBeInstanceOf(HostProxyTransportUnavailableError);
+    expect(failure).toMatchObject({ remediation: expect.stringContaining("shorter app name") });
+    expect(await readdir(root)).toEqual([]);
+  },
+);
 
 const fakeExecutable = async (): Promise<string> => {
   const path = join(await tempRoot(), "lando-shim");
@@ -199,6 +278,14 @@ const expectMissingPath = async (path: string): Promise<void> => {
   throw new Error(`Expected ${path} to be removed.`);
 };
 
+/** A closed session leaves only what containers bind: the shim, and their directory with its generation. */
+const expectOnlyContainerBinds = async (shimPath: string): Promise<void> => {
+  const stateDir = dirname(shimPath);
+  expect((await stat(shimPath)).isFile()).toBe(true);
+  expect((await readdir(stateDir)).sort()).toEqual(["container", basename(shimPath)]);
+  expect(await readdir(join(stateDir, "container"))).toEqual([".generation"]);
+};
+
 const waitForMissingPath = async (path: string): Promise<void> => {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
@@ -211,7 +298,105 @@ const waitForMissingPath = async (path: string): Promise<void> => {
   }
 };
 
+/** Every way a request body can end, and what the caller and the call diagnostic see. */
+const BODY_ENDINGS: ReadonlyArray<{
+  readonly name: string;
+  readonly send: (
+    socket: ReturnType<typeof createConnection>,
+    headers: Readonly<Record<string, string>>,
+  ) => void;
+  readonly outcome: "success" | "cancelled" | "invalid";
+  /** Undefined when the client is gone before a response. */
+  readonly status?: number;
+  readonly bodyReadTimeoutMs?: number;
+}> = [
+  {
+    name: "a complete body runs the call",
+    send: (socket, headers) => {
+      const payload = JSON.stringify({ _tag: "runLando", argv: ["open"], cwd: "/app", tty: false });
+      socket.write(
+        requestHead({ ...headers, connection: "close", "content-length": `${payload.length}` }) + payload,
+      );
+    },
+    outcome: "success",
+    status: 200,
+  },
+  {
+    name: "a hangup inside a sized body is cancelled",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "content-length": "100" })}{`);
+      setTimeout(() => socket.destroy(), 30);
+    },
+    outcome: "cancelled",
+  },
+  {
+    name: "a hangup between chunks is cancelled",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "transfer-encoding": "chunked" })}1\r\n{\r\n`);
+      setTimeout(() => socket.destroy(), 30);
+    },
+    outcome: "cancelled",
+  },
+  {
+    name: "a body that never completes times out with a 400 and a closed connection",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "content-length": "100" })}{`);
+    },
+    outcome: "invalid",
+    status: 400,
+    bodyReadTimeoutMs: 200,
+  },
+  {
+    name: "an oversized body is invalid",
+    send: (socket, headers) => {
+      socket.write(requestHead({ ...headers, "content-length": "999999999" }));
+      socket.write("x".repeat(1024 * 1024 + 1));
+    },
+    outcome: "invalid",
+    status: 400,
+  },
+  {
+    name: "malformed chunked framing is invalid",
+    send: (socket, headers) => {
+      socket.write(`${requestHead({ ...headers, "transfer-encoding": "chunked" })}1\r\n{\r\n`);
+      setTimeout(() => socket.write("ZZ\r\n"), 30);
+    },
+    outcome: "invalid",
+    status: 400,
+  },
+];
+
+const requestHead = (headers: Readonly<Record<string, string>>): string =>
+  [
+    "POST /runLando HTTP/1.1",
+    "Host: localhost",
+    ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+    "",
+    "",
+  ].join("\r\n");
+
 describe("host-proxy runLando physical transport", () => {
+  test("invalid call routes produce one bounded diagnostic without execution", async () => {
+    const diagnostics: HostProxyCallDiagnostic[] = [];
+    const session = await sessionFor(() => Effect.die("must not execute"), {
+      diagnostic: (entry) => {
+        diagnostics.push(entry);
+      },
+    });
+    try {
+      const response = await controlHttpExchange(socketPathOf(session), "GET", "/runLando", {});
+      expect(response.statusCode).toBe(405);
+      expect(diagnostics).toEqual([expect.objectContaining({ operation: "runLando", outcome: "invalid" })]);
+      expect(Object.keys(diagnostics[0] ?? {}).sort()).toEqual([
+        "callId",
+        "durationMs",
+        "operation",
+        "outcome",
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
   test("treats malformed request URLs as an empty route pathname", () => {
     expect(requestPathname({ url: "http://[" } as IncomingMessage)).toBe("");
   });
@@ -220,20 +405,22 @@ describe("host-proxy runLando physical transport", () => {
     let capturedCwd = "";
     const session = await sessionFor((input) => {
       capturedCwd = input.cwd;
-      return Effect.succeed({ envelope, exitCode: 0 });
+      return Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 });
     });
 
     const result = await run(
       sendHostProxyRunLando(session, { argv: ["open", "--print"], cwd: "/app/web", tty: false }),
     );
 
-    expect(result).toEqual({ envelope, exitCode: 0 });
+    expect(result).toEqual({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 });
     expect(capturedCwd).toBe("/srv/apps/demo/web");
     await session.close();
   });
 
   test("serves authenticated identify and rejects unknown control-plane routes", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }));
+    const session = await sessionFor(() =>
+      Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+    );
 
     const identify = await controlHttpExchange(socketPathOf(session), "GET", "/_lando/host-proxy/identify", {
       "x-lando-host-proxy-control": session.controlToken,
@@ -258,10 +445,11 @@ describe("host-proxy runLando physical transport", () => {
       appId: "demo",
       sessionId: session.sessionId,
       transport: "unix-socket",
-      protocolVersion: 2,
+      protocolVersion: 4,
       configDigest: "",
       appRoot: app.root,
       providerId: "lando",
+      bridge: "none",
     });
     expect(denied.statusCode).toBe(401);
     expect(missingRoute.statusCode).toBe(404);
@@ -269,12 +457,46 @@ describe("host-proxy runLando physical transport", () => {
     await session.close();
   });
 
+  test.each(["none", "alive", "dead"] as const)(
+    "identify reports bridge state %s from the session callback",
+    async (bridge) => {
+      // Given: a session whose control plane reads a mutable bridge liveness ref.
+      const bridgeState = { current: bridge };
+      const session = await sessionFor(
+        () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+        { bridgeState: () => bridgeState.current },
+      );
+      try {
+        // When: identify is polled while the ref stays put, then flips to dead.
+        const first = await controlHttpExchange(socketPathOf(session), "GET", "/_lando/host-proxy/identify", {
+          "x-lando-host-proxy-control": session.controlToken,
+        });
+        expect(first.statusCode).toBe(200);
+        expect(JSON.parse(first.body)).toMatchObject({ bridge });
+        bridgeState.current = "dead";
+        const second = await controlHttpExchange(
+          socketPathOf(session),
+          "GET",
+          "/_lando/host-proxy/identify",
+          { "x-lando-host-proxy-control": session.controlToken },
+        );
+        // Then: later identifies observe the updated liveness without restarting the session.
+        expect(JSON.parse(second.body)).toMatchObject({ bridge: "dead" });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
   test.each(["token", "session", "app"] as const)(
     "identify rejects a wrong session %s even with the control credential",
     async (field) => {
-      const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), {
-        configDigest: "worker-config",
-      });
+      const session = await sessionFor(
+        () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+        {
+          configDigest: "worker-config",
+        },
+      );
       try {
         const headers = {
           "x-lando-host-proxy-control": session.controlToken,
@@ -303,7 +525,7 @@ describe("host-proxy runLando physical transport", () => {
         expect(accepted.statusCode).toBe(200);
         expect(JSON.parse(accepted.body)).toMatchObject({
           configDigest: "worker-config",
-          protocolVersion: 2,
+          protocolVersion: 4,
           sessionId: session.sessionId,
         });
         expect(accepted.body).not.toContain(session.token);
@@ -319,13 +541,19 @@ describe("host-proxy runLando physical transport", () => {
     const configure = async (body: unknown) => {
       current = body;
     };
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), { configure });
+    const session = await sessionFor(
+      () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+      { configure },
+    );
     // The stalled-body check needs a short read timeout. It gets its own session so the 16 MiB body
     // below is rejected for its size instead of racing that timeout while it is still being written.
-    const stalledSession = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), {
-      configure,
-      bodyReadTimeoutMs: 20,
-    });
+    const stalledSession = await sessionFor(
+      () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+      {
+        configure,
+        bodyReadTimeoutMs: 200,
+      },
+    );
     const credentials = (target: typeof session) => ({
       "x-lando-host-proxy-control": target.controlToken,
       authorization: `Bearer ${target.token}`,
@@ -401,12 +629,15 @@ describe("host-proxy runLando physical transport", () => {
   });
 
   test("shutdown control endpoint accepts then closes the session", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }));
+    const session = await sessionFor(() =>
+      Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+    );
 
     const shutdown = await controlHttpExchange(socketPathOf(session), "POST", "/_lando/host-proxy/shutdown", {
       "x-lando-host-proxy-control": session.controlToken,
     });
-    await waitForMissingPath(dirname(session.shimPath));
+    await waitForMissingPath(join(dirname(session.shimPath), "container", "credentials"));
+    await expectOnlyContainerBinds(session.shimPath);
 
     expect(shutdown.statusCode).toBe(202);
   });
@@ -423,7 +654,7 @@ describe("host-proxy runLando physical transport", () => {
         callerService: "web",
         executor: (input) => {
           capturedCwd = input.cwd;
-          return Effect.succeed({ envelope, exitCode: 0 });
+          return Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 });
         },
         paths: { platform: "win32", userCacheRoot: cacheRoot, userDataRoot: dataRoot },
         hostGatewayName: "host.containers.internal",
@@ -439,18 +670,20 @@ describe("host-proxy runLando physical transport", () => {
     expect(
       await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app/web", tty: false })),
     ).toEqual({
-      envelope,
+      stdout: JSON.stringify(envelope),
+      stderr: "",
       exitCode: 0,
     });
     expect(capturedCwd).toBe("/srv/apps/demo/web");
 
-    const stateDir = hostProxyRunLandoStateDir(app, { platform: "win32", userDataRoot: dataRoot });
     await session.close();
-    await expectMissingPath(stateDir);
+    await expectOnlyContainerBinds(session.shimPath);
   });
 
   test("rejects missing, stale, and cross-app tokens with tagged failures", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }));
+    const session = await sessionFor(() =>
+      Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+    );
 
     const missing = await runExit(
       sendHostProxyRunLando({ ...session, token: "" }, { argv: ["open"], cwd: "/app", tty: false }),
@@ -483,7 +716,7 @@ describe("host-proxy runLando physical transport", () => {
     await session.close();
   });
 
-  test("publishes unauthenticated caller for auth-failed requests", async () => {
+  test("records authentication rejections without execution hooks", async () => {
     const events: CapturedEvent[] = [];
     const session = await runWithEvents(
       createHostProxyRunLandoSession({
@@ -491,7 +724,7 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: ["app:open"],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() },
         shimArtifactPath: await fakeExecutable(),
       }),
@@ -504,9 +737,7 @@ describe("host-proxy runLando physical transport", () => {
       { ...authHeaders(session), authorization: "Bearer wrong", "x-lando-host-proxy-caller": "spoofed" },
     );
 
-    expect(events.filter((event) => event.failureDetail === "HostProxyAuthenticationError")).toEqual([
-      expect.objectContaining({ callerService: "unauthenticated" }),
-    ]);
+    expect(events).toEqual([]);
     await session.close();
   });
 
@@ -516,7 +747,10 @@ describe("host-proxy runLando physical transport", () => {
       release = resolve;
     });
     const session = await sessionFor(
-      () => Effect.promise(() => blocker).pipe(Effect.as({ envelope, exitCode: 0 })),
+      () =>
+        Effect.promise(() => blocker).pipe(
+          Effect.as({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+        ),
       {
         concurrency: 1,
       },
@@ -547,6 +781,49 @@ describe("host-proxy runLando physical transport", () => {
     await session.close();
   });
 
+  test("a call refused before it starts leaves nothing in flight", async () => {
+    const slots = { count: 0 };
+    const inFlight = new Set<HostProxyInFlightRequest>();
+    const session = { appId: "demo", sessionId: "session", token: "token", controlToken: "control" };
+    const server = createServer(
+      makeHostProxyRunLandoHandler({
+        app,
+        mountInfo: mount,
+        allowlist: ["app:open"],
+        callerService: "web",
+        executor: () => Effect.die("unused"),
+        maxDepth: 3,
+        concurrency: 1,
+        bodyReadTimeoutMs: 5_000,
+        slots,
+        inFlight,
+        session,
+        control: {
+          token: session.controlToken,
+          transport: "unix-socket",
+          protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+          configDigest: "",
+          pid: process.pid,
+          bridgeState: () => "none",
+          shutdown: async () => {},
+        },
+        runtimeContext: Context.make(RedactionService, RedactionService.of(makeRedactionService())),
+      }),
+    );
+    const socketPath = join(await tempRoot(), "refused.sock");
+    await new Promise<void>((resolveListen) => server.listen(socketPath, resolveListen));
+    try {
+      const refused = await rawHttpExchange(socketPath, "{}", {
+        ...authHeaders(session),
+        "x-lando-host-proxy-depth": "3",
+      });
+      expect(refused.body).toContain("HostProxyRecursionError");
+      expect({ slots: slots.count, inFlight: inFlight.size }).toEqual({ slots: 0, inFlight: 0 });
+    } finally {
+      await closeListeningServer(server);
+    }
+  });
+
   test("decodes command-not-allowed as HostProxyCommandNotAllowedError", async () => {
     const session = await run(
       createHostProxyRunLandoSession({
@@ -554,7 +831,7 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: [],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() },
         shimArtifactPath: await fakeExecutable(),
       }),
@@ -578,7 +855,7 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: ["app:open"],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot(), platform: "win32" },
         hostGatewayName: "host.containers.internal",
         shimArtifactPath: await fakeExecutable(),
@@ -590,15 +867,16 @@ describe("host-proxy runLando physical transport", () => {
     expect(session.socketPath).toBeUndefined();
     expect(session.url).toStartWith("http://127.0.0.1:");
     expect(session.containerUrl).toStartWith("http://host.containers.internal:");
-    expect(result).toEqual({ envelope, exitCode: 0 });
+    expect(result).toEqual({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 });
     await session.close();
   });
 
   test("fails closed when a stale socket path already exists", async () => {
     const paths = { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() };
     const stateDir = hostProxyRunLandoStateDir(app, paths);
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(join(stateDir, "host-proxy.sock"), "stale");
+    await mkdir(join(stateDir, "container"), { recursive: true, mode: 0o700 });
+    await chmod(join(stateDir, "container"), 0o711);
+    await writeFile(join(stateDir, "container", "sock"), "stale");
 
     const exit = await runExit(
       createHostProxyRunLandoSession({
@@ -606,7 +884,7 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: ["app:open"],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths,
         shimArtifactPath: await fakeExecutable(),
       }),
@@ -626,14 +904,14 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: ["app:open"],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() },
         shimArtifactPath: await fakeExecutable(),
       }),
       events,
     );
     const socketMode = (await stat(socketPathOf(session))).mode & 0o777;
-    expect(socketMode).toBe(0o600);
+    expect(socketMode).toBe(0o666);
     const headers = authHeaders(session);
     const malformed = await rawSocketExchange(socketPathOf(session), "{not-json}\n", headers);
     const oversized = await rawSocketExchange(
@@ -644,12 +922,7 @@ describe("host-proxy runLando physical transport", () => {
 
     expect(malformed).toContain("HostProxyTransportUnavailableError");
     expect(oversized).toContain("HostProxyTransportUnavailableError");
-    expect(events.map((event) => [event._tag, event.outcome, event.failureDetail])).toEqual([
-      ["pre-host-proxy-call", undefined, undefined],
-      ["post-host-proxy-call", "failure", "HostProxyTransportUnavailableError"],
-      ["pre-host-proxy-call", undefined, undefined],
-      ["post-host-proxy-call", "failure", "HostProxyTransportUnavailableError"],
-    ]);
+    expect(events).toEqual([]);
 
     const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
     expect(healthy.exitCode).toBe(0);
@@ -667,7 +940,7 @@ describe("host-proxy runLando physical transport", () => {
         callerService: "web",
         executor: () => {
           executions += 1;
-          return Effect.succeed({ envelope, exitCode: 0 });
+          return Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 });
         },
         paths: { userCacheRoot: await tempRoot(), userDataRoot: await tempRoot() },
         shimArtifactPath: await fakeExecutable(),
@@ -683,10 +956,7 @@ describe("host-proxy runLando physical transport", () => {
     expect(rejected.connectionClosed).toBe(true);
     expect(rejected.raw.toLowerCase()).toContain("connection: close");
     expect(executions).toBe(0);
-    expect(events.map((event) => [event._tag, event.outcome, event.failureDetail])).toEqual([
-      ["pre-host-proxy-call", undefined, undefined],
-      ["post-host-proxy-call", "failure", "HostProxyTransportUnavailableError"],
-    ]);
+    expect(events).toEqual([]);
     const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
     expect(healthy.exitCode).toBe(0);
     expect(executions).toBe(1);
@@ -717,7 +987,7 @@ describe("host-proxy runLando physical transport", () => {
               running -= 1;
             }),
           ),
-          Effect.as({ envelope, exitCode: 0 }),
+          Effect.as({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         ),
       { concurrency: 1 },
     );
@@ -746,9 +1016,12 @@ describe("host-proxy runLando physical transport", () => {
   });
 
   test("rejects unauthenticated malformed input before parsing the body", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), {
-      shimArtifactPath: await fakeExecutable(),
-    });
+    const session = await sessionFor(
+      () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+      {
+        shimArtifactPath: await fakeExecutable(),
+      },
+    );
 
     const rejected = await rawHttpExchange(socketPathOf(session), "{not-json}\n");
 
@@ -760,10 +1033,17 @@ describe("host-proxy runLando physical transport", () => {
   });
 
   test("counts an authenticated slow body against concurrency before parsing completes", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), {
-      concurrency: 1,
-      shimArtifactPath: await fakeExecutable(),
-    });
+    const reaped = Promise.withResolvers<void>();
+    const session = await sessionFor(
+      () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+      {
+        concurrency: 1,
+        diagnostic: (entry) => {
+          if (entry.outcome === "cancelled") reaped.resolve();
+        },
+        shimArtifactPath: await fakeExecutable(),
+      },
+    );
     const slow = await openSlowAuthenticatedRequest(socketPathOf(session), authHeaders(session));
 
     const saturated = await rawHttpExchange(
@@ -775,24 +1055,108 @@ describe("host-proxy runLando physical transport", () => {
     expect(saturated.statusCode).toBe(429);
     expect(saturated.body).toContain("HostProxyBackpressureError");
     slow.destroy();
+    await reaped.promise;
     const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
     expect(healthy.exitCode).toBe(0);
     await session.close();
   });
 
-  test("times out an authenticated never-completing body and releases dispatch capacity", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }), {
-      bodyReadTimeoutMs: 20,
+  test.each(BODY_ENDINGS)("$name", async ({ send, bodyReadTimeoutMs, outcome, status }) => {
+    const diagnosed = Promise.withResolvers<string>();
+    const session = await sessionFor(
+      () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+      {
+        concurrency: 1,
+        diagnostic: (entry) => diagnosed.resolve(entry.outcome),
+        shimArtifactPath: await fakeExecutable(),
+        ...(bodyReadTimeoutMs === undefined ? {} : { bodyReadTimeoutMs }),
+      },
+    );
+    try {
+      const socket = createConnection({ path: socketPathOf(session) });
+      const received = readUntilClose(socket);
+      send(socket, authHeaders(session));
+
+      expect(await diagnosed.promise).toBe(outcome);
+      const raw = await received;
+      if (status === undefined) expect(raw).toBe("");
+      else {
+        expect(raw).toStartWith(`HTTP/1.1 ${status} `);
+        expect(raw.toLowerCase()).toContain("connection: close");
+      }
+      // The only slot is free again.
+      const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
+      expect(healthy.exitCode).toBe(0);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test.each(BODY_ENDINGS)(
+    "leaves no listeners behind: $name",
+    async ({ send, bodyReadTimeoutMs, outcome }) => {
+      const settled = Promise.withResolvers<void>();
+      const server = createServer(async (request, response) => {
+        const listeners = () =>
+          [request, request.socket].flatMap((emitter) =>
+            ["data", "end", "error", "close", "aborted"].map((event) => emitter.listenerCount(event)),
+          );
+        const before = listeners();
+        const body = await bodyText(request, bodyReadTimeoutMs ?? 5_000);
+        try {
+          expect(body.outcome).toBe(outcome === "success" ? "complete" : outcome);
+          expect(listeners()).toEqual(before);
+          settled.resolve();
+        } catch (cause) {
+          settled.reject(cause);
+        }
+        response.destroy();
+      });
+      const socketPath = join(await tempRoot(), "body.sock");
+      await new Promise<void>((resolveListen) => server.listen(socketPath, resolveListen));
+      try {
+        const socket = createConnection({ path: socketPath });
+        const received = readUntilClose(socket);
+        send(socket, {});
+        await settled.promise;
+        await received;
+      } finally {
+        await closeListeningServer(server);
+      }
+    },
+  );
+
+  test("closing the session while a body is still arriving is cancelled", async () => {
+    const outcomes: string[] = [];
+    const session = await sessionFor(() => Effect.die("unused"), {
       concurrency: 1,
-      shimArtifactPath: await fakeExecutable(),
+      diagnostic: (entry) => outcomes.push(entry.outcome),
     });
     const slow = await openSlowAuthenticatedRequest(socketPathOf(session), authHeaders(session));
+    const closed = readUntilClose(slow);
+    // A 429 proves the slow request holds the only slot.
+    const saturated = await rawHttpExchange(socketPathOf(session), "{}", authHeaders(session));
+    expect(saturated.statusCode).toBe(429);
 
-    await waitForSocketClose(slow);
-    const healthy = await run(sendHostProxyRunLando(session, { argv: ["open"], cwd: "/app", tty: false }));
-
-    expect(healthy.exitCode).toBe(0);
     await session.close();
+    await closed;
+
+    expect(outcomes).toEqual(["HostProxyBackpressureError", "cancelled"]);
+  });
+
+  test("answers a client that stalls in its request headers and closes the connection", async () => {
+    const session = await sessionFor(() => Effect.die("unused"), { bodyReadTimeoutMs: 100 });
+    try {
+      const socket = createConnection({ path: socketPathOf(session) });
+      const received = readUntilClose(socket);
+      socket.write("POST /runLando HTTP/1.1\r\nHost: localhost\r\n");
+
+      const raw = await received;
+      expect(raw).toStartWith("HTTP/1.1 408 ");
+      expect(raw.toLowerCase()).toContain("connection: close");
+    } finally {
+      await session.close();
+    }
   });
 
   test("reaps a dead in-flight socket by interrupting the fiber and freeing the slot", async () => {
@@ -820,7 +1184,7 @@ describe("host-proxy runLando physical transport", () => {
                 interrupted = true;
               }),
             ),
-            Effect.as({ envelope, exitCode: 0 }),
+            Effect.as({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
           );
         }
         return Effect.sync(() => {
@@ -832,7 +1196,7 @@ describe("host-proxy runLando physical transport", () => {
               running -= 1;
             }),
           ),
-          Effect.as({ envelope, exitCode: 0 }),
+          Effect.as({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         );
       },
       { concurrency: 1, shimArtifactPath: await fakeExecutable() },
@@ -866,7 +1230,7 @@ describe("host-proxy runLando physical transport", () => {
               interrupted = true;
             }),
           ),
-          Effect.as({ envelope, exitCode: 0 }),
+          Effect.as({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         ),
       { shimArtifactPath: await fakeExecutable() },
     );
@@ -889,14 +1253,16 @@ describe("host-proxy runLando physical transport", () => {
     }
   });
 
-  test("cleans socket and shim artifacts on close and failed setup", async () => {
-    const session = await sessionFor(() => Effect.succeed({ envelope, exitCode: 0 }));
+  test("removes the socket but not the shim on close, and both on failed setup", async () => {
+    const session = await sessionFor(() =>
+      Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
+    );
     await stat(socketPathOf(session));
     await stat(session.shimPath);
     await session.close();
 
     await expectMissingPath(socketPathOf(session));
-    await expectMissingPath(session.shimPath);
+    expect((await stat(session.shimPath)).isFile()).toBe(true);
 
     const failedRoot = await tempRoot();
     const failedPaths = { userCacheRoot: await tempRoot(), userDataRoot: failedRoot };
@@ -909,7 +1275,7 @@ describe("host-proxy runLando physical transport", () => {
         mountInfo: mount,
         allowlist: ["app:open"],
         callerService: "web",
-        executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+        executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
         paths: failedPaths,
         shimArtifactPath: await fakeExecutable(),
       }),
@@ -921,8 +1287,8 @@ describe("host-proxy runLando physical transport", () => {
 
   test.skipIf(process.platform === "win32")("closes the listener when chmod fails after bind", async () => {
     const stateDir = join(await tempRoot(), "state");
-    await mkdir(stateDir, { recursive: true });
-    const socketPath = join(stateDir, "host-proxy.sock");
+    await mkdir(stateDir, { recursive: true, mode: 0o700 });
+    const socketPath = join(stateDir, "container", "sock");
     const server = createServer();
     let chmodCalled = false;
 
@@ -931,6 +1297,7 @@ describe("host-proxy runLando physical transport", () => {
         server,
         {
           stateDir,
+          containerDir: join(stateDir, "container"),
           socketPath,
           shimPath: join(stateDir, "lando"),
           platform: "linux",
@@ -956,7 +1323,7 @@ describe("host-proxy runLando physical transport", () => {
     await expectMissingPath(socketPath);
   });
 
-  test("cleans socket and shim artifacts on Effect scope close", async () => {
+  test("removes the socket but not the shim on Effect scope close", async () => {
     let socketPath = "";
     let shimPath = "";
     await run(
@@ -967,7 +1334,7 @@ describe("host-proxy runLando physical transport", () => {
             mountInfo: mount,
             allowlist: ["app:open"],
             callerService: "web",
-            executor: () => Effect.succeed({ envelope, exitCode: 0 }),
+            executor: () => Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
             paths: {
               userCacheRoot: yield* Effect.promise(() => tempRoot()),
               userDataRoot: yield* Effect.promise(() => tempRoot()),
@@ -983,7 +1350,7 @@ describe("host-proxy runLando physical transport", () => {
     );
 
     await expectMissingPath(socketPath);
-    await expectMissingPath(shimPath);
+    expect((await stat(shimPath)).isFile()).toBe(true);
   });
 
   test("release-shaped compiled host CLI ignores leaked host-proxy shim env", async () => {
@@ -1111,19 +1478,22 @@ const openSlowAuthenticatedRequest = (
     socket.once("error", reject);
   });
 
-const waitForSocketClose = (socket: ReturnType<typeof createConnection>): Promise<void> =>
+/** Everything the server sent, once the connection is closed. */
+const readUntilClose = (socket: ReturnType<typeof createConnection>): Promise<string> =>
   new Promise((resolveClose, reject) => {
+    let raw = "";
     const timeout = setTimeout(() => {
       reject(new Error("Timed out waiting for host-proxy socket close."));
       socket.destroy();
-    }, 1000);
-    // Bun 1.4 unix sockets stay paused until a reader attaches, so Connection:
-    // close from the server never surfaces as `close` unless we consume data.
-    socket.on("data", () => undefined);
-    socket.resume();
+    }, 2000);
+    // A socket without a reader stays paused and never reports the server's close.
+    socket.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    socket.on("error", () => undefined);
     socket.once("close", () => {
       clearTimeout(timeout);
-      resolveClose();
+      resolveClose(raw);
     });
   });
 
@@ -1149,7 +1519,8 @@ const oversizedWriteThenContinue = (
         connectionClosed: socket.closed,
       });
     };
-    const socket = createConnection({ path: socketPath });
+    // Half-open: the client writes once more after the server has answered and closed.
+    const socket = createConnection({ path: socketPath, allowHalfOpen: true });
     const headerLines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
     const payloadAfterLimit = JSON.stringify({ _tag: "runLando", argv: ["open"], cwd: "/app", tty: false });
     const requestHead = [
@@ -1167,21 +1538,19 @@ const oversizedWriteThenContinue = (
       resolveOnce();
     });
     socket.on("connect", () => {
-      socket.write(requestHead);
-      socket.write("x".repeat(1024 * 1024 + 1));
-      setTimeout(() => {
-        if (!socket.destroyed) socket.write(payloadAfterLimit);
-      }, 5);
-      setTimeout(() => {
-        if (!socket.destroyed) socket.write("more-bytes-after-limit");
-      }, 10);
+      // One write: a separate one can fail with EPIPE first, and Bun then drops the unread response.
+      socket.write(`${requestHead}${"x".repeat(1024 * 1024 + 1)}${payloadAfterLimit}`);
     });
     socket.on("data", (chunk) => {
       raw += chunk;
     });
+    let ended = false;
+    socket.on("end", () => {
+      ended = true;
+      socket.end("more-bytes-after-limit");
+    });
     socket.on("error", (cause) => {
-      if (raw.length > 0) resolveOnce();
-      else reject(cause);
+      if (!ended) reject(cause);
     });
     socket.on("close", resolveOnce);
   });

@@ -1,16 +1,21 @@
-import { DateTime, Effect, Exit, Schema } from "effect";
-
+import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
+import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
+import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import { type HostProxyOpenerError, canOpenHost, openUrl } from "@lando/engine/services/host-opener";
+import { RedactionService } from "@lando/redaction/service";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {
+  CommandInputValidationError,
   ComposeKeyRejectedError,
   EventError,
   LandofileLoadExpressionError,
+  OpenTargetUnresolvedError,
   ProxyError,
-  ShellExecError,
 } from "@lando/sdk/errors";
-import { HostProxyOpenUrlSchemeError, OpenTargetUnresolvedError } from "@lando/sdk/errors";
+import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
-import type { AppPlan, AppRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import type { ProcessRunner } from "@lando/sdk/services";
 import {
   AppPlanner,
   EventService,
@@ -18,21 +23,22 @@ import {
   type RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
-import type { ShellRunner } from "@lando/sdk/services";
-
-import { routerEnabled } from "@lando/engine/config/router-config";
-import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
-import { observedAppPlan } from "@lando/engine/providers/app-placement";
-import { canOpenHost, openUrl } from "@lando/engine/services/host-opener";
-import { RedactionService } from "@lando/redaction/service";
-import { type ResolvedAppTarget, loadUserLandofile } from "../app-resolution";
+import { uiVerdict } from "@lando/sdk/ui";
+import { DateTime, Effect, Exit, Schema } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
 import { isEnvelopeResultFormat } from "../format-flags";
-import type { RenderContext } from "../renderer-boundary";
+import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
+import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
-import { OpenTargetSchema, resolveOpenTargets } from "./open-targets";
-export { OpenTargetSchema, resolveOpenTargets } from "./open-targets";
-export type { OpenTarget, OpenTargetSelection } from "./open-targets";
+import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
+import { resolveHostnameTarget } from "./open-hostname";
+import { validateOpenSelection } from "./open-input";
+import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
+import { countFooter } from "./panel-counts";
+
+export type { OpenTarget } from "./open-targets";
+export { resolveOpenTargets } from "./open-targets";
 
 export const OpenLaunchOutcome = Schema.Literals(["opened", "printed", "headless-degraded"]);
 export type OpenLaunchOutcome = typeof OpenLaunchOutcome.Type;
@@ -57,7 +63,7 @@ export const isOpenableScheme = (url: string): boolean => {
 
 export interface OpenAppOptions {
   readonly service?: string;
-  readonly route?: string;
+  readonly hostname?: string;
   readonly all?: boolean;
   readonly print?: boolean;
   readonly qr?: boolean;
@@ -67,97 +73,61 @@ export interface OpenAppOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-interface OpenFlags {
-  readonly service?: string;
-  readonly route?: string;
-  readonly all?: boolean;
-  readonly print?: boolean;
-  readonly qr?: boolean;
-  readonly format?: string;
-}
-
-const flagsFromInput = (input: unknown): OpenFlags =>
-  typeof input === "object" && input !== null ? ((input as { readonly flags?: OpenFlags }).flags ?? {}) : {};
-
 export const openOptionsFromInput = (input: unknown): OpenAppOptions => {
-  const flags = flagsFromInput(input);
+  const flags = specFlagsOf(input);
+  const service = stringFlag(flags, "service");
+  const hostname = stringFlag(specArgsOf(input), "hostname");
   return {
-    ...(flags.service === undefined ? {} : { service: flags.service }),
-    ...(flags.route === undefined ? {} : { route: flags.route }),
-    ...(flags.all === undefined ? {} : { all: flags.all }),
-    ...(flags.print === undefined ? {} : { print: flags.print }),
+    ...(service === undefined ? {} : { service }),
+    ...(hostname === undefined ? {} : { hostname }),
+    ...(typeof flags.all === "boolean" ? { all: flags.all } : {}),
+    ...(typeof flags.print === "boolean" ? { print: flags.print } : {}),
     ...(flags.qr === true ? { qr: true } : {}),
-    json: isEnvelopeResultFormat(flags.format),
-    ttyPresent: process.stdout.isTTY === true,
+    json: isEnvelopeResultFormat(commandResultFormat(input)),
   };
 };
 
 export type OpenAppError =
+  | CommandInputValidationError
   | ComposeKeyRejectedError
   | OpenTargetUnresolvedError
   | HostProxyOpenUrlSchemeError
-  | ShellExecError
+  | HostProxyOpenerError
   | ProxyError
   | EventError
   | LandofileLoadExpressionError;
 
 const HEADLESS_NOTE = "No display server detected; printing the URL instead of opening a browser.";
 
-const openAppRef = (plan: AppPlan): AppRef => ({ kind: "user", id: plan.id, root: plan.root });
+const openAppRef = (plan: AppPlanBase): AppRef => ({ kind: "user", id: plan.id, root: plan.root });
 
 const openNow = () => DateTime.nowUnsafe();
 
 export const openForPlan = Effect.fnUntraced(function* (
-  plan: AppPlan,
+  plan: AppPlanBase,
   options: OpenAppOptions,
   connections: readonly StartedService[],
-): Effect.fn.Return<OpenAppResult, OpenAppError, ShellRunner | EventService | RedactionService> {
-  const targets = resolveOpenTargets(plan, options, connections);
-  if (targets.length === 0) {
-    const knownServices = Object.values(plan.services).map((service) => String(service.name));
-    const knownServicesText = knownServices.length === 0 ? "none" : knownServices.join(", ");
-    const unpublishedRoutes = !routerEnabled(plan) && plan.routes.length > 0;
-    const askedForUnpublishedRoute =
-      unpublishedRoutes &&
-      options.route !== undefined &&
-      plan.routes.some((route) => route.hostname === options.route);
-    if (askedForUnpublishedRoute) {
-      return yield* Effect.fail(
-        new OpenTargetUnresolvedError({
-          message: `No openable URL matched --route ${options.route} for ${plan.name}: that hostname is declared but the router is disabled. Known services: ${knownServicesText}.`,
-          remediation:
-            "Set `router:` `enabled: true` in your Landofile to publish the declared routes, or omit `--route` to open a published http host port.",
-        }),
-      );
-    }
-    if (
-      (options.service !== undefined || options.route !== undefined) &&
-      resolveOpenTargets(plan, { all: true }, connections).length > 0
-    ) {
-      const selected =
-        options.route !== undefined ? `--route ${options.route}` : `--service ${options.service ?? ""}`;
-      return yield* Effect.fail(
-        new OpenTargetUnresolvedError({
-          message: `No openable URL matched ${selected} for ${plan.name}. Known services: ${knownServicesText}.`,
-          remediation:
-            "Choose one of the listed services or routes. For multiple HTTP listeners, select an explicit --route or mark the intended HTTP endpoint primary: true, then rerun `lando open`.",
-        }),
-      );
-    }
-    return yield* Effect.fail(
-      new OpenTargetUnresolvedError({
-        message: unpublishedRoutes
-          ? `No openable URL for ${plan.name}: its routes are declared but the router is disabled, and no service publishes an http host port. Known services: ${knownServicesText}.`
-          : `No active host HTTP(S) connection for ${plan.name}. Known services: ${knownServicesText}.`,
-        app: plan.name,
-        services: knownServices,
-        remediation: unpublishedRoutes
-          ? "Set `router:` `enabled: true` in your Landofile to publish the declared routes, or publish an http endpoint on a host port, then rerun `lando open`."
-          : "Start the app and ensure its proxy routes or HTTP host publications are active. For multiple HTTP listeners, select an explicit --route or mark the intended HTTP endpoint primary: true, then rerun `lando open`.",
-      }),
-    );
-  }
+): Effect.fn.Return<OpenAppResult, OpenAppError, ProcessRunner | EventService | RedactionService> {
+  const selected = resolveOpenTargets(plan, options, connections);
+  if (selected.length === 0)
+    return yield* Effect.fail(diagnoseUnresolvedOpenTarget(plan, options, connections));
 
+  const targets: OpenTarget[] = [];
+  for (const { routePath, ...target } of selected) {
+    if (routePath !== undefined) {
+      const browserError = diagnoseBrowserRoute(plan, target, routePath);
+      if (browserError !== undefined) return yield* Effect.fail(browserError);
+    }
+    targets.push(target);
+  }
+  return yield* launchOpenTargets(plan, options, targets);
+});
+
+const launchOpenTargets = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  options: OpenAppOptions,
+  targets: readonly OpenTarget[],
+) {
   for (const target of targets) {
     if (!isOpenableScheme(target.url)) {
       return yield* Effect.fail(
@@ -175,19 +145,23 @@ export const openForPlan = Effect.fnUntraced(function* (
     return { app: plan.name, targets, launch: "printed" as const };
 
   const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
+  const invocation = yield* CliInvocation;
+  const env = options.env ?? invocation.env;
   if (!canOpenHost({ platform, env })) {
     return { app: plan.name, targets, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
   }
 
-  const explicitSelection = options.service !== undefined || options.route !== undefined;
-  if (options.json === true && !(explicitSelection && options.ttyPresent === true)) {
+  const explicitSelection = options.service !== undefined || options.hostname !== undefined;
+  if (
+    options.json === true &&
+    !(explicitSelection && (options.ttyPresent ?? invocation.io.stdoutIsTTY) === true)
+  ) {
     return { app: plan.name, targets, launch: "printed" as const };
   }
 
   const events = yield* EventService;
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: process.env });
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: env });
   const ref = openAppRef(plan);
   for (const target of targets) {
     const summary = redactor.redactString(target.url);
@@ -203,7 +177,7 @@ type OpenAppServices =
   | AppPlanner
   | LandofileService
   | RuntimeProviderRegistry
-  | ShellRunner
+  | ProcessRunner
   | EventService
   | RedactionService
   | RouterService;
@@ -212,21 +186,27 @@ export const openApp = Effect.fn("OpenApp.open")(function* (
   options: OpenAppOptions = {},
   target?: ResolvedAppTarget,
 ): Effect.fn.Return<OpenAppResult, OpenAppError | InfoAppError, OpenAppServices> {
+  const selectionError = validateOpenSelection(options);
+  if (selectionError !== undefined) return yield* Effect.fail(selectionError);
+
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
-  const planner = yield* AppPlanner;
 
   const resolved = target ?? (yield* resolveAppliedStateTarget);
   const plan = yield* observedAppPlan(
     resolved?.plan ??
-      (yield* Effect.gen(function* () {
-        const landofile = yield* loadUserLandofile(landofileService);
-        const capabilities = yield* registry.capabilities;
-        return yield* planner.plan(landofile, capabilities);
-      })),
+      (yield* Effect.flatMap(loadUserLandofile(landofileService), (landofile) =>
+        AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" })),
+      )),
   );
 
-  const connections = yield* collectOpenConnections(plan, options);
+  const provider = yield* registry.select(plan);
+  yield* requireOwningEngine(provider, "user", [plan]);
+  if (options.hostname !== undefined) {
+    const selected = yield* resolveHostnameTarget(plan, options.hostname.toLowerCase(), provider);
+    return yield* launchOpenTargets(plan, options, [selected]);
+  }
+  const connections = yield* collectOpenConnections(plan, options, provider);
   return yield* openForPlan(plan, options, connections);
 });
 
@@ -235,6 +215,44 @@ export const renderOpenAppResult = (
   ctx?: RenderContext,
   options: Pick<OpenAppOptions, "qr"> = {},
 ): string => {
+  if (isDecoratedContext(ctx)) {
+    const title =
+      result.launch === "opened"
+        ? `Opened ${result.app}`
+        : result.launch === "headless-degraded"
+          ? `Resolved ${result.app}`
+          : `URLs for ${result.app}`;
+    const rendered = renderUiResult(
+      uiVerdict({
+        title,
+        tone: result.targets.length === 0 ? "warn" : result.launch === "headless-degraded" ? "info" : "ok",
+        ...(result.launch === "headless-degraded" && result.note !== undefined
+          ? { subtitle: result.note }
+          : {}),
+        rows: result.targets.map((target) => ({
+          label: target.url,
+          value: target.service,
+          href: target.url,
+          tone: "ok",
+        })),
+        notes: result.targets.length === 0 ? ["No openable targets."] : [],
+        ...countFooter(result.targets.length, "URL"),
+      }),
+      ctx,
+    );
+    const text = `${rendered}\n`;
+    if (options.qr !== true) return text;
+    return result.targets.reduce(
+      (output, target) =>
+        appendTerminalQr(output, {
+          url: target.url,
+          isTTY: ctx?.isTTY === true,
+          ...(ctx?.format === undefined ? {} : { format: ctx.format }),
+          force: true,
+        }),
+      text,
+    );
+  }
   if (result.targets.length === 0) return `${result.app}\n(no openable targets)\n`;
   const heading =
     result.launch === "opened"

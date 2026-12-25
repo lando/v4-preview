@@ -1,8 +1,9 @@
-import { Effect } from "effect";
 import { Result, Schema } from "effect";
+import { withDefaultKey } from "../schema/default-key.ts";
 
 import { DeprecationNotice, DeprecationSeverity } from "../schema/deprecation.ts";
 import { KEBAB_CASE_ID_PATTERN, patternString } from "../schema/string-forms.ts";
+import { GuideSkip, GuideTimeout } from "./guide-execution-fields.ts";
 
 export { DeprecationNotice, DeprecationSeverity };
 
@@ -12,7 +13,23 @@ export const GuideId = patternString(KEBAB_CASE_ID_PATTERN, {
 }).annotate({ identifier: "GuideId" });
 export type GuideId = typeof GuideId.Type;
 
-export const GuidePlatform = Schema.Literals(["darwin", "linux", "win32", "wsl"]);
+export const GuidePlatform = Schema.Literals([
+  "darwin",
+  "darwin-x64",
+  "darwin-arm64",
+  "linux",
+  "linux-x64",
+  "linux-arm64",
+  "win32",
+  "win32-x64",
+  "win32-arm64",
+  "wsl",
+  "wsl-x64",
+  "wsl-arm64",
+]).annotate({
+  description:
+    "Host platform allowed to run a scenario. Add a CPU architecture (`linux-x64`) to require it. A `linux` entry also matches WSL hosts.",
+});
 export type GuidePlatform = typeof GuidePlatform.Type;
 
 const TabAxisValue = patternString(KEBAB_CASE_ID_PATTERN, {
@@ -45,9 +62,7 @@ const Axes = Schema.Record(AxisName, TabAxis).pipe(
 );
 
 const GuideVariantOverride = Schema.Struct({
-  skip: Schema.optionalKey(
-    Schema.Struct({ reason: Schema.String, until: Schema.optionalKey(Schema.String) }),
-  ),
+  skip: Schema.optionalKey(GuideSkip),
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
   platforms: Schema.optionalKey(Schema.Array(GuidePlatform)),
 });
@@ -75,20 +90,13 @@ export const GuideFrontmatter = Schema.Struct({
   id: GuideId,
   defaultLayer: Schema.optionalKey(Schema.Literals(["scenario", "e2e"])),
   provider: Schema.optionalKey(Schema.Literal("test")),
-  timeout: Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThan(0))).pipe(
-    Schema.withDecodingDefaultKey(Effect.sync(() => 60000)),
-  ),
+  timeout: GuideTimeout.pipe(withDefaultKey(60000, { description: "Guide timeout in milliseconds." })),
   platforms: Schema.optionalKey(Schema.Array(GuidePlatform)),
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
   tabs: Schema.optionalKey(TabAxis),
   axes: Schema.optionalKey(Axes),
   variants: Schema.optionalKey(Variants),
-  skip: Schema.optionalKey(
-    Schema.Struct({
-      reason: Schema.String,
-      until: Schema.optionalKey(Schema.String),
-    }),
-  ),
+  skip: Schema.optionalKey(GuideSkip),
   deprecated: Schema.optionalKey(DeprecationNotice),
 }).annotate({
   identifier: "GuideFrontmatter",

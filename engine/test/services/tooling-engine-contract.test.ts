@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect, Layer, Stream } from "effect";
-
 import {
   AbsolutePath,
   AppId,
@@ -18,20 +16,21 @@ import {
 import {
   TestRuntimeProvider,
   type ToolingEngineContractHarness,
+  makeAppPlanFixture,
+  makeServicePlanFixture,
   runToolingEngineContractSuite,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Layer, Stream } from "effect";
 
 import { withToolingOutput } from "../../src/operations/tooling-output.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import * as BunShellRunner from "../../src/services/shell-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine";
+import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const providerId = ProviderId.make("lando");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "tooling-engine-contract.test",
-  runtime: 4 as const,
-};
 
 const stubCapabilities = {
   artifactBuild: false,
@@ -40,6 +39,7 @@ const stubCapabilities = {
   buildSsh: false,
   multiServiceApply: false,
   serviceExec: true,
+  serviceInit: true,
   serviceLogs: false,
   serviceLogSources: false,
   serviceHealth: "none" as const,
@@ -48,7 +48,6 @@ const stubCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -59,44 +58,28 @@ const stubCapabilities = {
   routeProvider: false,
   tlsCertificates: "none" as const,
   rootless: true,
+  projectUserMapping: "unsupported" as const,
+  bindOwnership: "unknown" as const,
   privilegedServices: false,
   architectureEmulation: false,
   composeSpec: "none" as const,
   providerExtensions: [],
 };
 
-const baseServicePlan = (name: string, primary = false): ServicePlan => ({
-  name: ServiceName.make(name),
-  type: "node",
-  provider: providerId,
-  primary,
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-});
+const web = ServiceName.make("web");
+const baseServicePlan = (): ServicePlan =>
+  makeServicePlanFixture({ name: web, type: "node", provider: providerId });
 
-const makePlan = (services: ReadonlyArray<ServicePlan>): AppPlan => {
-  const map: Record<string, ServicePlan> = {};
-  for (const service of services) map[service.name] = service;
-  return {
+const makePlan = (): AppPlan =>
+  makeAppPlanFixture({
     id: AppId.make("tooling-engine-contract"),
     name: "tooling-engine-contract",
     slug: "tooling-engine-contract",
     root: AbsolutePath.make("/tmp/tooling-engine-contract"),
     provider: providerId,
-    services: map as AppPlan["services"],
-    routes: [],
-    fileSync: [],
-    stores: [],
-    metadata,
-    extensions: {},
-  };
-};
+    services: { [web]: baseServicePlan() },
+    primaryService: web,
+  });
 
 interface RecordingProvider {
   readonly provider: RuntimeProviderShape;
@@ -120,14 +103,13 @@ const makeRecordingProvider = (
     capabilities: stubCapabilities,
     isAvailable: Effect.succeed(true),
     setup: () => Effect.void,
-    getStatus: Effect.succeed({ running: true }),
+    getStatus: Effect.succeed({ state: "running" as const }),
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () => Effect.die("not used"),
     pullArtifact: () => Effect.die("not used"),
-    removeArtifact: () => Effect.void,
+    removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
+    listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
-    start: () => Effect.void,
-    stop: () => Effect.void,
     restart: () => Effect.void,
     waitForExit: () => Effect.succeed({ exitCode: 0 }),
     exec: (_target, command) => {
@@ -163,11 +145,28 @@ const inertProvider: RuntimeProviderShape = {
   exec: () => Effect.die("host engine must not call provider exec"),
 };
 
-const runEngineLayer = (live: typeof ProviderExecToolingEngine.layer) =>
+const hostShellLayer = BunShellRunner.layerWithPrivateFileAccess(() => {
+  throw new TypeError("Interactive host tooling is unavailable in tests.");
+}).pipe(Layer.provide(Layer.merge(PrivateFileAccessService.layer, BunProcessRunner.layer)));
+
+const hostToolingEngineLayer = HostToolingEngine.layer.pipe(
+  Layer.provide(Layer.merge(hostShellLayer, BunProcessRunner.layer)),
+);
+
+const runEngineLayer = (live: typeof ProviderExecToolingEngine.layer | typeof hostToolingEngineLayer) =>
   Effect.runPromise(
     ToolingEngine.pipe(Effect.provide(live.pipe(Layer.provide(testEnvironmentResolverLayer)))),
   );
-const hostToolingEngineLayer = HostToolingEngine.layer.pipe(Layer.provide(PrivateFileAccessService.layer));
+
+const captureOutput: NonNullable<ToolingEngineContractHarness["captureOutput"]> = (run) =>
+  withToolingOutput(run).pipe(
+    Effect.map((result) => {
+      const { stdout, stderr } = result;
+      if (stdout === undefined || stderr === undefined)
+        throw new Error("Expected both captured output channels.");
+      return { ...result, stdout, stderr };
+    }),
+  );
 
 describe("ToolingEngine contract — built-in engines", () => {
   test("the built-in providerExec engine passes the contract", async () => {
@@ -175,7 +174,7 @@ describe("ToolingEngine contract — built-in engines", () => {
     const harness: ToolingEngineContractHarness = {
       name: "providerExec",
       engine,
-      captureOutput: withToolingOutput,
+      captureOutput,
       okScenario: {
         invocation: {
           tool: "build",
@@ -185,7 +184,7 @@ describe("ToolingEngine contract — built-in engines", () => {
             ["echo", "two"],
           ],
         },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         makeProvider: () =>
           makeRecordingProvider([
             { exitCode: 0, stdout: "one\n", stderr: "" },
@@ -209,7 +208,7 @@ describe("ToolingEngine contract — built-in engines", () => {
           service: "web",
           commands: [["echo", "first"], ["false"], ["echo", "never"]],
         },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         makeProvider: () =>
           makeRecordingProvider([
             { exitCode: 0, stdout: "first\n", stderr: "" },
@@ -221,7 +220,7 @@ describe("ToolingEngine contract — built-in engines", () => {
       },
       execErrorScenario: {
         invocation: { tool: "empty", commands: [] },
-        plan: makePlan([baseServicePlan("web", true)]),
+        plan: makePlan(),
         provider: makeRecordingProvider([]).provider,
       },
       capabilities: ["serviceExec"],
@@ -240,11 +239,11 @@ describe("ToolingEngine contract — built-in engines", () => {
     // provider is inert (the engine ignores it) and the assertions use the host
     // shell's own output. `expectedCommands` is empty because the host engine
     // never delegates to provider.exec.
-    const plan = makePlan([baseServicePlan("web", true)]);
+    const plan = makePlan();
     const harness: ToolingEngineContractHarness = {
       name: "host",
       engine,
-      captureOutput: withToolingOutput,
+      captureOutput,
       okScenario: {
         invocation: {
           tool: "build",
@@ -295,4 +294,3 @@ describe("ToolingEngine contract — built-in engines", () => {
     expect(exit._tag).toBe("Success");
   });
 });
-import { testEnvironmentResolverLayer } from "../environment-values.ts";

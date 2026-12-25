@@ -1,13 +1,13 @@
-import { Schema } from "effect";
-
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
+import { Schema } from "effect";
+import packageJson from "../package.json";
 
 export const PLUGIN_NAME = "@lando/sql" as const;
 
 export const manifest = Schema.decodeSync(PluginManifest)({
   name: PLUGIN_NAME,
-  version: "0.0.0",
+  version: packageJson.version,
   api: 4,
   requires: { "@lando/core": "^4.0.0" },
   description: "Bundled database import, export, snapshot, restore, and reset commands.",
@@ -15,14 +15,27 @@ export const manifest = Schema.decodeSync(PluginManifest)({
   entry: "./src/index.ts",
   contributes: {
     commands: [
-      "db:import",
-      "db:export",
-      "db:snapshot",
-      "db:snapshots",
-      "db:snapshots:prune",
-      "db:restore",
-      "db:reset",
-      "db:seed",
+      { id: "db:import", summary: "Import a database dump into a service.", destructive: "when-needed" },
+      { id: "db:export", summary: "Export a database dump from a service.", destructive: "when-needed" },
+      { id: "db:snapshot", summary: "Create a named snapshot of a database service." },
+      { id: "db:snapshots", summary: "List database snapshots and recovery points.", mcpAllowed: true },
+      {
+        id: "db:snapshots:prune",
+        summary: "Preview or apply database snapshot retention.",
+        destructive: "when-needed",
+      },
+      {
+        id: "db:restore",
+        summary: "Restore a database service from a snapshot.",
+        destructive: "when-needed",
+      },
+      { id: "db:reset", summary: "Reset a database service to an empty state.", destructive: "when-needed" },
+      {
+        id: "db:creds:apply",
+        summary: "Preview or repair credentials for a running database service.",
+        destructive: { acknowledgeWith: "yes" },
+      },
+      { id: "db:seed", summary: "Seed a fresh database from a dump, snapshot, or running app." },
     ],
   },
 });
@@ -38,6 +51,7 @@ export const plugin = definePlugin({
     ["db:snapshots:prune", () => import("./commands/prune.ts").then((module) => module.spec)],
     ["db:restore", () => import("./commands/restore.ts").then((module) => module.spec)],
     ["db:reset", () => import("./commands/reset.ts").then((module) => module.spec)],
+    ["db:creds:apply", () => import("./commands/creds-apply.ts").then((module) => module.spec)],
     ["db:seed", () => import("./commands/seed.ts").then((module) => module.spec)],
   ]),
 });

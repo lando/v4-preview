@@ -2,7 +2,7 @@
 id: python
 provider: test
 timeout: 90000
-tags: [beta, docs, python, service, runtime, fastapi]
+tags: [docs, python, service, runtime, fastapi]
 ---
 
 # Add Python
@@ -11,35 +11,35 @@ Add `type: python:3.12` to your primary service in `.lando.yml`. Python has no b
 
 ```yaml
 name: python-demo
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
 ```
 
 Add `framework:` when you want FastAPI, Django, or Flask defaults for port and env. Keep-alive still runs until you set `command:` or serve with `lando exec`.
 
-Python publishes its port endpoint but has no default healthcheck, including for authored worker commands. Add `healthcheck:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. The slim image has no `curl`, so probe with Python itself in argv form. This example serves the app directory with Python's built-in HTTP server:
+Python publishes its port endpoint but has no default healthcheck or readiness probe, including for authored worker commands. Add `readiness:` when you want start to wait for application readiness; use `healthcheck:` separately for native ongoing monitoring. Without an effective readiness command, Lando checks that the process stays running. The slim image has no `curl`, so probe with Python itself in argv form. This example serves the app directory with Python's built-in HTTP server:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
-    primary: true
     port: 8000
-    command: [python, -m, http.server, "8000"]
-    healthcheck: [python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+    command: [python, -m, http.server, "{{ service.port }}"]
+    readiness: [python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:{{ service.port }}/')"]
 ```
 
 For an existing FastAPI project, save this complete service and tooling configuration in `.lando.yml`:
 
 ```yaml
 name: python-fastapi
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
 tooling:
   pip:
@@ -53,17 +53,29 @@ tooling:
     cmd: python
 ```
 
-| Framework | Default port | Useful bits |
-| --- | --- | --- |
-| `fastapi` | `8000` | Port default only; author the Uvicorn command below |
-| `django` | `8000` | Sets `DJANGO_SETTINGS_MODULE=config.settings` |
-| `flask` | `5000` | Sets `FLASK_APP=app` |
-| `none` (default) | `8000` | Plain Python service |
+The `django` preset uses port `8000` and leaves `DJANGO_SETTINGS_MODULE` unset so `manage.py`, `pytest.ini`, and `pyproject.toml` choose your settings module. The `flask` preset uses port `5000`, sets `FLASK_RUN_HOST=0.0.0.0`, and derives `FLASK_RUN_PORT` from `port:` while leaving `FLASK_APP` unset so Flask auto-discovers `wsgi.py`, `app.py`, or `.flaskenv`. Without a framework, the service stays plain Python. If you export `DJANGO_SETTINGS_MODULE` or `FLASK_APP` in `services.<name>.environment` and it conflicts with those project files, `lando app:config:lint` (`service.framework-env`) and `lando start` (`LANDO_FRAMEWORK_ENV_SHADOWED`) warn you.
+
+If a Python worker needs to finish its current job before exiting, [handle the stop signal](./stop-cleanly.mdx#handle-the-stop-signal).
+
+## Pass `port:` to your Python server
+
+Lando derives the port variables from the internal HTTP endpoint, and an explicit `port:` replaces the framework default. See the [Python listener reference](../../reference/service-listeners.mdx#python) for each framework's variables, default port, and host defaults.
+
+Gunicorn reads `PORT` and binds `0.0.0.0`; Uvicorn CLI reads `UVICORN_*`, and `flask run` reads `FLASK_RUN_*`.
+
+Port variables are not independent overrides. If an authored value is malformed or differs from the planned port, planning fails at `services.app.environment.<VAR>`. This includes inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. Host variables are ordinary defaults: your authored host value wins, but a loopback address makes the server unreachable through the proxy.
+
+Lando's proxy handles HTTPS and passes plain HTTP to your server with the public scheme in `X-Forwarded-Proto`. Python services set `FORWARDED_ALLOW_IPS=*`, so apps served by Uvicorn or Gunicorn trust that header and build `https://` URLs. The development servers in Django and Flask don't read that variable:
+
+- **Django:** [set `SECURE_PROXY_SSL_HEADER`](../recipes/django-workflow.mdx#connect-django-to-postgres-and-redis).
+- **Flask:** import `ProxyFix` from `werkzeug.middleware.proxy_fix` and add `app.wsgi_app = ProxyFix(app.wsgi_app)`.
+
+FastAPI CLI does not read `UVICORN_*`. `fastapi run main.py` binds all interfaces and reads `PORT`; `fastapi dev main.py --host 0.0.0.0` still needs its host argument. Django reads neither the port nor the host from these variables, and Python's built-in `http.server` also needs its port argument. In an authored launcher, use the [port expression](../landofile/expressions.mdx#your-services-own-port) for the value, as in the `http.server` example above.
 
 Python does not interpret `webroot:`. An explicit root fails planning unless
-a composed plugin feature declares and handles it. Set `workingDirectory:`
+a composed plugin feature declares and handles it. Set `working_dir:`
 to move the process, and configure static-file paths in your application or a
-separate webserver. `framework:` does not start Django, Uvicorn, or Gunicorn.
+separate webserver.
 
 Start it:
 
@@ -72,7 +84,7 @@ lando start
 lando info
 ```
 
-If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8080` and `:8443`.
+When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -99,6 +111,8 @@ If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*8000" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pip\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uv\":\\s*\\{[^}]*\"service\":\\s*\"app\"" } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -118,86 +132,157 @@ If host ports 80 or 443 are taken, `lando info` shows fallback ports such as `:8
     </Step>
   </Scenario>
 
-## Install deps with pip or uv
+  <Scenario id="framework-presets-do-not-shadow" render={false} reason="Verify django and flask presets plan their expected default ports (8000 and 5000)">
+    <Step name="plan-django-and-flask">
+      <UseFixture name="python-presets" />
+      <Run command="lando app:config:lint --format=json" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"django_app\"[\\s\\S]*?\"port\":8000" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\"flask_app\"[\\s\\S]*?\"port\":5000" } }} />
+    </Step>
+  </Scenario>
 
-Lando installs `uv` in the stock Python service image, so it stays available after a restart or rebuild. Declare tooling in the Landofile (see the FastAPI example above), then install your project dependencies into a venv on `/app` so they survive rebuilds too:
+  <Scenario id="framework-presets-live-env" layer="e2e" timeout={600000} render={false} reason="Prove django and flask containers omit DJANGO_SETTINGS_MODULE and FLASK_APP while keeping Flask host and port defaults">
+    <Step name="check-preset-runtime-env">
+      <UseFixture name="python-presets" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando exec django_app -- printenv DJANGO_SETTINGS_MODULE" expectExit={1} />
+      <Verify command="lando exec django_app -- printenv PORT" expect={{ stdout: { regex: "^8000\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_APP" expectExit={1} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_HOST" expect={{ stdout: { regex: "^0\\.0\\.0\\.0\\s*$" } }} />
+      <Verify command="lando exec flask_app -- printenv FLASK_RUN_PORT" expect={{ stdout: { regex: "^5000\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
 
-```sh
-lando uv --version
-lando uv venv /app/.venv
-lando uv pip install --python /app/.venv/bin/python -r requirements.txt
-lando exec app -- /app/.venv/bin/python --version
+## Run tools in your project's environment
+
+On the stock Python service, put `:python-local` before a project tool in your Landofile. For a uv project with `pytest` in its dependencies or default dependency group, add this task:
+
+```yaml
+tooling:
+  pytest:
+    service: app
+    cmd: [":python-local", "pytest"]
+    wrapper: true
 ```
 
-`lando pip install` into the image works for a quick try, but a rebuild drops those packages. A venv under `/app` stays with the app mount.
+From your app directory, run `lando start` and then `lando pytest -q`. The launcher searches for `pyproject.toml` from the command's working directory up to the app mount root, or up to the filesystem root when the command runs outside the mount. When it finds one, it runs the command through `uv run --` in that working directory, so uv creates and syncs the project environment first. Plain `uv run` can create or update `uv.lock`, from tooling and service commands alike. To reject a missing or stale lockfile instead, run `lando exec app -- uv run --locked -- pytest -q`.
 
-Need a one-shot system install with uv instead of a venv?
+### Install from `requirements.txt`
+
+On a fresh clone, run `lando start` from the app directory. Stock Python prepares an active virtual environment at `/app/.venv` (or `.venv` under your app mount) and installs `requirements.txt` before the Python services start. Without that file, Lando still prepares the environment. For `pyproject.toml` projects, use `:python-local` as above; the prepare job does not sync those projects.
+
+Run `lando restart` after changing dependencies while the app is running. A `lando start` that keeps every consumer running leaves the environment alone. Unchanged inputs need no package index access. Local `-r` and `-c` files inside the app are tracked, but changes to the contents of editable or local packages aren't. Installation is additive; removing a line doesn't uninstall the package. Use `pip freeze --local` to record only project-installed packages.
+
+Services such as `web` and `worker` share one environment when their Python toolchain and image build, app mount source and target, user, and platform match. A change to those inputs can select a fresh store. Ad-hoc installs survive restarts, rebuilds, and `lando destroy --keep-data` as long as the environment stays compatible. Lando repairs an invalid venv before installing requirements again; ad-hoc packages aren't restored in that case.
+
+`lando start` and `lando info` show `python-env` as a completed job, with a suffix on each job name if the app has multiple Python environments. If installation fails, the services that use it cannot start. Run `lando logs -s python-env` (or use the suffixed job name), fix `requirements.txt`, and retry `lando start`.
+
+A custom image, replacement `build.context`, `appMount: false`, an app mount target containing `:`, or any authored mount at the venv path skips both preparation and activation. An authored named volume is yours to populate and activate. `appMount.includes: [.venv]` also opts out and exposes the host tree, which may not run in the container. Scratch apps skip dependency environment preparation.
+
+Login shells keep the service's `PATH` (see [Keep the service `PATH`](../cli/ssh.mdx#keep-the-service-path)), so the venv stays first, and an authored `environment.PATH` that leaves the venv off stays that way. The prepare job uses a shared uv download cache; `uv` commands you run yourself use uv's normal cache in the service home.
+
+Without a project manifest, `:python-local` uses the app-root `.venv` if it has an executable interpreter, and otherwise runs the command directly. An unreadable manifest or a broken interpreter link fails rather than falling back.
+
+To start the dependency environment over, name a Python service that uses it and reset the volume at its path. This deletes packages you installed by hand:
 
 ```sh
-lando exec app -- uv pip install --system -r requirements.txt
+lando storage:reset -s app --path /app/.venv
 ```
+
+Lando lists the volume before asking for confirmation. It recreates each service that mounts the volume and reruns `python-env` to install `requirements.txt`. The reset keeps other named volumes, including database volumes.
+
+If only the named service uses the environment, `lando storage:reset -s app` resets it along with that service's other resettable volumes. To reset only the environment, or to reset a shared environment, name the path. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
+
+### Install from a private index
+
+Stock Python installs `requirements.txt` with uv, which reads its index settings from the file that `UV_CONFIG_FILE` names. Give the service that file as a [secret file](../config/secret-files.mdx). Add these two blocks to your Landofile, with your own index in place of `pypi.example.com`:
+
+```yaml
+secrets:
+  uv_toml:
+    content: |
+      [[index]]
+      url = "https://ci:${secret:PYPI_TOKEN}@pypi.example.com/simple"
+      default = true
+services:
+  app:
+    type: python:3.12
+    environment:
+      UV_CONFIG_FILE: /run/secrets/uv_toml
+    secrets:
+      - uv_toml
+```
+
+Export `LANDO_SECRET_PYPI_TOKEN` on your host, then run `lando start`. The `python-env` job and your own `uv` commands use the index, and the token stays out of the service's environment. While the variable is set, uv uses this file in place of any other uv configuration file it would find.
+
+uv doesn't read pip's settings. If you run `pip` yourself, declare a second secret that holds a `pip.conf`, with `index-url` under `[global]`, and set `PIP_CONFIG_FILE` to its path the same way.
 
 ## Serve FastAPI
 
-The idle container lets you install dependencies before starting the server. The following commands assume your `requirements.txt` includes FastAPI and Uvicorn and your app root contains `main.py` with an ASGI object named `app`. Run Uvicorn once in the foreground:
-
-```sh
-lando exec app -- /app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-Or set it as the service command and restart so Lando starts Uvicorn with the service:
+Declare `fastapi` and `uvicorn` as project dependencies in `pyproject.toml`, and put `main.py` with an ASGI object named `app` in your app root. Set `command` in the Landofile so Lando starts Uvicorn through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: fastapi
-    primary: true
     port: 8000
-    command:
-      - /app/.venv/bin/uvicorn
-      - main:app
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+    command: [":python-local", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "{{ service.port }}"]
 ```
 
 ```sh
-lando restart
+lando start
 lando info
 ```
 
 Open the URL `lando info` prints. A tiny `main.py` that returns JSON is enough to prove the route.
 
+<Scenario id="python-local" render={false} reason="Check Python launcher lowering without fetching dependencies">
+  <Step name="start-with-a-launcher-command">
+    <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: python-launcher\nprimary: app\nservices:\n  app:\n    type: python:3.12\n    framework: fastapi\n    port: 8000\n    command: [\":python-local\", \"uvicorn\", \"main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"{{ service.port }}\"]\ntooling:\n  pytest:\n    service: app\n    cmd: [\":python-local\", \"pytest\"]\n    wrapper: true\n"));
+lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
+  </Step>
+  <Step name="forward-pytest-arguments">
+    <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json pytest -q tests");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"python -I -S -c [\s\S]* pytest -q tests\\n"/);`} displayCode={`lando --format=json pytest -q tests`} />
+  </Step>
+</Scenario>
+
 ## Django and Flask
 
-Same service type. Swap the framework and bind the server you actually run:
+Same service type. Swap the framework and start the server you run through the project environment:
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: django
-    primary: true
+    command: [":python-local", "python", "manage.py", "runserver", "0.0.0.0:{{ service.port }}"]
 ```
 
 ```yaml
+primary: app
 services:
   app:
     type: "python:3.12"
     framework: flask
-    primary: true
+    command: [":python-local", "flask", "run"]
 ```
 
-```sh
-lando exec app -- /app/.venv/bin/python manage.py runserver 0.0.0.0:8000
-lando exec app -- /app/.venv/bin/gunicorn --bind 0.0.0.0:5000 app:app
-```
+The `flask` preset sets `FLASK_RUN_HOST=0.0.0.0` and `FLASK_RUN_PORT` from `port:`, so `flask run` binds where Lando routes traffic. To pass the bind address explicitly to Gunicorn, use `[":python-local", "gunicorn", "--bind", "0.0.0.0:{{ service.port }}", "app:app"]`.
 
 ## Pin an image
 
-Slim is the default. Use the full image when wheels need build tools. A custom `image:` or a Dockerfile selected by `build.context` owns its toolchain, including `uv`; Lando only installs `uv` for the stock `python:3.12-slim` image:
+Slim is the default. Use the full image when wheels need build tools. A custom `image:` or a Dockerfile selected by `build.context` owns its toolchain. Only the stock image gets Lando's `uv` install and `:python-local`; on a replacement image, invoke the tools your image provides directly:
 
 ```yaml
 services:
@@ -206,4 +291,86 @@ services:
     image: python:3.12
 ```
 
+  <Scenario id="project-environment-plan" render={false} reason="Check the planned project-environment volume without starting a container">
+    <Step name="plan">
+      <UseFixture name="project-environment" />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"target\":\\s*\"/app/\\.venv\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="project-environment-live" layer="e2e" timeout={600000} render={false} reason="Check venv activation, package persistence, both login PATH choices, and a reset of the environment">
+    <Step name="start-and-install">
+      <UseFixture name="project-environment" />
+      <Run command="lando start --format=json" />
+      <Verify command={`lando exec app --format=json -- python -c 'import sys; print(sys.prefix)'`} expect={{ stdout: { regex: "/app/\\.venv" } }} />
+      <Verify command={`lando exec app --format=json -- python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
+      <Verify command={`lando exec custom-path --format=json -- /app/.venv/bin/python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
+    </Step>
+    <Step name="change-included-requirements-and-repair">
+      <Run command={`lando exec app -- sh -c 'printf "%s\\n" packaging==25.0 >> /app/base-requirements.txt'`} />
+      <Run command="lando restart -s app --format=json" />
+      <Verify command={`lando exec app --format=json -- python -c 'import packaging; print(packaging.__version__)'`} expect={{ stdout: { regex: "25\\.0" } }} />
+      <Run command="lando exec app -- rm /app/.venv/pyvenv.cfg" />
+      <Run command="lando restart --format=json" />
+      <Verify command={`lando exec app --format=json -- python -c 'import packaging; print(packaging.__version__)'`} expect={{ stdout: { regex: "25\\.0" } }} />
+      <Run command="lando exec app -- python -m pip install six==1.17.0" />
+    </Step>
+    <Step name="rebuild-and-check-login">
+      <Run command="lando rebuild -y --format=json" />
+      <Verify command={`lando exec app --format=json -- python -c 'import six; print(six.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/six\\.py" } }} />
+      <Verify command={`lando exec app --format=json -- bash -lc 'command -v python'`} expect={{ stdout: { regex: "/app/\\.venv/bin/python" } }} />
+      <Verify command={`lando exec custom-path --format=json -- bash -lc 'command -v python; printenv PATH'`} expect={{ stdout: { regex: "/usr/local/bin/python[\\s\\S]*/usr/local/bin:/usr/bin:/bin" } }} />
+    </Step>
+    <Step name="reset-environment">
+      <Verify command="lando storage:reset -s app --path /app/.venv -y --format=json" expect={{ stdout: { regex: "\"role\":\\s*\"dependency-environment\"(?:(?!\"store\")[\\s\\S])*?\"target\":\\s*\"/app/\\.venv\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"removed\",\\s*\"fresh\":\\s*\"created\"" } }} />
+      <Verify command={`lando exec app --format=json -- python -c 'import importlib.util; print("six", importlib.util.find_spec("six"))'`} expect={{ stdout: { regex: "six None" } }} />
+      <Verify command={`lando exec app --format=json -- python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
+      <Verify command={`lando exec custom-path --format=json -- /app/.venv/bin/python -c 'import idna; print(idna.__file__)'`} expect={{ stdout: { regex: "/app/\\.venv/[^\"]*/idna/__init__\\.py" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="project-environment-first-failure-logs" layer="e2e" render={false} reason="Read the prepare job output after the first apply fails">
+    <Step name="diagnose-first-failure">
+      <UseFixture name="project-environment-invalid-requirements" />
+      <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"ServiceStartError\"[^\n]*\"service\":\"python-env\"" } }} />
+      <Verify command="lando logs -s python-env --format=json" expect={{ stdout: { regex: "\"service\":\"python-env\"[^\n]*No solution found when resolving dependencies" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="framework-env-shadow-flask" render={false} reason="Exporting FLASK_APP alongside .flaskenv triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
+    <Step name="lint-and-start">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: flask-env-shadow\nservices:\n  app:\n    type: python:3.12\n    framework: flask\n    environment:\n      FLASK_APP: app\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".flaskenv"), "FLASK_APP=wsgi:app\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode, lint.stdout).toBe(0);
+const lintBody = JSON.parse(lint.stdout).result;
+expect(lintBody.valid).toBe(true);
+expect(lintBody.violations).toContainEqual(expect.objectContaining({
+  rule: "service.framework-env",
+  reason: "flask-app",
+  severity: "warning",
+  path: ["services", "app", "environment", "FLASK_APP"],
+}));
+const start = yield* context.runCli("lando start --format=json");
+expect(start.exitCode, start.stderr).toBe(0);
+const startEnvelope = JSON.parse(start.stdout.trim().split("\n").at(-1) ?? "{}").envelope;
+expect(startEnvelope.warnings).toContainEqual(expect.objectContaining({
+  code: "LANDO_FRAMEWORK_ENV_SHADOWED",
+  context: expect.objectContaining({ service: "app", issue: "flask-app", name: "FLASK_APP" }),
+}));
+yield* context.runCli("lando destroy -y");
+}`} />
+    </Step>
+  </Scenario>
 </Guide>

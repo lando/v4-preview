@@ -1,12 +1,10 @@
 import { expect } from "bun:test";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { Predicate } from "effect";
-
 import type { LandofileShape } from "@lando/core/schema";
 import { ServiceName } from "@lando/core/schema";
-
 import type { ComposeDispositionMatch } from "@lando/landofile/compose/rejections";
+import { Predicate } from "effect";
 import { assertNormalizedMatch } from "./compose-fixture-normalized-outcomes.ts";
 import {
   ComposeFixtureOutcomeError,
@@ -31,7 +29,7 @@ export const materializeFixtureEnvFiles = async (
 ): Promise<void> => {
   const canonicalRoot = await realpath(appRoot);
   for (const [serviceName, service] of Object.entries(landofile.services ?? {})) {
-    for (const [index, envFile] of (service.envFile ?? []).entries()) {
+    for (const [index, envFile] of (service.env_file ?? []).entries()) {
       const destination = resolve(canonicalRoot, envFile);
       if (!isContainedPath(canonicalRoot, destination)) {
         throw new ComposeFixtureOutcomeError(`Fixture env file escapes app root: ${envFile}`);

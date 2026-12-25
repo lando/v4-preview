@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { RedactionService } from "@lando/redaction/service";
 import { ProviderUnavailableError, ServiceStartError } from "@lando/sdk/errors";
-import { type ProviderError, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import {
+  type HostChangeApplyError,
+  type ProviderError,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+} from "@lando/sdk/services";
 import { Effect, Result, Schema, type Scope } from "effect";
 import { providerMemberPolicy } from "../../src/providers/output-policy.ts";
 import { assertRedactedError } from "./fixtures/assert-redacted-error.ts";
@@ -12,7 +17,10 @@ import { memberCalls } from "./fixtures/member-calls.ts";
 const calls: Readonly<
   Record<
     string,
-    ((provider: RuntimeProviderShape) => Effect.Effect<unknown, ProviderError, Scope.Scope>) | undefined
+    | ((
+        provider: RuntimeProviderShape,
+      ) => Effect.Effect<unknown, ProviderError | HostChangeApplyError, Scope.Scope>)
+    | undefined
   >
 > = memberCalls;
 test.each(Object.entries(providerMemberPolicy).filter(([, [, errors]]) => errors !== "none"))(
@@ -21,7 +29,7 @@ test.each(Object.entries(providerMemberPolicy).filter(([, [, errors]]) => errors
     // Given
     const candidate = failingProvider();
     const output = outputPolicy === "app-output" || outputPolicy === "owner-output";
-    const provider = output ? { ...candidate, readAppEnvironment: () => Effect.succeed([]) } : candidate;
+    const provider = output ? { ...candidate, readContainerSecrets: () => Effect.succeed([]) } : candidate;
     const invoke = calls[member];
     if (invoke === undefined) throw new Error(`Missing invocation for ${member}`);
     // When
@@ -37,10 +45,10 @@ test.each(Object.entries(providerMemberPolicy).filter(([, [, errors]]) => errors
     // Then
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isSuccess(result)) throw new Error(`Expected ${member} to fail`);
-    const original = member === "isAvailable" ? availabilityError : memberError;
+    const original = member === "isAvailable" || member === "listArtifacts" ? availabilityError : memberError;
     await assertRedactedError(result.failure, original);
     const encoded =
-      member === "isAvailable"
+      member === "isAvailable" || member === "listArtifacts"
         ? Schema.encodeUnknownSync(ProviderUnavailableError)(result.failure)
         : Schema.encodeUnknownSync(ServiceStartError)(result.failure);
     expect(JSON.stringify(encoded)).not.toContain(canary);

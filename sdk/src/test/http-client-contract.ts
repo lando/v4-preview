@@ -1,8 +1,13 @@
 import { Duration, Effect, Fiber, Result, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
+import { mapFailures } from "../command-result/failure.ts";
 
-import type { LandoEvent } from "../services/index.ts";
+import type { HttpRequestTimeoutShape, LandoEvent } from "../services/index.ts";
 import { ContractFailure, bytesEqual, collectByteStream } from "./_shared.ts";
+import {
+  type HttpClientFailureHarness,
+  runHttpClientFailureContract,
+} from "./http-client-failure-contract.ts";
 
 const httpClientContractFailure = (assertion: string, details?: unknown): ContractFailure =>
   new ContractFailure({ message: `HttpClient contract failed: ${assertion}`, assertion, details });
@@ -25,7 +30,7 @@ export interface HttpClientCapturedInit {
  * that do not surface a policy hook skip the secret-redaction and offline
  * assertions that need it.
  */
-export interface HttpClientContractRequestPolicy {
+export interface HttpClientContractRequestPolicy extends HttpRequestTimeoutShape {
   readonly callerId?: string;
   readonly onBehalfOf?: string;
   readonly redactionTokens?: readonly string[];
@@ -53,6 +58,7 @@ export interface HttpClientContractHarness<TrustObject = unknown> {
   readonly service: HttpClient.HttpClient;
   readonly serveSource: (url: string, bytes: Uint8Array) => Effect.Effect<void>;
   readonly events: () => Effect.Effect<ReadonlyArray<LandoEvent>>;
+  readonly failures?: HttpClientFailureHarness;
   readonly withPolicy?: <A, E, R>(
     policy: HttpClientContractRequestPolicy,
     effect: Effect.Effect<A, E, R>,
@@ -85,6 +91,8 @@ export interface HttpClientContractHarness<TrustObject = unknown> {
   };
   readonly interruption?: {
     readonly run: () => Effect.Effect<unknown, unknown, Scope.Scope>;
+    /** True once the source received the request and is holding it open. */
+    readonly inFlight: () => Effect.Effect<boolean>;
     readonly finalized: () => Effect.Effect<boolean>;
   };
   readonly timeout?: {
@@ -97,6 +105,16 @@ export interface HttpClientContractHarness<TrustObject = unknown> {
     readonly run: (timeoutMs: number) => Effect.Effect<unknown, unknown, Scope.Scope>;
     /** True once the implementation reaped the in-flight connection (no leak). */
     readonly reaped: () => Effect.Effect<boolean>;
+    /**
+     * Run a stalled request under a stall-deadline policy: a headers deadline
+     * against a source that never sends headers, a body-idle deadline against
+     * a source whose body stalls. The implementation's own deadline, not an
+     * outer `Effect.timeout`, must settle it with an `HttpTimeoutError`
+     * transport cause for that phase whose remediation names the origin.
+     */
+    readonly runStalled: (
+      policy: HttpClientContractRequestPolicy,
+    ) => Effect.Effect<unknown, unknown, Scope.Scope>;
   };
 }
 
@@ -119,6 +137,7 @@ export const runHttpClientContract: <TrustObject>(
   harness: HttpClientContractHarness<TrustObject>,
 ) {
   const service = harness.service;
+  if (harness.failures !== undefined) yield* runHttpClientFailureContract(service, harness.failures);
   const failWith =
     (assertion: string) =>
     (cause: unknown): ContractFailure =>
@@ -140,9 +159,7 @@ export const runHttpClientContract: <TrustObject>(
   const okUrl = "https://contract.test/resource.bin";
   yield* harness.serveSource(okUrl, payload);
 
-  const response = yield* service
-    .get(okUrl)
-    .pipe(Effect.mapError(failWith("a get to an https source succeeds")));
+  const response = yield* service.get(okUrl).pipe(mapFailures(failWith("a get to an https source succeeds")));
   yield* requireHttpClientContract(
     response.status >= 200 && response.status < 400,
     "get returns a non-error status for a served https source",
@@ -154,7 +171,7 @@ export const runHttpClientContract: <TrustObject>(
   const streamed = yield* Effect.gen(function* () {
     const streamResponse = yield* service.get(streamUrl);
     return yield* collectByteStream(streamResponse.stream);
-  }).pipe(Effect.mapError(failWith("a stream of an https source succeeds")));
+  }).pipe(mapFailures(failWith("a stream of an https source succeeds")));
   yield* requireHttpClientContract(
     bytesEqual(streamed, payload),
     "stream yields the source bytes without buffering loss",
@@ -172,7 +189,7 @@ export const runHttpClientContract: <TrustObject>(
   const secretUrl = `https://user:${secret}@contract.test/s?token=${secret}`;
   yield* harness.serveSource(secretUrl, payload);
   yield* withPolicy({ callerId: `caller-${secret}`, redactionTokens: [secret] }, service.get(secretUrl)).pipe(
-    Effect.mapError(failWith("a secret-bearing request succeeds")),
+    mapFailures(failWith("a secret-bearing request succeeds")),
   );
   const events = yield* harness.events();
   yield* requireHttpClientContract(
@@ -206,7 +223,7 @@ export const runHttpClientContract: <TrustObject>(
     });
     yield* trust
       .withTrust(proxiedTrust, service.get(proxyUrl))
-      .pipe(Effect.mapError(failWith("a proxied request succeeds")));
+      .pipe(mapFailures(failWith("a proxied request succeeds")));
     const proxiedInit = yield* trust.lastInit();
     yield* requireHttpClientContract(
       typeof proxiedInit?.proxy === "object" &&
@@ -228,7 +245,7 @@ export const runHttpClientContract: <TrustObject>(
     });
     yield* trust
       .withTrust(bypassTrust, service.get(proxyUrl))
-      .pipe(Effect.mapError(failWith("a NO_PROXY request succeeds")));
+      .pipe(mapFailures(failWith("a NO_PROXY request succeeds")));
     const bypassInit = yield* trust.lastInit();
     yield* requireHttpClientContract(
       bypassInit?.proxy === false,
@@ -247,7 +264,7 @@ export const runHttpClientContract: <TrustObject>(
     const mergedTrust = trust.make({ proxy: { noProxy: [] }, caPems: [caPem], trustHost: true });
     yield* trust
       .withTrust(mergedTrust, service.get(mergeUrl))
-      .pipe(Effect.mapError(failWith("a trustHost request succeeds")));
+      .pipe(mapFailures(failWith("a trustHost request succeeds")));
     const mergedInit = yield* trust.lastInit();
     const mergedCa = mergedInit?.tls?.ca ?? [];
     yield* requireHttpClientContract(
@@ -266,7 +283,7 @@ export const runHttpClientContract: <TrustObject>(
     const replaceTrust = trust.make({ proxy: { noProxy: [] }, caPems: [caPem], trustHost: false });
     yield* trust
       .withTrust(replaceTrust, service.get(mergeUrl))
-      .pipe(Effect.mapError(failWith("a trustHost:false request succeeds")));
+      .pipe(mapFailures(failWith("a trustHost:false request succeeds")));
     const replaceInit = yield* trust.lastInit();
     yield* requireHttpClientContract(
       (replaceInit?.tls?.ca ?? []).length === 1 && (replaceInit?.tls?.ca ?? []).includes(caPem),
@@ -304,7 +321,13 @@ export const runHttpClientContract: <TrustObject>(
   if (harness.interruption) {
     const probe = harness.interruption;
     const fiber = yield* Effect.forkChild(Effect.scoped(probe.run()));
-    yield* Effect.sleep(Duration.millis(10));
+    // Interrupting before the request starts would prove nothing about cleanup.
+    for (let waited = 0; waited < 2_000 && !(yield* probe.inFlight()); waited += 1) {
+      if (fiber.pollUnsafe() !== undefined) break;
+      yield* Effect.sleep(Duration.millis(1));
+    }
+    const inFlight = yield* probe.inFlight();
+    yield* requireHttpClientContract(inFlight, "a request to interrupt reaches its source", inFlight);
     yield* Fiber.interrupt(fiber);
     const finalized = yield* probe.finalized();
     yield* requireHttpClientContract(
@@ -329,6 +352,39 @@ export const runHttpClientContract: <TrustObject>(
     );
     const reaped = yield* probe.reaped();
     yield* requireHttpClientContract(reaped, "a timed-out request reaps the in-flight connection", reaped);
+
+    for (const [phase, policy] of [
+      ["headers", { headersTimeoutMs: 10 }],
+      ["body", { bodyIdleTimeoutMs: 10 }],
+    ] as const) {
+      const stalled = yield* Effect.result(Effect.scoped(probe.runStalled(policy)));
+      yield* requireHttpClientContract(
+        Result.isFailure(stalled) && typeof httpErrorLeft(stalled.failure)._tag === "string",
+        `a ${phase} stall fails with a tagged http error at its deadline`,
+        stalled,
+      );
+      const cause = Result.isFailure(stalled)
+        ? (stalled.failure as { readonly reason?: { readonly cause?: unknown } }).reason?.cause
+        : undefined;
+      const fields =
+        cause !== null && typeof cause === "object"
+          ? (cause as {
+              readonly _tag?: unknown;
+              readonly phase?: unknown;
+              readonly remediation?: unknown;
+            })
+          : {};
+      yield* requireHttpClientContract(
+        fields._tag === "HttpTimeoutError" && fields.phase === phase,
+        `a ${phase} stall cause is an HttpTimeoutError for the ${phase} phase`,
+        cause,
+      );
+      yield* requireHttpClientContract(
+        typeof fields.remediation === "string" && /https?:\/\//u.test(fields.remediation),
+        `a ${phase} stall remediation names the origin`,
+        cause,
+      );
+    }
   }
 });
 

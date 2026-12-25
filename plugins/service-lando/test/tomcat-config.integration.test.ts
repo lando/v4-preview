@@ -1,12 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { buildKeyForService } from "@lando/engine/services/build-key";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { makePodmanApiClient, layer as providerLayer } from "@lando/provider-lando";
 import { ServiceName } from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { tomcat9ServiceType, tomcat10ServiceType, tomcat11ServiceType } from "../src/services/tomcat.ts";
+import { tomcat10ServiceType, tomcat11ServiceType, tomcat9ServiceType } from "../src/services/tomcat.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./support/live-app-scope.ts";
 
@@ -27,6 +23,11 @@ describe("Tomcat paired catalog configuration live compatibility", () => {
               Effect.gen(function* () {
                 const appRoot = yield* acquireTempAppRoot("lando-tomcat-config-");
                 yield* writeFixture(appRoot, "public/index.html", expected);
+                yield* writeFixture(
+                  appRoot,
+                  "public/scheme.jsp",
+                  '<%@ page contentType="text/plain" %>secure=<%= request.isSecure() %> url=<%= request.getRequestURL() %>',
+                );
                 const plan = yield* composeCatalogConfigPlan({
                   serviceType,
                   slug: `tc-${crypto.randomUUID().slice(0, 8)}`,
@@ -53,41 +54,8 @@ describe("Tomcat paired catalog configuration live compatibility", () => {
                 });
                 const service = plan.services[ServiceName.make("web")];
                 if (service === undefined) throw new TypeError("Tomcat service plan missing");
-                const api = makePodmanApiClient(socket.socketPath);
-                const provider = yield* RuntimeProvider.pipe(
-                  Effect.provide(
-                    providerLayer({
-                      platform: "linux",
-                      podmanApi: api,
-                      sanitizeAppliedPlan: stripHostProxyRunLando,
-                    }),
-                  ),
-                );
-                const buildKey = yield* buildKeyForService(provider, service);
-                const artifact = yield* Effect.acquireRelease(
-                  provider.buildArtifact({ app: plan.id, service: service.name, plan, buildKey }),
-                  (built) =>
-                    Effect.orDie(
-                      Effect.gen(function* () {
-                        if (api.request === undefined)
-                          throw new TypeError("Image cleanup requires provider requests");
-                        const result = yield* api.request({
-                          method: "DELETE",
-                          path: `/images/${encodeURIComponent(built.ref)}`,
-                        });
-                        if (result.status !== 200 && result.status !== 204 && result.status !== 404)
-                          throw new TypeError(`Image cleanup failed: HTTP ${result.status}`);
-                      }),
-                    ),
-                );
-                // When
-                const builtPlan = {
-                  ...plan,
-                  services: {
-                    [service.name]: { ...service, artifact: { kind: "ref" as const, ref: artifact.ref } },
-                  },
-                };
-                const app = yield* acquireLiveApp({ plan: builtPlan, socketPath: socket.socketPath });
+                // When: the catalog image runs unbuilt with its inline server.xml and ROOT.xml mounts.
+                const app = yield* acquireLiveApp({ plan, socketPath: socket.socketPath });
                 const response = yield* execUntil({
                   app,
                   service: "web",
@@ -95,6 +63,33 @@ describe("Tomcat paired catalog configuration live compatibility", () => {
                   accept: (result) => result.exitCode === 0,
                   timeoutMs: 120_000,
                 });
+                // A new file under the mounted webroot is deployed through the same ROOT context.
+                yield* writeFixture(appRoot, "public/redeploy.txt", "redeployed");
+                const redeployed = yield* execUntil({
+                  app,
+                  service: "web",
+                  command: ["curl", "--fail", "--silent", `http://127.0.0.1:${selectedPort}/redeploy.txt`],
+                  accept: (result) => result.exitCode === 0,
+                  timeoutMs: 60_000,
+                });
+                const writableConf = yield* app.exec("web", [
+                  "sh",
+                  "-c",
+                  "touch /usr/local/tomcat/conf/lando-writable",
+                ]);
+                // The router's forwarded headers, as Traefik sends them for https://x.lndo.site:8443.
+                const forwarded = yield* app.exec("web", [
+                  "curl",
+                  "--fail",
+                  "--silent",
+                  "--header",
+                  "Host: x.lndo.site:8443",
+                  "--header",
+                  "X-Forwarded-Proto: https",
+                  "--header",
+                  "X-Forwarded-Port: 8443",
+                  `http://127.0.0.1:${selectedPort}/scheme.jsp`,
+                ]);
                 const startup = yield* app.exec("web", [
                   "sh",
                   "-c",
@@ -104,12 +99,18 @@ describe("Tomcat paired catalog configuration live compatibility", () => {
                   port === undefined
                     ? undefined
                     : yield* app.exec("web", ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]);
-                return { response, startup, oldPort };
+                return { response, redeployed, forwarded, startup, oldPort, writableConf };
               }),
             ),
           );
           // Then
           expect(observed.response.stdout).toBe(expected);
+          expect(observed.redeployed).toMatchObject({ exitCode: 0, stdout: "redeployed" });
+          expect(observed.writableConf.exitCode).toBe(0);
+          expect(observed.forwarded).toMatchObject({
+            exitCode: 0,
+            stdout: "secure=true url=https://x.lndo.site:8443/scheme.jsp",
+          });
           expect(observed.startup).toMatchObject({ exitCode: 0, stdout: "entrypointcommand" });
           if (port !== undefined) expect(observed.oldPort?.exitCode).toBe(1);
         },

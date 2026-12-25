@@ -1,12 +1,13 @@
-import { DateTime, type Effect, Option, type Scope, Stream } from "effect";
-import { serviceContainerName } from "../plan.ts";
-
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LogFileAccess, followLogSources, logFollowLineChunks } from "@lando/sdk/log-follow";
-import type { AppPlan, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import type { LogChunk, LogOptions, LogTarget, ProviderError } from "@lando/sdk/services";
-
+import { Cause, DateTime, Effect, Option, type Scope, Stream } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../engine-api.ts";
-import { missingApi, missingService } from "../engine-errors.ts";
+import { missingApi, missingService, serviceNotRunning } from "../engine-errors.ts";
+import { observeExecTarget } from "../exec-refusal.ts";
+import { serviceContainerName } from "../plan.ts";
+import { httpStatusOf } from "../redact.ts";
 import { decodeLogStream } from "../streams.ts";
 
 export interface LogsOptions {
@@ -16,7 +17,15 @@ export interface LogsOptions {
   readonly ctx: ProviderErrorContext;
 }
 
-const containerName = (plan: AppPlan, service: ServicePlan) => serviceContainerName(plan, service.name);
+// Docker and Podman answer the logs and exec-create requests for a container that does not exist
+// with HTTP 404 before streaming anything.
+const containerAbsent = (error: ProviderError): boolean =>
+  error instanceof ProviderUnavailableError && httpStatusOf(error.details) === 404;
+
+/** A service with no container (never started, or destroyed) has no logs, even when following. */
+const emptyWhenContainerAbsent = <A>(
+  logs: Stream.Stream<A, ProviderError>,
+): Stream.Stream<A, ProviderError> => logs.pipe(Stream.catchIf(containerAbsent, () => Stream.empty));
 
 const stream = (
   deps: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
@@ -31,23 +40,30 @@ export const containerConsoleLogs = (
   service: ServiceName,
   options: Partial<LogOptions>,
 ): Stream.Stream<LogChunk, ProviderError> => {
+  const selected = options.sources?.find((source) => source.id === options.source);
+  const pipe = selected?.strategy === "follow" ? undefined : selected?.stream;
   const query = new URLSearchParams({
-    stdout: "true",
-    stderr: "true",
+    stdout: String(pipe === undefined || pipe === "stdout"),
+    stderr: String(pipe === undefined || pipe === "stderr"),
     follow: String(options.follow ?? true),
     timestamps: "true",
   });
   if (options.tail !== undefined) query.set("tail", String(options.tail));
   if (options.since !== undefined) query.set("since", options.since);
   return decodeLogStream(
-    stream(
-      { api, ctx },
-      {
-        method: "GET",
-        path: `/containers/${encodeURIComponent(container)}/logs?${query}`,
-      },
+    emptyWhenContainerAbsent(
+      stream(
+        { api, ctx },
+        {
+          method: "GET",
+          path: `/containers/${encodeURIComponent(container)}/logs?${query}`,
+        },
+      ),
     ),
-  ).pipe(Stream.map((line) => ({ service, ...line })));
+  ).pipe(
+    Stream.filter((line) => pipe === undefined || line.stream === pipe),
+    Stream.map((line) => ({ service, ...line, ...(selected === undefined ? {} : { source: selected.id }) })),
+  );
 };
 
 const fileSourceSince = (value: string | undefined): number | undefined => {
@@ -59,7 +75,7 @@ const fileSourceSince = (value: string | undefined): number | undefined => {
 };
 
 export const logs = (
-  plan: AppPlan,
+  plan: AppPlanBase,
   target: LogTarget,
   options: Partial<LogOptions>,
   runtime: LogsOptions,
@@ -75,12 +91,20 @@ export const logs = (
     }
 
     const api = runtime.api;
+    const container = serviceContainerName(plan, service.name);
     const logFileAccess = runtime.logFileAccess;
     const logSources = options.sources ?? service.logSources ?? [];
+    const selected = logSources.find((source) => source.id === options.source);
+    if (selected !== undefined && selected.strategy !== "follow") {
+      return containerConsoleLogs(api, ctx, container, service.name, {
+        ...options,
+        sources: [selected],
+      });
+    }
     const since = fileSourceSince(options.since);
 
     return Stream.suspend(() => {
-      const fileStream =
+      const fileStream: Stream.Stream<LogChunk, ProviderError> =
         logFileAccess === undefined || !logSources.some((source) => source.strategy === "follow")
           ? Stream.empty
           : logFollowLineChunks(
@@ -95,18 +119,36 @@ export const logs = (
               }),
             );
 
-      if (options.source !== undefined) {
-        return fileStream;
-      }
-
-      const consoleStream = containerConsoleLogs(
-        api,
-        ctx,
-        containerName(plan, service),
-        service.name,
-        options,
+      const files = fileStream.pipe(
+        Stream.catchCause((cause) => {
+          if (!cause.reasons.every(Cause.isFailReason)) return Stream.failCause(cause);
+          if (cause.reasons.every((reason) => containerAbsent(reason.error))) return Stream.empty;
+          // Engines refuse exec create on a stopped container with different statuses; its state decides.
+          return Stream.unwrap(
+            observeExecTarget(api, container).pipe(
+              Effect.map((observed) => {
+                switch (observed._tag) {
+                  case "not-running":
+                    return observed.container.containerState !== "absent" && selected?.strategy === "follow"
+                      ? Stream.fail(
+                          serviceNotRunning(ctx, { plan, service: service.name }, observed.container),
+                        )
+                      : Stream.empty;
+                  case "inconclusive":
+                    return Stream.failCause(cause);
+                  default:
+                    return observed satisfies never;
+                }
+              }),
+            ),
+          );
+        }),
       );
 
-      return Stream.merge(consoleStream, fileStream);
+      if (options.source !== undefined) {
+        return files;
+      }
+
+      return Stream.merge(containerConsoleLogs(api, ctx, container, service.name, options), files);
     });
   }).pipe(Stream.withSpan("RuntimeProvider.logs"));

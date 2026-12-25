@@ -7,11 +7,17 @@ import {
   PATHINFO_OK,
   PHAR_EXECUTED,
   PHP_INDEX,
+  UPLOAD_EXECUTED,
   apacheCases,
+  apacheUploadDirFixtureFiles,
+  caddyStaticCases,
   nginxFpmCases,
   phpFixtureFiles,
   staticCases,
   staticFixtureFiles,
+  uploadDirCases,
+  uploadDirFixtureFiles,
+  uploadDirHostilePaths,
 } from "./support/http-error-pages-cases.ts";
 import {
   type ErrorPageServer,
@@ -19,8 +25,12 @@ import {
   runErrorPageCase,
   startErrorPageStack,
 } from "./support/http-error-pages-live.ts";
+import { apacheRewriteFixture, registerWebDefaultsCases } from "./support/http-web-defaults-live.ts";
 
 const socketPath = resolveLiveProviderSocket()?.socketPath;
+// An explicit e2e request must fail rather than silently skip when the live
+// prerequisite is missing, so the release gate cannot read a skip as a pass.
+const e2e = process.env.LANDO_GUIDE_E2E === "1";
 
 const suites: ReadonlyArray<{
   readonly server: ErrorPageServer;
@@ -29,13 +39,17 @@ const suites: ReadonlyArray<{
 }> = [
   { server: "static", files: staticFixtureFiles, cases: staticCases },
   { server: "nginx", files: staticFixtureFiles, cases: staticCases },
+  { server: "apache-static", files: staticFixtureFiles, cases: [] },
+  { server: "caddy", files: staticFixtureFiles, cases: caddyStaticCases },
+  { server: "apache-port", files: { ...phpFixtureFiles, ".htaccess": apacheRewriteFixture }, cases: [] },
   { server: "nginx-fpm", files: phpFixtureFiles, cases: nginxFpmCases },
+  { server: "nginx-fpm-upload-dirs", files: uploadDirFixtureFiles, cases: uploadDirCases },
+  { server: "apache-upload-dirs", files: apacheUploadDirFixtureFiles, cases: uploadDirCases },
   {
     server: "apache",
     files: {
       ...phpFixtureFiles,
-      ".htaccess":
-        "<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule ^up$ index.php [L]\n</IfModule>\n",
+      ".htaccess": apacheRewriteFixture,
     },
     cases: [
       ...apacheCases,
@@ -61,11 +75,12 @@ const suites: ReadonlyArray<{
 // command against an app root that exercises missing files, index-less
 // directories, normal assets, and app-owned 403/404 responses.
 for (const suite of suites) {
-  describe.skipIf(socketPath === undefined)(`${suite.server} error pages — live integration`, () => {
+  describe.skipIf(socketPath === undefined && !e2e)(`${suite.server} error pages — live integration`, () => {
     let stack: ErrorPageStack | undefined;
 
     beforeAll(async () => {
-      expect(socketPath).toBeTruthy();
+      if (socketPath === undefined)
+        throw new TypeError("LANDO_GUIDE_E2E=1 requires an answering Podman socket");
       stack = await startErrorPageStack({
         socketPath: socketPath ?? "",
         server: suite.server,
@@ -85,7 +100,18 @@ for (const suite of suites) {
       }, 30_000);
     }
 
-    if (suite.server === "static" || suite.server === "nginx") return;
+    registerWebDefaultsCases(suite.server, () => {
+      if (stack === undefined) throw new Error(`${suite.server} stack did not start`);
+      return stack;
+    });
+
+    if (
+      suite.server === "static" ||
+      suite.server === "nginx" ||
+      suite.server === "caddy" ||
+      suite.server === "apache-static"
+    )
+      return;
 
     test("PATH_INFO for /pathinfo.php/one/two is /one/two", async () => {
       if (stack === undefined) throw new Error(`${suite.server} stack did not start`);
@@ -109,6 +135,19 @@ for (const suite of suites) {
       expect(body).toMatch(/^PATH_INFO=$/m);
       expect(body).not.toMatch(/^PATH_INFO=\/.+/m);
     }, 30_000);
+
+    if (suite.server === "nginx-fpm-upload-dirs" || suite.server === "apache-upload-dirs") {
+      test("never executes PHP for hostile upload paths or uploaded handler overrides", async () => {
+        if (stack === undefined) throw new Error(`${suite.server} stack did not start`);
+        for (const path of uploadDirHostilePaths) {
+          const response = await stack.request(`${stack.baseUrl}${path}`, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(15_000),
+          });
+          expect(await response.text(), path).not.toContain(UPLOAD_EXECUTED);
+        }
+      }, 300_000);
+    }
 
     if (suite.server !== "nginx-fpm") return;
 

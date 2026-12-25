@@ -1,18 +1,15 @@
+import { expect, test } from "bun:test";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
-import { expect, test } from "bun:test";
-import { Cause, Effect, Exit, Option } from "effect";
-
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
-
-import { getLandofileReferencedFiles } from "@lando/landofile/load-expression-provenance";
+import { Cause, Effect, Exit, Option } from "effect";
 import { appPlanCachePath } from "../../src/cache/paths";
+import { referencedFilesOf } from "../provenance-support.ts";
 import {
   IMPORTED_PEM,
   PEM,
-  discover,
+  discoverCarrier,
   planDiscovered,
   planDiscoveredEffect,
   withApp,
@@ -44,7 +41,12 @@ test("plans discovered load and import CA expressions through AppPlanner", async
 
     // Then
     const service = plan.services[ServiceName.make("web")];
-    expect(service?.mounts.filter((mount) => String(mount.target).includes("lando-")).length).toBe(2);
+    // Each expression injects one CA file; the local root binds that the default HTTPS route adds are not CA inputs.
+    expect(
+      service?.mounts.filter((mount) =>
+        String(mount.target).startsWith("/usr/local/share/ca-certificates/lando-"),
+      ).length,
+    ).toBe(2);
     expect(service?.extensions["@lando/core/service-features"]).toBeDefined();
   });
 });
@@ -155,12 +157,10 @@ test("invalidates the app-plan cache when an included fragment reference changes
         join(appRoot, ".lando.yml"),
         ["name: trust-app", "includes:", "  - ./fragments/service.yml", ""].join("\n"),
       );
-      const landofile = await discover();
+      const landofile = await discoverCarrier();
 
       // Then
-      expect(getLandofileReferencedFiles(landofile)).toContainEqual(
-        expect.objectContaining({ absolutePath: pemPath }),
-      );
+      expect(referencedFilesOf(landofile)).toContainEqual(expect.objectContaining({ absolutePath: pemPath }));
 
       await planDiscovered({ appRoot, cacheRoot });
       const cachePath = appPlanCachePath(cacheRoot, "trust-app", appRoot);

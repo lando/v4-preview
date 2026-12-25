@@ -2,12 +2,13 @@
  * In-process plugin module for the bundled `recipe` config translator.
  *
  * Built by the private init pipeline and injected through
- * `ConfigTranslatorRegistryLayer.layerWith([module])`; not a separate workspace package.
+ * `ConfigTranslatorRegistryLayer.layerOf([module])`; not a separate workspace package.
  */
-import { Schema } from "effect";
 
+import { CORE_VERSION } from "@lando/engine/version";
 import { type LandoPluginModule, definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import {
   RECIPE_TRANSLATOR_ID,
@@ -23,7 +24,7 @@ export const makeRecipeTranslatorModule = (ports: RecipeConfigTranslatorPorts): 
   const translator = makeRecipeConfigTranslator(ports);
   const manifest = Schema.decodeSync(PluginManifest)({
     name: RECIPE_PLUGIN_NAME,
-    version: "0.0.0",
+    version: CORE_VERSION,
     api: 4,
     requires: { "@lando/core": "^4.0.0" },
     description: SUMMARY,

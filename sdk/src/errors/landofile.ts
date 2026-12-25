@@ -1,12 +1,21 @@
 import { Effect, Schema } from "effect";
 
+import { DuplicateMappingKey } from "../schema/duplicate-mapping-key.ts";
 import { LandofileLayer } from "../schema/landofile-reference.ts";
 import { ValidationIssue, ValidationIssuePath } from "../schema/validation-issue.ts";
 
 export class RouteInputError extends Schema.TaggedError<RouteInputError>()("RouteInputError", {
   message: Schema.String.annotate({ description: "Human-readable route input failure." }),
-  key: Schema.String.annotate({ description: "Authored route key path, including its array index." }),
+  path: ValidationIssuePath.annotate({
+    description: "Authored path of the conflicting route declaration, including its array index.",
+  }),
   file: Schema.optional(Schema.String).annotate({ description: "File containing the authored route." }),
+  otherPath: ValidationIssuePath.annotate({
+    description: "Authored path of the earlier route declaration that conflicts.",
+  }),
+  otherFile: Schema.optional(Schema.String).annotate({
+    description: "File containing the earlier conflicting route declaration.",
+  }),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
     description: "Action required to correct the route input.",
   }),
@@ -18,9 +27,7 @@ export class LandofileNotFoundError extends Schema.TaggedError<LandofileNotFound
     message: Schema.String,
     cwd: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
-      Schema.withConstructorDefault(
-        Effect.succeed("Run `lando init --full --name=<name>` to scaffold an app."),
-      ),
+      Schema.withConstructorDefault(Effect.succeed("Run `lando init --name=<name>` to scaffold an app.")),
     ),
   },
 ) {}
@@ -28,8 +35,20 @@ export class LandofileNotFoundError extends Schema.TaggedError<LandofileNotFound
 export class LandofileParseError extends Schema.TaggedError<LandofileParseError>()("LandofileParseError", {
   message: Schema.String,
   filePath: Schema.String,
+  sourcePath: Schema.optional(ValidationIssuePath).annotate({
+    description: "Authored destination of a failed load expression.",
+  }),
+  sourceFile: Schema.optional(Schema.String).annotate({
+    description: "Document declaring a failed eager expression, when different from its referenced file.",
+  }),
+  layer: Schema.optional(LandofileLayer).annotate({
+    description: "Declaring Landofile layer of a failed source parse or load expression.",
+  }),
   line: Schema.UndefinedOr(Schema.Number),
   column: Schema.UndefinedOr(Schema.Number),
+  duplicateKey: Schema.optionalKey(DuplicateMappingKey).annotate({
+    description: "Both keys' positions when a YAML mapping repeats a key.",
+  }),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   cause: Schema.optional(Schema.Unknown),
 }) {}
@@ -98,6 +117,12 @@ export class LandofileExpressionEvalError extends Schema.TaggedError<LandofileEx
     message: Schema.String,
     filePath: Schema.optional(Schema.String),
     expression: Schema.optional(Schema.String),
+    missingValue: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+      description: "The missing expression reference as authored, or null when it cannot be named.",
+    }),
+    missingInput: Schema.optional(Schema.String).annotate({
+      description: "The omitted invocation input, or its scope for a computed key.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     cause: Schema.optional(Schema.Unknown),
   },
@@ -106,6 +131,8 @@ export class LandofileExpressionEvalError extends Schema.TaggedError<LandofileEx
 export class LandofileLoadOutsideRootError extends Schema.TaggedError<LandofileLoadOutsideRootError>()(
   "LandofileLoadOutsideRootError",
   {
+    path: Schema.optional(ValidationIssuePath).annotate({ description: "Authored expression destination." }),
+    layer: Schema.optional(LandofileLayer).annotate({ description: "Layer declaring the expression." }),
     message: Schema.String.annotate({ description: "Human-readable outside-root failure message." }),
     sourcePath: Schema.String.annotate({
       description: "Landofile or fragment containing the expression.",
@@ -122,6 +149,8 @@ export class LandofileLoadOutsideRootError extends Schema.TaggedError<LandofileL
 export class LandofileLoadLimitError extends Schema.TaggedError<LandofileLoadLimitError>()(
   "LandofileLoadLimitError",
   {
+    path: Schema.optional(ValidationIssuePath).annotate({ description: "Authored expression destination." }),
+    layer: Schema.optional(LandofileLayer).annotate({ description: "Layer declaring the expression." }),
     message: Schema.String.annotate({
       description: "Human-readable Landofile load-limit failure message.",
     }),
@@ -173,6 +202,10 @@ export class LandofileValidationError extends Schema.TaggedError<LandofileValida
     file: Schema.String,
     cause: Schema.optional(Schema.Unknown),
     issues: Schema.Array(ValidationIssue),
+    context: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+      description:
+        "Machine-readable identifiers from an underlying configuration failure, excluding arbitrary values and native causes.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
       description: "Action required to correct the authored configuration.",
     }),
@@ -245,6 +278,45 @@ export class LandofileWriteValidationError extends Schema.TaggedError<LandofileW
 ) {}
 
 /**
+ * A config write (`app config`, `meta config`, or `meta global config` `set`/`unset`/`edit`)
+ * found its file changed after it was read and published nothing. Another writer's change
+ * stays in place; `remediation` says how to apply this change to the current file. An `edit`
+ * whose changes overlap the other writer's keeps the edited buffer at `recoveryFile`; when the
+ * merged text failed validation instead, `issues` names what was wrong with it.
+ */
+export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConflictError>()(
+  "ConfigWriteConflictError",
+  {
+    message: Schema.String,
+    file: Schema.String,
+    recoveryFile: Schema.optional(Schema.String),
+    issues: Schema.optional(Schema.Array(ValidationIssue)),
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+/** The project has covered host authority that the user has not approved. */
+export class HostApprovalRequiredError extends Schema.TaggedError<HostApprovalRequiredError>()(
+  "HostApprovalRequiredError",
+  {
+    appRoot: Schema.String.annotate({ description: "Canonical root of the project requesting host access." }),
+    items: Schema.NonEmptyArray(
+      Schema.Struct({
+        kind: Schema.String,
+        file: Schema.String,
+        path: ValidationIssuePath,
+        detail: Schema.optionalKey(Schema.String).annotate({
+          description:
+            "What the item reaches when its location alone does not show it, such as a host path or a link's target.",
+        }),
+      }),
+    ).annotate({ description: "Locations requiring approval, without command bodies or secrets." }),
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  },
+) {}
+
+/**
  * Programmatic `.lando.ts` Landofile violated the loader's sandbox policy
  * (forbidden module import, host shell-out, network fetch, or filesystem
  * access outside the app root).
@@ -300,7 +372,13 @@ export class LandofileIncludeError extends Schema.TaggedError<LandofileIncludeEr
       "cycle",
       "max-depth",
       "subpath-invalid",
-    ]),
+      "auth",
+      "missing-executable",
+      "offline-miss",
+    ]).annotate({
+      description:
+        "Failure class. offline-miss means the include cache does not hold the source and this load may not fetch it.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     path: Schema.optional(ValidationIssuePath).annotate({
       description: "The failing include entry, as a path into the document that declares it.",

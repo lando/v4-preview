@@ -1,0 +1,6 @@
+services:
+  appserver:
+    schedule:
+      - name: "{{ env.SCHEDULE_JOB }}"
+        every: "@daily"
+        run: "echo templated"

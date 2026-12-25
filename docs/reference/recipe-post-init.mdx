@@ -1,0 +1,35 @@
+---
+title: Recipe post-init commands
+description: Canonical commands authorized after recipe scaffolding.
+---
+
+# Choose an authorized post-init command
+
+Recipe command actions accept only the canonical ids below. Aliases and host executable names are rejected during manifest validation and again at execution. Recipe-authored `runs` entries cannot extend this list.
+
+| Canonical command | Additional requirement |
+| --- | --- |
+| `app:config:translate` | Successful scaffold commit. |
+| `app:start` | Explicit affirmative answer; never starts by default. |
+
+## Start opt-in
+
+For `app:start`, use a direct answer guard such as `when: "{{ options.start }}"`. A matching recipe prompt must be `confirm` with a false or omitted default. An explicit answer such as `--answer start=true` can only satisfy that declared matching prompt. Only boolean `true` or the CLI answer string `true` opts in; missing and negative answers skip the action.
+
+```yaml
+prompts:
+  - name: start
+    type: confirm
+    message: Start the app now?
+    default: false
+postInit:
+  - type: command
+    cmd: app:start
+    when: "{{ options.start }}"
+```
+
+## Conditions and execution
+
+Other actions may use bounded pure boolean expressions over `options`. Conditions cannot read host, environment, filesystem, or secret scopes. Invalid conditions fail closed. Canonical commands run through Lando from the scaffold destination, not through the host-tool `runs` policy. Public `lando start` flags are unchanged.
+
+Post-init executes after commit. A later action failure does not roll back committed files or earlier external effects. `gitInit` remains unsupported; run `git init` separately when needed.

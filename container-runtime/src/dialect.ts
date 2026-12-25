@@ -26,9 +26,20 @@ export interface PullDialect {
 
 export type EngineDialect = "libpod" | "docker";
 
+/** The `HostConfig.LogConfig` of a container create request. */
+export interface ContainerLogConfig {
+  readonly Type?: string;
+  readonly Config: Readonly<Record<string, string>>;
+}
+
 export interface LifecycleDialect {
   readonly engine: EngineDialect;
   readonly wait: WaitDialect;
+  /**
+   * Log storage for a service container whose plan authors no `logging`: about 30 MB, so a
+   * service that logs heavily cannot fill the disk. Authored `logging` replaces it whole.
+   */
+  readonly defaultLogConfig: ContainerLogConfig;
   /**
    * How service containers join the shared Lando network.
    *
@@ -104,6 +115,62 @@ const objectString = (value: unknown, key: "error" | "message"): string | undefi
   return typeof candidate === "string" && candidate.length > 0 ? candidate : undefined;
 };
 
+const registryDigest = (value: unknown): string | undefined =>
+  typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9_+.-]*:[a-zA-Z0-9=_-]+$/.test(value) ? value : undefined;
+
+const normalizeImageRepo = (repo: string): string => {
+  const slash = repo.indexOf("/");
+  if (slash === -1) return `docker.io/library/${repo}`;
+  const first = repo.slice(0, slash);
+  if (first === "docker.io" || first === "index.docker.io") {
+    const name = repo.slice(slash + 1);
+    return `docker.io/${name.includes("/") ? name : `library/${name}`}`;
+  }
+  if (first.includes(".") || first.includes(":") || first === "localhost") return repo;
+  return `docker.io/${repo}`;
+};
+
+const reposMatch = (requested: string, candidate: string): boolean =>
+  normalizeImageRepo(requested) === normalizeImageRepo(candidate);
+
+const digestForRequestedRepo = (entries: readonly unknown[], reference: string): string | undefined => {
+  const requested = parseImageReference(reference).fromImage;
+  const digests = entries.flatMap((entry) => {
+    if (typeof entry !== "string") return [];
+    const match = /^([^@\s]+)@([a-zA-Z][a-zA-Z0-9_+.-]*:[a-zA-Z0-9=_-]+)$/.exec(entry);
+    if (match?.[1] === undefined || match[2] === undefined) return [];
+    const candidate = parseImageReference(match[1]).fromImage;
+    return reposMatch(requested, candidate) ? [match[2]] : [];
+  });
+  const pinned = reference.includes("@") ? reference.slice(reference.lastIndexOf("@") + 1) : undefined;
+  return pinned !== undefined && digests.includes(pinned) ? pinned : digests[0];
+};
+
+/** Registry digest for the requested repo. Local image ids are not registry digests. */
+export const decodeImageInspectDigest = (json: unknown, reference: string): string | undefined => {
+  if (typeof json !== "object" || json === null) return undefined;
+  if ("RepoDigests" in json && Array.isArray(json.RepoDigests)) {
+    const fromRepo = digestForRequestedRepo(json.RepoDigests, reference);
+    if (fromRepo !== undefined) return fromRepo;
+    if (json.RepoDigests.length > 0 && "Digest" in json) return registryDigest(json.Digest);
+  }
+  return undefined;
+};
+
+/** Accept only a finite integer exit code (rejects NaN, floats, and sentinel negatives). */
+const decodeValidExitCode = (value: unknown): number | undefined => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return undefined;
+  return value;
+};
+
+/**
+ * Docker wait body is `{ StatusCode, Error? }`. Moby can return both under HTTP 200; a non-null
+ * Error means the StatusCode is not trustworthy process evidence.
+ * @see https://github.com/moby/moby/blob/v28.5.2/api/server/router/container/container_routes.go
+ */
+const dockerWaitHasError = (json: object): boolean =>
+  "Error" in json && json.Error !== null && json.Error !== undefined;
+
 export const dockerWaitDialect: WaitDialect = {
   request: (containerName, signal) => ({
     method: "POST",
@@ -111,8 +178,11 @@ export const dockerWaitDialect: WaitDialect = {
     ...(signal === undefined ? {} : { signal }),
   }),
   decodeExitCode: (json) => {
-    if (typeof json !== "object" || json === null || !("StatusCode" in json)) return undefined;
-    return typeof json.StatusCode === "number" ? json.StatusCode : undefined;
+    if (typeof json !== "object" || json === null) return undefined;
+    // Reject Error before accepting StatusCode (Moby may send both under 200).
+    if (dockerWaitHasError(json)) return undefined;
+    if (!("StatusCode" in json)) return undefined;
+    return decodeValidExitCode(json.StatusCode);
   },
 };
 
@@ -122,12 +192,15 @@ export const libpodWaitDialect: WaitDialect = {
     path: `/libpod/containers/${encodeURIComponent(containerName)}/wait`,
     ...(signal === undefined ? {} : { signal }),
   }),
-  decodeExitCode: (json) => (typeof json === "number" ? json : undefined),
+  decodeExitCode: (json) => decodeValidExitCode(json),
 };
 
 export const libpodLifecycleDialect: LifecycleDialect = {
   engine: "libpod",
   wait: libpodWaitDialect,
+  // The pinned Podman 6.0.1 starts the log file over at `max-size`, so one file holds the
+  // whole budget. Name the file driver because journald's limits are journal-wide.
+  defaultLogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
   sharedNetworkAttachment: "create-body",
   volumePrune: { enabled: true },
 };
@@ -135,19 +208,10 @@ export const libpodLifecycleDialect: LifecycleDialect = {
 export const dockerLifecycleDialect: LifecycleDialect = {
   engine: "docker",
   wait: dockerWaitDialect,
+  // Docker checks log options against the driver, so the driver is named. `json-file` rotates
+  // only when a create request asks: three files of 10 MB.
+  defaultLogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
   sharedNetworkAttachment: "connect-after-create",
-};
-
-const decodeDigest = (json: unknown, reference: string): string | undefined => {
-  if (typeof json !== "object" || json === null || !("RepoDigests" in json)) return undefined;
-  if (!Array.isArray(json.RepoDigests)) return undefined;
-  const digests = json.RepoDigests.flatMap((entry: unknown) => {
-    if (typeof entry !== "string") return [];
-    const match = /^[^@\s]+@([a-zA-Z][a-zA-Z0-9_+.-]*:[a-zA-Z0-9=_-]+)$/.exec(entry);
-    return match?.[1] === undefined ? [] : [match[1]];
-  });
-  const requested = reference.includes("@") ? reference.slice(reference.lastIndexOf("@") + 1) : undefined;
-  return requested !== undefined && digests.includes(requested) ? requested : digests[0];
 };
 
 export const dockerPullDialect: PullDialect = {
@@ -172,7 +236,7 @@ export const dockerPullDialect: PullDialect = {
       method: "GET",
       path: `/images/${encodeURIComponent(reference)}/json`,
     }),
-    decodeDigest,
+    decodeDigest: decodeImageInspectDigest,
   },
 };
 
@@ -190,6 +254,6 @@ export const libpodPullDialect: PullDialect = {
       method: "GET",
       path: `/libpod/images/${encodeURIComponent(reference)}/json`,
     }),
-    decodeDigest,
+    decodeDigest: decodeImageInspectDigest,
   },
 };

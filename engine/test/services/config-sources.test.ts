@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { acquireColdConfig, makeLandoPaths } from "@lando/paths";
 import {
   type ConfigLayer,
   type ConfigSourceInputs,
@@ -10,12 +10,19 @@ import {
 } from "@lando/paths/config-sources";
 import type { ConfigError } from "@lando/sdk/errors";
 import { ConfigService } from "@lando/sdk/services";
-import { Result } from "effect";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { decodeGlobalConfigSources } from "../../src/config/global-config.ts";
 import { layerWith } from "../../src/services/config.ts";
 
-const loadGlobalConfigSync = (inputs: ConfigSourceInputs) =>
+test("ConfigService with user sources disabled ignores a captured user file", () => {
+  const inputs = fixture();
+  writeFileSync(join(inputs.rootOverrides?.userConfRoot ?? "", "config.yml"), "router:\n  httpPort: 8111\n");
+  const { coldConfig } = acquireColdConfig(inputs);
+  const config = loadGlobalConfigSync({ ...inputs, sources: { user: false, env: true }, coldConfig });
+  expect(config.router?.httpPort).toBeUndefined();
+});
+
+const loadGlobalConfigSync = (inputs: Parameters<typeof layerWith>[0]) =>
   Effect.runSync(
     Effect.flatMap(ConfigService, (service) => service.load).pipe(Effect.provide(layerWith(inputs))),
   );
@@ -60,11 +67,31 @@ test("attributes httpsPort to the file when env changes only httpPort", () => {
 
 test("attributes literal dotted keys without splitting them", () => {
   // Given a host-authored label map with a dotted key and invalid value.
-  const stack: readonly ConfigLayer[] = [{ layer: "host", tree: { appLabels: { "com.example.owner": 42 } } }];
+  const stack: readonly ConfigLayer[] = [
+    { layer: "host", tree: { serviceDefaults: { labels: { "com.example.owner": 42 } } } },
+  ];
   // When decoding the source stack.
   const error = failure(stack);
   // Then both logical path and physical source preserve the key as one segment.
-  expect(error.issues?.[0]?.source).toEqual({ layer: "host", path: ["appLabels", "com.example.owner"] });
+  expect(error.issues?.[0]?.source).toEqual({
+    layer: "host",
+    path: ["serviceDefaults", "labels", "com.example.owner"],
+  });
+});
+
+test("control-character warnings direct an embedding host to correct its runtime config", () => {
+  const inputs = { ...fixture(), host: { userDataRoot: "/tmp/host\u0009warning-canary" } };
+  const result = decodeGlobalConfigSources(readGlobalConfigSources(inputs), { excessKeys: "warn" });
+
+  if (Result.isFailure(result)) throw result.failure;
+  expect(result.success.warnings).toEqual([
+    expect.objectContaining({
+      code: "LANDO_CONFIG_CONTROL_CHARACTER",
+      context: { path: "userDataRoot", layer: "host" },
+      remediation: expect.stringContaining("host runtime configuration"),
+    }),
+  ]);
+  expect(JSON.stringify(result.success.warnings)).not.toMatch(/YAML|single quotes|warning-canary/u);
 });
 
 test("missing fields inherit their nearest authored ancestor source path", () => {
@@ -79,14 +106,20 @@ test("missing fields inherit their nearest authored ancestor source path", () =>
   expect(missing?.source).toEqual({ layer: "host", path: ["hostEvents", "post-start", 0] });
 });
 
-test("whole appEnv replacement discards invalid file entries and their origins", () => {
+test("whole serviceDefaults.environment replacement discards invalid file entries and their origins", () => {
   // Given an invalid file map and a valid, disjoint environment replacement.
   const input = fixture();
-  writeFileSync(join(input.rootOverrides?.userConfRoot ?? "", "config.yml"), "appEnv:\n  OLD: 42\n");
+  writeFileSync(
+    join(input.rootOverrides?.userConfRoot ?? "", "config.yml"),
+    "serviceDefaults:\n  environment:\n    OLD: 42\n",
+  );
   // When loading the effective configuration.
-  const config = loadGlobalConfigSync({ ...input, env: { LANDO_APP_ENV: '{"NEW":"valid"}' } });
+  const config = loadGlobalConfigSync({
+    ...input,
+    env: { LANDO_SERVICE_DEFAULTS_ENVIRONMENT: '{"NEW":"valid"}' },
+  });
   // Then the invalid removed entry cannot fail validation or survive the merge.
-  expect(config.appEnv).toEqual({ NEW: "valid" });
+  expect(config.serviceDefaults?.environment).toEqual({ NEW: "valid" });
 });
 
 test.each(["config.yml", "config.d/broken.yml"])(
@@ -113,9 +146,14 @@ test("strict mode rejects excess keys while normal loading warns with a typo sug
   // When decoding under both policies.
   const soft = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
   const strict = failure(stack, "error");
-  // Then load is usable with warnings, while validation preserves the typo and repair suggestions.
+  // Then load is usable with a coded warning naming the file and key, while validation keeps the typo.
   expect(Result.isSuccess(soft) && soft.success.warnings).toEqual([
-    'Unknown config.yml key "renderre". Did you mean "renderer"?',
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown config.yml key "renderre".',
+      remediation: 'Did you mean "renderer"?',
+      context: { path: "renderre", file: "/config.yml" },
+    },
   ]);
   expect(strict.issues?.[0]?.suggestion).toContain('Did you mean "renderer"?');
   expect(strict.issues?.[0]?.source).toEqual({
@@ -123,6 +161,37 @@ test("strict mode rejects excess keys while normal loading warns with a typo sug
     file: "/config.yml",
     path: ["renderre"],
   });
+});
+
+test("keeps a drop-in finding distinct from config.yml and omits remediation without a suggestion", () => {
+  // Given one misspelling in the main file and one unknown key in a drop-in.
+  const main = "/home/dev/.config/lando/config.yml";
+  const dropIn = "/home/dev/.config/lando/config.d/10-team.yml";
+  const stack: readonly ConfigLayer[] = [
+    { layer: "config-file", file: main, tree: { renderre: "plain" } },
+    { layer: "config-drop-in", file: dropIn, tree: { zzzUnknown: "value" } },
+  ];
+  // When loading under the warning policy.
+  const decoded = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
+  expect(Result.isSuccess(decoded)).toBe(true);
+  if (Result.isFailure(decoded)) throw decoded.failure;
+  // Then each finding names its own file, and the suggestion-less one carries no remediation.
+  expect(decoded.success.warnings).toHaveLength(2);
+  expect(decoded.success.warnings).toEqual(
+    expect.arrayContaining([
+      {
+        code: "LANDO_CONFIG_UNKNOWN_KEY",
+        message: 'Unknown config.yml key "renderre".',
+        remediation: 'Did you mean "renderer"?',
+        context: { path: "renderre", file: main },
+      },
+      {
+        code: "LANDO_CONFIG_UNKNOWN_KEY",
+        message: `Unknown ${dropIn} key "zzzUnknown".`,
+        context: { path: "zzzUnknown", file: dropIn },
+      },
+    ]),
+  );
 });
 
 test("strict-only agentEnv policy keeps load permissive and attributes each exact-name issue", () => {
@@ -153,8 +222,17 @@ test("load warns on nested excess keys even without a close spelling", () => {
   if (Result.isFailure(decoded)) throw decoded.failure;
   expect(decoded.success.config.router?.httpPort).toBe(8081);
   expect(decoded.success.warnings).toEqual([
-    'Unknown host key "router.httpPrt". Did you mean "httpPort"?',
-    'Unknown host key "router.notASetting".',
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown host key "router.httpPrt".',
+      remediation: 'Did you mean "httpPort"?',
+      context: { path: "router.httpPrt", layer: "host" },
+    },
+    {
+      code: "LANDO_CONFIG_UNKNOWN_KEY",
+      message: 'Unknown host key "router.notASetting".',
+      context: { path: "router.notASetting", layer: "host" },
+    },
   ]);
 });
 

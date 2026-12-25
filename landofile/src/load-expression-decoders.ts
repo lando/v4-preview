@@ -128,9 +128,27 @@ const inferredDecoder = (path: string): string => {
   return "text";
 };
 
+/** The helpers a whole `load()` or `import()` value runs with, beyond the pure ones. */
+export const LANDOFILE_LOAD_HELPER_NAMES = [
+  "load",
+  "import",
+  "text",
+  "bytes",
+  "json",
+  "yaml",
+  "fromYaml",
+  "fromToml",
+  "json5",
+  "fromJson5",
+  "jsonc",
+  "fromJsonc",
+  "jsonl",
+  "fromJsonl",
+] as const;
+
 export const makeLandofileLoadHelperOverrides = (
   session: LandofileFileSession,
-): Readonly<Record<string, ExpressionHelperOverride>> => ({
+): Readonly<Record<(typeof LANDOFILE_LOAD_HELPER_NAMES)[number], ExpressionHelperOverride>> => ({
   load: (args) => {
     const authoredPath = String(args[0]);
     const ref = session.load(authoredPath);

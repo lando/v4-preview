@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { DateTime, Effect } from "effect";
-
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-
+import { ProviderConfigError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderId, type ServicePlan } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
 import { dockerPullDialect, libpodPullDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { ensureImage, makeEnsureImage, serviceImagePlatform } from "../src/image-ensure.ts";
@@ -19,27 +18,13 @@ const podmanCtx = {
   env: {},
 } as const;
 
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
-  source: "container-runtime/image-ensure.test.ts",
-  runtime: 4 as const,
-};
-
-const service = (compose?: Record<string, unknown>): ServicePlan => ({
-  name: ServiceName.make("web"),
-  type: "test",
-  provider: ProviderId.make("docker"),
-  primary: true,
-  artifact: { kind: "ref", ref: "nginx:1.27" },
-  environment: {},
-  mounts: [],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: compose === undefined ? {} : { compose },
-});
+const service = (compose?: Record<string, unknown>): ServicePlan =>
+  makeServicePlanFixture({
+    type: "test",
+    provider: ProviderId.make("docker"),
+    artifact: { kind: "ref", ref: "nginx:1.27" },
+    extensions: compose === undefined ? {} : { compose },
+  });
 
 const inspectBody = (input: {
   readonly os?: string;
@@ -243,6 +228,59 @@ describe("ensureImage", () => {
     expect(fake.requests.every((request) => request.method !== "POST")).toBe(true);
   });
 
+  test("rejects malformed references locally before inspecting the engine API (#3665)", async () => {
+    const fake = makeApi({ inspectStatus: 200 });
+
+    const failure = await Effect.runPromise(
+      ensureImage(fake.api, "busybox:$BB_TAG", {
+        ctx: podmanCtx,
+        dialect: libpodPullDialect,
+      }).pipe(Effect.flip),
+    );
+
+    expect(failure).toBeInstanceOf(ProviderConfigError);
+    expect(failure.remediation).not.toContain("lando doctor");
+    expect(failure.remediation).toContain("image reference");
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("classifies pre-pull inspect reference-format refusals as ProviderConfigError while keeping unrelated HTTP 400 generic (#3665)", async () => {
+    const refFailure = await Effect.runPromise(
+      ensureImage(
+        makeApi({
+          inspectStatus: 400,
+          inspectBody: '{"message":"invalid reference format"}',
+        }).api,
+        "busybox:1.36",
+        {
+          ctx: podmanCtx,
+          dialect: libpodPullDialect,
+        },
+      ).pipe(Effect.flip),
+    );
+
+    expect(refFailure).toBeInstanceOf(ProviderConfigError);
+    expect(refFailure.remediation).not.toContain("lando doctor");
+    expect(refFailure.remediation).toContain("image reference");
+
+    const other400Failure = await Effect.runPromise(
+      ensureImage(
+        makeApi({
+          inspectStatus: 400,
+          inspectBody: '{"message":"unsupported inspect option"}',
+        }).api,
+        "busybox:1.36",
+        {
+          ctx: podmanCtx,
+          dialect: libpodPullDialect,
+        },
+      ).pipe(Effect.flip),
+    );
+
+    expect(other400Failure).toBeInstanceOf(ProviderUnavailableError);
+    expect(other400Failure.remediation).toBe(podmanCtx.remediation);
+  });
+
   test("fails closed on an unparseable platform pin instead of keeping the local tag", async () => {
     const fake = makeApi({
       inspectBody: inspectBody({
@@ -330,5 +368,118 @@ describe("ensureImage", () => {
 
     expect(pinned.requests[1]?.path).toContain("platform=linux%2Farm64");
     expect(buildOnly.requests[1]?.path).toBe("/images/create?fromImage=nginx&tag=1.27");
+  });
+
+  test.each([
+    ["a missing image", { inspectStatus: 404 }, false, undefined],
+    ["a forced retry after a missing-image create", { inspectStatus: 404 }, true, undefined],
+    [
+      "a registry image for the wrong platform",
+      {
+        inspectBody: inspectBody({ os: "linux", architecture: "amd64", repoDigests: ["nginx@sha256:test"] }),
+      },
+      false,
+      "linux/arm64",
+    ],
+  ] as const)("pull_policy never fails without pulling for %s", async (_label, api, force, platform) => {
+    // Given
+    const fake = makeApi(api);
+    const neverService = {
+      ...service(platform === undefined ? undefined : { platform }),
+      pullPolicy: "never" as const,
+    };
+
+    // When
+    const error = await Effect.runPromise(
+      Effect.flip(
+        makeEnsureImage(fake.api, { ctx: dockerCtx, dialect: dockerPullDialect })({
+          service: neverService,
+          ref: "nginx:1.27",
+          force,
+        }),
+      ),
+    );
+
+    // Then
+    expect(error).toBeInstanceOf(ProviderUnavailableError);
+    expect(error.message).toContain("pull_policy: never");
+    expect(error.remediation).toContain("remove pull_policy: never");
+    expect(fake.requests.filter((request) => request.method === "POST")).toEqual([]);
+  });
+
+  test("pull_policy never accepts a local image on a forced retry without pulling", async () => {
+    // Given
+    const fake = makeApi({});
+
+    // When
+    await Effect.runPromise(
+      makeEnsureImage(fake.api, { ctx: dockerCtx, dialect: dockerPullDialect })({
+        service: { ...service(), pullPolicy: "never" as const },
+        ref: "nginx:1.27",
+        force: true,
+      }),
+    );
+
+    // Then
+    expect(fake.requests.map((request) => request.method)).toEqual(["GET"]);
+  });
+});
+
+describe("ensureImage for a Lando-built image", () => {
+  const producedService = (compose?: Record<string, unknown>): ServicePlan =>
+    makeServicePlanFixture({
+      ...service(compose),
+      artifact: { kind: "ref", ref: "lando-build-docker-web-key", origin: "build" },
+    });
+
+  test.each([
+    ["a missing image", { inspectStatus: 404 }, false, undefined],
+    ["a forced retry after a missing-image create", { inspectStatus: 404 }, true, undefined],
+    [
+      "an image for the wrong platform even when its base left RepoDigests",
+      {
+        inspectBody: inspectBody({ os: "linux", architecture: "amd64", repoDigests: ["nginx@sha256:base"] }),
+      },
+      false,
+      "linux/arm64",
+    ],
+  ] as const)("never contacts a registry for %s", async (_label, api, force, platform) => {
+    // Given
+    const fake = makeApi(api);
+
+    // When
+    const error = await Effect.runPromise(
+      Effect.flip(
+        makeEnsureImage(fake.api, { ctx: dockerCtx, dialect: dockerPullDialect })({
+          service: producedService(platform === undefined ? undefined : { platform }),
+          ref: "lando-build-docker-web-key",
+          force,
+        }),
+      ),
+    );
+
+    // Then
+    expect(error).toBeInstanceOf(ProviderUnavailableError);
+    expect(error.message).toContain("lando-build-docker-web-key");
+    expect(error.message).toContain("web");
+    expect(error.remediation).toBe("Run `lando rebuild -s web` to build it again.");
+    expect(fake.requests.filter((request) => request.method === "POST")).toEqual([]);
+  });
+
+  test("accepts a present image on a forced retry without pulling", async () => {
+    // Given
+    const fake = makeApi({});
+
+    // When
+    await Effect.runPromise(
+      makeEnsureImage(fake.api, { ctx: dockerCtx, dialect: dockerPullDialect })({
+        service: producedService(),
+        ref: "lando-build-docker-web-key",
+        force: true,
+      }),
+    );
+
+    // Then
+    expect(fake.requests.map((request) => request.method)).toEqual(["GET"]);
   });
 });

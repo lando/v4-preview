@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
 import * as parser from "../../src/parser.ts";
-import { getSourceDocuments } from "../../src/pipeline/source-table.ts";
 import { prepareLandofileSource, resolveLandofileSourceExpressions } from "../../src/source.ts";
 
 test("prepares the retained authored snapshot without rereading the changed source", async () => {
@@ -13,27 +12,28 @@ test("prepares the retained authored snapshot without rereading the changed sour
   try {
     // Given
     const file = join(root, ".lando.yml");
-    const content = "name: snapshot\nservices:\n  web:\n    working_dir: /original\n    primary: wrong\n";
+    const content = "name: snapshot\nservices:\n  web:\n    working_dir: /original\n    init: wrong\n";
     await Bun.write(file, content);
     const acquired = await Effect.runPromise(prepareLandofileSource(file));
     await Bun.write(file, "name: replaced\n");
     // When
     const prepared = await Effect.runPromise(resolveLandofileSourceExpressions(acquired));
     // Then
-    expect(prepared.value).toMatchObject({
+    expect(prepared.value.value).toMatchObject({
       name: "snapshot",
-      services: { web: { workingDirectory: "/original", primary: "wrong" } },
+      services: { web: { working_dir: "/original", init: "wrong" } },
     });
-    expect(getSourceDocuments(prepared.value)).toEqual([
+    expect(prepared.value.provenance.documents).toEqual([
       {
         file,
         form: "yaml",
         layer: "canonical",
         content,
-        digest: sha256Hex(content),
+        digest: acquired.digest,
         document: acquired.value,
       },
     ]);
+    expect(acquired.digest).toBe<string>(sha256Hex(content));
     expect(acquired.value).toMatchObject({ services: { web: { working_dir: "/original" } } });
   } finally {
     await rm(root, { recursive: true, force: true });

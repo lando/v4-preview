@@ -1,18 +1,27 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AgentSocketBridgeInput, AppId, PortNumber } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { type MachineSshBridgeHost, makeMachineSshBridge } from "../src/podman/machine-ssh-bridge.ts";
+import {
+  type MachineSshBridgeHost,
+  findSshClient,
+  makeMachineSshBridge,
+} from "../src/podman/machine-ssh-bridge.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
   for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-const fixture = async (sshBinary: "ssh" | "ssh.exe" = "ssh", readyError?: Error, cleanupFails = false) => {
+const fixture = async (
+  sshBinary: "ssh" | "ssh.exe" = "ssh",
+  readyError?: Error,
+  cleanupFails = false,
+  exitControl?: { resolve: (code: number) => void; promise: Promise<number> },
+) => {
   const stateDir = await mkdtemp(join(tmpdir(), "lando-agent-bridge-"));
   directories.push(stateDir);
   const calls: Array<{ readonly command: string; readonly args: readonly string[] }> = [];
@@ -44,6 +53,7 @@ const fixture = async (sshBinary: "ssh" | "ssh.exe" = "ssh", readyError?: Error,
       calls.push({ command, args });
       events.push("start");
       return {
+        exited: exitControl?.promise ?? Promise.resolve(0),
         waitReady: async () => {
           if (readyError !== undefined) throw readyError;
           events.push("ready");
@@ -57,6 +67,7 @@ const fixture = async (sshBinary: "ssh" | "ssh.exe" = "ssh", readyError?: Error,
   return {
     calls,
     events,
+    stateDir,
     bridge: makeMachineSshBridge({
       podmanBin: "podman",
       machineName: "test-machine",
@@ -78,6 +89,20 @@ const input = {
 } satisfies AgentSocketBridgeInput;
 const directory = (session: string) =>
   `/home/user/.local/share/lando/agent-socket/${createHash("sha256").update(`my-app/${session}`).digest("hex").slice(0, 32)}`;
+
+test.skipIf(process.platform === "win32")(
+  "agent socket bridge keeps its known-hosts folder private",
+  async () => {
+    const f = await fixture();
+    const umask = process.umask(0o002);
+    try {
+      await Effect.runPromise(Effect.scoped(f.bridge.openAgentSocketBridge(input)));
+    } finally {
+      process.umask(umask);
+    }
+    expect((await stat(join(f.stateDir, "host-proxy"))).mode & 0o777).toBe(0o700);
+  },
+);
 
 test("agent socket bridge reverse-forwards a unix upstream into a session-unique guest directory", async () => {
   // Given: a machine with a host Unix agent and two independent sessions.
@@ -171,4 +196,52 @@ test("a failed cleanup does not hide why the reverse forward failed", async () =
     expect(cause).toBeInstanceOf(AggregateError);
     if (cause instanceof AggregateError) expect(cause.errors[0]).toBe(readyError);
   }
+});
+
+test("host-proxy bridge threads child.exited for liveness observation", async () => {
+  // Given: a fake reverse-forward child whose exit is under test control.
+  const pending = Promise.withResolvers<number>();
+  const f = await fixture("ssh", undefined, false, pending);
+  // When: the host-proxy bridge opens inside a retained scope.
+  const handle = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const opened = yield* f.bridge.openHostProxyBridge({
+          appId: AppId.make("my-app"),
+          sessionId: "bridge-live",
+          loopbackUrl: "http://127.0.0.1:49160",
+        });
+        // Then: callers receive the real exit promise, not a synthetic ready handle.
+        expect(opened.socketPath).toContain("/host-proxy/");
+        const raced = yield* Effect.promise(() =>
+          Promise.race([
+            opened.exited.then((code) => ({ _tag: "exited" as const, code })),
+            Promise.resolve({ _tag: "pending" as const }),
+          ]),
+        );
+        expect(raced).toEqual({ _tag: "pending" });
+        pending.resolve(42);
+        expect(yield* Effect.promise(() => opened.exited)).toBe(42);
+        return opened.socketPath;
+      }),
+    ),
+  );
+  expect(handle).toContain("host-proxy.sock");
+  expect(f.events).toContain("close");
+});
+
+test("prefers the SSH client Windows ships over the one Git Bash puts first on PATH", async () => {
+  // Given a Windows directory and a PATH that both offer ssh.exe
+  const root = await mkdtemp(join(tmpdir(), "lando-ssh-client-"));
+  directories.push(root);
+  const windows = join(root, "Windows", "System32", "OpenSSH");
+  const git = join(root, "Git", "usr", "bin");
+  for (const dir of [windows, git]) await mkdir(dir, { recursive: true });
+  await writeFile(join(git, "ssh.exe"), "", { mode: 0o755 });
+  const env = { SystemRoot: join(root, "Windows"), PATH: git };
+
+  // Then PATH is used only until the Windows client is installed
+  expect(findSshClient("ssh.exe", env)).toBe(join(git, "ssh.exe"));
+  await writeFile(join(windows, "ssh.exe"), "", { mode: 0o755 });
+  expect(findSshClient("ssh.exe", env)).toBe(join(windows, "ssh.exe"));
 });

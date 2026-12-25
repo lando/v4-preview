@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-
-import { DateTime, Effect, Schema, Stream } from "effect";
-
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   DatasetApplyError,
   DatasetBindingError,
@@ -14,7 +12,7 @@ import {
   SnapshotNotFoundError,
 } from "@lando/sdk/errors";
 import type {
-  AppPlan,
+  AppPlanBase,
   CommandSpec,
   DataEndpoint,
   DataTransferProgress,
@@ -38,7 +36,8 @@ import type {
   LandoEvent,
   RemoteSourceShape,
 } from "@lando/sdk/services";
-
+import { makeAppPlanFixture } from "@lando/sdk/test";
+import { DateTime, Effect, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -63,19 +62,15 @@ const artifact: DataEndpoint = {
 };
 const localStore: VolumeRef = { app, store: "database", scope: "app" };
 
-const plan: AppPlan = {
+const plan: AppPlanBase = makeAppPlanFixture({
   id: app,
   name: "Remote Contract App",
   slug: "remote-contract-app",
   root: AbsolutePath.make("/tmp/lando-remote-contract-app"),
   provider,
   services: {},
-  routes: [],
   stores: [{ name: "database", scope: "app", kind: "data" }],
-  fileSync: [],
-  metadata: { resolvedAt: TIMESTAMP, source: "@lando/core/testing", runtime: 4 },
-  extensions: {},
-};
+});
 
 type RemoteEgressRecord = { readonly request: { readonly url: string } };
 type ToolProvisionRecord = { readonly request: DownloadRequest };
@@ -256,7 +251,7 @@ const makeRemoteSource = (input: {
             redactionTokens: [TEST_REMOTE_SECRET],
           })
           .pipe(
-            Effect.mapError(
+            mapFailures(
               (cause) =>
                 new RemoteToolMissingError({
                   message: "Tool provisioning failed",
@@ -269,7 +264,7 @@ const makeRemoteSource = (input: {
           );
       }
       yield* http.get(locator.endpoint ?? `https://remote.example.test/${input.id}/fetch`).pipe(
-        Effect.mapError(
+        mapFailures(
           (cause) =>
             new RemoteUnreachableError({
               message: "Remote fetch egress failed",
@@ -344,7 +339,7 @@ const makeRemoteSource = (input: {
               redactionTokens: [TEST_REMOTE_SECRET],
             })
             .pipe(
-              Effect.mapError(
+              mapFailures(
                 (cause) =>
                   new RemoteToolMissingError({
                     message: "Tool provisioning failed",
@@ -357,7 +352,7 @@ const makeRemoteSource = (input: {
             );
         }
         yield* http.get(locator.endpoint ?? `https://remote.example.test/${input.id}/send`).pipe(
-          Effect.mapError(
+          mapFailures(
             (cause) =>
               new RemoteUnreachableError({
                 message: "Remote send egress failed",
@@ -473,7 +468,8 @@ export const makeTestDataset = () =>
           });
           return { accelerated: false, sizeBytes: expectedBytes.byteLength };
         }),
-      transferStream: (spec) => {
+      prepareServiceTransfer: () => Effect.die("remote sync contracts never prepare a service transfer"),
+      transferWithProgress: (spec) => {
         const progress: DataTransferProgress = {
           phase: "completed",
           transferredBytes: expectedBytes.byteLength,
@@ -487,6 +483,7 @@ export const makeTestDataset = () =>
           return progress;
         });
       },
+      read: (_from) => Stream.make(expectedBytes),
       snapshot: (store) =>
         Effect.succeed({
           id: "remote-sync-contract-snapshot",
@@ -546,7 +543,7 @@ export const makeTestDataset = () =>
               to: artifact,
             })
             .pipe(
-              Effect.mapError(
+              mapFailures(
                 (cause) =>
                   new DatasetCaptureError({
                     message: "DataMover capture transfer failed",
@@ -556,13 +553,13 @@ export const makeTestDataset = () =>
               ),
             );
           yield* dataMover
-            .transferStream({
+            .transferWithProgress({
               from: { _tag: "serviceCmd", app, service, command: ["dump"] },
               to: artifact,
             })
             .pipe(
               Stream.runCollect,
-              Effect.mapError(
+              mapFailures(
                 (cause) =>
                   new DatasetCaptureError({
                     message: "DataMover capture stream failed",
@@ -616,7 +613,7 @@ export const makeTestDataset = () =>
               to: { _tag: "serviceCmd", app, service, command: ["restore"] },
             })
             .pipe(
-              Effect.mapError(
+              mapFailures(
                 (cause) =>
                   new DatasetApplyError({
                     message: "DataMover apply transfer failed",

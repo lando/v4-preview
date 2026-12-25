@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid app:config:lint landofile.service@services.database.sqlite
+name: sqlite-on-mysql
+primary: appserver
+services:
+  appserver:
+    type: "php:8.3"
+  database:
+    type: "mysql:8.0"
+    sqlite:
+      path: data/site.sqlite

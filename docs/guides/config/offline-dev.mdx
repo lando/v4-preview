@@ -2,7 +2,7 @@
 id: offline-dev
 provider: test
 timeout: 90000
-tags: [beta, docs, config, offline]
+tags: [docs, config, offline]
 ---
 
 # Work offline
@@ -13,21 +13,36 @@ Before going offline, start the app while connected so Lando can pull images and
 
 ## What works offline
 
-Starting an app you already ran before works offline, as long as its images were already pulled and its containers already built. `lando start` and `lando restart` reuse images already in your provider instead of pulling them again, including the images for global services like the proxy. Scratch apps, `lando global:start`, and `lando global:restart` work the same way. Command routing and plugin resolution read from the on-disk command cache under the user cache root (refreshed with `app:cache:refresh`), not the network.
+Starting an app you already ran before works offline, as long as its images were already pulled and its containers already built. `lando destroy` keeps the newest image Lando built for each service for up to seven days, so `lando destroy --keep-data` followed by `lando start` reuses it without building and works offline in that window. After seven days, or after `lando destroy --keep-data --purge-caches`, the next start builds the images again and needs the network for anything those builds download. `lando start` and `lando restart` reuse images already in your provider instead of pulling them again, including the images for global services like the proxy. Scratch apps, `lando global:start`, and `lando global:restart` work the same way. Command routing reads the on-disk command cache under the user cache root without network access, and plugin commands resolve from the plugins already installed on disk. When that index is missing or out of date, the host CLI rebuilds it before the command runs; that rebuild plans the Landofile the same way `lando app:cache:refresh` does, so remote includes must already be in the local cache. Otherwise the command fails with the include error that names the include.
 
 The bundled SSH sidecar installs `openssh-client` and `socat` when the global app builds its image, not when the container starts. After that first online build, later starts reuse the image and cached build layers without network access. SSH agent forwarding can come back offline after a poweroff or reboot.
 
-`lando rebuild` and `lando global:rebuild` re-pull the images your services reference so updated tags take effect, then rerun the build. If the registry can't be reached, Lando warns and rebuilds from the local copies. With `--format=json`, that warning is in the result's `warnings` array with code `LANDO_ARTIFACT_REFRESH_FAILED`. Only an image that was never pulled needs network access.
+`lando rebuild` and `lando global:rebuild` re-pull the images your services reference so updated tags take effect, then rerun the build. If the registry can't be reached, Lando warns and rebuilds from the local copies. With `--format=json`, that warning is on the envelope's top-level `warnings` array, next to `result`, with code `LANDO_ARTIFACT_REFRESH_FAILED`. Only an image that was never pulled needs network access.
 
-Runtime bundle, tool, npm and tarball recipe downloads, and git recipes pinned to a full commit SHA first check the local cache. A cache hit never touches the network. A git recipe on a branch, tag, or default branch is fetched again on every init; `lando init --source=git` warns and uses the cached commit when that fetch fails. When a download is actually required and the network is unavailable, the download fails with `DownloadOfflineError` instead of hanging or silently retrying.
+An image Lando built for a service is never pulled, online or offline. If it's missing, the command fails and tells you to run `lando rebuild -s <service>`. That rebuild needs whatever the build itself needs, such as its base image and any packages it downloads.
 
-Once a remote include has a lockfile entry and a cached copy, loading the app reads that copy instead of the network. `lando start`, `lando app:config`, tooling, `lando app:includes:verify`, and `lando app:includes:update --no-network` all work offline from then on. See [Pin a remote include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include).
+A service with `pull_policy: always` pulls on every start and rebuild and fails offline instead of falling back. Use `pull_policy: never` for an image you load or build locally and never want pulled. See [Control when the image is pulled](../services/compose-passthrough.mdx#control-when-the-image-is-pulled).
+
+Stopping an app on an idle managed runtime needs no runtime launch: `lando stop` completes its host-side cleanup. `lando destroy` launches an installed idle runtime when it holds resources that must be removed, so you can destroy after `poweroff` or a reboot without starting the app first. The installed runtime and cached prerequisites must still be usable. Observation commands such as `lando logs` and `lando info` never launch the runtime; an unobservable provider stays an explicit failure rather than evidence that its resources are absent.
+
+On Linux with the default `lando` provider, the init process that Lando runs in front of each service command ships inside the runtime payload. A runtime installed before that helper was part of the payload fetches the pinned helper once, during `lando setup` or the first `lando start` of a service that uses init, and reuses the verified copy offline from then on. Services with `init: false` never need it.
+
+Runtime bundle and tool downloads first check their local caches. Remote includes, recipe sources, and plugin packages share one source store under your user cache root at `sources/`, keyed by git commit or archive SHA-256. The same store keeps the pinned files Lando downloads on your host for a stock PHP image build (Composer, WP-CLI, and the Xdebug source), keyed by file SHA-256. Building a stock PHP image needs the network once per pinned file; after that, a rebuild with the same pins reuses the stored files offline. See [Where Composer comes from](../tooling/php-composer-workflows.mdx#where-composer-comes-from). A git recipe pinned to a full commit SHA or a tarball recipe whose `--checksum` matches a stored archive is reused from there without touching the network. An npm recipe or plugin still asks the registry for package metadata, but skips the tarball download when the stored package matches that registry's published version and integrity. A git recipe on a branch, tag, or default branch checks the remote commit on every init and reuses its stored tree when available. When a fetch is needed and fails with a temporary network or server error, `lando init` warns and uses the cached commit, for the `--source=git` recipe and for any remote git `extends:` parent it resolves. Authentication and integrity failures never use that fallback, and exact commit pins never substitute another commit. Everyday commands such as `lando start` make one download attempt and fail fast. Commands whose job is to download, such as `lando setup`, `lando update`, `lando init`, `lando plugin:add`, and `lando app:includes:update`, retry a dropped connection or a temporary server error up to three times. Any download that stops receiving data for a minute fails instead of hanging. When a source download is actually required and the network is unavailable, the failure surfaces as the consumer's error instead of hanging or silently retrying: `RecipeSourceError` for a recipe, `LandofileIncludeError` for an include, `PluginPackageOperationError` for a plugin. Runtime bundle and tool downloads report `DownloadOfflineError`. Entries stay in the store until you remove them with [`lando sources:gc --prune`](../cli/sources-gc.mdx).
+
+Once a remote include has a lockfile entry and a source-store entry, loading the app reads that entry instead of the network. `lando start`, `lando app:config`, tooling, `lando app:includes:verify`, and `lando app:includes:update --no-network` all work offline from then on. See [Pin a remote include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include).
 
 ## Honest limits
 
 A successful config or cache check does not prove that every build step can run offline. Build steps that download packages need network access when their cached layers are missing or their inputs change.
 
-An image that was never pulled has nothing in the local cache, so the first `lando start` for that image still needs network access. A remote include can only be resolved offline once it already has a lockfile entry and a cached copy from a prior online run. Changing an include's `version:` also needs network access, because the next load fetches the new version. There is no global `--offline` flag. Offline behavior is scoped per command, such as `--no-network` on `app:includes:update`.
+An image that was never pulled has nothing in the local cache, so the first `lando start` for that image still needs network access. A remote include can only be resolved offline once it already has a lockfile entry and a source-store entry from a prior online run. Changing an include's `version:` also needs network access, because the next load fetches the new version. There is no global `--offline` flag. Offline behavior is scoped per command, such as `--no-network` on `app:includes:update`.
+
+Bun controls package resolution and cache use for `lando bun` and `lando x`.
+When one of them fails offline you get Bun's exit code and Bun's message, not
+an offline error from Lando. Pass the Bun flag for the behavior you want and
+read Bun's `stderr` to tell a cache miss from a broken package. Under
+`--format=json` that output sits in the envelope, described in
+[Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands).
 
 <Guide>
   <Scenario id="update-includes-without-network" render>
@@ -49,6 +64,6 @@ An image that was never pulled has nothing in the local cache, so the first `lan
   </Scenario>
 </Guide>
 
-The fixture above has no remote includes, so `--no-network` succeeds trivially. A remote include with no prior lockfile or cache entry fails with `LandofileIncludeError` instead of falling back to a network fetch. The error names the missing source and says `--no-network` blocked the fetch.
+The fixture above has no remote includes, so `--no-network` succeeds trivially. A remote include with no prior lockfile or source-store entry fails with `LandofileIncludeError` instead of falling back to a network fetch. The error names the missing source and says `--no-network` blocked the fetch.
 
-Run the same command once with network access (`lando app:includes:update`) to populate the lockfile and cache. `--no-network` works offline from that point on.
+Run the same command once with network access (`lando app:includes:update`) to populate the lockfile and source store. `--no-network` works offline from that point on.

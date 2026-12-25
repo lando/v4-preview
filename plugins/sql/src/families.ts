@@ -1,7 +1,74 @@
-import type { DatabaseFamily } from "@lando/sdk/database-creds";
+import {
+  DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
+  type DatabaseFamily,
+  type MysqlFamily,
+  mysqlFamilyToolArgv,
+  quoteMysqlIdentifier,
+  quotePostgresIdentifier,
+} from "@lando/sdk/database-creds";
+import { type DumpAdjuster, type MysqlDumpTarget, makeMysqlDumpAdjuster } from "./dump-adjustments.ts";
+// allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
+import {
+  type DumpCompletenessRule,
+  mongoDumpCompleteness,
+  textDumpCompleteness,
+} from "./dump-completeness.ts";
 import { mssqlClient, mssqlResetCommand, mssqlRestoreCommand } from "./mssql.ts";
+import { MYSQL_SERVER_QUERY } from "./mysql-collations.ts";
 
 export type SqlFamily = DatabaseFamily;
+
+export const dumpCompleteness = (family: SqlFamily): DumpCompletenessRule | undefined => {
+  switch (family) {
+    case "mysql":
+    case "mariadb":
+      return textDumpCompleteness({
+        header: /^-- (?:MySQL|MariaDB) dump /mu,
+        complete: /(?:^|\n)-- Dump completed(?: on [^\n]*)?\r?$/u,
+      });
+    case "postgres":
+      return textDumpCompleteness({
+        header: /^-- PostgreSQL database dump\r?$/mu,
+        complete: /(?:^|\n)--\r?\n-- PostgreSQL database dump complete\r?\n--\r?(?:\n|$)/u,
+      });
+    case "mongodb":
+      return mongoDumpCompleteness;
+    case "mssql":
+      return undefined;
+    default:
+      return assertNever(family);
+  }
+};
+
+/** What an import changes in the target family's dumps; see `dump-adjustments.ts`. */
+export const dumpAdjuster = (
+  family: SqlFamily,
+  target?: MysqlDumpTarget | undefined,
+): DumpAdjuster | undefined => {
+  switch (family) {
+    case "mysql":
+    case "mariadb":
+      return makeMysqlDumpAdjuster(family, target);
+    case "postgres":
+    case "mongodb":
+    case "mssql":
+      return undefined;
+    default:
+      return assertNever(family);
+  }
+};
+
+/**
+ * Import clients refuse the client commands a dump could use to reach the container (`\!`,
+ * `source`, `tee`, `pager`). `--loose-` makes a client too old for an option warn and go on.
+ * They also send comments: a client that strips them takes a comment inside a version comment out up to
+ * the next one, and with it the code between two comments in a dumped trigger.
+ * MariaDB's client otherwise prints the statement that failed, which can be megabytes of the user's data.
+ */
+const IMPORT_CLIENT_OPTIONS = {
+  mysql: ["--comments", "--loose-system-command=OFF", "--loose-commands=OFF"],
+  mariadb: ["--comments", "--loose-sandbox", "--loose-print-query-on-error=OFF"],
+} as const satisfies Record<MysqlFamily, ReadonlyArray<string>>;
 
 export type SqlCommandCreds = {
   readonly user: string;
@@ -35,30 +102,30 @@ export const familyFromServiceType = (type: string): SqlFamily | undefined => {
 
 export const isSqlServiceType = (type: string): boolean => familyFromServiceType(type) !== undefined;
 
-type MysqlFamily = "mysql" | "mariadb";
-
-const MYSQL_FAMILY_BINARIES = {
-  mysql: { client: "mysql", dump: "mysqldump" },
-  mariadb: { client: "mariadb", dump: "mariadb-dump" },
-} as const satisfies Record<MysqlFamily, { readonly client: string; readonly dump: string }>;
-
-const mysqlFamilyBinaries = (family: MysqlFamily): (typeof MYSQL_FAMILY_BINARIES)[MysqlFamily] =>
-  MYSQL_FAMILY_BINARIES[family];
-
 const mysqlClient = (
   family: MysqlFamily,
   creds: SqlCommandCreds,
   extra: ReadonlyArray<string>,
-): ReadonlyArray<string> => [
-  mysqlFamilyBinaries(family).client,
-  "-h",
-  "127.0.0.1",
-  "-P",
-  String(creds.port),
-  "-u",
-  creds.user,
-  ...extra,
-];
+): ReadonlyArray<string> =>
+  mysqlFamilyToolArgv(family, "client", [
+    "-h",
+    "127.0.0.1",
+    "-P",
+    String(creds.port),
+    "-u",
+    creds.user,
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
+    ...extra,
+  ]);
+
+/**
+ * psql and pg_dump read a `-d` value holding `=` or a URI prefix as a connection string, so such a
+ * name goes in as a quoted `dbname` setting, which libpq never expands a second time.
+ */
+const postgresDatabaseArgument = (database: string): string =>
+  database.includes("=") || /^postgres(?:ql)?:\/\//u.test(database)
+    ? `dbname='${database.replaceAll(/['\\]/gu, "\\$&")}'`
+    : database;
 
 const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): ReadonlyArray<string> => [
   "psql",
@@ -70,7 +137,7 @@ const postgresClient = (creds: SqlCommandCreds, extra: ReadonlyArray<string>): R
   "-U",
   creds.user,
   "-d",
-  creds.database,
+  postgresDatabaseArgument(creds.database),
   ...extra,
 ];
 
@@ -99,20 +166,23 @@ export const dumpCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return [
-        mysqlFamilyBinaries(family).dump,
+      return mysqlFamilyToolArgv(family, "dump", [
         "-h",
         "127.0.0.1",
         "-P",
         String(creds.port),
         "-u",
         creds.user,
+        ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
         "--single-transaction",
         "--quick",
+        // mariadb-dump aborts on a row larger than its packet limit; 1G is the protocol maximum.
+        "--max-allowed-packet=1G",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
+        "--",
         creds.database,
-      ];
+      ]);
     case "postgres":
       return [
         "pg_dump",
@@ -125,7 +195,7 @@ export const dumpCommand = (
         "-U",
         creds.user,
         "-d",
-        creds.database,
+        postgresDatabaseArgument(creds.database),
       ];
     case "mongodb":
       return mongoTool("mongodump --archive", `--db=${quoteShell(creds.database)}`);
@@ -142,7 +212,7 @@ export const loadCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, [creds.database]);
+      return mysqlClient(family, creds, [...IMPORT_CLIENT_OPTIONS[family], "--", creds.database]);
     case "postgres":
       return postgresClient(creds, []);
     case "mongodb":
@@ -173,7 +243,7 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "postgres":
       return postgresClient(creds, [
         "-tAc",
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'",
+        "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
       ]);
     case "mongodb":
       return mongoShell("db.getCollectionNames().length");
@@ -190,6 +260,10 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
       return assertNever(family);
   }
 };
+
+/** Asks the server an import goes to what it supports, as the load client connects to it. */
+export const mysqlServerCommand = (family: MysqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> =>
+  mysqlClient(family, creds, ["-N", "-B", "-e", MYSQL_SERVER_QUERY]);
 
 export const versionCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
   switch (family) {
@@ -230,7 +304,7 @@ export const parseObservedVersion = (family: SqlFamily, stdout: string): string 
     version.length > 128 ||
     version.includes("\n") ||
     version.includes("\r") ||
-    !/^\d+(?:\.\d+)+(?:[ +()A-Za-z0-9._-]*)$/u.test(version)
+    !/^\d+(?:\.\d+)+(?:[ +()A-Za-z0-9._~:-]*)$/u.test(version)
   ) {
     return undefined;
   }
@@ -247,12 +321,12 @@ export const resetCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
     case "mariadb":
       return mysqlClient(family, creds, [
         "-e",
-        `DROP DATABASE IF EXISTS \`${creds.database}\`; CREATE DATABASE \`${creds.database}\`;`,
+        `DROP DATABASE IF EXISTS ${quoteMysqlIdentifier(creds.database)}; CREATE DATABASE ${quoteMysqlIdentifier(creds.database)};`,
       ]);
     case "postgres":
       return postgresClient(creds, [
         "-c",
-        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${creds.user};`,
+        `DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO ${quotePostgresIdentifier(creds.user)};`,
       ]);
     case "mongodb":
       return mongoShell("db.dropDatabase()");

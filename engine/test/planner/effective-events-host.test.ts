@@ -1,10 +1,7 @@
 import { describe, expect, test } from "bun:test";
-
-import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
-
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
-import { AbsolutePath, AppId, type AppPlan, ProviderId } from "@lando/sdk/schema";
-import { DateTime } from "effect";
+import { AbsolutePath, AppId, type AppPlan, LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import {
   compileEffectiveEvents,
   effectiveEventsForPlan,
@@ -12,19 +9,14 @@ import {
   withEventsPlan,
 } from "../../src/planner/effective-events.ts";
 
-const plan = (): AppPlan => ({
-  id: AppId.make("host-events"),
-  name: "host-events",
-  slug: "host-events",
-  root: AbsolutePath.make("/tmp/host-events"),
-  provider: ProviderId.make("test"),
-  services: {},
-  routes: [],
-  stores: [],
-  fileSync: [],
-  metadata: { resolvedAt: DateTime.makeUnsafe("2026-10-09T00:00:00Z"), source: ".lando.yml", runtime: 4 },
-  extensions: {},
-});
+const plan = (): AppPlan =>
+  makeAppPlanFixture({
+    id: AppId.make("host-events"),
+    name: "host-events",
+    slug: "host-events",
+    root: AbsolutePath.make("/tmp/host-events"),
+    services: {},
+  });
 
 describe("compileEffectiveEvents host steps", () => {
   test("keeps equal step bytes when their parsed authority differs", () => {
@@ -63,7 +55,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: { "post-start": [{ cmd: "echo hi" }] } },
       hostEvents: { "post-start": ["echo hi", { cmd: "echo host", service: ":host" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const steps = compiled["post-start"] ?? [];
     expect(steps.map((step) => [step.source, step.status])).toEqual([
@@ -83,7 +76,8 @@ describe("compileEffectiveEvents host steps", () => {
       hostEvents: {
         "pre-stop": ["echo x", { cmd: "echo x", service: ":host" }],
       },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     expect((compiled["pre-stop"] ?? []).map((step) => step.status)).toEqual(["deduped", "active", "active"]);
   });
@@ -93,7 +87,8 @@ describe("compileEffectiveEvents host steps", () => {
     const input = {
       landofile: { events: { "post-start": [{ cmd: "echo hi", if: false }] } },
       hostEvents: { "post-start": ["echo hi"] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     };
     // When
     const compiled = compileEffectiveEvents(input);
@@ -105,7 +100,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: {} },
       hostEvents: { "post-start": [{ cmd: "echo db", service: "db" }, { cmd: "echo web" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const statuses = hostEventStatusesForApp(compiled);
     expect(statuses).toEqual([
@@ -150,7 +146,8 @@ describe("compileEffectiveEvents host steps", () => {
     const compiled = compileEffectiveEvents({
       landofile: { events: { "pre-stop": ["echo project"] } },
       hostEvents: { "pre-stop": [{ cmd: "echo host", service: ":host" }] },
-      services: { web: { primary: true } },
+      services: { web: {} },
+      primary: "web",
     });
     const fresh = withEventsPlan(plan(), compiled);
     const spread = { ...fresh, fileSync: [] };

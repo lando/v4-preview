@@ -2,7 +2,7 @@
 id: apache
 provider: test
 timeout: 90000
-tags: [beta, docs, apache, service, webserver]
+tags: [docs, apache, service, webserver]
 ---
 
 # Add Apache
@@ -19,15 +19,15 @@ services:
 Your repository is mounted at `/app`. The default `webroot` is `.`, resolving to `/app` for `APACHE_DOCUMENT_ROOT`. Start it. Lando wires the service into the proxy:
 
 <Guide>
-  <Scenario id="happy-path" render>
+  <Scenario id="happy-path" layer="e2e" render>
     <Step name="start">
       <UseFixture name="apache-demo" />
       <Run command="lando start" />
-      <Verify event="post-start" />
+      <Run command="lando info --format=json" />
     </Step>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy -y" />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -35,7 +35,11 @@ Your repository is mounted at `/app`. The default `webroot` is `.`, resolving to
 
 The proxy derives an HTTPS hostname from the service's HTTP endpoint without a `proxy:` block. You'll get something like `web.<app>.lndo.site`.
 
-Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout:
+A stock service serves native HTTPS too. When a route needs HTTPS and Lando owns Apache, Lando declares both a plain listener and an HTTPS listener on `443` (`8443` when your plain `port:` is already `443`), loads the image's SSL modules during the build, and serves a generated certificate on the TLS listener. The HTTPS listener is not primary and is not published; `routes:` and `lando info` still describe the public URL. An HTTPS route prefers that listener; an HTTP route, or an explicit `endpoint:` naming the plain listener, keeps plain HTTP. A request for a directory without its trailing slash redirects to the same scheme, host, and port the browser used, with the slash added.
+
+Hidden paths, meaning any path segment that starts with `.` such as `/.git/config` or `/.env`, get a 403, so your repository's dotfiles stay private even though the app root is the default webroot. `/.well-known/` stays served.
+
+Set `webroot:` to an app-relative path when Apache should serve a subdirectory. Lando resolves it against `/app`, writes the absolute path into Apache's generated config, and exposes that resolved absolute path as `LANDO_WEBROOT` and `APACHE_DOCUMENT_ROOT`. Omit it or use `.` for the app root. An absolute container path is allowed when you need a very specific location outside the usual app layout. If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you:
 
 ```yaml
 services:
@@ -61,7 +65,84 @@ services:
     </Step>
   </Scenario>
 
-An explicit `environment.APACHE_DOCUMENT_ROOT` still wins for custom setups. If you replace `command:` or `entrypoint:`, your launcher owns the Apache config too.
+An explicit `environment.APACHE_DOCUMENT_ROOT` still wins for custom setups. If you replace `command:` or `entrypoint:`, your launcher owns the Apache config too, and Lando generates no TLS listener or certificate request.
+
+## Enable `.htaccess` overrides
+
+Apache starts with `AllowOverride None` by default. Set `allowOverride: true` when your site uses `.htaccess` files or rewrite rules:
+
+```yaml
+services:
+  web:
+    type: apache
+    allowOverride: true
+```
+
+On the stock `httpd:2.4-alpine` image, Lando switches the generated directory block to `AllowOverride All` and loads `mod_rewrite` during the image build. Leave `allowOverride` out (or `false`) and Lando adds no rewrite build step. A custom `image:`, `build.context`, `command:`, or `entrypoint:` owns Apache's modules and configuration, so Lando rejects `allowOverride:` there during planning and lint.
+
+  <Scenario id="allow-override" render={false} reason="allowOverride enables AllowOverride All and mod_rewrite on stock Apache and is rejected with an authored command">
+    <Step name="plan-allow-override">
+      <UseFixture name="apache-demo" />
+      <Run runtime="library" displayCode="# Verify allowOverride planning and authored-command rejection" code={`{
+yield* Effect.promise(() => import("@lando/core/bundled-plugins"));
+const fs = yield* Effect.promise(() => import("node:fs/promises"));
+const { AbsolutePath, ServiceName } = yield* Effect.promise(() => import("@lando/core/schema"));
+const appRoot = join(context.testDir, "apache-demo");
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: apache-allow-override",
+  "services:",
+  "  web:",
+  "    type: apache",
+  "    allowOverride: true",
+  "",
+].join("\n")));
+const plan = yield* Effect.scoped(Effect.gen(function* () {
+  const runtime = yield* LandoCore.openLandoRuntime({
+    cwd: appRoot,
+    plugins: { policy: "bundled-only" },
+    config: {
+      userDataRoot: AbsolutePath.make(join(appRoot, ".lando-data")),
+      userConfRoot: AbsolutePath.make(join(appRoot, ".lando-conf")),
+      userCacheRoot: AbsolutePath.make(join(appRoot, ".lando-cache")),
+      systemPluginRoot: AbsolutePath.make(join(appRoot, ".lando-system")),
+    },
+  });
+  const app = yield* runtime.app();
+  return yield* app.plan;
+}));
+const web = plan.services[ServiceName.make("web")];
+expect(web?.command).toContain("AllowOverride All");
+const steps = (web?.extensions["@lando/core/service-features"] as { readonly buildSteps?: ReadonlyArray<{ readonly id: string }> } | undefined)?.buildSteps ?? [];
+expect(steps.map((step) => step.id)).toContain("service-lando.apache:rewrite-module");
+
+yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), [
+  "name: apache-allow-override",
+  "services:",
+  "  web:",
+  "    type: apache",
+  "    command: httpd-foreground",
+  "    allowOverride: true",
+  "",
+].join("\n")));
+const rejected = yield* context.runCli("lando app:config:lint --format=json");
+expect(rejected.exitCode).toBe(1);
+const lint = JSON.parse(rejected.stdout).result;
+expect(lint.valid).toBe(false);
+expect(lint.violations).toContainEqual(expect.objectContaining({
+  path: ["services", "web", "allowOverride"],
+}));
+}`} />
+    </Step>
+    <Step name="cleanup-allow-override">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+## Serve HTTPS from Apache
+
+A plain `type: apache` service with an HTTPS route gets a generated certificate and a TLS listener. Lando asks for the certificate because the route needs it, so the service needs no `certs:` key and adds no certificate-authority dependency to an HTTP-only service or an app with the router disabled. An explicit `certs: true` keeps its usual meaning and configures the TLS listener even without a route; `certs: false` or custom certificate material keeps plain Apache, with the router terminating TLS.
+
+The service's parent process runs as root by default and reads the certificate key before workers drop privileges. If you set `user:` to a non-root account, Lando keeps that account and the plain listener, because it will not weaken the key file's permissions or hand host material to a container user. HTTPS routes then terminate at the router and reach Apache as plain HTTP.
 
 ## Run as a non-root user
 
@@ -84,7 +165,15 @@ services:
     port: 8080
 ```
 
-Leave `port:` out and nothing changes: same launcher, same image, no extra build step. If you set your own `command:` or `entrypoint:`, Lando does not generate the launcher or touch the image config. Point `image:` at something other than `httpd:2.4-alpine` and Lando still generates the start command, but it does not emit `Listen` or edit `httpd.conf`. That image owns its own listener.
+Leave `port:` out and nothing changes: same launcher, same image, no extra
+build step. If you set your own `command:` or `entrypoint:`, Lando never
+appends `Listen` or other flags, and it does not generate the launcher or touch
+the image config. Match Apache to `port:` yourself. Point `image:` at something
+other than `httpd:2.4-alpine` and Lando still generates the start command, but
+it does not emit `Listen` or edit `httpd.conf`. That image owns its own
+listener.
+If startup fails with an authored `command:` or `entrypoint:`, Lando includes
+a hint naming `Listen <port>` with your planned port number.
 
 ## Pin a version
 

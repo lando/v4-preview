@@ -1,0 +1,8 @@
+# lando-lint: expect-invalid a plan-time boolean cannot fill a text field
+name: plan-time-text-results
+services:
+  app:
+    type: "node:22"
+    environment:
+      NAME_LENGTH: "{{ length(app.name) }}"
+      IS_DEMO: "{{ eq(app.name, 'demo') }}"

@@ -1,5 +1,5 @@
 name: php-version-matrix-83
+primary: app
 services:
   app:
     type: "php:8.3"
-    primary: true

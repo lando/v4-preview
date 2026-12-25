@@ -3,22 +3,21 @@
  *
  * Loads default host key files and publishes the agent inside the managed runtime.
  */
-import { join } from "node:path";
-
-import { Effect, Schema } from "effect";
-
-import { makeLandoPaths } from "@lando/paths";
-
+import { stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { type LandoPaths, expandHostHomePath, makeLandoPaths } from "@lando/paths";
 import { ServiceConfig } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import {
   SSH_AGENT_DIRECTORY,
   SSH_AGENT_HOST_DIRECTORY,
   SSH_AGENT_HOST_SOCKET,
   SSH_AGENT_SOCKET,
-  SSH_AGENT_VOLUME,
 } from "./socket.ts";
 
-export const createSshAgentServiceConfig = (paths = makeLandoPaths()): ServiceConfig => {
+const SSH_KEY_SOURCE = "~/.ssh";
+
+const createSshAgentServiceConfig = (paths: LandoPaths, hasHostKeys: boolean): ServiceConfig => {
   // Native Windows bind mounts cannot carry Unix-domain sockets. The managed
   // provider delivers the agent through its shared runtime volume instead.
   const publishesHostSocket = paths.platform !== "win32";
@@ -33,6 +32,18 @@ export const createSshAgentServiceConfig = (paths = makeLandoPaths()): ServiceCo
     },
     // The sidecar keeps no per-user state, so there is no home to persist.
     home: false,
+    readiness: {
+      kind: "command",
+      command: [
+        "sh",
+        "-c",
+        'output=$(LC_ALL=C ssh-add -l 2>&1); code=$?; [ "$code" -eq 0 ] || { [ "$code" -eq 1 ] && [ "$output" = "The agent has no identities." ]; }',
+      ],
+      intervalSeconds: 0.5,
+      timeoutSeconds: 5,
+      startPeriodSeconds: 25,
+      retries: 2,
+    },
     command: [
       "sh",
       "-c",
@@ -54,7 +65,7 @@ export const createSshAgentServiceConfig = (paths = makeLandoPaths()): ServiceCo
           : [`exec socat UNIX-LISTEN:${SSH_AGENT_SOCKET},fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock`]),
       ].join(" && "),
     ],
-    storage: [{ store: SSH_AGENT_VOLUME, target: SSH_AGENT_DIRECTORY, scope: "app" }],
+    storage: [SSH_AGENT_DIRECTORY],
     mounts: [
       ...(publishesHostSocket
         ? [
@@ -66,12 +77,17 @@ export const createSshAgentServiceConfig = (paths = makeLandoPaths()): ServiceCo
             },
           ]
         : []),
-      {
-        type: "bind",
-        source: "~/.ssh",
-        target: "/root/.ssh",
-        readOnly: true,
-      },
+      ...(hasHostKeys
+        ? [
+            {
+              type: "bind",
+              source: SSH_KEY_SOURCE,
+              target: "/root/.ssh",
+              readOnly: true,
+              createHostPath: false,
+            },
+          ]
+        : []),
     ],
     environment: {
       SSH_AUTH_SOCK: SSH_AGENT_SOCKET,
@@ -83,6 +99,15 @@ export const createSshAgentServiceConfig = (paths = makeLandoPaths()): ServiceCo
  * Default export: an Effect that yields the SSH agent sidecar global `ServiceConfig`.
  * The global-service loader runs this Effect and decodes the result.
  */
-const sshAgentGlobalService: Effect.Effect<ServiceConfig> = Effect.sync(() => createSshAgentServiceConfig());
+export const loadSshAgentServiceConfig = Effect.fnUntraced(function* (paths?: LandoPaths, home?: string) {
+  const source = expandHostHomePath(SSH_KEY_SOURCE, home);
+  const hasHostKeys =
+    isAbsolute(source) &&
+    (yield* Effect.tryPromise(() => stat(source)).pipe(
+      Effect.map((stats) => stats.isDirectory()),
+      Effect.orElseSucceed(() => false),
+    ));
+  return createSshAgentServiceConfig(paths ?? makeLandoPaths(), hasHostKeys);
+});
 
-export default sshAgentGlobalService;
+export default loadSshAgentServiceConfig();

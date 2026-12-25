@@ -20,12 +20,16 @@ export interface ToolingCmdStepLeaf extends ToolingStepLeafBase {
   readonly env?: import("@lando/sdk/schema").Environment;
   readonly user?: string;
   readonly dir?: string;
+  /** Runs in a one-off container of the service instead of exec in its running container. */
+  readonly ephemeral?: true;
 }
 
 export interface ToolingTaskStepLeaf extends ToolingStepLeafBase {
   readonly kind: "task";
   readonly task: string;
   readonly vars?: Readonly<Record<string, ToolingVarLiteral>>;
+  /** Consent this step carries for a destructive task. */
+  readonly flags?: { readonly yes?: boolean };
 }
 
 export interface ToolingCommandStepLeaf extends ToolingStepLeafBase {

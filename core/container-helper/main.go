@@ -33,25 +33,45 @@ func dispatch(argv0 string, args []string, streams helperIO) int {
 		return runHostProxy(context.Background(), args, streams)
 	case "xdg-open", "open":
 		return runHostOpen(context.Background(), args, streams)
+	case "lando-create-project":
+		return runCreateProject(args, streams, nil)
+	case "lando-drupal-scaffold":
+		return runDrupalScaffold(args, streams, nil)
+	case "lando-drupal-cms-scaffold":
+		return runDrupalCmsScaffold(args, streams, nil)
+	case "lando-" + drupalContribSyncCommand:
+		return runDrupalContribSync(args, streams, nil)
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "exec-run":
+			return runExecRun(args[1:], streams)
+		case "service-run":
+			return runServiceRun(args[1:], streams)
+		case "schedule-serve":
+			return runScheduleServe(args[1:], streams)
+		case "schedule-run":
+			return runScheduleRun(args[1:], streams)
+		case "park":
+			return runPark(args[1:], streams)
+		case "exec-signal":
+			return runExecSignal(argv0, args[1:])
 		case "log-file":
 			if err := runLogFile(streams.stdin, streams.stdout); err != nil {
 				fmt.Fprintln(streams.stderr, err)
 				return 1
 			}
 			return 0
-		case "log-file-cleanup":
-			if len(args) == 2 {
-				if err := cleanupLogFile(args[1], streams.stdout); err != nil {
-					fmt.Fprintln(streams.stderr, err)
-					return 1
-				}
-				return 0
-			}
+		case "probe-http":
+			return runProbeHTTP(args[1:], streams)
+		case "probe-tcp":
+			return runProbeTCP(args[1:], streams)
+		case initVolumeRootsCommand:
+			return runInitVolumeRoots(args[1:], streams)
+		case wordpressPluginSyncCommand:
+			return runWordpressPluginSync(args[1:], streams, nil)
 		}
 	}
-	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper log-file | lando-container-helper log-file-cleanup <dir>")
+	fmt.Fprintln(streams.stderr, "Usage: lando [args...] (host-proxy client) | lando-container-helper exec-run --nonce <hex> [--tty <cols>x<rows>] [--umask-if-zero <mask>] -- <argv> | lando-container-helper service-run --stop-signal <decimal> --stop-timeout <seconds> -- <argv> | "+scheduleServeUsage+" | "+scheduleRunUsage+" | "+parkUsage+" | lando-container-helper log-file | lando-container-helper probe-http --url <url> --timeout <seconds> | lando-container-helper probe-tcp --host <host> --port <port> --timeout <seconds> [-- <argv>...] | "+initVolumeRootsUsage+" | lando-container-helper wordpress-plugin-sync <type> <slug> <version> | lando-create-project <package> [<version>] [--no-scripts] | "+drupalScaffoldUsage+" | "+drupalCmsScaffoldUsage+" | "+drupalContribUsage)
 	return 64
 }

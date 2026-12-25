@@ -1,29 +1,50 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Arbitrary, Effect, Option, Schema } from "effect";
-
 import { makeTestRuntime } from "@lando/core/testing";
 import type { AppConfigResult } from "@lando/engine/operations/app-config-result";
-import { StreamFrameSink } from "@lando/engine/operations/stream-frame-sink";
+import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
+import type { GlobalPolicyChangeResult } from "@lando/engine/operations/global-policy";
+import type { LogsAppResult } from "@lando/engine/operations/logs";
 import { RedactionService } from "@lando/redaction/service";
-import { ScratchRunTargetError } from "@lando/sdk/errors";
-import { CommandResultEnvelope, LandofileShape, StreamFrame, TunnelSession } from "@lando/sdk/schema";
-
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { builtInCommandEntries, resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
+import { ScratchRunTargetError } from "@lando/sdk/errors";
+import {
+  CommandResultEnvelope,
+  LandofileShape,
+  StreamFrame,
+  TemplateDescription,
+  TunnelSession,
+} from "@lando/sdk/schema";
+import { StreamFrameSink } from "@lando/sdk/services";
+import { Arbitrary, Effect, Option, Schema } from "effect";
+import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
+import { compiledCommandTransportOptions } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
-import type { LandoCommandSpec } from "../../src/cli/spec/command-base.ts";
+import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { builtInSpec } from "../_support/built-in-specs.ts";
 
 const decodeEnvelope = (line: string): CommandResultEnvelope =>
   Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
 
-const specFor = (id: string): LandoCommandSpec => {
-  const spec = resolveBuiltInCommand(id)?.spec;
-  if (spec === undefined) throw new Error(`No landoSpec for command id ${id}`);
-  return spec;
+const transportFor = (spec: LandoCommandSpec) =>
+  compiledCommandTransportOptions(spec, compiledCommandOptionsFromSpec(spec, {}).streamingMode);
+
+const terminalEnvelope = (spec: LandoCommandSpec, lines: ReadonlyArray<string>): CommandResultEnvelope => {
+  const transport = transportFor(spec);
+  if (transport.streaming === undefined && transport.streamingMode !== "live") {
+    expect(lines).toHaveLength(1);
+    return decodeEnvelope(lines[0] ?? "{}");
+  }
+  const frames = lines.map((line) => Schema.decodeUnknownSync(StreamFrame)(JSON.parse(line)));
+  expect(frames.filter((frame) => frame._tag === "result")).toHaveLength(1);
+  const terminal = frames.at(-1);
+  if (terminal?._tag !== "result") throw new Error(`Missing terminal result frame for ${spec.id}`);
+  return Schema.decodeUnknownSync(CommandResultEnvelope)(terminal.envelope);
 };
+
+const specFor = (id: string): LandoCommandSpec => builtInSpec(id);
 
 interface DeferredCommandsFixture {
   readonly commands: ReadonlyArray<{ readonly id: string }>;
@@ -33,6 +54,18 @@ const deferredFixturePath = resolve(import.meta.dirname, "fixtures/deferred-comm
 const deferredCommandIds = (
   JSON.parse(readFileSync(deferredFixturePath, "utf-8")) as DeferredCommandsFixture
 ).commands.map((command) => command.id);
+
+// Template question names carry a lookahead pattern the schema arbitrary cannot generate.
+const templateDescriptionSample = Schema.decodeUnknownSync(TemplateDescription)({
+  status: "described",
+  template: { id: "starter", version: "1.0.0", title: "Starter", description: "Create a site" },
+  source: { kind: "local" },
+  target: "new",
+  questions: [{ name: "title", type: "text", message: "Page title", flag: "title", address: "title" }],
+  values: {},
+  steps: [{ files: { directory: "files" } }],
+  approval: { requirement: "exempt", trustReasons: [], items: [] },
+});
 
 const tunnelSessionSample = Schema.decodeUnknownSync(TunnelSession)({
   id: "demo",
@@ -58,7 +91,14 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
   ],
   [
     "app:config:edit",
-    { subcommand: "edit", filePath: "/demo/.lando.yml", changed: true, valid: true, dryRun: false },
+    {
+      subcommand: "edit",
+      filePath: "/demo/.lando.yml",
+      changed: true,
+      merged: false,
+      valid: true,
+      dryRun: false,
+    },
   ],
   [
     "app:config:set",
@@ -67,24 +107,115 @@ const appConfigSuccessValues = new Map<string, AppConfigResult>([
       filePath: "/demo/.lando.yml",
       key: "name",
       value: "demo-app",
+      affectedPaths: ["name"],
       changed: true,
       dryRun: false,
     },
   ],
   [
     "app:config:unset",
-    { subcommand: "unset", filePath: "/demo/.lando.yml", key: "x-note", changed: true, dryRun: false },
+    {
+      subcommand: "unset",
+      filePath: "/demo/.lando.yml",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      affectedPaths: ["x-note"],
+    },
   ],
   ["app:config:validate", { subcommand: "validate", filePath: "/demo/.lando.yml", valid: true, issues: [] }],
 ]);
-// GlobalConfigResultSchema still has only optional fields, so {} remains valid.
-const globalConfigResultCommandIds = new Set<string>([
-  "meta:global:config",
-  "meta:global:config:edit",
-  "meta:global:config:set",
-  "meta:global:config:unset",
-  "meta:global:config:validate",
+const globalConfigSuccessValues = new Map<string, unknown>([
+  ["meta:global:config", { source: "global", path: "name", value: "global" }],
+  [
+    "meta:global:config:edit",
+    {
+      subcommand: "edit",
+      valid: true,
+      changed: false,
+      merged: false,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+    },
+  ],
+  [
+    "meta:global:config:set",
+    {
+      subcommand: "set",
+      key: "name",
+      value: "global",
+      affectedPaths: ["name"],
+      changed: true,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+    },
+  ],
+  [
+    "meta:global:config:unset",
+    {
+      subcommand: "unset",
+      key: "x-note",
+      changed: true,
+      dryRun: false,
+      filePath: "/global/.lando.yml",
+      affectedPaths: ["x-note"],
+    },
+  ],
+  [
+    "meta:global:config:validate",
+    { subcommand: "validate", valid: true, issues: [], filePath: "/global/.lando.yml" },
+  ],
 ]);
+
+// Large nested policy results exhaust the YAML-safe arbitrary filter; use valid no-op previews.
+const globalPolicySuccessValues = new Map<string, GlobalPolicyChangeResult>(
+  (["enable", "disable", "reconcile"] as const).map((operation) => [
+    `meta:global:${operation}`,
+    {
+      operation,
+      dryRun: true,
+      revision: 1,
+      policySaved: false,
+      contributions: [],
+      plugins: [],
+      states: [],
+      servicesRemoved: [],
+      pending: [],
+      impact: {
+        desired: operation === "reconcile" ? "unchanged" : operation === "enable" ? "enabled" : "disabled",
+        policyChanges: false,
+        contributions: [],
+        plugins: [],
+        dependencyBlockers: [],
+        consumers: [],
+        allowDisruption: false,
+        routes: [],
+        volumes: "retained",
+        uncertainties: [],
+        validationErrors: [],
+      },
+    },
+  ]),
+);
+
+// The added private runtime storage arrays make arbitrary sampling hit lone surrogates repeatedly.
+const emptyAppsGcReport: AppsGcReport = {
+  prune: false,
+  candidates: [],
+  scans: [],
+  roots: [],
+  completedJournalsRemoved: 0,
+  unreadableJournals: [],
+  unreadableRecords: [],
+  unattributableRecords: 0,
+  orphanedDataRoots: [],
+  orphanScans: [],
+  orphans: [],
+  runtimeStorage: [],
+  runtimeStorageScans: [],
+  runtimeStorageOutcomes: [],
+  unmatchedApprovals: [],
+};
 
 // Effect 4's string arbitrary can emit lone surrogates, which no YAML document can carry.
 const isWellFormedDeep = (value: unknown): boolean => {
@@ -99,9 +230,20 @@ const isWellFormedDeep = (value: unknown): boolean => {
 const successValueFor = (spec: LandoCommandSpec): unknown => {
   const appConfigValue = appConfigSuccessValues.get(spec.id);
   if (appConfigValue !== undefined) return appConfigValue;
-  if (globalConfigResultCommandIds.has(spec.id)) return {};
+  const globalConfigValue = globalConfigSuccessValues.get(spec.id);
+  if (globalConfigValue !== undefined) return globalConfigValue;
+  const globalPolicyValue = globalPolicySuccessValues.get(spec.id);
+  if (globalPolicyValue !== undefined) return globalPolicyValue;
+  if (spec.id === "apps:create" || spec.id === "meta:templates:describe") return templateDescriptionSample;
+  if (spec.id === "apps:gc") return emptyAppsGcReport;
   if (spec.id === "app:share") return tunnelSessionSample;
   if (spec.id === "app:share:list") return [tunnelSessionSample];
+  if (spec.id === "app:logs" || spec.id === "meta:global:logs") {
+    return {
+      app: "demo-app",
+      lines: [{ service: "web", stream: "stdout", line: "ready" }],
+    } satisfies LogsAppResult;
+  }
   const arbitrary = Arbitrary.schema(spec.resultSchema).pipe(Arbitrary.filter(isWellFormedDeep));
   const [sample] = Effect.runSync(Arbitrary.sampleEffect(arbitrary, { count: 1, seed: 7 }));
   return sample;
@@ -126,7 +268,7 @@ const testRuntimeLayerFor = (spec: LandoCommandSpec) => {
   }
 };
 
-const canonicalIds = builtInCommandEntries.map((entry) => entry.spec.id).sort();
+const canonicalIds = builtInCommandEntries.map((entry) => entry.id).sort();
 
 beforeEach(() => {
   process.exitCode = undefined;
@@ -155,15 +297,15 @@ describe("machine-output conformance", () => {
         resultFormat: "json",
         command: spec.id,
         resultSchema: spec.resultSchema,
+        ...transportFor(spec),
         io,
         render: () => undefined,
         formatError: ({ error }) => `diagnostic: ${String(error)}`,
       });
-      const line = io.stdoutLines()[0] ?? "{}";
-      const envelope = decodeEnvelope(line);
+      const envelope = terminalEnvelope(spec, io.stdoutLines());
       expect(envelope.apiVersion).toBe("v4");
       expect(envelope.command).toBe(spec.id);
-      expect(envelope.ok).toBe(true);
+      expect(envelope.ok, `${spec.id}: ${JSON.stringify(envelope.error)}`).toBe(true);
       expect(io.stderr()).toBe("");
     }
   });
@@ -180,6 +322,7 @@ describe("machine-output conformance", () => {
           resultFormat,
           command: spec.id,
           resultSchema: spec.resultSchema,
+          ...transportFor(spec),
           io,
           render: () => undefined,
           formatError: ({ error }) => `diagnostic: ${String(error)}`,
@@ -189,13 +332,12 @@ describe("machine-output conformance", () => {
 
       const jsonIo = await emit("json");
       const yamlIo = await emit("yaml");
-      const jsonLine = jsonIo.stdoutLines()[0] ?? "{}";
-      const jsonEnvelope = decodeEnvelope(jsonLine);
+      const jsonEnvelope = terminalEnvelope(spec, jsonIo.stdoutLines());
       const yamlValue = Bun.YAML.parse(yamlIo.stdout());
       const yamlEnvelope = Schema.decodeUnknownSync(CommandResultEnvelope)(yamlValue);
-      expect(jsonEnvelope.ok).toBe(true);
+      expect(jsonEnvelope.ok, `${spec.id}: ${JSON.stringify(jsonEnvelope.error)}`).toBe(true);
       expect(yamlEnvelope.ok).toBe(true);
-      expect(yamlValue).toEqual(JSON.parse(jsonLine));
+      expect(yamlValue).toEqual(jsonEnvelope);
       expect(yamlIo.stderr()).toBe("");
     }
   });
@@ -212,6 +354,7 @@ describe("machine-output conformance", () => {
           resultFormat,
           command: spec.id,
           resultSchema: spec.resultSchema,
+          ...transportFor(spec),
           io,
           formatError: ({ error }) => `diagnostic: ${String(error)}`,
           setExitCode: (code) => {
@@ -223,7 +366,10 @@ describe("machine-output conformance", () => {
 
       const json = await emit("json");
       const yaml = await emit("yaml");
-      expect(Bun.YAML.parse(yaml.io.stdout())).toEqual(JSON.parse(json.io.stdoutLines()[0] ?? "{}"));
+      const jsonEnvelope = terminalEnvelope(spec, json.io.stdoutLines());
+      const yamlValue = Bun.YAML.parse(yaml.io.stdout());
+      Schema.decodeUnknownSync(CommandResultEnvelope)(yamlValue);
+      expect(yamlValue).toEqual(jsonEnvelope);
       expect(yaml.exitCode).toBe(json.exitCode);
       expect(yaml.io.stderr()).toBe("");
     }
@@ -265,14 +411,14 @@ describe("machine-output conformance", () => {
         resultFormat: "json",
         command: spec.id,
         resultSchema: spec.resultSchema,
+        ...transportFor(spec),
         io,
         formatError: ({ error }) => `diagnostic: ${String(error)}`,
         setExitCode: (code) => {
           exitCode = code;
         },
       });
-      const line = io.stdoutLines()[0] ?? "{}";
-      const envelope = decodeEnvelope(line);
+      const envelope = terminalEnvelope(spec, io.stdoutLines());
       expect(envelope.apiVersion).toBe("v4");
       expect(envelope.command).toBe(spec.id);
       expect(envelope.ok).toBe(false);
@@ -298,9 +444,7 @@ describe("machine-output conformance", () => {
         resultFormat: "json",
         command: spec.id,
         resultSchema: spec.resultSchema,
-        ...(spec.streaming === undefined ? {} : { streaming: spec.streaming }),
-        ...(spec.streamingMode === "live" ? { streamingMode: "live" as const } : {}),
-        ...(spec.streamFrames === undefined ? {} : { streamFrames: spec.streamFrames }),
+        ...transportFor(spec),
         ...(spec.redactionTokens === undefined ? {} : { redactionTokens: spec.redactionTokens }),
         ...(spec.completion === undefined
           ? {}

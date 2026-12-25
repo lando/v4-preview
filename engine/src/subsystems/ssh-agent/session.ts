@@ -1,13 +1,23 @@
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import {
+  ownsAppliedGlobalService,
+  resolveAppliedGlobalPlan,
+} from "@lando/container-runtime/applied-global-service";
 import { type RootOverrides, makeLandoPaths } from "@lando/paths";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import { SshError, causeMessage } from "@lando/sdk/errors";
+import { withDeadline } from "@lando/sdk/command-result";
+import {
+  AppPlacementError,
+  AppliedStateVersionError,
+  ProviderUnavailableError,
+  SshError,
+  causeMessage,
+} from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import {
   type AgentSocketBridgeResult,
   type AgentSocketKind,
-  AppId,
   type AppRef,
   GPG_AGENT_SOCKET_NAME,
   type MountPlan,
@@ -15,8 +25,10 @@ import {
   SSH_AGENT_SOCKET_NAME,
   ServiceName,
 } from "@lando/sdk/schema";
-import { GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { GlobalAppService, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Duration, Effect, Option, Ref } from "effect";
+import { requireOwningEngine } from "../../providers/app-placement.ts";
+import { prepareHealthcheckAttempt } from "../healthcheck/attempt.ts";
 import { probeSshAgent } from "./agent-probe.ts";
 import type { AgentRelayUpstream } from "./relay.ts";
 
@@ -45,41 +57,78 @@ export const agentSocketMountPlan = (mount: AgentSocketBridgeResult, target: Por
   }
 };
 
-export type SshSidecarState = "starting" | "stopped" | "ready";
+export type SshSidecarState = "starting" | "stopped" | "ready" | "unknown";
 export interface SshSidecarReadiness {
   readonly state: SshSidecarState;
   readonly detail?: string;
 }
 
-export const runtimeSshAgentCheck = Effect.gen(function* () {
+const inspectSshAgent = Effect.gen(function* () {
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry))
     return { state: "stopped" as const, detail: "Runtime provider registry is unavailable." };
   const globalApp = yield* Effect.serviceOption(GlobalAppService);
   if (Option.isNone(globalApp))
     return { state: "starting" as const, detail: "Global app service is unavailable." };
-  const provider = yield* registry.value.select(yield* globalApp.value.providerId);
-  const target = { app: AppId.make("global"), service: ServiceName.make("ssh-agent") };
-  const service = yield* provider.inspect(target);
-  const status = service.state ?? service.status;
-  if (status !== "running")
-    return {
-      state: status === "restarting" ? ("starting" as const) : ("stopped" as const),
-      detail: `SSH agent sidecar container status: ${status}${service.exitCode === undefined ? "" : `; container exit code: ${service.exitCode}`}.`,
-    };
-  const result = yield* provider.exec(target, {
-    command: ["sh", "-c", "ssh-add -l >/dev/null 2>&1; result=$?; test $result -eq 0 -o $result -eq 1"],
-    stdin: "ignore",
+  const { root } = yield* globalApp.value.paths;
+  const paths = yield* PathsService;
+  const plan = yield* resolveAppliedGlobalPlan(registry.value, {
+    appRoot: root,
+    dataRoot: paths.roots.userDataRoot,
   });
+  if (plan === undefined)
+    return { state: "stopped" as const, detail: "No applied global app plan for the SSH agent sidecar." };
+  const provider = yield* registry.value.select(plan);
+  yield* requireOwningEngine(provider, "global", [plan]);
+  const target = { app: plan.id, service: ServiceName.make("ssh-agent"), plan };
+  const service = yield* provider.inspect(target);
+  if (plan.identity?.dataRoot !== undefined && !ownsAppliedGlobalService(plan, service))
+    return {
+      state: "stopped" as const,
+      detail: "The SSH agent container does not prove ownership by this global plan.",
+    };
+  if (service.status !== "running")
+    return {
+      state: service.status === "restarting" ? ("starting" as const) : ("stopped" as const),
+      detail: `SSH agent sidecar container status: ${service.status}${service.exitCode === undefined ? "" : `; container exit code: ${service.exitCode}`}.`,
+    };
+  const probe = plan.services[target.service]?.readiness;
+  if (probe?.kind !== "command" || probe.executionTarget === "host" || probe.command === undefined)
+    return {
+      state: "starting" as const,
+      detail: "The applied SSH agent sidecar plan has no service readiness command.",
+    };
+  const attempt = yield* prepareHealthcheckAttempt({ ...target, probe, exec: provider.exec });
+  const checked = yield* withDeadline(attempt.run, Duration.seconds(probe.timeoutSeconds));
+  if (checked._tag === "TimedOut")
+    return { state: "starting" as const, detail: "SSH readiness command timed out." };
+  const result = checked.value;
   return result.exitCode === 0
     ? { state: "ready" as const }
     : {
         state: "starting" as const,
-        detail: `SSH readiness shell probe exited with code ${result.exitCode}.${result.stderr ? ` ${result.stderr}` : ""}`,
+        detail: `SSH readiness command exited with code ${result.exitCode}.${result.stderr ? ` ${result.stderr}` : ""}`,
       };
-}).pipe(
-  // Covers provider select, inspect, and an exec round-trip; a Podman machine exec can exceed 2s.
-  Effect.timeout("5 seconds"),
+});
+
+export const runtimeSshAgentCheck = withDeadline(inspectSshAgent, "5 seconds").pipe(
+  Effect.map(
+    (checked): SshSidecarReadiness =>
+      checked._tag === "Completed"
+        ? checked.value
+        : { state: "starting", detail: "SSH sidecar observation timed out." },
+  ),
+  Effect.catchIf(
+    (error) =>
+      error instanceof AppliedStateVersionError ||
+      error instanceof AppPlacementError ||
+      (error instanceof ProviderUnavailableError && error.operation === "applied-state.read"),
+    (error) =>
+      Effect.succeed<SshSidecarReadiness>({
+        state: "unknown",
+        detail: `${error.message} ${error.remediation}`,
+      }),
+  ),
 );
 
 export const runtimeSshAgentState = runtimeSshAgentCheck.pipe(
@@ -90,7 +139,7 @@ export const runtimeSshAgentState = runtimeSshAgentCheck.pipe(
 export const sidecarSocketCheck = (upstream: AgentRelayUpstream, probe = probeSshAgent) =>
   runtimeSshAgentCheck.pipe(
     Effect.flatMap((sidecar): Effect.Effect<SshSidecarReadiness, SshError> => {
-      if (sidecar.state === "stopped") return Effect.succeed(sidecar);
+      if (sidecar.state !== "ready") return Effect.succeed(sidecar);
       return Effect.tryPromise({
         try: () => probe(upstream, { timeoutMs: 2_000 }),
         catch: (cause: unknown) =>
@@ -107,12 +156,6 @@ export const sidecarSocketCheck = (upstream: AgentRelayUpstream, probe = probeSs
     }),
   );
 
-export const sidecarSocketState = (upstream: AgentRelayUpstream, probe = probeSshAgent) =>
-  sidecarSocketCheck(upstream, probe).pipe(
-    Effect.map(({ state }) => state),
-    Effect.catch(() => Effect.succeed("starting" as const)),
-  );
-
 export const runtimeSshAgentReady = runtimeSshAgentState.pipe(Effect.map((state) => state === "ready"));
 
 export const SSH_SIDECAR_READINESS_POLICY = {
@@ -122,7 +165,7 @@ export const SSH_SIDECAR_READINESS_POLICY = {
 } as const;
 
 export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
-  check: Effect.Effect<SshSidecarReadiness, unknown> = runtimeSshAgentCheck,
+  check: Effect.Effect<SshSidecarReadiness, unknown, PathsService> = runtimeSshAgentCheck,
 ) {
   const lastState = yield* Ref.make<SshSidecarState>("starting");
   const lastFailure = yield* Ref.make<string | undefined>(undefined);
@@ -137,7 +180,7 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
       policy: SSH_SIDECAR_READINESS_POLICY,
       // Green ends probing for both terminal states; the Ref preserves which terminal state won.
       classify: {
-        success: (state) => (state === "starting" ? "yellow" : "green"),
+        success: (state) => (state === "starting" ? "yellow" : state === "unknown" ? "red" : "green"),
         failure: () => "yellow",
       },
     },
@@ -161,13 +204,17 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
   return { state, ...(state === "ready" || detail === undefined ? {} : { detail }) };
 });
 
+/** The directories of a relay's state that containers bind. */
+export const AGENT_RELAY_SOCKET_DIRECTORY = "socket";
+export const AGENT_RELAY_KEYRING_DIRECTORY = "keyring";
+
 export const sshAgentSessionPaths = (
   app: Pick<AppRef, "id" | "root">,
   paths: RootOverrides | undefined,
   kind: AgentSocketKind,
 ) => {
   const stateDir = makeLandoPaths(paths).agentRelayRunDir(kind, app.id, app.root);
-  const socketDir = join(stateDir, "socket");
+  const socketDir = join(stateDir, AGENT_RELAY_SOCKET_DIRECTORY);
   return {
     stateDir,
     socketDir,

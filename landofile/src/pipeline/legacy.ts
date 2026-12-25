@@ -1,23 +1,25 @@
 import { join } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
 import type { LandofileParseError, LandofileValidationError } from "@lando/sdk/errors";
 import { mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { hasLegacyRawKeys } from "../legacy-keys.ts";
-import { legacyLoadFailure } from "../legacy-load-failure.ts";
+import { isDuplicateKeyFailure, legacyLoadFailure } from "../legacy-load-failure.ts";
+import { type SourceDocument, authoredDocumentFrom } from "../provenance.ts";
 import { prepareLandofileSource, readFileContent, resolveLandofileSourceExpressions } from "../source.ts";
 import { validateLandofile } from "../validation.ts";
 import { buildLandofileLoadScope, materializeLandofileLayer } from "./materialize.ts";
-import type { SourceDocument } from "./source-table.ts";
 
 export const classifyLoadFailure = Effect.fnUntraced(function* (
   error: LandofileParseError | LandofileValidationError,
   appRoot: string,
   documents: readonly SourceDocument[] = [],
 ) {
+  if (isDuplicateKeyFailure(error)) return yield* Effect.fail(error);
   const file = error._tag === "LandofileValidationError" ? error.file : error.filePath;
   if (file.endsWith(".ts")) return yield* Effect.fail(error);
   const retained = documents.find((source) => source.file === file);
-  const content = retained?.content ?? (yield* readFileContent(file).pipe(Effect.mapError(() => error)));
+  const content = retained?.content ?? (yield* readFileContent(file).pipe(mapFailures(() => error))).content;
   const canonicalFile = join(appRoot, ".lando.yml");
   if (file === canonicalFile) return yield* legacyLoadFailure(error, content, { appRoot, sourceFile: file });
   if (!hasLegacyRawKeys(content)) return yield* Effect.fail(error);
@@ -38,9 +40,17 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
     Effect.flatMap((source) =>
       buildLandofileLoadScope([source]).pipe(
         Effect.flatMap((scope) =>
-          materializeLandofileLayer(canonicalFile, mergeLandofiles([source.value]), scope),
+          materializeLandofileLayer(
+            canonicalFile,
+            authoredDocumentFrom(mergeLandofiles([source.value.value]), {
+              file: canonicalFile,
+              layer: canonical?.layer ?? "canonical",
+              path: [],
+            }),
+            scope,
+          ),
         ),
-        Effect.flatMap((value) => validateLandofile(canonicalFile, value)),
+        Effect.flatMap((value) => validateLandofile(canonicalFile, value.value, value.provenance)),
       ),
     ),
     Effect.result,
@@ -65,4 +75,5 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
     validCanonicalFile: canonicalFile,
   });
 });
+
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../load-expression-file.ts";

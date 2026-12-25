@@ -66,6 +66,61 @@ const makeConcurrencyRecorder = () => {
   return { calls, peak: () => peak, run };
 };
 
+const heldSchedule = (ids: readonly string[], outcomes: Readonly<Record<string, ScheduleOutcome>> = {}) => {
+  const latches = new Map(
+    ids.map((id) => [
+      id,
+      {
+        started: Deferred.makeUnsafe<void>(),
+        release: Deferred.makeUnsafe<void>(),
+        finished: Deferred.makeUnsafe<void>(),
+      },
+    ]),
+  );
+  const latch = (id: string) => {
+    const found = latches.get(id);
+    if (found === undefined) throw new Error(`Missing scheduler latch: ${id}`);
+    return found;
+  };
+  const calls: RecordedCall[] = [];
+  const finalized: string[] = [];
+  let peak = 0;
+  const run: ScheduleHandlers<string, never, never>["run"] = Effect.fnUntraced(function* (node, blockedBy) {
+    calls.push({ id: node.id, blockedBy });
+    peak = Math.max(peak, calls.length - finalized.length);
+    return yield* Deferred.succeed(latch(node.id).started, undefined).pipe(
+      Effect.andThen(Deferred.await(latch(node.id).release)),
+      Effect.as(outcomes[node.id] ?? (blockedBy.length > 0 ? "blocked" : "succeeded")),
+      Effect.ensuring(
+        Effect.sync(() => finalized.push(node.id)).pipe(
+          Effect.andThen(Deferred.succeed(latch(node.id).finished, undefined)),
+        ),
+      ),
+    );
+  });
+  return {
+    run,
+    calls,
+    finalized,
+    peak: () => peak,
+    finished: (id: string) => Deferred.await(latch(id).finished),
+    started: (id: string) => Deferred.await(latch(id).started),
+    release: (id: string) => Deferred.succeed(latch(id).release, undefined),
+  };
+};
+
+const required = (predecessor: string, dependent: string): ScheduleEdge => ({
+  predecessor,
+  dependent,
+  required: true,
+});
+
+const within = <A, E, R>(effect: Effect.Effect<A, E, R>, message: string) =>
+  Effect.timeoutOrElse(effect, {
+    duration: "1 second",
+    orElse: () => Effect.die(new Error(message)),
+  });
+
 describe("dependency schedule", () => {
   test("runs a dependent after an optional predecessor settles as failed", async () => {
     // Given
@@ -133,7 +188,7 @@ describe("dependency schedule", () => {
     ]);
   });
 
-  test("hands nodes to each wave in deterministic lexicographic order", async () => {
+  test("runs the default serial schedule in stable topological order", async () => {
     // Given
     const graph = makeGraph(
       ["z", "d", "b", "c", "a"],
@@ -265,7 +320,7 @@ describe("dependency schedule", () => {
     expect(recorder.peak()).toBe(1);
   });
 
-  test("runs nodes in one wave concurrently when configured", async () => {
+  test("runs independent nodes concurrently when configured", async () => {
     // Given
     const recorder = makeConcurrencyRecorder();
 
@@ -275,6 +330,124 @@ describe("dependency schedule", () => {
     // Then
     expect(recorder.calls).toEqual(["a", "b"]);
     expect(recorder.peak()).toBe(2);
+  });
+
+  test("dispatches a successor before an unrelated slow predecessor-free node finishes", async () => {
+    const runDependencySchedule = await loadScheduler();
+    const ids = ["b", "c", "a"];
+    const held = heldSchedule(ids);
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const schedule = runDependencySchedule(makeGraph(ids, [required("a", "b")]), {
+          run: held.run,
+          concurrency: 2,
+        });
+        const fiber = yield* Effect.forkChild(schedule);
+        yield* within(held.started("a"), "a never started");
+        yield* within(held.started("c"), "c never started");
+        yield* held.release("a");
+        yield* within(held.started("b"), "b waited for unrelated c");
+        yield* held.release("b");
+        yield* within(held.finished("b"), "b never finished");
+        yield* held.release("c");
+        return yield* Fiber.join(fiber);
+      }),
+    );
+
+    if (result._tag !== "Settled") throw new Error("expected a settled schedule");
+    expect([...result.outcomes.keys()]).toEqual(["a", "c", "b"]);
+  });
+
+  test("newly ready successors share the same bound as an unrelated running node", async () => {
+    const runDependencySchedule = await loadScheduler();
+    const ids = ["a", "b", "c", "d"];
+    const held = heldSchedule(ids);
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          runDependencySchedule(makeGraph(ids, [required("a", "b"), required("a", "d")]), {
+            run: held.run,
+            concurrency: 2,
+          }),
+        );
+        yield* within(held.started("a"), "a never started");
+        yield* within(held.started("c"), "c never started");
+        yield* held.release("a");
+        const first = yield* within(
+          Effect.raceFirst(Effect.as(held.started("b"), "b"), Effect.as(held.started("d"), "d")),
+          "neither successor acquired the open slot",
+        );
+        const next = first === "b" ? "d" : "b";
+        yield* held.release(first);
+        yield* within(held.started(next), "the second successor never acquired the released slot");
+        yield* held.release(next);
+        yield* held.release("c");
+        yield* Fiber.join(fiber);
+      }),
+    );
+    expect(held.peak()).toBe(2);
+  });
+
+  test("reports a failed node's blocked dependent while an unrelated branch is still running", async () => {
+    const runDependencySchedule = await loadScheduler();
+    const ids = ["a", "b", "c", "d"];
+    const held = heldSchedule(ids, { a: "failed" });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          runDependencySchedule(makeGraph(ids, [required("a", "b"), required("c", "d")]), {
+            run: held.run,
+            concurrency: 2,
+          }),
+        );
+        yield* within(held.started("c"), "unrelated c never started");
+        yield* held.release("a");
+        yield* within(held.started("b"), "reporting b waited for unrelated c");
+        yield* held.release("b");
+        yield* held.release("c");
+        yield* within(held.started("d"), "the unrelated branch did not continue");
+        yield* held.release("d");
+        return yield* Fiber.join(fiber);
+      }),
+    );
+
+    expect(held.calls.find(({ id }) => id === "b")?.blockedBy).toEqual(["a"]);
+    expect(held.calls.find(({ id }) => id === "d")?.blockedBy).toEqual([]);
+    if (result._tag !== "Settled") throw new Error("expected a settled schedule");
+    expect([...result.outcomes]).toEqual([
+      ["a", "failed"],
+      ["c", "succeeded"],
+      ["b", "blocked"],
+      ["d", "succeeded"],
+    ]);
+  });
+
+  test("interruption joins active handlers without starting nodes queued for capacity or dependencies", async () => {
+    const runDependencySchedule = await loadScheduler();
+    const ids = ["a", "b", "c", "d"];
+    const held = heldSchedule(ids);
+
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          runDependencySchedule(makeGraph(ids, [required("a", "d")]), {
+            run: held.run,
+            concurrency: 2,
+          }),
+        );
+        yield* within(held.started("a"), "a never started");
+        yield* within(held.started("b"), "b never started");
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }),
+    );
+
+    expect(Exit.match(exit, { onFailure: Cause.hasInterruptsOnly, onSuccess: () => false })).toBe(true);
+    expect(held.calls.map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(held.finalized.sort()).toEqual(["a", "b"]);
   });
 
   test("propagates errors from the run handler", async () => {

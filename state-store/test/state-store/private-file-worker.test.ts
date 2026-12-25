@@ -1,11 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { Effect, Result } from "effect";
-import { acquireAdvisoryLockAt } from "../../src/lock.ts";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { makePrivateFileAccessWorker, privateFileAclExecutable } from "../../src/private-file-worker.ts";
-import { makeRecordingWorkerSpawn } from "../private-file-worker.ts";
+import { type WorkerOutcome, makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
 const makeWorker = (spawn: ReturnType<typeof makeRecordingWorkerSpawn>) =>
   makePrivateFileAccessWorker({
@@ -86,7 +86,7 @@ describe("private-file ACL worker lifecycle", () => {
     "bounds a stalled %s during lock acquisition",
     async (operation) => {
       const root = await mkdtemp(join(tmpdir(), "lando-stalled-acl-"));
-      const lockPath = join(root, "mutation.lock");
+      const lockPath = join(root, `mutation${ADVISORY_LOCK_SUFFIX}`);
       const binary = join(root, "lando");
       const candidate = join(root, "candidate");
       await writeFile(binary, "old");
@@ -107,25 +107,25 @@ describe("private-file ACL worker lifecycle", () => {
       try {
         const acquisition = Effect.runPromise(
           Effect.result(
-            Effect.acquireUseRelease(
+            Effect.scoped(
               acquireAdvisoryLockAt(lockPath, "replacement", {
                 privateFileAccess: worker,
-                expireLiveOwner: false,
-              }),
-              () => Effect.tryPromise(() => rename(candidate, binary)),
-              (lock) => lock.release,
+              }).pipe(Effect.andThen(Effect.tryPromise(() => rename(candidate, binary)))),
             ),
           ),
         );
         const outcome = await Promise.race([acquisition, Bun.sleep(1000).then(() => "stalled" as const)]);
         expect(outcome).not.toBe("stalled");
         if (outcome === "stalled") return;
-        expect(Result.isFailure(outcome) && outcome.failure._tag).toBe("StateStoreError");
+        expect(Result.isFailure(outcome) && outcome.failure).toMatchObject({
+          _tag: "StateStoreError",
+          cause: expect.objectContaining({ name: "TimeoutError" }),
+        });
         expect(spawn.requests[0]?.operation).toBe(operation);
         expect(spawn.killCount()).toBe(1);
         expect(await Bun.file(binary).text()).toBe("old");
         expect(await Bun.file(candidate).text()).toBe("new");
-        expect(await Bun.file(lockPath).exists()).toBe(operation === "verify");
+        expect(await Bun.file(lockPath).exists()).toBe(process.platform === "win32");
       } finally {
         await worker.close();
         await rm(root, { recursive: true, force: true });
@@ -133,16 +133,42 @@ describe("private-file ACL worker lifecycle", () => {
     },
   );
 
-  test("default timeout accepts a slow successful ACL response", async () => {
-    const spawn = makeRecordingWorkerSpawn(async () => {
-      await Bun.sleep(2_500);
-      return { kind: "response" as const, ok: true };
+  test("allows slow first responses after spawn and restart, but times out a slow warm request", async () => {
+    const responseDelayMs = 60;
+    let requestStarted = Promise.withResolvers<void>();
+    const spawn = makeRecordingWorkerSpawn(() => {
+      const response = new Promise<WorkerOutcome>((resolve) => {
+        setTimeout(() => resolve({ kind: "response" }), responseDelayMs);
+      });
+      requestStarted.resolve();
+      return response;
     });
-    const worker = makeWorker(spawn);
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: spawn.spawn,
+      timeoutMs: 15,
+      coldStartTimeoutMs: 1_000,
+    });
+    const advanceToResponse = async (operation: Promise<void>): Promise<void> => {
+      await requestStarted.promise;
+      requestStarted = Promise.withResolvers<void>();
+      jest.advanceTimersByTime(responseDelayMs);
+      return operation;
+    };
+    jest.useFakeTimers();
     try {
-      await worker.enforce("D:\\tmp\\slow.json");
-      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\slow.json" }]);
+      const first = "D:\\tmp\\first.json";
+      const warm = "D:\\tmp\\warm.json";
+      const restarted = "D:\\tmp\\restart.json";
+      await advanceToResponse(worker.enforce(first));
+      await expect(advanceToResponse(worker.verify(warm))).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(spawn.killCount()).toBe(1);
+      await advanceToResponse(worker.verify(restarted));
+      expect(spawn.spawnCount()).toBe(2);
+      expect(spawn.requests.map(({ path }) => path)).toEqual([first, warm, restarted]);
     } finally {
+      jest.useRealTimers();
       await worker.close();
     }
   });

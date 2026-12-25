@@ -1,19 +1,19 @@
 {
   "name": "@lando/sql",
   "description": "Bundled database import, export, snapshot, restore, and reset commands.",
-  "version": "0.0.0",
+  "version": "4.0.0-dev",
   "author": "Lando Alliance",
   "license": "MIT",
-  "homepage": "https://github.com/AaronFeledy/core4",
+  "homepage": "https://github.com/lando/v4-preview",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronFeledy/core4.git",
+    "url": "git+https://github.com/lando/v4-preview.git",
     "directory": "plugins/sql"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -22,24 +22,72 @@
   "lando": {
     "manifest": "./plugin.yaml"
   },
+  "landoPlugin": {
+    "name": "@lando/sql",
+    "version": "4.0.0-dev",
+    "api": 4,
+    "requires": { "@lando/core": "^4.0.0" },
+    "description": "Bundled database import, export, snapshot, restore, and reset commands.",
+    "enabled": true,
+    "entry": "./src/index.ts",
+    "contributes": {
+      "commands": [
+        {
+          "id": "db:import",
+          "summary": "Import a database dump into a service.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:export",
+          "summary": "Export a database dump from a service.",
+          "destructive": "when-needed"
+        },
+        { "id": "db:snapshot", "summary": "Create a named snapshot of a database service." },
+        {
+          "id": "db:snapshots",
+          "summary": "List database snapshots and recovery points.",
+          "mcpAllowed": true
+        },
+        {
+          "id": "db:snapshots:prune",
+          "summary": "Preview or apply database snapshot retention.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:restore",
+          "summary": "Restore a database service from a snapshot.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:reset",
+          "summary": "Reset a database service to an empty state.",
+          "destructive": "when-needed"
+        },
+        {
+          "id": "db:creds:apply",
+          "summary": "Preview or repair credentials for a running database service.",
+          "destructive": { "acknowledgeWith": "yes" }
+        },
+        { "id": "db:seed", "summary": "Seed a fresh database from a dump, snapshot, or running app." }
+      ]
+    }
+  },
   "dependencies": {
     "@lando/container-runtime": "workspace:*",
-    "@lando/redaction": "workspace:*",
-    "@lando/sdk": "workspace:*",
-    "effect": "catalog:"
-  },
-  "devDependencies": {
     "@lando/data-mover": "workspace:*",
     "@lando/paths": "workspace:*",
-    "@lando/state-store": "workspace:*"
+    "@lando/redaction": "workspace:*",
+    "@lando/sdk": "workspace:*",
+    "@lando/state-store": "workspace:*",
+    "effect": "catalog:"
   },
   "scripts": {
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   },
   "exports": {
     ".": "./src/index.ts",
-    "./compression": "./src/compression.ts"
+    "./dump-file": "./src/dump-file.ts"
   }
 }

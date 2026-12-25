@@ -1,10 +1,9 @@
 import { constants } from "node:fs";
-import { chmod, copyFile, mkdir, rename, rm } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import { Effect } from "effect";
-
 import { HostProxyTransportUnavailableError, causeMessage } from "@lando/sdk/errors";
 import type { HostProxyContainerTarget } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
 export type HostProxyShimTarget = HostProxyContainerTarget;
 
@@ -19,11 +18,14 @@ export const installHostProxyShim = (
 ): Effect.Effect<void, HostProxyTransportUnavailableError> =>
   Effect.tryPromise({
     try: async () => {
-      await mkdir(dirname(output), { recursive: true });
+      await mkdir(dirname(output), { recursive: true, mode: 0o700 });
       const staging = `${output}.lando-stage.${process.pid}`;
       try {
         await copyFile(artifact, staging, constants.COPYFILE_FICLONE);
         await chmod(staging, 0o755);
+        // An engine that started a container without its shim made a directory in its place.
+        const existing = await lstat(output).catch(() => undefined);
+        if (existing?.isDirectory() === true) await rm(output, { recursive: true, force: true });
         await rename(staging, output);
       } finally {
         await rm(staging, { force: true });

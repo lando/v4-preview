@@ -1,14 +1,19 @@
 import { Effect, Schema } from "effect";
 
-import { ProviderId } from "../schema/primitives.ts";
+import { ListenerObservation } from "../schema/listener-observation.ts";
+import { AbsolutePath, PortNumber, ProviderId } from "../schema/primitives.ts";
+import { ServiceDataVersionFinding } from "../schema/service-data-version.ts";
+import { newerStateRemediation, sanitizeStateWriter } from "./state-version-remediation.ts";
 
 const Remediation = Schema.NonEmptyString.check(Schema.isPattern(/\S/u));
+// Schema.Json's Codec view erases constructor input to unknown; recover its JSON input view.
+const Json = Schema.toEncoded(Schema.Json);
 
 const ProviderErrorBase = {
   providerId: Schema.String,
   operation: Schema.String,
   message: Schema.String,
-  details: Schema.optional(Schema.Unknown),
+  details: Schema.optional(Json),
   remediation: Remediation,
   cause: Schema.optional(Schema.Unknown),
 };
@@ -28,13 +33,58 @@ export class ProviderUnavailableError extends Schema.TaggedError<ProviderUnavail
   ProviderErrorBase,
 ) {}
 
+export class AppliedStateVersionError extends Schema.TaggedError<AppliedStateVersionError>()(
+  "AppliedStateVersionError",
+  {
+    providerId: Schema.String,
+    operation: Schema.String,
+    path: Schema.String,
+    storedVersion: Schema.Int,
+    supportedVersion: Schema.Int,
+    writtenBy: Schema.optionalKey(
+      Schema.String.annotate({ description: "Lando version that wrote the applied state, when recorded." }),
+    ),
+    scope: Schema.Literals(["app", "provider"]),
+    appId: Schema.optionalKey(Schema.String),
+    message: Schema.String,
+    remediation: Remediation,
+    cause: Schema.optional(Schema.Unknown),
+  },
+) {}
+
+export const appliedStateVersionError = ({
+  reader,
+  remediation,
+  writtenBy,
+  ...input
+}: Pick<
+  typeof AppliedStateVersionError.Type,
+  | "providerId"
+  | "operation"
+  | "path"
+  | "storedVersion"
+  | "supportedVersion"
+  | "scope"
+  | "appId"
+  | "cause"
+  | "writtenBy"
+> & { readonly reader?: string; readonly remediation?: string }): AppliedStateVersionError => {
+  const writer = sanitizeStateWriter(writtenBy);
+  return new AppliedStateVersionError({
+    ...input,
+    ...(writer === undefined ? {} : { writtenBy: writer }),
+    message: `A newer Lando wrote applied state file "${input.path}" with applied-state version ${input.storedVersion}; this Lando supports version ${input.supportedVersion}. Lando cannot safely change the affected runtime resources.${input.scope === "provider" ? " This file protects every app on this provider." : ""}`,
+    remediation: remediation ?? newerStateRemediation({ ...input, writtenBy: writer, reader }),
+  });
+};
+
 export class ProviderCapabilityError extends Schema.TaggedError<ProviderCapabilityError>()(
   "ProviderCapabilityError",
   {
     ...ProviderErrorBase,
     capability: Schema.String,
-    requiredValue: Schema.Unknown,
-    actualValue: Schema.Unknown,
+    requiredValue: Json,
+    actualValue: Schema.optional(Json),
   },
 ) {}
 
@@ -48,32 +98,128 @@ export class ProviderInternalError extends Schema.TaggedError<ProviderInternalEr
   ProviderErrorBase,
 ) {}
 
-export class ArtifactBuildError extends Schema.TaggedError<ArtifactBuildError>()(
-  "ArtifactBuildError",
-  ProviderErrorBase,
-) {}
+export class ArtifactBuildError extends Schema.TaggedError<ArtifactBuildError>()("ArtifactBuildError", {
+  ...ProviderErrorBase,
+  service: Schema.optional(Schema.String),
+  transcriptPath: Schema.optional(AbsolutePath),
+  outputTail: Schema.optional(Schema.String),
+}) {}
 
 const ServiceStartLogTail = Schema.Struct({
   service: Schema.String,
-  lines: Schema.Array(Schema.String),
+  lines: Schema.Array(Schema.String).annotate({
+    description:
+      "Redacted service log lines in the order the service wrote them, at most 50 entries and 4,000 characters. Error-severity lines are kept before the newest lines. A line longer than 1,000 characters keeps its head and ends with ` …[truncated]`; each run of left-out lines appears as one `[lando omitted N lines]` entry (`1 line` for one).",
+  }),
   truncated: Schema.Boolean,
   exitCode: Schema.optional(Schema.Number),
   timedOut: Schema.optional(Schema.Boolean),
 });
 export type ServiceStartLogTail = typeof ServiceStartLogTail.Type;
 
-/** Post-apply readiness failure; the applied app remains available for diagnosis. */
+export class ServiceDataVersionError extends Schema.TaggedError<ServiceDataVersionError>()(
+  "ServiceDataVersionError",
+  {
+    app: Schema.String,
+    service: Schema.String,
+    providerId: Schema.optionalKey(Schema.String),
+    dataVersion: ServiceDataVersionFinding,
+    image: Schema.String,
+    appliedImage: Schema.optionalKey(Schema.String),
+    message: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
+export class ServiceRestorePointError extends Schema.TaggedError<ServiceRestorePointError>()(
+  "ServiceRestorePointError",
+  {
+    app: Schema.String,
+    service: Schema.String,
+    dataVersion: Schema.Struct({ label: Schema.String, from: Schema.String, to: Schema.String }),
+    cause: Schema.optionalKey(Schema.Unknown),
+    message: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
+/**
+ * A refused `storage:reset` request for named services. Every reason is a refusal
+ * before the reset stops, removes, or deletes anything.
+ */
+export class ServiceStorageResetError extends Schema.TaggedError<ServiceStorageResetError>()(
+  "ServiceStorageResetError",
+  {
+    app: Schema.String,
+    reason: Schema.Literals([
+      "invalid-request",
+      "selection-required",
+      "nothing-to-reset",
+      "target-not-mounted",
+      "target-not-resettable",
+      "selection-changed",
+      "unproven-volume",
+      "unexpected-holder",
+    ]).annotate({ description: "Why the storage reset was refused." }),
+    service: Schema.optionalKey(Schema.String).annotate({
+      description: "Service the refusal names, when one mount decided it.",
+    }),
+    store: Schema.optionalKey(Schema.String).annotate({ description: "Native volume name, when known." }),
+    target: Schema.optionalKey(Schema.String).annotate({
+      description: "Container destination the request named, when one did.",
+    }),
+    stores: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+      description: "Authoritative native volume names the current selection would reset.",
+    }),
+    holders: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+      description: "Services that mount a reset store or hold one live.",
+    }),
+    message: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
+/**
+ * A refused parked start. Every reason is a refusal before the start changes anything.
+ */
+export class ServiceParkError extends Schema.TaggedError<ServiceParkError>()("ServiceParkError", {
+  app: Schema.String,
+  reason: Schema.Literals([
+    "selection-required",
+    "companion",
+    "completion-intent",
+    "database",
+    "parked-dependency",
+    "parked-build-step",
+  ]).annotate({
+    description:
+      "Why the parked start was refused: no services were named, a named service is a generated companion of another service, runs to completion, holds a database or versioned data, or a service started normally depends on a parked service or its build step.",
+  }),
+  service: Schema.optionalKey(Schema.String).annotate({
+    description: "Service the refusal names, when one decided it.",
+  }),
+  dependency: Schema.optionalKey(Schema.String).annotate({
+    description: "Parked service that a normally started service depends on, for dependency refusals.",
+  }),
+  message: Schema.String,
+  remediation: Remediation,
+}) {}
+
+/** A service that did not become or stay ready, including a command that stopped while the app was being applied. */
 export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyError>()("ServiceNotReadyError", {
-  message: Schema.String.annotate({ description: "Human-readable post-apply readiness failure." }),
-  app: Schema.String.annotate({ description: "Name of the app whose service failed readiness." }),
-  service: Schema.String.annotate({ description: "Planned service that failed readiness." }),
-  providerId: Schema.String.annotate({ description: "Provider responsible for the applied service." }),
+  message: Schema.String.annotate({ description: "What happened to the service, in plain words." }),
+  app: Schema.String.annotate({ description: "Name of the app whose service is not ready." }),
+  service: Schema.String.annotate({ description: "Planned service that is not ready." }),
+  providerId: Schema.String.annotate({ description: "Provider responsible for the service." }),
   reason: Schema.Literals([
     "not-running",
     "inspect-failed",
     "healthcheck-failed",
     "healthcheck-timeout",
-  ]).annotate({ description: "Lifecycle, observation, or healthcheck failure classification." }),
+  ]).annotate({
+    description:
+      "Why the service is not ready. `not-running` means its command stopped (`state` is `exited`, `dead` or omitted), its container was restarted, replaced or seen in another state such as `paused`, or a run-to-completion job was still running when Lando stopped waiting. Otherwise Lando could not inspect it, or its healthcheck failed or ran out of time.",
+  }),
   remediation: Remediation.annotate({ description: "App-kind-specific diagnosis and recovery commands." }),
   exitCode: Schema.optional(
     Schema.Number.annotate({ description: "Observed terminal process exit code, when available." }),
@@ -85,15 +231,35 @@ export class ServiceNotReadyError extends Schema.TaggedError<ServiceNotReadyErro
   lastStatus: Schema.optional(
     Schema.String.annotate({ description: "Redacted last probe or provider observation detail." }),
   ),
+  listener: Schema.optional(ListenerObservation),
+  dataVersion: Schema.optionalKey(ServiceDataVersionFinding),
   logTail: Schema.optional(
     ServiceStartLogTail.annotate({ description: "Bounded, redacted service log snapshot." }),
   ),
 }) {}
 
+export const PublishRefusal = Schema.Struct({
+  reason: Schema.Literals(["permission-denied", "occupied"]).annotate({
+    description: "Why the container engine refused the host-port publication.",
+  }),
+  hostPorts: Schema.NonEmptyArray(PortNumber).annotate({
+    description: "Pinned host ports identified in the engine's refusal.",
+  }),
+  unprivilegedPortStart: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description: "Engine-reported lowest unprivileged port, when available.",
+  }),
+});
+export type PublishRefusal = typeof PublishRefusal.Type;
+
 export class ServiceStartError extends Schema.TaggedError<ServiceStartError>()("ServiceStartError", {
   ...ProviderErrorBase,
   service: Schema.String,
   logTail: Schema.optional(ServiceStartLogTail),
+  listener: Schema.optional(ListenerObservation),
+  dataVersion: Schema.optionalKey(ServiceDataVersionFinding),
+  publishRefusal: Schema.optionalKey(PublishRefusal).annotate({
+    description: "Classified engine refusal to publish one or more of the service's pinned host ports.",
+  }),
 }) {}
 
 export class ServiceExecError extends Schema.TaggedError<ServiceExecError>()("ServiceExecError", {
@@ -105,24 +271,6 @@ export class ServiceNotFoundError extends Schema.TaggedError<ServiceNotFoundErro
   ...ProviderErrorBase,
   service: Schema.String,
 }) {}
-
-export const ServiceRestartWouldRecreateReason = Schema.Literals([
-  "publish-port",
-  "bind-source",
-  "network",
-  "host-port",
-  "config",
-]);
-export type ServiceRestartWouldRecreateReason = typeof ServiceRestartWouldRecreateReason.Type;
-
-export class ServiceRestartWouldRecreateError extends Schema.TaggedError<ServiceRestartWouldRecreateError>()(
-  "ServiceRestartWouldRecreateError",
-  {
-    ...ProviderErrorBase,
-    service: Schema.String,
-    reason: ServiceRestartWouldRecreateReason,
-  },
-) {}
 
 export class NoProviderInstalledError extends Schema.TaggedError<NoProviderInstalledError>()(
   "NoProviderInstalledError",
@@ -161,19 +309,6 @@ const ProviderSetupErrorBase = {
   remediation: Remediation,
 };
 
-export class ProviderSetupConsentDeniedError extends Schema.TaggedError<ProviderSetupConsentDeniedError>()(
-  "ProviderSetupConsentDeniedError",
-  {
-    ...ProviderSetupErrorBase,
-    change: Schema.Literals([
-      "install-uidmap",
-      "provision-subuid",
-      "provision-subgid",
-      "provision-cgroups-delegation",
-    ]),
-  },
-) {}
-
 export class ProviderSetupUnsupportedHostError extends Schema.TaggedError<ProviderSetupUnsupportedHostError>()(
   "ProviderSetupUnsupportedHostError",
   {
@@ -183,45 +318,24 @@ export class ProviderSetupUnsupportedHostError extends Schema.TaggedError<Provid
   },
 ) {}
 
-export class ProviderSetupPrivilegeUnavailableError extends Schema.TaggedError<ProviderSetupPrivilegeUnavailableError>()(
-  "ProviderSetupPrivilegeUnavailableError",
-  {
-    ...ProviderSetupErrorBase,
-    change: Schema.Literals([
-      "install-uidmap",
-      "provision-subuid",
-      "provision-subgid",
-      "provision-cgroups-delegation",
-    ]),
-  },
-) {}
-
-export class ProviderSetupProvisioningError extends Schema.TaggedError<ProviderSetupProvisioningError>()(
-  "ProviderSetupProvisioningError",
-  {
-    ...ProviderSetupErrorBase,
-    change: Schema.Literals([
-      "install-uidmap",
-      "provision-subuid",
-      "provision-subgid",
-      "provision-cgroups-delegation",
-    ]),
-    stage: Schema.Literals(["update", "install", "verify", "provision", "reload"]),
-    exitCode: Schema.optional(Schema.Number),
-    stderr: Schema.optional(Schema.String),
-    cause: Schema.optional(Schema.Unknown),
-  },
-) {}
-
 export class VolumeOperationError extends Schema.TaggedError<VolumeOperationError>()("VolumeOperationError", {
   ...ProviderErrorBase,
   store: Schema.optional(Schema.String),
+  /** The engine refused deletion because the volume is in use; names may be unavailable. */
+  inUseBy: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
 
 export class ServiceCopyError extends Schema.TaggedError<ServiceCopyError>()("ServiceCopyError", {
   ...ProviderErrorBase,
   service: Schema.optional(Schema.String),
 }) {}
+
+/**
+ * `details.reason` of a `ServiceCopyError` from a copy-out bound to an expected
+ * container that was removed or replaced. Its inspection may have answered 404,
+ * which a caller must not read as "the path does not exist".
+ */
+export const SERVICE_COPY_CONTAINER_IDENTITY_CHANGED = "container-identity-changed";
 
 export class ArtifactTransferError extends Schema.TaggedError<ArtifactTransferError>()(
   "ArtifactTransferError",

@@ -6,7 +6,8 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
 
@@ -41,27 +42,25 @@ test("safe-mode doctor inventories the state store supplied by its provider runt
     Effect.map(FileSystem, (fs) => ({
       ...fs,
       readDir: () => Effect.succeed([key]),
+      // The journal's app root still exists, so doctor reports it as an open start.
+      exists: (path: string) => (path === "/apps/runtime" ? Effect.succeed(true) : fs.exists(path)),
     })),
   ).pipe(Layer.provide(BunFileSystem.layer));
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const runtime = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     Layer.succeed(
       ConfigService,
       ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
     ),
     store.layer,
     fsLayer,
-    PluginRegistryLayer.layer,
+    PluginRegistryLayer.layerWith({ user: false }),
     Layer.succeed(PathsService, makeLandoPaths({ env: {} })),
     Layer.succeed(
       RuntimeProviderRegistry,
-      RuntimeProviderRegistry.of({
-        resolveAppliedPlan: () => Effect.succeed(undefined),
-        resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-        appliedPlansFor: () => Effect.succeed([]),
+      makeTestRuntimeProviderRegistry({
         list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-        capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-        select: () => Effect.succeed(TestRuntimeProvider),
       }),
     ),
   );
@@ -72,7 +71,9 @@ test("safe-mode doctor inventories the state store supplied by its provider runt
     ),
   );
   // Then exactly the injected journal is reported, not journals from the ambient home.
-  const checks = report.subsystems.checks.filter(({ name }) => name === "accelerated-start");
+  const checks = report.checks.filter(
+    (check) => check.section === "accelerated-starts" && check.name === "accelerated-start",
+  );
   expect(checks).toHaveLength(1);
   expect(checks[0]?.context).toMatchObject({
     appId: "runtime-app",

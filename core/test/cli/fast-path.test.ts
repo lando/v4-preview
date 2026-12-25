@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { displayVersion } from "@lando/engine/version";
 
-import corePackage from "../../package.json";
 import { buildCliBundle } from "../build/cli-bundle.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -38,6 +38,8 @@ const runCommand = async (cmd: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {
     cwd: tmpdir(),
     env: {
       ...process.env,
+      // shellenv prints the syntax of $SHELL; these tests read POSIX.
+      SHELL: "/bin/sh",
       ...env,
     },
     stdout: "pipe",
@@ -88,6 +90,19 @@ const expectShellenvOutput = async (stdout: string): Promise<void> => {
 };
 
 describe("fast path import canary", () => {
+  test("the cold app command index imports without loading the SDK runtime", async () => {
+    const result = await runCommand([
+      process.execPath,
+      "--preload",
+      canaryPreload,
+      canaryProbe,
+      "@lando/engine/cache/command-index-cold",
+    ]);
+
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+  });
+
   test.each([...CANARY_POSITIVE_CASES])(
     "traps $specifier as the $marker family",
     async ({ specifier, marker }) => {
@@ -105,7 +120,7 @@ describe("CLI version fast path", () => {
     const result = await runCli(argv);
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(corePackage.version);
+    expect(result.stdout.trim()).toBe(displayVersion());
     expect(result.stderr).toBe("");
   });
 
@@ -115,7 +130,7 @@ describe("CLI version fast path", () => {
 
     expect(result.stderr).not.toContain("FAST_PATH_CANARY");
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe(corePackage.version);
+    expect(result.stdout.trim()).toBe(displayVersion());
   });
 
   test("documents the wall-clock budget without enforcing it", () => {
@@ -169,9 +184,7 @@ const NONE_FAST_PATH_CASES = [
   { name: "top-level --help", argv: ["--help"], output: "help" },
   { name: "top-level -h", argv: ["-h"], output: "help" },
   { name: "canonical version", argv: ["meta:version"], output: "meta-version" },
-  { name: "flexible version", argv: ["meta", "version"], output: "meta-version" },
   { name: "canonical shellenv", argv: ["meta:shellenv"], output: "shellenv" },
-  { name: "flexible shellenv", argv: ["meta", "shellenv"], output: "shellenv" },
   { name: "recipes alias", argv: ["recipes"], output: "recipes" },
   { name: "recipes list alias", argv: ["recipes", "list"], output: "recipes" },
   { name: "canonical recipes list", argv: ["meta:recipes:list"], output: "recipes" },
@@ -196,6 +209,20 @@ const UNKNOWN_FLAG_CASES = [
   { argv: ["--help", "--unknown"] },
 ] as const;
 
+describe("shell completion fast path", () => {
+  test.each([
+    { argv: ["__internal:complete", "1", "bash", "1", "lando", "star"], output: "lando-completion 1 none\n" },
+    { argv: ["completion", "bash"], output: "# lando completion 1 bash\n" },
+    { argv: ["meta:completion", "zsh"], output: "#compdef lando\n" },
+  ])("$argv.0 answers without loading Effect, the SDK, a renderer, or a plugin", async ({ argv, output }) => {
+    const result = await runCli(argv, ["--preload", canaryPreload]);
+
+    expect(result.stderr).toBe("");
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toStartWith(output);
+  });
+});
+
 describe("exhaustive level-none fast paths", () => {
   test.each([...NONE_FAST_PATH_CASES])(
     "$name is cold-path clean with its observable output",
@@ -211,7 +238,7 @@ describe("exhaustive level-none fast paths", () => {
           expect(result.stdout).toContain("COMMON");
           break;
         case "meta-version":
-          expect(result.stdout.trim()).toBe(corePackage.version);
+          expect(result.stdout.trim()).toBe(displayVersion());
           break;
         case "shellenv":
           await expectShellenvOutput(result.stdout);
@@ -264,6 +291,177 @@ describe("exhaustive level-none fast paths", () => {
     }
   });
 
+  test("config get and uninstall planning each read every global config file once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-cli-config-"));
+    try {
+      await mkdir(join(root, "config.d"));
+      await writeFile(join(root, "config.yml"), "color: always\n");
+      const data = join(root, "data");
+      await writeFile(
+        join(root, "config.d", "team.yml"),
+        `color: never\nuserDataRoot: ${JSON.stringify(data)}\n`,
+      );
+      const preload = join(dirname(canaryProbe), "count-config-reads.cjs");
+      const command = [process.execPath, "--preload", preload, binaryEntry];
+      const env = {
+        HOME: root,
+        LANDO_USER_CONF_ROOT: root,
+        LANDO_USER_DATA_ROOT: undefined,
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "plugins"),
+      };
+      const result = await runCommand([...command, "config", "get", "color"], env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toBe("never");
+      expect(JSON.parse(result.stderr)).toEqual([1, 1]);
+      const plan = await runCommand([...command, "uninstall", "--dry-run", "--format=json"], env);
+      expect(plan.exitCode).toBe(0);
+      expect(JSON.parse(plan.stdout).result).toMatchObject({
+        dryRun: true,
+        steps: expect.arrayContaining([expect.objectContaining({ id: "user-data-root", target: data })]),
+      });
+      expect(JSON.parse(plan.stderr)).toEqual([1, 1]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("outside an app, the global alias policy decides the alias tokens the fast path intercepts", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], { LANDO_USER_CONF_ROOT: confRoot });
+    try {
+      await Bun.write(
+        join(confRoot, "config.yml"),
+        "commandAliases:\n  disabled:\n    - version\n    - recipes\n  custom:\n    shellenv: meta:version\n",
+      );
+      const [version, recipes, shellenv, control, canonical] = await Promise.all([
+        run(["version"]),
+        run(["recipes"]),
+        run(["shellenv"]),
+        run(["--version"]),
+        run(["meta:recipes:list"]),
+      ]);
+      // A disabled alias is unknown; a rebound one runs its new target.
+      expect(version.exitCode).not.toBe(0);
+      expect(version.stderr).toContain('Unknown command "version"');
+      expect(recipes.exitCode).not.toBe(0);
+      expect(recipes.stderr).toContain('Unknown command "recipes"');
+      expect({ exitCode: shellenv.exitCode, stdout: shellenv.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: displayVersion(),
+      });
+      // Control flags and canonical ids never consult alias policy.
+      expect(control.stdout.trim()).toBe(displayVersion());
+      expect(canonical.stdout).toStartWith("Bundled recipes (");
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("a per-entry commandAliases variable fails a token nothing owns with its ConfigError, and version still runs", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const variable = "LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__V";
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], {
+        LANDO_USER_CONF_ROOT: confRoot,
+        [variable]: "meta:version",
+      });
+    try {
+      const [alias, help, version, canonical] = await Promise.all([
+        run(["v", "--format=json"]),
+        run(["help", "v", "--format=json"]),
+        run(["version"]),
+        run(["meta:version", "--format=json"]),
+      ]);
+      // The binding the variable meant never registered; the refusal says how to set it.
+      for (const refused of [alias, help]) {
+        expect(refused.exitCode).toBe(1);
+        const { error } = JSON.parse(refused.stdout);
+        expect(error).toMatchObject({
+          _tag: "ConfigError",
+          issues: [{ path: ["commandAliases", "custom", "v"], source: { layer: "env", variable } }],
+        });
+        expect(error.remediation).toContain(
+          "set LANDO_CONFIG__COMMAND_ALIASES__CUSTOM to the whole JSON object",
+        );
+      }
+      // Tokens Lando owns still run, as they do with a malformed config.yml.
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: displayVersion(),
+      });
+      expect(canonical.exitCode).toBe(0);
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("conflicting commandAliases variables fail a token nothing owns with their env-conflict ConfigError", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], {
+        LANDO_USER_CONF_ROOT: confRoot,
+        LANDO_CONFIG__COMMAND_ALIASES: '"off"',
+        LANDO_CONFIG__COMMAND_ALIASES__ENABLED: "false",
+      });
+    try {
+      const [alias, version] = await Promise.all([run(["v", "--format=json"]), run(["version"])]);
+      expect(alias.exitCode).toBe(1);
+      expect(JSON.parse(alias.stdout).error).toMatchObject({
+        _tag: "ConfigError",
+        issues: [
+          {
+            reason: "env-conflict",
+            path: ["commandAliases"],
+            source: { layer: "env", variable: "LANDO_CONFIG__COMMAND_ALIASES" },
+          },
+        ],
+      });
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: displayVersion(),
+      });
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("a config.yml that does not parse fails a token nothing owns with its located ConfigError, and version still runs", async () => {
+    const confRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-conf-"));
+    const file = join(confRoot, "config.yml");
+    await writeFile(
+      file,
+      "commandAliases:\n  custom:\n    v: meta:version\n  custom:\n    w: meta:version\n",
+    );
+    const run = (argv: readonly string[]) =>
+      runCommand([process.execPath, binaryEntry, ...argv], { LANDO_USER_CONF_ROOT: confRoot });
+    try {
+      const [alias, help, version] = await Promise.all([
+        run(["v", "--format=json"]),
+        run(["help", "v", "--format=json"]),
+        run(["version"]),
+      ]);
+      // The global aliases can't be read, so the file's own error explains the token, at the repeated key.
+      for (const unreadable of [alias, help]) {
+        expect(unreadable.exitCode).toBe(1);
+        expect(JSON.parse(unreadable.stdout).error).toMatchObject({
+          _tag: "ConfigError",
+          path: file,
+          line: 4,
+          column: 3,
+          cause: { _tag: "DuplicateYamlKeyError", key: "custom" },
+        });
+      }
+      expect({ exitCode: version.exitCode, stdout: version.stdout.trim() }).toEqual({
+        exitCode: 0,
+        stdout: displayVersion(),
+      });
+    } finally {
+      await rm(confRoot, { recursive: true, force: true });
+    }
+  });
+
   test("version prints the same text inside an app, through the dispatcher, and with diagnostics", async () => {
     const appRoot = await mkdtemp(join(tmpdir(), "lando-fast-path-app-"));
     const run = async (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = {}) => {
@@ -287,7 +485,7 @@ describe("exhaustive level-none fast paths", () => {
         run(["version"], tmpdir(), { LANDO_LOG_LEVEL: "debug" }),
       ]);
       for (const result of results) {
-        expect(result).toEqual({ exitCode: 0, stdout: corePackage.version });
+        expect(result).toEqual({ exitCode: 0, stdout: displayVersion() });
       }
     } finally {
       await rm(appRoot, { recursive: true, force: true });

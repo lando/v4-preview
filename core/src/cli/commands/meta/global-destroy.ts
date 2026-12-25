@@ -1,78 +1,25 @@
-import { Effect, Schema } from "effect";
+import type { GlobalDestroyResult } from "@lando/engine/operations/global-destroy";
+import { uiVerdict } from "@lando/sdk/ui";
+import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { countFooter } from "../panel-counts";
+import { builtImageCleanupLines, teardownLine, volumesTrailer } from "../service-summary";
+import { shutdownServiceRows } from "../shutdown-summary";
 
-import { GlobalDestroyConfirmationError } from "@lando/sdk/errors";
-
-import { executeGlobalTeardown, resolveGlobalTeardown } from "@lando/engine/operations/global-teardown";
-import { TeardownProvider } from "@lando/engine/providers/app-placement";
-import type { ProviderId } from "@lando/sdk/schema";
-import { teardownLine, volumesTrailer } from "../service-summary";
-
-export interface GlobalDestroyOptions {
-  readonly providerId?: ProviderId;
-  readonly yes?: boolean;
-  readonly purge?: boolean;
-}
-
-export const GlobalDestroyResultSchema = Schema.Struct({
-  app: Schema.String,
-  outcome: Schema.Literals(["destroyed", "unchanged"]),
-  materialized: Schema.Boolean,
-  servicesDestroyed: Schema.Array(Schema.String),
-  volumesRemoved: Schema.Boolean,
-});
-
-export type GlobalDestroyResult = typeof GlobalDestroyResultSchema.Type;
-
-type GlobalDestroyError =
-  | Effect.Error<ReturnType<typeof resolveGlobalTeardown>>
-  | Effect.Error<ReturnType<typeof executeGlobalTeardown>>
-  | GlobalDestroyConfirmationError;
-
-type GlobalDestroyServices =
-  | Effect.Services<ReturnType<typeof resolveGlobalTeardown>>
-  | Effect.Services<ReturnType<typeof executeGlobalTeardown>>;
-
-const confirmationError = (): GlobalDestroyConfirmationError =>
-  new GlobalDestroyConfirmationError({
-    message: "Destroying the global Lando app requires confirmation.",
-    remediation: "Re-run with --yes to confirm.",
-  });
-
-export const renderGlobalDestroyResult = (result: GlobalDestroyResult): string => {
-  return teardownLine(
-    result.outcome,
-    result.app,
-    result.servicesDestroyed,
-    volumesTrailer(result.volumesRemoved),
+export const renderGlobalDestroyResult = (result: GlobalDestroyResult, ctx?: RenderContext): string => {
+  const rows = shutdownServiceRows(result.servicesDestroyed, result.shutdownObservations);
+  const trailer = volumesTrailer(result.dataVolumesRemoved, result.cacheVolumesRemoved);
+  const imageNotes = builtImageCleanupLines(result.builtImages, "--purge");
+  const unchanged = result.outcome === "unchanged";
+  return renderUiResult(
+    uiVerdict({
+      title: unchanged ? `Unchanged · ${result.app}` : `Destroyed ${result.app}`,
+      tone: unchanged ? "info" : "ok",
+      ...(unchanged ? { subtitle: "nothing to destroy" } : { subtitle: trailer }),
+      rows: rows.map((label) => ({ label, tone: "ok", value: "removed" })),
+      ...(imageNotes.length === 0 ? {} : { notes: imageNotes }),
+      ...countFooter(result.servicesDestroyed.length, "service", " destroyed"),
+    }),
+    ctx,
+    () => [teardownLine(result.outcome, result.app, rows, trailer), ...imageNotes].join("\n"),
   );
 };
-
-export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
-  options: GlobalDestroyOptions = {},
-): Effect.fn.Return<GlobalDestroyResult, GlobalDestroyError, GlobalDestroyServices> {
-  if (options.yes !== true) return yield* Effect.fail(confirmationError());
-
-  const loaded = yield* resolveGlobalTeardown().pipe(
-    Effect.provideService(TeardownProvider, options.providerId),
-  );
-  const volumes = options.purge ?? false;
-  if (loaded.evidence.kind === "absent") {
-    return {
-      app: "global",
-      outcome: "unchanged",
-      materialized: loaded.materialized,
-      servicesDestroyed: [],
-      volumesRemoved: false,
-    };
-  }
-
-  const receipt = yield* executeGlobalTeardown(loaded, { intent: "destroy", volumes, removeState: true });
-
-  return {
-    app: "global",
-    outcome: receipt.changed ? "destroyed" : "unchanged",
-    materialized: loaded.materialized,
-    servicesDestroyed: receipt.services,
-    volumesRemoved: receipt.volumesRemoved,
-  };
-});

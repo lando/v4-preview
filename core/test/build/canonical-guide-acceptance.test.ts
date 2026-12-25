@@ -1,6 +1,5 @@
-import { resolve } from "node:path";
-
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 
 import {
   type GuideScenarioAst,
@@ -57,7 +56,10 @@ describe("Canonical guide acceptance path", () => {
     expect(libraryRun.props.code).toContain("LandoCore.FileSystem");
     expect(libraryRun.props.displayCode).toContain('from "@lando/core"');
 
-    const libraryGenerated = renderScenarioTest(guide, libraryScenario, undefined, "linux");
+    const libraryGenerated = renderScenarioTest(guide, libraryScenario, undefined, {
+      platform: "linux",
+      arch: "x64",
+    });
     expect(libraryGenerated).toContain('import * as LandoCore from "@lando/core";');
     expect(libraryGenerated).toContain("LandoTesting.withScenarioContext(");
     expect(libraryGenerated).not.toContain("context.runCli(");
@@ -71,14 +73,17 @@ describe("Canonical guide acceptance path", () => {
         .some((component) => component.kind === "Cleanup"),
     ).toBe(true);
 
-    const smokeGenerated = renderScenarioTest(guide, smokeScenario, undefined, "linux");
-    expect(smokeGenerated).toContain("// @tags: beta,docs,recipes,transcripts,@smoke");
+    const smokeGenerated = renderScenarioTest(guide, smokeScenario, undefined, {
+      platform: "linux",
+      arch: "x64",
+    });
+    expect(smokeGenerated).toContain("// @tags: docs,recipes,transcripts,@smoke");
     expect(smokeGenerated).toContain("// @layer: e2e");
     expect(smokeGenerated).toContain('LANDO_GUIDE_E2E === "1"');
     expect(smokeGenerated).toContain("LANDO_SCENARIO_E2E_BINARY === undefined");
     expect(smokeGenerated).toContain("hasLiveProviderSocket()");
     expect(smokeGenerated).toContain(
-      '"beta docs recipes transcripts @smoke canonical-public-transcript:provider-e2e-smoke [e2e]"',
+      '"docs recipes transcripts @smoke canonical-public-transcript:provider-e2e-smoke [e2e]"',
     );
     const smokeTranscript = buildPublicTranscript(guide, smokeScenario, undefined);
     expect(smokeTranscript?.runtime).toBe("e2e");

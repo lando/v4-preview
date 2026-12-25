@@ -10,6 +10,38 @@ import { LandofileShape } from "@lando/sdk/schema";
 
 const layer = (value: unknown, file: string) => withValueOrigins(value, (path) => ({ file, path }));
 
+test.each(["constructor", "toString", "valueOf", "__proto__"])(
+  "merges an absent task named %s without recording a replacement",
+  (name) => {
+    const lower = layer({ tooling: { [name]: { cmd: "included" } } }, "include.yml");
+    const projected = mergeValuesWithOrigins(
+      LandofileShape,
+      layer({ tooling: { inline: { cmd: "base" } } }, "base.yml"),
+      layer({ tooling: { [name]: { description: "local" } } }, "local.yml"),
+    );
+    const result = mergeValuesWithOrigins(LandofileShape, lower, projected);
+    expect(result.value).toEqual({
+      tooling: { inline: { cmd: "base" }, [name]: { cmd: "included", description: "local" } },
+    });
+    expect(valueOriginAt(result.origins, ["tooling", name]).replaced).toBeUndefined();
+  },
+);
+
+test.each(["constructor", "toString", "valueOf", "__proto__"])(
+  "explicit override still replaces a task named %s",
+  (name) => {
+    const lower = layer({ tooling: { [name]: { cmd: "included" } } }, "include.yml");
+    const projected = mergeValuesWithOrigins(
+      LandofileShape,
+      layer({ tooling: {} }, "base.yml"),
+      layer({ tooling: { [name]: override({ description: "local" }) } }, "local.yml"),
+    );
+    const result = mergeValuesWithOrigins(LandofileShape, lower, projected);
+    expect(result.value).toEqual({ tooling: { [name]: { description: "local" } } });
+    expect(valueOriginAt(result.origins, ["tooling", name]).replaced).toBe(true);
+  },
+);
+
 test.each([
   ["single var", { vars: { DROP: reset() } }, { cmd: "included", vars: { KEEP: "include" } }],
   ["whole vars", { vars: reset() }, { cmd: "included" }],

@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
 import type { ServiceType } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 
 import {
   DOTNET_FEATURE_ID,
@@ -87,7 +86,10 @@ describe("dotnet ServiceType", () => {
   test("plans keepalive, app mount, NuGet cache, and HTTP endpoint defaults", async () => {
     const plan = await planDotnetService(dotnetServiceType, { type: "dotnet" });
 
-    expect(plan.command).toEqual(["sh", "-c", "tail -f /dev/null"]);
+    expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
+    expect(plan.entrypoint).toEqual([]);
+    expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
+    expect(plan.environment.ASPNETCORE_HTTP_PORTS).toBe("5000");
     expect(String(plan.workingDirectory)).toBe("/app");
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
     expect(String(serviceAppMount(plan)?.target)).toBe("/app");
@@ -103,7 +105,7 @@ describe("dotnet ServiceType", () => {
     expect(volumes[0]).toMatchObject({ store: "lando-cache-nuget", readOnly: false });
     expect(String(volumes[0]?.target)).toBe("/root/.nuget/packages");
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 5000, protocol: "http", name: "api", primary: true },
+      { kind: "internal", port: 5000, protocol: "http", name: "api", primary: true },
     ]);
   });
 
@@ -131,9 +133,12 @@ describe("dotnet ServiceType", () => {
 
     expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.test/dotnet-sdk:custom" });
     expect(plan.endpoints).toEqual([
-      { _tag: "internal", port: 8123, protocol: "http", name: "api", primary: true },
+      { kind: "internal", port: 8123, protocol: "http", name: "api", primary: true },
     ]);
     expect(plan.command).toEqual(["dotnet", "watch"]);
+    expect(plan.entrypoint).toBeUndefined();
+    expect(plan.listenerAuthority).not.toHaveProperty("keepAlive");
+    expect(plan.environment.ASPNETCORE_HTTP_PORTS).toBe("8123");
     expect(plan.user).toBe("1000:1000");
   });
 
@@ -144,4 +149,5 @@ describe("dotnet ServiceType", () => {
     expect(resolution.normalizedConfig.routes).toEqual(routes);
   });
 });
+
 import { serviceAppMount } from "@lando/sdk/schema";

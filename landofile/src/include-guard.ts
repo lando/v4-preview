@@ -2,7 +2,9 @@ import { realpath } from "node:fs/promises";
 import { isPathWithin } from "@lando/paths";
 
 import { LandofileIncludeError } from "@lando/sdk/errors";
-import type { AuthoredOrigin } from "./pipeline/prepare.ts";
+import { displaySource } from "@lando/source-acquisition";
+import { isMountedCandidate } from "./candidate-root.ts";
+import type { AuthoredOrigin } from "./provenance.ts";
 
 export const INCLUDE_REMEDIATION =
   "Check the includes: entry and retry after the referenced Landofile fragment is available.";
@@ -25,10 +27,10 @@ export const includeError = (input: {
   readonly path?: LandofileIncludeError["path"];
 }): LandofileIncludeError =>
   new LandofileIncludeError({
-    message: withoutControlBytes(input.message),
-    source: withoutControlBytes(input.source),
+    message: displaySource(withoutControlBytes(input.message)),
+    source: displaySource(withoutControlBytes(input.source)),
     kind: input.kind,
-    remediation: withoutControlBytes(input.remediation ?? INCLUDE_REMEDIATION),
+    remediation: displaySource(withoutControlBytes(input.remediation ?? INCLUDE_REMEDIATION)),
     path: input.path,
   });
 
@@ -48,7 +50,9 @@ export const attributeIncludeError = <E>(
       })
     : error;
 
-export const realpathOrSelf = (path: string): Promise<string> => realpath(path).catch(() => path);
+// A mounted candidate holds no links and exists only in memory, so its paths are already real.
+export const realpathOrSelf = (path: string): Promise<string> =>
+  isMountedCandidate(path) ? Promise.resolve(path) : realpath(path).catch(() => path);
 
 export const assertUnderRoot = async (
   root: string,
@@ -57,7 +61,8 @@ export const assertUnderRoot = async (
   rootLabel = "app root",
 ): Promise<string> => {
   const rootReal = await realpathOrSelf(root);
-  const pathReal = await realpathOrSelf(path);
+  // Below a candidate root, a path outside the candidate is compared as written, never resolved on the host.
+  const pathReal = isMountedCandidate(root) && !isMountedCandidate(path) ? path : await realpathOrSelf(path);
   if (!isPathWithin(rootReal, pathReal)) {
     throw includeError({
       message: `Include ${source} resolves outside the ${rootLabel}.`,

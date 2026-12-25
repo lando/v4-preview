@@ -15,26 +15,35 @@ nested paths below.
 - `preserved`: Lando accepts the key and carries it in the Compose plan extension. Read the row for provider capability requirements; acceptance does not guarantee every provider can use it.
 - `rejected`: Lando stops with a tagged error. The Detail column gives the remediation.
 
+A provider capability requirement gates creating a container: `lando start`,
+`lando restart`, and `lando rebuild` stop with `CapabilityError`, while `lando exec`,
+`lando logs`, and tooling commands that run in containers the app already has do not.
+
+A rejected key rejects everything nested under it, so its nested keys are not listed.
+
 See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Compose compatibility](../guides/config/compose-compatibility.mdx) for usage guidance.
 
 ## Coverage summary
 
 | Scope | Normalized | Preserved | Rejected | Total |
 | --- | --- | --- | --- | --- |
-| Top-level keys | 6 | 3 | 1 | 10 |
-| Service keys | 56 | 83 | 223 | 362 |
+| Top-level keys | 8 | 2 | 3 | 13 |
+| Service keys | 72 | 67 | 111 | 250 |
 | YAML tags | 2 | 0 | 0 | 2 |
 
 ## Top-level keys
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare configs. |
+| `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs. |
+| `configs.*.content` | normalized | Each service grant mounts the text as a read-only file; the text is not kept in AppPlan.extensions.compose. |
+| `configs.*.environment` | rejected | Replace configs.*.environment with content: "&#123;&#123; env.NAME }}", where NAME is the host variable. |
 | `include` | normalized | Normalizes into Lando includes. |
-| `models` | rejected | Translate models with a Compose-to-Lando config translator. |
+| `jobs` | rejected | Remove jobs. Run on-demand commands as tooling: tasks. For setup that must finish before a service starts, use a service that exits when done and have the other service wait with depends_on and condition: service_completed_successfully. |
+| `models` | rejected | Remove models. |
 | `name` | normalized | Normalizes into AppPlan.name. |
 | `networks` | normalized | Normalizes into AppPlan.networking when a service joins the declared network. |
-| `secrets` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; planning fails with CapabilityError when the provider does not declare secrets. |
+| `secrets` | normalized | Normalizes into ServicePlan.secretFiles for the services that name the secret, and ServicePlan.buildSecrets for the image builds that do. |
 | `services` | normalized | Normalizes into AppPlan.services. |
 | `version` | normalized | Accepted and ignored after a deprecation notice as normalized compatibility handling. |
 | `volumes` | normalized | Normalizes into AppPlan.stores. |
@@ -53,176 +62,140 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Key | Disposition | Nested paths | Detail |
 | --- | --- | --- | --- |
-| [`annotations`](#annotations) | rejected | 1 | Translate annotations with a Compose-to-Lando config translator. |
-| `attach` | rejected | — | Translate attach with a Compose-to-Lando config translator. |
-| [`blkio_config`](#blkio_config) | rejected | 16 | Translate blkio_config with a Compose-to-Lando config translator. |
-| [`build`](#build) | normalized | 41 | Normalizes into `ServicePlan.artifact` |
+| `annotations` | rejected | — | Remove annotations. |
+| `attach` | rejected | — | Remove attach. Read service output with lando logs. |
+| `blkio_config` | rejected | — | Remove blkio_config. |
+| [`build`](#build) | normalized | 33 | Normalizes into `ServicePlan.artifact`, `ServicePlan.buildSecrets` |
 | `cap_add` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `cap_drop` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `cgroup` | rejected | — | Translate cgroup with a Compose-to-Lando config translator. |
-| `cgroup_parent` | rejected | — | Translate cgroup_parent with a Compose-to-Lando config translator. |
+| `cgroup` | rejected | — | Remove cgroup. |
+| `cgroup_parent` | rejected | — | Remove cgroup_parent. |
 | `command` | normalized | — | Normalizes into `ServicePlan.command` |
 | [`configs`](#configs) | normalized | 6 | Normalizes into `ServicePlan.mounts` |
 | `container_name` | rejected | — | Remove container_name and use the Lando service key as the container identity. |
-| `cpu_count` | rejected | — | Translate cpu_count with a Compose-to-Lando config translator. |
-| `cpu_percent` | rejected | — | Translate cpu_percent with a Compose-to-Lando config translator. |
-| `cpu_period` | rejected | — | Translate cpu_period with a Compose-to-Lando config translator. |
-| `cpu_quota` | rejected | — | Translate cpu_quota with a Compose-to-Lando config translator. |
-| `cpu_rt_period` | rejected | — | Translate cpu_rt_period with a Compose-to-Lando config translator. |
-| `cpu_rt_runtime` | rejected | — | Translate cpu_rt_runtime with a Compose-to-Lando config translator. |
-| `cpu_shares` | rejected | — | Translate cpu_shares with a Compose-to-Lando config translator. |
-| `cpus` | rejected | — | Translate cpus with a Compose-to-Lando config translator. |
-| `cpuset` | rejected | — | Translate cpuset with a Compose-to-Lando config translator. |
-| [`credential_spec`](#credential_spec) | rejected | 4 | Translate credential_spec with a Compose-to-Lando config translator. |
+| `cpu_count` | rejected | — | Remove cpu_count. |
+| `cpu_percent` | rejected | — | Remove cpu_percent. |
+| `cpu_period` | rejected | — | Remove cpu_period. |
+| `cpu_quota` | rejected | — | Remove cpu_quota. |
+| `cpu_rt_period` | rejected | — | Remove cpu_rt_period. |
+| `cpu_rt_runtime` | rejected | — | Remove cpu_rt_runtime. |
+| `cpu_shares` | rejected | — | Remove cpu_shares. |
+| `cpus` | rejected | — | Remove cpus and set deploy.resources.limits.cpus instead. |
+| `cpuset` | rejected | — | Remove cpuset. |
+| `credential_spec` | rejected | — | Remove credential_spec. |
 | [`depends_on`](#depends_on) | normalized | 5 | Normalizes into `ServicePlan.dependsOn` |
-| [`deploy`](#deploy) | preserved | 60 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| [`develop`](#develop) | rejected | 17 | Translate develop with a Compose-to-Lando config translator. |
-| `device_cgroup_rules` | rejected | — | Translate device_cgroup_rules with a Compose-to-Lando config translator. |
+| [`deploy`](#deploy) | preserved | 29 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `develop` | rejected | — | Remove develop. Lando shares your project with a service through its app mount (appMount), so no watch rule is needed. |
+| `device_cgroup_rules` | rejected | — | Remove device_cgroup_rules. |
 | [`devices`](#devices) | preserved | 4 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `dns` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `dns_opt` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `dns_search` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `domainname` | rejected | — | Translate domainname with a Compose-to-Lando config translator. |
+| `domainname` | rejected | — | Remove domainname. Lando sets each container's hostname to its container name, lando-&lt;app&gt;--&lt;service&gt;. Reach the service by its service key or a hostnames: alias. |
 | `entrypoint` | normalized | — | Normalizes into `ServicePlan.entrypoint` |
 | [`env_file`](#env_file) | normalized | 3 | Normalizes into `ServicePlan.environment` |
 | [`environment`](#environment) | normalized | 1 | Normalizes into `ServicePlan.environment` |
 | `expose` | normalized | — | Normalizes into `ServicePlan.endpoints` |
-| [`extends`](#extends) | rejected | 2 | Replace extends with Lando type: inheritance. |
-| `external_links` | rejected | — | Translate external_links with a Compose-to-Lando config translator. |
+| `extends` | rejected | — | Remove extends. Share settings between services with a YAML anchor and merge key (&lt;&lt;: *name). |
+| `external_links` | rejected | — | Remove external_links. To reach a container outside this app, join its network: declare it under top-level networks: with external: true and list it on the service. |
 | [`extra_hosts`](#extra_hosts) | preserved | 1 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | [`gpus`](#gpus) | preserved | 7 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `group_add` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | [`healthcheck`](#healthcheck) | normalized | 8 | Normalizes into `ServicePlan.healthcheck` |
-| `hostname` | rejected | — | Translate hostname with a Compose-to-Lando config translator. |
+| `hostname` | rejected | — | Remove hostname. Lando sets each container's hostname to its container name, lando-&lt;app&gt;--&lt;service&gt;. Reach the service by its service key or a hostnames: alias. |
 | `image` | normalized | — | Normalizes into `ServicePlan.artifact` |
-| `init` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `ipc` | rejected | — | Translate ipc with a Compose-to-Lando config translator. |
-| `isolation` | rejected | — | Translate isolation with a Compose-to-Lando config translator. |
-| `label_file` | rejected | — | Translate label_file with a Compose-to-Lando config translator. |
+| `init` | normalized | — | Normalizes into `ServicePlan.init` |
+| `ipc` | rejected | — | Remove ipc. |
+| `isolation` | rejected | — | Remove isolation. |
+| `label_file` | rejected | — | Remove label_file and list the labels under labels:. |
 | [`labels`](#labels) | preserved | 1 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `links` | rejected | — | Translate links to Lando networks: configuration. |
+| `links` | rejected | — | Remove links. Services in one app reach each other by service key; to join another network, declare it under top-level networks: and list it on the service. |
 | [`logging`](#logging) | preserved | 4 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `mac_address` | rejected | — | Translate mac_address with a Compose-to-Lando config translator. |
-| `mem_limit` | rejected | — | Translate mem_limit with a Compose-to-Lando config translator. |
-| `mem_reservation` | rejected | — | Translate mem_reservation with a Compose-to-Lando config translator. |
-| `mem_swappiness` | rejected | — | Translate mem_swappiness with a Compose-to-Lando config translator. |
-| `memswap_limit` | rejected | — | Translate memswap_limit with a Compose-to-Lando config translator. |
-| [`models`](#models) | rejected | 4 | Translate models with a Compose-to-Lando config translator. |
-| `network_mode` | rejected | — | Translate network_mode to Lando networks: configuration. |
+| `mac_address` | rejected | — | Remove mac_address. |
+| `mem_limit` | rejected | — | Remove mem_limit and set deploy.resources.limits.memory instead. |
+| `mem_reservation` | rejected | — | Remove mem_reservation and set deploy.resources.reservations.memory instead. |
+| `mem_swappiness` | rejected | — | Remove mem_swappiness. |
+| `memswap_limit` | rejected | — | Remove memswap_limit. |
+| `models` | rejected | — | Remove models. |
+| `network_mode` | rejected | — | Remove network_mode. Services in one app reach each other by service key; to join another network, declare it under top-level networks: and list it on the service. |
 | [`networks`](#networks) | normalized | 12 | Normalizes into `ServicePlan.networking` |
-| `oom_kill_disable` | rejected | — | Translate oom_kill_disable with a Compose-to-Lando config translator. |
-| `oom_score_adj` | rejected | — | Translate oom_score_adj with a Compose-to-Lando config translator. |
-| `pid` | rejected | — | Translate pid with a Compose-to-Lando config translator. |
-| `pids_limit` | rejected | — | Translate pids_limit with a Compose-to-Lando config translator. |
+| `oom_kill_disable` | rejected | — | Remove oom_kill_disable. |
+| `oom_score_adj` | rejected | — | Remove oom_score_adj. |
+| `pid` | rejected | — | Remove pid. |
+| `pids_limit` | rejected | — | Remove pids_limit and set deploy.resources.limits.pids instead. |
 | `platform` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | [`ports`](#ports) | normalized | 8 | Normalizes into `ServicePlan.endpoints` |
-| [`post_start`](#post_start) | rejected | 7 | Translate post_start with a Compose-to-Lando config translator. |
-| [`pre_start`](#pre_start) | rejected | 9 | Translate pre_start with a Compose-to-Lando config translator. |
-| [`pre_stop`](#pre_stop) | rejected | 7 | Translate pre_stop with a Compose-to-Lando config translator. |
+| `post_start` | rejected | — | Remove post_start. Run the command from a post-start event instead: list it under events: post-start with cmd: and service:. |
+| `pre_start` | rejected | — | Remove pre_start. Run the setup as its own service that exits when it finishes, and make this service wait for it with depends_on and condition: service_completed_successfully. |
+| `pre_stop` | rejected | — | Remove pre_stop. Run the command from a pre-stop event instead: list it under events: pre-stop with cmd: and service:. |
 | `privileged` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `profiles` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| [`provider`](#provider) | rejected | 4 | Translate provider with a Compose-to-Lando config translator. |
-| `pull_policy` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `pull_refresh_after` | rejected | — | Translate pull_refresh_after with a Compose-to-Lando config translator. |
+| `provider` | rejected | — | Remove provider. |
+| `pull_policy` | normalized | — | Normalizes into `ServicePlan.pullPolicy` |
+| `pull_refresh_after` | rejected | — | Remove pull_refresh_after. |
 | `read_only` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `restart` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `runtime` | rejected | — | Translate runtime with a Compose-to-Lando config translator. |
-| `scale` | rejected | — | Translate scale with a Compose-to-Lando config translator. |
-| [`secrets`](#secrets) | preserved | 6 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `runtime` | rejected | — | Remove runtime. |
+| `scale` | rejected | — | Remove scale. To run a second copy, declare another service. |
+| [`secrets`](#secrets) | normalized | 6 | Normalizes into `ServicePlan.secretFiles` |
 | `security_opt` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `shm_size` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `stdin_open` | rejected | — | Translate stdin_open with a Compose-to-Lando config translator. |
+| `stdin_open` | rejected | — | Remove stdin_open. Open a shell with lando ssh, or run one interactive command with lando exec --interactive. |
 | `stop_grace_period` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `stop_signal` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `storage_opt` | rejected | — | Translate storage_opt with a Compose-to-Lando config translator. |
+| `storage_opt` | rejected | — | Remove storage_opt. |
 | [`sysctls`](#sysctls) | preserved | 1 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `tmpfs` | normalized | — | Normalizes into `ServicePlan.mounts` |
-| `tty` | rejected | — | Translate tty with a Compose-to-Lando config translator. |
+| `tty` | rejected | — | Remove tty. Open a shell with lando ssh, or run one interactive command with lando exec --interactive. |
 | [`ulimits`](#ulimits) | preserved | 4 | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `use_api_socket` | rejected | — | Translate use_api_socket with a Compose-to-Lando config translator. |
+| `umask` | rejected | — | Remove umask. |
+| `use_api_socket` | rejected | — | Remove use_api_socket. |
 | `user` | normalized | — | Normalizes into `ServicePlan.user` |
-| `userns_mode` | rejected | — | Translate userns_mode with a Compose-to-Lando config translator. |
-| `uts` | rejected | — | Translate uts with a Compose-to-Lando config translator. |
-| [`volumes`](#volumes) | normalized | 25 | Normalizes into `ServicePlan.mounts` |
-| `volumes_from` | rejected | — | Translate volumes_from with a Compose-to-Lando config translator. |
+| `userns_mode` | rejected | — | Remove userns_mode. |
+| `uts` | rejected | — | Remove uts. |
+| [`volumes`](#volumes) | normalized | 22 | Normalizes into `ServicePlan.mounts` |
+| `volumes_from` | rejected | — | Remove volumes_from and declare the same volumes: on each service that needs them. |
 | `working_dir` | normalized | — | Normalizes into `ServicePlan.workingDirectory` |
 | `x-*` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose; inert and not capability-gated. |
-
-### `annotations`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `annotations` | rejected | Translate annotations with a Compose-to-Lando config translator. |
-| `annotations.*` | rejected | Translate annotations.* with a Compose-to-Lando config translator. |
-
-### `blkio_config`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `blkio_config` | rejected | Translate blkio_config with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_bps` | rejected | Translate blkio_config.device_read_bps with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_bps.path` | rejected | Translate blkio_config.device_read_bps.path with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_bps.rate` | rejected | Translate blkio_config.device_read_bps.rate with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_iops` | rejected | Translate blkio_config.device_read_iops with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_iops.path` | rejected | Translate blkio_config.device_read_iops.path with a Compose-to-Lando config translator. |
-| `blkio_config.device_read_iops.rate` | rejected | Translate blkio_config.device_read_iops.rate with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_bps` | rejected | Translate blkio_config.device_write_bps with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_bps.path` | rejected | Translate blkio_config.device_write_bps.path with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_bps.rate` | rejected | Translate blkio_config.device_write_bps.rate with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_iops` | rejected | Translate blkio_config.device_write_iops with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_iops.path` | rejected | Translate blkio_config.device_write_iops.path with a Compose-to-Lando config translator. |
-| `blkio_config.device_write_iops.rate` | rejected | Translate blkio_config.device_write_iops.rate with a Compose-to-Lando config translator. |
-| `blkio_config.weight` | rejected | Translate blkio_config.weight with a Compose-to-Lando config translator. |
-| `blkio_config.weight_device` | rejected | Translate blkio_config.weight_device with a Compose-to-Lando config translator. |
-| `blkio_config.weight_device.path` | rejected | Translate blkio_config.weight_device.path with a Compose-to-Lando config translator. |
-| `blkio_config.weight_device.weight` | rejected | Translate blkio_config.weight_device.weight with a Compose-to-Lando config translator. |
 
 ### `build`
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `build` | normalized | Normalizes into `ServicePlan.artifact` |
-| `build.additional_contexts` | rejected | Translate build.additional_contexts with a Compose-to-Lando config translator. |
-| `build.additional_contexts.*` | rejected | Translate build.additional_contexts.* with a Compose-to-Lando config translator. |
+| `build` | normalized | Normalizes into `ServicePlan.artifact`, `ServicePlan.buildSecrets` |
+| `build.additional_contexts` | rejected | Remove build.additional_contexts. |
 | `build.args` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.args.*` | normalized | Normalizes into `ServicePlan.artifact` |
-| `build.cache_from` | rejected | Translate build.cache_from with a Compose-to-Lando config translator. |
-| `build.cache_to` | rejected | Translate build.cache_to with a Compose-to-Lando config translator. |
+| `build.cache_from` | rejected | Remove build.cache_from. |
+| `build.cache_to` | rejected | Remove build.cache_to. |
 | `build.context` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.dockerfile` | normalized | Normalizes into `ServicePlan.artifact` |
 | `build.dockerfile_inline` | normalized | Normalizes into `ServicePlan.artifact` |
-| `build.entitlements` | rejected | Translate build.entitlements with a Compose-to-Lando config translator. |
-| `build.extra_hosts` | rejected | Translate build.extra_hosts with a Compose-to-Lando config translator. |
-| `build.extra_hosts.*` | rejected | Translate build.extra_hosts.* with a Compose-to-Lando config translator. |
-| `build.isolation` | rejected | Translate build.isolation with a Compose-to-Lando config translator. |
-| `build.labels` | rejected | Translate build.labels with a Compose-to-Lando config translator. |
-| `build.labels.*` | rejected | Translate build.labels.* with a Compose-to-Lando config translator. |
-| `build.network` | rejected | Translate build.network with a Compose-to-Lando config translator. |
-| `build.no_cache` | rejected | Translate build.no_cache with a Compose-to-Lando config translator. |
-| `build.no_cache_filter` | rejected | Translate build.no_cache_filter with a Compose-to-Lando config translator. |
-| `build.platforms` | rejected | Translate build.platforms with a Compose-to-Lando config translator. |
-| `build.privileged` | rejected | Translate build.privileged with a Compose-to-Lando config translator. |
-| `build.provenance` | rejected | Translate build.provenance with a Compose-to-Lando config translator. |
-| `build.pull` | rejected | Translate build.pull with a Compose-to-Lando config translator. |
-| `build.sbom` | rejected | Translate build.sbom with a Compose-to-Lando config translator. |
-| `build.secrets` | rejected | Translate build.secrets with a Compose-to-Lando config translator. |
-| `build.secrets.gid` | rejected | Translate build.secrets.gid with a Compose-to-Lando config translator. |
-| `build.secrets.mode` | rejected | Translate build.secrets.mode with a Compose-to-Lando config translator. |
-| `build.secrets.source` | rejected | Translate build.secrets.source with a Compose-to-Lando config translator. |
-| `build.secrets.target` | rejected | Translate build.secrets.target with a Compose-to-Lando config translator. |
-| `build.secrets.uid` | rejected | Translate build.secrets.uid with a Compose-to-Lando config translator. |
-| `build.secrets.x-*` | rejected | Translate build.secrets.x-* with a Compose-to-Lando config translator. |
-| `build.shm_size` | rejected | Translate build.shm_size with a Compose-to-Lando config translator. |
-| `build.ssh` | rejected | Translate build.ssh with a Compose-to-Lando config translator. |
-| `build.ssh.*` | rejected | Translate build.ssh.* with a Compose-to-Lando config translator. |
-| `build.tags` | rejected | Translate build.tags with a Compose-to-Lando config translator. |
+| `build.entitlements` | rejected | Remove build.entitlements. |
+| `build.extra_hosts` | rejected | Remove build.extra_hosts. |
+| `build.isolation` | rejected | Remove build.isolation. |
+| `build.labels` | rejected | Remove build.labels. |
+| `build.network` | rejected | Remove build.network. |
+| `build.no_cache` | rejected | Remove build.no_cache. |
+| `build.no_cache_filter` | rejected | Remove build.no_cache_filter. |
+| `build.platforms` | rejected | Remove build.platforms. |
+| `build.privileged` | rejected | Remove build.privileged. |
+| `build.provenance` | rejected | Remove build.provenance. |
+| `build.pull` | rejected | Remove build.pull. |
+| `build.sbom` | rejected | Remove build.sbom. |
+| `build.secrets` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.gid` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.mode` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.source` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.target` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.uid` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.secrets.x-*` | normalized | Normalizes into `ServicePlan.buildSecrets` |
+| `build.shm_size` | rejected | Remove build.shm_size. |
+| `build.ssh` | rejected | Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts. For a deploy key the build itself needs, declare it under top-level secrets and name it in build.secrets. |
+| `build.tags` | rejected | Remove build.tags. |
 | `build.target` | normalized | Normalizes into `ServicePlan.artifact` |
-| `build.ulimits` | rejected | Translate build.ulimits with a Compose-to-Lando config translator. |
-| `build.ulimits.*` | rejected | Translate build.ulimits.* with a Compose-to-Lando config translator. |
-| `build.ulimits.*.hard` | rejected | Translate build.ulimits.*.hard with a Compose-to-Lando config translator. |
-| `build.ulimits.*.soft` | rejected | Translate build.ulimits.*.soft with a Compose-to-Lando config translator. |
-| `build.ulimits.*.x-*` | rejected | Translate build.ulimits.*.x-* with a Compose-to-Lando config translator. |
-| `build.x-*` | rejected | Translate build.x-* with a Compose-to-Lando config translator. |
+| `build.ulimits` | rejected | Remove build.ulimits. |
+| `build.x-*` | rejected | Remove build.x-*. |
 
 ### `configs`
 
@@ -236,16 +209,6 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `configs.uid` | rejected | Remove configs.uid and set the grant's mode (for example "0444") so the service user can read the file. |
 | `configs.x-*` | normalized | Normalizes into `ServicePlan.mounts` |
 
-### `credential_spec`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `credential_spec` | rejected | Translate credential_spec with a Compose-to-Lando config translator. |
-| `credential_spec.config` | rejected | Translate credential_spec.config with a Compose-to-Lando config translator. |
-| `credential_spec.file` | rejected | Translate credential_spec.file with a Compose-to-Lando config translator. |
-| `credential_spec.registry` | rejected | Translate credential_spec.registry with a Compose-to-Lando config translator. |
-| `credential_spec.x-*` | rejected | Translate credential_spec.x-* with a Compose-to-Lando config translator. |
-
 ### `depends_on`
 
 | Key path | Disposition | Detail |
@@ -254,26 +217,19 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `depends_on.*` | normalized | Normalizes into `ServicePlan.dependsOn` |
 | `depends_on.*.condition` | normalized | Normalizes into `ServicePlan.dependsOn` |
 | `depends_on.*.required` | normalized | Normalizes into `ServicePlan.dependsOn` |
-| `depends_on.*.restart` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; planning fails with CapabilityError when the selected provider does not declare the exact path. |
-| `depends_on.*.x-*` | rejected | Translate depends_on.*.x-* with a Compose-to-Lando config translator. |
+| `depends_on.*.restart` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; creating a container fails with CapabilityError when the selected provider does not declare the exact path. |
+| `depends_on.*.x-*` | rejected | Remove depends_on.*.x-*. |
 
 ### `deploy`
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
 | `deploy` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.endpoint_mode` | rejected | Move deploy.endpoint_mode to a provider extension. |
-| `deploy.labels` | rejected | Move deploy.labels to a provider extension. |
-| `deploy.labels.*` | rejected | Move deploy.labels.* to a provider extension. |
-| `deploy.mode` | rejected | Move deploy.mode to a provider extension. |
-| `deploy.placement` | rejected | Move deploy.placement to a provider extension. |
-| `deploy.placement.constraints` | rejected | Move deploy.placement.constraints to a provider extension. |
-| `deploy.placement.max_replicas_per_node` | rejected | Move deploy.placement.max_replicas_per_node to a provider extension. |
-| `deploy.placement.preferences` | rejected | Move deploy.placement.preferences to a provider extension. |
-| `deploy.placement.preferences.spread` | rejected | Move deploy.placement.preferences.spread to a provider extension. |
-| `deploy.placement.preferences.x-*` | rejected | Move deploy.placement.preferences.x-* to a provider extension. |
-| `deploy.placement.x-*` | rejected | Move deploy.placement.x-* to a provider extension. |
-| `deploy.replicas` | rejected | Move deploy.replicas to a provider extension. |
+| `deploy.endpoint_mode` | rejected | Remove deploy.endpoint_mode. |
+| `deploy.labels` | rejected | Remove deploy.labels. |
+| `deploy.mode` | rejected | Remove deploy.mode. |
+| `deploy.placement` | rejected | Remove deploy.placement. |
+| `deploy.replicas` | rejected | Remove deploy.replicas. |
 | `deploy.resources` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.limits` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.limits.cpus` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
@@ -281,7 +237,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `deploy.resources.limits.pids` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.limits.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.cpus` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `deploy.resources.reservations.cpus` | rejected | Remove deploy.resources.reservations.cpus. To cap CPU use, set deploy.resources.limits.cpus. |
 | `deploy.resources.reservations.devices` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations.devices.capabilities` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations.devices.count` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
@@ -290,61 +246,14 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `deploy.resources.reservations.devices.options` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations.devices.options.*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations.devices.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources.discrete_resource_spec` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources.discrete_resource_spec.kind` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources.discrete_resource_spec.value` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources.discrete_resource_spec.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.resources.reservations.generic_resources.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `deploy.resources.reservations.generic_resources` | rejected | Remove deploy.resources.reservations.generic_resources. To reserve a device such as a GPU, list it under deploy.resources.reservations.devices. |
 | `deploy.resources.reservations.memory` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.reservations.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `deploy.resources.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `deploy.restart_policy` | rejected | Move deploy.restart_policy to a provider extension. |
-| `deploy.restart_policy.condition` | rejected | Move deploy.restart_policy.condition to a provider extension. |
-| `deploy.restart_policy.delay` | rejected | Move deploy.restart_policy.delay to a provider extension. |
-| `deploy.restart_policy.max_attempts` | rejected | Move deploy.restart_policy.max_attempts to a provider extension. |
-| `deploy.restart_policy.window` | rejected | Move deploy.restart_policy.window to a provider extension. |
-| `deploy.restart_policy.x-*` | rejected | Move deploy.restart_policy.x-* to a provider extension. |
-| `deploy.rollback_config` | rejected | Move deploy.rollback_config to a provider extension. |
-| `deploy.rollback_config.delay` | rejected | Move deploy.rollback_config.delay to a provider extension. |
-| `deploy.rollback_config.failure_action` | rejected | Move deploy.rollback_config.failure_action to a provider extension. |
-| `deploy.rollback_config.max_failure_ratio` | rejected | Move deploy.rollback_config.max_failure_ratio to a provider extension. |
-| `deploy.rollback_config.monitor` | rejected | Move deploy.rollback_config.monitor to a provider extension. |
-| `deploy.rollback_config.order` | rejected | Move deploy.rollback_config.order to a provider extension. |
-| `deploy.rollback_config.parallelism` | rejected | Move deploy.rollback_config.parallelism to a provider extension. |
-| `deploy.rollback_config.x-*` | rejected | Move deploy.rollback_config.x-* to a provider extension. |
-| `deploy.update_config` | rejected | Move deploy.update_config to a provider extension. |
-| `deploy.update_config.delay` | rejected | Move deploy.update_config.delay to a provider extension. |
-| `deploy.update_config.failure_action` | rejected | Move deploy.update_config.failure_action to a provider extension. |
-| `deploy.update_config.max_failure_ratio` | rejected | Move deploy.update_config.max_failure_ratio to a provider extension. |
-| `deploy.update_config.monitor` | rejected | Move deploy.update_config.monitor to a provider extension. |
-| `deploy.update_config.order` | rejected | Move deploy.update_config.order to a provider extension. |
-| `deploy.update_config.parallelism` | rejected | Move deploy.update_config.parallelism to a provider extension. |
-| `deploy.update_config.x-*` | rejected | Move deploy.update_config.x-* to a provider extension. |
-| `deploy.x-*` | rejected | Move deploy.x-* to a provider extension. |
-
-### `develop`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `develop` | rejected | Translate develop with a Compose-to-Lando config translator. |
-| `develop.watch` | rejected | Translate develop.watch with a Compose-to-Lando config translator. |
-| `develop.watch.action` | rejected | Translate develop.watch.action with a Compose-to-Lando config translator. |
-| `develop.watch.exec` | rejected | Translate develop.watch.exec with a Compose-to-Lando config translator. |
-| `develop.watch.exec.command` | rejected | Translate develop.watch.exec.command with a Compose-to-Lando config translator. |
-| `develop.watch.exec.environment` | rejected | Translate develop.watch.exec.environment with a Compose-to-Lando config translator. |
-| `develop.watch.exec.environment.*` | rejected | Translate develop.watch.exec.environment.* with a Compose-to-Lando config translator. |
-| `develop.watch.exec.privileged` | rejected | Translate develop.watch.exec.privileged with a Compose-to-Lando config translator. |
-| `develop.watch.exec.user` | rejected | Translate develop.watch.exec.user with a Compose-to-Lando config translator. |
-| `develop.watch.exec.working_dir` | rejected | Translate develop.watch.exec.working_dir with a Compose-to-Lando config translator. |
-| `develop.watch.exec.x-*` | rejected | Translate develop.watch.exec.x-* with a Compose-to-Lando config translator. |
-| `develop.watch.ignore` | rejected | Translate develop.watch.ignore with a Compose-to-Lando config translator. |
-| `develop.watch.include` | rejected | Translate develop.watch.include with a Compose-to-Lando config translator. |
-| `develop.watch.initial_sync` | rejected | Translate develop.watch.initial_sync with a Compose-to-Lando config translator. |
-| `develop.watch.path` | rejected | Translate develop.watch.path with a Compose-to-Lando config translator. |
-| `develop.watch.target` | rejected | Translate develop.watch.target with a Compose-to-Lando config translator. |
-| `develop.watch.x-*` | rejected | Translate develop.watch.x-* with a Compose-to-Lando config translator. |
-| `develop.x-*` | rejected | Translate develop.x-* with a Compose-to-Lando config translator. |
+| `deploy.restart_policy` | rejected | Remove deploy.restart_policy. |
+| `deploy.rollback_config` | rejected | Remove deploy.rollback_config. |
+| `deploy.update_config` | rejected | Remove deploy.update_config. |
+| `deploy.x-*` | rejected | Remove deploy.x-*. |
 
 ### `devices`
 
@@ -361,9 +270,9 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | Key path | Disposition | Detail |
 | --- | --- | --- |
 | `env_file` | normalized | Normalizes into `ServicePlan.environment` |
-| `env_file.format` | rejected | Translate env_file.format with a Compose-to-Lando config translator. |
-| `env_file.path` | rejected | Translate env_file.path with a Compose-to-Lando config translator. |
-| `env_file.required` | rejected | Translate env_file.required with a Compose-to-Lando config translator. |
+| `env_file.format` | rejected | env_file.format belongs to the long-form env_file entry. Write the entry as a plain path instead. |
+| `env_file.path` | rejected | env_file.path belongs to the long-form env_file entry. Write the entry as a plain path instead. |
+| `env_file.required` | rejected | env_file.required belongs to the long-form env_file entry. Write the entry as a plain path instead; Lando requires every listed env file to exist. |
 
 ### `environment`
 
@@ -371,14 +280,6 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | --- | --- | --- |
 | `environment` | normalized | Normalizes into `ServicePlan.environment` |
 | `environment.*` | normalized | Normalizes into `ServicePlan.environment` |
-
-### `extends`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `extends` | rejected | Replace extends with Lando type: inheritance. |
-| `extends.file` | rejected | Replace extends.file with Lando type: inheritance. |
-| `extends.service` | rejected | Replace extends.service with Lando type: inheritance. |
 
 ### `extra_hosts`
 
@@ -408,11 +309,11 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `healthcheck.disable` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.interval` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.retries` | normalized | Normalizes into `ServicePlan.healthcheck` |
-| `healthcheck.start_interval` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; planning fails with CapabilityError when the selected provider does not declare the exact path. |
+| `healthcheck.start_interval` | preserved | Preserved losslessly at its exact path in ServicePlan.extensions.compose and capability-checked against composePreservedPaths; creating a container fails with CapabilityError when the selected provider does not declare the exact path. |
 | `healthcheck.start_period` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.test` | normalized | Normalizes into `ServicePlan.healthcheck` |
 | `healthcheck.timeout` | normalized | Normalizes into `ServicePlan.healthcheck` |
-| `healthcheck.x-*` | rejected | Translate healthcheck.x-* with a Compose-to-Lando config translator. |
+| `healthcheck.x-*` | rejected | Remove healthcheck.x-*. |
 
 ### `labels`
 
@@ -431,16 +332,6 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `logging.options.*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `logging.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 
-### `models`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `models` | rejected | Translate models with a Compose-to-Lando config translator. |
-| `models.*` | rejected | Translate models.* with a Compose-to-Lando config translator. |
-| `models.*.endpoint_var` | rejected | Translate models.*.endpoint_var with a Compose-to-Lando config translator. |
-| `models.*.model_var` | rejected | Translate models.*.model_var with a Compose-to-Lando config translator. |
-| `models.*.x-*` | rejected | Translate models.*.x-* with a Compose-to-Lando config translator. |
-
 ### `networks`
 
 | Key path | Disposition | Detail |
@@ -449,7 +340,6 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `networks.*` | normalized | Normalizes into `ServicePlan.networking` |
 | `networks.*.aliases` | normalized | Normalizes into `ServicePlan.networking` |
 | `networks.*.driver_opts` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.driver_opts and reach the service by its name or an alias. |
-| `networks.*.driver_opts.*` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.driver_opts.* and reach the service by its name or an alias. |
 | `networks.*.gw_priority` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.gw_priority and reach the service by its name or an alias. |
 | `networks.*.interface_name` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.interface_name and reach the service by its name or an alias. |
 | `networks.*.ipv4_address` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.ipv4_address and reach the service by its name or an alias. |
@@ -457,6 +347,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `networks.*.link_local_ips` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.link_local_ips and reach the service by its name or an alias. |
 | `networks.*.mac_address` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.mac_address and reach the service by its name or an alias. |
 | `networks.*.priority` | rejected | Lando doesn't pin network addresses or interface settings. Remove networks.*.priority and reach the service by its name or an alias. |
+| `networks.*.use_service_name_alias` | rejected | Remove networks.*.use_service_name_alias. Lando registers the service name on the app network only; add a name on another network with aliases. |
 | `networks.*.x-*` | preserved | Retained in the Landofile as inert metadata; never interpreted or capability-gated. |
 
 ### `ports`
@@ -466,75 +357,24 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `ports` | normalized | Normalizes into `ServicePlan.endpoints` |
 | `ports.app_protocol` | normalized | Normalizes into `ServicePlan.endpoints` |
 | `ports.host_ip` | normalized | Normalizes into `ServicePlan.endpoints` |
-| `ports.mode` | rejected | Translate ports.mode with a Compose-to-Lando config translator. |
+| `ports.mode` | rejected | Remove ports.mode. |
 | `ports.name` | normalized | Normalizes into `ServicePlan.endpoints` |
 | `ports.protocol` | normalized | Normalizes into `ServicePlan.endpoints` |
 | `ports.published` | normalized | Normalizes into `ServicePlan.endpoints` |
 | `ports.target` | normalized | Normalizes into `ServicePlan.endpoints` |
-| `ports.x-*` | rejected | Translate ports.x-* with a Compose-to-Lando config translator. |
-
-### `post_start`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `post_start` | rejected | Translate post_start with a Compose-to-Lando config translator. |
-| `post_start.command` | rejected | Translate post_start.command with a Compose-to-Lando config translator. |
-| `post_start.environment` | rejected | Translate post_start.environment with a Compose-to-Lando config translator. |
-| `post_start.environment.*` | rejected | Translate post_start.environment.* with a Compose-to-Lando config translator. |
-| `post_start.privileged` | rejected | Translate post_start.privileged with a Compose-to-Lando config translator. |
-| `post_start.user` | rejected | Translate post_start.user with a Compose-to-Lando config translator. |
-| `post_start.working_dir` | rejected | Translate post_start.working_dir with a Compose-to-Lando config translator. |
-| `post_start.x-*` | rejected | Translate post_start.x-* with a Compose-to-Lando config translator. |
-
-### `pre_start`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `pre_start` | rejected | Translate pre_start with a Compose-to-Lando config translator. |
-| `pre_start.command` | rejected | Translate pre_start.command with a Compose-to-Lando config translator. |
-| `pre_start.environment` | rejected | Translate pre_start.environment with a Compose-to-Lando config translator. |
-| `pre_start.environment.*` | rejected | Translate pre_start.environment.* with a Compose-to-Lando config translator. |
-| `pre_start.image` | rejected | Translate pre_start.image with a Compose-to-Lando config translator. |
-| `pre_start.per_replica` | rejected | Translate pre_start.per_replica with a Compose-to-Lando config translator. |
-| `pre_start.privileged` | rejected | Translate pre_start.privileged with a Compose-to-Lando config translator. |
-| `pre_start.user` | rejected | Translate pre_start.user with a Compose-to-Lando config translator. |
-| `pre_start.working_dir` | rejected | Translate pre_start.working_dir with a Compose-to-Lando config translator. |
-| `pre_start.x-*` | rejected | Translate pre_start.x-* with a Compose-to-Lando config translator. |
-
-### `pre_stop`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `pre_stop` | rejected | Translate pre_stop with a Compose-to-Lando config translator. |
-| `pre_stop.command` | rejected | Translate pre_stop.command with a Compose-to-Lando config translator. |
-| `pre_stop.environment` | rejected | Translate pre_stop.environment with a Compose-to-Lando config translator. |
-| `pre_stop.environment.*` | rejected | Translate pre_stop.environment.* with a Compose-to-Lando config translator. |
-| `pre_stop.privileged` | rejected | Translate pre_stop.privileged with a Compose-to-Lando config translator. |
-| `pre_stop.user` | rejected | Translate pre_stop.user with a Compose-to-Lando config translator. |
-| `pre_stop.working_dir` | rejected | Translate pre_stop.working_dir with a Compose-to-Lando config translator. |
-| `pre_stop.x-*` | rejected | Translate pre_stop.x-* with a Compose-to-Lando config translator. |
-
-### `provider`
-
-| Key path | Disposition | Detail |
-| --- | --- | --- |
-| `provider` | rejected | Translate provider with a Compose-to-Lando config translator. |
-| `provider.options` | rejected | Translate provider.options with a Compose-to-Lando config translator. |
-| `provider.options.*` | rejected | Translate provider.options.* with a Compose-to-Lando config translator. |
-| `provider.type` | rejected | Translate provider.type with a Compose-to-Lando config translator. |
-| `provider.x-*` | rejected | Translate provider.x-* with a Compose-to-Lando config translator. |
+| `ports.x-*` | rejected | Remove ports.x-*. |
 
 ### `secrets`
 
 | Key path | Disposition | Detail |
 | --- | --- | --- |
-| `secrets` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.gid` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.mode` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.source` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.target` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.uid` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
-| `secrets.x-*` | preserved | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `secrets` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.gid` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.mode` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.source` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.target` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.uid` | normalized | Normalizes into `ServicePlan.secretFiles` |
+| `secrets.x-*` | normalized | Normalizes into `ServicePlan.secretFiles` |
 
 ### `sysctls`
 
@@ -560,14 +400,12 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `volumes` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.bind` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.bind.create_host_path` | normalized | Normalizes into `ServicePlan.mounts` |
-| `volumes.bind.propagation` | rejected | Translate volumes.bind.propagation with a Compose-to-Lando config translator. |
-| `volumes.bind.recursive` | rejected | Translate volumes.bind.recursive with a Compose-to-Lando config translator. |
-| `volumes.bind.selinux` | rejected | Translate volumes.bind.selinux with a Compose-to-Lando config translator. |
-| `volumes.bind.x-*` | rejected | Translate volumes.bind.x-* with a Compose-to-Lando config translator. |
-| `volumes.consistency` | rejected | Translate volumes.consistency with a Compose-to-Lando config translator. |
-| `volumes.image` | rejected | Translate volumes.image with a Compose-to-Lando config translator. |
-| `volumes.image.subpath` | rejected | Translate volumes.image.subpath with a Compose-to-Lando config translator. |
-| `volumes.image.x-*` | rejected | Translate volumes.image.x-* with a Compose-to-Lando config translator. |
+| `volumes.bind.propagation` | rejected | Remove volumes.bind.propagation. |
+| `volumes.bind.recursive` | rejected | Remove volumes.bind.recursive. |
+| `volumes.bind.selinux` | rejected | Remove volumes.bind.selinux. |
+| `volumes.bind.x-*` | rejected | Remove volumes.bind.x-*. |
+| `volumes.consistency` | rejected | Remove volumes.consistency. |
+| `volumes.image` | rejected | Remove volumes.image. |
 | `volumes.read_only` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.source` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.target` | normalized | Normalizes into `ServicePlan.mounts` |
@@ -577,9 +415,8 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `volumes.tmpfs.x-*` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.type` | normalized | Normalizes into `ServicePlan.mounts` |
 | `volumes.volume` | normalized | Normalizes into `ServicePlan.mounts` |
-| `volumes.volume.labels` | rejected | Translate volumes.volume.labels with a Compose-to-Lando config translator. |
-| `volumes.volume.labels.*` | rejected | Translate volumes.volume.labels.* with a Compose-to-Lando config translator. |
-| `volumes.volume.nocopy` | rejected | Translate volumes.volume.nocopy with a Compose-to-Lando config translator. |
+| `volumes.volume.labels` | rejected | Remove volumes.volume.labels. |
+| `volumes.volume.nocopy` | rejected | Remove volumes.volume.nocopy. |
 | `volumes.volume.subpath` | normalized | Normalizes into `ServicePlan.mounts` |
-| `volumes.volume.x-*` | rejected | Translate volumes.volume.x-* with a Compose-to-Lando config translator. |
-| `volumes.x-*` | rejected | Translate volumes.x-* with a Compose-to-Lando config translator. |
+| `volumes.volume.x-*` | rejected | Remove volumes.volume.x-*. |
+| `volumes.x-*` | rejected | Remove volumes.x-*. |

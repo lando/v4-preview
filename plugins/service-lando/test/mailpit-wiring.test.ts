@@ -1,42 +1,42 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-import { compileTestLandofile } from "./support/compiled-landofile.ts";
-
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
-import { ServiceConfig } from "@lando/sdk/schema";
-import { AppPlanner } from "@lando/sdk/services";
-import { TestRuntimeProvider } from "@lando/sdk/test";
+import { makeLandoPaths } from "@lando/paths";
+import { LandofileShape, ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
+import { Effect, Layer, Schema } from "effect";
 import { mailpitServiceType } from "../src/services/mailpit.ts";
+import { compileTestLandofile } from "./support/compiled-landofile.ts";
 
 const planEffect = (mailFrom: unknown, php = true, firstOverrides: Record<string, unknown> = {}) =>
-  Effect.flatMap(AppPlanner, (planner) =>
-    planner.plan(
-      compileTestLandofile(
-        Schema.decodeUnknownSync(LandofileShape)({
-          name: "mail-demo",
-          services: {
-            mail: { type: "mailpit", ...(mailFrom === undefined ? {} : { mailFrom }) },
-            ...(php
-              ? {
-                  first: {
-                    type: "php:8.3",
-                    via: "cli",
-                    composer: false,
-                    db_client: false,
-                    ...firstOverrides,
-                  },
-                  second: { type: "php:8.3", via: "cli", composer: false, db_client: false },
-                }
-              : {}),
-            cache: { type: "redis" },
-          },
-        }),
-      ),
-      TestRuntimeProvider.capabilities,
+  planWithCapabilities(
+    compileTestLandofile(
+      Schema.decodeUnknownSync(LandofileShape)({
+        name: "mail-demo",
+        services: {
+          mail: { type: "mailpit", ...(mailFrom === undefined ? {} : { mailFrom }) },
+          ...(php
+            ? {
+                first: {
+                  type: "php:8.3",
+                  via: "cli",
+                  composer: false,
+                  dbClient: false,
+                  ...firstOverrides,
+                },
+                second: { type: "php:8.3", via: "cli", composer: false, dbClient: false },
+              }
+            : {}),
+          cache: { type: "redis" },
+        },
+      }),
     ),
-  ).pipe(Effect.provide(AppPlannerLayer.layer), Effect.provide(PluginRegistryLayer.layer));
+    TestRuntimeProvider.capabilities,
+  ).pipe(
+    Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())))),
+    Effect.provide(PluginRegistryLayer.layer),
+  );
 const plan = (mailFrom: unknown, php = true, firstOverrides: Record<string, unknown> = {}) =>
   Effect.runPromise(planEffect(mailFrom, php, firstOverrides));
 

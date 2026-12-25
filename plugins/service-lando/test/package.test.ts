@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { Layer } from "effect";
+import packageJson from "../package.json";
 
 const expectedServiceTypes = [
   "apache",
   "compose",
+  "desktop",
   "dotnet",
   "dotnet:8.0",
   "dotnet:9.0",
@@ -26,9 +28,6 @@ const expectedServiceTypes = [
   "mssql:2019",
   "mssql:2022",
   "mysql",
-  "mysql:8.0",
-  "mysql:8.4",
-  "mysql:9.7",
   "nginx",
   "node",
   "node:lts",
@@ -43,6 +42,8 @@ const expectedServiceTypes = [
   "php:8.4",
   "php:8.5",
   "php:8.6",
+  "adminer",
+  "adminer:6",
   "phpmyadmin",
   "phpmyadmin:5",
   "phpmyadmin:latest",
@@ -66,6 +67,7 @@ const expectedServiceTypes = [
   "varnish",
   "varnish:6",
   "varnish:7",
+  "xhgui",
 ];
 
 describe("@lando/service-lando package", () => {
@@ -78,7 +80,7 @@ describe("@lando/service-lando package", () => {
     expect(Layer.isLayer(plugin.services)).toBe(true);
     expect(plugin.manifest).toMatchObject({
       name: "@lando/service-lando",
-      version: "0.0.0",
+      version: packageJson.version,
       api: 4,
       contributes: {
         serviceTypes: expectedServiceTypes,
@@ -86,18 +88,13 @@ describe("@lando/service-lando package", () => {
     });
   });
 
-  test("keeps packaged plugin.yaml service type contributions in sync", async () => {
-    const manifest = await readFile(new URL("../plugin.yaml", import.meta.url), "utf8");
+  test("keeps packaged plugin.yaml contributions in sync with the manifest", async () => {
+    const plugin = await import("@lando/service-lando");
+    const packaged = Bun.YAML.parse(await readFile(new URL("../plugin.yaml", import.meta.url), "utf8"));
 
-    for (const serviceType of expectedServiceTypes) {
-      expect(manifest).toContain(`- "${serviceType}"`);
-    }
-  });
-
-  test("publishes lando.boot and lando.security through packaged plugin.yaml", async () => {
-    const manifest = await readFile(new URL("../plugin.yaml", import.meta.url), "utf8");
-
-    expect(manifest).toContain('- "lando.boot"');
-    expect(manifest).toContain('- "lando.security"');
+    expect(packaged).toMatchObject({ contributes: plugin.manifest.contributes });
+    expect(Object.keys((packaged as { contributes: object }).contributes).sort()).toEqual(
+      Object.keys(plugin.manifest.contributes ?? {}).sort(),
+    );
   });
 });

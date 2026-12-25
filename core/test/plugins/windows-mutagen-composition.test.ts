@@ -2,9 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { DateTime, Effect, Exit } from "effect";
-
 import { makePreparedWindowsMutagenAppClient } from "@lando/file-sync-mutagen";
 import {
   type WindowsSyncTargetOperations,
@@ -21,8 +18,10 @@ import {
   type ServicePlan,
   fileSyncVolumeName,
 } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
+import { Effect, Exit } from "effect";
 
 const image = "example.invalid/sync@sha256:".concat("a".repeat(64));
 const root = AbsolutePath.make("C:\\Users\\me\\demo");
@@ -30,19 +29,12 @@ const appId = AppId.make("demo-id");
 const provider = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
 const volumeName = fileSyncVolumeName("demo", serviceName, "app-mount");
-const metadata = {
-  resolvedAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
-  source: "windows-mutagen-composition.test.ts",
-  runtime: 4 as const,
-};
-const service: ServicePlan = {
+const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",
   provider,
-  primary: true,
   artifact: { kind: "ref", ref: "node:22-alpine" },
   command: ["node", "server.js"],
-  environment: {},
   mounts: [
     {
       type: "bind",
@@ -56,22 +48,14 @@ const service: ServicePlan = {
       mountKey: "app-mount",
     },
   ],
-  endpoints: [],
-  routes: [],
-  dependsOn: [],
-  hostAliases: [],
-  metadata,
-  extensions: {},
-};
-const plan: AppPlan = {
+});
+const plan: AppPlan = makeAppPlanFixture({
   id: appId,
   name: "demo",
   slug: "demo",
   root,
   provider,
   services: { [serviceName]: service },
-  routes: [],
-  stores: [],
   fileSync: [
     {
       engineId: "mutagen",
@@ -86,9 +70,7 @@ const plan: AppPlan = {
       },
     },
   ],
-  metadata,
-  extensions: {},
-};
+});
 const privateFileAccess = {
   enforce: async (_path: string) => undefined,
   verify: async (_path: string) => undefined,

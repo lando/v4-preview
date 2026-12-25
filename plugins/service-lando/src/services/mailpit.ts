@@ -1,12 +1,23 @@
-import { Effect, Schema } from "effect";
-
+import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceTypeError } from "@lando/sdk/errors";
-import { PortNumber, ServiceName } from "@lando/sdk/schema";
+import { ServiceName } from "@lando/sdk/schema";
 import { MailpitServiceConfig } from "@lando/sdk/schema/services/mailpit";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
-import { commandHealthcheck, rootIdentity, serviceFeatureApply } from "./_feature-helpers.ts";
+import { Effect, Schema } from "effect";
+import {
+  commandHealthcheck,
+  rootIdentity,
+  serviceFeatureApply,
+  serviceFeatureDeclareEndpoints,
+  serviceFeatureValidateEffective,
+  serviceTypeResolve,
+} from "./_feature-helpers.ts";
+import { mailpitPlannedPort, resolveMailListeners } from "./_mail-listeners.ts";
 
-import { MAILPIT_IMAGE, MAILPIT_SMTP_PORT, MAILPIT_WEB_PORT } from "../mailpit-constants.ts";
+export { MAILPIT_LISTENER } from "./_mail-listeners.ts";
+
+import { MAILPIT_IMAGE, MAILPIT_READINESS_COMMAND } from "../mailpit-constants.ts";
+import { IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 
 export const MAILPIT_FEATURE_ID = "service-lando.mailpit";
@@ -14,11 +25,10 @@ const MailpitServiceName = ServiceName.pipe(Schema.check(Schema.isPattern(/^[A-Z
 
 const applyMailpitFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
-  const smtpPort = service.port ?? MAILPIT_SMTP_PORT;
 
   ctx.setArtifact({ kind: "ref", ref: service.image ?? MAILPIT_IMAGE });
-  ctx.addEnv("MP_SMTP_BIND_ADDR", `0.0.0.0:${smtpPort}`);
-  ctx.setHealthcheck(commandHealthcheck(["/mailpit", "readyz"], 15));
+  ctx.addEnv("MP_SMTP_BIND_ADDR", resolveMailListeners(service, "mailpit").smtpAddress);
+  ctx.setHealthcheck(commandHealthcheck([...MAILPIT_READINESS_COMMAND], 15));
 
   applyAuthoredProcessFields(ctx);
 };
@@ -27,25 +37,14 @@ export const mailpitServiceFeature: ServiceFeatureDefinition = {
   id: MAILPIT_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  declareEndpoints: (ctx) =>
-    Effect.sync(() => {
-      const smtpPort = ctx.normalizedConfig.port ?? MAILPIT_SMTP_PORT;
-      return [
-        {
-          _tag: "internal" as const,
-          port: Schema.decodeUnknownSync(PortNumber)(smtpPort),
-          protocol: "tcp" as const,
-          name: "smtp",
-          primary: true as const,
-        },
-        {
-          _tag: "internal" as const,
-          port: Schema.decodeUnknownSync(PortNumber)(MAILPIT_WEB_PORT),
-          protocol: "http" as const,
-          name: "ui",
-        },
-      ];
-    }),
+  validateEffective: serviceFeatureValidateEffective(MAILPIT_FEATURE_ID, (ctx) => {
+    resolveMailListeners(ctx.normalizedConfig, "mailpit");
+    return { handledServiceFields: [] };
+  }),
+  declareEndpoints: serviceFeatureDeclareEndpoints(
+    MAILPIT_FEATURE_ID,
+    (ctx) => resolveMailListeners(ctx.normalizedConfig, "mailpit").endpoints,
+  ),
   apply: serviceFeatureApply(
     MAILPIT_FEATURE_ID,
     "mailpit service feature failed to apply",
@@ -57,23 +56,13 @@ export const mailpitServiceType: ServiceType = {
   id: "mailpit",
   name: "mailpit",
   base: "lando",
+  plannedPort: mailpitPlannedPort,
+  extraArgsRemediation: IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION("Mailpit environment"),
   identity: rootIdentity(),
   schema: MailpitServiceConfig,
   resolve: (input) =>
     Schema.decodeUnknownEffect(MailpitServiceName)(input.name).pipe(
-      Effect.map(() => ({
-        base: "lando" as const,
-        normalizedConfig: {
-          ...input.service,
-          type: "mailpit",
-          ...(input.service.mailFrom === undefined || input.service.mailFrom === false
-            ? {}
-            : { mailFrom: [...new Set(input.service.mailFrom)] }),
-          image: input.service.image ?? MAILPIT_IMAGE,
-        },
-        features: [{ id: MAILPIT_FEATURE_ID }],
-      })),
-      Effect.mapError(
+      mapFailures(
         () =>
           new ServiceTypeError({
             serviceType: "mailpit",
@@ -89,6 +78,22 @@ export const mailpitServiceType: ServiceType = {
             remediation:
               "Rename the mailpit service so it starts with a letter, digit, or underscore and uses only letters, digits, underscores, dots, or hyphens.",
           }),
+      ),
+      Effect.flatMap(() =>
+        serviceTypeResolve("mailpit", "mailpit service type failed to resolve", () => {
+          return {
+            base: "lando" as const,
+            normalizedConfig: {
+              ...input.service,
+              type: "mailpit",
+              ...(input.service.mailFrom === undefined || input.service.mailFrom === false
+                ? {}
+                : { mailFrom: [...new Set(input.service.mailFrom)] }),
+              image: input.service.image ?? MAILPIT_IMAGE,
+            },
+            features: [{ id: MAILPIT_FEATURE_ID }],
+          };
+        }),
       ),
     ),
 };

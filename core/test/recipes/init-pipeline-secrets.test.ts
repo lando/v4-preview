@@ -34,7 +34,6 @@ test.each([
             disposition: { kind: "secret-store", field: cacheField },
           },
         ],
-        postInit: [],
       },
       answers: { php: "8.3", webroot: "web" },
       secretAnswers: {
@@ -49,18 +48,33 @@ test.each([
           ...base,
           decompose: (input) => {
             received.push(input.secrets);
-            return Effect.map(base.decompose(input), (output) => ({
-              ...output,
-              fragment: {
-                ...Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(output.fragment),
-                "x-decomposer-destinations": Object.fromEntries(
-                  Object.entries(input.secrets).map(([prompt, secret]) => [
-                    prompt === "databaseToken" ? "database" : "cache",
-                    secret.disposition === "secret-store" ? secret.reference : "unexpected-sink",
-                  ]),
-                ),
-              },
-            }));
+            return Effect.map(base.decompose(input), (output) => {
+              const fragment = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+                output.fragment,
+              );
+              const services = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+                fragment.services ?? {},
+              );
+              return {
+                ...output,
+                fragment: {
+                  ...fragment,
+                  services: {
+                    ...services,
+                    secretsProbe: {
+                      type: "lando",
+                      image: "alpine",
+                      environment: Object.fromEntries(
+                        Object.entries(input.secrets).map(([prompt, secret]) => [
+                          prompt === "databaseToken" ? "DATABASE_TOKEN" : "CACHE_TOKEN",
+                          secret.disposition === "secret-store" ? secret.reference : "unexpected-sink",
+                        ]),
+                      ),
+                    },
+                  },
+                },
+              };
+            });
           },
         };
       },
@@ -75,9 +89,13 @@ test.each([
     },
   ]);
   expect(Bun.YAML.parse(preview.text)).toMatchObject({
-    "x-decomposer-destinations": {
-      database: "${secret:team/database}",
-      cache: "${secret:team/cache}",
+    services: {
+      secretsProbe: {
+        environment: {
+          DATABASE_TOKEN: "${secret:team/database}",
+          CACHE_TOKEN: "${secret:team/cache}",
+        },
+      },
     },
   });
 });

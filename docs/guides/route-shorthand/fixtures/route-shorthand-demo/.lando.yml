@@ -1,32 +1,36 @@
 name: route-shorthand-demo
+primary: app
 services:
   app:
     type: "node:22"
     port: 8080
-    primary: true
     routes:
       - app.lndo.site
       - "*.app.lndo.site"
       - "*-app.lndo.site"
-      - "wild.*.app.lndo.site"
-      - "lets.combine.*.lndo.site:8080/everything/for-real"
+      - hostname: "wild.*.app.lndo.site"
+        scheme: http
+      - hostname: "lets.combine.*.lndo.site"
+        scheme: http
+        endpoint: 8080
+        pathPrefix: /everything/for-real
       - hostname: api.lndo.site
         scheme: https
         endpoint: 8080
         pathPrefix: /v1
         filters:
           - name: strip-v1
-            type: stripPrefix
+            kind: stripPrefix
             prefix: /v1
-          - type: addPrefix
+          - kind: addPrefix
             prefix: /internal
           - name: trace-id
-            type: requestHeader
+            kind: requestHeader
             header: X-Request-Source
             value: lando
-          - type: responseHeader
+          - kind: responseHeader
             header: X-Served-By
             value: lando-proxy
-          - type: redirect
+          - kind: redirect
             to: https://api.lndo.site/v1/docs
             permanent: false

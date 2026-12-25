@@ -1,15 +1,14 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { Effect, Layer, type Scope } from "effect";
-
 import { makeLandoRuntime, resolveApp } from "@lando/core";
 import { RuntimeProvider, RuntimeProviderRegistry, TunnelService } from "@lando/core/services";
 import { TestRuntimeProvider, TestTunnelService } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { AppId, ProviderId, ServiceName, type TunnelSession, type TunnelTarget } from "@lando/sdk/schema";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Effect, Layer, type Scope } from "effect";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const serviceTarget: TunnelTarget = {
@@ -61,44 +60,22 @@ const providerLayers = [
   Layer.succeed(RuntimeProvider, RuntimeProvider.of(TestRuntimeProvider)),
   Layer.succeed(
     RuntimeProviderRegistry,
-    RuntimeProviderRegistry.of({
-      resolveAppliedPlan: () => Effect.succeed(undefined),
-      resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-      appliedPlansFor: () => Effect.succeed([]),
+    makeTestRuntimeProviderRegistry({
       list: Effect.succeed([ProviderId.make(TestRuntimeProvider.id)]),
-      capabilities: Effect.succeed(TestRuntimeProvider.capabilities),
-      select: () => Effect.succeed(TestRuntimeProvider),
     }),
   ),
 ];
 
 const tunnelLayer = Layer.succeed(TunnelService, TunnelService.of(TestTunnelService.service));
 
-const isCommandSpec = (
-  value: unknown,
-): value is {
-  readonly id: string;
-  readonly bootstrap: string;
-  readonly flags?: Record<string, unknown>;
-  readonly resultSchema?: unknown;
-  readonly topLevelAlias?: unknown;
-} =>
-  typeof value === "object" &&
-  value !== null &&
-  "id" in value &&
-  typeof (value as { readonly id?: unknown }).id === "string";
-
 describe("share command skeleton", () => {
   test("registers app share command specs with result schemas and share flags", async () => {
-    const modules = await Promise.all([
-      import("../../src/cli/command-specs/app/share.ts"),
-      import("../../src/cli/command-specs/app/share/list.ts"),
-      import("../../src/cli/command-specs/app/share/stop.ts"),
-    ]);
+    const { shareSpec, shareListSpec, shareStopSpec } = await import(
+      "../../src/cli/command-specs/app-share.ts"
+    );
 
-    const specs = modules.map((mod) => Object.values(mod).find((value) => isCommandSpec(value)));
-    expect(specs, "every share command module must export a LandoCommandSpec").not.toContain(undefined);
-    expect(specs.map((spec) => spec?.id)).toEqual(["app:share", "app:share:list", "app:share:stop"]);
+    const specs = [shareSpec, shareListSpec, shareStopSpec];
+    expect(specs.map((spec) => spec.id)).toEqual(["app:share", "app:share:list", "app:share:stop"]);
     expect(specs[0]?.topLevelAlias).toBe(true);
     const topLevelAliasIncludes = (value: unknown, alias: string): boolean =>
       value === alias || (Array.isArray(value) && value.includes(alias));
@@ -113,7 +90,7 @@ describe("share command skeleton", () => {
     for (const spec of specs) {
       expect(spec?.bootstrap).toBe("app");
       expect(spec?.resultSchema, `${spec?.id} must carry a resultSchema`).toBeDefined();
-      expect(spec?.flags, `${spec?.id} must define share skeleton flags`).toHaveProperty("format");
+      expect(spec?.flags, `${spec?.id} must leave --format to the dispatcher`).not.toHaveProperty("format");
       expect(spec?.flags, `${spec?.id} must define provider selection`).toHaveProperty("provider");
     }
   });
@@ -148,7 +125,6 @@ describe("share command skeleton", () => {
           const error = JSON.stringify(exit.cause.toJSON());
           expect(error).toContain("TunnelProviderUnavailableError");
           expect(error).toContain("plugin:add");
-          expect(error).toContain("Lando 4.1");
         }
       }
     });
@@ -168,7 +144,7 @@ describe("share command skeleton", () => {
           .pipe(Effect.provide(layer), Effect.scoped),
       )) as TunnelSession;
       const paths = makeLandoPaths();
-      expect(await exists(paths.tunnelRegistryFile)).toBe(true);
+      expect(await exists(join(paths.roots.userDataRoot, "tunnels", "registry.bin"))).toBe(true);
       expect(await exists(join(paths.tunnelRunDir, `${session.id}.json`))).toBe(true);
       expect(await exists(join(paths.tunnelRunDir, `${session.id}.pid`))).toBe(true);
       const otherSession = await Effect.runPromise(
@@ -188,9 +164,10 @@ describe("share command skeleton", () => {
       expect(session.detached).toBe(true);
       expect(listed.map((entry) => entry.id)).toContain(session.id);
       expect(listed.map((entry) => entry.id)).not.toContain(otherSession.id);
-      expect(stopped).toMatchObject({ sessionId: session.id, status: "stopped" });
+      expect(stopped).toMatchObject({ sessionId: session.id });
+      expect(stopped).not.toHaveProperty("status");
       expect(detached.map((entry) => entry.operation)).toEqual(expect.arrayContaining(["record", "remove"]));
-      expect(await exists(paths.tunnelRegistryFile)).toBe(true);
+      expect(await exists(join(paths.roots.userDataRoot, "tunnels", "registry.bin"))).toBe(true);
       expect(await exists(join(paths.tunnelRunDir, `${session.id}.json`))).toBe(false);
       expect(await exists(join(paths.tunnelRunDir, `${session.id}.pid`))).toBe(false);
     });
@@ -239,7 +216,8 @@ describe("share command skeleton", () => {
 
       expect(result.session.status).toBe("ready");
       expect(result.listed.map((entry) => entry.id)).toContain(result.session.id);
-      expect(result.stopped).toMatchObject({ sessionId: result.session.id, status: "stopped" });
+      expect(result.stopped).toMatchObject({ sessionId: result.session.id });
+      expect(result.stopped).not.toHaveProperty("status");
     });
   });
 

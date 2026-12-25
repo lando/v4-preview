@@ -7,13 +7,13 @@ import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
 import { Effect } from "effect";
 import { redactDetails, redactString } from "../../src/cli/redact.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
-import { runPostInit } from "../../src/recipes/post-init/runtime.ts";
+import * as TestLandofile from "../_support/landofile-layer.ts";
 
 test("pure translator and diagnostic adapters use an explicitly injected retained runtime redactor", async () => {
   // Given
   const owner = makeRedactionOwner();
   const redactor = await Effect.runPromise(owner.service.forProfile("secrets"));
-  const ports = await loadLando3TranslatorPorts(redactor);
+  const ports = await loadLando3TranslatorPorts(serviceTypeFacts, redactor);
   try {
     // When
     await Effect.runPromise(owner.service.registerValues(["adapter-late-private-canary"]));
@@ -23,39 +23,6 @@ test("pure translator and diagnostic adapters use an explicitly injected retaine
     expect(redactDetails({ detail: "adapter-late-private-canary" }, redactor)).toEqual({
       detail: "[redacted]",
     });
-  } finally {
-    owner.dispose();
-  }
-});
-
-test("post-init failure diagnostics use the injected runtime redactor after late registration", async () => {
-  // Given
-  const owner = makeRedactionOwner();
-  const redactor = await Effect.runPromise(owner.service.forProfile("secrets"));
-  try {
-    // When
-    const failure = await runPostInit({
-      actions: [{ type: "command", cmd: "app:config:translate" }],
-      destination: process.cwd(),
-      recipeId: "redaction-test",
-      appName: "redaction-test",
-      answers: {},
-      redact: redactor.redactString,
-      commandRunner: async () => {
-        await Effect.runPromise(owner.service.registerValues(["post-init-late-private-canary"]));
-        return {
-          exitCode: 1,
-          stdout: "post-init-late-private-canary",
-          stderr: "post-init-late-private-canary",
-        };
-      },
-    }).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    // Then
-    expect(JSON.stringify(failure)).toContain("[redacted]");
-    expect(JSON.stringify(failure)).not.toContain("post-init-late-private-canary");
   } finally {
     owner.dispose();
   }
@@ -75,7 +42,7 @@ test("remote output adapters use their runtime owner instead of an import-time s
       Effect.gen(function* () {
         yield* owner.service.registerValues(["remote-adapter-private-canary"]);
         return yield* appRemoteList({ cwd: root });
-      }).pipe(Effect.provideService(RedactionService, owner.service)),
+      }).pipe(Effect.provideService(RedactionService, owner.service), Effect.provide(TestLandofile.layer)),
     );
     // Then
     expect(result[0]?.config.endpoint).toBe("[redacted]");
@@ -84,3 +51,5 @@ test("remote output adapters use their runtime owner instead of an import-time s
     await rm(root, { recursive: true, force: true });
   }
 });
+
+import { serviceTypeFacts } from "@lando/service-lando";

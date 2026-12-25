@@ -1,7 +1,8 @@
+# lando-lint: expect-invalid a braced shell parameter in TZ fails fragment and effective decoding alike
 name: timezone-rejected-interpolation
+primary: app
 services:
   app:
     type: "node:22"
-    primary: true
     environment:
       TZ: "${HOST_VAR}"

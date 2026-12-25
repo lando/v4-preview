@@ -1,21 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { createHash, randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
-
-import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   type WindowsSyncHelperSpec,
   ensureWindowsSyncHelper,
   removeWindowsSyncHelper,
 } from "../src/windows-sync-helper.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const spec: WindowsSyncHelperSpec = {
   appId: "demo-id",
@@ -46,7 +43,7 @@ const makeFakeApi = () => {
   };
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
-    AbsolutePath.make(join(tmpdir(), `lando-sync-helper-${randomUUID()}`)),
+    AbsolutePath.make(makeProcessTestDir("lando-sync-helper-")),
     ownerOnlyFileAccess,
   );
   const response = (status: number, body: unknown = {}): EngineHttpResponse => ({
@@ -218,6 +215,7 @@ describe("Windows named-volume sync helper", () => {
       Cmd: ["while :; do sleep 3600; done"],
       User: "0:0",
       HostConfig: {
+        LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
         Binds: ["demo-web-app-mount:/sync:rw"],
         NetworkMode: "none",
         RestartPolicy: { Name: "unless-stopped" },
@@ -588,7 +586,7 @@ describe("Windows named-volume sync helper", () => {
     expect(fake.volume).toBeDefined();
   });
 
-  test("fails before Podman requests for an unknown receipt version", async () => {
+  test("fails before Podman requests for a newer receipt envelope version", async () => {
     const fake = makeFakeApi();
     const key = `${createHash("sha256")
       .update(JSON.stringify([spec.appId, spec.service, spec.mountKey]))
@@ -598,7 +596,7 @@ describe("Windows named-volume sync helper", () => {
         namespace: "windows-sync-helpers",
         key,
         schema: Schema.Struct({ old: Schema.String }),
-        version: 2,
+        version: 3,
         codec: "json",
         mode: 0o600,
         lock: "advisory",
@@ -607,14 +605,18 @@ describe("Windows named-volume sync helper", () => {
     await Effect.runPromise(bucket.set({ old: "receipt" }));
     const error = await failureOf(ensureWindowsSyncHelper(fake.api, fake.stateStore, spec));
     expect(error).toBeInstanceOf(ProviderUnavailableError);
-    expect(error.message).toContain("unknown version");
+    expect(error.remediation).toMatch(/newer Lando|upgrade/i);
+    expect(error.remediation).not.toMatch(/corrupt|remove the|move it aside/i);
+    expect(error.cause).toMatchObject({ reason: "newer-version", storedVersion: 3, supportedVersion: 2 });
     expect(fake.calls).toEqual([]);
   });
 
   test("accepts Podman canonicalizing Config.Image to a tag when the pinned image resolves to the container ID", async () => {
     const fake = makeFakeApi();
     const endpoint = await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, spec));
-    expect((fake.container?.Config as JsonRecord).Image).toBe("example.invalid/lando-sync:latest");
+    expect((fake.container?.Config as JsonRecord | undefined)?.Image).toBe(
+      "example.invalid/lando-sync:latest",
+    );
     expect(fake.container?.Image).toBe(platformImageId);
     expect(fake.calls.some((call) => call.path === imageInspectPath)).toBe(true);
     expect(await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, spec))).toEqual(

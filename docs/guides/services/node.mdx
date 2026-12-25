@@ -1,8 +1,8 @@
 ---
 id: node
 provider: test
-timeout: 90000
-tags: [beta, docs, node, service, runtime]
+timeout: 150000
+tags: [docs, node, service, runtime]
 ---
 
 # Add Node.js
@@ -15,10 +15,10 @@ to move both:
 
 ```yaml
 name: node-demo
+primary: app
 services:
   app:
     type: node
-    primary: true
 ```
 
 Save the configuration as `.lando.yml`, then create `.nvmrc` beside it with this version constraint:
@@ -29,18 +29,27 @@ Save the configuration as `.lando.yml`, then create `.nvmrc` beside it with this
 
 That `.nvmrc` resolves to `node:22.11.0`. A major pin such as `22`, `24`, or
 `26` selects that image channel. LTS codenames work the same way: `jod` or
-`lts/jod` resolve to `node:22`, and `krypton` or `lts/krypton` resolve to
-`node:24`. Lando does not define a codename alias for Node 26. The `lts` and
-`lts/*` selectors resolve to `node:24`, not the floating `node:lts` Docker tag.
+`lts/jod` resolve to `node:22`, `krypton` or `lts/krypton` resolve to
+`node:24`, and `lithium` or `lts/lithium` resolve to `node:26`.
+
+The `lts` and `lts/*` selectors resolve to `node:26`, the current LTS line,
+which is also what nvm installs for `lts/*`. As in nvm, `lts/-1` and `lts/-2`
+step back one and two LTS lines, to `node:24` and `node:22`. Lando pins these
+selectors to a major rather than the floating `node:lts` Docker tag, so a new
+Node LTS release doesn't change your selected major version until a Lando
+release moves the alias. If your project uses Yarn or pnpm, see
+[Use your project's package manager](#use-your-projects-package-manager).
 
 If `package.json` also declares `engines.node`, that range must allow the
 version selected by `.nvmrc`. For a major or minor pin, it must allow the
 entire selected channel, not just one release in it. Conflicting constraints
-fail before Lando starts any containers.
+fail before Lando starts any containers, and the error names the `.nvmrc` or
+`package.json` to fix.
 
 Without `.nvmrc`, Lando chooses a complete supported major allowed by
-`engines.node`. It prefers Node 24 when the range allows it; otherwise, it
-chooses the highest compatible supported major.
+`engines.node`. It prefers Node 26, the current LTS, when the range allows it;
+otherwise, it chooses the highest compatible supported major. For example,
+`>=22` selects `node:26`, and `^24` selects `node:24`.
 
 <Guide>
   <Scenario id="infer-exact-version" render>
@@ -56,8 +65,20 @@ chooses the highest compatible supported major.
     </Step>
   </Scenario>
 
+  <Scenario id="infer-lts" render>
+    <Step name="resolve-lts">
+      <UseFixture name="node-lts" />
+      <Verify file="node-lts/.nvmrc" expect={{ regex: "^lts/[*]\\s*$" }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"node:26\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
 The explicit-version example below keeps the version in the Landofile with
-`type: "node:22"`, without consulting project files.
+`type: "node:22"`. Lando doesn't read `.nvmrc` or `engines.node` for that
+service.
 
   <Scenario id="install-globals" render>
     <Step name="scaffold">
@@ -68,8 +89,8 @@ The explicit-version example below keeps the version in the Landofile with
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"gulp-cli\":\\s*\"latest\"" } }} />
     </Step>
     <Step name="plan">
-      <Run command="lando app:cache:refresh" />
-      <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: node-globals" } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -105,23 +126,35 @@ The explicit-version example below keeps the version in the Landofile with
 
 ## Run the app
 
-The default Node keep-alive process holds the container open and exits cleanly on
-SIGTERM or SIGINT. Declare an `npm` tooling alias targeting `app` before using the commands below; the Node service does not add that alias automatically. See [Run TypeScript on a Node service](./node-typescript.mdx) for a complete tooling block. Then install dependencies and start your server:
+Without `command:`, the default Node keep-alive holds the container open but
+doesn't start your server. If nothing is listening on your Node port, `lando
+start` reports an `expected` URL check without warning or retrying. The route
+stays available for when you start serving. Add `command:` to start the server
+automatically, or use the `lando npm` and `lando npx` commands the Node service
+adds. Run these from the app directory on your host:
 
 ```sh
-# Declare an npm tooling alias to install dependencies inside the service
+# Install dependencies inside the service
 lando npm install
 
-# Run your server via a tooling alias; bind it to 3000 to be reached at the app URL
+# Run your server; bind it to 3000 to be reached at the app URL
 lando npm start
 
 # Or run a one-off process directly
 lando exec app -- node server.js
 ```
 
-The default HTTP port is `3000`. Lando sets `PORT=3000` but keeps the default command idle, so it does not probe a server you have not started.
+A project that declares Yarn or pnpm gets `lando yarn`, or `lando pnpm` and
+`lando pnpx`, instead. See
+[Run your package manager from the host](#run-your-package-manager-from-the-host).
 
-Set `port:` when your app listens somewhere else. Lando uses it for the internal endpoint and the default `PORT` value:
+## Pass `port:` to your app
+
+Lando derives `PORT` from `port:` for the internal HTTP endpoint; see the [service listener reference](../../reference/service-listeners.mdx#node) for defaults and variables. Next.js, Nuxt, and Remix read `PORT`, and your own server can read `process.env.PORT`.
+
+Your server must listen on an interface reachable from other containers, such as `0.0.0.0`.
+
+Set `port:` to change both the endpoint and `PORT`:
 
 ```yaml
 services:
@@ -131,20 +164,9 @@ services:
     command: node server.mjs
 ```
 
-An explicit `environment.PORT` still wins for the process environment. The endpoint continues to use `port:`, so keep those values aligned unless your command intentionally translates between them.
+An authored `environment.PORT` must be a literal integer equal to the planned port. A different or malformed value fails planning at `services.app.environment.PORT`, including values inherited from `serviceDefaults.environment` or env files. Set `port:` instead of overriding `PORT`.
 
-Node has no default healthcheck, even with an authored `command:`. A command might be a server, an asset watcher, or a queue worker. Add `healthcheck:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. A command string is enough, and the official `node` image ships `curl`:
-
-```yaml
-services:
-  app:
-    type: node
-    primary: true
-    command: ["node", "server.js"]
-    healthcheck: curl -fsS http://localhost:3000/
-```
-
-Lando stops a service with SIGTERM. A string `command:` runs under `sh -lc`, and that shell does not pass the signal on. Write the command as a list, such as `["node", "server.mjs"]`, and handle SIGTERM in your app so it stops before the runtime's timeout.
+Vite does not read `PORT`. For `port: 5173`, use `vite --host 0.0.0.0 --port 5173` in your npm script, or set the equivalent Vite configuration. Keep that port aligned when you change the Landofile.
 
   <Scenario id="authored-port" render>
     <Step name="scaffold">
@@ -155,8 +177,775 @@ Lando stops a service with SIGTERM. A string `command:` runs under `sh -lc`, and
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
     </Step>
     <Step name="plan">
-      <Run command="lando app:cache:refresh" />
-      <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: node-port" } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-mismatched-port" render={false} reason="Real planner rejects PORT that disagrees with the internal endpoint">
+    <Step name="configure-mismatch">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n"));`} displayCode={`await Bun.write(".lando.yml", "name: node-port-mismatch\nservices:\n  app:\n    type: node:22\n    port: 5173\n    environment:\n      PORT: 9000\n");`} />
+    </Step>
+    <Step name="reject">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando app:cache:refresh --format=json");
+expect(lastRun.exitCode).toBe(1);`} displayCode={`lando app:cache:refresh --format=json`} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"environment\",\\s*\"PORT\"\\s*\\]" }} />
+    </Step>
+  </Scenario>
+
+## Run a Vite dev server
+
+Vite refuses a request whose `Host` header it doesn't know, and Lando's proxy sends your `lndo.site` hostname. A bundled Node service therefore gets Vite's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` variable set by Lando itself, so Nuxt, SvelteKit, TanStack Start, React Router, and a plain Vite app answer through the proxy with no `environment:` line.
+
+The value is one hostname, with no scheme or port, such as `app.my-app.lndo.site`. Lando reads it from the service's primary concrete route: the first `https` or `both` route, otherwise the first `http` route, and a wildcard hostname never qualifies. When the selected hostname changes, the next `lando start` recreates the service with the new value. Lando omits the variable when routing is disabled, when the service has no routes, and when every route is a wildcard.
+
+Start the dev server on the service's port and bind it to every interface:
+
+```yaml
+primary: app
+services:
+  app:
+    type: "node:22"
+    port: 5173
+    command: [":node-install-run", "dev"]
+```
+
+Your `dev` script runs Vite, for example `"dev": "vite --host 0.0.0.0 --port 5173"`. Check the value Lando set:
+
+```sh
+lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
+```
+
+That prints `app.<app-name>.lndo.site` by default. A value in the service's `environment`, from `serviceDefaults.environment`, or from an env file wins, and setting the variable to an empty string turns the default off:
+
+```yaml
+services:
+  app:
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ""
+```
+
+To allow another hostname, such as a second route's, list it in Vite's `server.allowedHosts`. The variable stays set next to the names you list:
+
+```ts
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  server: { allowedHosts: ['second.example.test'] },
+})
+```
+
+Don't set `allowedHosts: true`, which lets any hostname reach the dev server.
+
+  <Scenario id="vite-plan" render={false} reason="Plan a Vite Landofile that authors no allowed-host value">
+    <Step name="scaffold">
+      <UseFixture name="node-vite" />
+    </Step>
+    <Step name="plan">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
+      <Run command="lando app:cache:refresh --format=json" />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="vite-dev-server" layer="e2e" tags={["@smoke"]} render={false} reason="Serve a real Vite dev server through the proxy with no authored allowed-host value">
+    <Step name="start">
+      <UseFixture name="node-vite" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^app[.]node-vite[.][a-z0-9.-]+\\s*$" } }} />
+    </Step>
+    <Hidden reason="Prove the routed URL answers through the proxy">
+      <Step name="route">
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"" } }} />
+        <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "Vite through Lando" } }} />
+      </Step>
+    </Hidden>
+    <Step name="blocked-host">
+      <Verify command="lando exec app -- curl -s -H 'Host: evil.example.test' http://localhost:5173/" expect={{ stdout: { regex: "Blocked request[.] This host [(]\"evil[.]example[.]test\"[)] is not allowed" } }} />
+    </Step>
+    <Step name="route-change">
+      <Run command="lando exec app -- cp /app/files/lando-routed.yml.txt /app/.lando.yml" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^vite[.]node-vite[.]test\\s*$" } }} />
+    </Step>
+    <Hidden reason="An authored empty string turns the default off">
+      <Step name="opt-out">
+        <Run command="lando exec app -- cp /app/files/lando-opt-out.yml.txt /app/.lando.yml" />
+        <Run command="lando start" />
+        <Verify command="lando exec app -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+Node has no default healthcheck or readiness probe, even with an authored `command:`. A command might be a server, an asset watcher, or a queue worker. Add `readiness:` when you want start to wait for application readiness; otherwise Lando checks that the process stays running. Use `healthcheck:` separately for ongoing native monitoring. A command string is enough, and the official `node` image ships `curl`:
+
+```yaml
+primary: app
+services:
+  app:
+    type: node
+    command: ["node", "server.js"]
+    readiness: curl -fsS http://localhost:3000/
+```
+
+## Stop cleanly
+
+If your Node server needs to finish requests before it exits, [set up a shutdown handler](./stop-cleanly.mdx#handle-the-stop-signal). This works with commands that use npm, pnpm, or Yarn, too.
+
+## Use your project's package manager
+
+Declare the exact Yarn or pnpm release once in `package.json`. Every bundled
+Node type (`node`, `node:lts`, `node:22`, `node:24`, and `node:26`) installs
+that release into the service image when Lando builds it, and adds the
+matching `lando` command. You don't need a `globals` entry, a tooling block,
+or Corepack.
+
+This Landofile pins the Node version and runs the service as the non-root
+`node` user:
+
+```yaml
+name: my-app
+primary: app
+services:
+  app:
+    type: node:lts
+    user: node
+```
+
+Put the package manager in the `package.json` beside it:
+
+```json
+{
+  "name": "my-app",
+  "private": true,
+  "packageManager": "yarn@4.18.1"
+}
+```
+
+Start the app, then run Yarn the way you would on your host, with `lando` in
+front. Run these from the app directory on your host:
+
+```sh
+lando start
+lando yarn --version
+lando yarn install
+```
+
+`lando yarn --version` prints `4.18.1`. Those last two commands check
+different things. The first proves the manager itself: it's already in the
+image, so it runs under any service `user:` and needs no network. The second
+installs your dependencies and may need network access.
+
+If your project uses `devEngines` instead, Lando reads that field too. This
+`package.json` gives you pnpm 9.15.0 with the same Landofile:
+
+```json
+{
+  "name": "my-app",
+  "private": true,
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "9.15.0"
+    }
+  }
+}
+```
+
+```sh
+lando pnpm --version
+```
+
+That prints `9.15.0`.
+
+### Use Yarn Plug'n'Play
+
+Pin a supported Yarn Berry release in `package.json`, for example
+`"packageManager": "yarn@4.5.3"`. A Node service normally keeps
+`/app/node_modules` in its own volume, out of your project directory. With the
+default Plug'n'Play (PnP) linker or `nodeLinker: pnp`, Lando mounts no volume
+there, because PnP installs no `node_modules`. That path is then your host
+directory, so `lando yarn install` can delete an existing host `node_modules`. Lando does not
+change how `.yarn/` is mounted.
+
+Lando reads `nodeLinker` from `.yarnrc.yml` at `packageRoot` and, for a nested
+package, at the app root; the nearest one wins. It ignores other ancestor configs
+and `YARN_NODE_LINKER`, so set the linker in one of those two files to keep the
+mount plan in step with Yarn. Yarn Classic and Berry with
+`nodeLinker: node-modules` or `nodeLinker: pnpm` keep the `node_modules` volume,
+as do npm and pnpm. Add `node_modules` to `appMount.includes` to use your host
+directory with any of them. See
+[Exclude paths from the app mount](../setup/file-sync-excludes.mdx).
+
+After changing linkers, run `lando start` for the whole app to apply the new
+mount plan, then run `lando yarn install` if your service does not install on start.
+
+  <Scenario id="yarn-pnp-keeps-node-modules-in-the-bind" render={false} reason="Yarn Plug'n'Play leaves node_modules in the app bind, and the node-modules linker keeps the volume">
+    <Step name="pnp-has-no-node-modules-volume">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: yarn-pnp\nprimary: app\nservices:\n  app:\n    type: node:lts\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "yarn-pnp", private: true, packageManager: "yarn@4.5.3" })));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"overlays":\[\]/);
+expect(lastRun.stdout).not.toMatch(/"overlays":\[[^\]]*"\/app\/node_modules"/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="node-modules-linker-keeps-the-volume">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".yarnrc.yml"), "nodeLinker: node-modules\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"overlays":\[[^\]]*"\/app\/node_modules"/);`} displayCode={`lando info --format=json`} />
+    </Step>
+  </Scenario>
+
+### Run your package manager from the host
+
+A bundled Node service adds tooling commands for the manager its
+`package.json` selects:
+
+| `package.json` declares | Commands |
+| --- | --- |
+| pnpm | `lando pnpm`, `lando pnpx` |
+| Yarn | `lando yarn` |
+| npm, or no package manager | `lando npm`, `lando npx` |
+| Bun | none |
+
+Each command runs inside that service and passes everything after its name to
+the manager, so `lando pnpm add -D vitest` runs `pnpm add -D vitest`. To check
+what a command runs without starting anything:
+
+```sh
+lando help pnpm --format=json
+```
+
+The `result.target.runs` entry names the service and the program.
+
+These commands work before the service's own `command` can. Say `app` runs
+`command: npm run dev` and a fresh checkout has no dependencies installed yet,
+so `npm run dev` can't start. Run the install first anyway:
+
+```sh
+lando npm install
+lando start
+```
+
+When `app` is stopped, `lando npm install` starts it
+[parked](./park-a-service.mdx): the container is up with your project mounted,
+but `npm run dev` isn't running. Lando prints a notice on stderr that `app`
+started parked. `lando start` then replaces the container with one that runs
+your command. If `app` is already running, the command runs there and changes
+nothing about it. With `--format=json`, the result lists the service under
+both `started` and `parked` when the command parked it.
+
+  <Scenario id="package-manager-before-command" render={false} reason="A package-manager command parks a stopped Node service whose command cannot run yet, and lando start unparks it">
+    <Step name="install-before-start">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-park", private: true, scripts: { dev: "node server.js" } })));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"stdout":"npm install\\n"/);
+expect(lastRun.stdout).toMatch(/"started":\["app"\],"parked":\["app"\]/);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":\s*"app"[^}]*"status":\s*"running",\s*"parked":\s*true/);`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="start-runs-the-command">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"parked":\s*true/);
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/"started":|"parked":/);`} displayCode={`lando start`} />
+    </Step>
+    <Step name="notice-on-stderr">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+lastRun = yield* context.runCli("lando npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stderr).toContain("Started app parked: its own process is not running. Run \`lando start\` to run it, which discards files written outside the app and its storage.");`} displayCode={`lando npm install`} />
+    </Step>
+    <Step name="authored-task-starts-normally">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando stop");
+expect(lastRun.exitCode).toBe(0);
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-park\nprimary: app\nservices:\n  app:\n    type: node:22\n    command: npm run dev\ntooling:\n  npm:\n    service: app\n    cmd: [npm]\n    wrapper: true\n"));
+lastRun = yield* context.runCli("lando --format=json npm install");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"started":\["app"\]/);
+expect(lastRun.stdout).not.toMatch(/"parked":/);
+lastRun = yield* context.runCli("lando destroy -y");
+expect(lastRun.exitCode).toBe(0);`} displayCode={`lando npm install`} />
+    </Step>
+  </Scenario>
+
+The list follows `package.json`. Change the manager there and the next `lando`
+command you run shows the new set, with no refresh step. A custom `image:` or
+replacement Compose build gets no commands, because that image owns its
+toolchain.
+
+Your Landofile wins over these commands. Define `tooling.npm` yourself to
+change the service, `dir:`, or command, or set a name to `false` to turn it
+off:
+
+```yaml
+tooling:
+  npx: false
+```
+
+#### Apps with more than one Node service
+
+Lando adds a command only when exactly one bundled Node service claims that
+name. Two npm services both claim `npm` and `npx`, so neither gets them. A pnpm
+service beside a Yarn service keeps `lando pnpm`, `lando pnpx`, and
+`lando yarn`, because no name collides.
+
+When names collide, say which service you mean in the Landofile:
+
+```yaml
+primary: web
+services:
+  web:
+    type: node:lts
+  worker:
+    type: node:lts
+tooling:
+  npm:
+    service: web
+    cmd: [npm]
+    wrapper: true
+  worker-npm:
+    service: worker
+    cmd: [npm]
+    wrapper: true
+```
+
+`lando exec worker -- npm install` also works without any tooling.
+
+A task you define yourself replaces the one Lando adds, including its
+`whenStopped: park`. Add `whenStopped: park` to your task if it should work
+before the service's `command` can; see
+[Let a tool run before its service can start](./park-a-service.mdx#let-a-tool-run-before-its-service-can-start).
+
+### Share package downloads across apps
+
+Stock Node services share the `lando-cache-node-packages` volume on the same
+provider by default. Lando mounts the cache loader read-only and initializes the
+fresh cache volume before starting the service, so stock Node runs its published
+image without an image build unless you add `build.artifact` steps or a package
+manager install. Apps can reuse npm downloads or pnpm store files when the
+commands run with the same container UID and the same mapping of container UIDs
+to host UIDs. An install may still need network access.
+
+Lando gives each UID and mapping its own folder under `/var/lib/lando/node-cache`
+for npm and the pnpm release Lando installed. To see the folder npm uses,
+run this from the app directory:
+
+```bash
+lando exec app -- npm config get cache
+lando exec app --user node --format=json -- npm config get cache
+```
+
+The first command shows the default user's path under `/var/lib/lando/node-cache`.
+The second checks the `node` user. Substitute the user that runs your install.
+[Check the volume and mount](../cli/storage.mdx#check-which-cache-a-package-manager-uses),
+then compare the `stdout` path in each app. If npm or pnpm can't use its
+folder, it prints a notice on `stderr` and uses its own default cache instead.
+
+Lando loads the cache through the service's `NODE_OPTIONS`, ahead of any
+options you set in `environment:`, so your own Node options keep working. A
+`NODE_OPTIONS` you set for one tooling command or `lando exec` replaces the
+service's value, and that command uses npm's default cache. If you point
+`npm_config_cache` or the pnpm store variable outside `/var/lib/lando/node-cache`
+in `environment:`, Lando leaves it alone. If `node_modules` already pins a
+shared pnpm store, Lando keeps that store only if the current user can use it.
+Otherwise, pnpm falls back to its own settings. Yarn keeps its own cache in
+the service home.
+
+The shared cache survives rebuilds and ordinary `lando destroy` runs.
+`lando destroy --keep-data --purge-caches` tears down the app but keeps its data volumes. It can remove its
+other shared caches too, even those another app created. Lando skips volumes
+that another container still references, even if that container is stopped.
+After a purge, apps may need to download packages again.
+
+Auth files such as `.npmrc` stay in the service home, not in the cache.
+Tarballs from a private registry that land in the shared cache are visible to
+other local apps on the same provider.
+
+To turn the cache off for a service, set `packageCache: false`:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    packageCache: false
+```
+
+A custom image or replacement Compose build never gets the shared cache, and
+Lando rejects `packageCache` on one. A mount you author at
+`/var/lib/lando/node-cache` replaces the shared volume.
+
+  <Scenario id="shared-package-cache" render={false} reason="Plan-time JSON proof of the shared Node package cache mount and opt-out">
+    <Step name="plan">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/lando-cache-node-packages/);
+expect(lastRun.stdout).toMatch(/\/var\/lib\/lando\/node-cache/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="opt-out">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).not.toMatch(/lando-cache-node-packages/);`} displayCode={`lando info --format=json`} />
+    </Step>
+    <Step name="custom-image-rejects-package-cache">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-demo\nprimary: app\nservices:\n  app:\n    type: node:22\n    image: node:22-alpine\n    packageCache: false\n"));
+lastRun = yield* context.runCli("lando info --format=json");
+expect(lastRun.exitCode).not.toBe(0);
+expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a custom image or build, so packageCache is not allowed/);`} displayCode={`lando info --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="shared-package-cache-across-apps" layer="e2e" tags={["@smoke"]} timeout={300000} render={false} reason="Two real apps share npm downloads, each user gets its own folder, and authored NODE_OPTIONS still applies">
+    <Hidden reason="A project user in its own user namespace gets its own cache folder and leaves the cache open to every other writer">
+      <Step name="project-user-app">
+        <UseFixture name="node-cache-keep-id" />
+        <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "app") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced\n" }} />
+        <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+        <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+      </Step>
+    </Hidden>
+    <Step name="first-app-downloads">
+      <UseFixture name="node-cache-first" />
+      <Verify command={`lando start --format=json --jq '[.result.servicesStarted[] | select(.name == "app") | .artifact.outcome] | join(",")'`} expect={{ stdout: "referenced\n" }} />
+      <Verify command="lando storage:list --format=json" expect={{ stdout: { regex: '"store":"lando-cache-node-packages"(?=[^\\]]*"role":"cache")[^\\]]*\\][^}]*"presence":"present"' } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: '\\{(?=[^}]*"source":"lando-cache-node-packages")(?=[^}]*"target":"/var/lib/lando/node-cache")(?=[^}]*"readOnly":false)[^}]*"observation":"present"' } }} />
+      <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
+      <Run command="lando npm install is-number@7.0.0 --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="Another user in the same service gets its own cache folder">
+      <Step name="other-user">
+        <Verify command="lando exec app --user node -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\s*$" } }} />
+        <Verify command="lando exec app --user node --format=json -- npm config get cache" expect={{ stdout: { regex: '"_tag":"stdout"[^\\n]*"chunk":"/var/lib/lando/node-cache/1000-[0-9a-f]{12}/npm\\\\n"[\\s\\S]*"_tag":"result","envelope":\\{[^\\n]*"result":\\{[^\\n]*"exitCode":0' } }} />
+      </Step>
+    </Hidden>
+    <Step name="second-app-installs-offline">
+      <UseFixture name="node-cache-second" />
+      <Run command="lando start" />
+      <Verify command="lando exec app -- npm config get cache" expect={{ stdout: { regex: "^/var/lib/lando/node-cache/0-[0-9a-f]{12}/npm\\s*$" } }} />
+      <Run command="lando npm install is-number@7.0.0 --offline --no-audit --no-fund" />
+    </Step>
+    <Hidden reason="An authored NODE_OPTIONS still applies after the cache loader">
+      <Step name="authored-node-options">
+        <Verify command="lando exec app -- node -p 'Math.round(v8.getHeapStatistics().heap_size_limit / 1048576)'" expect={{ stdout: { regex: "^15[0-9]{2}\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A NODE_OPTIONS set for one command replaces the service value and uses npm's default cache">
+      <Step name="command-node-options">
+        <Verify command="lando exec app -- env NODE_OPTIONS= npm config get cache" expect={{ stdout: { regex: "^/root/[.]npm\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A purge keeps the shared cache while another app still runs with it">
+      <Step name="purge-keeps-cache-in-use">
+        <UseFixture name="node-cache-first" />
+        <Verify command="lando destroy -y --volumes --purge-caches --format=json" expect={{ stdout: { regex: "\"resource\":\\s*\"lando-cache-node-packages\",\\s*\"reason\":\\s*\"in use\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <UseFixture name="node-cache-second" />
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-first" />
+      <Run command="lando destroy -y --volumes" />
+      <UseFixture name="node-cache-keep-id" />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+### Install from a private registry
+
+npm reads its registry settings and token from the file that `NPM_CONFIG_USERCONFIG` names. Give the service that file as a [secret file](../config/secret-files.mdx) and point npm at it. Add these two blocks to your Landofile, with your own registry in place of `npm.example.com`:
+
+```yaml
+secrets:
+  npmrc:
+    content: |
+      @acme:registry=https://npm.example.com/
+      //npm.example.com/:_authToken=${secret:NPM_TOKEN}
+services:
+  app:
+    type: node:lts
+    environment:
+      NPM_CONFIG_USERCONFIG: /run/secrets/npmrc
+    secrets:
+      - npmrc
+```
+
+Export `LANDO_SECRET_NPM_TOKEN` on your host, then run `lando start`. `lando npm install`, a `build.app` step, and `:node-install-run` all read the file, and the token stays out of the service's environment. While the variable is set, npm ignores an `.npmrc` in the service home. Run `lando npm config get @acme:registry` to check that npm sees your registry.
+
+To install a private package while the image is built, see [Use a secret in an image build](../config/build-secrets.mdx).
+
+### Run a binary your project installed
+
+Tools such as `vite`, `next`, or `eslint` live in your project's
+`node_modules`, and each package manager runs them its own way. Start an
+argv-list tooling `cmd` with `:node-local` and Lando uses the manager the
+service selected:
+
+```yaml
+tooling:
+  vite:
+    service: app
+    cmd: [":node-local", "vite"]
+    wrapper: true
+```
+
+`lando vite build` then runs `pnpm exec vite build`, `yarn run vite build`, or
+`npm exec --no -- vite build`. A Bun declaration and a project with no
+declaration both use the npm form. None of them downloads a missing package,
+so install your dependencies first. `:node-local` works on every Node
+service, including one with a custom `image:`.
+
+### Install dependencies, then start your server
+
+A service `command` can install before it serves. Start an argv-list
+`command` with `:node-install-run` and name a `package.json` script:
+
+```yaml
+primary: app
+services:
+  app:
+    type: node:lts
+    command: [":node-install-run", "start"]
+```
+
+Each time the service starts, Lando installs dependencies and runs `start` with
+the same package manager. Extra items after the script name become script
+arguments. If installation fails, the script doesn't run. Check the error with
+`lando logs --service app`.
+
+`:node-install-run` exists only on a bundled Node type whose `package.json`
+declares npm, pnpm, Yarn, or no package manager. A service with a custom
+`image:` or replacement build, or a project that declares Bun, doesn't get
+it, and planning fails at `services.app.command` if you use it there. Write
+that service's own install and start command instead.
+
+Both markers are launchers.
+[Run a command through the project's toolchain](../tooling/flags-and-args.mdx#run-a-command-through-the-projects-toolchain)
+covers where a marker is recognized and how a bad one fails.
+
+  <Scenario id="launchers-follow-package-manager" render={false} reason="Node launchers lower through the selected manager and install-run is refused for a Bun project">
+    <Step name="start-with-pnpm">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: node-launchers\nprimary: app\nservices:\n  app:\n    type: node:lts\n    command: [\":node-install-run\", \"start\"]\ntooling:\n  vite:\n    service: app\n    cmd: [\":node-local\", \"vite\"]\n    wrapper: true\n"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "pnpm@9.15.0", scripts: { start: "node server.js" } })));
+lastRun = yield* context.runCli("lando start --format=json");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"command":\["sh","-c","pnpm install /);
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("exec pnpm run ");
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"node-install-run","start"\]/);`} displayCode={`lando start --format=json`} />
+    </Step>
+    <Step name="local-binary-through-pnpm">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json vite build");
+expect(lastRun.exitCode).toBe(0);
+expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"pnpm exec vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+    </Step>
+    <Step name="bun-project-has-no-install-run">
+      <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "bun@1.2.0", scripts: { start: "node server.js" } })));
+lastRun = yield* context.runCli("lando app:config:lint --format=json");
+expect(lastRun.stdout).toMatch(/"path":\["services","app","command"\],"message":"Launcher :node-install-run is not declared for service app \(node:lts\)\. Declared launchers: :node-local\."/);`} displayCode={`lando app:config:lint --format=json`} />
+    </Step>
+  </Scenario>
+
+### Where the release comes from
+
+Lando downloads the Yarn or pnpm release on your host, not inside the image
+build. The download goes through Lando's own HTTP client, so it uses the npm
+registry, proxy, and certificate authorities you configured for Lando. Behind
+a corporate proxy, set those up once as described in
+[Trust a corporate CA and proxy](../config/corporate-network-trust.mdx).
+
+Lando verifies the release against the registry's integrity value before it
+copies anything into the image. Verified releases stay in Lando's source
+cache, so the registry is contacted once per release:
+
+| Situation | Needs the registry? |
+| --- | --- |
+| First build with a release | Yes |
+| Rebuild with that release already cached | No |
+| Start an app whose image is already built | No |
+| `lando yarn install`, `lando pnpm install` | Possibly, for your dependencies |
+
+Lando doesn't install or run Corepack for any of this.
+
+Three limits apply:
+
+- Yarn 2.0.0 through 2.4.0 fail planning. Upgrade to 2.4.1 or later, or bring
+  your own image as described in [Pin the service type](#pin-the-service-type).
+- Global installs through the manager Lando installed, such as `pnpm add -g`
+  and `yarn global add`, aren't supported. Put image-wide tools in
+  [`globals`](#install-global-npm-packages).
+- Yarn Classic before 1.22.21 can still refuse to run in a project whose
+  `package.json` names a different manager.
+
+### Pin an exact version
+
+Only the Yarn or pnpm declaration that wins must name one exact release, such
+as `yarn@4.18.1` or `pnpm@9.15.0`.
+[Know which declaration wins](#know-which-declaration-wins) explains how Lando
+picks it. An integrity suffix is fine: with `pnpm@9.15.0+sha512.<hex>`, the
+download is also checked against that hash. For pnpm and Yarn 1, the hash
+covers the release tarball from the npm registry. For Yarn 2 and later, it
+covers the release's `bin/yarn.js`. A release that doesn't match fails the
+build.
+
+In the winning declaration, ranges such as `^9`, tags such as `latest`, a `v`
+prefix, and URLs fail planning before any container starts. The error names
+the file and the field to fix. Because the cause is a project file, the
+message leads with that file, for example `package.json has invalid values`,
+or `apps/web/package.json has invalid values` for a nested package. It doesn't
+blame the Landofile.
+
+### Know which declaration wins
+
+Lando reads `package.json` in the service's
+[`packageRoot`](#read-a-nested-package) first, then the one at the app root.
+The first file that declares a manager wins, so a monorepo can declare it once
+at the root. Inside one file, top-level `packageManager` wins.
+
+When one file has both fields, `devEngines.packageManager` stops being a pin
+and becomes a compatibility check on the top-level one. Its `version` can be
+left out, or it can be a range that admits the pinned release:
+
+```json
+{
+  "packageManager": "pnpm@9.15.0",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^9"
+    }
+  }
+}
+```
+
+A different manager name, or a range that excludes the pin, fails planning.
+Set `onFail` to `warn` or `ignore` on that `devEngines` entry and Lando accepts
+the mismatch. It doesn't print a warning.
+
+Lando opens both files before it picks one. An app-root `package.json` that is
+unreadable, too large, a symbolic link, or not a regular file fails planning
+even when the nested file would win. A readable one that loses is never parsed
+for a manager.
+
+Two manager names get no install. They still end the search, so Lando doesn't
+fall back to the app root:
+
+- `npm`: the service keeps the npm that ships with the Node image.
+- `bun`: the Node service doesn't provision Bun. Lando accepts the declaration
+  and installs nothing for it.
+
+### Change the version
+
+Edit the pin in `package.json` and run `lando start`. Lando rebuilds the image
+with the new release. Editing other `package.json` fields, such as `scripts`,
+doesn't rebuild it.
+
+Until you run `lando start`, the running service still has the release it was
+built with. `lando exec` and tooling commands notice the difference, print a
+warning, and then run your command anyway:
+
+```text
+Service app was built with pnpm@9.15.0, but package.json now selects pnpm@10.19.0. Run `lando start` to rebuild it.
+```
+
+Adding a pin, removing one, and changing its manager, version, or integrity
+hash all count. With `--format=json`, the same warning is in the envelope's
+`warnings` array with code `LANDO_NODE_PACKAGE_MANAGER_STALE`, the service
+name under `context.service`, and the built and declared releases under
+`context.built` and `context.declared`.
+
+Lando publishes its own `yarn` or `pnpm` launcher in the service for the
+manager you selected, and that launcher always runs the release Lando planned.
+It turns off pnpm's switch to the version a project asks for, and it ignores a
+vendored Yarn `yarnPath`. `yarn set version`, `corepack`, `npx corepack`, and
+binaries inside your project are separate entry points that the launcher
+doesn't control, so change versions through `package.json` and `lando start`.
+
+  <Scenario id="package-manager-from-package-json" layer="e2e" render>
+    <Step name="start">
+      <UseFixture name="node-package-manager" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="node-stays-on-lts">
+      <Verify command="lando exec app -- node --version" expect={{ stdout: { regex: "^v26[.]" } }} />
+    </Step>
+    <Step name="runs-as-non-root">
+      <Verify command="lando exec app -- id -u" expect={{ stdout: { regex: "^[1-9][0-9]*\\s*$" } }} />
+    </Step>
+    <Step name="yarn-from-package-json">
+      <Verify command="lando exec app -- yarn --version" expect={{ stdout: { regex: "^4[.]18[.]1\\s*$" } }} />
+    </Step>
+    <Step name="yarn-tooling-command">
+      <Verify command="lando yarn --version" expect={{ stdout: { regex: "4[.]18[.]1" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="package-manager-from-dev-engines" layer="e2e" tags={["@smoke"]} render>
+    <Step name="start">
+      <UseFixture name="node-dev-package-manager" />
+      <Verify file="node-dev-package-manager/package.json" expect={{ regex: "^(?![\\s\\S]*\"packageManager\":\\s*\")[\\s\\S]*\"devEngines\"" }} />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+    </Step>
+    <Step name="runs-as-non-root">
+      <Verify command="lando exec app -- id -u" expect={{ stdout: { regex: "^[1-9][0-9]*\\s*$" } }} />
+    </Step>
+    <Step name="pnpm-from-dev-engines">
+      <Verify command="lando exec app -- pnpm --version" expect={{ stdout: { regex: "^9[.]15[.]0\\s*$" } }} />
+    </Step>
+    <Step name="pnpm-tooling-command">
+      <Verify command="lando pnpm --version" expect={{ stdout: { regex: "9[.]15[.]0" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="tooling-follows-package-manager" render={false} reason="The contributed pnpm commands come from package.json without any authored tooling">
+    <Step name="scaffold">
+      <UseFixture name="node-dev-package-manager" />
+    </Step>
+    <Step name="pnpm-command-targets-app">
+      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"typeable\":\\s*\"pnpm\"[\\s\\S]*\"name\":\\s*\"app\"[\\s\\S]*\"program\":\\s*\"pnpm\"" } }} />
+      <Verify command="lando help pnpx --format=json" expect={{ stdout: { regex: "\"program\":\\s*\"pnpx\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="rejects-package-manager-range" render={false} reason="Plan-time tagged failure for a package manager range in package.json">
+    <Step name="scaffold">
+      <UseFixture name="node-package-manager-range" />
+    </Step>
+    <Step name="reject">
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "packageManager" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -172,30 +961,35 @@ services:
   app:
     type: "node:22"
     globals:
-      yarn: "1.22.4"
       gulp-cli: "latest"
 ```
 
-They install with `npm install -g` while the image is baked, so `gulp` is on `PATH` without an extra `lando npm install -g` every rebuild.
-
-Official Node 26 images do not include Yarn or Corepack. If your project
-needs Yarn 1, add `globals: { yarn: "1.22.22" }` to the Node service. You can
-install pnpm through `globals` too, using the version your project needs.
-Official Node 22 and Node 24 images include Yarn 1, but not pnpm. See the
-[Node image's package-manager notes](https://github.com/nodejs/docker-node#yarn-v1-classic-bundling) and
-[Corepack installation guidance](https://github.com/nodejs/corepack#default-installs).
+They install with `npm install -g` while the image is baked, so `gulp` is on `PATH` after every rebuild without a manual install.
 
 Lando normalizes the map first: names and version specifiers are validated at plan time, and packages install in sorted order. Reordering the YAML does not rebuild the image. Adding, removing, or re-pinning a package does, on the next `lando start`, because the normalized list is part of the image build key.
 
 Specifiers are ordinary npm spellings such as `1.22.4`, `^17.0.0`, `>=5 <6`, or a dist-tag like `latest`. Anything else fails at plan time, before any container work, naming the package that broke.
 
+Keep Yarn and pnpm out of `globals` on a bundled Node type. The pin in
+`package.json` already
+[installs the manager](#use-your-projects-package-manager). A `globals.yarn`
+or `globals.pnpm` entry with the same version as that pin is redundant, and
+Lando skips it without a message. A different version fails planning with
+`Landofile has invalid values`. That error points at
+`services.<name>.globals.<manager>` in the Landofile, because removing the
+entry is the fix. Keep the pin in `package.json`.
+
 `globals` applies to a custom `image:` too, so the image you bring needs `npm`.
+Lando installs no package manager and adds no tooling commands for a custom
+image, so `globals` is where Yarn or pnpm goes there. See [Pin the service type](#pin-the-service-type).
 
 ## Read a nested package
 
-Set `packageRoot` when the Node package lives below the app root. This changes
-only where Lando reads `.nvmrc` and `package.json`. It does not change mounts or
-the container working directory.
+Set `packageRoot` when the Node package lives below the app root. It defaults
+to `.` and selects where Lando looks for `package.json` and `.yarnrc.yml`.
+It does not move the app mount or change the container working directory.
+A nested package root gets its own `node_modules` volume, next to the one at
+the app root.
 
 ```yaml
 services:
@@ -204,8 +998,32 @@ services:
     packageRoot: apps/web
 ```
 
-The directory must exist inside the app root. Lando rejects absolute paths,
-parent traversal, and symbolic links for inference inputs.
+With bare `type: node`, Lando infers the Node version from `.nvmrc` and
+`engines.node` in that directory. `packageRoot` works with explicit types too.
+There it only chooses where Lando looks for the package manager:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    packageRoot: apps/web
+```
+
+Either way, Lando reads `apps/web/package.json` for the package manager first,
+then the app-root `package.json`.
+
+Both `/app/node_modules` and `/app/apps/web/node_modules` are volumes that
+belong to the service. A workspace install can hoist packages to the app root,
+and a standalone package installs beside its own `package.json`; either way the
+files stay out of your project directory. Yarn Plug'n'Play gets neither volume.
+
+`packageRoot` must be a directory inside the app root. Lando rejects absolute
+paths, paths that escape the app root, and symbolic links for these project
+files.
+
+`lando npm` and the other package-manager commands start in the directory
+that matches where you ran them, not in `packageRoot`. Run them from
+`apps/web` on your host, or define the command with a `dir:`.
 
 For a PHP app whose theme lives under the webroot, add a Node sidecar and set
 tooling `dir:`. See [Compile PHP theme assets with Node](./node-theme-assets.mdx).
@@ -214,7 +1032,7 @@ tooling `dir:`. See [Compile PHP theme assets with Node](./node-theme-assets.mdx
 
 Use an explicit type when the Landofile, rather than project files, should own
 the version. Lando supports `node:lts`, `node:22`, `node:24`, and `node:26`.
-`type: node:lts` selects `node:24`. Lando controls that alias; a change to the
+`type: node:lts` selects `node:26`. Lando controls that alias; a change to the
 upstream `node:lts` Docker tag does not change your selected major version.
 
 ```yaml
@@ -223,6 +1041,13 @@ services:
     type: node:lts
 ```
 
+Project files never change an explicit version. `type: "node:22"` stays on
+Node 22 even when `.nvmrc` or `engines.node` asks for something else. Lando
+still reads `package.json` for the
+[package manager](#use-your-projects-package-manager).
+
+Custom `image:` values work with explicit Node types:
+
 ```yaml
 services:
   app:
@@ -230,13 +1055,45 @@ services:
     image: node:24-bookworm
 ```
 
-Custom `image:` values work with explicit Node types. Don't combine `image:`
-with bare `type: node`; inference must choose the image without a second source
-of truth.
+A custom `image:`, or a Compose `build.context` that replaces the image, owns
+its own toolchain. Lando reads no Node project files for that service,
+installs no package manager into it, and adds no `lando npm`, `lando yarn`, or
+`lando pnpm`. Bake Yarn or pnpm into the image, or add it through
+[`globals`](#install-global-npm-packages), then declare the tooling you want
+in the Landofile.
+
+Without `command:`, Lando runs its keep-alive in place of the image's
+`ENTRYPOINT`, so a tool image whose entrypoint runs a program, such as
+`cypress/included` with `cypress run`, still stays up for `lando exec` and
+tooling. A `command:` you set runs through the image's entrypoint as usual. To
+start the keep-alive through an entrypoint of your own, set `entrypoint:`.
+
+  <Scenario id="tool-image-keep-alive" render={false} reason="Lando's keep-alive runs without the custom image's entrypoint, and an authored entrypoint still receives it">
+    <Step name="keep-alive-runs-directly">
+      <UseFixture name="node-tool-image" />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "e2e") | .createConfig | [.entrypointSource, (.entrypoint | tojson), .command[0]] | join(" ")'`} expect={{ stdout: { regex: "^\\s*plan \\[\\] node\\s*$" } }} />
+      <Verify command="lando info --create-config" expect={{ stdout: { regex: "e2e\\tentrypoint\\tnone\\n" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "e2e") | .listenerAuthority.keepAlive'`} expect={{ stdout: { regex: "^\\s*true\\s*$" } }} />
+    </Step>
+    <Step name="authored-entrypoint-receives-keep-alive">
+      <Run command="lando app:config:set services.e2e.entrypoint '[docker-entrypoint.sh]' --type yaml" />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "e2e") | .createConfig | [(.entrypoint | join(" ")), .command[0]] | join(" ")'`} expect={{ stdout: { regex: "^\\s*docker-entrypoint[.]sh node\\s*$" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+Bare `type: node` can't be combined with `image:` or a replacement Compose
+build, and planning fails if you try. Use an explicit Node type with a custom
+image or replacement Compose build, and remove `packageRoot`; Lando rejects it
+when your build owns the toolchain.
 
 ## Next
 
 - [Run a TanStack Start app on Postgres](./node-tanstack-start.mdx) for a full-stack React app with Drizzle and a server function
 - [Run Playwright end-to-end tests against your app](./node-playwright.mdx) for browser tests from an `e2e` service
+- [Run Cypress end-to-end tests against your app](./node-cypress.mdx) for headless and interactive Cypress runs from an `e2e` service
+- [Run a Nuxt app on Node](./node-nuxt.mdx) for a Nuxt dev server on your Lando URL, Vitest, and a production build
 
 </Guide>

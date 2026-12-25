@@ -1,10 +1,13 @@
 import { ServiceFeatureError } from "@lando/sdk/errors";
+import { containerDestinationRefusalMessage, parseContainerDestination } from "@lando/sdk/schema";
 import {
-  type ServicePlan,
-  containerDestinationRefusalMessage,
-  parseContainerDestination,
-} from "@lando/sdk/schema";
-import { type DraftServicePlan, deterministicMetadata, sortRecord } from "./draft.ts";
+  type DraftServicePlan,
+  type PreFinalizationServicePlan,
+  deterministicMetadata,
+  pickDraftOptionalServicePlanFields,
+  sortRecord,
+} from "./draft.ts";
+import { finalizeStorageOwnership } from "./storage-ownership.ts";
 
 const destinationError = (target: string, reason: "not-absolute" | "root"): ServiceFeatureError =>
   new ServiceFeatureError({
@@ -13,23 +16,24 @@ const destinationError = (target: string, reason: "not-absolute" | "root"): Serv
     remediation: "Correct the `destination` feature configuration in the Landofile, then re-run.",
   });
 
-export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFeatureError => {
+export const finalizeDraft = (draft: DraftServicePlan): PreFinalizationServicePlan | ServiceFeatureError => {
   const featureIds = draft.featureIds ?? [];
-  const dataTrees = draft.storageOwnership ?? [];
+  const dataTrees = finalizeStorageOwnership(draft.storageOwnership);
+  if (dataTrees instanceof ServiceFeatureError) return dataTrees;
   const coreExtension =
     draft.buildSteps.length === 0 && featureIds.length === 0 && dataTrees.length === 0
       ? {}
       : {
           "@lando/core/service-features": {
             ...(featureIds.length === 0 ? {} : { featureIds: [...featureIds] }),
-            ...(dataTrees.length === 0 ? {} : { dataTrees: dataTrees.map((tree) => ({ ...tree })) }),
+            ...(dataTrees.length === 0 ? {} : { dataTrees }),
             ...(draft.buildSteps.length === 0
               ? {}
               : { buildSteps: draft.buildSteps.map((step) => ({ ...step })) }),
           },
         };
 
-  const mounts: Array<ServicePlan["mounts"][number]> = [];
+  const mounts: Array<PreFinalizationServicePlan["mounts"][number]> = [];
   if (draft.appMount !== undefined) {
     const parsed = parseContainerDestination(draft.appMount.target);
     if (!parsed.ok) return destinationError(draft.appMount.target, parsed.reason);
@@ -60,30 +64,31 @@ export const finalizeDraft = (draft: DraftServicePlan): ServicePlan | ServiceFea
     mounts.push({ ...entry, origin: "service", type: "volume", target: parsed.value });
   }
 
+  if (draft.sqlite !== undefined && (draft.connection !== undefined || draft.nonSqlCreds !== undefined)) {
+    return new ServiceFeatureError({
+      message: "SQLite cannot coexist with database connections or non-SQL credentials.",
+      feature: "sqlite",
+      remediation: "Publish one database or credential target per service.",
+    });
+  }
+
   return {
     name: draft.name,
     type: draft.type,
-    ...(draft.serviceTypeId === undefined ? {} : { serviceTypeId: draft.serviceTypeId }),
     provider: draft.provider,
-    primary: draft.primary,
-    ...(draft.artifact === undefined ? {} : { artifact: draft.artifact }),
-    ...(draft.command === undefined ? {} : { command: draft.command }),
-    ...(draft.entrypoint === undefined ? {} : { entrypoint: draft.entrypoint }),
+    ...pickDraftOptionalServicePlanFields(draft),
     environment: sortRecord(draft.environment),
-    ...(draft.connection !== undefined
-      ? { connection: draft.connection }
-      : draft.nonSqlCreds === undefined
-        ? {}
-        : { nonSqlCreds: draft.nonSqlCreds }),
-    ...(draft.user === undefined ? {} : { user: draft.user }),
-    ...(draft.workingDirectory === undefined ? {} : { workingDirectory: draft.workingDirectory }),
+    ...(draft.sqlite !== undefined
+      ? { sqlite: draft.sqlite }
+      : draft.connection !== undefined
+        ? { connection: draft.connection }
+        : draft.nonSqlCreds === undefined
+          ? {}
+          : { nonSqlCreds: draft.nonSqlCreds }),
     mounts,
     endpoints: draft.endpoints.map((endpoint) => ({ ...endpoint })),
     routes: [],
     dependsOn: draft.dependsOn.map((dependency) => ({ ...dependency })),
-    ...(draft.healthcheck === undefined ? {} : { healthcheck: draft.healthcheck }),
-    ...(draft.readiness === undefined ? {} : { readiness: draft.readiness }),
-    ...(draft.certs === undefined ? {} : { certs: draft.certs }),
     hostAliases: draft.hostAliases.map((alias) => ({ ...alias })),
     metadata: deterministicMetadata,
     extensions: { ...coreExtension, ...(draft.extensions ?? {}) },

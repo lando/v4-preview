@@ -1,14 +1,13 @@
+import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { describe, expect, test } from "bun:test";
-import { type Context, Effect } from "effect";
+import { makeUserAppResolution } from "@lando/landofile/app-resolution";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
 
 import { AbsolutePath, type LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import type { LandofileService } from "@lando/sdk/services";
-
-import { makeUserAppResolution } from "@lando/landofile/app-resolution";
+import { type Context, Effect } from "effect";
 
 const makeResolution = () =>
   makeUserAppResolution({
@@ -27,6 +26,60 @@ const serviceFor = (shape: LandofileShape): Context.Service.Shape<typeof Landofi
 });
 
 describe("user app resolution seam", () => {
+  test.each([
+    ["global", "global"],
+    ["Global", "global"],
+    ["global!", "global"],
+    ["--GLOBAL--", "global"],
+    ["Global ABCDEF0123456789", "global-abcdef0123456789"],
+    ["scratch-shop-a1b2c3", "scratch-shop-a1b2c3"],
+    ["Scratch Old Facade", "scratch-old-facade"],
+    [`scratch-${"x".repeat(42)}-a1b2c3-cut-at-57`, `scratch-${"x".repeat(42)}-a1b2c3`],
+  ])("refuses the reserved normalized app slug for %s", async (name, reserved) => {
+    await expect(
+      Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name }))),
+    ).rejects.toMatchObject({
+      _tag: "AppIdReservedError",
+      reserved,
+    });
+  });
+
+  test.each([
+    ["scratch-old-facade", "old-facade"],
+    ["scratch-scratch-shop-a1b2c3", "shop-a1b2c3"],
+    ["scratch-7-a1b2c3", "app-7-a1b2c3"],
+  ])("suggests a usable name instead of %s", async (name, suggested) => {
+    const load = (candidate: string) =>
+      Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name: candidate })));
+
+    await expect(load(name)).rejects.toMatchObject({
+      suggested,
+      remediation: expect.stringContaining(`name: ${suggested}`),
+    });
+    expect((await load(suggested)).document.name).toBe(suggested);
+  });
+
+  test.each(["scratch", "scratch-a1b2c3", "scratch-shop", "scratch-shop-a1b2c", "my-scratch-shop-a1b2c3"])(
+    "allows %s, which no scratch id can match",
+    async (name) => {
+      const result = await Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name })));
+      expect(result.document.name).toBe(name);
+    },
+  );
+
+  test("a scratch app's rendered file may carry only that scratch app's id", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-resolution-scratch-"));
+    const filePath = join(root, ".lando.yml");
+    try {
+      await writeFile(filePath, "name: scratch-shop-a1b2c3\n");
+      const load = (id: string) => Effect.runPromise(makeResolution().loadScratchLandofileFile(filePath, id));
+      expect((await load("scratch-shop-a1b2c3")).document.name).toBe("scratch-shop-a1b2c3");
+      await expect(load("scratch-other-a1b2c3")).rejects.toMatchObject({ _tag: "AppIdReservedError" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("materializes recipe expressions when loading a non-layer file", async () => {
     // Given
     const resolution = makeResolution();
@@ -78,7 +131,7 @@ describe("user app resolution seam", () => {
     expect(result.document.name).toBe("myapp");
   });
 
-  test("loadUserLandofileAt serializes concurrent root resolution and restores cwd", async () => {
+  test("loadUserLandofileAt scopes concurrent discovery without changing process cwd", async () => {
     // Given
     const firstResolution = makeResolution();
     const secondResolution = makeResolution();
@@ -89,7 +142,6 @@ describe("user app resolution seam", () => {
     const firstInDiscover = Promise.withResolvers<void>();
     const secondStarted = Promise.withResolvers<void>();
     const secondMayObserve = Promise.withResolvers<void>();
-    process.chdir(left);
 
     try {
       let secondObserved = "";
@@ -101,11 +153,13 @@ describe("user app resolution seam", () => {
         }),
       } satisfies Context.Service.Shape<typeof LandofileService>;
       const secondService = {
-        discover: Effect.promise(async () => {
-          await secondMayObserve.promise;
-          secondObserved = process.cwd();
-          return compiled({ name: "second" });
-        }),
+        discover: Effect.flatMap(discoveryCwd(), (cwd) =>
+          Effect.promise(async () => {
+            await secondMayObserve.promise;
+            secondObserved = cwd;
+            return compiled({ name: "second" });
+          }),
+        ),
       } satisfies Context.Service.Shape<typeof LandofileService>;
 
       // When
@@ -126,11 +180,10 @@ describe("user app resolution seam", () => {
       // Then
       expect(secondResult.document.name).toBe("second");
       expect(secondObserved).toBe(right);
-      expect(process.cwd()).toBe(left);
+      expect(process.cwd()).toBe(previous);
     } finally {
       firstCanRestore.resolve();
       secondMayObserve.resolve();
-      process.chdir(previous);
       await rm(left, { recursive: true, force: true });
       await rm(right, { recursive: true, force: true });
     }

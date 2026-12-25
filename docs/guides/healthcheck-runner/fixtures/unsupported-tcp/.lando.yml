@@ -1,7 +1,7 @@
+# lando-lint: expect-invalid app:config:lint landofile.healthcheck@services.web.healthcheck.port
 name: unsupported-tcp
 services:
   web:
     type: node:lts
     healthcheck:
       kind: tcp
-      port: 3000

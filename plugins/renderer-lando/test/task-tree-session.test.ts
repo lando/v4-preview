@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-
 import { CliCommandErrorEvent, CliCommandInitEvent, CliCommandRunEvent } from "@lando/sdk/events";
 import type { LandoEvent } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import {
   isProvisionalStartupCommand,
@@ -101,14 +100,11 @@ describe("task-tree session transitions", () => {
     expect(matchesOuterTerminal(open, cliRun("app:info", "inv-2", "inv-1"))).toBe(false);
   });
 
-  test("flushes on dispose only when open, uncommitted, and a task exists", () => {
+  test("flushes on dispose only when open and uncommitted", () => {
     const open = openArmedSession(armSession(idleSession(), cliInit("app:start", "inv-1")));
-    expect(shouldFlushSessionOnDispose(open, true)).toBe(true);
-    expect(shouldFlushSessionOnDispose(open, false)).toBe(false);
-    expect(shouldFlushSessionOnDispose(markSessionCommitted(open), true)).toBe(false);
-    expect(shouldFlushSessionOnDispose(armSession(idleSession(), cliInit("app:start", "inv-1")), true)).toBe(
-      false,
-    );
+    expect(shouldFlushSessionOnDispose(open)).toBe(true);
+    expect(shouldFlushSessionOnDispose(markSessionCommitted(open))).toBe(false);
+    expect(shouldFlushSessionOnDispose(armSession(idleSession(), cliInit("app:start", "inv-1")))).toBe(false);
   });
 
   test("outer terminal without an open tree returns idle instead of commit", () => {
@@ -151,7 +147,7 @@ describe("provisional startup title", () => {
   });
 
   test("paints a styled title-only frame for the derived label", () => {
-    const frame = provisionalTitleFrame("app:start");
+    const frame = provisionalTitleFrame("app:start", true);
     expect(frame).toHaveLength(1);
     expect(stripAnsi(frame[0] ?? "")).toBe("╭─ start");
     expect(frame[0]).toContain(ESC);

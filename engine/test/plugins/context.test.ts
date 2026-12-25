@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-
-import { Effect } from "effect";
+import { parseFileMarker } from "@lando/managed-file/marker";
+import { makeTestManagedFileStore } from "@lando/managed-file/testing";
+import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
 import type { Scope } from "effect";
+import { Effect } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-
-import { makeTestManagedFileStore } from "@lando/managed-file/testing";
-import { AbsolutePath, type PortablePath } from "@lando/sdk/schema";
 
 import { makeLandoPluginContext } from "../../src/plugins/context.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -22,7 +21,7 @@ const exit = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromiseExit
 const pluginFile = (id: string, path: string) =>
   ({
     id,
-    path: path as PortablePath,
+    path: PortablePath.make(path),
     mode: "file" as const,
     format: "text" as const,
     content: { kind: "text" as const, value: "managed\n" },
@@ -42,27 +41,34 @@ const pluginContext = (
   });
 
 describe("LandoPluginContext managed files ownership scoping", () => {
-  test("a plugin's managed files are recorded with its own owner id", async () => {
+  test("a plugin's managed file carries its own owner id", async () => {
     const store = await run(makeTestManagedFileStore());
     const a = pluginContext("plugin-a", store.service);
 
     await runScoped(a.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
 
-    expect(store.ledger()).toHaveLength(1);
-    expect(store.ledger()[0]?.owner).toBe("plugin-a");
+    expect(parseFileMarker("text", store.read("cfg.txt") ?? "")).toMatchObject({
+      kind: "found",
+      owner: "plugin-a",
+    });
   });
 
-  test("a plugin's status only sees its own files", async () => {
+  test("a plugin cannot plan an overwrite of another plugin's file", async () => {
     const store = await run(makeTestManagedFileStore());
     const a = pluginContext("plugin-a", store.service);
     const b = pluginContext("plugin-b", store.service);
 
     await runScoped(a.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
 
-    const aStatus = await run(a.managedFiles.status);
-    const bStatus = await run(b.managedFiles.status);
-    expect(aStatus.map((info) => String(info.path))).toEqual(["cfg.txt"]);
-    expect(bStatus).toEqual([]);
+    const result = await run(
+      b.managedFiles
+        .plan([{ ...pluginFile("b:cfg", "cfg.txt"), onConflict: "overwrite" }])
+        .pipe(Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ManagedFileError", reason: "conflict", operation: "plan" },
+    });
   });
 
   test("a plugin cannot apply over a path owned by another plugin", async () => {
@@ -71,11 +77,11 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     const b = pluginContext("plugin-b", store.service);
 
     await runScoped(a.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
+    const before = store.read("cfg.txt");
 
     const result = await exit(Effect.scoped(b.managedFiles.apply([pluginFile("b:cfg", "cfg.txt")])));
     expect(result._tag).toBe("Failure");
-    expect(store.ledger()).toHaveLength(1);
-    expect(store.ledger()[0]?.owner).toBe("plugin-a");
+    expect(store.read("cfg.txt")).toBe(before);
   });
 
   test("a plugin cannot apply over another owner's path through an equivalent path spelling", async () => {
@@ -99,29 +105,25 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     );
 
     expect(result._tag).toBe("Failure");
-    expect(store.ledger()).toHaveLength(1);
-    expect(store.ledger()[0]?.owner).toBe("plugin-a");
     expect(store.read("cfg.txt")).toContain("managed\n");
     expect(store.read("cfg.txt")).not.toContain("plugin-b overwrite");
   });
 
-  test("a plugin cannot remove, adopt, or release another plugin's file", async () => {
+  test("a plugin cannot remove another plugin's file", async () => {
     const store = await run(makeTestManagedFileStore());
     const a = pluginContext("plugin-a", store.service);
     const b = pluginContext("plugin-b", store.service);
 
     await runScoped(a.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
 
-    const removed = await exit(b.managedFiles.remove({ path: "cfg.txt" as PortablePath }));
-    const adopted = await exit(b.managedFiles.adopt("cfg.txt" as PortablePath));
-    const released = await exit(b.managedFiles.release("cfg.txt" as PortablePath));
-    expect(removed._tag).toBe("Failure");
-    expect(adopted._tag).toBe("Failure");
-    expect(released._tag).toBe("Failure");
-
-    expect(store.read("cfg.txt")).not.toBeNull();
-    const aStatus = await run(a.managedFiles.status);
-    expect(aStatus[0]?.state).toBe("managed");
+    const removed = await run(
+      b.managedFiles.remove({ path: PortablePath.make("cfg.txt") }).pipe(Effect.result),
+    );
+    expect(removed).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ManagedFileError", reason: "conflict", operation: "remove" },
+    });
+    expect(parseFileMarker("text", store.read("cfg.txt") ?? "")).toMatchObject({ owner: "plugin-a" });
   });
 
   test("a plugin can manage its own files end to end", async () => {
@@ -135,7 +137,7 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     expect(store.read("cfg.txt")).toBeNull();
   });
 
-  test("plugin path spellings are normalized before reaching the ledger", async () => {
+  test("plugin path spellings are normalized for planning and removal", async () => {
     const planStore = await run(makeTestManagedFileStore());
     const planPlugin = pluginContext("plugin-a", planStore.service);
     const plan = await run(planPlugin.managedFiles.plan([pluginFile("a:cfg", "./cfg.txt")]));
@@ -149,23 +151,9 @@ describe("LandoPluginContext managed files ownership scoping", () => {
 
     expect(removed.entries).toHaveLength(1);
     expect(removeStore.read("cfg.txt")).toBeNull();
-
-    const adoptStore = await run(makeTestManagedFileStore());
-    const adoptPlugin = pluginContext("plugin-a", adoptStore.service);
-    await runScoped(adoptPlugin.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
-    await run(adoptPlugin.managedFiles.adopt("./cfg.txt" as PortablePath));
-
-    expect(adoptStore.ledger()[0]?.state).toBe("adopted");
-
-    const releaseStore = await run(makeTestManagedFileStore());
-    const releasePlugin = pluginContext("plugin-a", releaseStore.service);
-    await runScoped(releasePlugin.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")]));
-    await run(releasePlugin.managedFiles.release("./cfg.txt" as PortablePath));
-
-    expect(releaseStore.ledger()[0]?.state).toBe("adopted");
   });
 
-  test("an explicitly declared remove base is rejected, not allowed to miss the plugin ledger entry", async () => {
+  test("an explicitly declared remove base is rejected without removing the file", async () => {
     const store = await run(makeTestManagedFileStore());
     const a = pluginContext("plugin-a", store.service);
 
@@ -178,7 +166,6 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     );
 
     expect(result._tag).toBe("Failure");
-    expect(store.ledger()).toHaveLength(1);
     expect(store.read("cfg.txt")).not.toBeNull();
   });
 
@@ -192,10 +179,10 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     );
 
     expect(result._tag).toBe("Failure");
-    expect(store.ledger()).toHaveLength(0);
+    expect(store.read("cfg.txt")).toBeNull();
   });
 
-  test("an explicitly declared base is rejected, not recorded", async () => {
+  test("an explicitly declared base is rejected without creating a file", async () => {
     const store = await run(makeTestManagedFileStore());
     const a = pluginContext("plugin-a", store.service);
 
@@ -205,22 +192,7 @@ describe("LandoPluginContext managed files ownership scoping", () => {
     );
 
     expect(result._tag).toBe("Failure");
-    expect(store.ledger()).toHaveLength(0);
-  });
-
-  test("an unsupported apply option cannot redirect a plugin to another app ledger", async () => {
-    const store = await run(makeTestManagedFileStore());
-    const plugin = pluginContext("plugin-a", store.service);
-    const foreignLedger = "/other/app";
-
-    await runScoped(
-      plugin.managedFiles.apply([pluginFile("a:cfg", "cfg.txt")], {
-        ledgerBase: foreignLedger,
-      } as unknown as Parameters<typeof plugin.managedFiles.apply>[1]),
-    );
-
-    expect(store.ledger()).toHaveLength(1);
-    expect(store.ledger(foreignLedger)).toHaveLength(0);
+    expect(store.read("cfg.txt")).toBeNull();
   });
 
   test("plugin context supplies a host HttpClient that completes requests", async () => {

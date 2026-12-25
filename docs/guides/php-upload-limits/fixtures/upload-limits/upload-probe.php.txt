@@ -1,0 +1,3 @@
+<?php
+$file = $_FILES['file'] ?? null;
+echo $file === null ? 'no file' : 'error=' . $file['error'] . ' size=' . $file['size'], PHP_EOL;

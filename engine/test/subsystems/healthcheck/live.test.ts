@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Fiber } from "effect";
-import { TestClock } from "effect/testing";
-
 import { HealthcheckError, HealthcheckTimeoutError } from "@lando/sdk/errors";
 import type { HealthcheckPlan } from "@lando/sdk/schema";
-import { runHealthcheckContract } from "@lando/sdk/test";
+import { Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 
 import { makeHealthcheckRunner } from "../../../src/subsystems/healthcheck/runner-factory.ts";
 import {
@@ -42,13 +40,13 @@ describe("makeHealthcheckRunner", () => {
 
     expect(stringResult).toEqual({ healthy: true, service, attempts: 1, lastStatus: "ok" });
     expect(stringExec.calls).toEqual([
-      { target: { app: appId, service }, command: { command: ["sh", "-c", "exit 0"] } },
+      { target: { app: appId, service }, command: { command: ["sh", "-c", "exit 0"], raw: true } },
     ]);
 
     const arrayExec = execSequence([0]);
     await drive(makeHealthcheckRunner(arrayExec).run(commandPlan(["true"]), appId, service));
 
-    expect(arrayExec.calls.map((call) => call.command)).toEqual([{ command: ["true"] }]);
+    expect(arrayExec.calls.map((call) => call.command)).toEqual([{ command: ["true"], raw: true }]);
   });
 
   test("command exit 1 exhausts configured retries", async () => {
@@ -251,14 +249,13 @@ describe("makeHealthcheckRunner", () => {
     }
   });
 
-  test("unsupported probe kinds and missing command fail HealthcheckError", async () => {
+  test("missing probe inputs or missing TCP plan context fail HealthcheckError", async () => {
     const runner = makeHealthcheckRunner(execSequence([0]));
     const expectHealthcheckError = async (plan: HealthcheckPlan): Promise<void> =>
       expect(failureOf(await driveExit(runner.run(plan, appId, service)))).toBeInstanceOf(HealthcheckError);
 
     await expectHealthcheckError({
       kind: "http",
-      url: "https://example.test",
       intervalSeconds: 1,
       timeoutSeconds: 5,
       retries: 1,
@@ -272,14 +269,6 @@ describe("makeHealthcheckRunner", () => {
     });
     await expectHealthcheckError({ kind: "command", intervalSeconds: 1, timeoutSeconds: 5, retries: 1 });
   });
-
-  test("satisfies the SDK healthcheck runner contract", async () => {
-    const runner = makeHealthcheckRunner({ exec: execSequence([0]).exec });
-    const exit = await driveExit(runHealthcheckContract(runner));
-
-    expect(Exit.isSuccess(exit)).toBe(true);
-    if (Exit.isFailure(exit)) throw new Error(`Contract failure: ${JSON.stringify(failureOf(exit))}`);
-  });
 });
 
 describe("selected provider healthcheck runner", () => {
@@ -289,8 +278,5 @@ describe("selected provider healthcheck runner", () => {
     const result = await drive(runner.run(commandPlan(["true"]), appId, service));
     expect(result.healthy).toBe(true);
     expect(fakeExecOk.calls).toHaveLength(1);
-
-    expect(runner.id).toBe("provider-exec");
-    expect(["unavailable", "disabled"]).not.toContain(runner.id);
   });
 });

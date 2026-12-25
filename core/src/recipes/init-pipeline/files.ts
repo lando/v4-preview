@@ -1,30 +1,41 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { RecipeFile } from "@lando/sdk/schema";
+import type { PreparedRecipeInit } from "../prepared-init-types.ts";
 
-/**
- * Supplies the bytes for one manifest file entry.
- *
- * A bundled recipe carries its auxiliary assets in memory, so its manifest
- * `src` is a label rather than a path on disk. A source returns `undefined` for
- * an entry it does not own, which falls back to reading `src` from `sourceRoot`.
- */
-export type RecipeAuxiliaryContentSource = (file: RecipeFile) => Promise<string | undefined>;
+export const inspectInitOutputPath = async (path: string): Promise<boolean> => {
+  const parent = dirname(path);
+  if (parent !== path) {
+    try {
+      const stat = await lstat(parent);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new RangeError("Unsafe output parent.");
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    }
+    await inspectInitOutputPath(parent);
+  }
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    return false;
+  }
+};
 
-type RecipeAuxiliarySourceOpener = (path: string, flags: number) => Promise<FileHandle>;
-
-/**
- * Renders a `template: true` auxiliary asset.
- *
- * Auxiliary scaffolds interpolate exactly one value site, the app name, and
- * they are user-owned files rather than Landofiles: an app named `${PORT}` must
- * not turn a shell snippet in a scaffold into a substitution. So this stays a
- * literal token replacement rather than an expression evaluation.
- */
-export const renderAuxiliaryScaffold = (content: string, appName: string): string =>
-  content.replaceAll("{{ app.name }}", appName);
-
+export const observeInitDestinationAnchor = async (
+  path: string,
+): Promise<PreparedRecipeInit["destinationAnchor"]> => {
+  try {
+    const stat = await lstat(path);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new RangeError("Unsafe output parent.");
+    return Object.freeze({ path, dev: stat.dev, ino: stat.ino });
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    return observeInitDestinationAnchor(dirname(path));
+  }
+};
 export const auxiliaryDestination = (root: string, destination: string): string => {
   const path = resolve(root, destination);
   const local = relative(root, path);
@@ -34,32 +45,29 @@ export const auxiliaryDestination = (root: string, destination: string): string 
     local === "" ||
     local === ".." ||
     local.startsWith(`..${sep}`)
-  ) {
+  )
     throw new RangeError("Auxiliary destination must be inside the app root.");
-  }
   return path;
 };
 
 /**
- * Resolves the exact bytes an auxiliary entry should write, rendered when the
- * entry declares itself a template.
+ * Supplies the bytes for one manifest file entry.
+ *
+ * A bundled recipe carries its auxiliary assets in memory, so its manifest
+ * `src` is a label rather than a path on disk. A source returns `undefined` for
+ * an entry it does not own, which falls back to reading `src` from `sourceRoot`.
  */
+export type RecipeAuxiliaryContentSource = (file: RecipeFile) => Promise<string | Uint8Array | undefined>;
+
+type RecipeAuxiliarySourceOpener = (path: string, flags: number) => Promise<FileHandle>;
+
 export const readAuxiliaryScaffoldContent = async (options: {
   readonly file: RecipeFile;
-  readonly appName: string;
   readonly contentSource?: RecipeAuxiliaryContentSource | undefined;
   readonly openSource?: RecipeAuxiliarySourceOpener | undefined;
   readonly sourceRoot?: string | undefined;
-}): Promise<string> => {
-  if (
-    options.file.when !== undefined ||
-    options.file.mode !== undefined ||
-    options.file.engine !== undefined
-  ) {
-    throw new RangeError("Auxiliary when, mode, and engine fields are not supported by recipe init.");
-  }
-  const supplied = await options.contentSource?.(options.file);
-  let content = supplied;
+}): Promise<string | Uint8Array> => {
+  let content = await options.contentSource?.(options.file);
   if (content === undefined) {
     if (options.sourceRoot === undefined) {
       throw new RangeError("Auxiliary source requires a recipe root or content source.");
@@ -110,46 +118,10 @@ export const readAuxiliaryScaffoldContent = async (options: {
       ) {
         throw new RangeError("Auxiliary source changed during open.");
       }
-      content = await handle.readFile({ encoding: "utf8" });
+      content = await handle.readFile();
     } finally {
       await handle.close();
     }
   }
-  return options.file.template === true ? renderAuxiliaryScaffold(content, options.appName) : content;
-};
-
-export const writeAuxiliaryScaffold = async (options: {
-  readonly appRoot: string;
-  readonly file: RecipeFile;
-  readonly appName: string;
-  readonly containsSecret: (value: unknown) => boolean;
-  readonly contentSource?: RecipeAuxiliaryContentSource | undefined;
-  readonly sourceRoot?: string | undefined;
-}): Promise<string | undefined> => {
-  const path = auxiliaryDestination(options.appRoot, options.file.dest);
-  // Never follow an auxiliary parent symlink, including one pointing inside the app.
-  const root = await realpath(options.appRoot);
-  let current = root;
-  for (const segment of relative(options.appRoot, dirname(path)).split(sep).filter(Boolean)) {
-    current = resolve(current, segment);
-    try {
-      const stat = await lstat(current);
-      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new RangeError("Unsafe auxiliary parent.");
-    } catch (error) {
-      if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
-        throw error;
-      await mkdir(current);
-    }
-  }
-  try {
-    await lstat(path);
-    return undefined;
-  } catch (error) {
-    if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT")
-      throw error;
-  }
-  const content = await readAuxiliaryScaffoldContent(options);
-  if (options.containsSecret(content)) throw new RangeError("Auxiliary content contains a secret.");
-  await Bun.write(path, content);
-  return path;
+  return content;
 };

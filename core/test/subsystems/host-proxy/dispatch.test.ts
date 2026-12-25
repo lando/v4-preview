@@ -1,18 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Effect, Exit, Layer } from "effect";
-
-import { HostProxyCommandNotAllowedError } from "@lando/sdk/errors";
-import type { LandoEvent } from "@lando/sdk/events";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { EventService } from "@lando/sdk/services";
-
 import {
   type HostProxyRunLandoExecutor,
   dispatchRunLando,
 } from "@lando/engine/subsystems/host-proxy/dispatch";
 import { buildRunLandoRequest } from "@lando/engine/subsystems/host-proxy/shim";
 import { RedactionService, type RedactionServiceShape, makeRedactionService } from "@lando/redaction/service";
-import { openOptionsFromRunLandoArgv } from "../../../src/cli/host-proxy/open-argv.ts";
+import { HostProxyCommandNotAllowedError } from "@lando/sdk/errors";
+import type { LandoEvent } from "@lando/sdk/events";
+import { AbsolutePath } from "@lando/sdk/schema";
+import { EventService } from "@lando/sdk/services";
+import { Cause, Effect, Exit, Layer } from "effect";
 
 const appRef = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/home/u/demo") };
 const mount = { containerRoot: "/app", hostRoot: "/home/u/demo" };
@@ -45,7 +42,7 @@ const recordingEvents = () => {
 const okExecutor =
   (envelope: unknown, exitCode = 0): HostProxyRunLandoExecutor =>
   (_input) =>
-    Effect.succeed({ envelope: envelope as never, exitCode });
+    Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode });
 
 const baseEnvelope = {
   apiVersion: "v4" as const,
@@ -56,64 +53,13 @@ const baseEnvelope = {
   deprecations: [],
 };
 
-describe("openOptionsFromRunLandoArgv", () => {
-  test.each(["json", "yaml"])("parses equals-form app:open %s flags", (format) => {
-    const options = openOptionsFromRunLandoArgv(
-      ["open", "--service=web", "--route=https://web.demo.lndo.site", `--format=${format}`],
-      { tty: false },
-    );
-
-    expect(options).toEqual({
-      service: "web",
-      route: "https://web.demo.lndo.site",
-      json: true,
-      ttyPresent: false,
-    });
-  });
-
-  test("parses -j as the universal JSON format shortcut", () => {
-    const options = openOptionsFromRunLandoArgv(["open", "-j", "--print"], { tty: false });
-
-    expect(options).toEqual({
-      print: true,
-      json: true,
-      ttyPresent: false,
-    });
-  });
-
-  test("accepts --qr like --print so an in-container open does not launch a host browser", () => {
-    const options = openOptionsFromRunLandoArgv(["open", "--qr"], { tty: true });
-
-    expect(options).toEqual({
-      qr: true,
-      json: false,
-      ttyPresent: true,
-    });
-  });
-
-  test("keeps explicit text format ahead of later JSON shortcut", () => {
-    const options = openOptionsFromRunLandoArgv(["open", "--format=text", "-j"], { tty: false });
-
-    expect(options).toEqual({
-      json: false,
-      ttyPresent: false,
-    });
-  });
-
-  test("rejects unsupported --format values", () => {
-    expect(() => openOptionsFromRunLandoArgv(["open", "--format=xml"], { tty: false })).toThrow(
-      'Unsupported result format value "xml" from flag.',
-    );
-  });
-});
-
 describe("dispatchRunLando", () => {
   test("dispatches an allowed command and returns the executor envelope + exit code", async () => {
     const { events, layer } = recordingEvents();
     let captured: { commandId: string; cwd: string; env: Readonly<Record<string, string>> } | undefined;
     const executor: HostProxyRunLandoExecutor = (input) => {
       captured = { commandId: input.commandId, cwd: input.cwd, env: input.env };
-      return Effect.succeed({ envelope: baseEnvelope as never, exitCode: 0 });
+      return Effect.succeed({ stdout: JSON.stringify(baseEnvelope), stderr: "", exitCode: 0 });
     };
     const request = buildRunLandoRequest({ argv: ["open", "--print"], cwd: "/app/web", tty: false });
 
@@ -129,15 +75,11 @@ describe("dispatchRunLando", () => {
     );
 
     expect(result.exitCode).toBe(0);
-    expect(result.envelope).toEqual(baseEnvelope);
+    expect(JSON.parse(result.stdout)).toEqual(baseEnvelope);
     expect(captured?.commandId).toBe("app:open");
     expect(captured?.cwd).toBe("/home/u/demo/web");
     expect(captured?.env.LANDO_HOST_PROXY_DEPTH).toBe("1");
-    const tags = events.map((event) => event._tag);
-    expect(tags).toContain("pre-host-proxy-call");
-    expect(tags).toContain("post-host-proxy-call");
-    const post = events.find((event) => event._tag === "post-host-proxy-call");
-    if (post?._tag === "post-host-proxy-call") expect(post.outcome).toBe("success");
+    expect(events).toEqual([]);
   });
 
   test("reconstructs host-proxy depth without forwarding container session material", async () => {
@@ -145,7 +87,7 @@ describe("dispatchRunLando", () => {
     let capturedEnv: Readonly<Record<string, string>> | undefined;
     const executor: HostProxyRunLandoExecutor = (input) => {
       capturedEnv = input.env;
-      return Effect.succeed({ envelope: baseEnvelope as never, exitCode: 0 });
+      return Effect.succeed({ stdout: JSON.stringify(baseEnvelope), stderr: "", exitCode: 0 });
     };
     const request = buildRunLandoRequest({
       argv: ["open", "--print"],
@@ -175,12 +117,11 @@ describe("dispatchRunLando", () => {
     );
 
     expect(capturedEnv).toEqual({
-      LANDO_APP_NAME: "demo",
       LANDO_HOST_PROXY_DEPTH: "3",
     });
   });
 
-  test("rejects a command outside the allowlist and still publishes pre+post events", async () => {
+  test("rejects a command outside the allowlist without execution hooks", async () => {
     const { events, layer } = recordingEvents();
     const request = buildRunLandoRequest({ argv: ["destroy"], cwd: "/app", tty: false });
 
@@ -200,14 +141,7 @@ describe("dispatchRunLando", () => {
       const error = Cause.squash(exit.cause);
       expect(error).toBeInstanceOf(HostProxyCommandNotAllowedError);
     }
-    const tags = events.map((event) => event._tag);
-    expect(tags).toContain("pre-host-proxy-call");
-    expect(tags).toContain("post-host-proxy-call");
-    const post = events.find((event) => event._tag === "post-host-proxy-call");
-    if (post?._tag === "post-host-proxy-call") {
-      expect(post.outcome).toBe("failure");
-      expect(post.failureDetail).toBe("HostProxyCommandNotAllowedError");
-    }
+    expect(events).toEqual([]);
   });
 
   test("rejects app:open when it is stripped from the passed allowlist", async () => {
@@ -231,7 +165,7 @@ describe("dispatchRunLando", () => {
   test("never leaks a secret-bearing argv value into published events", async () => {
     const { events, layer } = recordingEvents();
     const request = buildRunLandoRequest({
-      argv: ["open", "--route", "https://user:s3cr3tpass@demo.lndo.site"],
+      argv: ["open", "https://user:s3cr3tpass@demo.lndo.site"],
       cwd: "/app",
       tty: false,
     });

@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleBundle } from "../../../scripts/assemble-runtime-bundle.ts";
 import { checkRuntimeBundleLicenses } from "../../../scripts/check-runtime-bundle-licenses.ts";
-import { runtimeBundleRecipeUrls } from "../../../scripts/runtime-bundle-licenses.ts";
+import {
+  runtimeBundleRecipeUrls,
+  stageRuntimeBundleLicenses,
+} from "../../../scripts/runtime-bundle-licenses.ts";
 import { parseRuntimeBundleSources } from "../../../scripts/runtime-bundle-sources.ts";
 import { fixtureLicense, licenseBytes } from "./runtime-bundle-license-fixture.ts";
 
@@ -60,9 +64,24 @@ describe("runtime license metadata", () => {
   test.each([
     ["2.2.1", "https://example.test/archive/refs/tags/v2.2.1.tar.gz"],
     ["1.28", "https://example.test/archive/refs/tags/1.28.tar.gz"],
+    // Debian binary versions may name only the upstream or source-package token.
+    ["0.2.1-2+b14", "https://example.test/archive/refs/tags/v0.2.1.tar.gz"],
+    ["0.2.1-2+b14", "https://example.test/pool/main/c/catatonit/catatonit_0.2.1.orig.tar.gz"],
+    ["0.2.1-2+b14", "https://example.test/changelogs/catatonit_0.2.1-2_copyright"],
   ])("accepts source for %s naming the exact version: %s", (version, source) => {
     const entry = { ...component(), version, license: { ...fixtureLicense(version), source } };
     expect(() => parseRuntimeBundleSources(document(entry))).not.toThrow();
+  });
+  test("rejects Debian license.source that only names an unrelated version", () => {
+    const entry = {
+      ...component(),
+      version: "0.2.1-2+b14",
+      license: {
+        ...fixtureLicense("0.2.1-2+b14"),
+        source: "https://example.test/archive/refs/tags/v0.2.10.tar.gz",
+      },
+    };
+    expect(() => parseRuntimeBundleSources(document(entry))).toThrow();
   });
   test("rejects unversioned sources, empty texts, duplicate files and unsafe filenames", () => {
     const entry = component();
@@ -97,7 +116,7 @@ describe("runtime license live checker", () => {
   test("checks license bytes and falls back to ranged GET when HEAD is unsupported", async () => {
     const calls: string[] = [];
     const violations = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(),
       live: true,
       sleep: noSleep,
@@ -116,7 +135,7 @@ describe("runtime license live checker", () => {
     const entry = component();
     const missing = kind === "source" ? entry.license.source : entry.license.texts[0]?.url;
     const result = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(entry),
       live: true,
       sleep: noSleep,
@@ -129,7 +148,7 @@ describe("runtime license live checker", () => {
   test("reports checksum mismatch and retries transient failures", async () => {
     let calls = 0;
     const result = await checkRuntimeBundleLicenses({
-      repository: "AaronFeledy/core4",
+      repository: "lando/v4-preview",
       sources: document(),
       live: true,
       sleep: noSleep,
@@ -147,7 +166,7 @@ describe("runtime license live checker", () => {
   test("offline mode reports metadata errors without fetching", async () => {
     expect(
       await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: {},
         fetchImpl: async () => {
           throw new Error("network forbidden");
@@ -156,7 +175,7 @@ describe("runtime license live checker", () => {
     ).toHaveLength(1);
     expect(
       await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: document(),
         fetchImpl: async () => {
           throw new Error("network forbidden");
@@ -170,7 +189,7 @@ describe("runtime license live checker", () => {
       const entry = { ...component(), sourceBuild: "podman-linux-native" };
       const calls: string[] = [];
       const result = await checkRuntimeBundleLicenses({
-        repository: "AaronFeledy/core4",
+        repository: "lando/v4-preview",
         sources: document(entry),
         live: true,
         publishedRuntimeVersion,
@@ -180,41 +199,59 @@ describe("runtime license live checker", () => {
         },
       });
       expect(result).toEqual([]);
-      expect(calls.some((url) => url.includes("AaronFeledy/core4/tree/runtime-v9.9.9/scripts"))).toBe(
+      expect(calls.some((url) => url.includes("lando/v4-preview/tree/runtime-v9.9.9/scripts"))).toBe(
         publishedRuntimeVersion === "9.9.9",
       );
     },
   );
-  const netavark = (version: string) => {
+  const netavark = (sourcePatches: readonly unknown[]) => {
     const parsed = parseRuntimeBundleSources(
       document({
         name: "netavark",
-        version,
-        license: fixtureLicense(version),
+        version: "2.0.0",
+        license: fixtureLicense("2.0.0"),
         sourceBuild: "netavark-linux-native",
         inputs: [
           {
             name: "source",
-            url: `https://example.test/netavark-${version}.tar.gz`,
-            sha256: fixtureLicense(version).texts[0]?.sha256,
+            url: "https://example.test/netavark-2.0.0.tar.gz",
+            sha256: fixtureLicense("2.0.0").texts[0]?.sha256,
             archive: "tar.gz",
           },
         ],
         outputs: [{ source: "netavark", installName: "bin/netavark", mode: 0o755 }],
+        ...(sourcePatches.length > 0 ? { sourcePatches } : {}),
       }),
     );
     const entry = parsed.bundles["darwin-arm64"]?.components[0];
     if (entry === undefined) throw new Error("missing fixture");
     return entry;
   };
-  test("links netavark's patch only for the version the build patches", () => {
-    expect(runtimeBundleRecipeUrls(netavark("2.0.0"), "9.9.9", "AaronFeledy/core4")).toEqual([
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts",
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts/patches/netavark-v2.0.0-systemd-user-bus.patch",
+  const patch = (name: string) => ({
+    file: `scripts/patches/${name}`,
+    sha256: "a".repeat(64),
+    files: [{ path: "src/a.rs", patchedSha256: "b".repeat(64) }],
+  });
+  test("links every patch the source build applies, in order", () => {
+    expect(
+      runtimeBundleRecipeUrls(
+        netavark([patch("one.patch"), patch("two.patch")]),
+        "9.9.9",
+        "lando/v4-preview",
+      ),
+    ).toEqual([
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts",
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts/patches/one.patch",
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts/patches/two.patch",
     ]);
-    expect(runtimeBundleRecipeUrls(netavark("2.1.0"), "9.9.9", "AaronFeledy/core4")).toEqual([
-      "https://github.com/AaronFeledy/core4/tree/runtime-v9.9.9/scripts",
+    expect(runtimeBundleRecipeUrls(netavark([]), "9.9.9", "lando/v4-preview")).toEqual([
+      "https://github.com/lando/v4-preview/tree/runtime-v9.9.9/scripts",
     ]);
+  });
+  test("rejects source patches on a component that is not source-built", () => {
+    expect(() =>
+      parseRuntimeBundleSources(document({ ...component(), sourcePatches: [patch("one.patch")] })),
+    ).toThrow(/source patches without a source build/u);
   });
 });
 
@@ -232,7 +269,7 @@ describe("bundled license payload", () => {
           hostKey,
           sources,
           outDir: dir,
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           fetchArtifact: async () => licenseBytes,
         };
         const first = await assembleBundle(options);
@@ -261,7 +298,7 @@ describe("bundled license payload", () => {
     try {
       await expect(
         assembleBundle({
-          repository: "AaronFeledy/core4",
+          repository: "lando/v4-preview",
           hostKey: "darwin-arm64",
           sources: parseRuntimeBundleSources(document()),
           outDir: dir,
@@ -272,6 +309,46 @@ describe("bundled license payload", () => {
         }),
       ).rejects.toThrow(/sha256 verify failed.*license/u);
       expect(calls).toEqual(["https://example.test/1.2.3/LICENSE"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  test("cites the glibc-copyright fetch URL and does not claim Built-Using u5", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "runtime-glibc-notices-"));
+    const glibcUrl =
+      "https://metadata.ftp-master.debian.org/changelogs/main/g/glibc/glibc_2.41-12+deb13u5_copyright";
+    const bytes = new TextEncoder().encode("glibc-copyright");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    try {
+      const sources = parseRuntimeBundleSources(
+        document({
+          name: "catatonit",
+          version: "0.2.1-2+b14",
+          license: {
+            spdx: "GPL-2.0-or-later AND LGPL-2.1-or-later",
+            source: "https://example.test/v0.2.1.tar.gz",
+            texts: [{ file: "glibc-copyright", url: glibcUrl, sha256 }],
+          },
+          url: "https://example.test/catatonit",
+          sha256,
+          archive: "none" as const,
+          installName: "bin/catatonit",
+          mode: 0o755,
+        }),
+      );
+      const catatonit = sources.bundles["darwin-arm64"]?.components[0];
+      if (catatonit === undefined) throw new Error("missing fixture");
+      await stageRuntimeBundleLicenses({
+        components: [catatonit],
+        runtimeVersion: "9.9.9",
+        repository: "lando/v4-preview",
+        stageDir: dir,
+        fetchArtifact: async () => bytes,
+      });
+      const notices = await readFile(join(dir, "bin/licenses/THIRD_PARTY_NOTICES.md"), "utf8");
+      expect(notices).toContain("catatonit 0.2.1-2+b14");
+      expect(notices).toContain(`(upstream: ${glibcUrl})`);
+      expect(notices).not.toContain("Built-Using glibc (= 2.41-12+deb13u5)");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

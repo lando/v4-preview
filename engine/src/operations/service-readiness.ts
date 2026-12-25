@@ -1,9 +1,12 @@
 import { runProbe } from "@lando/sdk/probe";
-import type { AppPlan, ServiceName } from "@lando/sdk/schema";
-import { effectiveReadiness } from "@lando/sdk/schema";
-import type { HealthcheckRunnerShape, RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Duration, Effect, Fiber, Ref, Result } from "effect";
-import { makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
+import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
+import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
+import { ServiceReadiness } from "@lando/sdk/services";
+import { Duration, Effect, Fiber, Layer, Ref, Result } from "effect";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
+import { type HealthcheckRunner, makeHealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
+import { readinessSupervisorBudgetMs } from "./service-readiness-budget.ts";
 import { failReadiness, inspectReadinessRuntime } from "./service-readiness-error.ts";
 import { makeReadinessProgress } from "./service-readiness-progress.ts";
 import { makeServiceSupervision } from "./service-readiness-supervision.ts";
@@ -13,16 +16,19 @@ export { inspectAppliedService, inspectServiceRunning } from "./service-readines
 
 export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(function* (options: {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlan;
+  readonly plan: AppPlanBase;
   readonly services: ReadonlyArray<ServiceName>;
   readonly signal?: AbortSignal;
-  readonly runner?: HealthcheckRunnerShape;
+  readonly runner?: HealthcheckRunner;
   readonly initial?: ReadonlyMap<string, ServiceRuntimeInfo>;
+  readonly credentialUnready?: ReadonlySet<ServiceName> | undefined;
 }) {
+  yield* recheckProjectExposure(options.plan);
   const runner =
     options.runner ??
     makeHealthcheckRunner({
       exec: options.provider.exec,
+      runners: yield* captureHostProbeRunners,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   const targets = yield* Effect.forEach(
@@ -40,10 +46,22 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
   const work = Effect.gen(function* () {
     const rows = yield* Effect.forEach(
       targets,
-      ({ target, initial }) =>
-        supervision
-          .wait(String(target.service), waitForService(target, initial, runner))
-          .pipe(Effect.tap(progress.complete)),
+      ({ target, initial }) => {
+        const completion = supervision.completionFor(target);
+        const waiting =
+          completion === undefined
+            ? waitForService({ mode: "readiness", target, initial, runner })
+            : waitForService({ mode: "completion", target, initial, runner, completion });
+        return supervision.wait(String(target.service), waiting).pipe(
+          Effect.map((row) =>
+            options.credentialUnready?.has(target.service) === true &&
+            (row.state === "ready" || row.state === "running")
+              ? { ...row, state: "unhealthy" as const }
+              : row,
+          ),
+          Effect.tap(progress.complete),
+        );
+      },
       { concurrency: "unbounded" },
     );
     return yield* Effect.forEach(
@@ -63,10 +81,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       { concurrency: "unbounded" },
     );
   });
-  const observe = Effect.forEach(targets, supervision.observe, {
-    concurrency: "unbounded",
-    discard: true,
-  });
+  const observe = Effect.forEach(targets, supervision.observe, { concurrency: "unbounded", discard: true });
   const first = targets[0];
   if (first === undefined) return [];
   const watch = Effect.gen(function* () {
@@ -77,13 +92,7 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       120_000,
       ...targets.map(({ target }) => {
         const service = target.plan.services[target.service];
-        const check = service === undefined ? undefined : effectiveReadiness(service);
-        return check === undefined
-          ? 0
-          : ((check.startPeriodSeconds ?? 0) +
-              Math.max(1, check.retries) * (check.timeoutSeconds + check.intervalSeconds) +
-              3) *
-              1_000;
+        return service === undefined ? 0 : readinessSupervisorBudgetMs(service);
       }),
     );
     yield* runProbe(
@@ -124,4 +133,8 @@ export const waitForServiceReadiness = Effect.fn("ServiceReadiness.wait")(functi
       return Effect.sync(() => signal.removeEventListener("abort", abort));
     }),
   );
+});
+
+export const layer = Layer.succeed(ServiceReadiness, {
+  wait: (options) => waitForServiceReadiness(options).pipe(Effect.asVoid),
 });

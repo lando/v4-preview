@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import { deriveToolInputSchema } from "@lando/mcp/registry";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { InteractionService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect, Layer } from "effect";
-import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app/destroy";
-import { rebuildSpec, runRebuildCommand } from "../../src/cli/command-specs/app/rebuild";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { Cause, Effect, Exit, Layer, Result } from "effect";
+import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-destroy";
+import { rebuildSpec, runRebuildCommand } from "../../src/cli/command-specs/app-lifecycle";
+import { metaGlobalDestroySpec } from "../../src/cli/command-specs/meta-global";
 import { commandErrorMessage } from "../../src/cli/compiled-runtime";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { type AppRuntimeServices, makeLandoRuntime } from "../../src/runtime/layer";
@@ -15,31 +17,33 @@ describe("lifecycle confirmation boundary", () => {
   const confirmationRoot = resolve("missing-confirmation-app");
   test.each([
     {
-      flags: { root: confirmationRoot, volumes: true },
-      message: `Delete the containers and data volumes left by ${confirmationRoot}?`,
+      flags: {},
+      target: "this app",
+      risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots.*\n.*--keep-data/u,
     },
     {
-      flags: { root: confirmationRoot, "purge-caches": true },
-      message: `Delete the containers and cache volumes left by ${confirmationRoot}? Named data volumes are kept.`,
-    },
-    { flags: {}, message: "Delete this app's containers? Named data volumes are kept." },
-    { flags: { volumes: true }, message: "Delete this app's containers and data volumes?" },
-    {
-      flags: { "purge-caches": true },
-      message: "Delete this app's containers and cache volumes? Named data volumes are kept.",
-    },
-    { flags: { purge: true }, message: "Delete this app's containers, data volumes and snapshots?" },
-    {
-      flags: { volumes: true, "purge-caches": true },
-      message: "Delete this app's containers, data volumes and cache volumes?",
+      flags: { volumes: true },
+      target: "this app",
+      risk: /Delete:.*databases.*\nKeep: (?!.*leftover).*saved snapshots/u,
     },
     {
-      flags: { purge: true, "purge-caches": true },
-      message: "Delete this app's containers, data volumes, snapshots and cache volumes?",
+      flags: { purge: true },
+      target: "this app",
+      risk: /Delete:.*databases.*saved snapshots.*leftover snapshot files.*SQLite recovery files.*\nKeep:/u,
+    },
+    {
+      flags: { root: confirmationRoot, provider: "lando", "keep-data": true, "purge-caches": true },
+      target: `${confirmationRoot} on provider lando`,
+      risk: /^(?![\s\S]*shell history)Delete:.*shared cache volumes.*\nKeep:.*data volumes.*file-sync copies.*\n.*only copy/u,
+    },
+    {
+      flags: { root: confirmationRoot },
+      target: `the app left by ${confirmationRoot}`,
+      risk: /Delete:.*shell history, app caches, worker logs, and any unfinished config update\.\nKeep:/u,
     },
   ])(
-    "destroy confirmation leads with what it deletes and declines before engine access: $message",
-    async ({ flags, message }) => {
+    "destroy confirmation names its target and the data at risk before engine access: $flags",
+    async ({ flags, target, risk }) => {
       const interaction = makeTestInteractionService({ answers: { confirm: "false" } });
       const result = await Effect.runPromise(
         runDestroyCommand({ flags }).pipe(
@@ -57,11 +61,8 @@ describe("lifecycle confirmation boundary", () => {
               Layer.merge(
                 Layer.succeed(
                   RuntimeProviderRegistry,
-                  RuntimeProviderRegistry.of({
-                    resolveAppliedPlan: () => Effect.succeed(undefined),
-                    appliedPlansFor: () => Effect.succeed([]),
+                  makeTestRuntimeProviderRegistry({
                     list: Effect.die("Unexpected provider list"),
-                    capabilities: Effect.die("Unexpected capabilities"),
                     select: () => Effect.die("Unexpected provider selection"),
                     resolveTeardownEvidence: () => Effect.die("Unexpected teardown resolution"),
                   }),
@@ -75,7 +76,8 @@ describe("lifecycle confirmation boundary", () => {
       if (result._tag !== "Failure") throw new TypeError("expected declined confirmation");
       expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
       expect(interaction.transcript()).toHaveLength(1);
-      expect(interaction.transcript()[0]?.message).toBe(message);
+      expect(interaction.transcript()[0]?.message).toContain(target);
+      expect(interaction.transcript()[0]?.message).toMatch(risk);
     },
   );
 
@@ -104,12 +106,8 @@ describe("lifecycle confirmation boundary", () => {
           ),
           Layer.succeed(
             RuntimeProviderRegistry,
-            RuntimeProviderRegistry.of({
-              resolveAppliedPlan: () => Effect.succeed(undefined),
-              resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" as const }),
-              appliedPlansFor: () => Effect.succeed([]),
+            makeTestRuntimeProviderRegistry({
               list: Effect.die("Unexpected provider list"),
-              capabilities: Effect.die("Unexpected provider capabilities"),
               select: () => Effect.die("Unexpected provider selection"),
             }),
           ),
@@ -148,5 +146,81 @@ describe("lifecycle confirmation boundary", () => {
     const schema = deriveToolInputSchema(rebuildSpec);
     // Then
     expect(schema).toMatchObject({ properties: { flags: { properties: { yes: { type: "boolean" } } } } });
+  });
+});
+
+describe("global destroy confirmation boundary", () => {
+  test.each([
+    { mode: "default", flags: {} },
+    { mode: "volumes", flags: { volumes: true } },
+    { mode: "purge", flags: { purge: true } },
+  ])("honors a declined $mode confirmation before engine access", async ({ flags }) => {
+    const interaction = makeTestInteractionService({ answers: { confirm: "false" } });
+    const result = await Effect.runPromise(
+      metaGlobalDestroySpec.run({ flags }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            InteractionService,
+            InteractionService.of({
+              ...interaction.service,
+              isInteractive: Effect.succeed(true),
+            }),
+          ),
+        ),
+        Effect.result,
+      ) as Effect.Effect<Result.Result<unknown, unknown>, never, never>,
+    );
+
+    if (Result.isSuccess(result)) throw new TypeError("expected declined confirmation");
+    expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
+    expect(interaction.transcript()).toMatchObject([{ name: "confirm", type: "confirm" }]);
+  });
+
+  test("non-interactive runs fail with the --yes remediation and touch nothing", async () => {
+    const interaction = makeTestInteractionService({ answers: { confirm: "true" } });
+    const result = await Effect.runPromise(
+      metaGlobalDestroySpec.run({ flags: {} }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            InteractionService,
+            InteractionService.of({
+              ...interaction.service,
+              isInteractive: Effect.succeed(false),
+            }),
+          ),
+        ),
+        Effect.result,
+      ) as Effect.Effect<Result.Result<unknown, unknown>, never, never>,
+    );
+
+    if (Result.isSuccess(result)) throw new TypeError("expected non-interactive refusal");
+    expect(result.failure).toMatchObject({
+      _tag: "CommandConfirmationError",
+      reason: "non-interactive",
+      remediation: expect.stringContaining("--yes"),
+    });
+  });
+
+  test("confirmation precedes engine access", async () => {
+    const interaction = makeTestInteractionService({ answers: { confirm: "true" } });
+    const exit = await Effect.runPromiseExit(
+      metaGlobalDestroySpec.run({ flags: {} }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            InteractionService,
+            InteractionService.of({
+              ...interaction.service,
+              isInteractive: Effect.succeed(true),
+            }),
+          ),
+        ),
+      ) as Effect.Effect<unknown, unknown, never>,
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(interaction.transcript()).toHaveLength(1);
+    // The die proves execution passed confirmation and reached the engine; a refusal would be typed.
+    expect(Exit.isFailure(exit) ? exit.cause.reasons.some(Cause.isDieReason) : false).toBe(true);
+    expect(Exit.isFailure(exit) ? exit.cause.reasons.filter(Cause.isFailReason) : []).toHaveLength(0);
   });
 });

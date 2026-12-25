@@ -1,7 +1,6 @@
 import type { ConfigTranslateSourceId, LandofileLayer } from "@lando/sdk/schema";
-
-import { lando3SourceLayerOrder, lando3TargetLayer } from "./contract.ts";
 import type { Lando3Source, Lando3SourceLayer, MergedLegacyValue } from "./contract.ts";
+import { lando3SourceLayerOrder, lando3TargetLayer } from "./contract.ts";
 import { mergeLegacySources, mergedToPlain } from "./legacy-merge.ts";
 
 export interface LegacyPrefixView {
@@ -72,6 +71,12 @@ const stableKey = (value: unknown): unknown => {
   return value;
 };
 
+export const authoredAppserver = (view: LegacyPrefixView) => {
+  const services = view.merged?.kind === "mapping" ? view.merged.entries.get("services") : undefined;
+  const appserver = services?.kind === "mapping" ? services.entries.get("appserver") : undefined;
+  return appserver?.kind === "mapping" ? appserver.entries : undefined;
+};
+
 /** Distinct effective options after the first prefix carrying a recipe. */
 export const requiredOptionViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
@@ -80,7 +85,15 @@ export const requiredOptionViews = (
   let previousKey: string | undefined;
   for (const view of folded) {
     if (required.length === 0 && view.recipe === undefined) continue;
-    const key = JSON.stringify(stableKey([mergedToPlain(view.recipe), mergedToPlain(view.config)]));
+    const appserver = authoredAppserver(view);
+    const key = JSON.stringify(
+      stableKey([
+        mergedToPlain(view.recipe),
+        mergedToPlain(view.config),
+        mergedToPlain(appserver?.get("composer_version")),
+        mergedToPlain(appserver?.get("type")),
+      ]),
+    );
     if (key !== previousKey) {
       required.push(view);
       previousKey = key;

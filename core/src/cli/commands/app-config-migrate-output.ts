@@ -1,5 +1,16 @@
 import { LandofileLayer, RecipeHunkClassification, RecipeHunkKind, RecipeProducer } from "@lando/sdk/schema";
+import {
+  type UiKvItem,
+  type UiRow,
+  type UiSection,
+  type UiTone,
+  uiDocument,
+  uiKv,
+  uiRows,
+  uiSection,
+} from "@lando/sdk/ui";
 import { Schema } from "effect";
+import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 /**
  * Why migrate refuses to touch the Landofile before any edge runs.
@@ -66,7 +77,7 @@ export const AppConfigMigrateResultSchema = Schema.Struct({
   mode: Schema.Literals(["write", "dry-run"]),
   status: Schema.Literals(["committed", "partial", "blocked", "no-op"]),
   landofilePath: Schema.String,
-  target: RecipeProducer,
+  target: Schema.optionalKey(RecipeProducer),
   recorded: Schema.optionalKey(RecipeProducer),
   committed: Schema.optionalKey(RecipeProducer),
   noMutation: Schema.optionalKey(Schema.Literals(["missing-old-snapshot", "already-current"])),
@@ -107,19 +118,37 @@ const formatHunkLine = (
  * every edit before writing. Committed and partial runs always end with the
  * start instruction so the next step is unambiguous.
  */
-export const renderAppConfigMigrateResult = (result: AppConfigMigrateResult): string => {
-  const lines: string[] = [`Landofile: ${result.landofilePath}`, ...formatProducer("Target", result.target)];
-
-  if (result.recorded !== undefined) {
-    lines.push(...formatProducer("Recorded", result.recorded));
+const migrateStatusTone = (status: AppConfigMigrateResult["status"]): UiTone => {
+  switch (status) {
+    case "committed":
+      return "ok";
+    case "no-op":
+      return "info";
+    case "partial":
+      return "warn";
+    case "blocked":
+      return "error";
   }
-  if (result.committed !== undefined) {
-    lines.push(...formatProducer("Committed", result.committed));
-  }
+};
 
-  lines.push(`Status: ${result.status}`);
-  if (result.mode === "dry-run") lines.push("Dry-run: nothing was written.");
+const edgeStatusTone = (status: MigrateEdgeResult["status"]): UiTone =>
+  status === "satisfied" ? "ok" : status === "blocked" ? "error" : "skipped";
 
+const hunkTone = (classification: MigrateHunkResult["classification"]): UiTone =>
+  classification === "blocking" ? "error" : classification === "retained-option" ? "info" : "ok";
+
+const producerKv = (label: string, producer: RecipeProducer): UiKvItem[] => [
+  { label, value: `${producer.recipeId} ${producer.manifestVersion}` },
+  { label: `${label} producer`, value: `${producer.sourceKind} ${producer.packageName}` },
+  { label: `${label} digest`, value: producer.contentDigest },
+];
+
+export const renderAppConfigMigrateResult = (result: AppConfigMigrateResult, ctx?: RenderContext): string => {
+  const kv: UiKvItem[] = [{ label: "Landofile", value: result.landofilePath }];
+  if (result.target !== undefined) kv.push(...producerKv("Target", result.target));
+  if (result.recorded !== undefined) kv.push(...producerKv("Recorded", result.recorded));
+  if (result.committed !== undefined) kv.push(...producerKv("Committed", result.committed));
+  kv.push({ label: "Status", value: result.status, tone: migrateStatusTone(result.status) });
   if (result.status === "no-op") {
     const why =
       result.noMutation === "missing-old-snapshot"
@@ -127,26 +156,89 @@ export const renderAppConfigMigrateResult = (result: AppConfigMigrateResult): st
         : result.noMutation === "already-current"
           ? "already current"
           : "nothing to do";
-    lines.push(`Nothing changed: ${why}.`);
+    kv.push({ label: "Reason", value: why, muted: true });
   }
-
   if (result.blocked !== undefined) {
-    lines.push(`Blocked (${result.blocked.reason}): ${result.blocked.detail}`);
-    lines.push(`  ${result.blocked.remediation}`);
+    kv.push({
+      label: "Blocked",
+      value: result.blocked.reason,
+      tone: "error",
+      detail: result.blocked.detail,
+      remedy: result.blocked.remediation,
+    });
   }
+  const sections: UiSection[] = result.edges.map((edge) => {
+    const rows: UiRow[] = edge.hunks.map((hunk) => ({
+      label: `${hunk.kind} ${hunk.path}`,
+      tone: hunkTone(hunk.classification),
+      value:
+        hunk.classification === "blocking" && hunk.reason !== undefined
+          ? `${hunk.classification} (${hunk.reason})`
+          : hunk.classification,
+      ...(hunk.classification === "blocking" && hunk.remediation !== undefined
+        ? { remedy: hunk.remediation }
+        : {}),
+    }));
+    return uiSection(`${edge.from} -> ${edge.to} (${edge.status})`, [uiRows(rows)], {
+      tone: edgeStatusTone(edge.status),
+    });
+  });
+  const nextSteps: string[] = [];
+  if (result.next.length > 0 && result.next !== START_LINE) nextSteps.push(result.next);
+  if (result.status === "committed" || result.status === "partial") nextSteps.push("lando start");
+  return renderUiResult(
+    uiDocument({
+      title: result.mode === "dry-run" ? "Config migration (dry run)" : "Config migration",
+      tone: migrateStatusTone(result.status),
+      ...(result.mode === "dry-run" ? { subtitle: "nothing written" } : {}),
+      blocks: [uiKv(kv)],
+      ...(sections.length === 0 ? {} : { sections }),
+      ...(nextSteps.length === 0 ? {} : { nextSteps }),
+    }),
+    ctx,
+    () => {
+      const lines: string[] = [`Landofile: ${result.landofilePath}`];
+      if (result.target !== undefined) lines.push(...formatProducer("Target", result.target));
 
-  for (const edge of result.edges) {
-    lines.push(`Edge: ${edge.from} -> ${edge.to} (${edge.status})`);
-    for (const hunk of edge.hunks) {
-      lines.push(`  ${formatHunkLine(edge, hunk)}`);
-      if (hunk.classification === "blocking" && hunk.remediation !== undefined) {
-        lines.push(`    ${hunk.remediation}`);
+      if (result.recorded !== undefined) {
+        lines.push(...formatProducer("Recorded", result.recorded));
       }
-    }
-  }
+      if (result.committed !== undefined) {
+        lines.push(...formatProducer("Committed", result.committed));
+      }
 
-  if (result.next.length > 0 && result.next !== START_LINE) lines.push(result.next);
-  if (result.status === "committed" || result.status === "partial") lines.push(START_LINE);
+      lines.push(`Status: ${result.status}`);
+      if (result.mode === "dry-run") lines.push("Dry-run: nothing was written.");
 
-  return lines.join("\n");
+      if (result.status === "no-op") {
+        const why =
+          result.noMutation === "missing-old-snapshot"
+            ? "no old snapshot to migrate from"
+            : result.noMutation === "already-current"
+              ? "already current"
+              : "nothing to do";
+        lines.push(`Nothing changed: ${why}.`);
+      }
+
+      if (result.blocked !== undefined) {
+        lines.push(`Blocked (${result.blocked.reason}): ${result.blocked.detail}`);
+        lines.push(`  ${result.blocked.remediation}`);
+      }
+
+      for (const edge of result.edges) {
+        lines.push(`Edge: ${edge.from} -> ${edge.to} (${edge.status})`);
+        for (const hunk of edge.hunks) {
+          lines.push(`  ${formatHunkLine(edge, hunk)}`);
+          if (hunk.classification === "blocking" && hunk.remediation !== undefined) {
+            lines.push(`    ${hunk.remediation}`);
+          }
+        }
+      }
+
+      if (result.next.length > 0 && result.next !== START_LINE) lines.push(result.next);
+      if (result.status === "committed" || result.status === "partial") lines.push(START_LINE);
+
+      return lines.join("\n");
+    },
+  );
 };
