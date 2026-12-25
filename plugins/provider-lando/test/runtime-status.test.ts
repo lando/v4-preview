@@ -224,11 +224,11 @@ describe("provider-lando runtime status", () => {
       }),
     );
     const result = await Effect.runPromise(
-      Effect.result(provider.readAppEnvironment({ app: AppId.make("stopped-app") }, { web: ["API_TOKEN"] })),
+      Effect.result(provider.readContainerSecrets({ app: AppId.make("stopped-app") }, { services: ["web"] })),
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
+      failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
     });
     expect(starts).toBe(0);
   });

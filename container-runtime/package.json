@@ -31,6 +31,7 @@
     "./tar": "./src/tar.ts",
     "./plan": "./src/plan.ts",
     "./service-create-description": "./src/service-create-description.ts",
+    "./service-create-labels": "./src/service-create-labels.ts",
     "./create-fingerprint": "./src/create-fingerprint.ts",
     "./physical-publications": "./src/physical-publications.ts",
     "./image-build": "./src/image-build.ts",

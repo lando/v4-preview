@@ -17,12 +17,12 @@ import {
 } from "@lando/core/schema";
 import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/core/services";
 import { LogsAppResult } from "@lando/engine/operations/logs";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
 import type { LogChunk, LogTarget, RuntimeProviderShape } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 
 const SECRET_VALUE = "supersecret-log-canary-9f3a";
@@ -131,8 +131,7 @@ const makeLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () =>
-      Effect.succeed(providerValues.map((value) => ({ value: Redacted.make(value) }))),
+    readContainerSecrets: () => Effect.succeed(containerHolding(providerValues)),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),

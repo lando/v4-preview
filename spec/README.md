@@ -112,7 +112,7 @@ If you are looking for a public surface or policy:
 | Artifact build contract and authored versus decoded inline Dockerfile spelling | 06 | §6.3 |
 | App mounts and mount realization | 06 | §6.4 |
 | Authored inline mounts and `configs.<name>.content` | 06 + 07 | §6.2 + §6.4 + §7.2 |
-| Project `secrets:` table, secret files (`SecretFileSource`, `SecretFilePlan`, `secretFiles`, `readSecretFiles`), their delivery, read-back, and masking | 03 + 05 + 06 | §3.7 + §5.3 + §5.4 + §5.5.2 + §6.4.1 |
+| Project `secrets:` table, secret files (`SecretFileSource`, `SecretFilePlan`, `secretFiles`, `readContainerSecrets`), their delivery, read-back, and masking | 03 + 05 + 06 | §3.7 + §5.3 + §5.4 + §5.5.2 + §6.4.1 |
 | Build secrets (`BuildSecretPlan`, `buildSecrets`, `ArtifactBuildRequest.secrets`) and their layer cache rule | 05 + 06 | §5.4 + §6.3 + §6.13.5 |
 | File-sync eligibility, shared policy, and provider prepared-volume support | 04 + 05 | §4.3 + §4.4 + §5.4 |
 | Canonical file-sync execution bundle and retained flat session history | 06 | §6.4 |

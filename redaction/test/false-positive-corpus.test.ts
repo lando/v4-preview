@@ -10,8 +10,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { containerRedaction, plannedSecrets } from "@lando/redaction/container-values";
 import { redactLineText } from "@lando/redaction/line-stream";
 import { createRedactor } from "@lando/sdk/secrets";
+import { Redacted } from "effect";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 
@@ -111,4 +113,48 @@ test.each([
     expect(redactor.redactString(input)).toBe(expected);
     expect(redactLineText(scope, input)).toBe(expected);
   }
+});
+
+/** What official images ship under secret-named variables, and what a program prints with those words. */
+describe("defaults an image ships", () => {
+  test.each([
+    [
+      "php",
+      { GPG_KEYS: "AFD8691FDAEDF03BDF6E460563F15A9B715376CA 9D7F99A0CB8F05C8A6958D6256A97AF7600A39A6" },
+      "gpg: Good signature, primary key AFD8691FDAEDF03BDF6E460563F15A9B715376CA 9D7F99A0CB8F05C8A6958D6256A97AF7600A39A6",
+    ],
+    [
+      "python",
+      { GPG_KEY: "7169605F62C751356D054A26A821E680E5FA6305" },
+      "gpg: using RSA key 7169605F62C751356D054A26A821E680E5FA6305",
+    ],
+    [
+      "minio",
+      { MINIO_ACCESS_KEY_FILE: "access_key", MINIO_SECRET_KEY_FILE: "secret_key" },
+      "ERROR: column access_key does not exist, did you mean secret_key?",
+    ],
+  ])("%s", (_image, environment, line) => {
+    const names = Object.keys(environment);
+    const masked = (imageDefaults: ReadonlyArray<string>) => {
+      const { substring, wholeToken } = containerRedaction(
+        {
+          environment: Object.fromEntries(
+            Object.entries(environment).map(([name, value]) => [name, Redacted.make(value)]),
+          ),
+          secretVariables: [],
+          imageDefaults,
+          files: [],
+        },
+        plannedSecrets([]),
+        new Set(),
+      );
+      return createRedactor("secrets", { values: substring, wholeTokenValues: wholeToken }).redactString(
+        line,
+      );
+    };
+
+    expect(masked(names)).toBe(line);
+    // The same words from anywhere but the image could be a credential.
+    expect(masked([])).not.toBe(line);
+  });
 });
