@@ -1,4 +1,5 @@
 import type { BunShellScriptInspection } from "@lando/landofile/bun-sh-discovery";
+import { isInactiveEventStep } from "@lando/landofile/host-code";
 import { type LandofileProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { getLandofileValueSource } from "@lando/landofile/validation";
 import {
@@ -31,7 +32,7 @@ import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
 import { commandWaitsForRun, compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import { type EffectiveTooling, toolingTaskSetForPlan } from "./effective-tooling.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
-import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
+import { bracketDisabled } from "./event-step-reach.ts";
 import { type HostShellSite, isDynamic } from "./host-shell-issues.ts";
 import { invocationAuthorityForPlan } from "./invocation-authority.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
@@ -195,7 +196,7 @@ const toolingServiceIssues = (
     const bracketLeaves = [`pre-${name}` as const, `post-${name}` as const].flatMap((event) =>
       (events?.[event] ?? []).flatMap((step, index) => {
         const leaf = compileEventStepLeaf(step, index);
-        return leaf.kind === "cmd" && leaf.service === undefined && !neverRuns(step) ? [leaf] : [];
+        return leaf.kind === "cmd" && leaf.service === undefined && !isInactiveEventStep(step) ? [leaf] : [];
       }),
     );
     const tolerated =
@@ -300,7 +301,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
   switch (leaf.kind) {
     case "cmd": {
       const path = [...at, "service"];
-      if (leaf.service === undefined || leaf.service === ":host" || neverRuns(step)) return [];
+      if (leaf.service === undefined || leaf.service === ":host" || isInactiveEventStep(step)) return [];
       return literal("service")
         ? serviceIssue(scope, {
             rule: "landofile.event",
@@ -319,7 +320,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     }
     case "task": {
       const { task } = leaf;
-      if (!literal("task") || neverRuns(step)) return [];
+      if (!literal("task") || isInactiveEventStep(step)) return [];
       const known = taskTarget(scope, task);
       if (known !== undefined) return refused("task", task, known);
       if (!scope.tasksComplete || scope.scripts === undefined) return [];
@@ -348,7 +349,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           .filter(({ path }) => at.every((part, position) => path[position] === part))
           .map(({ path, template }) => ({ path: path.slice(at.length), template })),
       );
-      if (waits && neverRuns(step)) return [];
+      if (waits && isInactiveEventStep(step)) return [];
       const claims = {
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
@@ -362,7 +363,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         });
       const owner = eventCommandOwner(command, claims);
       if (owner !== undefined) {
-        if (neverRuns(step)) return [];
+        if (isInactiveEventStep(step)) return [];
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return issue("refused-command", "lando", command, {
             message: `runs ${command}, which starts ${event} again, so the step fails.`,

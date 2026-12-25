@@ -1,3 +1,5 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { isTemplated } from "@lando/landofile/host-code";
 import {
   RedactionService,
   collectSecretStructuralValues,
@@ -31,7 +33,8 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option } from "effect";
 import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -135,7 +138,7 @@ export type UnavailableTeardownStep = {
   | { readonly cause: "down"; readonly status: string }
   /** The app has no such service, so starting the app would not help. */
   | { readonly cause: "unknown-service"; readonly remediation: string }
-  /** The step's `service` can't be evaluated. `service` and `reason` are redacted. */
+  /** The step's `service` has no value, or an expression picked `:host`. `service` and `reason` are redacted. */
   | { readonly cause: "unresolved-service"; readonly reason: string; readonly remediation: string }
 );
 
@@ -199,7 +202,9 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       continue;
     }
     const teardown = isTeardownPreEvent(event);
-    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown)) {
+    const templated =
+      typeof entry.step !== "string" && "service" in entry.step && isTemplated(entry.step.service ?? "");
+    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown && !templated)) {
       resolved.push(entry);
       continue;
     }
@@ -210,6 +215,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     for (const { target } of services ?? []) {
       const step = { event, index: entry.sourceIndex };
       if (target.kind === "unresolved") {
+        // Reported before the event's first step starts, except when the app must still come down.
+        if (target.refusal !== undefined && event !== "pre-stop" && event !== "pre-destroy")
+          return yield* Effect.fail(
+            eventError(target.refusal, event, entry.step, context.redactor, "project", entry.sourceIndex),
+          );
         // Teardown must not stop on a step that can never run; any other event reports its failure.
         if (!teardown) continue;
         skipped.add(target);
@@ -251,7 +261,11 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
         );
       else stepUnavailable.push({ ...step, service, cause: "down", status });
     }
-    const partial = skipped.size > 0 && skipped.size < (services?.length ?? 0);
+    // No item of a refused step runs.
+    const refused = services?.some(
+      ({ target }) => target.kind === "unresolved" && target.refusal !== undefined,
+    );
+    const partial = refused !== true && skipped.size > 0 && skipped.size < (services?.length ?? 0);
     const label = skippedStepLabel({ event, index: entry.sourceIndex, partial });
     for (const notice of notices) yield* publishInfo(`${label}: ${notice}`);
     unavailable.push(...stepUnavailable.map((step) => (partial ? { ...step, partial } : step)));
@@ -302,7 +316,7 @@ const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<Una
         case "unresolved-service":
           return {
             code,
-            message: `${label}: Lando can't tell which service it runs in. ${step.reason}`,
+            message: `${label}: Lando can't use its \`service\`. ${step.reason}`,
             remediation: step.remediation,
             context: { ...context, status: step.cause },
           };
@@ -507,13 +521,14 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                 }),
               )
           : undefined;
+      const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
       const program = yield* compileEventStepProgram(
         runnable.map((entry) => entry.step),
         validateCommand,
         runnable.map((entry) => ({
           authoredIndex: entry.sourceIndex,
           source: entry.source,
-          invocationSites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
+          invocationSites: sitesUnder(planSites, [
             entry.source === "host" ? "hostEvents" : "events",
             event,
             entry.sourceIndex,
@@ -535,9 +550,10 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           event,
           index,
         };
+        const sites = sitesUnder(planSites, ["events", event, index]);
         return authorize === undefined || entry === undefined
           ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, ...(reached === undefined ? {} : { reached }) });
+          : authorize({ ...at, step: entry.step, sites, ...(reached === undefined ? {} : { reached }) });
       };
 
       yield* runToolingStepProgram(
@@ -572,6 +588,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
             sites,
             effectivePath: (site) => site.source.path,
           }),
+        effectiveToolingForPlan(plan) ?? {},
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
     }),
   );

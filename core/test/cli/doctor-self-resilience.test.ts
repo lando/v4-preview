@@ -83,7 +83,7 @@ describe("doctor safe mode", () => {
   });
 
   test.each([
-    { content: "this: [is: not\n", detail: "Unsupported YAML" },
+    { content: "this: [is: not\n", detail: "Invalid YAML in config file" },
     { content: "router:\n  httpPort: 99999\n", detail: "router.httpPort:" },
   ])("reports a bootstrap failure for $detail and still returns a report", async ({ content, detail }) => {
     // Given invalid global configuration that fails the provider runtime build.

@@ -8,13 +8,13 @@ import {
   authoredInvocationSites,
   bindToolingShellSite,
   compileInvocationSites,
+  sitesUnder,
 } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import type { ExpressionContext, ExpressionSegment } from "@lando/sdk/expressions";
 import type { ToolingTaskShape } from "@lando/sdk/schema";
 import { $, spawn } from "bun";
 import { Effect } from "effect";
-import { sitesUnder } from "../../src/planner/invocation-authority.ts";
 import { resolveToolingTaskShape } from "../../src/tooling/step-runner.ts";
 
 const POSIX = process.platform !== "win32";

@@ -1,17 +1,27 @@
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { type YamlDocument, yamlLine } from "@lando/sdk/yaml";
+import {
+  type YamlDocument,
+  type YamlEntry,
+  type YamlItem,
+  type YamlNode,
+  type YamlReadPolicy,
+  yamlChild,
+  yamlLine,
+} from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
-import { editFlowList } from "./yaml-flow-edit";
+import { editFlowItem } from "./yaml-flow-edit";
 import { fragment, itemFragment } from "./yaml-fragment";
 import {
-  type FlowListTarget,
+  type FlowTarget,
   type LocatedEntry,
   explicitRefusal,
+  flowTarget,
   listAppendSite,
   locateYamlEdit,
   nextLineComment,
+  readEditDocument,
 } from "./yaml-locate";
 
 export interface YamlEdit {
@@ -26,6 +36,7 @@ export interface YamlEdit {
 export const spliceYamlEdit = (
   doc: YamlDocument,
   input: YamlEdit,
+  policy: YamlReadPolicy,
 ): Result.Result<string, UnsupportedEdit> => {
   const segments = input.path;
   const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
@@ -63,26 +74,68 @@ export const spliceYamlEdit = (
       `${suffix}${ending}${children}${newline}`,
     );
   };
-  const flowChange = (target: FlowListTarget, value: unknown) =>
-    Result.flatMap(editFlowList(doc, target, { ...input, value, ending }), (change) =>
-      "children" in change
-        ? blockUnder(target.holder, change.children)
-        : splice(change.start, change.end, change.text),
+  const childrenUnder = (holder: LocatedEntry, children: string, indent: number) => {
+    if (!("marker" in holder.member) || holder.member.value.anchor) return blockUnder(holder, children);
+    const [first = "", ...rest] = children.slice(indent).split(ending);
+    const comment = source.slice(holder.valueEnd, holder.line.contentEnd);
+    return splice(holder.valueStart, holder.line.contentEnd, [first + comment, ...rest].join(ending));
+  };
+  const definesAnchor = (node: YamlNode) =>
+    [...doc.anchors.values()].some(
+      (anchored) =>
+        anchored.start >= node.start &&
+        anchored.start < node.end &&
+        !(input.definition && input.operation === "set" && anchored === node),
     );
-  if ("flow" in located.success) return flowChange(located.success, getAtPath(input.next, segments));
+  const anchorRefusal = () =>
+    unsupported(
+      "anchor-in-subtree",
+      "An anchor is defined inside the replaced or removed subtree.",
+      segments,
+    );
+  const editFlow = ({ flow, path, holder, indent, item }: FlowTarget, value: unknown) => {
+    if (item && (input.operation === "unset" || value === null || typeof value !== "object")) {
+      const node = item.list.items[item.index]?.value;
+      if (node && definesAnchor(node)) return anchorRefusal();
+      const change = editFlowItem(doc, item.list, item.index, input.operation, value);
+      if (Result.isFailure(change)) return unrepresentable(change.failure);
+      return splice(change.success.start, change.success.end, change.success.text);
+    }
+    if (flow.kind === "sequence" && "marker" in holder.member)
+      return unsupported("flow-collection", "A list directly inside a list has no block form.", path);
+    const expand = (members: readonly (YamlEntry | YamlItem)[]) => {
+      const children = members.map((member) => {
+        const lead = "keySpan" in member ? `${source.slice(member.keySpan.start, member.keySpan.end)}:` : "-";
+        return `${" ".repeat(indent)}${lead} ${source.slice(member.value.start, member.value.end)}`;
+      });
+      return childrenUnder(holder, children.join(ending), indent);
+    };
+    const edited = expand(flow.kind === "mapping" ? flow.entries : flow.items).pipe(
+      Result.flatMap((text) => readEditDocument(text, policy)),
+      Result.flatMap((expanded) => spliceYamlEdit(expanded, input, policy)),
+    );
+    if (
+      Result.isFailure(edited) ||
+      input.operation !== "unset" ||
+      flow.kind === "sequence" ||
+      segments.length > path.length + 1
+    )
+      return edited;
+    // The expansion puts the mapping's comment on its first entry, so expand without the removed one.
+    const removed = yamlChild(flow, segments.at(-1) ?? "");
+    const kept = flow.entries.filter((entry) => entry !== removed);
+    return kept.length > 0 ? expand(kept) : splice(flow.anchor?.valueStart ?? flow.start, flow.end, "{}");
+  };
+  if ("flow" in located.success) return editFlow(located.success, getAtPath(input.next, segments));
   const { entry } = located.success;
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(source);
     const { key, prefix, indent, insert } = located.success;
     const emitted = fragment(key, getAtPath(input.next, prefix), indent, ending);
     if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
-    if (typeof insert === "number") return insertLine(insert, emitted.success);
-    if ("marker" in insert.member && !insert.member.value.anchor) {
-      const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
-      const comment = source.slice(insert.valueEnd, insert.line.contentEnd);
-      return splice(insert.valueStart, insert.line.contentEnd, [firstLine + comment, ...rest].join(ending));
-    }
-    return blockUnder(insert, emitted.success);
+    return typeof insert === "number"
+      ? insertLine(insert, emitted.success)
+      : childrenUnder(insert, emitted.success, indent);
   }
   const { soleChildOf: parent, path, followingField } = located.success;
   const { indent } = entry;
@@ -92,8 +145,15 @@ export const spliceYamlEdit = (
       return unsupported("uncertain-syntax", "Expected a list to append to.", segments);
     const item: unknown = list.at(-1);
     const node = entry.member.value;
-    if (node.kind === "sequence" && node.style === "flow")
-      return flowChange({ flow: node, holder: entry, index: node.items.length }, item);
+    if (node.kind === "sequence" && node.style === "flow") {
+      const target = flowTarget(entry, node, segments);
+      const index = node.items.length;
+      if (index > 0) return editFlow({ ...target, item: { list: node, index } }, item);
+      if ("marker" in entry.member) return editFlow(target, item);
+      const emitted = itemFragment(item, target.indent + 2);
+      if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
+      return blockUnder(entry, `${" ".repeat(target.indent)}- ${emitted.success.join(ending)}`);
+    }
     if (node.kind !== "sequence" || node.style !== "block")
       return unsupported(
         "uncertain-syntax",
@@ -110,19 +170,7 @@ export const spliceYamlEdit = (
     return insertLine(offset, [marker + first, ...rest].join(ending));
   }
   const node = entry.member.value;
-  if (
-    [...doc.anchors.values()].some(
-      (anchored) =>
-        anchored.start >= node.start &&
-        anchored.start < node.end &&
-        !(input.definition && input.operation === "set" && anchored === node),
-    )
-  )
-    return unsupported(
-      "anchor-in-subtree",
-      "An anchor is defined inside the replaced or removed subtree.",
-      segments,
-    );
+  if (definesAnchor(node)) return anchorRefusal();
   const last = path.at(-1);
   if (input.operation === "unset") {
     if (entry.marker !== undefined) {
