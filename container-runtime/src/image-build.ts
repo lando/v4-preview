@@ -3,7 +3,7 @@ import { collectProxyUrls } from "@lando/redaction/plan-values";
 import { type ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
 import { isSecretEnvName } from "@lando/sdk/secrets";
-import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/services";
+import type { ArtifactBuildRequest, ProviderArtifactRef, ResolvedBuildSecret } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
@@ -11,6 +11,7 @@ import { dockerFrontendRelease, syntaxFrontend } from "./dockerfile-frontend.ts"
 import { refusedVolume, tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
+import { type BuildSecretUpload, prepareBuildSecrets, secretMounts } from "./image-build-secrets.ts";
 import { withBuildSession } from "./image-build-session.ts";
 import { validateDockerfileUser } from "./image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
@@ -43,10 +44,14 @@ const validateDockerfileToken = (value: string, field: string, providerId: strin
       )
     : Effect.void;
 
-const runInstruction = (command: string | ReadonlyArray<string>, providerId: string) =>
+const runInstruction = (
+  command: string | ReadonlyArray<string>,
+  providerId: string,
+  mounts: ReadonlyArray<string>,
+) =>
   typeof command === "string"
     ? validateDockerfileToken(command, "Build step shell command", providerId).pipe(
-        Effect.as(`RUN ${command}`),
+        Effect.as(["RUN", ...mounts, command].join(" ")),
       )
     : Effect.forEach(
         command,
@@ -63,7 +68,7 @@ const runInstruction = (command: string | ReadonlyArray<string>, providerId: str
               )
             : Effect.void,
         { discard: true },
-      ).pipe(Effect.as(`RUN ${JSON.stringify(command)}`));
+      ).pipe(Effect.as(["RUN", ...mounts, JSON.stringify(command)].join(" ")));
 
 type DerivedDockerfileInput = {
   readonly providerId: string;
@@ -73,6 +78,7 @@ type DerivedDockerfileInput = {
   readonly finalUser: string;
   /** Instructions Lando needs before the steps, which build output does not show. */
   readonly setup?: ReadonlyArray<string>;
+  readonly secrets: ReadonlyArray<ResolvedBuildSecret>;
 };
 
 const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
@@ -87,7 +93,11 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
       instructions.push(`USER ${target}`);
       active = target;
     }
-    instructions.push(...copyInstructions(step), yield* runInstruction(step.command, input.providerId));
+    const mounts = step.authored ? secretMounts(input.secrets) : [];
+    instructions.push(
+      ...copyInstructions(step),
+      yield* runInstruction(step.command, input.providerId, mounts),
+    );
   }
   if (active !== input.finalUser) instructions.push(`USER ${input.finalUser}`);
   return [...instructions, ""].join("\n");
@@ -124,6 +134,7 @@ const buildPath = (
   tag: string | undefined,
   derived: boolean,
   buildKit?: BuildKitQuery,
+  secrets?: BuildSecretUpload,
 ): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
@@ -149,6 +160,11 @@ const buildPath = (
     params.set("version", "2");
     if (buildKit.session !== undefined) params.set("session", buildKit.session);
     if (buildKit.platform !== undefined) params.set("platform", buildKit.platform);
+  }
+  if (secrets !== undefined) {
+    params.set("secrets", JSON.stringify(secrets.sources));
+    // Buildah's layer cache ignores secret content, so a cached layer could hold what another secret made.
+    params.set("nocache", "true");
   }
   return `/build?${params.toString()}`;
 };
@@ -199,15 +215,20 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     yield* validateDockerfileUser(service.user, "final service user", options.providerId);
   }
   const { steps, entries: derivedEntries } = yield* prepareDerivedBuild(service, options.providerId, input);
+  const secrets = yield* prepareBuildSecrets(service, input.secrets ?? [], options);
+  const stepSecrets = steps.some((step) => step.authored) ? secrets.upload : () => undefined;
   const needsInheritedUser = service.user !== undefined || steps.some((step) => step.user !== undefined);
   const tag = input.ref;
   let digest: string | undefined;
   // Ordinary build args are public and often short ("1", "22"); treating one as a secret would blank
   // every error that happens to contain it.
-  const secretValues =
-    artifact?.kind === "build" && artifact.args !== undefined
+  const secretValues = [
+    ...secrets.redaction.substring,
+    ...(artifact?.kind === "build" && artifact.args !== undefined
       ? Object.entries(artifact.args).flatMap(([name, value]) => (isSecretEnvName(name) ? [value] : []))
-      : [];
+      : []),
+  ];
+  const wholeTokenValues = secrets.redaction.wholeToken;
   // Proxy args carry userinfo the daemon may echo; a proxy under any other key is still a credential.
   const proxyUrls = artifact?.kind === "build" ? collectProxyUrls(artifact.args) : [];
   const streamOptions = options.api.stream === undefined ? {} : { stream: options.api.stream };
@@ -235,18 +256,21 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         inheritedUser,
         finalUser: service.user ?? inheritedUser,
         setup: directories.instructions,
+        secrets: input.secrets ?? [],
       });
+      const upload = stepSecrets();
       const entries: ReadonlyArray<BuildContextEntry> = [
         { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
         ...directories.entries,
         ...derivedEntries,
+        ...(upload?.entries ?? []),
       ];
       return (yield* requestContainerBuild({
         request,
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, tag, true, buildKit),
+        path: buildPath(input, tag, true, buildKit, upload),
         tag,
         ownInstructions: dockerfile
           .split("\n")
@@ -255,6 +279,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         onInstructionFailed,
         stdin: tarStream(entries),
         secretValues,
+        wholeTokenValues,
         proxyUrls,
       })).digest;
     });
@@ -304,18 +329,21 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
               content: tarText(artifact.specInline),
             },
           ];
-    const buildAuthored = (baseTag: string | undefined, buildKit?: BuildKitQuery) =>
-      requestContainerBuild({
+    const buildAuthored = (baseTag: string | undefined, buildKit?: BuildKitQuery) => {
+      const upload = secrets.upload();
+      return requestContainerBuild({
         request,
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, baseTag, false, buildKit),
+        path: buildPath(input, baseTag, false, buildKit, upload),
         ...(baseTag === undefined ? {} : { tag: baseTag }),
-        stdin: tarStream(context),
+        stdin: tarStream([...context, ...(upload?.entries ?? [])]),
         secretValues,
+        wholeTokenValues,
         proxyUrls,
       });
+    };
     const authoredFrontend = () => {
       // BuildKit runs the first word of this argument instead of what the Dockerfile names.
       const argument = artifact.args?.BUILDKIT_SYNTAX;
@@ -377,6 +405,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         steps: [],
         inheritedUser: "root",
         finalUser: "root",
+        secrets: [],
       });
       // FROM-only output lists every tag sharing the image, so it is not forwarded.
       const base = yield* requestContainerBuild({
@@ -388,6 +417,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
           { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(baseDockerfile) },
         ]),
         secretValues,
+        wholeTokenValues,
         proxyUrls,
       });
       const baseRef = yield* requireBuildId(base, options.providerId);

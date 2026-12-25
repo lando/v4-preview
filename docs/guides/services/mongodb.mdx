@@ -180,8 +180,8 @@ services:
 
 Lando keeps the planned port and any `config.server` flag, then appends your
 list. Do not put `--port`, `--config`, `-f`, or bind-IP flags in `extraArgs:`;
-set `port:` or `config.server` instead. Custom images and Compose builds reject
-the key.
+set `port:` or `config.server` instead. Images other than the official `mongo` one
+and Compose builds reject the key.
 
 If you also set `command:` or `entrypoint:` on the service, yours wins. Lando
 never appends `--config` to a command you wrote yourself, so pass it in your

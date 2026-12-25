@@ -38,6 +38,7 @@ export const activation = (
     readonly built?: boolean;
     readonly inspectContainerId?: () => string;
     readonly inspectExited?: () => boolean;
+    readonly restart?: string;
     readonly generation?: () => string;
     readonly rootPassword?: string;
     readonly stateStore?: (store: StateStoreShape) => StateStoreShape;
@@ -64,6 +65,7 @@ export const activation = (
       ? {}
       : {
           "@lando/core/catalog-database": catalog.image,
+          ...(options.restart === undefined ? {} : { compose: { restart: options.restart } }),
         },
     type: family,
     serviceTypeId: family,
@@ -189,6 +191,8 @@ export const activation = (
       desiredPlan,
       provider: { ...provider, execStream },
       session: {
+        resolveSecretFiles: () => Effect.succeed([]),
+        resolveBuildSecrets: () => Effect.succeed([]),
         resolveEnvironment:
           options.resolveEnvironment ??
           ((env) =>

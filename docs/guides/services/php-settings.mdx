@@ -77,10 +77,10 @@ It prints `PHP_OS`, not `Linux`.
 lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'
 ```
 
-`lando app:config:set` stores a value under `ini:` as text unless you say otherwise. Add `--type boolean` for `true` and `false`:
+Write a switch as `true` or `false`. `lando app:config:set` stores those two words as booleans, and any other value under `ini:` as text:
 
 ```sh
-lando app:config:set services.appserver.ini.display_errors false --type boolean
+lando app:config:set services.appserver.ini.display_errors false
 ```
 
 ## Read the file Lando writes
@@ -140,6 +140,19 @@ services:
 
 Lando reads a bare `yes` in a Landofile as text, so Xdebug gets the word `yes`.
 
+## Change a setting on your machine only
+
+Landofile layers merge `ini:` by key. A higher layer, such as `.lando.local.yml`, changes the directives it names and keeps the rest. To raise one limit on your machine, save this as `.lando.local.yml` next to the Landofile above:
+
+```yaml fixture="php-ini-local/.lando.local.yml"
+services:
+  appserver:
+    ini:
+      post_max_size: 1G
+```
+
+The other directives still come from `.lando.yml`. Run `lando restart` to apply the change.
+
 ## Use `ini:` with your own image
 
 `ini:` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm` or `-bullseye` images, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
@@ -163,7 +176,7 @@ services:
 
 ## Fix a refused setting
 
-Lando checks `ini:` before it starts anything. Run the check yourself:
+Lando checks `ini:` before it starts anything. If you change a setting with `lando app:config:set`, the command saves it and warns you right away when the app won't start with it. After editing the file by hand, run the check yourself:
 
 ```sh
 lando app:config:lint
@@ -198,7 +211,8 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Run command="lando app:config:set services.appserver.ini.memory_limit 1G" />
       <Run command={`lando app:config:set 'services.appserver.ini["date.timezone"]' UTC`} />
       <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'" />
-      <Run command="lando app:config:set services.appserver.ini.display_errors false --type boolean" />
+      <Run command="lando app:config:set services.appserver.ini.display_errors false" />
+      <Verify command="lando app:config get services.appserver.ini.display_errors --format=json" expect={{ stdout: { regex: "\"value\":\\s*false" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"date\\.timezone\":\\s*\"UTC\",\\s*\"display_errors\":\\s*false,\\s*\"memory_limit\":\\s*\"1G\",\\s*\"error_reporting\":\\s*\"E_ALL & ~E_DEPRECATED\"" } }} />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
     </Step>
@@ -289,7 +303,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
     </Step>
     <Step name="managed-keys">
-      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.mode"]' develop`} />
+      <Verify command={`lando app:config:set 'services.appserver.ini["xdebug.mode"]' develop`} expect={{ stderr: { regex: "Saved, but the app's configuration has 1 error\\. Until you fix it, the app won't start[\\s\\S]*ini sets xdebug\\.mode, which Lando manages[\\s\\S]*Choose the mode with xdebug: " } }} />
       <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_host"]' 10.0.0.1`} />
       <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_port"]' 9000`} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.managed-key") | .path | join("/")] | join(",")'`} expectExit={1} expect={{ stdout: "services/appserver/ini/xdebug.client_host,services/appserver/ini/xdebug.client_port,services/appserver/ini/xdebug.mode\n" }} />
@@ -297,10 +311,22 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     </Step>
     <Hidden reason="With xdebug off the same keys are ordinary directives">
       <Step name="xdebug-off">
-        <Run command="lando app:config:set services.appserver.xdebug false --type boolean" />
+        <Run command="lando app:config:set services.appserver.xdebug false" />
         <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       </Step>
     </Hidden>
+  </Scenario>
+
+  <Scenario id="local-layer" render>
+    <Step name="scaffold">
+      <UseFixture name="php-ini-local" />
+    </Step>
+    <Step name="merged-by-key">
+      <Run command="lando app:config --jq .result.landofile.services.appserver.ini" />
+      <Verify command="lando app:config --jq .result.landofile.services.appserver.ini" expect={{ stdout: "{\"upload_max_filesize\":\"256M\",\"post_max_size\":\"1G\",\"date.timezone\":\"America/New_York\",\"display_errors\":true}\n" }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
 
   <Scenario id="reserved-mount" render={false} reason="A mount over the conf.d directory or the generated file is refused; a sibling file mount is fine">
@@ -382,7 +408,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
     <Step name="change-keeps-image">
       <Run command="lando exec appserver -- cp /opt/lando-built-at /app/built-at.before" />
       <Run command="lando app:config:set services.appserver.ini.error_reporting 'E_ALL & ~E_DEPRECATED'" />
-      <Run command="lando app:config:set services.appserver.ini.display_errors true --type boolean" />
+      <Run command="lando app:config:set services.appserver.ini.display_errors true" />
       <Run command="lando app:config:set services.appserver.ini.memory_limit 768M" />
       <Run command="lando restart" />
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), " ", ini_get("display_errors"), " ", var_export(error_reporting() === (E_ALL & ~E_DEPRECATED), true), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)768M 1 true\\r?\\n" } }} />

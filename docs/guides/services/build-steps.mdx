@@ -66,6 +66,8 @@ services:
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
+When the Dockerfile or a `build.artifact` step needs a token, don't pass it as a build arg, which the image's history can keep. List a secret under `build.secrets` and read it with `RUN --mount=type=secret,id=<name>` in the Dockerfile, or from `/run/secrets/<name>` in a step. [Download with a token during the build](#download-with-a-token-during-the-build) shows a step, and [Use a secret in an image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build) has a Dockerfile.
+
 ## Choose where setup work runs
 
 A `build.app` step starts after the service's own command. Lando publishes the service's routes and waits for it to be ready only after the steps finish. That suits a service that keeps running while the step's work is missing, such as a PHP or static web server.
@@ -97,7 +99,7 @@ lando start
 lando logs -s app-prepare
 ```
 
-Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job shares the service's image, mounts, environment, and user mapping. It runs as the [project user](./file-ownership.mdx) if there is one. Otherwise it uses the service's `user:` or the image's default user.
+Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job shares the service's image, mounts, environment, [secret files](../config/secret-stores.mdx#put-a-secret-in-a-file), and user mapping. It runs as the [project user](./file-ownership.mdx) if there is one. Otherwise it uses the service's `user:` or the image's default user.
 
 Set `user:` on the steps to run the job as a different user. If you set a numeric `user:`, the job uses those exact IDs, even if Lando mapped the service's user to your host IDs.
 
@@ -234,7 +236,7 @@ Two limits:
 
 ## Fetch private code
 
-An image build can't use your SSH agent or SSH keys. A `build.artifact` step that runs `git clone git@...` fails for lack of credentials, and `lando app:config:lint` rejects Compose `build.ssh`, so a Dockerfile can't use `RUN --mount=type=ssh` either. Nothing secret ends up in an image that way, and your images stay shareable between apps. You have two other ways in: let Lando fetch the repository for the image, or clone it after the service starts.
+An image build can't use your SSH agent or SSH keys. A `build.artifact` step that runs `git clone git@...` fails for lack of credentials, and `lando app:config:lint` rejects Compose `build.ssh`, so a Dockerfile can't use `RUN --mount=type=ssh` either. Nothing secret ends up in an image that way, and your images stay shareable between apps. You have three other ways in: let Lando fetch the repository for the image, give the build a token for an HTTPS download, or clone the repository after the service starts.
 
 ### Copy a repository into the image
 
@@ -268,7 +270,39 @@ The image gets the repository's files without its `.git` directory, owned by roo
 
 When the image is built again depends on `ref`. A full commit SHA is part of the build key, so changing it builds a new image, and the same commit always gives the same files. A tag or branch name is resolved only while Lando builds the image. `lando start` keeps reusing the image after the branch moves, and `lando rebuild` fetches the branch again. Lando keeps each fetched commit in its source cache under your user cache root, so a commit it has fetched before builds without network access.
 
-`sources` works only on `build.artifact` steps, including steps beside a Dockerfile build, where the files arrive after the Dockerfile's own instructions; `build.prepare` and `build.app` steps refuse it. It doesn't help a package manager inside the build reach a private registry or repository. Clone or install those after start instead.
+`sources` works only on `build.artifact` steps, including steps beside a Dockerfile build, where the files arrive after the Dockerfile's own instructions; `build.prepare` and `build.app` steps refuse it. It doesn't help a package manager inside the build reach a private registry or repository. Give the build a token for a registry that takes one, as the next section shows, or clone and install after start.
+
+### Download with a token during the build
+
+A host that takes a token over HTTPS, such as a package registry or the GitHub API, works inside an image build. Declare the token under top-level `secrets:` and list it under the service's `build.secrets`. Every `build.artifact` step then finds it at `/run/secrets/<name>` while the step runs:
+
+```yaml fixture="build-steps-https-token/.lando.yml"
+name: build-steps-https-token
+primary: app
+secrets:
+  github_token:
+    content: '${secret:GITHUB_TOKEN}'
+services:
+  app:
+    type: "node:22"
+    build:
+      secrets:
+        - github_token
+      artifact:
+        - run: 'mkdir -p /opt/tool && curl -fsSL -H "Authorization: Bearer $(cat /run/secrets/github_token)" https://api.github.com/repos/acme/tool/tarball/v1.2.0 | tar -xz -C /opt/tool --strip-components=1'
+          user: root
+```
+
+Replace `acme/tool` and the tag with a repository your token can read. With the default secret store, export the token on your host and start the app:
+
+```sh
+export LANDO_SECRET_GITHUB_TOKEN='<your-token>'
+lando start
+```
+
+The token is in a file for that step only. It doesn't reach the image, its history, or the build output. Keep it out of anything the step saves: a `git clone` with the token in the URL would write it to `.git/config` inside the image.
+
+The `lando` and `podman` providers support `build.secrets`; `docker` doesn't, so use `build.app` there. Changing the stored token doesn't rebuild the image, so run `lando rebuild` when the build needs the new one. [Use a secret in an image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build) covers Dockerfiles, npm registries, and the other rules.
 
 ### Clone after the service starts
 
@@ -504,6 +538,23 @@ expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"services\",\\s*\"app\",\\s*\"build\",\\s*\"app\",\\s*0,\\s*\"sources\"\\s*\\][^\\n]*\"suggestion\":\\s*\"Move sources to a build\\.artifact step" } }} />
     </Step>
     <Step name="cleanup-app-sources">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="https-token-in-build" render>
+    <Step name="scaffold-https-token">
+      <UseFixture name="build-steps-https-token" />
+    </Step>
+    <Step name="lint-https-token">
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="plan-https-token">
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: build-steps-https-token" } }} />
+    </Step>
+    <Step name="cleanup-https-token">
       <Cleanup />
     </Step>
   </Scenario>

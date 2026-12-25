@@ -26,7 +26,7 @@ export type ProviderErrorContext = {
 export type DockerFeatureApiVersion = "1.44" | "1.48";
 
 export interface EngineHttpRequest {
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE";
   readonly path: `/${string}`;
   readonly body?: unknown;
   /**

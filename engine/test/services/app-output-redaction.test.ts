@@ -37,7 +37,7 @@ test.each([false, true])(
           appliedPlans: [],
           provider: {
             ...TestRuntimeProvider,
-            readAppEnvironment: () => Effect.succeed(readBack ? [Redacted.make("wordpress")] : []),
+            readAppEnvironment: () => Effect.succeed(readBack ? [{ value: Redacted.make("wordpress") }] : []),
           },
         });
         return (yield* redaction.forProfile("secrets")).redactString("wordpress wordpress-seo");

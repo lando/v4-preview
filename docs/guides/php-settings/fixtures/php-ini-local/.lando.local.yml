@@ -1,0 +1,4 @@
+services:
+  appserver:
+    ini:
+      post_max_size: 1G

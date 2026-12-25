@@ -75,7 +75,8 @@ class OverlayMerge<Source> {
     if (right.origins.replaced)
       return right.origins.deleted ? this.result(right, ABSENT) : this.materialize(right);
     const rule = resolveLayerMergeRule(this.root, path);
-    if (Array.isArray(right.value) && right.value.length === 0) return this.materialize(right);
+    if ((Array.isArray(right.value) && right.value.length === 0) || rule.replacesRecord)
+      return this.materialize(right);
     if (rule.descriptor.kind === "keyed") {
       const project = (node: ValueWithOrigins<Source>) => {
         const values = rule.entries(node.value);

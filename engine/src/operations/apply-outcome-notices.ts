@@ -22,6 +22,8 @@ const replacementReason = (reason: ServiceContainerChange["reason"]): string => 
       return "because it was missing a network";
     case "host-port":
       return "because its host port was taken";
+    case "secret-file":
+      return "because the value of a secret file changed";
     case "reconcile":
     case undefined:
       return "because it was recreated on request";

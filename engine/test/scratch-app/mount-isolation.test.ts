@@ -2,7 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, type AppPlan, type BindMountPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  type BindMountPlan,
+  PortablePath,
+  type SecretFilePlan,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -71,6 +78,56 @@ test.each([
     expect(result?.fileSync).toEqual([]);
   },
 );
+
+test("cwd rebases secrets read from project files and leaves every other source alone", () => {
+  const secret = (name: string, source: SecretFilePlan["source"]): SecretFilePlan => ({
+    name,
+    target: PortablePath.make(`/run/secrets/${name}`),
+    uid: 0,
+    gid: 0,
+    mode: 0o444,
+    source,
+  });
+  const file = (path: string, extra: { readonly relativeTo?: "app" } = {}) =>
+    ({ kind: "file", path: AbsolutePath.make(path), ...extra }) as const;
+  const absolute = secret("absolute", file("/etc/token"));
+  const variable = secret("variable", { kind: "environment", variable: "TOKEN" });
+  const input: AppPlan = makeAppPlanFixture({
+    ...plan,
+    root: AbsolutePath.make("/project"),
+    services: {
+      [service.name]: makeServicePlanFixture({
+        ...service,
+        secretFiles: [
+          secret("relative", file("/project/config/token", { relativeTo: "app" })),
+          absolute,
+          variable,
+        ],
+        buildSecrets: [
+          {
+            name: "npm",
+            id: "npm",
+            uid: 0,
+            gid: 0,
+            mode: 0o444,
+            source: file("/project/.npm", { relativeTo: "app" }),
+          },
+        ],
+      }),
+    },
+    primaryService: plan.primaryService,
+  });
+
+  const rebound = rebindScratchAppMounts(input, "/cwd").services[service.name];
+  expect(rebound?.buildSecrets).toMatchObject([
+    { id: "npm", source: file("/cwd/.npm", { relativeTo: "app" }) },
+  ]);
+  expect(rebound?.secretFiles).toEqual([
+    secret("relative", file("/cwd/config/token", { relativeTo: "app" })),
+    absolute,
+    variable,
+  ]);
+});
 
 test("owned-root isolation drops lexical and symlink escapes, including missing descendants", async () => {
   // Given a scratch root with safe and escaping links.

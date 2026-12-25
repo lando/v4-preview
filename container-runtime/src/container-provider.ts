@@ -69,7 +69,7 @@ import {
 } from "./provider-assembly.ts";
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
-import { type ResolvedProviderOpsInput, readAppEnvironment } from "./runtime-provider.ts";
+import { type ResolvedProviderOpsInput, readAppEnvironment, readSecretFiles } from "./runtime-provider.ts";
 import { describeServiceCreate } from "./service-create-description.ts";
 import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
@@ -288,6 +288,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
 
   const resolvedOps = bindResolvedProviderOps(planState, {
     readAppEnvironment: (target, names) => readAppEnvironment(target, names, { api, ctx }),
+    readSecretFiles: (target, targets) => readSecretFiles(target, targets, { api, ctx }),
     ctx,
     noPlanError: appliedState.noPlanError,
     ...(lifecycle?.beforeOperation === undefined ? {} : { before: lifecycle.beforeOperation }),
@@ -386,6 +387,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 engine: (dialect.lifecycle ?? libpodLifecycleDialect).engine,
                 api,
                 sourceEnv: ctx.env,
+                buildSecrets: options.capabilities.buildSecrets,
               }),
             ),
     ),
@@ -506,6 +508,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             ...(applyOptions.resolveServiceEnvironment === undefined
               ? {}
               : { resolveServiceEnvironment: applyOptions.resolveServiceEnvironment }),
+            ...(applyOptions.resolveSecretFiles === undefined
+              ? {}
+              : { resolveSecretFiles: applyOptions.resolveSecretFiles }),
             reconcile: applyOptions.reconcile,
             onVolumeCreated: applyOptions.onVolumeCreated,
             ...(options.endpointNamespace === undefined
@@ -547,6 +552,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               ...(target.resolveServiceEnvironment === undefined
                 ? {}
                 : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
+              ...(target.resolveSecretFiles === undefined
+                ? {}
+                : { resolveSecretFiles: target.resolveSecretFiles }),
               ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
               ...(options.endpointNamespace === undefined
                 ? {}

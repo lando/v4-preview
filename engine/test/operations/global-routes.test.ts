@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { GlobalAppError, ProviderUnavailableError, ProxyApplyError, ProxyError } from "@lando/sdk/errors";
+import {
+  GlobalAppError,
+  ProviderUnavailableError,
+  ProxyApplyError,
+  ProxyError,
+  ProxySetupError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -50,8 +56,12 @@ const plan: AppPlan = makeAppPlanFixture({
 
 const makeRouter = () => ({
   ...makeTestRouterService(),
-  setup: () => Effect.die("Global publication must not set up the router"),
   prepare: () => Effect.die("Global publication must not prepare the router"),
+});
+/** For outcomes that publish nothing. */
+const makeIdleRouter = () => ({
+  ...makeRouter(),
+  setup: () => Effect.die("Only a nonempty publication may set up the router"),
 });
 
 const sibling = ServiceName.make("sibling");
@@ -95,7 +105,7 @@ describe("global route publication", () => {
     // Given a route-free app whose earlier definition may still be published.
     const removed: ReturnType<typeof routeOwnerFromPlan>[] = [];
     const router = {
-      ...makeRouter(),
+      ...makeIdleRouter(),
       applyRoutes: () => Effect.die("Route-free publication must not apply"),
       removeRoutes: (owner: AppRouteOwner) =>
         Effect.sync(() => {
@@ -128,6 +138,7 @@ describe("global route publication", () => {
           publishGlobalRoutes(
             {
               ...router,
+              setup: () => Effect.die("Must not set up the router"),
               applyRoutes: () => Effect.die("Must not overwrite"),
               removeRoutes: () => Effect.die("Must not withdraw"),
             },
@@ -167,7 +178,7 @@ describe("global route publication", () => {
     expect(outcome).toEqual({ kind: "replaced", routes: siblingPlan.routes });
   });
 
-  test("bare start publishes all routes without listing services or setting up the router", async () => {
+  test("bare start publishes all routes without listing services", async () => {
     // Given every routed service started successfully.
     const router = makeRouter();
     const provider = { list: () => Effect.die("Bare start must not list") } satisfies Pick<
@@ -234,7 +245,7 @@ describe("global route publication", () => {
     // Given disabled routing with a previously published route file.
     const removed: ReturnType<typeof routeOwnerFromPlan>[] = [];
     const router = {
-      ...makeRouter(),
+      ...makeIdleRouter(),
       removeRoutes: (owner: AppRouteOwner) =>
         Effect.sync(() => {
           removed.push(owner);
@@ -263,7 +274,7 @@ describe("global route publication", () => {
       message: "unavailable",
       remediation: "Repair routes.",
     });
-    const router = { ...makeRouter(), removeRoutes: () => Effect.fail(failure) };
+    const router = { ...makeIdleRouter(), removeRoutes: () => Effect.fail(failure) };
     // When withdrawal runs.
     const result = await Effect.runPromise(
       publishGlobalRoutes(
@@ -281,7 +292,7 @@ describe("global route publication", () => {
     // Given no started or observed routed services, behind a policy check.
     const calls: string[] = [];
     const router = {
-      ...makeRouter(),
+      ...makeIdleRouter(),
       applyRoutes: () => Effect.die("An empty selection must not apply an empty route set"),
       removeRoutes: (owner: AppRouteOwner) =>
         Effect.sync(() => {
@@ -327,7 +338,7 @@ describe("global route publication", () => {
   test.each([
     [
       "an installed router",
-      (failure: ProxyError) => ({ ...makeRouter(), removeRoutes: () => Effect.fail(failure) }),
+      (failure: ProxyError) => ({ ...makeIdleRouter(), removeRoutes: () => Effect.fail(failure) }),
     ],
     [
       "an unavailable router delegating to installed routers",
@@ -385,6 +396,27 @@ describe("global route publication", () => {
     expect(failure).toBe(error);
   });
 
+  test("a router that cannot be set up fails the command and keeps the published routes", async () => {
+    const error = new ProxySetupError({
+      proxyId: "test",
+      message: "no free port",
+      remediation: "Free a port, then retry.",
+    });
+    const failure = await Effect.runPromise(
+      publishGlobalRoutes(
+        {
+          ...makeRouter(),
+          setup: () => Effect.fail(error),
+          applyRoutes: () => Effect.die("Must not publish through a router that is not set up"),
+        },
+        { list: () => Effect.die("Must not list") },
+        plan,
+        { started: new Set([mail]), failed: new Set() },
+      ).pipe(Effect.flip),
+    );
+    expect(failure).toBe(error);
+  });
+
   test("publication propagates sibling observation failures", async () => {
     // Given the provider cannot observe a routed sibling.
     const error = new ProviderUnavailableError({
@@ -393,7 +425,7 @@ describe("global route publication", () => {
       message: "unavailable",
       remediation: "Install or start the `lando` provider and confirm it can perform `list`.",
     });
-    const router = makeRouter();
+    const router = makeIdleRouter();
     // When publication needs the sibling observation.
     const result = await Effect.runPromise(
       publishGlobalRoutes(router, { list: () => Effect.fail(error) }, plan, {
@@ -407,18 +439,23 @@ describe("global route publication", () => {
   });
 });
 
-test("saved policy is checked after sibling observation immediately before route publication", async () => {
+test("saved policy is checked after router setup, immediately before route publication", async () => {
   let admitted = true;
   const calls: string[] = [];
   const changed = new GlobalAppError({
     operation: "startup-admission",
-    message: "Policy changed during observation.",
+    message: "Policy changed during router setup.",
     remediation: "Retry with the current policy.",
   });
   const result = await Effect.runPromise(
     publishGlobalRoutes(
       {
         ...makeRouter(),
+        setup: () =>
+          Effect.sync(() => {
+            calls.push("setup");
+            admitted = false;
+          }),
         applyRoutes: () =>
           Effect.sync(() => {
             calls.push("apply");
@@ -429,7 +466,6 @@ test("saved policy is checked after sibling observation immediately before route
         list: () =>
           Effect.sync(() => {
             calls.push("list");
-            admitted = false;
             return [observation];
           }),
       },
@@ -440,7 +476,7 @@ test("saved policy is checked after sibling observation immediately before route
   );
   expect(result._tag).toBe("Failure");
   if (result._tag === "Failure") expect(result.failure).toBe(changed);
-  expect(calls).toEqual(["list"]);
+  expect(calls).toEqual(["list", "setup"]);
 });
 
 test("changed policy also prevents stale empty-plan route withdrawal", async () => {
@@ -453,7 +489,7 @@ test("changed policy also prevents stale empty-plan route withdrawal", async () 
   const result = await Effect.runPromise(
     publishGlobalRoutes(
       {
-        ...makeRouter(),
+        ...makeIdleRouter(),
         removeRoutes: () =>
           Effect.sync(() => {
             removed = true;
@@ -484,7 +520,7 @@ test("route publication excludes policy changes during withdrawal and receipt re
   const result = await Effect.runPromise(
     publishGlobalRoutes(
       {
-        ...makeRouter(),
+        ...makeIdleRouter(),
         removeRoutes: () => attemptDisable("withdrawal"),
       },
       { list: () => Effect.die("Empty publication must not list") },
