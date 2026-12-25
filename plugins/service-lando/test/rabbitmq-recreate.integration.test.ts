@@ -79,13 +79,15 @@ describe("RabbitMQ data across container recreation", () => {
               identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root), dataName: slug },
             };
             yield* bringDown(plan, { api: app.api });
-            yield* Effect.acquireRelease(bringUp(renamed, { api: app.api }), () =>
+            // Not `acquireRelease`: its release never runs when bring-up fails partway.
+            yield* Effect.addFinalizer(() =>
               Effect.orDie(
                 bringDown(renamed, { api: app.api, volumes: true }).pipe(
                   Effect.provide(makeTestStateStore().layer),
                 ),
               ),
             );
+            yield* bringUp(renamed, { api: app.api });
             const renamedApp: LiveApp = {
               plan: renamed,
               api: app.api,

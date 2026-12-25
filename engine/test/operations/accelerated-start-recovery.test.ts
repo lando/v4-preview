@@ -167,6 +167,7 @@ test("retained destroy drains before session and target disposal", async () => {
   await Effect.runPromise(destroyApp({}, target).pipe(Effect.provide(harness.layer)));
   expect(harness.calls).toEqual([
     "quiesce-retained",
+    "prepare",
     "drain",
     "dispose",
     "dispose-targets",

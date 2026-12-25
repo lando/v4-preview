@@ -7,6 +7,7 @@ import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
 } from "@lando/engine/plugins/contribution-graph";
+import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { RedactionService } from "@lando/redaction/service";
 import { Effect, Exit } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
@@ -69,7 +70,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const { context } = options;
     const operation =
-      context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context));
+      context === undefined
+        ? effect
+        : effect.pipe(
+            Effect.provideService(CliInvocation, context),
+            Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
+          );
     const exit = await Effect.runPromiseExit(interruptOnAbort(operation, signal));
     if (Exit.isFailure(exit)) throw exit.cause;
     return exit.value;

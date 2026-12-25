@@ -1,4 +1,9 @@
-import { secretFileRedaction } from "@lando/redaction/delivered-secrets";
+import {
+  type SecretFileRedaction,
+  referenceText,
+  secretFileRedaction,
+  storeTextRedaction,
+} from "@lando/redaction/delivered-secrets";
 import { RedactionService } from "@lando/redaction/service";
 import { EnvironmentValueResolutionError } from "@lando/sdk/errors";
 import {
@@ -27,12 +32,18 @@ export const layer = Layer.effect(
     const redaction = yield* RedactionService;
     return EnvironmentValueResolver.of({
       openSession: Effect.fn("EnvironmentValueResolver.openSession")(function* () {
+        const register = Effect.fnUntraced(function* ({ substring, wholeToken }: SecretFileRedaction) {
+          yield* redaction.registerValues(substring);
+          yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+        });
+        // A container that is given these can print them before any container exists to read them back from.
         const references = yield* Cache.make({
           capacity: Number.POSITIVE_INFINITY,
           lookup: (reference: string) =>
-            store
-              .get(reference)
-              .pipe(Effect.tap((raw) => redaction.registerValues([raw, encodeUriComponent(raw)]))),
+            store.get(reference).pipe(
+              Effect.tap((raw) => redaction.registerValues([raw, encodeUriComponent(raw)])),
+              Effect.tap((raw) => register(referenceText(raw))),
+            ),
         });
         yield* Effect.addFinalizer(() => Cache.invalidateAll(references));
         const renderBoundText = Effect.fnUntraced(function* (value: BoundText) {
@@ -72,9 +83,7 @@ export const layer = Layer.effect(
         ) {
           const content = yield* secretFileContent(plan, secret);
           if (content.byteLength > SECRET_FILE_MAX_BYTES) return yield* secretFileTooLarge(secret.name);
-          const { substring, wholeToken } = secretFileRedaction(secret.source, content);
-          yield* redaction.registerValues(substring);
-          yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+          yield* register(secretFileRedaction(secret.source, content));
           return Redacted.make(content);
         });
         return {
@@ -93,6 +102,7 @@ export const layer = Layer.effect(
                   case "BoundText":
                     text = yield* renderBoundText(value);
                     yield* redaction.registerValues([text]);
+                    yield* register(storeTextRedaction(value, text));
                     break;
                   case "RouteText":
                     return yield* new EnvironmentValueResolutionError({

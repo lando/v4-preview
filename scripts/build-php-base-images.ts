@@ -10,7 +10,7 @@ import { PHP_COMPOSER_PHAR } from "../plugins/service-lando/src/services/php-com
 import {
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
-  PHP_COMPOSER_COMMAND,
+  phpComposerCommand,
   phpPrerequisitesCommand,
 } from "../plugins/service-lando/src/services/php-prerequisites.ts";
 
@@ -31,7 +31,7 @@ LABEL org.lando.php.extensions="${PHP_COMMON_EXTENSIONS.join(",")}" \\
 
 RUN ${phpPrerequisitesCommand(version)}
 ADD --checksum=sha256:${PHP_COMPOSER.sha256} --chmod=0755 ${PHP_COMPOSER.url} ${PHP_COMPOSER_PHAR}
-RUN ${JSON.stringify(PHP_COMPOSER_COMMAND)}
+RUN ${JSON.stringify(phpComposerCommand(version))}
 `;
 
 const main = async (): Promise<void> => {

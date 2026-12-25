@@ -96,6 +96,36 @@ const ownershipRefusal = (plan: AppPlanBase, observation: ServiceRuntimeInfo) =>
 };
 
 /**
+ * The containers of services the plan no longer names, or a refusal when the labels of one do not
+ * prove that it belongs to this app. Only reads.
+ */
+export const removedServiceContainers = Effect.fnUntraced(function* <E, R>(
+  plan: AppPlanBase,
+  observations: ReadonlyArray<ServiceRuntimeInfo>,
+  adoptionReceipts: Effect.Effect<readonly AdoptionReceipt[], E, R>,
+) {
+  const desired = new Set(Object.values(plan.services).map((service) => String(service.name)));
+  const appRoot = planAppIdentity(plan).appRoot;
+  const candidates = observations
+    .filter(
+      (observation) =>
+        // A service still in the applied record whose container is already gone has nothing to
+        // remove; the complete apply drops it from the record.
+        observation.containerId !== undefined &&
+        observation.app === plan.id &&
+        observation.appRoot === appRoot &&
+        !desired.has(String(observation.service)) &&
+        observation.labels?.[ROLE_LABEL] === undefined,
+    )
+    .sort((left, right) => String(left.service).localeCompare(String(right.service)));
+  if (candidates.length === 0) return candidates;
+  const receipts = plan.identity?.dataRoot === undefined ? [] : yield* adoptionReceipts;
+  const foreign = candidates.find((observation) => !ownsServiceContainer(plan, observation, receipts));
+  if (foreign !== undefined) return yield* Effect.fail(ownershipRefusal(plan, foreign));
+  return candidates;
+});
+
+/**
  * Removes service containers this app owns that its desired plan no longer names.
  *
  * Runs only for whole-app starts. The caller passes the app's pre-apply observations, so start
@@ -124,26 +154,8 @@ export const convergeRemovedServices = Effect.fn("AppOperation.convergeRemovedSe
   ProviderError | EventError | AdmissionE | ReceiptError,
   AdmissionR | EventService
 > {
-  const desired = new Set(Object.values(plan.services).map((service) => String(service.name)));
-  const appRoot = planAppIdentity(plan).appRoot;
-  const observations = execution.observations;
-  const candidates = observations
-    .filter(
-      (observation) =>
-        // A service still in the applied record whose container is already gone has nothing to
-        // remove; the complete apply drops it from the record.
-        observation.containerId !== undefined &&
-        observation.app === plan.id &&
-        observation.appRoot === appRoot &&
-        !desired.has(String(observation.service)) &&
-        observation.labels?.[ROLE_LABEL] === undefined,
-    )
-    .sort((left, right) => String(left.service).localeCompare(String(right.service)));
+  const candidates = yield* removedServiceContainers(plan, execution.observations, execution.receipts);
   if (candidates.length === 0) return [];
-
-  const receipts = plan.identity?.dataRoot === undefined ? [] : yield* execution.receipts;
-  const foreign = candidates.find((observation) => !ownsServiceContainer(plan, observation, receipts));
-  if (foreign !== undefined) return yield* Effect.fail(ownershipRefusal(plan, foreign));
 
   yield* execution.verifyAdmission;
 

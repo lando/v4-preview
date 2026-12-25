@@ -216,17 +216,17 @@ test("derives relative ignores from every mount beneath the bind target", () => 
     "node_modules",
     "tmp",
     "public/uploads",
-    ".cache",
-    "logs",
-    "scratch",
-    "vendor",
-    "config",
+    "/.cache",
+    "/logs",
+    "/scratch",
+    "/vendor",
+    "/config",
     ".git",
   ]);
 });
 
-test("matches exclude policy when a volume overlay owns the same subtree", () => {
-  // Given equivalent ownership expressed as an exclude or a volume under the app target.
+test("a mount leaves out its own path, and an exclude the same name at every depth", () => {
+  // Given the same directory expressed as an exclude or a volume under the app target.
   const excludedBind = appBind(["node_modules"]);
   const storedBind = appBind();
   const excluded = { mounts: [excludedBind] };
@@ -236,10 +236,27 @@ test("matches exclude policy when a volume overlay owns the same subtree", () =>
       { type: "volume", store: "nm", target: "/app/node_modules", readOnly: false },
     ]),
   };
-  // When deriving both lists.
-  const ignores = bindSyncIgnores(stored, storedBind);
-  // Then both produce the same sync behavior.
-  expect(ignores).toEqual(bindSyncIgnores(excluded, excludedBind));
+  // When deriving both lists, then only the mount's name is anchored to the root.
+  expect(bindSyncIgnores(excluded, excludedBind)).toEqual(["node_modules", ".git"]);
+  expect(bindSyncIgnores(stored, storedBind)).toEqual(["/node_modules", ".git"]);
+  // An exclude and its own shadow volume are one entry, which keeps the exclude's depth.
+  const shadowed = { mounts: [excludedBind, ...stored.mounts.slice(1)] };
+  expect(bindSyncIgnores(shadowed, excludedBind)).toEqual(["node_modules", ".git"]);
+});
+
+test.each([
+  { included: true, expected: ["/.git"] },
+  { included: false, expected: [".git"] },
+])("a file mounted at .git with Git included=$included ignores $expected", ({ included, expected }) => {
+  const bind = appBind([], included ? [".git"] : []);
+  const gitFile = Schema.decodeUnknownSync(MountPlan)({
+    type: "inline",
+    target: "/app/.git",
+    content: "gitdir: /mnt/c/repo/.git/worktrees/app\n",
+    mode: 0o444,
+    readOnly: true,
+  });
+  expect(bindSyncIgnores({ mounts: [bind, gitFile] }, bind)).toEqual(expected);
 });
 
 test.each([false, true])("syncs Git only when explicitly included (%s)", (included) => {

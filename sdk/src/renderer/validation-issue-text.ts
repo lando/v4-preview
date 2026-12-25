@@ -115,37 +115,47 @@ const describe = (error: Readonly<Record<string, unknown>>, redact: Redact): Fai
     : [];
   const failureLines: string[] = [];
   const issueLines = [...ownIssues];
-  if (Array.isArray(error.failures)) {
-    for (const value of error.failures) {
-      const member = fields(value);
-      if (typeof member._tag !== "string" || typeof member.message !== "string") continue;
-      const nested = describe(member, redact);
-      const location = fields(member.source);
-      const path =
-        issuePathText(member.path) ??
-        issuePathText(member.sourcePath) ??
-        issuePathText(location.path) ??
-        (typeof member.configPath === "string" ? member.configPath : undefined);
-      const line = `${path ? `${redact(path)}: ` : ""}${nested.headline}`;
-      failureLines.push(line);
-      const file = location.file ?? member.file ?? member.filePath ?? member.sourceFile ?? member.sourcePath;
-      const row = location.line ?? member.line;
-      const column = location.column ?? member.column;
-      const layer = location.layer ?? member.layer;
-      if (typeof file === "string") {
-        const position = `${redact(file)}${typeof row === "number" ? `:${row}${typeof column === "number" ? `:${column}` : ""}` : ""}`;
-        failureLines.push(`  at ${position}${typeof layer === "string" ? ` (${redact(layer)} layer)` : ""}`);
-      }
-      issueLines.push(...nested.issueLines);
-      failureLines.push(...nested.ownIssueLines.map((issue) => `  ${issue}`), ...nested.failureLines);
-      if (typeof member.outputTail === "string" && member.outputTail.length > 0)
-        failureLines.push(
-          ...redact(member.outputTail)
-            .split("\n")
-            .map((line) => `  ${line}`),
-        );
-      if (typeof member.remediation === "string") failureLines.push(`  ↳ ${redact(member.remediation)}`);
+  const wrapped = fields(error.cause).failures;
+  // An error that wraps a list of missing secrets still has to name them.
+  const failures = Array.isArray(error.failures)
+    ? error.failures
+    : Array.isArray(wrapped)
+      ? wrapped.filter((value) => Array.isArray(fields(value).services))
+      : [];
+  for (const value of failures) {
+    const member = fields(value);
+    if (typeof member._tag !== "string" || typeof member.message !== "string") continue;
+    const nested = describe(member, redact);
+    if (Array.isArray(member.services) && typeof member.remediation === "string") {
+      const services = member.services.filter((name) => typeof name === "string").join(", ");
+      failureLines.push(`${redact(services)}: ${nested.headline} ${redact(member.remediation)}`);
+      continue;
     }
+    const location = fields(member.source);
+    const path =
+      issuePathText(member.path) ??
+      issuePathText(member.sourcePath) ??
+      issuePathText(location.path) ??
+      (typeof member.configPath === "string" ? member.configPath : undefined);
+    const line = `${path ? `${redact(path)}: ` : ""}${nested.headline}`;
+    failureLines.push(line);
+    const file = location.file ?? member.file ?? member.filePath ?? member.sourceFile ?? member.sourcePath;
+    const row = location.line ?? member.line;
+    const column = location.column ?? member.column;
+    const layer = location.layer ?? member.layer;
+    if (typeof file === "string") {
+      const position = `${redact(file)}${typeof row === "number" ? `:${row}${typeof column === "number" ? `:${column}` : ""}` : ""}`;
+      failureLines.push(`  at ${position}${typeof layer === "string" ? ` (${redact(layer)} layer)` : ""}`);
+    }
+    issueLines.push(...nested.issueLines);
+    failureLines.push(...nested.ownIssueLines.map((issue) => `  ${issue}`), ...nested.failureLines);
+    if (typeof member.outputTail === "string" && member.outputTail.length > 0)
+      failureLines.push(
+        ...redact(member.outputTail)
+          .split("\n")
+          .map((line) => `  ${line}`),
+      );
+    if (typeof member.remediation === "string") failureLines.push(`  ↳ ${redact(member.remediation)}`);
   }
   return {
     headline,

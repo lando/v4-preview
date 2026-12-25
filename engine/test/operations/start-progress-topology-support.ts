@@ -29,6 +29,7 @@ import {
   EventService,
   type FileSyncEngine,
   LandofileService,
+  type ProviderError,
   RouterService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -135,7 +136,7 @@ export const makeHarness = (
     readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
     readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
-    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderUnavailableError>;
+    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderError>;
     /** Container-level outcome a fake apply reports; absent means the provider cannot report one. */
     readonly applyOutcome?: (
       plan: AppPlan,

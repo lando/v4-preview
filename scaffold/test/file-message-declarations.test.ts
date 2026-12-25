@@ -28,9 +28,9 @@ describe("file and message declaration compilation", () => {
   test("keeps mixed declaration order and defaults only an omitted directory", () => {
     const declarations = [
       { message: "Before" },
-      { files: {}, id: "base", group: "project" },
+      { files: {}, id: "base" },
       { message: "{{ values.summary }}", when: "answers.verbose" },
-      { files: { directory: "extras" }, id: "extra", when: "answers.extra", group: "project" },
+      { files: { directory: "extras" }, id: "extra", when: "answers.extra" },
       { message: "After" },
     ] as const;
     expect(compile(declarations, true)).toEqual([

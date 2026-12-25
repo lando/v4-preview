@@ -28,9 +28,9 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   bedrock: { name: "bedrock-canon", extras: { php: "8.3", redis: "true", cron: "true" } },
   laravel: {
     name: "laravel-canon",
-    extras: { php: "8.3", database: "postgres:16", worker: "true", scheduler: "true" },
+    extras: { php: "8.3", database: "postgres:16", redis: "true", worker: "true", scheduler: "true" },
   },
-  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16" } },
+  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16", redis: "true" } },
   lamp: { name: "lamp-canon", extras: { php: "8.3" } },
   lemp: { name: "lemp-canon", extras: { php: "8.3" } },
   "node-api": {
@@ -411,7 +411,7 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
                 expect(
                   Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
                 ).toEqual([]);
-                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
                 continue;
               }
               // The password stays a runtime binding; every other DB_* name lives in .env.

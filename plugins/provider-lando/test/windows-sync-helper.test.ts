@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createHash, randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   type WindowsSyncHelperSpec,
   ensureWindowsSyncHelper,
@@ -44,7 +43,7 @@ const makeFakeApi = () => {
   };
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
-    AbsolutePath.make(join(tmpdir(), `lando-sync-helper-${randomUUID()}`)),
+    AbsolutePath.make(makeProcessTestDir("lando-sync-helper-")),
     ownerOnlyFileAccess,
   );
   const response = (status: number, body: unknown = {}): EngineHttpResponse => ({

@@ -2,6 +2,7 @@ import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { StateStoreShape, StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Context, Effect, Schema } from "effect";
+import { ScratchForkApproval, forkCovers } from "./scratch-fork.ts";
 
 export const HOST_APPROVAL_VERSION = 1;
 
@@ -97,25 +98,37 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
           return { _tag: "Set", value: [...entries, ...written], result: written };
         }),
     );
+  const forkAnswers = (canonicalRoot: string) =>
+    Effect.map(ScratchForkApproval, (fork) =>
+      fork !== undefined && forkCovers(fork, canonicalRoot) ? fork.answered : undefined,
+    );
+  const answerKey = ({ canonicalRoot, scope, digest }: Approval) =>
+    JSON.stringify([canonicalRoot, scope, digest]);
   return {
-    has: ({ canonicalRoot, scope, digest }: Approval) =>
-      Effect.flatMap(PendingProjectApprovals, (pending) => {
-        const approval = { canonicalRoot, scope, digest };
-        if (pending?.entries.some((entry) => same(entry, approval))) return Effect.succeed(true);
-        return Effect.map(bucket.get, (entries) => entries?.some((entry) => same(entry, approval)) ?? false);
-      }),
-    approve: <E = never>(approval: Approval, verify?: Effect.Effect<void, E>) =>
-      Effect.flatMap(PendingProjectApprovals, (pending) => {
-        if (pending === undefined) return change(approval.canonicalRoot, approval, verify);
-        return Effect.sync(() => {
-          const prior = pending.entries.findIndex(
-            (entry) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
-          );
-          if (prior < 0) pending.entries.push(approval);
-          else pending.entries[prior] = approval;
-          return false;
-        });
-      }),
+    has: Effect.fnUntraced(function* ({ canonicalRoot, scope, digest }: Approval) {
+      const approval = { canonicalRoot, scope, digest };
+      if ((yield* forkAnswers(canonicalRoot))?.has(answerKey(approval))) return true;
+      const pending = yield* PendingProjectApprovals;
+      if (pending?.entries.some((entry) => same(entry, approval))) return true;
+      return (yield* bucket.get)?.some((entry) => same(entry, approval)) ?? false;
+    }),
+    /** Whether the approval was written now. An answer for a scratch fork never is. */
+    approve: Effect.fnUntraced(function* <E = never>(approval: Approval, verify?: Effect.Effect<void, E>) {
+      const answered = yield* forkAnswers(approval.canonicalRoot);
+      if (answered !== undefined) {
+        if (verify !== undefined) yield* verify;
+        answered.add(answerKey(approval));
+        return false;
+      }
+      const pending = yield* PendingProjectApprovals;
+      if (pending === undefined) return yield* change(approval.canonicalRoot, approval, verify);
+      const prior = pending.entries.findIndex(
+        (entry) => entry.canonicalRoot === approval.canonicalRoot && entry.scope === approval.scope,
+      );
+      if (prior < 0) pending.entries.push(approval);
+      else pending.entries[prior] = approval;
+      return false;
+    }),
     commit,
     revoke: <E = never>(canonicalRoot: string, verify?: Effect.Effect<void, E>) =>
       change(canonicalRoot, "revoke", verify),

@@ -32,14 +32,14 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 
 import { execApp } from "../../src/operations/exec.ts";
 import { followLogsForPlan } from "../../src/operations/logs.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
 import { HOST_PROXY_WORKER_PROTOCOL_VERSION } from "../../src/subsystems/host-proxy/worker-records.ts";
 import { workerStatePath } from "../../src/subsystems/host-proxy/worker-state-file.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 
 const password = "lando-1bd5b0ac12d8296a";
 const slashPassword = "s3cr/et-pa55word";
@@ -81,8 +81,7 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
 });
 const provider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
-  readAppEnvironment: () =>
-    Effect.succeed([{ value: Redacted.make(password) }, { value: Redacted.make(slashPassword) }]),
+  readContainerSecrets: () => Effect.succeed(containerHolding([password, slashPassword])),
   execStream: () =>
     Stream.fromIterable<ExecChunk>([
       { kind: "stdout", chunk: new TextEncoder().encode(bareLine.slice(0, 8)) },
@@ -148,7 +147,7 @@ describe("live plan-secret redaction", () => {
       );
       const workerProvider = {
         ...provider,
-        readAppEnvironment: () => Effect.succeed([]),
+        readContainerSecrets: () => Effect.succeed([]),
         execStream: () =>
           Stream.make(
             { kind: "stdout" as const, chunk: new TextEncoder().encode(`${token}\n`) },
@@ -193,12 +192,12 @@ describe("live plan-secret redaction", () => {
     const { io, layer } = makeSink();
     const failure = new ProviderUnavailableError({
       providerId: provider.id,
-      operation: "readAppEnvironment",
+      operation: "readContainerSecrets",
       message: "Read denied.",
       remediation:
-        "Install or start the selected runtime provider and confirm it can perform `readAppEnvironment`.",
+        "Install or start the selected runtime provider and confirm it can perform `readContainerSecrets`.",
     });
-    const failedProvider = { ...provider, readAppEnvironment: () => Effect.fail(failure) };
+    const failedProvider = { ...provider, readContainerSecrets: () => Effect.fail(failure) };
     const result = await Effect.runPromise(
       Effect.result(
         followLogsForPlan(plan).pipe(
@@ -219,7 +218,7 @@ describe("live plan-secret redaction", () => {
     );
     expect(result).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
+      failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
     });
     expect(io.stdout() + io.stderr()).toBe("");
   });

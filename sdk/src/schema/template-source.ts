@@ -128,7 +128,6 @@ const TemplateLandoStepSource = Schema.Struct({
   id: Schema.optionalKey(identifier.annotate({ description: "Step identifier." })),
   lando: Schema.Literal(true).annotate({ description: "Apply the template's Lando configuration." }),
   when: templateFileStepFields.when,
-  group: templateFileStepFields.group,
 });
 
 const TemplateApplicationStepSource = Schema.Struct({
@@ -153,7 +152,6 @@ const TemplateApplicationStepSource = Schema.Struct({
     identifier.annotate({ description: "Distinct instance name for this application of the template." }),
   ),
   when: templateFileStepFields.when,
-  group: templateFileStepFields.group,
 }).annotate({
   identifier: "TemplateApplicationStepSource",
   description: "Application of a bundled or local template within a local template.",

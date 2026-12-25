@@ -25,6 +25,7 @@ import {
   isSuccessStatus,
 } from "../engine-api.ts";
 import { missingApi, missingService, parseEngineJson, serviceNotRunning } from "../engine-errors.ts";
+import { isEngineSilent } from "../engine-liveness.ts";
 import { observeExecTarget } from "../exec-refusal.ts";
 import { serviceContainerName } from "../plan.ts";
 import { httpResponseDetails, redactDetails, redactorFor } from "../redact.ts";
@@ -306,6 +307,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
   // Begin inspecting only after /start has returned its response headers.
   yield* Effect.promise(() => responseStarted);
   const last = yield* Ref.make<ExecPollOutcome>("running");
+  const wasSilent = yield* Ref.make(false);
   yield* runProbe(
     {
       id: "podman-exec-completion",
@@ -330,7 +332,16 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
             return inspection satisfies never;
         }
       }),
-      Effect.catch((error) => Effect.succeed({ error } as const)),
+      Effect.tap(() => Ref.set(wasSilent, false)),
+      // The attached command may still be running on an engine that is only stalled, so one silent
+      // poll is asked again and only a second in a row ends the exec.
+      Effect.catch((error) =>
+        isEngineSilent(error)
+          ? Ref.getAndSet(wasSilent, true).pipe(
+              Effect.map((again): ExecPollOutcome => (again ? { error } : "running")),
+            )
+          : Effect.succeed({ error } as const),
+      ),
       Effect.tap((outcome) => Ref.set(last, outcome)),
     ),
   ).pipe(

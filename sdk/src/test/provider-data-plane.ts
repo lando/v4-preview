@@ -29,12 +29,11 @@ import {
   type VolumeSnapshotRef,
   planDataId,
 } from "../schema/index.ts";
-import { isSecretEnvName } from "../secrets/index.ts";
 import type {
-  AppEnvironmentValue,
   AppSelector,
   ExecChunk,
   LogChunk,
+  ProviderArtifactRef,
   ResolvedSecretFile,
   RuntimeProviderShape,
 } from "../services/index.ts";
@@ -580,6 +579,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
   >();
   const testServicePathBytes = new Map<string, Uint8Array>();
   const testArtifactBytes = new Map<string, Uint8Array>();
+  // Images the runtime has: pulled, or used by an applied container.
+  const testImages = new Map<string, ProviderArtifactRef>();
   const testBuiltArtifacts = new Map<string, Readonly<Record<string, string>>>();
   let testArtifactImportCount = 0;
   // Variable names whose values a reference supplied, as the real providers' creation label records.
@@ -617,12 +618,24 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }),
     pullArtifact: (spec) => {
       const digest = spec.ref.includes("@") ? spec.ref.slice(spec.ref.lastIndexOf("@") + 1) : undefined;
-      return Effect.succeed({
+      const image = {
         providerId: TEST_PROVIDER_ID,
         ref: spec.ref,
         ...(digest === undefined ? {} : { digest }),
+      };
+      return Effect.sync(() => {
+        testImages.set(spec.ref, image);
+        return image;
       });
     },
+    findArtifact: (ref) =>
+      Effect.sync(
+        () =>
+          testImages.get(ref) ??
+          (testBuiltArtifacts.has(ref) || testArtifactBytes.has(ref)
+            ? { providerId: TEST_PROVIDER_ID, ref }
+            : undefined),
+      ),
     listArtifacts: (selector) =>
       Effect.sync(() =>
         [...testBuiltArtifacts.entries()]
@@ -635,7 +648,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       Effect.sync(() => {
         const built = testBuiltArtifacts.delete(ref.ref);
         const imported = testArtifactBytes.delete(ref.ref);
-        return built || imported ? { kind: "removed" as const } : { kind: "absent" as const };
+        const pulled = testImages.delete(ref.ref);
+        return built || imported || pulled ? { kind: "removed" as const } : { kind: "absent" as const };
       }),
 
     apply: (plan, options) =>
@@ -676,6 +690,9 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
             testSecretFiles.set(plan.id, new Map(services.map(([name, , files]) => [name, files] as const)));
             testAppliedEnvironments.set(plan.id, resolved);
             for (const service of Object.values(plan.services)) {
+              const { artifact } = service;
+              if (artifact?.kind === "ref" && !testImages.has(artifact.ref))
+                testImages.set(artifact.ref, { providerId: TEST_PROVIDER_ID, ref: artifact.ref });
               testSecretNames.set(
                 `${plan.id}:${service.name}`,
                 new Set(
@@ -722,52 +739,26 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         }),
       ),
 
-    readAppEnvironment: (target, names) =>
-      Effect.gen(function* () {
-        const observed = yield* containers.list({ app: target.app });
-        const applied = testAppliedEnvironments.get(target.app);
-        const values = new Set<string>();
-        const requested: AppEnvironmentValue[] = [];
-        if (target.containerId !== undefined) {
-          const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
-          if (service === undefined) return [];
-          const secretNames = testSecretNames.get(`${target.app}:${service}`);
-          for (const [name, value] of Object.entries(applied?.get(service) ?? {})) {
-            if (
-              value.length > 0 &&
-              (secretNames?.has(name) || (isSecretEnvName(name) && !target.knownLiterals?.has(value)))
-            )
-              values.add(value);
-          }
-          return [...values].map((value) => ({ value: Redacted.make(value) }));
-        }
-        for (const [service, keys] of Object.entries(names)) {
-          if (!observed.some((container) => container.service === service)) continue;
-          const environment = applied?.get(service);
-          for (const key of keys) {
-            const value = environment?.[key];
-            if (value !== undefined && value.length > 0)
-              requested.push({ value: Redacted.make(value), variable: { service, name: key } });
-          }
-        }
-        return requested;
-      }),
-    readSecretFiles: Effect.fnUntraced(function* (target, targets) {
-      if (target.containerId !== undefined) {
-        const observed = yield* containers.list({ app: target.app });
-        const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
-        if (service === undefined) return [];
-        return (testSecretFiles.get(target.app)?.get(service) ?? []).map((file) => ({
-          service,
-          target: file.target,
-          content: file.content,
+    readContainerSecrets: Effect.fnUntraced(function* (target, { services, containerIds = [] }) {
+      const observed = yield* containers.list({ app: target.app });
+      return observed.flatMap(({ containerId, service }) => {
+        const secretVariables = [...(testSecretNames.get(`${target.app}:${service}`) ?? [])];
+        const files = (testSecretFiles.get(target.app)?.get(service) ?? []).map(({ target, content }) => ({
+          target,
+          content,
         }));
-      }
-      return Object.entries(targets).flatMap(([service, paths]) =>
-        (testSecretFiles.get(target.app)?.get(service) ?? []).flatMap((file) =>
-          paths.includes(file.target) ? [{ service, target: file.target, content: file.content }] : [],
-        ),
-      );
+        const read =
+          services.includes(service) || secretVariables.length > 0 || files.length > 0
+            ? containerId
+            : containerIds.find((id) => id === containerId);
+        if (read === undefined) return [];
+        const environment = Object.fromEntries(
+          Object.entries(testAppliedEnvironments.get(target.app)?.get(service) ?? {})
+            .filter(([, value]) => value.length > 0)
+            .map(([name, value]) => [name, Redacted.make(value)] as const),
+        );
+        return [{ containerId: read, service, environment, secretVariables, imageDefaults: [], files }];
+      });
     }),
     exec: (target, command) =>
       Effect.scoped(

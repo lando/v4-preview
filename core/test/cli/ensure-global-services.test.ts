@@ -11,6 +11,7 @@ import {
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit } from "effect";
 import { type Harness, makeHarness } from "../_support/ensure-global-harness.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 
 const providerId = ProviderId.make("docker");
 
@@ -95,6 +96,7 @@ describe("ensureGlobalServicesRunning", () => {
       });
       expect(harness.applyCalls[0]?.plan.services[ServiceName.make("traefik")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(harness.operations).toEqual(["build", "apply"]);

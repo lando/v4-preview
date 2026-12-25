@@ -173,6 +173,7 @@ const expectedCatalogRows = [
   ],
   ["config-lint-rule-reference", "derived", "build-config-lint-rule-reference.ts", "repo"],
   ["warning-code-reference", "derived", "build-warning-code-reference.ts", "repo"],
+  ["php-extension-reference", "derived", "build-php-extension-reference.ts", "repo"],
   ["opentui-native-stubs", "derived", "build-opentui-native-stubs.ts", "repo"],
   ["php-base-images", "derived", "build-php-base-images.ts", "repo"],
 ] as const;

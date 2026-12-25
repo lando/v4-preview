@@ -63,7 +63,8 @@ export interface SshSidecarReadiness {
   readonly detail?: string;
 }
 
-const inspectSshAgent = Effect.gen(function* () {
+/** The sidecar's running container, or the state that says why there is none. Runs no command in it. */
+const observeSshAgent = Effect.gen(function* () {
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry))
     return { state: "stopped" as const, detail: "Runtime provider registry is unavailable." };
@@ -92,6 +93,13 @@ const inspectSshAgent = Effect.gen(function* () {
       state: service.status === "restarting" ? ("starting" as const) : ("stopped" as const),
       detail: `SSH agent sidecar container status: ${service.status}${service.exitCode === undefined ? "" : `; container exit code: ${service.exitCode}`}.`,
     };
+  return { state: "running" as const, plan, provider, target };
+});
+
+const inspectSshAgent = Effect.gen(function* () {
+  const observed = yield* observeSshAgent;
+  if (observed.state !== "running") return observed;
+  const { plan, provider, target } = observed;
   const probe = plan.services[target.service]?.readiness;
   if (probe?.kind !== "command" || probe.executionTarget === "host" || probe.command === undefined)
     return {
@@ -110,6 +118,11 @@ const inspectSshAgent = Effect.gen(function* () {
         detail: `SSH readiness command exited with code ${result.exitCode}.${result.stderr ? ` ${result.stderr}` : ""}`,
       };
 });
+
+/** Whether the sidecar's container runs. It may still not answer; only `runtimeSshAgentCheck` asks it. */
+export const runtimeSshAgentRunning = withDeadline(observeSshAgent, "5 seconds").pipe(
+  Effect.map((observed) => observed._tag === "Completed" && observed.value.state === "running"),
+);
 
 export const runtimeSshAgentCheck = withDeadline(inspectSshAgent, "5 seconds").pipe(
   Effect.map(

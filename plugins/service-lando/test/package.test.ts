@@ -67,6 +67,7 @@ const expectedServiceTypes = [
   "varnish",
   "varnish:6",
   "varnish:7",
+  "xhgui",
 ];
 
 describe("@lando/service-lando package", () => {
