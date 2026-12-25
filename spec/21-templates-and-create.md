@@ -27,7 +27,6 @@ Rules that hold for every template, whatever its source:
 - Nothing a template ships executes on the host. Scripts and commands run in containers (§23.8). Host effects happen only through Lando's own commands (§23.7) and through plugin code the user has trusted (§23.14).
 - Lando never overwrites a file that existed before the run (§23.6).
 - Every question is answerable without a terminal (§23.5), and the plan is computable without running anything (§23.12).
-- An interrupted run never leaves its destination blocked: running the command again finishes the project, or starts over in an empty folder (§23.12).
 
 The private `@lando/scaffold` package owns the pure parts shared by recipes and templates: manifest compilation, question resolution, file planning, and rendering plans. `@lando/sdk` owns the published schemas, errors, and events. The engine owns the operation that runs a plan. Core owns the CLI. Recipe code moves out of core into that package; core keeps no second copy.
 
@@ -165,7 +164,7 @@ Recipe support files use the same renderer (§8.8.2).
 
 ### 23.7 Steps
 
-`steps` is an ordered list. Every step has an optional `id`, `when`, and `group`, and exactly one kind key.
+`steps` is an ordered list. Every step has an optional `id` and `when`, and exactly one kind key.
 
 | Kind | Contract |
 |---|---|
@@ -187,7 +186,6 @@ Recipe support files use the same renderer (§8.8.2).
     - id: base
       files: {}
     - id: extras
-      group: project
       when: answers.extra
       files:
         directory: extras
@@ -318,13 +316,7 @@ An `--add` plan for a Git or reviewed-index source always carries `existing-proj
 11. Execute the steps.
 12. Release the lock and return the result.
 
-**Interrupted creates.** Steps work on the real destination. A new project's files are published as one coordinated file batch (§12.4.1) under the app mutation lock on the destination, and a create never replaces a file. A run that fails before its first file lands leaves nothing behind. When a run is interrupted after that, the next `lando create` into the same destination settles it:
-
-- A missing or empty destination starts over. The interrupted batch has nothing left to finish, so it is discarded without comparing plans.
-- When the destination holds that batch's files and the new plan has the same paths, contents, and modes, Lando finishes the batch and reports `created`; `messages` says that it completed an interrupted create. A plan counts the interrupted run's own files as absent, so its answers, approval, and plan digest match the first run's.
-- A different plan (another template, revision, or answer) fails with `TemplateConflictError` before anything is written. Its remediation names both ways out: rerun the earlier command, or empty the folder.
-- A path the batch did not write, or one whose content changed since, fails with `TemplateConflictError` naming that path. Lando MUST check for paths the batch did not write before it asks a question, and again under the lock, and MUST NOT overwrite, restore, or delete them.
-- `--dry-run` and `meta:templates:validate` change nothing. While an interrupted batch occupies the destination they fail with `TemplateConflictError`, whose remediation says that a run without `--dry-run` finishes it.
+**Interrupted creates.** A new project's files are published as one coordinated file batch (§12.4.1) under the app mutation lock on the destination, and a create never replaces a file. A run that fails before its first file lands leaves nothing behind. A run keeps no journal beyond that batch, and there is no `--abort` or `--keep-failed`.
 
 **Failed command steps.** A step that runs a command has no undo. When one fails or is interrupted, Lando stops, destroys the step environments it started, leaves the destination as the step left it, and fails with `TemplateStepError`. It MUST NOT restore or delete files in the destination, because it cannot tell the step's output from the user's edits. A new project starts over in an empty folder; an existing project is restored with the user's own version control.
 
@@ -402,6 +394,6 @@ A failure to acquire a template source never passes through: every source-store 
 
 ### 23.18 Acceptance
 
-Conformance is proved by the template contract suite in §13.1 and by executable guides for bundled templates (§19.13). The suite MUST cover: a files-only template without a runtime; conditional questions answered entirely by flags; suffix rendering beside verbatim files that contain `{{ }}`; a generator that needs an empty directory followed by a marked replacement; `--add` with a fragment, an include edit that preserves comments, and a second instance; an interrupted create finished by a rerun, refused for a different plan or a file the run did not write, and started over in an empty folder; a failed command step that leaves the destination as it is; consent stored, reused, and invalidated by a script change; every trust reason refused under `--yes` alone; and refusal of host code in a Lando part.
+Conformance is proved by the template contract suite in §13.1 and by executable guides for bundled templates (§19.13). The suite MUST cover: a files-only template without a runtime; conditional questions answered entirely by flags; suffix rendering beside verbatim files that contain `{{ }}`; a generator that needs an empty directory followed by a marked replacement; `--add` with a fragment, an include edit that preserves comments, and a second instance; a failed command step that leaves the destination as it is; consent stored, reused, and invalidated by a script change; every trust reason refused under `--yes` alone; and refusal of host code in a Lando part.
 
 ---
