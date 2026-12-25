@@ -175,7 +175,7 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 | `baked` | Recipe mode (the default there): resolve against the Lando-owned materialized recipe root. Fork mode: suppressed, with the exclude shadows and nested includes that belonged to them. | Pass through unchanged. |
 | `cwd` | Resolve against the cwd captured at start, in every service. | Pass through unchanged. |
 
-Every scratch mount is an ordinary bind, in every mode and with `--mount-cwd`: a scratch app is never accelerated (§6.4), so on a Windows host whose user apps sync through Mutagen its files are still bound directly.
+Every host directory a scratch app mounts is an ordinary bind, in every mode and with `--mount-cwd`: a scratch app is never accelerated (§6.4), so on a host whose user apps sync through Mutagen its files are still bound directly. Exclude shadows and declared stores stay volumes, as in a user app.
 
 "Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files.
 
