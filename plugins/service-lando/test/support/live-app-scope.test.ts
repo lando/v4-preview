@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { serviceContainerName } from "@lando/container-runtime/plan";
+import { ServiceStartError } from "@lando/sdk/errors";
 import { type AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -11,6 +12,7 @@ import {
   type LiveAppLifecycle,
   type LiveProviderApi,
   acquireLiveApp,
+  acquireRefusedApp,
   acquireTempAppRoot,
   defaultLiveAppLifecycle,
   execUntil,
@@ -241,6 +243,59 @@ describe("live-app-scope: app lifecycle", () => {
       ),
     );
 
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+  });
+});
+
+describe("live-app-scope: a service that refuses its settings", () => {
+  const refused = (calls: LifecycleCalls, bringUp: Effect.Effect<void, unknown>): LiveAppLifecycle => ({
+    ...fakeLifecycle(calls),
+    bringUp: () =>
+      Effect.andThen(
+        Effect.sync(() => calls.order.push("up")),
+        bringUp,
+      ),
+    diagnose: () => Effect.succeed("state=exited exitCode=1\nunknown variable 'nope=5'"),
+  });
+  const acquire = (lifecycle: LiveAppLifecycle) =>
+    Effect.runPromiseExit(
+      Effect.scoped(
+        acquireRefusedApp({
+          plan,
+          socketPath: "/tmp/fake.sock",
+          service: "db",
+          refusal: "unknown variable 'nope=5'",
+          lifecycle,
+        }),
+      ),
+    );
+
+  test.each([
+    ["after the start succeeded", Effect.void],
+    [
+      "quickly enough to fail the start",
+      Effect.fail(
+        new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "db",
+          message: "container did not reach running state",
+          remediation: "Fix the reported error.",
+        }),
+      ),
+    ],
+  ])("accepts a service that exits %s, and brings the app down with its volumes", async (_when, bringUp) => {
+    const calls = noCalls();
+    const exit = await acquire(refused(calls, bringUp));
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("still fails when the app could not be started for another reason", async () => {
+    const calls = noCalls();
+    const exit = await acquire(refused(calls, Effect.fail("no runtime")));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(calls.order).toEqual(["clear", "up", "down"]);
   });
