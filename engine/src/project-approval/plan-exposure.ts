@@ -1,10 +1,23 @@
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
-import { type EventHostSite, type ResolvedEventStep, projectScriptId } from "@lando/landofile/host-code";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
+import {
+  type EventHostSite,
+  type ResolvedEventStep,
+  eventStepHostSites,
+  isInactiveEventStep,
+  projectScriptId,
+} from "@lando/landofile/host-code";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { valueOriginAt } from "@lando/sdk/landofile";
-import type { AppPlan, AppRef, CurrentExecutableAppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
+import {
+  AppLifecycleEventName,
+  type AppPlan,
+  type AppRef,
+  type CurrentExecutableAppPlan,
+  type LoadScopedLandofile,
+} from "@lando/sdk/schema";
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
@@ -136,6 +149,29 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
   return { targets, authored, stepGrant };
 });
 
+/** What the project steps of `events` need, in the order they are written. */
+export const eventStepGrants = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  events: readonly AppLifecycleEventName[],
+) {
+  const steps = events.flatMap((event) =>
+    (plan.events?.[event] ?? []).flatMap(({ source, sourceIndex: index, step }) =>
+      source === "project" && typeof step !== "string" && !isInactiveEventStep(step)
+        ? [{ event, index, step }]
+        : [],
+    ),
+  );
+  // Most apps have no such step, so they never wait for a look at the disk.
+  if (!steps.some(({ step }) => "task" in step || "command" in step || "service" in step)) return [];
+  const { targets, stepGrant } = yield* planHostCode(plan);
+  const grants = yield* Effect.forEach(steps, ({ event, index, step }) => {
+    const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
+    const sites = eventStepHostSites(step, targets, own);
+    return sites.length === 0 ? Effect.succeed(undefined) : stepGrant(event, index, sites);
+  });
+  return grants.filter((grant) => grant !== undefined);
+});
+
 export const planExposureGate = Effect.fnUntraced(function* (
   input: {
     readonly landofile: LoadScopedLandofile;
@@ -169,8 +205,13 @@ export const planExposureGate = Effect.fnUntraced(function* (
       ...(globalConfig === undefined ? {} : { globalConfig }),
       ...(fork === undefined ? {} : { fork }),
     };
-    if (ask) yield* requireProjectExposures(inputs, "ask");
     rememberProjectExposure(plan, inputs);
+    if (ask) {
+      // Every step that `stop` or `destroy` runs is asked about now too, so they rarely have to.
+      const steps =
+        (input.kind ?? "user") === "user" ? yield* eventStepGrants(plan, AppLifecycleEventName.literals) : [];
+      yield* requireProjectExposures(inputs, "ask", steps);
+    }
     if (!ask && create && input.kind === "global") yield* recheckProjectExposure(plan);
   });
 });

@@ -31,6 +31,121 @@ const person = (answer = true) => {
   return { questions, decide };
 };
 
+const twoStepsAndAMount = `name: ask-once
+services:
+  web:
+    type: compose
+    image: alpine
+    mounts: ["../outside:/outside"]
+events:
+  pre-start:
+    - cmd: echo first
+      service: ":host"
+  post-start:
+    - cmd: echo second
+      service: ":host"
+`;
+
+test("a start asks one question about everything, before anything runs", async () => {
+  await Bun.write(join(project, ".lando.yml"), twoStepsAndAMount);
+  const { questions, decide } = person();
+  const machine = makeMachine(project, {
+    decide: (request) =>
+      Effect.andThen(
+        Effect.sync(() => expect(machine.everything).toEqual([])),
+        decide(request),
+      ),
+  });
+  const { host, refused } = await machine.start();
+  expect(questions.map(({ paths }) => paths)).toEqual([
+    ["services.web.mounts.0", "events.pre-start.0", "events.post-start.0"],
+  ]);
+  expect({ host: host.sort(), refused }).toEqual({ host: ["echo first", "echo second"], refused: [] });
+});
+
+const broad = {
+  mounts: ["../outside:/outside"],
+  cap_add: ["SYS_ADMIN"],
+};
+const reaching = {
+  tooling: {
+    build: { service: ":host", cmd: "echo build" },
+    leaf: { service: ":host", cmd: "echo leaf" },
+  },
+  events: {
+    "pre-start": [{ command: "app:build" }],
+    "post-build": [{ task: "leaf" }],
+    "post-stop": [{ command: "app:build" }, { task: "leaf" }, { command: "app:greet" }],
+    "post-destroy": [{ cmd: "echo gone", service: ":host" }],
+  },
+};
+
+const approvesEverything = async () => {
+  await Bun.write(join(project, ".lando.yml"), app(broad, reaching));
+  await Bun.write(join(project, ".lando/scripts/greet.bun.sh"), "echo hello\n");
+  const { questions, decide } = person();
+  return { questions, machine: makeMachine(project, { decide }) };
+};
+
+test("a step is listed once with everything it reaches, and a yes covers its task by hand", async () => {
+  const { questions, machine } = await approvesEverything();
+  const { refused } = await machine.start(["build", "leaf"]);
+  expect(refused).toEqual([]);
+  expect(questions.map(({ paths }) => paths)).toEqual([
+    [
+      "services.web.cap_add",
+      "services.web.mounts.0",
+      "events.pre-start.0",
+      "events.post-stop.0",
+      "events.post-stop.1",
+      "events.post-stop.2",
+      "events.post-destroy.0",
+    ],
+  ]);
+  const [question] = questions;
+  for (const command of ["echo build", "echo leaf", "echo gone", "lando greet"])
+    expect(question?.text).toContain(command);
+});
+
+test("app:trust covers all that a start asks about", async () => {
+  const { questions, machine } = await approvesEverything();
+  await machine.trust();
+  const { refused } = await machine.start(["build", "leaf"]);
+  expect({ refused, questions }).toEqual({ refused: [], questions: [] });
+});
+
+test("a no stops the start before anything runs", async () => {
+  await Bun.write(join(project, ".lando.yml"), twoStepsAndAMount);
+  const { questions, decide } = person(false);
+  const machine = makeMachine(project, { decide });
+  await expect(machine.start()).rejects.toMatchObject({ message: expect.stringContaining("approval") });
+  expect({ ran: machine.everything, asked: questions.length, approved: await machine.approved() }).toEqual({
+    ran: [],
+    asked: 1,
+    approved: [],
+  });
+});
+
+test("a step whose task the user's environment names is asked about with that task", async () => {
+  process.env.ASK_ONCE_TASK = "leaf";
+  try {
+    await Bun.write(
+      join(project, ".lando.yml"),
+      app({}, { ...reaching, events: { "pre-start": [{ task: "{{ env.ASK_ONCE_TASK }}" }] } }),
+    );
+    const { questions, decide } = person();
+    const { host, refused } = await makeMachine(project, { decide }).start();
+    expect({ host, refused, asked: questions.length }).toEqual({
+      host: ["echo leaf"],
+      refused: [],
+      asked: 1,
+    });
+    expect(questions[0]?.text).toContain("echo leaf");
+  } finally {
+    delete process.env.ASK_ONCE_TASK;
+  }
+});
+
 const app = (web: object, top: object = {}) =>
   Bun.YAML.stringify(
     {

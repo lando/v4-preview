@@ -13,7 +13,7 @@ import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
+import { ProjectApprovals, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../../src/tooling/step-runner.ts";
@@ -71,7 +71,8 @@ const approvals = () => {
             providerCapabilities: TestRuntimeProvider.capabilities,
           },
           PluginRegistryLayer.layer,
-        );
+          // Planning asks too. This is about the step, which looks again when it starts.
+        ).pipe(Effect.provideService(ProjectApprovals, undefined));
         const step = plan.events?.["post-start"]?.[0]?.step;
         if (step === undefined || typeof step === "string" || !("command" in step))
           return yield* Effect.die("missing event step");
