@@ -162,6 +162,7 @@ If you are looking for a public surface or policy:
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
 | `BuildOrchestrator`, `BuildPlan`, owner-scoped results and transcripts, app-step settlement, container-bound app-step reuse, and errors | 06 + 05 + 12 | §6.13 + §5.3 + §12.1 |
 | Whole-app and selected start, convergence, failure warning, restart, rebuild, selected stop, and physical-volume lock policy | 06 | §6.15 |
+| Dry run of start, restart, and rebuild: `--dry-run`, `App.previewChanges`, `PreviewAppResult`, `PreviewedSecret`, `ServiceChangePreview`, and `RuntimeProvider.previewApply` | 03 + 05 + 06 + 08 + 09 | §5.3 + §6.4.1 + §6.15 + §8.2 + §11.6 + §16.2 |
 | Database version checks with or without a container (`ServiceDataVersionError`, `LANDO_DATABASE_VERSION_UNVERIFIED`), version records, and upgrade restore points (`ServiceRestorePointError`) | 06 | §6.12 + §6.15 |
 | Parked services: `start --park`, `StartAppOptions.park`, tooling `whenStopped`, refusals (`ServiceParkError`), the parked process contract and holder, `parkedServices` capability, parked observation, and convergence | 06 + 05 + 08 + 09 + 11 | §6.2.6 + §5.3 + §5.3.2 + §5.4 + §8.2 + §8.5.1 + §8.6 + §16.3 + §10.6.3 |
 | Storage reset (`storage:reset`, `App.storage.reset`): store selection, volume proof and holders, approval, selected-start recovery, and failure advice | 06 + 05 + 08 + 09 + 11 | §6.5.2 + §6.15 + §5.3 + §8.2 + §16.2 + §10.6.3 |
