@@ -125,6 +125,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_LINT_FINDINGS: {
+    summary:
+      "`lando app:config set`, `unset`, or `edit` saved the Landofile, and config lint reports problems in the app's configuration.",
+    remediation: "Fix the listed keys. Run `lando app:config:lint` to see every finding.",
+    context: {
+      file: "Landofile the command saved.",
+      severity:
+        "Severity of the listed findings: error for any part of the app, or warning at or under a changed key.",
+      total: "Number of findings of this severity, including any not listed.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_CONFIG_OTHER_SOURCE_INVALID: {
     summary: "A configuration repair can proceed, but another configuration source is invalid.",
     remediation: "Fix the other source named in the diagnostic.",
@@ -1001,6 +1013,9 @@ type ConfigContext =
   | { readonly path: string; readonly layer: "default" | "env" | "host"; readonly file?: never };
 type ContextVariants = {
   LANDO_CONFIG_CONTROL_CHARACTER: ConfigContext;
+  LANDO_CONFIG_LINT_FINDINGS: ContextFor<"LANDO_CONFIG_LINT_FINDINGS"> & {
+    readonly severity: "error" | "warning";
+  };
   LANDO_CONFIG_UNKNOWN_KEY: ConfigContext;
   LANDO_EVENT_STEP_FAILED:
     | (Omit<ContextFor<"LANDO_EVENT_STEP_FAILED">, "chain"> & {

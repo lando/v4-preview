@@ -21,7 +21,7 @@ const cases: ReadonlyArray<readonly [ListenerAuthority, string]> = [
   ],
   [
     { owner: "image", daemon: "apache", port: PortNumber.make(8080), setting: "Listen 8080" },
-    "your image must set `Listen 8080`",
+    "your configuration must set `Listen 8080`",
   ],
   [
     {
@@ -31,7 +31,7 @@ const cases: ReadonlyArray<readonly [ListenerAuthority, string]> = [
       setting: "Listen 8080",
       file: "server.xml",
     },
-    "your image must set `Listen 8080` in server.xml",
+    "your configuration must set `Listen 8080` in server.xml",
   ],
 ];
 

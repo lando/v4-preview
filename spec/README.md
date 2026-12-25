@@ -150,7 +150,7 @@ If you are looking for a public surface or policy:
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, `framework: symfony` front-controller routing, default non-root home, custom-image/build ownership, retained explicit tooling, stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.2 + §6.12.5 |
+| PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, `framework: symfony` front-controller routing, default non-root home, custom-image/build ownership, retained explicit tooling, the stock prerequisites build (unpinned Debian packages, parallel extensions), stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.2 + §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
@@ -219,6 +219,7 @@ If you are looking for a public surface or policy:
 | Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
+| Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |
 | Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
@@ -265,7 +266,7 @@ If you are looking for a public surface or policy:
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |
 | Networking, same-provider routes, provider mismatch rejection, tunnels, and host ports | 11 | §10.1 + §10.2 |
-| Router fallback notices, port occupancy, `RouterPortsExhausted` holder diagnostics (`RouterPortHolder`, `RouterPortFailure`), unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 | §10.2 + §10.2.3 |
+| Router setup on global start, restart, and rebuild, fallback notices, port occupancy, `RouterPortsExhausted` holder diagnostics (`RouterPortHolder`, `RouterPortFailure`), unresolved helper warnings, and `RouterService.portSelection` (`refusedBy`) | 11 + 18 | §10.2 + §10.2.3 + §20.6.5 |
 | macOS loopback forwarder, LaunchAgent ownership, setup consent, doctor, and uninstall | 08 + 11 | §8 + §10.2.3 + §10.8 |
 | `router.portHelper`: installation-only opt-out, owned helper removal, and doctor | 07 + 11 | §7.5 + §7.6 + §10.2.3 + §10.8 |
 | `RouterWatcherError` classification and plain-text detail | 11 | §10.2.1 |

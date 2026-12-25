@@ -70,14 +70,14 @@ describe("formatListenerAuthority", () => {
         }),
       ),
     ).toBe(
-      'Set `<Connector port="8081">` in server.xml for Tomcat in your image or build; Lando sets the listener from port: only in configuration it owns.',
+      'Set `<Connector port="8081">` in server.xml for Tomcat in your image, build, or mounted file; Lando sets the listener from port: only in configuration it owns.',
     );
     expect(
       formatListenerAuthority(
         decode({ owner: "image", daemon: "Apache", port: 8080, setting: "Listen 8080" }),
       ),
     ).toBe(
-      "Set `Listen 8080` for Apache in your image or build; Lando sets the listener from port: only in configuration it owns.",
+      "Set `Listen 8080` for Apache in your image, build, or mounted file; Lando sets the listener from port: only in configuration it owns.",
     );
   });
 });

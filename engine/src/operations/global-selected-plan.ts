@@ -1,7 +1,7 @@
 import type { AppPlanBase } from "@lando/sdk/schema";
 import { mountedStoreNames } from "./mounted-stores.ts";
 
-export const selectGlobalPlan = (plan: AppPlanBase, ids: ReadonlySet<string>): AppPlanBase => {
+export const selectGlobalPlan = <P extends AppPlanBase>(plan: P, ids: ReadonlySet<string>): P => {
   const services = Object.fromEntries(Object.entries(plan.services).filter(([id]) => ids.has(id)));
   const stores = mountedStoreNames(services);
   const networking = plan.networking;
@@ -48,3 +48,14 @@ export const selectGlobalPlan = (plan: AppPlanBase, ids: ReadonlySet<string>): A
         }),
   };
 };
+
+/**
+ * What one group of global services builds and applies: its services with only their volumes, because
+ * a volume is prepared for its owner by the first apply that creates it. Networking stays app-wide:
+ * the provider attaches each service to its own networks anyway, removes recorded networks an applied
+ * plan no longer names, and records the applied plan's networks.
+ */
+export const selectGlobalGroupPlan = <P extends AppPlanBase>(plan: P, ids: ReadonlySet<string>): P => ({
+  ...selectGlobalPlan(plan, ids),
+  ...(plan.networking === undefined ? {} : { networking: plan.networking }),
+});

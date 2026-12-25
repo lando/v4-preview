@@ -153,6 +153,8 @@ starts the services. This doesn't guarantee requests will succeed while the
 services are stopped. Lando updates or removes the definition only after the
 services pass readiness.
 
+Before any of the three publishes routes, it sets up the router and picks its host ports, so a first `lando global:start` prints which ports it chose. If the router can't be set up, the command fails, the services stay up, and the routes published earlier stay in place. Follow the fix in the error, then run `lando global:start` again.
+
 A failed or interrupted group keeps the services it established, and successful
 groups stay running. If any group fails, Lando leaves the previously published
 global routes unchanged rather than publishing a partial set. A later start that
