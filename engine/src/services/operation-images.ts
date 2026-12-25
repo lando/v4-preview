@@ -27,8 +27,6 @@ export interface OperationImages {
   readonly sources: Map<string, OperationSource>;
   /** Grows whenever steps ran that can have put another image under a name. */
   readonly eventSteps: { ran: number };
-  /** Services whose source changed to an image without a digest, which the plan cannot tell apart. */
-  readonly replaced: Set<string>;
   /** Per app and service, because the global app can be built in the middle of another app's start. */
   readonly built: Map<string, OperationBuild>;
 }
@@ -48,7 +46,6 @@ export const withOperationImages = <A, E, R>(effect: Effect.Effect<A, E, R>): Ef
       refresh: false,
       sources: new Map(),
       eventSteps: { ran: 0 },
-      replaced: new Set(),
       built: new Map(),
     }),
   );
@@ -60,7 +57,6 @@ export const withRefreshedImages = <A, E, R>(effect: Effect.Effect<A, E, R>): Ef
       refresh: true,
       sources: operation?.sources ?? new Map(),
       eventSteps: operation?.eventSteps ?? { ran: 0 },
-      replaced: operation?.replaced ?? new Set(),
       built: new Map(),
     }),
   );

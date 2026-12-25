@@ -193,7 +193,12 @@ export type ImageLookupProvider = Pick<
   "id" | "version" | "platform" | "runtimeIdentity" | "capabilities" | "findArtifact"
 >;
 
-const findSourceImage = (provider: ImageLookupProvider, service: ServicePlan, { ref }: SourceRef) => {
+/** The image the runtime now has under a service's reference, if any. Never contacts a registry. */
+export const findSourceImage = (
+  provider: ImageLookupProvider,
+  service: ServicePlan,
+  { ref }: Pick<SourceRef, "ref">,
+) => {
   const lookup = imageLookup(service, ref);
   const { platform: _platform, ...anyPlatform } = lookup;
   return provider.findArtifact(service.pullPolicy === "never" ? anyPlatform : lookup);
@@ -275,7 +280,6 @@ export const knownSourceArtifact = Effect.fnUntraced(function* (
     return known.image;
   const found = yield* findSourceImage(provider, service, artifact);
   const image = found === undefined || sameImage(known.image, found) ? known.image : found;
-  if (image !== known.image && image.digest === undefined) operation.replaced.add(service.name);
   operation.sources.set(key, { image, seenAt });
   return image;
 });

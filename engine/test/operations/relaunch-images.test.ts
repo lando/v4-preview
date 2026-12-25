@@ -51,8 +51,6 @@ const app = (
     readonly onStep?: (name: string, context: string, images: Map<string, string>) => void;
     readonly onHalt?: (images: Map<string, string>) => void;
     readonly pullFails?: boolean;
-    /** The runtime gives images no digest, as Docker's older image store does for one built locally. */
-    readonly digests?: false;
     /** What every build ends with, whatever its context holds. */
     readonly buildEnds?: Effect.Effect<never, ProviderInternalError>;
     readonly applied?: (planned: AppPlan) => readonly AppPlan[];
@@ -80,14 +78,13 @@ const app = (
   const ran: Record<string, string | undefined> = {};
   /** What the plan of the last apply says about the image of each service. */
   const digests: Record<string, string | undefined> = {};
-  const reconciled: boolean[] = [];
   const imageOf = (ref: string) => {
     const id = `sha256:${sha256Hex(images.get(ref) ?? "")}`;
     return {
       ref,
       providerId: plan.provider,
       imageId: id,
-      ...(options.digests === false ? {} : { digest: id }),
+      digest: id,
     };
   };
   const harness = makeHarness({
@@ -142,9 +139,8 @@ const app = (
       calls.push(containers);
       options.onHalt?.(images);
     },
-    onApply: (applied, applyOptions) => {
+    onApply: (applied) => {
       calls.push("apply");
-      reconciled.push(applyOptions?.reconcile === true);
       for (const { name, artifact } of Object.values(applied.services)) {
         ran[name] = artifact?.kind === "ref" ? images.get(artifact.ref) : undefined;
         digests[name] = artifact?.kind === "ref" ? artifact.digest : undefined;
@@ -185,7 +181,7 @@ const app = (
       infos: byTag(harness.events, "message.info").map(({ body }) => body),
     };
   };
-  return { run, calls, pulls, lookups, ran, digests, reconciled, images, inputFile, events: harness.events };
+  return { run, calls, pulls, lookups, ran, digests, images, inputFile, events: harness.events };
 };
 
 const buildTrees = (events: ReturnType<typeof app>["events"]) =>
@@ -334,19 +330,6 @@ describe.each(["restart", "rebuild"] as const)("a whole-app %s", (operation) => 
     });
   });
 
-  test("replaces the container when nothing in its plan shows that the image changed", async () => {
-    const f = app({
-      services: (built) => [onBase(built)],
-      events: { "post-stop": ["change"] },
-      onStep: changeBase,
-      digests: false,
-    });
-    const { error } = await f.run(operation);
-
-    expect(error).toBeUndefined();
-    expect(f.reconciled).toEqual([true]);
-  });
-
   test("does not look again at an image named by its digest", async () => {
     const f = app({
       services: (built) => [
@@ -371,7 +354,6 @@ describe.each(["restart", "rebuild"] as const)("a whole-app %s", (operation) => 
     expect(error).toBeUndefined();
     expect(f.pulls).toHaveLength(1);
     expect(f.lookups).toEqual([]);
-    expect(f.reconciled).toEqual([operation === "rebuild"]);
   });
 
   test("builds again an image that vanished during the stop", async () => {

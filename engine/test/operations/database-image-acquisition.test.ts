@@ -70,6 +70,8 @@ interface Image {
   readonly id: string;
   readonly digest?: string;
   readonly env?: Readonly<Record<string, string>>;
+  /** The runtime no longer has it under its name. */
+  readonly removed?: true;
 }
 
 /** An app with one database, started by the real build phase, so every pull is counted. */
@@ -142,7 +144,7 @@ const databaseApp = (input: {
   });
   /** A build on another image gives another image. */
   const builtId = ({ imageId }: { readonly imageId: string }) =>
-    image.current === input.image ? imageId : imageIdOf(`99${image.current.id.slice(-64, -56)}`);
+    image.current.id === input.image.id ? imageId : imageIdOf(`99${image.current.id.slice(-64, -56)}`);
   const { layer } = makeHarness({
     plannedApp: desired,
     appliedPlans: [input.applied],
@@ -190,6 +192,7 @@ const databaseApp = (input: {
                   imageId: builtId(input.built),
                   env: image.current.env ?? {},
                 });
+          if (image.current.removed === true && spec.policy === "never") return unavailable;
           if (failures > 0) {
             failures -= 1;
             return unavailable;
@@ -197,10 +200,16 @@ const databaseApp = (input: {
           return Effect.succeed(sourceImage(spec.ref));
         }),
       findArtifact: ({ ref }) =>
-        Effect.succeed({
-          ...sourceImage(ref),
-          ...(ref !== input.ref && typeof input.built === "object" ? { imageId: builtId(input.built) } : {}),
-        }),
+        Effect.succeed(
+          ref === input.ref && image.current.removed === true
+            ? undefined
+            : {
+                ...sourceImage(ref),
+                ...(ref !== input.ref && typeof input.built === "object"
+                  ? { imageId: builtId(input.built) }
+                  : {}),
+              },
+        ),
       previewApply: (previewed, { reconcile: _reconcile, ...rest }) =>
         previewBringUp(
           previewed,
@@ -569,6 +578,25 @@ describe.each([
     );
 
     expect(result.dataVersionChanges).toBeUndefined();
+    expect(app.recordedSeries()).toMatchObject({ image: "11.4" });
+  });
+
+  test.each(cases)("%s goes on when a step after the stop removes its name", async (_operation, run) => {
+    const app = databaseApp({
+      ...options,
+      applied: withRef(applied, ref),
+      ref,
+      image: mariadb("11.4"),
+      onDisk: "11.4",
+      events: { "post-stop": ["remove it"] },
+      onStep: (image) => {
+        image.current = { ...image.current, removed: true };
+      },
+    });
+    const result = await Effect.runPromise(run({}, app.target).pipe(Effect.provide(app.layer)));
+
+    expect(result.dataVersionChanges).toBeUndefined();
+    expect(app.calls).toContain("apply");
     expect(app.recordedSeries()).toMatchObject({ image: "11.4" });
   });
 

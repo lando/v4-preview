@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import { planAdoptionReceipts } from "../lifecycle/volume-location.ts";
-import { movedDataNotice } from "./data-migration.ts";
 import type { OfflineVolumeDataUpgrade } from "./data-version-types.ts";
 import { databaseVolumeMount } from "./database-convergence/target.ts";
 import {
@@ -17,7 +16,7 @@ export const decideOfflineVolumeCapture = Effect.fn("AppActivation.decideOffline
   context: CaptureContext,
   upgrade: OfflineVolumeDataUpgrade,
 ) {
-  const { plan, desiredPlan, provider, undos, handles } = context;
+  const { plan, desiredPlan, provider, addUndo, handles } = context;
   const volumePlan = upgrade.appliedPlan ?? plan;
   const service = desiredPlan.services[upgrade.service];
   const family = service?.connection?.family;
@@ -38,11 +37,10 @@ export const decideOfflineVolumeCapture = Effect.fn("AppActivation.decideOffline
     });
   const expected = yield* lockedBinding(plan.name, upgrade, locked);
   yield* acquireCaptureHelper(context, upgrade);
-  undos.push(
+  addUndo(
+    upgrade.service,
     Effect.sync(() => {
       const handle = handles.get(upgrade.service);
-      const phase = context.phases.get(upgrade.service);
-      if (phase !== undefined) return movedDataNotice(upgrade, phase, handle?.id);
       return handle === undefined
         ? undefined
         : `Kept restore point ${handle.id} for ${upgrade.service}: no original database container exists to confirm the data is unchanged.`;

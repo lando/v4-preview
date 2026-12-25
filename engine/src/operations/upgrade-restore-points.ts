@@ -32,11 +32,12 @@ import type { ReturningServices } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { OperationImagesRef } from "../services/operation-images.ts";
-import { isPinned } from "../services/source-artifact.ts";
+import { findSourceImage, isPinned } from "../services/source-artifact.ts";
 import {
   type MigratingUpgrade,
   isMigrating,
   migrateDatabase,
+  movedDataNotice,
   prepareOldImage,
   requireNoMigrationHelper,
   requireWholeVolume,
@@ -56,6 +57,7 @@ import { upgradeRestorePointNotice, warnDatabaseVersionUnverified } from "./upgr
 import {
   type CaptureContext,
   type CaptureDecision,
+  type UndoCapture,
   VolumeReplacedError,
   captureError,
 } from "./upgrade-snapshot-write.ts";
@@ -164,8 +166,8 @@ export const withUpgradeRestorePoints =
       const discarded = new Set<SnapshotId>();
       const contracts = new Map<ServiceName, ServiceDataVersion>();
       const proven: CaptureContext["proven"] = new Map();
-      const phases: CaptureContext["phases"] = new Map();
-      const undos: CaptureContext["undos"] = [];
+      const moves: CaptureContext["moves"] = new Map();
+      const undos = new Map<ServiceName, UndoCapture>();
       /** With every contract judged so far, because a late image changes what its service opens. */
       const context = (): CaptureContext => ({
         plan: withContracts(input.plan, contracts),
@@ -174,12 +176,14 @@ export const withUpgradeRestorePoints =
         stateStore,
         returning,
         mover,
-        undos,
+        addUndo: (service, undo) => {
+          if (!undos.has(service)) undos.set(service, undo);
+        },
         handles,
         discarded,
         warnedUnverified,
         proven,
-        phases,
+        moves,
       });
       const applicable = new Map<ServiceName, DataUpgrade>();
       const oldImages = new Map<ServiceName, OldImage>();
@@ -297,7 +301,8 @@ export const withUpgradeRestorePoints =
           }
           applicable.set(upgrade.service, decision.upgrade);
           if (!decision.verified) unverified.add(upgrade.service);
-          ready.push(decision);
+          // A point saved before an event step changed the image still holds: the data stayed stopped.
+          if (!handles.has(upgrade.service)) ready.push(decision);
         }
         if (mover === undefined) {
           if (copy)
@@ -377,7 +382,8 @@ export const withUpgradeRestorePoints =
       /**
        * Reads an image that only now exists: Lando built it, or it was downloaded late. An unchanged
        * build is read too, because its name says what went in, not what a rebuild made of it. An event
-       * step can put another image under any name that is not a digest, which is judged again.
+       * step can put another image under any name that is not a digest, which is judged again. When it only
+       * removed the name, the image that admission judged stands.
        */
       const readBuilt = Effect.fnUntraced(function* (service: ServicePlan, final: boolean) {
         const { artifact, name } = service;
@@ -387,7 +393,10 @@ export const withUpgradeRestorePoints =
         const admitted = !awaited && !isProducedArtifact(service);
         const stepsRan = ((yield* OperationImagesRef)?.eventSteps.ran ?? 0) > 0;
         if (admitted && (isPinned(service) || !stepsRan)) return;
-        const image = yield* provider.pullArtifact(sourceImagePull(service, artifact.ref, "never"));
+        const image = yield* admitted
+          ? findSourceImage(provider, service, artifact)
+          : provider.pullArtifact(sourceImagePull(service, artifact.ref, "never"));
+        if (image === undefined) return;
         const stamped = stampDataVersionImage(contract, image);
         if ((admitted || readImages.has(name)) && contract.series?.imageId === stamped.series?.imageId)
           return;
@@ -468,7 +477,7 @@ export const withUpgradeRestorePoints =
           const stamped = Object.values(withContracts(plan, contracts).services);
           const moving = stamped.flatMap((service) => {
             const upgrade = applicable.get(service.name);
-            return upgrade !== undefined && isMigrating(upgrade) && !phases.has(service.name)
+            return upgrade !== undefined && isMigrating(upgrade) && !moves.has(service.name)
               ? [{ service, upgrade }]
               : [];
           });
@@ -518,9 +527,13 @@ export const withUpgradeRestorePoints =
           if (Exit.isSuccess(exit)) return exit.value;
           const cleanup = yield* Effect.exit(
             runAllAndMergeFailures(
-              undos.toReversed().map((undo) =>
+              [...undos].toReversed().map(([service, undo]) =>
                 Effect.gen(function* () {
-                  const message = yield* undo;
+                  const move = moves.get(service);
+                  const message =
+                    move === undefined
+                      ? yield* undo
+                      : movedDataNotice(move.upgrade, move.phase, handles.get(service)?.id);
                   if (message !== undefined) yield* notice(message).pipe(Effect.ignoreCause);
                 }),
               ),
