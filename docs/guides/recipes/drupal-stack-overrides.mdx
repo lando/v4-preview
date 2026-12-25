@@ -102,6 +102,12 @@ lando restart
 
 This replaces `type: "{{ recipe.database }}"`, so the `database` option no longer picks the server. A newer version of the same engine keeps its data. Another engine starts empty.
 
+The option still picks the driver of the URL that [Drupal's tests](./drupal-testing.mdx) connect with. With `testing` on, set it to a version of the same engine too:
+
+```sh
+lando app:config:set recipe.options.database postgres:16
+```
+
 To run an image of your own, set `image` too. Lando can't tell from a custom image which client works with it, so name one with `dbClient`:
 
 ```sh
@@ -120,6 +126,7 @@ lando app:config:set services.appserver.dbClient mysql:8.4
       <Run command="lando app:config:set services.database.type postgres:15" />
       <Run command="lando app:config:lint" />
       <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "postgres:15\n" }} />
+      <Run command="lando app:config:set recipe.options.database postgres:16" />
     </Step>
     <Step name="set-a-custom-image">
       <Run command="lando app:config:set services.database.type mysql" />
