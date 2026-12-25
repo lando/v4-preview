@@ -300,7 +300,7 @@ test("an existing TypeScript local layer gets a TypeScript line", async () => {
   });
 
   expect((await app.refuse()).remediation).toContain(
-    'add this line to .lando.local.ts, then run `lando start` again.\nname: "shop-feature",',
+    'add this line to the object that .lando.local.ts exports, then run `lando start` again.\nname: "shop-feature",',
   );
 });
 

@@ -89,6 +89,13 @@ const suggestedAppName = (taken: ReadonlySet<string>, plan: AppPlanBase): string
   return `${name.slice(0, APP_SLUG_MAX_LENGTH - suffix.length).replace(/-+$/u, "")}${suffix}`;
 };
 
+const nameEditStep = ({ verb, file }: NameEdit): string => {
+  if (verb === "change") return `change \`name:\` in ${file} to this line`;
+  return file.endsWith(".ts")
+    ? `add this line to the object that ${file} exports`
+    : `add this line to ${file}`;
+};
+
 const nameEdit = Effect.fnUntraced(function* (target: DesiredAppTarget, name: string) {
   const { source } = target;
   const yaml = `name: ${yamlScalarText(name)}`;
@@ -163,7 +170,7 @@ const collisionAdvice = (facts: CollisionFacts): CollisionAdvice => {
   const renameSteps =
     rename === undefined
       ? undefined
-      : `${rename.edit.verb === "add" ? `add this line to ${rename.edit.file}` : `change \`name:\` in ${rename.edit.file} to this line`}, then run \`lando start\` again.\n${rename.edit.line}`;
+      : `${nameEditStep(rename.edit)}, then run \`lando start\` again.\n${rename.edit.line}`;
 
   // Both installations read this folder's Landofile, so a new name would reach the other one too.
   if (sameFolder && otherInstallation !== undefined)
