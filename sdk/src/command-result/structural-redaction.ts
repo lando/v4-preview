@@ -64,6 +64,8 @@ export interface StructuralRedactionNode extends ValueRedactionScope {
   readonly holdsNoCredential: (value: unknown) => boolean;
   /** True when every live candidate accepting a number is a number schema or numeric literal. */
   readonly numberIsExempt: (value: number) => boolean;
+  /** True when some live candidate accepts free text, so a number here is text written without quotes. */
+  readonly takesText: () => boolean;
 }
 
 export type StructuralRedactionInput = Schema.Top | AST.AST;
@@ -319,6 +321,15 @@ const makeNode = (
     return live.length > 0 && live.every(isNotCredentialAst);
   };
 
+  const takesText = (): boolean =>
+    candidates().some(
+      (candidate) =>
+        !isOpaqueAst(candidate) &&
+        !isExpressionSlotAst(candidate) &&
+        acceptsKind(candidate, "string") &&
+        finiteStringSet(candidate) === undefined,
+    );
+
   /**
    * Whether a definition can take this shape. Any object or list can, since its own fields are judged one by one,
    * but a merge directive only if what it carries can. A scalar must be of a kind the schema accepts here.
@@ -357,6 +368,7 @@ const makeNode = (
     child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,
     numberIsExempt,
+    takesText,
     element: (index, length) => {
       const live = arrays();
       if (live.length === 0) return undefined;

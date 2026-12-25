@@ -43,6 +43,7 @@ export { encodeUriComponent } from "./uri-component.ts";
 export {
   type SecretFieldRedaction,
   type ValueRedactionScope,
+  redactNumber,
   redactSecretField,
   redactValueWith,
   resolveRedactedObjectKey,

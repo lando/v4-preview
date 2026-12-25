@@ -2577,6 +2577,7 @@
       "maskOpenSecretConstruct",
       "nameSegments",
       "parseSecretReference",
+      "redactNumber",
       "redactProseField",
       "redactSecretField",
       "redactValueWith",

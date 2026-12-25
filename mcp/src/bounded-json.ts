@@ -4,6 +4,7 @@ import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
 import {
   inlineMountContentMask,
   isSecretFieldName,
+  redactNumber,
   redactSecretField,
   resolveRedactedObjectKey,
 } from "@lando/sdk/secrets";
@@ -284,7 +285,9 @@ class BoundedJsonWriter {
       return;
     }
     if (typeof value === "number") {
-      this.#append(Number.isFinite(value) ? String(value) : "null");
+      const shown = redactNumber((text) => this.#projectString(text), value, scope);
+      if (typeof shown === "string") this.#appendString(shown);
+      else this.#append(Number.isFinite(value) ? String(value) : "null");
       return;
     }
     if (typeof value === "boolean") {

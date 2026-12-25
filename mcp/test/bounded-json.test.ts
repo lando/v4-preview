@@ -86,6 +86,21 @@ describe("bounded MCP JSON", () => {
     expect(await project(misplaced)).toEqual({ ...misplaced, services: { password: REDACTED } });
   });
 
+  test("masks a number that spells a known secret where the schema takes text", async () => {
+    const redactor = createRedactor("secrets", { values: ["78124321"] });
+    const policy = structuralRedaction(LandofileSourceTree);
+    const service = (secret: unknown) => ({
+      environment: { MYSQL_PASS: secret, PORT: 8080 },
+      port: 78_124_321,
+    });
+    const value = { services: { web: service(78_124_321) } };
+    const shown = { services: { web: service(REDACTED) } };
+    expect(await Effect.runPromise(redactBoundedJsonValue(value, redactor, "numbers", policy))).toEqual(
+      shown,
+    );
+    expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown);
+  });
+
   test("matches native JSON string semantics for astral and surrogate strings", async () => {
     // Given
     const value = {

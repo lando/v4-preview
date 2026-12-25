@@ -29,6 +29,11 @@ export interface ValueRedactionScope {
    */
   readonly numberIsExempt?: ((value: number) => boolean) | undefined;
   /**
+   * True when the schema accepts free text at this position, so a number is that
+   * text written without quotes and is masked when its spelling would be.
+   */
+  readonly takesText?: (() => boolean) | undefined;
+  /**
    * True when every live schema candidate at this position that accepts the
    * value's JSON kind is annotated as holding no credential bytes: a published
    * reference descriptor, a declared name/path/id, or a Lando-authored
@@ -151,6 +156,17 @@ export const redactSecretField = (
   return { kind: "secret" };
 };
 
+/** The mask for a number that is text written without quotes, or the number when nothing in it is masked. */
+export const redactNumber = (
+  redactString: (text: string) => string,
+  value: number,
+  scope?: ValueRedactionScope,
+): number | string => {
+  if (scope?.takesText?.() !== true) return value;
+  const text = redactString(String(value));
+  return text === String(value) ? value : text;
+};
+
 /**
  * Which rule a position is walked under. A secret-keyed field keeps only the
  * structure `redactSecretField` proved harmless, so the same object visited
@@ -260,6 +276,7 @@ export const redactValueWith = (
     if (current === null || current === undefined) return current;
     if (typeof current === "string")
       return currentScope?.stringIsExempt(current) === true ? current : redactString(current);
+    if (typeof current === "number") return redactNumber(redactString, current, currentScope);
     if (typeof current !== "object") return current;
     // A revoked proxy throws from `Array.isArray` and `instanceof`, and a proxy
     // may throw from a prototype trap; exotic input fails closed.

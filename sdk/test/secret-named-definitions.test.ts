@@ -373,6 +373,33 @@ test("a plan shows where a secret comes from and masks the text around a referen
       ).toEqual(wrap(service([REDACTED, part])));
 });
 
+describe("a number that spells a known secret", () => {
+  const known = createRedactor("secrets", { values: ["78124321"] });
+  const shown = (value: unknown) =>
+    redactValueWithPolicy(known, structuralRedaction(LandofileSourceTree), encodeLandofileSourceValue(value));
+
+  test("is masked where the schema takes text, and other numbers stay numbers", () => {
+    const service = (secret: unknown) => ({
+      environment: { MYSQL_PASS: secret, PORT: 8080 },
+      build: { context: ".", args: { MYSQL_PASS: secret, JOBS: 4 } },
+    });
+    const tooling = (secret: unknown) => ({ a: { cmd: "seed", env: { MYSQL_PASS: secret, JOBS: 4 } } });
+    expect(shown({ services: { web: service(78_124_321) }, tooling: tooling(78_124_321) })).toEqual({
+      services: { web: service(REDACTED) },
+      tooling: tooling(REDACTED),
+    });
+  });
+
+  test("keeps its type where the schema takes only a number", () => {
+    const typed = Schema.Struct({ count: Schema.Number, free: Schema.Union([Schema.Number, Schema.String]) });
+    expect(
+      redactValueWithPolicy(known, structuralRedaction(typed), { count: 78_124_321, free: 78_124_321 }),
+    ).toEqual({ count: 78_124_321, free: REDACTED });
+    const authored = { port: 78_124_321 };
+    expect(shown({ services: { web: authored } })).toEqual({ services: { web: authored } });
+  });
+});
+
 test("an error keeps the objects in its other fields and masks the secrets inside them", () => {
   const detail = { tokenPath: { file: "./token.txt", password: "hunter2" } };
   const shown = { tokenPath: { file: "./token.txt", password: REDACTED } };
