@@ -136,11 +136,17 @@ const applyStaticFeature = (ctx: ServiceFeatureContext): void => {
       !(service.build !== undefined && "context" in service.build) &&
       ownsImage;
     if (ownsServerConfig) {
-      addInlineFileMounts(ctx, [
+      const mounted = addInlineFileMounts(ctx, [
         { target: CADDY_CONFIG_PATH, content: renderCaddyfile({ port, docRoot }) },
         ...landoErrorPageFiles(),
       ]);
       ctx.setCommand(caddyLauncherCommand());
+      // The launcher then reads the author's file at the same path, not the image's own.
+      if (!mounted.includes(CADDY_CONFIG_PATH))
+        ctx.setListenerAuthority({
+          ...imageAuthority(STATIC_LISTENERS.caddy, port),
+          file: CADDY_CONFIG_PATH,
+        });
     } else if (service.command !== undefined) {
       ctx.setCommand(service.command);
       ctx.setListenerAuthority(launcherAuthority(STATIC_LISTENERS.caddy, port));

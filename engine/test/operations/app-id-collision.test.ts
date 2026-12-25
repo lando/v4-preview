@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
+import { folderNameOrigin } from "@lando/landofile/app-name";
 import { authoredDocumentFrom } from "@lando/landofile/provenance";
 import { AppIdCollisionError } from "@lando/sdk/errors";
 import {
@@ -84,19 +85,26 @@ const appPlan = (options: {
   });
 };
 
-const nameFrom = (root: AbsolutePath, name: string | undefined, layer: LandofileLayer, file: string) => ({
-  ...LoadScopedLandofile.make({
-    stage: "load-scoped",
-    document: name === undefined ? { services: {} } : { name, services: {} },
-    pendingSites: [],
-    context: { appRoot: root, env: {} },
-  }),
-  provenance: authoredDocumentFrom(name === undefined ? {} : { name }, {
-    file: join(root, file),
-    layer,
-    path: [],
-  }).provenance,
-});
+/** The Landofile the loader returns: `name` authored in `file`, or the folder's when none is set. */
+const nameFrom = (root: AbsolutePath, name: string | undefined, layer: LandofileLayer, file: string) => {
+  const path = join(root, file);
+  const document = { name: name ?? basename(root), services: {} };
+  const { provenance } = authoredDocumentFrom(document, { file: path, layer, path: [] });
+  const { origins } = provenance;
+  const fromFolder = { source: folderNameOrigin(path, layer), deleted: false, children: new Map() };
+  return {
+    ...LoadScopedLandofile.make({
+      stage: "load-scoped",
+      document,
+      pendingSites: [],
+      context: { appRoot: root, env: {} },
+    }),
+    provenance:
+      name === undefined
+        ? { ...provenance, origins: { ...origins, children: new Map([["name", fromFolder]]) } }
+        : provenance,
+  };
+};
 
 interface Named {
   readonly name: string | undefined;

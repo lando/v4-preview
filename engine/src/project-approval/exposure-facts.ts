@@ -7,17 +7,27 @@ import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from
 import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import {
+  AbsolutePath,
   type AppPlanBase,
   type BindMountPlan,
+  type BuildSecretPlan,
   type GlobalConfig,
   type LoadScopedLandofile,
+  PortablePath,
+  type SecretFilePlan,
+  type ServiceConfig,
+  ServiceName,
   type ValidationIssuePath,
+  clonedServiceParent,
   effectiveReadiness,
   parseShortVolume,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { compileBuildSecrets } from "../planner/authored-build-secrets.ts";
 import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
+import { compileSecretFiles } from "../planner/authored-secret-files.ts";
+import { derivedServiceSource } from "../planner/derived-source.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -33,6 +43,7 @@ export interface Exposure {
   readonly path: ValidationIssuePath;
   readonly scope: string;
   readonly content: unknown;
+  readonly detail?: string;
   readonly unresolved?: true;
   readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
 }
@@ -46,10 +57,11 @@ export interface ExposureInput {
 }
 
 export const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
-  const location = ({ kind, file, path }: HostApprovalRequiredError["items"][number]) => ({
+  const location = ({ kind, file, path, detail }: HostApprovalRequiredError["items"][number]) => ({
     kind,
     file,
     path,
+    ...(detail === undefined ? {} : { detail }),
   });
   return new HostApprovalRequiredError({
     appRoot,
@@ -98,12 +110,92 @@ const bindExposure = Effect.fnUntraced(function* (
   if (isPathWithin(root, source)) return undefined;
   return {
     ...item,
+    detail: source,
     scope: `bind:${service}:${mount.target}`,
     content: [mount.target, source, mount.readOnly],
     verifyUnchanged: Effect.flatMap(physical, (current) =>
       current === source ? Effect.void : Effect.fail(failure()),
     ),
   } satisfies Exposure;
+});
+
+/** Every secret a service of the Landofile is given, by service. A `from:` service gets its parent's. */
+const authoredSecretGrants = (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  root: string,
+): readonly (readonly [service: string, SecretFilePlan | BuildSecretPlan])[] => {
+  if (!("landofile" in input)) return [];
+  const { services, secrets } = input.landofile.document;
+  return Object.entries(services ?? {})
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .flatMap(([serviceName, authored]) => {
+      const service = authored.from === undefined ? authored : (services?.[authored.from] ?? authored);
+      const files = compileSecretFiles({ appRoot: root, serviceName }, secrets, service.secrets);
+      const buildSecrets = compileBuildSecrets({ appRoot: root, serviceName }, secrets, service.build);
+      return [
+        ...(files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan)),
+        ...(buildSecrets instanceof LandofileValidationError ? [] : buildSecrets),
+      ].map((grant) => [serviceName, grant] as const);
+    });
+};
+
+/**
+ * The host files secrets are read from: the physical path of each one, and an exposure for each one
+ * outside every project root. A file inside the project needs no review; its container could read it.
+ * There is one review per secret, and it covers the grants the Landofile gives when it is approved: a
+ * later grant to another service, path, owner, or mode is a new question. The grants come from the
+ * Landofile and not from the plan, whose jobs and copies no Landofile names.
+ */
+export const collectSecretFileExposures = Effect.fnUntraced(function* (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  roots: readonly string[],
+  file: string,
+) {
+  const [root = ""] = roots;
+  const exposures: Exposure[] = [];
+  const paths = new Set<string>();
+  const seen = new Set<string>();
+  const authored = authoredSecretGrants(input, root);
+  const granted =
+    input.plan === undefined
+      ? authored.map(([, grant]) => grant)
+      : Object.values(input.plan.services).flatMap((service) => [
+          ...(service.secretFiles ?? []),
+          ...(service.buildSecrets ?? []),
+        ]);
+  for (const { name, source } of granted) {
+    if (source.kind !== "file") continue;
+    const key = JSON.stringify([name, source.path]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const item = { kind: "secret-file", file, path: ["secrets", name, "file"] };
+    const failure = () => refused(root, [item]);
+    const physical = Effect.tryPromise({ try: () => physicalBind(source.path), catch: failure });
+    const reviewed = yield* physical;
+    paths.add(reviewed);
+    if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
+    const grants = authored.filter(([, grant]) => grant.name === name);
+    const services = [...new Set(grants.map(([service]) => service))].join(", ");
+    exposures.push({
+      ...item,
+      detail: services === "" ? reviewed : `${reviewed} for ${services}`,
+      scope: `secret-file:${name}`,
+      content: [
+        reviewed,
+        ...grants.map(([service, { uid, gid, mode, ...grant }]) => [
+          service,
+          "target" in grant ? ["file", grant.target] : ["build", grant.id],
+          uid,
+          gid,
+          mode,
+        ]),
+      ],
+      verifyUnchanged: Effect.flatMap(physical, (current) =>
+        current === reviewed ? Effect.void : Effect.fail(failure()),
+      ),
+    });
+  }
+  return { exposures, paths };
 });
 
 const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
@@ -116,9 +208,14 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
 export const exposedValues = (document: unknown, { path, related = [] }: ProjectHostItem) =>
   [path, ...related.map((location) => location.path)].map((at) => atPath(document, at));
 
-/** The source of a bind the inventory reported. An include that reopens a shadowed path has none. */
+/** The source of a bind or secret file the inventory reported. An include that reopens a shadowed path has none. */
 const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
-  const at = path[2] === "configs" ? related?.[0]?.path : path.length === 4 ? path : undefined;
+  const at =
+    path[2] === "configs" || path[2] === "secrets" || path[2] === "build"
+      ? related?.[0]?.path
+      : path.length === 4
+        ? path
+        : undefined;
   if (at === undefined) return undefined;
   const entry = atPath(document, at);
   const source = typeof entry === "string" && at === path ? parseShortVolume(entry).source : entry;
@@ -222,6 +319,23 @@ export const projectInventory = (input: ExposureInput, file: string) => {
   return { items: inventory.items, provenance, document, ssh, gpg };
 };
 
+/**
+ * The Landofile service that a planned service copies. A project approval reviews what the Landofile
+ * declares, so approving a setting of that service covers an identical one on the copy: a job Lando
+ * adds, or a `from:` service. A setting that differs is reviewed for the service that has it.
+ */
+const copiedService = (
+  input: { readonly plan?: AppPlanBase } | ExposureInput,
+  name: string,
+): ServiceName | undefined => {
+  const service = input.plan?.services[ServiceName.make(name)];
+  if (service === undefined || !("landofile" in input)) return undefined;
+  const parent = clonedServiceParent(service) ?? derivedServiceSource(service);
+  if (parent === undefined) return undefined;
+  const source = ServiceName.make(parent);
+  return input.landofile.document.services?.[source]?.from ?? source;
+};
+
 export const collectConfigurationExposures = (input: ExposureInput, file: string): readonly Exposure[] => {
   const { items, document, ssh, gpg } = projectInventory(input, file);
   const authored = items.flatMap((item) => {
@@ -266,13 +380,18 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
   });
   if (input.plan === undefined || input.agent !== undefined) return requiresApproval;
   const materialized = effectiveComposeSecurity(input.plan, file).filter((exposure) => {
-    const authoredScope = `container-security:${JSON.stringify(exposure.path)}`;
-    const covered = authored.find(({ scope }) => scope === authoredScope);
-    return (
-      covered === undefined ||
-      coveredContentDigest("compose-value", covered.content) !==
-        coveredContentDigest("compose-value", exposure.content)
-    );
+    const [section, name, ...setting] = exposure.path;
+    const reviewed = [name, copiedService(input, String(name))];
+    return !reviewed.some((service) => {
+      if (service === undefined) return false;
+      const scope = `container-security:${JSON.stringify([section, service, ...setting])}`;
+      const covered = authored.find((item) => item.scope === scope);
+      return (
+        covered !== undefined &&
+        coveredContentDigest("compose-value", covered.content) ===
+          coveredContentDigest("compose-value", exposure.content)
+      );
+    });
   });
   const hostReadiness = Object.entries(input.plan.services).flatMap(([name, service]) => {
     const probe = effectiveReadiness(service);
@@ -304,74 +423,137 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
   return [...requiresApproval, ...materialized, ...hostReadiness];
 };
 
+/** The binds one service of the loaded Landofile authors, which is what a project approval reviews. */
+const landofileBinds = (
+  document: LoadScopedLandofile["document"],
+  root: string,
+  serviceName: string,
+  service: ServiceConfig,
+): readonly BindMountPlan[] | LandofileValidationError => {
+  const compiled = compileAuthoredMounts(
+    {
+      appRoot: root,
+      appSlug: document.name,
+      serviceName,
+      ...(document.configs === undefined ? {} : { configs: document.configs }),
+    },
+    service,
+    service.storage,
+  );
+  if (compiled instanceof LandofileValidationError) return compiled;
+  const binds = compiled.mounts.filter((mount) => mount.type === "bind");
+  const { appMount } = service;
+  if (typeof appMount !== "object" || appMount.includes === undefined) return binds;
+  return [
+    ...binds,
+    {
+      type: "bind",
+      origin: "service",
+      role: "app",
+      source: AbsolutePath.make(root),
+      target: PortablePath.make(appMount.target),
+      readOnly: appMount.readOnly ?? false,
+      realization: "passthrough",
+      includes: appMount.includes,
+    },
+  ];
+};
+
+const sameExposure = (left: Exposure) => (right: Exposure) =>
+  left.scope === right.scope && Bun.deepEquals(left.content, right.content, true);
+
+/** What `mount` reaches outside `root`, for the service that a review of it names. */
+const mountExposures = Effect.fnUntraced(function* (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  root: string,
+  file: string,
+  service: string,
+  mount: BindMountPlan,
+) {
+  if (mount.origin !== "authored" && mount.role !== "app") return [];
+  const own =
+    mount.origin === "authored"
+      ? yield* bindExposure(root, file, service, mount, ["services", service, "mounts"])
+      : undefined;
+  const authored =
+    "landofile" in input
+      ? input.landofile.document.services?.[ServiceName.make(service)]?.appMount
+      : undefined;
+  // A type can make its app mount read-only when the Landofile does not say so. The review, which
+  // sees only the Landofile, then covers a writable mount.
+  const readOnly =
+    mount.readOnly && (mount.role !== "app" || (typeof authored === "object" && authored.readOnly === true));
+  const includes = yield* Effect.forEach(mount.includes ?? [], (include, index) =>
+    bindExposure(
+      root,
+      file,
+      service,
+      {
+        source: resolve(mount.source, include),
+        target: posix.resolve(mount.target, include),
+        readOnly,
+      },
+      ["services", service, mount.role === "app" ? "appMount" : "mounts", "includes", index],
+    ),
+  );
+  return [own, ...includes].filter((exposure) => exposure !== undefined);
+});
+
 export const collectBindExposures = Effect.fnUntraced(function* (
   input: { readonly plan: AppPlanBase } | ExposureInput,
   root: string,
   file: string,
 ) {
   const bindings: Exposure[] = [];
-  const infrastructure =
-    input.plan === undefined ? undefined : yield* verifiedScratchInfrastructure(input.plan);
-  const add = Effect.fnUntraced(function* (name: string, mount: BindMountPlan) {
-    if (infrastructure?.some((entry) => entry.service === name && Bun.deepEquals(entry.mount, mount, true)))
-      return;
-    const path = ["services", name, "mounts"];
-    if (mount.origin === "authored") {
-      const exposure = yield* bindExposure(root, file, name, mount, path);
-      if (exposure !== undefined) bindings.push(exposure);
-    }
-    if (mount.origin !== "authored" && mount.role !== "app") return;
-    for (const [index, include] of (mount.includes ?? []).entries()) {
-      const exposure = yield* bindExposure(
-        root,
-        file,
-        name,
-        {
-          source: resolve(mount.source, include),
-          target: posix.resolve(mount.target, include),
-          readOnly: mount.readOnly,
-        },
-        [...path, "includes", index],
-      );
-      if (exposure !== undefined) bindings.push(exposure);
-    }
+  const collect = (exposures: readonly Exposure[]) => {
+    for (const exposure of exposures) if (!bindings.some(sameExposure(exposure))) bindings.push(exposure);
+  };
+  const reviewedFor = Effect.fnUntraced(function* (
+    document: LoadScopedLandofile["document"],
+    name: ServiceName,
+  ) {
+    const service = document.services?.[name];
+    const binds = service === undefined ? [] : landofileBinds(document, root, name, service);
+    if (binds instanceof LandofileValidationError) return yield* binds;
+    return (yield* Effect.forEach(binds, (mount) => mountExposures(input, root, file, name, mount))).flat();
   });
-  const containers = input.plan?.services;
-  if (containers !== undefined) {
-    for (const [name, service] of Object.entries(containers)) {
+  if (input.plan !== undefined) {
+    const infrastructure = yield* verifiedScratchInfrastructure(input.plan);
+    for (const [name, service] of Object.entries(input.plan.services)) {
       const generated = "landofile" in input ? generatedGlobalService(input.landofile, name) : undefined;
       const defaults =
         generated === undefined
           ? undefined
           : compileAuthoredMounts(
-              { appRoot: root, appSlug: input.plan?.slug ?? "global", serviceName: name },
+              { appRoot: root, appSlug: input.plan.slug, serviceName: name },
               generated.config,
               generated.config.storage,
             );
       if (defaults instanceof LandofileValidationError) return yield* defaults;
+      const source = copiedService(input, name);
       for (const mount of service.mounts) {
-        if (mount.type === "bind" && !defaults?.mounts.some((entry) => Bun.deepEquals(entry, mount, true)))
-          yield* add(name, mount);
+        if (mount.type !== "bind") continue;
+        if (defaults?.mounts.some((entry) => Bun.deepEquals(entry, mount, true))) continue;
+        if (
+          infrastructure?.some((entry) => entry.service === name && Bun.deepEquals(entry.mount, mount, true))
+        )
+          continue;
+        const own = yield* mountExposures(input, root, file, name, mount);
+        if (own.length === 0 || source === undefined || !("landofile" in input)) {
+          collect(own);
+          continue;
+        }
+        const reviewed = yield* reviewedFor(input.landofile.document, source);
+        const copied = yield* mountExposures(input, root, file, source, mount);
+        collect(
+          own.map((exposure, index) => reviewed.find(sameExposure(copied[index] ?? exposure)) ?? exposure),
+        );
       }
     }
   } else if ("landofile" in input) {
-    const document = input.landofile.document;
-    for (const [name, service] of Object.entries(document.services ?? {})) {
-      const mounts = compileAuthoredMounts(
-        {
-          appRoot: root,
-          appSlug: document.name,
-          serviceName: name,
-          ...(document.configs === undefined ? {} : { configs: document.configs }),
-        },
-        service,
-        service.storage,
-      );
-      if (mounts instanceof LandofileValidationError) return yield* mounts;
-      for (const mount of mounts.mounts) {
-        if (mount.type === "bind") yield* add(name, mount);
-      }
-    }
+    const { document } = input.landofile;
+    for (const name of Object.keys(document.services ?? {}))
+      collect(yield* reviewedFor(document, ServiceName.make(name)));
   }
   return bindings;
 });

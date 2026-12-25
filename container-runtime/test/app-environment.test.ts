@@ -42,8 +42,8 @@ test("reads only requested names from requested services, without requiring secr
     },
   };
   const values = await Effect.runPromise(readAppEnvironment({ app }, names, { api, ctx }));
-  expect(values.every(Redacted.isRedacted)).toBe(true);
-  expect(values.map((value) => Redacted.value(value))).toEqual(["a=b=c", "second-private"]);
+  expect(values.every(({ value }) => Redacted.isRedacted(value))).toBe(true);
+  expect(values.map(({ value }) => Redacted.value(value))).toEqual(["a=b=c", "second-private"]);
   expect(requests).toHaveLength(2);
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
   expect(requests.join(" ")).not.toContain("ordinary/json");
@@ -77,7 +77,7 @@ test.each([
       }),
   };
   const values = await Effect.runPromise(readAppEnvironment({ app }, names, { api, ctx }));
-  expect(values.map((value) => Redacted.value(value))).toEqual(expected);
+  expect(values.map(({ value }) => Redacted.value(value))).toEqual(expected);
 });
 
 test("an app without containers contributes no values", async () => {
@@ -110,7 +110,7 @@ test("ignores containers with omitted or null labels when reading a matching ser
   const values = await Effect.runPromise(readAppEnvironment({ app }, names, { api, ctx }));
 
   // Then: only the labeled service is inspected and contributes values.
-  expect(values.map(Redacted.value)).toEqual(["matched"]);
+  expect(values.map(({ value }) => Redacted.value(value))).toEqual(["matched"]);
   expect(requests.filter((path) => !path.startsWith("/containers/json?"))).toEqual([
     "/containers/labeled-service/json",
   ]);
@@ -166,7 +166,7 @@ test("lists every call, caches immutable Ids across callers and requested names,
   const read = (requested = names) => Effect.runPromise(readAppEnvironment({ app }, requested, { api, ctx }));
   await read();
   const second = await read({ web: ["SECOND"] });
-  expect(second.map(Redacted.value)).toEqual(["second"]);
+  expect(second.map(({ value }) => Redacted.value(value))).toEqual(["second"]);
   expect(requests.filter((path) => !path.startsWith("/containers/json?"))).toHaveLength(1);
   ids = ["cache-next"];
   await read();
@@ -254,7 +254,7 @@ test("a planned read matches containers by the owner root their labels were writ
   const values = await Effect.runPromise(readAppEnvironment({ app, plan }, names, { api, ctx }));
 
   // Then that container's requested value is returned.
-  expect(values.map((value) => Redacted.value(value))).toEqual(["owned-private"]);
+  expect(values.map(({ value }) => Redacted.value(value))).toEqual(["owned-private"]);
 });
 
 /** One container by id; every other request is a test failure. */
@@ -286,8 +286,8 @@ test("a container read returns the secrets that container carries, in one engine
 
   const values = await Effect.runPromise(read());
 
-  expect(values.every(Redacted.isRedacted)).toBe(true);
-  expect(values.map(Redacted.value).sort()).toEqual([
+  expect(values.every(({ value }) => Redacted.isRedacted(value))).toBe(true);
+  expect(values.map(({ value }) => Redacted.value(value)).sort()).toEqual([
     "literal-private",
     "postgres://app:reference-private@db/app",
     "proxy-private",
@@ -303,7 +303,7 @@ test("a container read of a removed container, or one with no labels, contribute
   const unlabelled = await Effect.runPromise(
     oneContainer({ Labels: null, Env: ["API_TOKEN=literal-private", "NODE_ENV=production"] }).read(),
   );
-  expect(unlabelled.map(Redacted.value)).toEqual(["literal-private"]);
+  expect(unlabelled.map(({ value }) => Redacted.value(value))).toEqual(["literal-private"]);
 });
 
 test.each([

@@ -8,7 +8,6 @@ import {
 } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 import { finalizeDataVersion } from "./data-version.ts";
 import { type BaseSeed, type DraftServicePlan, type PreFinalizationServicePlan, makeDraft } from "./draft.ts";
@@ -22,6 +21,7 @@ import {
   prepareServiceComposition,
 } from "./feature-preparation.ts";
 import { finalizeDraft } from "./finalize-service.ts";
+import { reservedBuildStepError } from "./reserved-build-step.ts";
 
 export type { BaseSeed } from "./draft.ts";
 export type { ExtraArgsLauncher } from "./extra-args-launcher.ts";
@@ -213,16 +213,8 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
         }
         const invalidSources = invalidAcquisitionError(feature.id, draft.buildSteps.slice(firstStep));
         if (invalidSources !== undefined) return yield* invalidSources;
-        const reserved = draft.buildSteps.slice(firstStep).find(isAuthoredBuildStep);
-        if (reserved !== undefined) {
-          return yield* Effect.fail(
-            new ServiceFeatureError({
-              feature: feature.id,
-              message: `Build step ${reserved.id} uses the reserved ${AUTHORED_BUILD_STEP_PREFIX} prefix.`,
-              remediation: "Rename the build step and its dependencies to use a feature-specific prefix.",
-            }),
-          );
-        }
+        const reserved = reservedBuildStepError(feature.id, draft.buildSteps.slice(firstStep));
+        if (reserved !== undefined) return yield* reserved;
       }),
     { discard: true },
   );

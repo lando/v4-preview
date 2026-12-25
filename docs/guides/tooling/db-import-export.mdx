@@ -154,6 +154,24 @@ Lando reads only a list of names written in the statement itself. A mode set fro
 
 Lando's MySQL and MariaDB clients read SQL as UTF-8 unless it names another character set with `SET NAMES`. mysqldump and mariadb-dump write that line, so their dumps need nothing. If a file holds latin1 text and has no such line, make `SET NAMES latin1;` its first line. Otherwise accented letters stop the load with `ERROR 1366: Incorrect string value`.
 
+### Load a dump with very large rows
+
+`lando db:export` writes rows of any size the server holds. An import can still stop on one, because a MySQL or MariaDB server refuses a statement larger than its `max_allowed_packet`: 64M by default on MySQL and 16M on MariaDB. The server drops the connection, and the import fails with `DataTransferError`. The error names the setting to change. The line number in the client's own message is where the row is in your dump:
+
+```text
+ERROR 2006 (HY000) at line 38: Server has gone away
+```
+
+Raise the limit under `cnf:` on the database service, restart, and import again. `1G` is the largest value the server takes, and it uses the memory only for rows that need it. For a service called `database`:
+
+```sh
+lando app:config:set services.database.cnf.max_allowed_packet 1G
+lando restart
+lando db:import dump.sql --yes
+```
+
+See [Change server settings](../services/mysql.mdx#change-server-settings) for more about `cnf:`.
+
 ### Load a dump the database can't take
 
 Some collations have no close match, such as MySQL's Japanese order `utf8mb4_ja_0900_as_cs` on MariaDB, and some SQL modes can't be left out. Lando then stops with `SqlDumpIncompatibleError` and `reason: "unsupported"`. The error's `feature` is `collation` or `sql-mode`, and `missing` says which one. Nothing was imported and the database is unchanged: Lando takes no recovery snapshot, and a fresh database can still be seeded. If the dump is also cut short, the error names whichever problem Lando reaches first.
@@ -680,6 +698,31 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
+  </Scenario>
+
+  <Scenario id="large-rows" layer="e2e" timeout={600000} render={false} reason="Export writes a row larger than the dump client's default packet limit, an import of it stops at the server's default max_allowed_packet, and raising the limit under cnf loads it">
+    <Step name="make-large-row">
+      <UseFixture name="one-db" />
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 256M" />
+      <Run command="lando start" />
+      <Run command={`lando mysql -e "CREATE TABLE big (id INT PRIMARY KEY, body LONGTEXT); INSERT INTO big VALUES (1, REPEAT('x', 80000000));"`} />
+    </Step>
+    <Step name="export">
+      <Run command="lando db:export dump.sql" />
+      <Run command={`lando mysql -e "DROP TABLE big"`} />
+    </Step>
+    <Step name="default-limit-refuses">
+      <Run command="lando app:config:unset services.database.cnf.max_allowed_packet" />
+      <Run command="lando restart" />
+      <Verify command="lando db:import dump.sql --yes --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"DataTransferError\"[\\s\\S]*lando app:config:set services[.]database[.]cnf[.]max_allowed_packet 1G" } }} />
+    </Step>
+    <Step name="raise-limit-and-import">
+      <Run command="lando app:config:set services.database.cnf.max_allowed_packet 1G" />
+      <Run command="lando restart" />
+      <Run command="lando db:import dump.sql --yes" />
+      <Verify command="lando mysql -N -e 'SELECT LENGTH(body) FROM big'" expect={{ stdout: { regex: "^80000000\\s*$" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 
   <Scenario id="supported-collation-unchanged" layer="e2e" timeout={300000} render={false} reason="A collation the database has loads as written, even though a replacement for it exists">

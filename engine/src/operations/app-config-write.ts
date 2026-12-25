@@ -9,7 +9,12 @@ import {
   type StateStoreError,
 } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import {
+  LandofileSourceValue,
+  type ValidationIssue,
+  formatValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -18,6 +23,7 @@ import {
   mutableAppConfigText,
   resolveAppConfigFile,
 } from "../config-write/app-config-file.ts";
+import { changedLocations } from "../config-write/definition-edit.ts";
 import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
@@ -30,6 +36,7 @@ import {
   loadLandofileLayers,
   validateLandofileReplacement,
 } from "../services/landofile-live.ts";
+import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 import { checkRecipeOptionEdit, warnUnusedRecipeOption } from "./recipe-options.ts";
@@ -144,6 +151,25 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
 export const mutationRoot = (cwd: string | undefined) =>
   findDiscoveredLandofilePath(cwd).pipe(Effect.flatMap(({ appRoot }) => canonicalAppRoot(appRoot)));
 
+const warnMutationFindings = (
+  root: string,
+  file: string,
+  outcome: {
+    readonly changed: boolean;
+    readonly dryRun: boolean;
+    readonly affectedPaths: readonly string[];
+    readonly remainingIssues?: readonly ValidationIssue[] | undefined;
+  },
+) =>
+  outcome.changed && !outcome.dryRun
+    ? warnSavedConfigFindings({
+        root,
+        file,
+        changedPaths: outcome.affectedPaths,
+        reported: outcome.remainingIssues ?? [],
+      })
+    : Effect.void;
+
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigWriteOptions) {
   const key = options.key ?? options.path;
   if (key === undefined || options.value === undefined) return yield* Effect.fail(missingKey("set"));
@@ -170,6 +196,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
       });
     }),
   );
+  yield* warnMutationFindings(root, store.file, outcome);
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);
@@ -198,6 +225,7 @@ export const appConfigUnset = Effect.fn("AppConfig.unset")(function* (options: A
       dryRun,
     }),
   );
+  yield* warnMutationFindings(root, store.file, outcome);
   return {
     subcommand: "unset" as const,
     affectedPaths: outcome.affectedPaths,
@@ -218,11 +246,29 @@ export const appConfigValidate = Effect.fn("AppConfig.validate")(function* (opti
   return { subcommand: "validate" as const, filePath: inputPath, valid: true as const, issues: [] };
 });
 
+/**
+ * Every location an edited buffer changed: all of them when the old text did not parse, none when
+ * the new text has no plain YAML tree.
+ */
+const editedPaths = (
+  root: string,
+  file: string,
+  change: { readonly before: string; readonly after: string },
+) => {
+  const { parse } = landofileSyntax(file, root);
+  const before = parse(change.before).pipe(Effect.orElseSucceed(() => ({})));
+  return Effect.all({ before, after: parse(change.after) }).pipe(
+    Effect.map((trees) => changedLocations(trees.before, trees.after, trees).map(formatValidationIssuePath)),
+    Effect.orElseSucceed((): string[] => []),
+  );
+};
+
 export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: AppConfigWriteOptions) {
   const root = yield* mutationRoot(options.cwd);
   const store = appConfigStore(root, "edit");
   const runner = options.editorRunner;
   const dryRun = options.dryRun === true;
+  let change: { readonly before: string; readonly after: string } | undefined;
   const outcome = yield* editConfig(
     store,
     {
@@ -232,6 +278,7 @@ export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: App
     },
     (attempt) => {
       const { edited } = attempt;
+      if (edited?.kind === "edited") change = { before: attempt.text, after: edited.content };
       return runEditVerb({
         ...appConfigDocument(root, store.file, attempt, "edit"),
         dryRun,
@@ -239,5 +286,12 @@ export const appConfigEdit = Effect.fn("AppConfig.edit")(function* (options: App
       });
     },
   );
+  if (outcome.changed && !dryRun && change !== undefined)
+    yield* warnSavedConfigFindings({
+      root,
+      file: store.file,
+      changedPaths: yield* editedPaths(root, store.file, change),
+      reported: [],
+    });
   return { subcommand: "edit" as const, filePath: store.file, ...outcome };
 });

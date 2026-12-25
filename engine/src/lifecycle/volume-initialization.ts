@@ -8,6 +8,7 @@ import { storeErrorRemediation } from "@lando/state-store";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { type Context, Effect, Option } from "effect";
+import { rememberCreatedVolume } from "./created-volumes.ts";
 import { volumeLockTierFor } from "./volume-location.ts";
 
 // A created volume that cannot be re-verified fails the apply instead of starting services on a
@@ -84,6 +85,7 @@ export const recordCreatedVolume = Effect.fn("Lifecycle.recordCreatedVolume")(
               }),
             );
           }
+          yield* rememberCreatedVolume(current);
         }),
       );
     }

@@ -120,7 +120,7 @@ export const reservedAppNameError = (
     suggested,
     ...(source === "folder"
       ? {
-          remediation: `The Landofile has no \`name:\`, so the app is named after its folder, ${JSON.stringify(name)}. Set another name in the Landofile, e.g. name: ${suggested}.`,
+          remediation: `Without a \`name:\` in the Landofile, the app is named after its folder, ${JSON.stringify(name)}. Set another name, e.g. name: ${suggested}.`,
         }
       : {}),
   });

@@ -15,6 +15,7 @@ import { checkApp } from "../../src/operations/check.ts";
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
 import { recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { buildStepFor } from "../../src/services/build-artifact-cache.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -24,6 +25,21 @@ import { plan as harnessPlan, makeHarness } from "./start-progress-topology-supp
 
 const web = ServiceName.make("web");
 const unnamed = "services:\n  web:\n    type: node:22\n";
+
+const builtWithSecret = `runtime: 4
+secrets:
+  token:
+    file: ./token
+services:
+  web:
+    type: lando
+    image: alpine:3.22
+    appMount: false
+    home: false
+    build:
+      secrets: [token]
+      artifact: ["true"]
+`;
 
 const withFolder = async (folder: string, landofile: string, run: (root: string) => Promise<void>) => {
   const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-unnamed-app-")));
@@ -51,13 +67,13 @@ const services = (store = makeTestStateStore()) =>
     ),
   );
 
-const planIn = (cwd: string, store = makeTestStateStore()) =>
+const planIn = (cwd: string, store = makeTestStateStore(), capabilities = TestRuntimeProvider.capabilities) =>
   Effect.runPromise(
     withDiscoveryCwd(
       cwd,
       Effect.flatMap(LandofileService, ({ discover }) => discover),
     ).pipe(
-      Effect.flatMap((landofile) => planWithCapabilities(landofile, TestRuntimeProvider.capabilities)),
+      Effect.flatMap((landofile) => planWithCapabilities(landofile, capabilities)),
       Effect.provide(services(store)),
     ),
   );
@@ -130,6 +146,30 @@ describe("an app whose Landofile sets no name", () => {
         dataName: "app",
       });
     }));
+
+  test.each([
+    ["never, when only a like-named folder names both", "", false],
+    ["when both set the same name", "name: web\n", true],
+  ])("shares an image built with a project secret file %s", (_label, name, shared) =>
+    withFolder("one", unnamed, async (parent) => {
+      const capabilities = { ...TestRuntimeProvider.capabilities, buildSecrets: true, artifactBuild: true };
+      const buildKeyIn = async (project: string) => {
+        const root = join(parent, project, "web");
+        await mkdir(root, { recursive: true });
+        await writeFile(join(root, ".lando.yml"), `${name}${builtWithSecret}`);
+        const plan = await planIn(root, makeTestStateStore(), capabilities);
+        const service = plan.services[web];
+        if (service === undefined) throw new Error("web was not planned");
+        const step = await Effect.runPromise(
+          buildStepFor({ ...TestRuntimeProvider, capabilities }, service, plan),
+        );
+        return step.buildKey;
+      };
+
+      const [first, second] = [await buildKeyIn("acme"), await buildKeyIn("globex")];
+      expect(first === second).toBe(shared);
+    }),
+  );
 
   test("does not gain a name when another key is written", () =>
     withFolder("shop", unnamed, async (root) => {

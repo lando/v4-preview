@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { ServiceStartError } from "@lando/sdk/errors";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { TestRouterService, TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestRouterService,
+  TestRuntimeProvider,
+  makeAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { DateTime, Deferred, Effect, Fiber } from "effect";
 import { withGlobalActivationScope } from "../../src/global-app/activation-scope.ts";
 import { completeStartup } from "../../src/lifecycle/startup-completion.ts";
@@ -85,6 +91,7 @@ test.each([false, true])(
               outcome: {
                 builtPlan,
                 services,
+                changes: {},
                 failures: fails
                   ? [
                       {
@@ -108,7 +115,10 @@ test.each([false, true])(
         expect(calls).toEqual([]);
         yield* Effect.forEach(gates, (gate) => Deferred.succeed(gate, undefined));
         return yield* Fiber.join(fiber);
-      }).pipe(withGlobalActivationScope),
+      }).pipe(
+        withGlobalActivationScope,
+        Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      ),
     );
     // Then failed checks aggregate with apply failures; only all-ready groups publish routes.
     expect(calls.filter((call) => call !== "routes").sort()).toEqual(["one", "three", "two"]);

@@ -15,3 +15,6 @@ export const kebab = (raw: string): string => {
 };
 
 export const appNetworkName = (slug: string): string => `lando-${slug}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+
+/** Marks a plan whose name is only its folder's, which unrelated projects can share. */
+export const FOLDER_NAMED_PLAN_EXTENSION_KEY = "@lando/core/folder-named";

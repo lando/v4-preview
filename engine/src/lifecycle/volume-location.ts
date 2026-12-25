@@ -45,14 +45,6 @@ export const volumeLockTierFor = (
   store: Pick<DataStorePlan, "scope" | "kind">,
 ): PhysicalVolumeLockTier | undefined => ownedVolumeLockTier(plan.id, isGlobalCache(store));
 
-export const coordinationFailure = (providerId: string, message: string) =>
-  new VolumeOperationError({
-    providerId,
-    operation: "coordinateVolume",
-    message,
-    remediation: "Retry after the concurrent volume operation completes, then inspect volume ownership.",
-  });
-
 type VolumeLocation = Pick<VolumeLocator, "coordinationKey" | "nativeName">;
 
 export const sameVolumeLocation = (left: VolumeLocation, right: VolumeLocation): boolean =>
@@ -66,6 +58,46 @@ const sameIdentity = (left: VolumeIdentity | undefined, right: VolumeIdentity | 
       left.generation === right.generation &&
       left.ownerRoot === right.ownerRoot &&
       left.origin === right.origin;
+
+const outsideCause =
+  "This command did not do that. Look for what did, such as a host event step or a `podman volume` or `docker volume` command.";
+
+/** Refuses a volume that something other than this operation changed, saying what happened to it. */
+export const volumeChanged = (
+  providerId: string,
+  expected: LocatedPlanVolume,
+  current: VolumeLocator,
+): VolumeOperationError => {
+  const { locator, store } = expected;
+  const volume = `Volume ${locator.nativeName}`;
+  const refuse = (message: string, remediation: string) =>
+    new VolumeOperationError({
+      providerId,
+      operation: "coordinateVolume",
+      store: store.name,
+      message: `${volume} ${message}`,
+      remediation: `${outsideCause} ${remediation}`,
+    });
+  if (!sameVolumeLocation(current, locator))
+    return refuse(
+      "is now on a different container engine, or has a different name there, than when this command started.",
+      "Check which engine your container tools and Lando use, then run the command again.",
+    );
+  if (current.presence === "absent")
+    return refuse(
+      "was removed while this command was running.",
+      "Then run the command again. Lando creates the volume again, empty, so restore its data if you need it.",
+    );
+  if (locator.identity === undefined && locator.presence !== "present")
+    return refuse(
+      "did not exist when this command started, and something else created it before Lando could.",
+      "Remove that volume if nothing needs it, then run the command again.",
+    );
+  return refuse(
+    "was removed and created again while this command was running.",
+    "Check that the volume now holds the data you expect, then run the command again.",
+  );
+};
 
 export const uniqueByCoordinationKey = (
   volumes: ReadonlyArray<LocatedPlanVolume>,
@@ -203,7 +235,7 @@ const dataRootScratchDir = (dataRoot: string): string =>
  */
 export const planAdoptionReceipts = Effect.fnUntraced(function* (
   plan: AppPlanBase,
-  store: Pick<DataStorePlan, "scope" | "kind">,
+  store: Pick<DataStorePlan, "name" | "scope" | "kind">,
   locator: VolumeLocator,
   providerId: string,
 ) {
@@ -216,9 +248,18 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
     return [];
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry) || registry.value.resourceOwnership === undefined) return [];
-  const ownership = yield* registry.value
-    .resourceOwnership(plan.provider, plan.root)
-    .pipe(mapFailures((cause) => coordinationFailure(providerId, cause.message)));
+  const ownership = yield* registry.value.resourceOwnership(plan.provider, plan.root).pipe(
+    mapFailures(
+      (cause) =>
+        new VolumeOperationError({
+          providerId,
+          operation: "coordinateVolume",
+          store: store.name,
+          message: cause.message,
+          remediation: cause.remediation,
+        }),
+    ),
+  );
   return adoptionReceiptsFromSummary(ownership);
 });
 
@@ -290,12 +331,7 @@ export const verifyLocatedVolumes = (
             (sameIdentity(current.identity, volume.locator.identity) ||
               (current.presence === "absent" && allowedAbsent?.(volume) === true))
               ? Effect.void
-              : Effect.fail(
-                  coordinationFailure(
-                    provider.id,
-                    `Volume ${volume.locator.nativeName} changed during lifecycle coordination.`,
-                  ),
-                ),
+              : Effect.fail(volumeChanged(provider.id, volume, current)),
           ),
         ),
     { discard: true },

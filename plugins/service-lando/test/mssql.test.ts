@@ -57,7 +57,6 @@ const providerCapabilities = (architectureEmulation: boolean): ProviderCapabilit
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",

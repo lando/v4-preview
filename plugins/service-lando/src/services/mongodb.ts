@@ -6,13 +6,13 @@ import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
 import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { MONGO_DATA as DATA_TARGET, applyDatabaseVersion, databaseVersionFeature } from "./_data-version.ts";
 import {
-  RESERVED_LONG_PORT,
-  catalogDbExtraArgsRemediation,
-  extraArgsCommandOptions,
-  isNonCatalogArtifact,
-} from "./_extra-args.ts";
+  MONGO_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseVersionFeature,
+  hasKnownLauncher,
+} from "./_data-version.ts";
+import { RESERVED_LONG_PORT, databaseExtraArgsRemediation, extraArgsCommandOptions } from "./_extra-args.ts";
 import { addEnvRecord, rootIdentity, serviceFeatureApply, serviceTypeResolve } from "./_feature-helpers.ts";
 import {
   assertListenerConfig,
@@ -74,8 +74,7 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
     readOnly: false,
   });
 
-  const catalogImages = Object.values(ARTIFACTS);
-  const custom = isNonCatalogArtifact(service, catalogImages);
+  const custom = !hasKnownLauncher(service, "mongo");
   const serverConfig = addServerConfigMount(ctx, MONGODB_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
@@ -155,8 +154,8 @@ export const mongodbServiceType: ServiceType = {
   name: "mongodb",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: catalogDbExtraArgsRemediation(
-    Object.values(ARTIFACTS),
+  extraArgsRemediation: databaseExtraArgsRemediation(
+    "mongo",
     "Put MongoDB flags in command:, set config.server or port: so Lando owns the launcher, or remove extraArgs.",
   ),
   versions: VERSIONS,

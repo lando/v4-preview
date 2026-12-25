@@ -119,6 +119,7 @@ import {
   SCRATCH_EXTENSION_KEY,
   decodeScratchExtension,
   isUnsafeScratchId,
+  projectIdentity,
   scratchNamedLandofile,
   scratchPathsFor,
   stampScratchExtension,
@@ -346,10 +347,15 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
   input: ScratchStartRequest,
   capabilities: ProviderCapabilities,
   hostCwd: string,
-  sourceRoot: AbsolutePath,
+  landofile: LoadScopedLandofile,
+  /** The project itself, which a full fork copies to another root. */
+  sourceRoot: string = landofile.context.appRoot,
 ): Effect.fn.Return<P, ScratchAppError, EventService> {
   // The planner resolved mount sources against the canonical project root; compare against the same path.
-  const { appRoot: projectRoot } = yield* resolveAppIdentity(sourceRoot).pipe(
+  const { appRoot: projectRoot } = yield* resolveAppIdentity(landofile.context.appRoot).pipe(
+    mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
+  );
+  const { appRoot: canonicalSource } = yield* resolveAppIdentity(sourceRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
   );
   const { mode, cwdTarget } = input.isolation;
@@ -390,7 +396,12 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
     }
     next = applyShareGlobalStorage(next);
   }
-  const final = yield* finalizeScratchPlan(next, projectRoot, input);
+  const final = yield* finalizeScratchPlan(
+    next,
+    projectRoot,
+    projectIdentity(landofile, canonicalSource),
+    input,
+  );
   if (cwdTarget !== undefined) {
     if (input.cwdMountPin === undefined)
       return yield* scratchAppError(
@@ -412,10 +423,11 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
 const finalizeScratchPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   projectRoot: AbsolutePath,
+  identity: string,
   input: Pick<ScratchAcquireInput, "hostnames" | "noHostnameSuffix">,
 ) {
   const routed = yield* applyScratchHostnames(plan, input);
-  const final = stampScratchExtension(routed, { id: plan.id, projectRoot });
+  const final = stampScratchExtension(routed, { id: plan.id, projectRoot, projectIdentity: identity });
   yield* validateAppPlan(final.root, final).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause)),
   );
@@ -935,9 +947,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const pinnedManaged = workspace === undefined ? undefined : yield* pinScratchForkRoot(appRoot);
         const placement =
           workspace === undefined ? undefined : yield* placeScratchConfigWorkspace(plan, workspace.root);
-        const final = yield* finalizeScratchPlan(placement?.plan ?? plan, appRoot, {}).pipe(
-          Effect.provide(context),
-        );
+        const final = yield* finalizeScratchPlan(
+          placement?.plan ?? plan,
+          appRoot,
+          projectIdentity(prepared.landofile, appRoot),
+          {},
+        ).pipe(Effect.provide(context));
         const admitWorkspacePlan =
           workspace === undefined || placement === undefined || pinnedManaged === undefined
             ? undefined
@@ -1032,11 +1047,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                   "Shared global storage is not authorized for config acquisition.",
                   undefined,
                 );
-              yield* assertScratchConfigMounts(
-                root,
-                mounts,
-                Object.values(plan.services).flatMap((service) => service.mounts),
-              );
+              yield* assertScratchConfigMounts(root, mounts, Object.values(plan.services));
             }),
           })),
         ),
@@ -1126,7 +1137,8 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           input,
           placement.capabilities,
           hostCwd,
-          landofile.context.appRoot,
+          landofile,
+          selection.appRoot,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
         return {
           id: scratchId,
@@ -1201,7 +1213,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           input,
           placement.capabilities,
           hostCwd,
-          scratchPaths.root,
+          landofile,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
         return {
           id: scratchId,

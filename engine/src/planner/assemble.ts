@@ -1,3 +1,4 @@
+import { landofileNameSource } from "@lando/landofile/app-name";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
@@ -435,12 +436,9 @@ function* assemblePlan(
 
   const plannedServiceDrafts = yield* planServiceDrafts({
     landofilePath,
+    landofile,
     resolvedServices,
-    mountContext: {
-      appRoot,
-      appSlug: nativeDataSlug,
-      ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    },
+    mountContext: { appRoot, appSlug: nativeDataSlug, configs: landofile.configs },
   });
   const appFeatureResult = yield* applyPreparedAppFeatures(
     {
@@ -533,6 +531,7 @@ function* assemblePlan(
           sshAgent: sshAgentExtension,
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
+          folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
         }),
         ...(requiredGlobalServices.length === 0
           ? {}

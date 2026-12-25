@@ -578,7 +578,7 @@ lando:
           - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro
 ```
 
-A fragment can mount any file or folder inside the project. Lando refuses a source that is outside it, also through a link, or that depends on your environment, such as `{{ env.DATA }}`.
+A fragment can mount any file or folder inside the project. Lando refuses a source that is outside it, also through a link, or that depends on your environment, such as `{{ env.DATA }}`. The same rule applies to the `file:` of a top-level `secrets:` entry.
 
 For a complete example, see the bundled `redis` template in [`templates/redis`](../../../templates/redis).
 

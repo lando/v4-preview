@@ -1,5 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
+import { landofileNameSource } from "@lando/landofile/app-name";
 import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { shellArg } from "@lando/paths/shell-quote";
@@ -51,7 +52,7 @@ interface CollisionFacts extends CollisionEvidence {
 }
 
 const appIsUnnamed = (target: DesiredAppTarget): boolean =>
-  target.landofile !== undefined && target.landofile.document.name === undefined;
+  target.landofile !== undefined && landofileNameSource(target.landofile).kind === "folder";
 
 /** A name for the app at `plan`'s root that is a valid app id and differs from the taken one. */
 const suggestedAppName = (taken: string, plan: AppPlanBase): string => {
