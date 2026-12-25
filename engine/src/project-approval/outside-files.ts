@@ -189,13 +189,28 @@ export const ApprovedOutsideFile = Schema.Struct({
 });
 export type ApprovedOutsideFile = typeof ApprovedOutsideFile.Type;
 
+/** A file or folder outside the project that an approved mount or secret gives a container. */
+export const ApprovedOutsidePath = Schema.Struct({
+  setting: Schema.Struct({ file: Schema.String, path: ValidationIssuePath }).annotate({
+    description: "The Landofile that declares the mount or secret, and where in it.",
+  }),
+  path: Schema.String.annotate({
+    description: "The path the setting gives, from the project's root when it starts inside the project.",
+  }),
+  leadsTo: Schema.Struct({ kind: Schema.Literal("path"), target: Schema.String }).annotate({
+    description: "`target` is the file or folder the path leads to, after every link.",
+  }),
+});
+export type ApprovedOutsidePath = typeof ApprovedOutsidePath.Type;
+
 /** What someone deciding on an approval needs to know about the file. */
 export const describeOutsideFile = (
   path: string,
-  file: OutsideFile | ApprovedOutsideFile["leadsTo"],
+  file: OutsideFile | (ApprovedOutsideFile | ApprovedOutsidePath)["leadsTo"],
 ): string => {
   switch (file.kind) {
     case "file":
+    case "path":
       return file.target === path
         ? `${path} is outside the project`
         : `${path} leads to ${file.target}, outside the project`;

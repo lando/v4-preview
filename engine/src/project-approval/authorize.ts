@@ -4,6 +4,7 @@ import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
+import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
@@ -70,7 +71,7 @@ export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostAppr
             const anchored = await verifyNativeProjectRootPin(pin);
             if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
           },
-          catch: () => missingProjectApproval(canonicalRoot, items),
+          catch: () => projectRootChanged(canonicalRoot, items),
         }),
   );
 
@@ -97,6 +98,19 @@ export const missingProjectApproval = (appRoot: string, items: HostApprovalRequi
     items,
     message: "Lando cannot verify project approval for the listed host access.",
     remediation: "Use a runtime with project host approval configured and review the current project.",
+  });
+
+/** A directory that approvals belong to is no longer the one Lando selected, so none of them count. */
+export const projectRootChanged = (
+  appRoot: string,
+  items: HostApprovalRequiredError["items"],
+  directory: "project directory" | "scratch app's directory" = "project directory",
+) =>
+  new HostApprovalRequiredError({
+    appRoot,
+    items,
+    message: `The ${directory} was moved, replaced, or became unreadable while Lando was checking it.`,
+    remediation: `Check that nothing else is changing the ${directory}, then run the command again.`,
   });
 
 interface ProjectApprovalRequest<E> {
@@ -152,7 +166,14 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     return;
   }
   yield* verify;
-  if (decide === undefined || !(yield* decide({ appRoot: canonicalRoot, items }))) {
+  const scratchFork = yield* ScratchForkApproval;
+  const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
+  const subject = { appRoot: canonicalRoot, items };
+  if (
+    fork?.trusted !== true &&
+    (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject))))
+  ) {
+    if (fork !== undefined) return yield* forkRefusal(fork, subject);
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
       items,
@@ -165,5 +186,11 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
   if (yield* store.approve(record, verify)) (yield* ProjectApprovalWrites)?.(record);
   yield* verify;
   const pending = yield* PendingProjectApprovals;
-  pending?.checks.push(verify.pipe(mapFailures(() => missingProjectApproval(canonicalRoot, items))));
+  pending?.checks.push(
+    verify.pipe(
+      mapFailures((error) =>
+        error instanceof HostApprovalRequiredError ? error : missingProjectApproval(canonicalRoot, items),
+      ),
+    ),
+  );
 });
