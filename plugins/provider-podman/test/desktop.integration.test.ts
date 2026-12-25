@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, References } from "effect";
 import { makeProviderLayer } from "./provider-fixture.ts";
@@ -16,11 +17,12 @@ liveDesktopTest(
     const { makePodmanApiClient } = await import("@lando/provider-podman");
     const socket = liveDesktopSocket ?? "";
 
+    const api = makePodmanApiClient(socket);
     const provider = await Effect.runPromise(
       RuntimeProvider.pipe(
         Effect.provide(
           makeProviderLayer({
-            podmanApi: makePodmanApiClient(socket),
+            podmanApi: api,
             resolveContainerHelper: resolveBuiltContainerHelperForTest,
             platform: process.platform === "darwin" ? "darwin" : "win32",
           }),
@@ -28,8 +30,12 @@ liveDesktopTest(
       ),
     );
 
-    await Effect.runPromise(
-      runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+    await withLiveDataRoot({ api, prefix: "podman-desktop-live-", providerId: "podman" }, (root) =>
+      Effect.runPromise(
+        runProviderContract(provider, undefined, { identity: root.identityFor() }).pipe(
+          Effect.provideService(References.MinimumLogLevel, "Debug"),
+        ),
+      ),
     );
   },
   120_000,

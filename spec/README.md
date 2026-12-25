@@ -47,7 +47,7 @@ The split is almost one section per file, with these principled merges and addit
 | 18 | [`18-global-app.md`](./18-global-app.md) | §20 | Defines global-app identity and Landofile, plugin contributions, lifecycle and CLI, networking, storage, proxy realization, errors, and non-goals. |
 | 19 | [`19-scratch-apps.md`](./19-scratch-apps.md) | §21 | Defines scratch identity and sources, the fork copy content contract, scoped lifecycle, isolation and the independent cwd bind, storage rewriting, routing, CLI and library access, cleanup, errors, and non-goals. |
 | 20 | [`20-programmable-execution.md`](./20-programmable-execution.md) | §22 | Defines opt-in execution sessions, borrowed/owned environments, programmatic configuration, admission, process handles, private artifacts, and local-development compatibility. |
-| 21 | [`21-templates-and-create.md`](./21-templates-and-create.md) | §23 | Defines templates, `lando create`, the shared source locator and reviewed index, questions, file rendering and merges, steps and step environments, composition, consent, run snapshots and rollback, and plugin extension points. |
+| 21 | [`21-templates-and-create.md`](./21-templates-and-create.md) | §23 | Defines templates, `lando create`, the shared source locator and reviewed index, questions, file rendering and merges, steps and step environments, composition, consent, interrupted creates, and plugin extension points. |
 | 22 | [`22-agent-development.md`](./22-agent-development.md) | §24 | Defines the vendor-neutral agent-based development foundation: service profiles, `AgentProvider` sandboxes, the secret-injecting `EgressProxy`, Streamable HTTP MCP, private-by-default tunnels, multi-store app checkpoints, parallel worktree environments, pre-trusted verification browsers, observability, and onboarding. |
 
 ---
@@ -99,7 +99,7 @@ If you are looking for a public surface or policy:
 | Shutdown observations: `ServiceShutdownObservation`, `FileSyncQuiesceResult`, optional `shutdownObservations` on teardown receipts, no graceful/forced verdict | 05 | §5.3.3 |
 | Stop deadline: every stop bounded by the container's own grace plus a margin, and no forced removal after an unanswered stop | 05 | §5.3.3 |
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
-| `AppPlan` and `ServicePlan` schema families; applied-state v1–v26 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
+| `AppPlan` and `ServicePlan` schema families; applied-state v1–v27 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
 | Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Engine liveness: pings behind slow requests and the `engine-liveness` failure | 05 | §5.7 |
@@ -341,6 +341,7 @@ If you are looking for a public surface or policy:
 | Transcripts, shared scenario compiler, source maps, and binding diagnostics | 17 | §19.6 + §19.7 + §19.10 |
 | Recipe scaffold README cells, skips, and single-mode library scenarios | 17 | §19.13 + §19.14 |
 | Guide acceptance and tabbed variants | 17 | §19.15 + §19.16 |
+| Reserved app names: shapes, and refusal at load, init, create, configuration writes, conversion, and lint | 07 + 08 + 18 + 19 + 21 | §7.4 + §8.8.16 + §20.2 + §21.2 + §23.16 |
 | Global-app identity, Landofile, and plugin contributions | 18 | §20.2 + §20.3 + §20.4 |
 | Global service, lifecycle, CLI, networking, and storage | 18 | §20.5 + §20.9 |
 | `GlobalAppService.publishEngine` and `observePublishPorts`: provider readiness and owned versus running publications | 18 | §20.5 |
@@ -375,7 +376,7 @@ If you are looking for a public surface or policy:
 | Applying a template to an existing project (`--add`): project root, destination, instance, publication, and approval | 21 | §23.2 + §23.9 + §23.10 + §23.11 + §23.12 |
 | Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, trust reasons, and `template-consents.json` receipts | 08 + 11 + 12 + 21 | §8.2 + §10.9 + §10.14 + §12.4 + §23.11 + §23.15 |
-| Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
+| Run lifecycle, interrupted creates, and failed steps | 21 | §23.12 |
 | Template results (`CreateResult`, project-relative paths), lifecycle events, MCP tools, and completion telemetry | 03 + 11 + 21 | §3.5 + §10.14 + §23.13 |
 | Template plugin contributions and persistence | 12 + 21 | §12.4 + §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |

@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { type AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Exit, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 
 import {
   type LiveAppLifecycle,
@@ -156,7 +156,7 @@ describe("live-app-scope: app lifecycle", () => {
     expect(calls.order).toEqual(["clear", "up", "down"]);
   });
 
-  test("never brings down an app that failed to come up", async () => {
+  test("brings the app down with its volumes when bring-up fails partway", async () => {
     const calls = noCalls();
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
@@ -169,7 +169,64 @@ describe("live-app-scope: app lifecycle", () => {
     );
 
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(calls.order).toEqual(["clear", "up"]);
+    if (Exit.isFailure(exit)) {
+      expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toBe("no runtime");
+    }
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("keeps the bring-up error primary when teardown after a failed bring-up also fails", async () => {
+    const calls = noCalls();
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        acquireLiveApp({
+          plan,
+          socketPath: "/tmp/fake.sock",
+          lifecycle: fakeLifecycle(calls, {
+            up: Effect.fail("no runtime"),
+            down: Effect.fail("volume busy"),
+          }),
+        }),
+      ),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      expect(Cause.squash(exit.cause)).toBe("no runtime");
+      expect(Cause.pretty(exit.cause).indexOf("no runtime")).toBeLessThan(
+        Cause.pretty(exit.cause).indexOf("volume busy"),
+      );
+    }
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
+  });
+
+  test("brings the app down with its volumes when bring-up is interrupted", async () => {
+    const calls = noCalls();
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const bringingUp = yield* Deferred.make<void>();
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            acquireLiveApp({
+              plan,
+              socketPath: "/tmp/fake.sock",
+              lifecycle: fakeLifecycle(calls, {
+                up: Deferred.succeed(bringingUp, undefined).pipe(Effect.andThen(Effect.never)),
+              }),
+            }),
+          ),
+        );
+        yield* Deferred.await(bringingUp);
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(calls.order).toEqual(["clear", "up", "down"]);
+    expect(calls.downOptions).toEqual([{ volumes: true }]);
   });
 
   test("surfaces a teardown failure instead of swallowing it", async () => {

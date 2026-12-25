@@ -22,6 +22,7 @@ import {
 } from "./native-ownership.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "./volume-ownership.ts";
+import { isWindowsMachineNetworkName } from "./windows-machine-network-name.ts";
 
 export const purgeKinds = ["container", "network", "volume"] as const;
 type Kind = (typeof purgeKinds)[number];
@@ -51,6 +52,13 @@ type CandidateRead = (
   input: Parameters<NonNullable<EngineHttpApi["request"]>>[0],
   absentOk?: boolean,
 ) => ReturnType<NonNullable<EngineHttpApi["request"]>>;
+
+/**
+ * Whether an engine network name realizes a planned one. Any provider can meet a network the Lando machine
+ * renamed: on Windows, Podman also answers on Docker's named pipe when Docker is not running.
+ */
+const isPhysicalNetworkName = (physical: string, logical: string): boolean =>
+  physical === logical || isWindowsMachineNetworkName(physical, logical);
 
 export const makePurgeCandidates = (
   ownership: DataRootOwnershipContext,
@@ -116,7 +124,8 @@ export const makePurgeCandidates = (
     };
   });
   type Resource = NonNullable<Effect.Success<ReturnType<typeof inspect>>>;
-  const shared = (resource: Resource) => resource.nativeName === landoSharedCrossAppNetworkName(dataRoot);
+  const shared = (resource: Resource) =>
+    isPhysicalNetworkName(resource.nativeName, landoSharedCrossAppNetworkName(dataRoot));
   const coherent = (resource: Resource) => {
     const { labels } = resource;
     // A Docker-compatible endpoint can expose objects realized through either host provider.
@@ -127,9 +136,9 @@ export const makePurgeCandidates = (
       case "container":
         return coherentContainerOwnership(labels, provider);
       case "network":
-        if (shared(resource)) return ownsSharedCrossAppNetwork(dataRoot, resource.nativeName, labels);
+        if (shared(resource)) return ownsSharedCrossAppNetwork(dataRoot, labels);
         return (
-          resource.nativeName !== LANDO_SHARED_CROSS_APP_NETWORK &&
+          !isPhysicalNetworkName(resource.nativeName, LANDO_SHARED_CROSS_APP_NETWORK) &&
           labels[LANDO_NETWORK_ROLE_LABEL] === undefined &&
           coherentPrivateNetworkOwnership(labels, provider)
         );

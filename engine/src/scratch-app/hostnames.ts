@@ -1,10 +1,18 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, isWildcardHostname } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type RoutePlan,
+  type ServicePlan,
+  certificateNameForHostname,
+  isWildcardHostname,
+  landoServiceNetworkAttachments,
+} from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { refreshRouteHostnameEnv } from "../planner/route-hostname-env.ts";
+import { dedupeCertificateNames } from "../services/service-certs.ts";
 
 const DNS_LABEL_LIMIT = 63;
 const DNS_HOSTNAME_LIMIT = 253;
@@ -41,6 +49,33 @@ export const suffixScratchHostname = (
   return labels.join(".");
 };
 
+/**
+ * Swaps the planned route names on a generated certificate for the published ones. A planned name
+ * the container itself answers to (`hostnames:`) stays.
+ */
+const withPublishedCertificateNames = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  routes: ReadonlyArray<RoutePlan>,
+): ServicePlan => {
+  if (service.certs === undefined) return service;
+  const certificateNames = (candidates: ReadonlyArray<RoutePlan>) =>
+    candidates.flatMap((route) =>
+      route.service === service.name ? (certificateNameForHostname(route.hostname) ?? []) : [],
+    );
+  const lower = (names: ReadonlyArray<string>) => new Set(names.map((name) => name.toLowerCase()));
+  const planned = lower(certificateNames(plan.routes));
+  const answered = lower(landoServiceNetworkAttachments(plan, service).flatMap(({ aliases }) => aliases));
+  const kept = service.certs.sans.filter((name) => {
+    const key = name.toLowerCase();
+    return !planned.has(key) || answered.has(key);
+  });
+  return {
+    ...service,
+    certs: { ...service.certs, sans: dedupeCertificateNames([...kept, ...certificateNames(routes)]) },
+  };
+};
+
 export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   input: Pick<ScratchAcquireInput, "noHostnameSuffix" | "hostnames">,
@@ -70,5 +105,11 @@ export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppP
     sources.set(hostname.toLowerCase(), original.toLowerCase());
     routes.push({ ...route, hostname });
   }
-  return { ...plan, routes, services: refreshRouteHostnameEnv({ services: plan.services, routes }) };
+  const services = Object.fromEntries(
+    Object.entries(refreshRouteHostnameEnv({ services: plan.services, routes })).map(([name, service]) => [
+      name,
+      withPublishedCertificateNames(plan, service, routes),
+    ]),
+  );
+  return { ...plan, routes, services };
 });

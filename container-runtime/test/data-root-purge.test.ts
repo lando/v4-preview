@@ -25,6 +25,7 @@ import { dockerEngineIdentity } from "../src/engine-identity.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+import { windowsMachineNetworkName } from "../src/windows-machine-network-name.ts";
 import { plan } from "./fixtures/environment-values.ts";
 import { purgeImages } from "./fixtures/purge-images.ts";
 
@@ -51,6 +52,7 @@ const fixture = ({
   used = false,
   reachable = true,
   legacy = false,
+  bridgeName = bridge,
 } = {}) => {
   const containers = new Map<string, Readonly<Record<string, string>>>([
     ["owned", { ...appLabels, "dev.lando.service": "web" }],
@@ -59,7 +61,7 @@ const fixture = ({
   const networks = new Map<string, { Name: string; Labels: Readonly<Record<string, string>> }>([
     [
       "bridge",
-      { Name: bridge, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
+      { Name: bridgeName, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
     ],
     ["private", { Name: "web-private", Labels: appLabels }],
   ]);
@@ -293,6 +295,20 @@ test.each([
 
   expect(swept.result.failed).toEqual([]);
   expect(swept.actions.includes("containers:owned")).toBe(removed);
+});
+
+test("removes a shared bridge the Windows machine renamed, and retains one under a name nobody planned", async () => {
+  const renamed = fixture({ bridgeName: windowsMachineNetworkName("2026-12-24T00:00:00Z", bridge) });
+  expect(await sweep(renamed.api)).toMatchObject({ retained: [], failed: [] });
+  // The shared bridge goes last, after every private network that could still use it.
+  expect(renamed.actions.filter((action) => action.startsWith("networks:"))).toEqual([
+    "networks:private",
+    "networks:bridge",
+  ]);
+
+  const unplanned = fixture({ bridgeName: "vm-shared" });
+  expect((await sweep(unplanned.api)).retained).toEqual(["network bridge: structural ownership unverified"]);
+  expect(unplanned.actions).not.toContain("networks:bridge");
 });
 
 const withInventory = async (run: (opts: typeof options, pluginRoot: string) => Promise<void>) => {

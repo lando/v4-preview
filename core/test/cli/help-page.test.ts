@@ -119,9 +119,7 @@ describe("layout", () => {
     if (create === undefined) throw new Error("Missing built-in create");
     const text = draw(commandHelpPage(create.meta, builtInCommandNames(create.id)), width);
     expect(text.split("\n").filter((line) => Bun.stringWidth(line) > width)).toEqual([]);
-    expect(text.replace(/\s+/gu, " ")).toContain(
-      "Conflicts with --trust, --describe, --dry-run, and checkpoint",
-    );
+    expect(text.replace(/\s+/gu, " ")).toContain("Conflicts with --trust, --describe, and --dry-run.");
   });
 
   test("line breaks an author wrote do not split a row in a pipe", () => {

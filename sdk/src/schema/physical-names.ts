@@ -18,6 +18,13 @@ export const isLandoScopedSharedNetworkName = (name: string): boolean =>
 
 export const isLandoGlobalNativeSlug = (slug: string): boolean => /^global-[a-f0-9]{16}$/.test(slug);
 
+/**
+ * True for the slug shape of every scratch app id (`scratch-<name>-<6 hex>`). Scratch apps take
+ * their physical names from it, so no user app may have one.
+ */
+export const isLandoScratchSlug = (slug: string): boolean =>
+  /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u.test(slug);
+
 /** Resolve a native naming coordinate without changing the logical slug or persisted data name. */
 export const landoNativeAppSlug = (input: {
   readonly slug: string;

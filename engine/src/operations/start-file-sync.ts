@@ -204,6 +204,7 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
                       sessionSpec: session,
                       message: `Existing file-sync session for ${session.service}/${session.mountKey} is ${existingSession.status}`,
                       remediation:
+                        existingSession.detail ??
                         "Resolve the unhealthy session before retrying start. Lando has left it untouched.",
                     }),
                   );

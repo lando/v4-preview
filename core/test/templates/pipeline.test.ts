@@ -54,7 +54,6 @@ const planLocal = (root: string, ref: string) => {
         caller: "native-cli",
         ref,
         indexUrl: undefined,
-        exportCheckpoint: false,
       });
       const acquired = yield* acquire(located, { cwd: root, home: root, describing: false });
       const input = {
@@ -105,7 +104,6 @@ test("refuses remote create for an embedded caller at locate", async () => {
         caller: "embedded",
         ref: "https://example.test/starter.git",
         indexUrl: undefined,
-        exportCheckpoint: false,
       }),
     ).pipe(Effect.provide(layerAt(makeLandoPaths().roots))),
   );
@@ -181,7 +179,6 @@ const applyWithTelemetry = (input: {
         caller: input.caller,
         ref: input.ref,
         indexUrl: undefined,
-        exportCheckpoint: false,
       });
       const acquired = yield* acquire(located, { cwd: input.root, home: input.root, describing: false });
       const run = yield* plan(acquired, {
