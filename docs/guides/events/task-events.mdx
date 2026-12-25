@@ -49,6 +49,12 @@ one picked by a flag on this invocation. If the task has no task-level service
 or runs on `:host`, the step uses the app's primary service instead. To run
 an event step on the host, always set `service: ":host"` on that step.
 
+If the task or its steps run on your computer and you haven't approved them,
+Lando asks once about all of them, before the first step runs. See
+[Run tasks at app lifecycle events](../landofile/events.mdx) for what the
+question shows. If a step in a container has to start your app first, Lando can
+also ask about what that start needs.
+
 Earlier Lando 4 versions always used the app's primary service for bare
 bracket commands. To keep that behavior, name your primary service explicitly
 on the event step.
