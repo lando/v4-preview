@@ -40,7 +40,8 @@ services:
           http.server.HTTPServer(("", 8000), Repository).serve_forever()
   appserver:
     type: php:8.3
-    tls: { cert: false }
+    tls:
+      cert: false
     routes: []
     depends_on:
       repo:
