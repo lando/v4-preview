@@ -94,6 +94,8 @@ const providerIdBranded = ProviderId.make(PROVIDER_ID);
 const PODMAN_CTX_BASE = {
   providerId: "podman",
   remediation: podmanDoctor,
+  pullNetworkRemediation:
+    "Podman could not make a trusted connection to the registry. Your Podman pulls with its own proxy, certificate, and mirror settings, not Lando's. Set the proxy in the environment of the Podman service, add certificates under `/etc/containers/certs.d`, and set mirrors in `/etc/containers/registries.conf`. With a Podman machine, change them inside the machine. Restart Podman, then retry.",
 } as const;
 
 const unreachablePodman = (error: ProviderUnavailableError) =>

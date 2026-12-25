@@ -34,7 +34,7 @@ export const neverPullRemediation = (reference: string): string =>
 
 const REGISTRY_AUTH_FAILURE_SIGNATURES = [
   /\bunauthorized\b/iu,
-  /\bauthentication required\b/iu,
+  /(?<!\bproxy )\bauthentication required\b/iu,
   /\b401\b/u,
   /\bunable to retrieve auth token\b/iu,
   /\binvalid username\/password\b/iu,
@@ -55,6 +55,7 @@ export type PullFailureSignature =
   | "denied"
   | "manifest-unknown"
   | "name-unknown"
+  | "proxy"
   | "no-such-host"
   | "connection-refused"
   | "timeout"
@@ -70,11 +71,20 @@ const PULL_FAILURE_SIGNATURES: ReadonlyArray<readonly [signature: PullFailureSig
   ["denied", /\bdenied\b/iu],
   ["manifest-unknown", /(?:^|[^a-z0-9])manifest[ _-]unknown(?:$|[^a-z0-9])/iu],
   ["name-unknown", /(?:^|[^a-z0-9])name[ _-]unknown(?:$|[^a-z0-9])/iu],
+  ["proxy", /\b(?:proxyconnect|proxy authentication required)\b/iu],
   ["no-such-host", /\bno such host\b/iu],
   ["connection-refused", /\bconnection refused\b/iu],
   ["timeout", /\b(?:i\/o timeout|timed out|timeout)\b/iu],
   ["tls", /\b(?:tls|x509)\b/iu],
 ];
+
+const REGISTRY_NETWORK_SIGNATURES: ReadonlySet<PullFailureSignature> = new Set([
+  "proxy",
+  "no-such-host",
+  "connection-refused",
+  "timeout",
+  "tls",
+]);
 
 export type ImagePullFrame =
   | {
@@ -229,7 +239,8 @@ const pullFailureFields = (input: PullFailureInput, failureKind: PullFailureKind
         : failureKind === "invalid-reference"
           ? INVALID_REFERENCE_REMEDIATION
           : signature !== "unknown" || /\bregistry\b/iu.test(input.message)
-            ? REGISTRY_PULL_REMEDIATION
+            ? ((REGISTRY_NETWORK_SIGNATURES.has(signature) ? input.ctx.pullNetworkRemediation : undefined) ??
+              REGISTRY_PULL_REMEDIATION)
             : input.ctx.remediation,
     ...(input.cause === undefined ? {} : { cause: input.cause }),
   };

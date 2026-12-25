@@ -108,6 +108,8 @@ const DOCKER_CTX_BASE = {
   providerId: "docker",
   remediation:
     "Run `lando doctor --provider=docker` to inspect the Docker provider, then retry `lando start`.",
+  pullNetworkRemediation:
+    "Docker could not make a trusted connection to the registry. Docker pulls with its own proxy, certificate, and mirror settings, not Lando's. In Docker Desktop, change them under Settings > Resources > Proxies and Settings > Docker Engine, and add certificates to the system trust store. For Docker Engine, use `/etc/docker/daemon.json` and `/etc/docker/certs.d`. Restart Docker, then retry.",
 } as const;
 
 const dockerContextForEnv = (env: ProviderErrorContext["env"]): ProviderErrorContext => ({
