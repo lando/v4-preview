@@ -128,28 +128,32 @@ export const storeAwareBatchError = (
   });
 };
 
+/** The transaction error for whatever a file operation threw. */
+export const toBatchError = (
+  phase: ManagedFileTransactionError["phase"],
+  cause: unknown,
+  fallbackReason: "io" | "journal" = "io",
+): ManagedFileTransactionError => {
+  if (cause instanceof ManagedFileTransactionError) return cause;
+  if (cause instanceof PathSafetyError) {
+    return batchError(cause.kind, phase, { path: cause.targetPath });
+  }
+  if (cause instanceof PublishConflictError) {
+    return batchError("conflict", phase, { path: cause.targetPath });
+  }
+  if (cause instanceof HardlinkUnsupportedError) {
+    return batchError("io", phase, {
+      path: cause.targetPath,
+      remediation: HARDLINK_PUBLICATION_REMEDIATION,
+    });
+  }
+  const detail = safeDiagnostic(cause);
+  return batchError(fallbackReason, phase, detail === undefined ? {} : { detail });
+};
+
 export const batchIO = <A>(
   phase: ManagedFileTransactionError["phase"],
   action: () => Promise<A>,
   fallbackReason: "io" | "journal" = "io",
 ): Effect.Effect<A, ManagedFileTransactionError> =>
-  Effect.tryPromise({
-    try: action,
-    catch: (cause) => {
-      if (cause instanceof ManagedFileTransactionError) return cause;
-      if (cause instanceof PathSafetyError) {
-        return batchError(cause.kind, phase, { path: cause.targetPath });
-      }
-      if (cause instanceof PublishConflictError) {
-        return batchError("conflict", phase, { path: cause.targetPath });
-      }
-      if (cause instanceof HardlinkUnsupportedError) {
-        return batchError("io", phase, {
-          path: cause.targetPath,
-          remediation: HARDLINK_PUBLICATION_REMEDIATION,
-        });
-      }
-      const detail = safeDiagnostic(cause);
-      return batchError(fallbackReason, phase, detail === undefined ? {} : { detail });
-    },
-  });
+  Effect.tryPromise({ try: action, catch: (cause) => toBatchError(phase, cause, fallbackReason) });
