@@ -15,7 +15,8 @@ import {
   statePaths,
 } from "./ci-maintenance-pr-branch.ts";
 
-// The publish job: holds the App token and treats the bump job's proposal as data it must check.
+// The jobs that take the bump job's proposal as data they must check: `apply` for the verify job, and
+// `publish`, which holds the App token.
 
 const REPORT_START = "<!-- maintenance-report:start -->";
 const REPORT_END = "<!-- maintenance-report:end -->";
@@ -43,6 +44,22 @@ const refuseUnownedPaths = async (
     .filter((path) => path !== "" && !isOwned(path, ownedPaths));
   if (outside.length > 0)
     throw new Error(`The proposal changes paths it does not own: ${outside.join(", ")}`);
+};
+
+/** Replaces the owned paths with the proposal's content, in the index and the working tree. */
+const applyOwnedPaths = async (patch: string, ownedPaths: readonly string[]): Promise<void> => {
+  run(["git", "rm", "-r", "-q", "--ignore-unmatch", "--", ...ownedPaths]);
+  if ((await Bun.file(patch).size) > 0) run(["git", "apply", "--index", patch]);
+};
+
+/** Puts the bump job's proposal in this checkout, so the verify job can run it. */
+export const apply = async (): Promise<void> => {
+  const ownedPaths = ownedPathsFromEnv();
+  const state = statePaths();
+  const { patch } = proposalFiles(state.proposalDir);
+  await mkdir(state.dir, { recursive: true });
+  await refuseUnownedPaths(patch, join(state.dir, "proposal.index"), ownedPaths);
+  await applyOwnedPaths(patch, ownedPaths);
 };
 
 const isAncestor = (ancestor: string, descendant: string): boolean =>
@@ -121,8 +138,7 @@ export const publish = async (): Promise<void> => {
   }
   reconcile(branch, { base: baseRevision, start: startRevision, branchHead }, freshSnapshot);
 
-  run(["git", "rm", "-r", "-q", "--ignore-unmatch", "--", ...ownedPaths]);
-  if ((await Bun.file(files.patch).size) > 0) run(["git", "apply", "--index", files.patch]);
+  await applyOwnedPaths(files.patch, ownedPaths);
   if (run(["git", "diff", "--cached", "--quiet", "HEAD"], { allowFail: true }).exitCode !== 0) {
     run(["git", "commit", "-q", "-m", title]);
   }

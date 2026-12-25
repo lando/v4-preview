@@ -397,6 +397,23 @@ The webroot doesn't move the working directory, which defaults to the app mount 
 
 PHP accepts only `framework: wordpress`, `framework: symfony`, or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 
+## Add extensions or a debugger
+
+Each of these is one key on the PHP service, and Lando builds what it needs into the image on the next `lando start`:
+
+```yaml
+services:
+  app:
+    type: "php:8.3"
+    extensions: [soap, redis]
+    xdebug: true
+```
+
+- `extensions:` adds PHP extensions by name. See [Add a PHP extension](./php-customization.mdx#add-a-php-extension).
+- `xdebug:` installs Xdebug and gives you `lando xdebug on` and `off`. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
+
+Both need Lando's stock PHP image. A service with its own `image:` or Dockerfile installs them itself.
+
 ## Run Composer
 
 A PHP service provides `lando composer` whenever Lando installs Composer in it, so a hand-written service needs no tooling entry:

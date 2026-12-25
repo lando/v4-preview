@@ -22,6 +22,7 @@ import type {
 import { engineByteStream } from "../engine-byte-stream.ts";
 import { apiResponseFailure, engineApiFailure } from "../engine-errors.ts";
 import { tryParseJson } from "../engine-json.ts";
+import { ENGINE_PING_REQUEST, makeEngineLiveness, whileEngineAnswers } from "../engine-liveness.ts";
 import { redactString, redactorFor } from "../redact.ts";
 import {
   type SocketHttpClient,
@@ -350,17 +351,28 @@ const makeNegotiatedDockerApiClient = (
     cause: unknown,
   ) => ProviderUnavailableError | ProviderInternalError = dockerApiFailure(ctx),
 ): DockerApiClient => {
+  // Unversioned, so it never waits behind another request's prefix negotiation.
+  const liveness = makeEngineLiveness({
+    engine: "Docker",
+    endpoint: session.endpointKey,
+    ping: (signal) => clientFor("").request({ ...ENGINE_PING_REQUEST, signal }),
+  });
   const request = Effect.fn("DockerApiClient.request")((input: DockerHttpRequest) =>
-    Effect.tryPromise({
-      try: (signal) =>
-        requestWithNegotiatedPrefix(
-          session,
-          ctx,
-          { ...input, signal: combinedAbortSignal(input.signal, signal) },
-          (prefix, sent) => clientFor(requestPrefix(session, sent, prefix)).request(sent),
-        ),
-      catch: (cause) => failure(input, cause),
-    }),
+    whileEngineAnswers(
+      Effect.tryPromise({
+        try: (signal) =>
+          requestWithNegotiatedPrefix(
+            session,
+            ctx,
+            { ...input, signal: combinedAbortSignal(input.signal, signal) },
+            (prefix, sent) => clientFor(requestPrefix(session, sent, prefix)).request(sent),
+          ),
+        catch: (cause) => failure(input, cause),
+      }),
+      liveness,
+      ctx,
+      input,
+    ),
   );
   return {
     stream: (input) =>
@@ -371,6 +383,7 @@ const makeNegotiatedDockerApiClient = (
           yield* clientFor(used.prefix).stream(input);
         },
         (cause) => failure(input, cause),
+        (head) => whileEngineAnswers(head, liveness, ctx, input),
       ),
     request,
     requestApiVersion: requestApiVersionFor(session),

@@ -18,6 +18,8 @@ import { apiResponseFailure } from "./engine-errors.ts";
 import { encodeEngineFilters } from "./engine-json.ts";
 import { APP_LABEL, SERVICE_LABEL } from "./labels.ts";
 import { decodeNativeObservation } from "./native-ownership.ts";
+import { type StopGrace, stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
+import { withinStopDeadline } from "./stop-container.ts";
 
 export type EngineDataRootResource =
   | (DataRootResource & { readonly kind: "container"; readonly state?: string })
@@ -173,7 +175,10 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
 
   const inspect = (
     resource: EngineDataRootResource,
-  ): Effect.Effect<"absent" | "changed" | "matches", ProviderUnavailableError | ProviderInternalError> =>
+  ): Effect.Effect<
+    "absent" | "changed" | { readonly stopGrace: StopGrace },
+    ProviderUnavailableError | ProviderInternalError
+  > =>
     Effect.gen(function* () {
       const path =
         resource.kind === "container"
@@ -198,7 +203,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
       const id = resource.kind === "volume" ? observedName : (observed.Id ?? observed.ID ?? observed.id);
       if (id !== resource.id || name !== resource.name || labels[LANDO_DATA_ROOT_LABEL] !== resource.dataRoot)
         return "changed";
-      return "matches";
+      return { stopGrace: stopGraceFromInspectBody(response.body) };
     });
 
   const remove = (
@@ -208,14 +213,23 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
     Effect.gen(function* () {
       if (api.request === undefined) return yield* Effect.fail(unavailable(ctx, REMOVE_OPERATION));
       const inspected = yield* inspect(resource);
-      if (inspected !== "matches") return inspected;
+      if (typeof inspected === "string") return inspected;
       if (!(yield* stillOrphaned)) return "changed";
       switch (resource.kind) {
         case "container": {
-          const stopped = yield* send({
-            method: "POST",
-            path: `/containers/${encodeURIComponent(resource.id)}/stop?t=10`,
-          });
+          const outcome = yield* withinStopDeadline(
+            send({ method: "POST", path: `/containers/${encodeURIComponent(resource.id)}/stop` }),
+            inspected.stopGrace,
+          );
+          if (outcome._tag === "TimedOut")
+            return yield* new ProviderUnavailableError({
+              providerId: ctx.providerId,
+              operation: REMOVE_OPERATION,
+              message: `${outcome.message} It was not removed.`,
+              remediation: ctx.remediation,
+              details: { containerId: resource.id, stopDeadlineSeconds: outcome.seconds },
+            });
+          const stopped = outcome.value;
           if (stopped.status === 404) return "absent";
           if (!isSuccessStatus(stopped.status) && stopped.status !== 304)
             return yield* Effect.fail(

@@ -7,6 +7,7 @@ import {
   negotiateDockerApiVersion,
 } from "@lando/container-runtime/docker/api-version";
 import { layer as makeProviderLayer } from "@lando/provider-docker";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -69,6 +70,23 @@ describe("provider-docker isAvailable", () => {
     expect(status.message).toContain("1.43-1.44");
     expect(status.message).toContain("1.50-1.55");
     expect(status.remediation).toContain("DOCKER_API_VERSION");
+  });
+
+  test("fails with the engine's own message when a connected Docker stops answering", async () => {
+    const silent = new ProviderUnavailableError({
+      providerId: "docker",
+      operation: "engine-liveness",
+      message: "Docker stopped answering: no reply for 60 seconds while checking the engine.",
+      remediation: "Restart Docker.",
+    });
+    let infoCalls = 0;
+    const info = Effect.suspend(() => (infoCalls++ === 0 ? Effect.succeed({}) : Effect.fail(silent)));
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerApi: { info } })),
+      ),
+    );
+    expect(await Effect.runPromise(provider.isAvailable.pipe(Effect.flip))).toEqual(silent);
   });
 
   test("an operation that cannot connect names the runtime to start", async () => {

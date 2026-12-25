@@ -1,4 +1,9 @@
 import { PortablePath, landoCacheStoreName } from "@lando/sdk/schema";
+import type { SupportedPhpVersion } from "./default-images.ts";
+import {
+  PHP_COMPOSER_EXTENSION_HINT,
+  phpComposerExtensionHintConstants,
+} from "./php-composer-extension-hint.ts";
 
 export const PHP_COMPOSER_CACHE_TARGET = "/var/lib/lando/composer-cache" as const;
 
@@ -20,22 +25,26 @@ export const PHP_COMPOSER_LAUNCHER = "/usr/local/bin/composer" as const;
  * and its user-namespace map: Composer creates cache entries owned by whoever
  * writes them, so a directory another user created is never reused. An
  * author's own setting is left alone; an unusable directory or an error leaves
- * Composer on its default cache with a one-line notice. It is a PHP script, so
- * `php -d … composer` keeps working, and Composer itself runs unchanged from
- * the pinned phar.
+ * Composer on its default cache with a one-line notice. When Composer fails for
+ * a missing PHP extension, the launcher adds how to install it with Lando. It is
+ * a PHP script, so `php -d … composer` keeps working, and Composer itself runs
+ * unchanged from the pinned phar.
  */
-export const phpComposerLauncherSource = (root: string, phar: string): string =>
+export const phpComposerLauncherSource = (version: SupportedPhpVersion, root: string, phar: string): string =>
   [
     "#!/usr/bin/env php",
     "<?php",
     `const LANDO_COMPOSER_CACHE_ROOT = ${phpString(root)};`,
     `const LANDO_COMPOSER_PHAR = ${phpString(phar)};`,
-    LAUNCHER_BODY,
+    phpComposerExtensionHintConstants(version),
+    SELECT_CACHE,
+    PHP_COMPOSER_EXTENSION_HINT,
+    RUN_COMPOSER,
   ].join("\n");
 
 const phpString = (value: string): string => `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
-const LAUNCHER_BODY = String.raw`(static function (): void {
+const SELECT_CACHE = String.raw`(static function (): void {
     $root = LANDO_COMPOSER_CACHE_ROOT;
     $name = 'COMPOSER_CACHE_DIR';
     $current = getenv($name);
@@ -81,14 +90,10 @@ const LAUNCHER_BODY = String.raw`(static function (): void {
     $_SERVER[$name] = $dir;
     $_ENV[$name] = $dir;
 })();
-// Composer takes its own path from argv[0] (self-update replaces that file in
+\Phar::loadPhar(LANDO_COMPOSER_PHAR, 'composer.phar');`;
+
+const RUN_COMPOSER = `// Composer takes its own path from argv[0] (self-update replaces that file in
 // older releases), so it must see the phar, not this launcher.
 $_SERVER['argv'][0] = $argv[0] = LANDO_COMPOSER_PHAR;
-\Phar::loadPhar(LANDO_COMPOSER_PHAR, 'composer.phar');
 require 'phar://composer.phar/bin/composer';
 `;
-
-export const PHP_COMPOSER_LAUNCHER_SOURCE = phpComposerLauncherSource(
-  PHP_COMPOSER_CACHE_TARGET,
-  PHP_COMPOSER_PHAR,
-);

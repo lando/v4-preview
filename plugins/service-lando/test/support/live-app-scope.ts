@@ -6,6 +6,8 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec, logs, makePodmanApiClient } from "@lando/provider-lando";
+import { ServiceStartError } from "@lando/sdk/errors";
+import { runProbe } from "@lando/sdk/probe";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Schema, type Scope, Stream } from "effect";
@@ -183,6 +185,47 @@ export const acquireLiveApp = (args: {
     return app;
   });
 };
+
+/**
+ * Starts an app whose service refuses its settings, and waits until that service
+ * has exited and logged `refusal`. A service that exits quickly fails the start
+ * itself and a slower one exits after it, so either order counts.
+ */
+export const acquireRefusedApp = Effect.fnUntraced(function* (args: {
+  readonly plan: AppPlan;
+  readonly socketPath: string;
+  readonly service: string;
+  readonly refusal: string;
+  readonly lifecycle?: LiveAppLifecycle;
+}) {
+  const lifecycle = args.lifecycle ?? defaultLiveAppLifecycle;
+  const app = yield* acquireLiveApp({
+    plan: args.plan,
+    socketPath: args.socketPath,
+    lifecycle: {
+      ...lifecycle,
+      bringUp: (plan, api) =>
+        lifecycle.bringUp(plan, api).pipe(Effect.catchIf(Schema.is(ServiceStartError), () => Effect.void)),
+    },
+  });
+  const refused = yield* runProbe(
+    {
+      id: "live-app.refused",
+      policy: { maxAttempts: 240, delay: Duration.millis(250), timeout: Duration.seconds(60) },
+    },
+    Effect.gen(function* () {
+      const report = app.diagnose === undefined ? "" : yield* app.diagnose(args.service);
+      if (!report.startsWith("state=exited") || !report.includes(args.refusal))
+        return yield* Effect.fail(
+          new Error(
+            `Service ${args.service} never exited with ${JSON.stringify(args.refusal)}. Last observation: ${report}`,
+          ),
+        );
+    }),
+  );
+  if (refused.outcome !== "green") return yield* Effect.fail(refused.lastError);
+  return app;
+});
 
 /**
  * Polls one command inside a running service until `accept` holds. A daemon

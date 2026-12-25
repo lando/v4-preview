@@ -16,6 +16,7 @@ export const LayerMergeRule = Schema.Union([
     identity: Schema.Literals([
       "route-match",
       "dependency-service",
+      "extension-name",
       "log-id",
       "endpoint-name",
       "port-name",

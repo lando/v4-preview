@@ -25,6 +25,8 @@ lando composer install
 
 Every argument goes to Composer, including `--version` and `--help`. The command runs in the container directory that matches where you are, so in a subfolder Composer uses that folder's `composer.json`.
 
+If Composer stops because a PHP extension is missing, Lando prints [the commands that add it](../services/php-customization.mdx#add-the-extension-composer-asks-for).
+
 You don't have to run `lando start` first. If the service is stopped, Lando builds it when needed and starts it [parked](../services/park-a-service.mdx): the container runs, but Apache or PHP-FPM doesn't. That lets `lando composer install` work on a fresh clone, before the code your site needs exists. Run `lando start` when you want the site itself. It replaces the parked container and keeps the `vendor/` directory Composer wrote to your project.
 
 To see what the command runs and where, use `lando help composer`.
