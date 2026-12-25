@@ -70,13 +70,16 @@ const refusedRead = (
 /** The event data a run gives only to `LANDO_EVENT_` variables. Nothing else can read these scopes. */
 export type EventData = Pick<ExpressionContext, EventScope>;
 
-/** The event without the project's settings. */
-export const eventWithoutPlan = ({ plan: _plan, ...event }: NonNullable<ExpressionContext["event"]>) => event;
+/** Renders a variable as text like any other text around an expression, so a list or an object works too. */
+export const asText = (site: InvocationSite): InvocationSite => ({
+  ...site,
+  template: { ...site.template, whole: false },
+});
 
 /** Takes the event out of what the expressions of host code can read. */
 export const withholdEvent = (context: ExpressionContext, forReadsEvent: boolean) => {
   const { event = {}, ...rest } = context;
-  const eventData: EventData = { event: eventWithoutPlan(event) };
+  const eventData: EventData = { event };
   if (!forReadsEvent) return { context: rest, eventData };
   const { item, key, ...others } = rest;
   return { context: others, eventData: { ...eventData, item, key } };
@@ -108,6 +111,7 @@ const suggestionFor = (
   { path, expression }: InvocationSite,
   sources: readonly string[],
   reader: "step" | "task" | "input",
+  sites: InvocationProgram,
 ): string => {
   const env = path.at(-2) === "env" && path.length !== 3;
   if (env) {
@@ -121,14 +125,25 @@ const suggestionFor = (
   const names = [...variables.keys()].map((name) => code(`$${name}`)).join(" and ");
   if (reader === "input")
     return `Write it as text, or replace this step with a \`cmd\` step that has \`service: ":host"\` and ${entries} in \`env\`, and use ${names} in its command.`;
-  const add = `dd ${entries} to the ${path[0] === "vars" && path.length > 2 ? "variable" : reader}'s \`env\`, and`;
+  const inVariable = path[0] === "vars" && path.length > 2;
+  const at = formatValidationIssuePath([...(inVariable ? path.slice(0, 2) : []), "env"]);
+  const isSet = [...variables].every(([name, source]) =>
+    sites.some(
+      (site) =>
+        formatValidationIssuePath(site.path) === `${at}.${name}` && site.expression === `{{ ${source} }}`,
+    ),
+  );
+  const add = isSet ? "" : `add ${entries} to the ${inVariable ? "variable" : reader}'s \`env\`, and `;
+  const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   if (path[0] === "cmd" && path.length > 1)
-    return `A${add} write the command as one line of text that uses ${names}, since a list doesn't read variables.`;
+    return sentence(
+      `${add}write the command as one line of text that uses ${names}, since a list doesn't read variables.`,
+    );
   const field = path.at(-1) ?? "cmd";
-  const use = `${add} use ${names} in the command${expression.includes("'") ? ", outside single quotes" : ""}.`;
+  const use = `${add}use ${names} in the command${expression.includes("'") ? ", outside single quotes" : ""}.`;
   return typeof field === "number" || ["cmd", "defer", "sh"].includes(field)
-    ? `A${use}`
-    : `Write it as text. If the command needs the value, a${use}`;
+    ? sentence(use)
+    : `Write it as text. If the command needs the value, ${use}`;
 };
 
 /** The fields of one step or task that read the event where they may not. */
@@ -191,8 +206,8 @@ const unknownName = (id: string, field: "task" | "command", tasks: EventHostTarg
 
 /** `isScript` says if some other code may own an `app:` name that no task has. */
 type EventHostChoiceTargets = Pick<EventHostTargets, "tasks" | "events" | "isScript"> & {
-  /** Whether an event is the `pre-` or `post-` hook of a task, where `event.*` never has a value. */
-  readonly isTaskHook: (event: string) => boolean;
+  /** Whether steps of this event get `event.*`. The `pre-` and `post-` hooks of a task don't. */
+  readonly hasData: (event: string) => boolean;
 };
 
 const stepChoices = (
@@ -211,6 +226,7 @@ const stepChoices = (
     if (valuesOfItems(step, service)?.includes(":host") === true)
       return inStep([{ path: ["service"], message: HOST_BY_EXPRESSION, suggestion: HOST_AS_TEXT }]);
 
+  if (!targets.hasData(at[1])) return [];
   const reached = eventStepHostCode(step, targets, own);
   if (reached.length === 0) return [];
   const field = step.task !== undefined ? "task" : step.command !== undefined ? "command" : undefined;
@@ -230,11 +246,6 @@ const stepChoices = (
       ? undefined
       : unknownName(script.id, field, targets.tasks);
   const where = code(formatValidationIssuePath(at));
-  const advise =
-    (reader: Parameters<typeof suggestionFor>[2]) => (site: InvocationSite, sources: readonly string[]) =>
-      targets.isTaskHook(at[1])
-        ? "Write it as text, or use a project value such as `{{ app.name }}`. In a step before or after a task, `event.*` has no value."
-        : suggestionFor(site, sources, reader);
   const inputs = (["flags", "args", "raw"] as const).filter((name) => name in step).map(code);
   const byTask = (name: string) =>
     ` Also run the task with ${code(`task: ${name}`)} in ${where}, because \`command:\` doesn't give it \`event.*\`.${
@@ -244,22 +255,20 @@ const stepChoices = (
     }`;
   return [
     ...inStep(
-      refusedReads(
-        own,
-        scopes,
-        unknown?.subject ?? "This step runs on your computer, so",
-        advise(field === undefined ? "step" : "input"),
+      refusedReads(own, scopes, unknown?.subject ?? "This step runs on your computer, so", (site, sources) =>
+        suggestionFor(site, sources, field === undefined ? "step" : "input", own),
       ).map((choice) => ({ ...choice, suggestion: `${choice.suggestion}${unknown?.hint ?? ""}` })),
     ),
-    ...tasks.flatMap((name) =>
-      refusedReads(
-        sitesUnder(sites, ["tooling", name]),
+    ...tasks.flatMap((name) => {
+      const inTask = sitesUnder(sites, ["tooling", name]);
+      return refusedReads(
+        inTask,
         field === "task" ? scopes : ["event"],
         `${where} runs this task, which uses your computer, so`,
         (site, sources) =>
-          `${advise("task")(site, sources)}${field === "task" || targets.isTaskHook(at[1]) ? "" : byTask(name)}`,
-      ).map((choice) => ({ ...choice, path: ["tooling", name, ...choice.path] })),
-    ),
+          `${suggestionFor(site, sources, "task", inTask)}${field === "task" ? "" : byTask(name)}`,
+      ).map((choice) => ({ ...choice, path: ["tooling", name, ...choice.path] }));
+    }),
   ];
 };
 
@@ -276,8 +285,8 @@ export const eventHostChoices = (
     for (const { index, step } of steps)
       for (const choice of stepChoices(targets, ["events", event, index], step, sites)) {
         const key = JSON.stringify(choice.path);
-        // Several steps can run one task. The longest advice covers what each of them needs.
-        if ((found.get(key)?.suggestion.length ?? 0) < choice.suggestion.length) found.set(key, choice);
+        // Several steps can run one task.
+        if (!found.has(key)) found.set(key, choice);
       }
   return [...found.values()];
 };

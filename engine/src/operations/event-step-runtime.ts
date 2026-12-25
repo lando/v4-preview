@@ -411,7 +411,6 @@ const runTask = Effect.fnUntraced(function* (
     sites: client.sites,
     context,
     eventData: leaf.eventData,
-    containersOnly: leaf.source !== "host" && leaf.eventData === undefined,
   }).pipe(
     Effect.provideService(ToolingEngine, runtime.engine),
     Effect.provideService(RuntimeProviderRegistry, runtime.registry),

@@ -9,7 +9,7 @@ import {
   replaceSiteValue,
   toolingDataNames,
 } from "@lando/landofile/compiled-sites";
-import { type EventData, firstRefusedRead, isEventVariable } from "@lando/landofile/event-host-data";
+import { type EventData, asText, firstRefusedRead, isEventVariable } from "@lando/landofile/event-host-data";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingInputError } from "@lando/sdk/errors";
@@ -117,11 +117,9 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     });
   const evaluate = (site: InvocationProgram[number], values = vars) =>
     attempt(site, () =>
-      evaluateInvocationSite(site, {
-        ...context,
-        ...(isEventVariable(site.path) ? eventData : {}),
-        vars: values,
-      }),
+      isEventVariable(site.path)
+        ? evaluateInvocationSite(asText(site), { ...context, ...eventData, vars: values })
+        : evaluateInvocationSite(site, { ...context, vars: values }),
     );
   const collect = (path: readonly (string | number)[], env: Readonly<Record<string, EnvironmentValue>>) => {
     const key = commandKey(path);

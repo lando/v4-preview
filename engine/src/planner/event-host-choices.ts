@@ -24,12 +24,9 @@ export const eventHostChoiceIssues = (
       .filter(([event]) => !bracketDisabled(tasks, event))
       .map(([event, steps]) => [event, (steps ?? []).map((step, index) => ({ index, step }))]),
   );
-  const isTaskHook = (event: string) => !RESERVED_EVENT_NAMES.has(event);
+  const hasData = (event: string) => RESERVED_EVENT_NAMES.has(event);
   // A service type that could not load may add the task, so only a complete list shows that nobody has it.
-  const choices = eventHostChoices(
-    { tasks, events, isScript: () => unavailable.size === 0, isTaskHook },
-    sites,
-  );
+  const choices = eventHostChoices({ tasks, events, isScript: () => unavailable.size === 0, hasData }, sites);
   return choices
     .filter(({ path }) => !pathIsBlocked(blocked, path))
     .map((choice) => {

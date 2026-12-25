@@ -31,8 +31,6 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   readonly sites: InvocationProgram;
   readonly context?: ExpressionContext;
   readonly eventData?: EventData | undefined;
-  /** An event step found no host code in the task and gave it the whole event, so none may start. */
-  readonly containersOnly?: boolean;
 }) {
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
@@ -41,8 +39,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       : input.options.source),
     task: input.options.lookupKey,
   };
-  const authorize =
-    (input.containersOnly === true ? undefined : yield* requireProjectTooling) ?? denyProjectTooling;
+  const authorize = (yield* requireProjectTooling) ?? denyProjectTooling;
   const approval = {
     appRoot: String(input.plan.root),
     name: input.options.lookupKey,

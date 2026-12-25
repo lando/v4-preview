@@ -8,7 +8,7 @@ import {
 } from "@lando/landofile/compiled-sites";
 import {
   type EventData,
-  eventWithoutPlan,
+  asText,
   firstRefusedRead,
   isEventVariable,
   withholdEvent,
@@ -134,12 +134,11 @@ export const resolveLeaf = Effect.fnUntraced(function* (
   tasks: EventHostTargets["tasks"] = {},
 ) {
   const sites = leaf.invocationSites ?? [];
-  const withheld: { readonly context: ExpressionContext; readonly eventData?: EventData } = hasHostCode(
-    yield* nameLeaf(leaf, given),
-    tasks,
-  )
-    ? withholdEvent(given, leaf.loopReadsEvent === true)
-    : { context: given };
+  // The steps before and after a task have no event, so nothing in them can change after the approval.
+  const withheld: { readonly context: ExpressionContext; readonly eventData?: EventData } =
+    given.event !== undefined && hasHostCode(yield* nameLeaf(leaf, given), tasks)
+      ? withholdEvent(given, leaf.loopReadsEvent === true)
+      : { context: given };
   const { context, eventData } = withheld;
   if (eventData !== undefined) {
     const refused = firstRefusedRead(sites, eventData);
@@ -153,7 +152,7 @@ export const resolveLeaf = Effect.fnUntraced(function* (
   });
   value = yield* instantiateInvocation({
     value,
-    sites: fields.filter(({ path }) => isEventVariable(path)),
+    sites: fields.filter(({ path }) => isEventVariable(path)).map(asText),
     context: { ...context, ...eventData },
   });
   // Only text that was planned may say `:host`, since the approval covers nothing else.
@@ -252,13 +251,13 @@ export const runToolingStepProgram = <E, A>(
       withServiceUrls(serviceUrls, leaf.invocationSites ?? [], leafContext).pipe(
         Effect.flatMap((resolved) => resolveLeaf(leaf, resolved, tasks)),
       ),
-    resolveSelector: (node, { event, ...others }) =>
-      resolveSelector(
-        node,
-        event !== undefined && hasHostCode(node.body.leaf, tasks)
-          ? { ...others, event: eventWithoutPlan(event) }
-          : { ...others, ...(event === undefined ? {} : { event }) },
-      ),
+    resolveSelector: (node, given) => {
+      if (given.event === undefined || !hasHostCode(node.body.leaf, tasks))
+        return resolveSelector(node, given);
+      // `item` can carry a project setting to a variable, where no check would see it.
+      const { plan: _plan, ...event } = given.event;
+      return resolveSelector(node, { ...given, event });
+    },
   });
 
 const resolveSelector = Effect.fnUntraced(function* (node: ToolingStepForNode, context: ExpressionContext) {

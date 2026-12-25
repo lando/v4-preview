@@ -34,6 +34,7 @@ import { runAppEvent } from "../../src/operations/events.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as EventHostChoices from "../../src/planner/event-host-choices.ts";
+import { RESERVED_EVENT_NAMES } from "../../src/planner/event-names.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
@@ -242,15 +243,18 @@ const machine = (broken?: "data identity" | "plugin list") => {
             runAppEvent(
               { ...plan, events: { ...plan.events, [event]: [step] } },
               event as LandofileEventName,
-              {
-                app: { id: "trust-probe", root: "/probe" },
-                plan: { name: "trust-probe", marker: "from-the-event" },
-                picks: ["one", "two"],
-                boxes: ["web", "db"],
-                place: ":host",
-                marker: "from-the-event",
-                pair: { first: "one", second: "two" },
-              },
+              // The steps before and after a task get no event.
+              !RESERVED_EVENT_NAMES.has(event)
+                ? undefined
+                : {
+                    app: { id: "trust-probe", root: "/probe" },
+                    plan: { name: "trust-probe", marker: "from-the-event" },
+                    picks: ["one", "two"],
+                    boxes: ["web", "db"],
+                    place: ":host",
+                    marker: "from-the-event",
+                    pair: { first: "one", second: "two" },
+                  },
             ),
           );
       for (const name of tasks) yield* attempt(name, runTooling({ name, cwd: project }));
@@ -863,25 +867,21 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
     const asStep = `\`cmd\` step that has \`service: ":host"\` and \`LANDO_EVENT_APP_ROOT: "${root}"\` in \`env\`, and use \`$LANDO_EVENT_APP_ROOT\` in its command.`;
     const changes = "the value could change after you approve the step.";
     const found = await refusedAlike(
-      `  pre-hosty:\n${step(`cmd: "echo ${root}"`, host)}  post-start:\n${[
+      `  post-start:\n${[
         step(`cmd: "echo ${root}"`, host),
         step(`cmd: "echo ${id}"`, host),
         step('cmd: "echo {{ event.plan.name }}"', host),
         step("task: boxd", "vars:", `  said: "${root}"`),
         step("command: app:plian", "args:", `  word: "${root}"`),
         step("task: nobody", "vars:", `  said: "${root}"`),
-        step("task: reads"),
         step("command: app:reads", "flags:", "  yes: true"),
+        step("task: reads"),
         step(`task: "${id}"`),
         step("cmd: echo hi", 'for: [":host"]', 'service: "{{ item }}"'),
+        step(`cmd: "echo ${root}"`, host, "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`),
       ].join("")}`,
     );
     expect(Object.fromEntries(found.map(({ path, ...text }) => [path, text]))).toEqual({
-      "events.pre-hosty.0.cmd": {
-        message: `This step runs on your computer, so \`cmd\` can't use \`event.app.root\`: ${changes}`,
-        suggestion:
-          "Write it as text, or use a project value such as `{{ app.name }}`. In a step before or after a task, `event.*` has no value.",
-      },
       "events.post-start.0.cmd": {
         message: `This step runs on your computer, so \`cmd\` can't use \`event.app.root\`: ${changes}`,
         suggestion: `Add \`LANDO_EVENT_APP_ROOT: "${root}"\` to the step's \`env\`, and use \`$LANDO_EVENT_APP_ROOT\` in the command.`,
@@ -908,10 +908,10 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
         message: `No task is called \`nobody\`, so it's a script or a typo. Scripts run on your computer, so \`vars.said\` can't use \`event.app.root\`: ${changes}`,
         suggestion: `Write it as text, or replace this step with a ${asStep}`,
       },
-      // Two steps reach this one, and the advice covers both.
+      // Two steps reach this one, and the first one gives the advice.
       "tooling.reads.cmd": {
-        message: `\`events.post-start[7]\` runs this task, which uses your computer, so \`cmd\` can't use \`event.app.root\`: ${changes}`,
-        suggestion: `Add \`LANDO_EVENT_APP_ROOT: "${root}"\` to the task's \`env\`, and use \`$LANDO_EVENT_APP_ROOT\` in the command. Also run the task with \`task: reads\` in \`events.post-start[7]\`, because \`command:\` doesn't give it \`event.*\`. A \`task:\` step takes \`vars\` but not \`flags\`, so set those values in the task.`,
+        message: `\`events.post-start[6]\` runs this task, which uses your computer, so \`cmd\` can't use \`event.app.root\`: ${changes}`,
+        suggestion: `Add \`LANDO_EVENT_APP_ROOT: "${root}"\` to the task's \`env\`, and use \`$LANDO_EVENT_APP_ROOT\` in the command. Also run the task with \`task: reads\` in \`events.post-start[6]\`, because \`command:\` doesn't give it \`event.*\`. A \`task:\` step takes \`vars\` but not \`flags\`, so set those values in the task.`,
       },
       "events.post-start.8.task": {
         message: "Lando can't tell which task this is before the step runs, so you couldn't review it first.",
@@ -921,6 +921,10 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
         message:
           'An expression can\'t choose `":host"`, because the project could change it after you approve the step.',
         suggestion: 'Write `service: ":host"` as text, in a step of its own.',
+      },
+      "events.post-start.10.cmd": {
+        message: `This step runs on your computer, so \`cmd\` can't use \`event.app.root\`: ${changes}`,
+        suggestion: "Use `$LANDO_EVENT_APP_ROOT` in the command.",
       },
     });
     expect(found).toHaveLength(10);
@@ -1045,9 +1049,27 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
     expect(await approved()).toEqual([]);
   });
 
-  test("the hooks of a task are judged where they are written, whether or not a start fires them", async () => {
-    const found = await refusedAlike(`  pre-hosty:\n${step(`cmd: "echo ${root}"`, host)}`);
-    expect(found.map(({ path }) => path)).toEqual(["events.pre-hosty.0.cmd"]);
+  test("a step before a task has no event, so only a fallback gives it a value", async () => {
+    await write({
+      ".lando.yml": app(
+        `  pre-hosty:\n${step(`cmd: "echo ${root}"`, host)}${step("cmd: \"echo {{ default(event.app.root, 'none') }}\"", host)}`,
+      ),
+    });
+    const { choices, start, trust, received } = machine();
+    expect(await choices()).toEqual([]);
+    await trust();
+    expect(await start()).toMatchObject({
+      host: [expect.stringContaining("LANDO_BOUND_VALUE_0")],
+      refused: [expect.stringContaining("event.app.root is not available")],
+    });
+    expect(received).toMatchObject([{ LANDO_BOUND_VALUE_0: "none" }]);
+  });
+
+  test("a step before a task still can't let an item choose the host", async () => {
+    const found = await refusedAlike(
+      `  pre-hosty:\n${step("cmd: echo hi", 'for: [":host"]', 'service: "{{ item }}"')}`,
+    );
+    expect(found.map(({ path }) => path)).toEqual(["events.pre-hosty.0.service"]);
   });
 
   test("an event variable, a condition and a loop give the step its data", async () => {
@@ -1156,6 +1178,7 @@ ${step("for: [boxed]", 'task: "{{ services.db.creds.user }}-{{ item }}"', "vars:
     expect(await start()).toMatchObject({ containers: ["web"], refused: [] });
   });
 
+  const only = (...lines: readonly string[]) => `events:\n  post-start:\n${step(...lines)}`;
   /** A host task `reading` with `lines` in it, or tooling defaults before one that runs in a container. */
   const inTask = (...lines: readonly string[]) =>
     `tooling:\n  reading:\n    ${lines.join("\n    ")}\nevents:\n  post-start:\n${step("task: reading")}`;
@@ -1195,6 +1218,9 @@ ${step("for: [boxed]", 'task: "{{ services.db.creds.user }}-{{ item }}"', "vars:
     ["a host command's raw input", inStep("command: meta:bun", "raw:", '  - "VALUE"')],
     ["a host command's flag", inStep("command: meta:bun", "flags:", '  cwd: "VALUE"')],
     ["the raw input of an import", inStep("command: db:import", "raw:", '  - "VALUE"')],
+    ["a step's var with the prefix", inStep("task: hosty", "vars:", '  LANDO_EVENT_X: "VALUE"')],
+    ["a step's flag with the prefix", inStep("command: app:hosty", "flags:", '  LANDO_EVENT_F: "VALUE"')],
+    ["a task's var with the prefix", hosted("vars:", '  LANDO_EVENT_X: "VALUE"', "cmd: echo hi")],
     ["a script's var", inStep("task: nobody", "vars:", '  said: "VALUE"')],
     ["a plugin command's arg", inStep("command: app:nobody", "args:", '  said: "VALUE"')],
     ["a task's cmd", hosted('cmd: "echo VALUE"')],
@@ -1249,13 +1275,18 @@ ${step("for: [boxed]", 'task: "{{ services.db.creds.user }}-{{ item }}"', "vars:
     ["a default env", inDefaults("env:", '  FOO: "VALUE"')],
     ["a default dir", inDefaults('dir: "/VALUE"')],
   ];
-  test.each(
-    fields.flatMap(([name, body]) => [
+  test.each([
+    // `for` may read the rest of the event.
+    [
+      "a step's for, from the plan",
+      only('for: ["{{ event.plan.marker }}"]', "cmd: echo hi", host, "env:", '  LANDO_EVENT_X: "{{ item }}"'),
+    ] as const,
+    ...fields.flatMap(([name, body]) => [
       [name, body("{{ event.marker }}")] as const,
       [`${name}, with a fallback`, body("{{ default(event.marker, 'other') }}")] as const,
       [`${name}, from the plan`, body("{{ event.plan.marker }}")] as const,
     ]),
-  )("a run gives the host nothing from the event in %s, even if planning missed it", async (_name, body) => {
+  ])("a run gives the host nothing from the event in %s, even if planning missed it", async (_name, body) => {
     const planning = spyOn(EventHostChoices, "eventHostChoiceIssues").mockReturnValue([]);
     try {
       await write({ ".lando.yml": `name: trust-probe\n${services}${body}` });
@@ -1317,7 +1348,6 @@ events:
 events:
   post-start:
 `;
-  const only = (...lines: readonly string[]) => `events:\n  post-start:\n${step(...lines)}`;
   const looped = (items: string) => ["for:", ...items.split("\n").map((line) => `  ${line}`), host];
   const matrix = `matrix:\n  a: ["${id}"]\n  b: [text]`;
   type Fix = readonly [name: string, broken: string, fixed: string, gets: Readonly<Record<string, string>>];
@@ -1333,6 +1363,24 @@ events:
         '  LANDO_EVENT_PICKS_1: "{{ event.picks[1] }}"',
       ),
       { LANDO_EVENT_PICKS_0: "one", LANDO_EVENT_PICKS_1: "two" },
+    ],
+    [
+      "a list",
+      only('cmd: "echo {{ event.picks }}"', host),
+      only('cmd: "echo $LANDO_EVENT_PICKS"', host, "env:", '  LANDO_EVENT_PICKS: "{{ event.picks }}"'),
+      { LANDO_EVENT_PICKS: '["one","two"]' },
+    ],
+    [
+      "an object in a task",
+      `${reading('cmd: "echo {{ event.pair }}"')}${step("task: reading")}`,
+      `${reading('cmd: "echo $LANDO_EVENT_PAIR"', "env:", '  LANDO_EVENT_PAIR: "{{ event.pair }}"')}${step("task: reading")}`,
+      { LANDO_EVENT_PAIR: '{"first":"one","second":"two"}' },
+    ],
+    [
+      "a list in a variable that a command fills",
+      `${reading("cmd: echo hi", "vars:", "  said:", '    sh: "echo {{ event.picks }}"')}${step("task: reading")}`,
+      `${reading("cmd: echo hi", "vars:", "  said:", '    sh: "echo $LANDO_EVENT_PICKS"', "    env:", '      LANDO_EVENT_PICKS: "{{ event.picks }}"')}${step("task: reading")}`,
+      { LANDO_EVENT_PICKS: '["one","two"]' },
     ],
     [
       "two members of an item",
