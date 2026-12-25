@@ -318,6 +318,64 @@ events:
       }),
   },
   {
+    id: "event-data-in-host-steps",
+    reason:
+      "event.* may reach a host command only in a LANDO_EVENT_ variable, or approving the step means nothing.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const app = (step: string) => `name: event-data
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  post-start:
+    - cmd: ${step}
+      service: ":host"
+`;
+        const env = '      env:\n        LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"\n';
+        yield* write(context, "project/.lando.yml", app("echo {{ event.app.root }} >> ../marker.txt"));
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+        const refused = {
+          rule: "landofile.event",
+          reason: "host-choice",
+          path: ["events", "post-start", 0, "cmd"],
+          message:
+            "This step runs on your computer, so `cmd` can't use `event.app.root`: the value could change after you approve the step.",
+          suggestion:
+            'Add `LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"` to the step\'s `env`, and use `$LANDO_EVENT_APP_ROOT` in the command.',
+        };
+        const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
+        expect(JSON.parse(lint.stdout).result.violations).toContainEqual(expect.objectContaining(refused));
+        const trust = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trust.exitCode, trust.stdout).not.toBe(0);
+        expect(JSON.parse(trust.stdout).error).toMatchObject({
+          _tag: "LandofileValidationError",
+          issues: [refused],
+        });
+        for (const flags of ["", " --trust-project"])
+          expect((yield* startProject(context, flags)).error).toMatchObject({
+            _tag: "LandofileValidationError",
+            issues: [refused],
+          });
+        expect(yield* marker(context)).toBe("");
+
+        yield* write(
+          context,
+          "project/.lando.yml",
+          app(`echo "$LANDO_EVENT_APP_ROOT" >> ../marker.txt\n${env}`.trimEnd()),
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* startProject(context)).toEqual({ error: undefined, step: undefined });
+        expect((yield* marker(context)).trim()).toEndWith("/project");
+      }),
+  },
+  {
     id: "trust-shows-outside-files",
     reason: "app:trust must show a file it approves that the Landofile's own text does not reveal.",
     tags: ["events", "approval"],

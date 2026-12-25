@@ -44,7 +44,20 @@ Lando asks for your approval before a step reaches your host, including through 
 
 `lando app:config:lint` lists every event step and tooling command that needs approval as `landofile.host-access`, at the location `lando app:trust` approves. For a file outside the project, the finding names the file it leads to. If the link later points at another file, Lando asks again. When the step runs, Lando checks the file an import actually opened, or the folder an export actually writes into, before it copies any data. If a link changed after Lando checked your approval, the step fails instead of reading or writing a file you didn't approve.
 
-The path can also be an expression, such as `file: dumps/{{ item }}`. Your approval then covers the paths the expression produces, but not a link in the project that leads outside it. Lando refuses that step before its command starts, even after `lando app:trust`. It also refuses an expression that reads `event.*` and names a file outside the project. Write the path without an expression, or name the outside file directly.
+The path can also be an expression, such as `file: dumps/{{ item }}`. Your approval then covers the paths the expression produces, but not a link in the project that leads outside it. Lando refuses that step before its command starts, even after `lando app:trust`. Write the path without an expression, or name the outside file directly.
+
+In a step that runs on your computer, an `event.*` value could change after you approve the step. So use it only in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, then read the variable in the command:
+
+```yaml
+events:
+  post-start:
+    - cmd: echo "Started $LANDO_EVENT_APP_ROOT"
+      service: ":host"
+      env:
+        LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"
+```
+
+The same rule covers a host task that the step runs. `event.plan` holds your project's settings, so it works only in `if`. If a step uses `event.*` anywhere else, `lando app:config:lint`, `lando app:trust`, and `lando start` name the field and what to write instead.
 
 A file you name yourself, such as `lando db:import ../dump.sql`, needs no approval.
 
