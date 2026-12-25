@@ -7,7 +7,7 @@ import {
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
-
+import type { LabelledService } from "../create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
 import { normalizeImageRef } from "../image-list.ts";
 import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL, SSH_AGENT_OVERLAY_LABEL } from "../labels.ts";
@@ -170,10 +170,12 @@ export const publishPortMismatch = (plan: ServicePlan, inspected: BringUpInspect
  * A parked plan carries no healthcheck or readiness, so parking a service that declares one
  * cannot be told apart from other drift and reports `config`.
  */
-const createConfigDrift = (
+export const createConfigDrift = (
   plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
+  isContainer: (candidate: LabelledService) => boolean = ({ labels }) =>
+    labels[CREATE_CONFIG_LABEL] === inspected.labels?.[CREATE_CONFIG_LABEL],
 ): "park" | "unpark" | "config" => {
   const wasParked = inspected.labels?.[PARKED_LABEL] === "true";
   if (wasParked === (service.parked === true)) return "config";
@@ -183,11 +185,7 @@ const createConfigDrift = (
     // A mode that cannot be lowered, such as a parked one without the helper bind, made no container.
     onFailure: () => "config",
     onSuccess: (labels) =>
-      labels[CREATE_CONFIG_LABEL] !== inspected.labels?.[CREATE_CONFIG_LABEL]
-        ? "config"
-        : wasParked
-          ? "unpark"
-          : "park",
+      !isContainer({ plan, service: previousMode, labels }) ? "config" : wasParked ? "unpark" : "park",
   });
 };
 
@@ -198,20 +196,18 @@ const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSna
   return current?.startsWith("lando-build-") === true && current !== planned;
 };
 
-/** Whether an open fact leaves the whole create-config fingerprint unknown. */
-export const hidesCreateConfig = (open: ReadonlySet<ServiceChangeFact>): boolean =>
-  open.has("image-build") || open.has("route-urls") || open.has("private-file-copies");
-
 /**
  * Whether an open fact can still change the create-config fingerprint this plan gives. An open image
  * cannot be judged by the one the container has: its inspect rewrites the name and gives no digest.
  */
-const fingerprintIsOpen = (
+export const fingerprintIsOpen = (
   expected: Readonly<Record<string, string>>,
   inspected: BringUpInspectSnapshot,
   open: ReadonlySet<ServiceChangeFact>,
 ): boolean =>
-  hidesCreateConfig(open) ||
+  open.has("image-build") ||
+  open.has("route-urls") ||
+  open.has("private-file-copies") ||
   // Without an agent the service starts without the overlay's `known_hosts` mount.
   (open.has("agent-forwarding") &&
     expected[SSH_AGENT_OVERLAY_LABEL] !== undefined &&

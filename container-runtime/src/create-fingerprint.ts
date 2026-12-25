@@ -29,6 +29,7 @@ import { physicalListenerPorts, physicalPublications } from "./physical-publicat
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { isRouteText } from "./recorded-route-urls.ts";
 import { hasSecretFiles } from "./secret-files.ts";
 import { createUser } from "./service-create-lowering.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
@@ -400,11 +401,14 @@ export const changedCreateSettings = (
     ];
   }).pipe(Result.getOrElse((): ReadonlyArray<string> => []));
 
-interface LabelledService extends PlannedService {
+export interface LabelledService extends PlannedService {
   readonly labels: Readonly<Record<string, string>>;
 }
 
-/** Whether two plans of one service give it different create configs, whatever the `open` facts turn out to be. */
+/**
+ * Whether two plans of one service give it different create configs, whatever the `open` facts turn out
+ * to be. Two values of a variable are not compared while the desired one still reads a route URL.
+ */
 export const createConfigDiffers = (
   previous: LabelledService,
   desired: LabelledService,
@@ -416,13 +420,20 @@ export const createConfigDiffers = (
       ? desired.service.mounts.flatMap(({ origin, target }) => (origin === "integration" ? [target] : []))
       : [],
   );
+  const unknown = new Set(
+    Object.entries(desired.service.environment).flatMap(([key, value]) =>
+      isRouteText(value) && Object.hasOwn(previous.service.environment, key) ? [key] : [],
+    ),
+  );
   const settled = ({ plan, service, labels }: LabelledService) =>
     Result.map(createConfigProjection(plan, service, labels), (projection) => ({
       ...projection,
       ...(open.has("image-build")
         ? { artifact: undefined, artifactProvenance: undefined, prepare: undefined }
         : {}),
-      ...(open.has("route-urls") ? { environment: undefined } : {}),
+      environment: Object.fromEntries(
+        Object.entries(projection.environment).filter(([key]) => !unknown.has(key)),
+      ),
       mounts: open.has("private-file-copies")
         ? undefined
         : projection.mounts.filter(({ target }) => !mayGo.has(target)),

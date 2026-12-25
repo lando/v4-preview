@@ -302,7 +302,10 @@ export interface ApplyOptions {
   ) => Effect.Effect<void, ProviderError>;
 }
 
-/** What `apply` would do to one service's container. `otherwise` holds when no open fact changed. */
+/**
+ * What `apply` would do to one service's container. `otherwise` holds when no open fact changed, and so
+ * does the `reason` of a replacement that is certain whatever those facts turn out to be.
+ */
 export type ServiceChange =
   | { readonly action: "keep" | "start" | "create" }
   | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }

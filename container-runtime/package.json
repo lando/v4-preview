@@ -34,6 +34,7 @@
     "./service-create-description": "./src/service-create-description.ts",
     "./service-create-labels": "./src/service-create-labels.ts",
     "./create-fingerprint": "./src/create-fingerprint.ts",
+    "./recorded-route-urls": "./src/recorded-route-urls.ts",
     "./physical-publications": "./src/physical-publications.ts",
     "./image-build": "./src/image-build.ts",
     "./image-remove": "./src/image-remove.ts",

@@ -143,6 +143,7 @@ import {
 } from "../plan.ts";
 import { prepareEphemeralPrivateFileMounts, preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
+import { isRouteText, withRecordedRouteUrls } from "../recorded-route-urls.ts";
 import {
   StartFailureLogRedactor,
   redactDetails,
@@ -216,7 +217,8 @@ import {
 } from "./bring-up-networks.ts";
 import {
   bringUpRecreateReasons,
-  hidesCreateConfig,
+  createConfigDrift,
+  fingerprintIsOpen,
   inspectBindSources,
   inspectContainerLabels,
   inspectImageRef,
@@ -2206,7 +2208,11 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
-  const { applied, sanitize = (recorded) => recorded } = options;
+  const { sanitize = (recorded) => recorded } = options;
+  // The record keeps route values as expressions, but the container was created with their text.
+  const applied = options.applied && withRecordedRouteUrls(options.applied, options.applied);
+  const withLastRouteUrls = (unsettled: AppPlanBase) =>
+    applied === undefined ? unsettled : withRecordedRouteUrls(unsettled, applied);
   const withHelperMounts = (unmounted: AppPlanBase) =>
     prepareContainerHelperMounts(unmounted, {
       ...options,
@@ -2224,7 +2230,7 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
     ...(uncompared.has(service.name) ? (["other-settings"] as const) : []),
   ];
   const reads = serviceChangeReads(deps, plan, inspectPlanned);
-  const desired = sanitize(logicalPlan);
+  const desired = withLastRouteUrls(sanitize(logicalPlan));
   const recordedChanges = (name: ServiceName): ReadonlyArray<string> => {
     const before = applied?.services[name];
     const after = desired.services[name];
@@ -2254,11 +2260,13 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
     recreateReasons: Effect.fnUntraced(function* (service, inspected) {
       const facts = new Set(openFacts(service));
       const reasons = bringUpRecreateReasons(plan, service, inspected, facts);
-      if (Result.isFailure(reasons)) {
+      const desired = labelled(plan, service.name);
+      if (Result.isFailure(reasons) || desired === undefined) {
         unread.add(service.name);
         return [];
       }
-      if (reasons.success.length > 0 || !hidesCreateConfig(facts)) return reasons.success;
+      if (reasons.success.length > 0 || !fingerprintIsOpen(desired.labels, inspected, facts))
+        return reasons.success;
       // The open fact hides every other setting too. Only the record of this very container shows them.
       const creations = yield* Effect.forEach(
         applied === undefined
@@ -2270,12 +2278,26 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       const origin = creations
         .map((creation) => labelled(creation, service.name))
         .find((creation) => created !== undefined && creation?.labels[CREATE_CONFIG_LABEL] === created);
-      const desired = labelled(plan, service.name);
-      if (origin === undefined || desired === undefined) {
+      if (origin === undefined) {
         uncompared.add(service.name);
         return [];
       }
-      return createConfigDiffers(origin, desired, facts) ? ["config" as const] : [];
+      // A route value that reads differently even with the last URLs is no proof: its route can change too.
+      const last = withLastRouteUrls(plan).services[service.name]?.environment ?? {};
+      const rereads = Object.entries(service.environment).some(
+        ([key, value]) => isRouteText(value) && last[key] !== origin.service.environment[key],
+      );
+      if (createConfigDiffers(origin, desired, facts))
+        return [
+          createConfigDrift(
+            plan,
+            service,
+            inspected,
+            (candidate) => !rereads && !createConfigDiffers(origin, candidate, facts),
+          ),
+        ];
+      if (rereads) uncompared.add(service.name);
+      return [];
     }),
     secretFilesChanged: Effect.fnUntraced(
       function* (service, inspected) {
