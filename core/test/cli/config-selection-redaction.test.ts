@@ -468,13 +468,35 @@ test("a selector below a field the view masks whole shows that mask, and a missi
   });
 });
 
-test("a masked selection still masks other copies of its secret", async () => {
+test.each(reads)("$name masks copies of a secret the selection leaves out", async (read) => {
   await withRoot(async (root) => {
-    await writeDocument(root, { "x-data": { api_token: "planted-copy-1", note: "uses planted-copy-1" } });
-    const input = { args: { subcommand: "get", key: "x-data" }, flags: { source: "raw" } };
-    expect(await envelope(root, makeRedactionService(), metaConfigSpec, input)).toMatchObject({
-      value: { api_token: "[redacted]", note: "uses [redacted]" },
+    await writeDocument(root, {
+      services: {
+        web: {
+          type: "node:22",
+          command: "serve planted-copy-1 now",
+          environment: { DB_PASSWORD: "planted-copy-1" },
+        },
+      },
     });
+    for (const [key, shown] of [
+      ["services.web.command", "serve [redacted] now"],
+      [
+        "services.web",
+        {
+          type: "node:22",
+          command: "serve [redacted] now",
+          environment: { DB_PASSWORD: "[redacted]" },
+        },
+      ],
+    ] as const) {
+      const input = read.select(key);
+      expect(read.valueOf(await envelope(root, makeRedactionService(), read.spec, input)), key).toEqual(
+        shown,
+      );
+      for (const text of await texts(root, makeRedactionService(), read.spec, input))
+        expect(text, key).not.toContain("planted-copy-1");
+    }
   });
 });
 

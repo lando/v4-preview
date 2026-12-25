@@ -121,6 +121,7 @@ const maskSelection = <A, E, R>(command: Effect.Effect<A, E, R>): Effect.Effect<
     let tokens: readonly string[] | undefined;
     const read: ConfigReader = (document, path, masking) => {
       if (masking?.native === true) tokens = collectAuthoredRedactionTokens(document, undefined).substring;
+      // Loading any other document registered its secrets with the redaction service.
       else tokens = masking === configMasking ? collectDocument(document) : [];
       return readMasked(document, path, masking);
     };

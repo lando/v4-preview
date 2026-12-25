@@ -406,6 +406,14 @@ describe("values directly under a name the user chose", () => {
     expect(show(written)).toEqual(shown);
   });
 
+  test("does not fail on an override that carries itself", () => {
+    const loop: Record<string, unknown> = { _tag: "LandofileOverride" };
+    loop.value = loop;
+    expect(show({ services: { password: loop } })).toEqual({
+      services: { password: { _tag: "LandofileOverride", value: "[circular]" } },
+    });
+  });
+
   test("keeps a list the schema takes", () => {
     const written = {
       proxy: { "auth-token": ["tokens.lndo.site:8080"] },
@@ -826,6 +834,21 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
     const takesMappings = [...found.values()].some(({ fields }) => fields.length > 0);
     expect(compared).toBeGreaterThan(takesMappings ? 400 : 5);
     expect(masked).toBeGreaterThan(takesMappings ? 30 : -1);
+  });
+
+  test("a mapping directly under the name is masked where the schema takes none", () => {
+    const mappings = [
+      { value: "hunter2" },
+      { note: "hunter2" },
+      { _tag: "Other", note: "hunter2" },
+      { value: "a", note: "hunter2" },
+    ];
+    for (const { path, fields } of found.values()) {
+      if (fields.length > 0) continue;
+      for (const mapping of mappings)
+        for (const written of [mapping, override(mapping), override(override(mapping))])
+          expect(shown(path, "auth-token", written), path.join(".")).not.toContain("hunter2");
+    }
   });
 
   test("text directly under the name is shown only where the schema takes text", () => {

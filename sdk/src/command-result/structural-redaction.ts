@@ -37,7 +37,7 @@ import {
 import { SchemaAST as AST, type Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
 import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
-import { isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
+import { LANDOFILE_MERGE_DIRECTIVE, isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
 import { SchemaMaskedSelectionsAnnotationId } from "../schema/masked-value.ts";
 import { SchemaUserNamedKeysAnnotationId } from "../schema/user-named-keys.ts";
 import {
@@ -96,9 +96,26 @@ const isNotCredentialAst = (ast: AST.AST, value: unknown): boolean =>
     return mark === true || (mark instanceof RegExp && typeof value === "string" && mark.test(value));
   });
 
-/** An encoded `!override`. A mapping that only looks like one is escaped as `LandofileLiteral`. */
-const isOverride = (value: object): boolean =>
-  Object.getOwnPropertyDescriptor(value, "_tag")?.value === "LandofileOverride";
+const ownValue = (value: object, key: PropertyKey): unknown =>
+  Object.getOwnPropertyDescriptor(value, key)?.value;
+
+/** A merge directive, encoded or native. Encoding escapes a mapping that only looks like one as `LandofileLiteral`. */
+const isDirective = (value: unknown, kind: "override" | "reset"): value is object =>
+  typeof value === "object" &&
+  value !== null &&
+  (ownValue(value, "_tag") === (kind === "override" ? "LandofileOverride" : "LandofileReset") ||
+    ownValue(value, LANDOFILE_MERGE_DIRECTIVE) === kind);
+
+/** What an `!override` carries. The schema has none inside another, so an inner one stands for the same position. */
+const carriedValue = (value: unknown): unknown => {
+  const seen = new Set<unknown>();
+  let carried = value;
+  while (isDirective(carried, "override") && !seen.has(carried)) {
+    seen.add(carried);
+    carried = ownValue(carried, "value");
+  }
+  return carried;
+};
 
 /** An expression stands in for the value beside it, so on its own it says nothing about the position. */
 const isExpressionSlotAst = (ast: AST.AST): boolean =>
@@ -374,25 +391,20 @@ const makeNode = (
    * by its own name. List elements have none, so every one is checked, and a merge directive is what it carries.
    */
   const accepts = (value: unknown): boolean => {
-    if (value === null) return true;
-    if (typeof value === "object") {
-      if (Array.isArray(value))
-        return Array.from(value.keys()).every((index) => {
-          const item: unknown = Object.getOwnPropertyDescriptor(value, index)?.value;
-          return element(index, value.length)?.accepts(item) === true;
-        });
-      const live = forObject(value);
-      const payload = Object.getOwnPropertyDescriptor(value, "value");
-      if (live.length === 0 || !live.every(isMergeDirectiveMemberAst))
-        // The schema has no override inside an override, so the inner one stands for the same position.
-        return isOverride(value) ? accepts(payload?.value) : objects().length > 0;
-      return payload === undefined || childEntry("value", value).child?.accepts(payload.value) === true;
-    }
+    const carried = carriedValue(value);
+    if (carried === null || isDirective(carried, "reset")) return true;
+    if (Array.isArray(carried))
+      return Array.from(carried.keys()).every(
+        (index) => element(index, carried.length)?.accepts(ownValue(carried, index)) === true,
+      );
+    // The wrapper of a merge directive takes no other mapping.
+    if (typeof carried === "object")
+      return objects().some((candidate) => !isMergeDirectiveMemberAst(candidate));
     return candidates().some(
       (candidate) =>
         !isOpaqueAst(candidate) &&
         !isExpressionSlotAst(candidate) &&
-        (AST.isLiteral(candidate) ? candidate.literal === value : acceptsKind(candidate, typeof value)),
+        (AST.isLiteral(candidate) ? candidate.literal === carried : acceptsKind(candidate, typeof carried)),
     );
   };
 
