@@ -44,19 +44,6 @@ export const authoredCapturePath = (path: PathExpressionNode): PathExpressionNod
   return STATIC_SCOPES.has(head) ? { kind: "Path", head, segments: [...prefix, ...tail] } : undefined;
 };
 
-/** The service fact a capture holds. The facts of every service have no `service`. */
-export const capturedServiceFact = (
-  key: string,
-): { readonly service: string | undefined; readonly fact: readonly string[] } | undefined => {
-  const decoded = decodeCaptureKey(key);
-  if (Result.isFailure(decoded)) return undefined;
-  const [head, segments] = decoded.success;
-  const names = segments.map((segment) => staticServicePathName(segment) ?? "");
-  if (head === "service-fact") return { service: undefined, fact: names };
-  const [service, ...fact] = names;
-  return head === "services" ? { service, fact } : undefined;
-};
-
 /** Capture referenced static paths only. Missing values stay absent, including in lazy branches. */
 export const captureTemplate = (site: ParsedPendingSite, context: ExpressionContext) => {
   const captures: Record<string, LandofileSourceValue> = {};

@@ -1,11 +1,8 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
-import {
-  expressionScopeMemberPaths,
-  expressionScopeMembers,
-  expressionScopeRoots,
-} from "@lando/sdk/expressions";
+import { expressionScopeMembers, expressionScopeRoots } from "@lando/sdk/expressions";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import type { ParsedPendingSite, ValidationIssuePath } from "@lando/sdk/schema";
-import { pathsOverlap } from "./validation-path.ts";
+import { pathHasPrefix } from "./validation-path.ts";
 
 /** Names the load read, or the full environment when enumeration was required. */
 export type EnvironmentDependencies =
@@ -127,39 +124,22 @@ export const readsEnvironment = (template: ExpressionTemplate): boolean =>
   expressionScopeRoots(template).has("env") ||
   template.segments.some(({ kind }) => kind === "ShellParamSegment");
 
-/**
- * Whether one of these sites writes the credential or port behind a fact such as `creds.password`. Without
- * a `service`, the fact of any service counts. A connection URL has both in it.
- */
-export const factIsFrom = (
-  sites: readonly ParsedPendingSite[],
-  service: string | undefined,
-  fact: ValidationIssuePath,
-): boolean => {
-  const settings = fact[0] === "connectionUrl" ? [["creds"], ["port"]] : [fact];
-  return sites.some(
-    ({ path: [section, name, ...setting] }) =>
-      section === "services" &&
-      (service === undefined || service === name) &&
-      settings.some((path) => pathsOverlap(path, setting)),
-  );
-};
+export const readsServices = (template: ExpressionTemplate): boolean =>
+  expressionScopeRoots(template).has("services");
 
-/** Adds the sites that get a value of the user's environment from a service whose settings hold it. */
-export const withDerivedEnvironmentSites = (
-  environment: readonly ParsedPendingSite[],
-  pending: readonly ParsedPendingSite[],
-): readonly ParsedPendingSite[] => {
-  const ids = new Set(environment.map(({ id }) => id));
-  const derived = pending.filter(({ id, template }) => {
-    if (ids.has(id)) return false;
-    const { paths, analyzable } = expressionScopeMemberPaths(template, "services");
-    return (
-      (!analyzable && factIsFrom(environment, undefined, [])) ||
-      paths.some(([service, fact]) => factIsFrom(environment, service, fact === undefined ? [] : [fact]))
-    );
-  });
-  return derived.length === 0
-    ? environment
-    : withDerivedEnvironmentSites([...environment, ...derived], pending);
+/** The strings and numbers a project writes under `services`, unless nothing there reads the environment. */
+export const writtenServiceValues = (
+  services: unknown,
+  environmentSites: readonly ParsedPendingSite[],
+): readonly string[] | undefined => {
+  if (!environmentSites.some(({ path }) => path[0] === "services")) return undefined;
+  const visit = (value: unknown, path: ValidationIssuePath): readonly string[] => {
+    if (environmentSites.some((site) => pathHasPrefix(path, site.path))) return [];
+    if (typeof value === "string" || typeof value === "number") return [String(value)];
+    if (Array.isArray(value)) return value.flatMap((entry, index) => visit(entry, [...path, index]));
+    return isPlainRecord(value)
+      ? Object.entries(value).flatMap(([key, entry]) => visit(entry, [...path, key]))
+      : [];
+  };
+  return visit(services, ["services"]);
 };

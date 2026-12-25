@@ -59,8 +59,13 @@ export interface LandofileProvenance {
   readonly includeSources: readonly LandofileIncludeSource[];
   readonly referencedFiles: readonly LandofileReferencedFile[];
   readonly environmentDependencies: EnvironmentDependencies;
-  /** Where the finished document holds a value from the user's environment, and the expression it came from. */
+  /**
+   * Where the finished document holds a value from the user's environment, and the expression it came from.
+   * With `serviceValues`, also every site that reads a service, which can pass such a value on.
+   */
   readonly environmentSites?: readonly ParsedPendingSite[];
+  /** From `writtenServiceValues`: set when a service holds a value from the user's environment. */
+  readonly serviceValues?: readonly string[] | undefined;
   /** Tooling task ids Lando generated rather than the author declaring them. */
   readonly internalToolingTasks: readonly string[];
   readonly versionConstraints: readonly VersionConstraintEntry[];

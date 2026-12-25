@@ -429,9 +429,8 @@ export const projectInventory = (input: ExposureInput, file: string) => {
     },
   });
   const context = loadedScopeContext(input.landofile, input);
-  const environmentSites = compileShownSites(provenance.environmentSites ?? [], context);
-  const sites = compileShownSites(provenance.environmentSites ?? [], context, input.landofile.pendingSites);
-  return { items: inventory.items, provenance, document, ssh, gpg, sites, environmentSites };
+  const sites = compileShownSites(provenance, context, input.landofile.pendingSites);
+  return { items: inventory.items, provenance, document, ssh, gpg, sites };
 };
 
 /**
@@ -537,7 +536,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
     const source = copiedService(input, String(name));
     const from =
       source === undefined || atPath(document, path) !== undefined ? path : [section, source, ...setting];
-    return sitesUnder(inventory.environmentSites, from).map((site) => ({
+    return sitesUnder(inventory.sites, from).map((site) => ({
       ...site,
       path: [...path, ...site.path],
     }));

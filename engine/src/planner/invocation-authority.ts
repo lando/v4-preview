@@ -184,6 +184,6 @@ export const invocationToolingForPlan = Effect.fnUntraced(function* (
       ...planned.filter((site) => site.path[0] === "tooling" && !refreshed.has(String(site.path[1]))),
       ...sites,
     ],
-    environmentSites: effective(compileShownSites(provenanceOf(compiled)?.environmentSites ?? [], context)),
+    environmentSites: effective(compileShownSites(provenanceOf(compiled), context)),
   };
 });

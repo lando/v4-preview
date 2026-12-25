@@ -8,9 +8,9 @@ import {
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileSourceValue, ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import { factIsFrom } from "./environment-dependencies.ts";
 import { templateSource } from "./expression-source.ts";
-import { authoredCapturePath, captureTemplate, capturedServiceFact } from "./invocation-captures.ts";
+import { authoredCapturePath, captureTemplate } from "./invocation-captures.ts";
+import type { LandofileProvenance } from "./provenance.ts";
 
 export const InvocationSite = Schema.Struct({
   ...ParsedPendingSite.fields,
@@ -72,37 +72,38 @@ export const compileInvocationSites = (
 
 /**
  * Sites that only show people where a value comes from: evaluated already, and never evaluated again. So
- * they hold no value of the user's environment, not even one that a service's credentials pass on, and one
- * that cannot be captured keeps its expression. `environment` is the provenance's `environmentSites`.
+ * they hold no value of the user's environment, and one that cannot be captured keeps its expression. A
+ * service can pass on such a value in many ways, so once one holds any, its facts show only what the
+ * project itself wrote.
  */
 export const compileShownSites = (
-  environment: readonly ParsedPendingSite[],
+  provenance: Pick<LandofileProvenance, "environmentSites" | "serviceValues"> | undefined,
   context: ExpressionContext,
   pending: readonly ParsedPendingSite[] = [],
-): InvocationProgram =>
-  [...environment, ...pending].map((site) => {
+): InvocationProgram => {
+  const written = provenance?.serviceValues;
+  const isWritten = (value: unknown): boolean =>
+    isPlainRecord(value) ? Object.values(value).every(isWritten) : written?.includes(String(value)) !== false;
+  return [...(provenance?.environmentSites ?? []), ...pending].map((site) => {
     const authored = { template: site.template, captures: {} };
-    const { template, captures } = Result.getOrElse(
-      Result.try(() => captureTemplate(site, context)),
+    const shown = Result.getOrElse(
+      Result.try(() => {
+        const { template, captures } = captureTemplate(site, context);
+        const known = Object.entries(captures).filter(([key, value]) => {
+          if (key.startsWith('["env",')) return false;
+          const every = key.startsWith('["service-fact",');
+          if ((!every && !key.startsWith('["services",')) || isWritten(value)) return true;
+          // The facts of every service have no expression of their own to go back to.
+          if (every) throw new Error("Not all of these facts can be shown.");
+          return false;
+        });
+        return { template, captures: Object.fromEntries(known) };
+      }),
       () => authored,
     );
-    const known = Object.entries(captures).flatMap(([key, value]) => {
-      if (key.startsWith('["env",')) return [];
-      const read = capturedServiceFact(key);
-      const hidden = read !== undefined && factIsFrom(environment, read.service, read.fact);
-      return [{ key, value, hidden, any: read !== undefined && read.service === undefined }];
-    });
-    // A list of every service's fact can't leave one out, so that expression stays whole.
-    const shown = known.some(({ hidden, any }) => hidden && any)
-      ? authored
-      : {
-          template,
-          captures: Object.fromEntries(
-            known.flatMap(({ key, value, hidden }) => (hidden ? [] : [[key, value]])),
-          ),
-        };
     return InvocationSite.make({ ...site, ...shown, expression: siteExpression(site) });
   });
+};
 
 /**
  * Explicit authored boundary for standalone/host programs, never for compiled values. `pathPrefix`

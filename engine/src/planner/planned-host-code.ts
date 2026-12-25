@@ -24,10 +24,7 @@ export interface HostCodeDocument {
   readonly value: Readonly<Record<string, unknown>>;
   /** Compiled expression sites that wait for a run. A document that could not be planned has none. */
   readonly sites: InvocationProgram;
-  /**
-   * Where the value holds something from the user's environment, and for a document that could not be
-   * planned, every other expression too: for text only, and never covered.
-   */
+  /** From `compileShownSites`, so without a value from the user's environment: text only, never covered. */
   readonly environmentSites: InvocationProgram;
   readonly originAt?: (path: ValidationIssuePath) => ValidationIssueSource | undefined;
 }
@@ -39,11 +36,7 @@ export const loadedHostCode = (landofile: LoadScopedLandofile): HostCodeDocument
   environmentSites: effectiveInvocationSites({
     landofile: landofile.document,
     taskNames: Object.keys(landofile.document.tooling ?? {}),
-    sites: compileShownSites(
-      provenanceOf(landofile)?.environmentSites ?? [],
-      loadedScopeContext(landofile),
-      landofile.pendingSites,
-    ),
+    sites: compileShownSites(provenanceOf(landofile), loadedScopeContext(landofile), landofile.pendingSites),
   }),
 });
 

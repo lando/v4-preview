@@ -393,10 +393,7 @@ export const invocationSitesOf = Effect.fnUntraced(function* (resolution: Resolv
 
 /** Where the effective tooling and events hold a value from the user's environment, for text only. */
 export const environmentSitesOf = (resolution: ResolvedLandofile) =>
-  effectiveSitesOf(
-    resolution,
-    compileShownSites(resolution.provenance?.environmentSites ?? [], staticContextOf(resolution)),
-  );
+  effectiveSitesOf(resolution, compileShownSites(resolution.provenance, staticContextOf(resolution)));
 
 const knownEventSetFrom = Effect.fnUntraced(function* (
   resolution: PlacedLandofile,
