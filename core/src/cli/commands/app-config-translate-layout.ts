@@ -10,6 +10,10 @@ export const maskOutputLayouts = (
   outputs: ReadonlyArray<ConfigTranslateOutput>,
   redactor: Redactor,
 ): ReadonlyArray<ConfigTranslateOutput> => {
+  // JSON output is redacted once more in encoded form, where an unquoted secret at the end of a line takes the
+  // escaped line break with it and hides the next setting. A trailing space ends the secret first (#1691).
+  const guarded = (line: string): string =>
+    redactor.redactString(JSON.stringify(`${line}\n`)).endsWith('\\n"') ? line : `${line} `;
   const mask = (lines: ReadonlyArray<string>): string[] => {
     if (lines.length === 0) return [];
     const marks = lines.map((line) => /^(?:#+ ?)?/u.exec(line)?.[0] ?? "");
@@ -19,8 +23,8 @@ export const maskOutputLayouts = (
       .map(redactProseField);
     // A masked multi-line value can shorten the block, and then no mark belongs to its line any more.
     return masked.map((line, index) => {
-      if (masked.length === lines.length) return `${marks[index]}${line}`;
-      return line === "" ? "" : `# ${line}`;
+      if (masked.length === lines.length) return guarded(`${marks[index]}${line}`);
+      return line === "" ? "" : guarded(`# ${line}`);
     });
   };
   return outputs.map(({ layout, ...output }) =>

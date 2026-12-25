@@ -43,8 +43,8 @@ export const isSupervisedTarget = (target: ReadinessTarget): boolean => {
 export const redactorForReadiness = Effect.gen(function* () {
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
-    ? yield* service.value.forProfile("secrets", { hostEnv: { ...process.env } })
-    : createStandaloneRedactor("secrets", { hostEnv: { ...process.env } });
+    ? yield* service.value.forProfile("secrets", { sourceEnv: { ...process.env } })
+    : createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
 });
 
 interface ReadinessFailureRecord {

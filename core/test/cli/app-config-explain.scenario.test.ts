@@ -99,7 +99,7 @@ describe("lando app:config:explain CLI", () => {
         expect(report.comparison.status).toBe("matched");
         expect(
           report.options.flatMap((option) => option.takenOver.map((site) => [site.path, site.currentValue])),
-        ).toEqual(edit === "delete" ? [["variants[0].when", undefined]] : []);
+        ).toEqual(edit === "delete" ? [["variants[0].when", "(absent)"]] : []);
         if (edit === "rename") {
           expect(report.services).toEqual([{ generated: "edge", current: "front" }]);
           expect(

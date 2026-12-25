@@ -161,7 +161,7 @@ const launchOpenTargets = Effect.fnUntraced(function* (
 
   const events = yield* EventService;
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: env });
   const ref = openAppRef(plan);
   for (const target of targets) {
     const summary = redactor.redactString(target.url);

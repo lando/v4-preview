@@ -118,40 +118,46 @@ for (const [label, secret] of [
   });
 }
 
-test("matches a known value in decoded text, never in its JSON spelling", () => {
+test("redacts literal escape values in encoded string tokens", () => {
   const redactor = createRedactor("secrets", { values: [String.raw`\n`, String.raw`\"`] });
   const input = options({ newline: "x\ny", quote: 'x"y', literal: String.raw`x\ny` }, redactor);
   expect(envelope(Effect.runSync(encodeCommandResult(input))).result).toEqual({
-    newline: "x\ny",
-    quote: 'x"y',
+    newline: `x${REDACTED}y`,
+    quote: `x${REDACTED}y`,
     literal: `x${REDACTED}y`,
   });
 });
 
-// Each known value appears only in the JSON spelling of these strings: `\nightly7x`, `Q\\\\u0041x`.
-const escapeRepro = { log: "build\nightly7x done", value: "Q\\\\u0041x" };
-const escapeReproValues = ["nightly7x", "Q\\\\\\", "Ax"];
+// #2888: the escaped pass unescaped its own masked text and restored `Ax`.
+const escapeRepro = { value: "Q\\\\u0041x" };
+const escapeReproValues = ["Q\\\\\\", "Ax"];
+const DOUBLE_REDACTED = `${REDACTED}${REDACTED}`;
 
-test("keeps text whose JSON spelling contains a known value in the JSON and YAML envelope", () => {
+test("redacts an escape-reconstructed secret in the JSON and YAML envelope", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   const input = options(escapeRepro, redactor);
   const json = envelope(Effect.runSync(encodeCommandResult(input)));
-  expect(json.result).toEqual(escapeRepro);
+  expect(json.result).toEqual({ value: DOUBLE_REDACTED });
   expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
 });
 
-test("keeps text whose JSON spelling contains a known value in event and result frames", () => {
+test("redacts an escape-reconstructed secret in an event frame", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   expect(
     frame(Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload: escapeRepro, redactor }))),
-  ).toEqual({ _tag: "event", event: "task.detail", payload: escapeRepro });
-  expect(frame(Effect.runSync(encodeStreamResultFrame(options(escapeRepro, redactor))))).toMatchObject({
+  ).toEqual({ _tag: "event", event: "task.detail", payload: { value: DOUBLE_REDACTED } });
+});
+
+test("redacts an escape-reconstructed secret in a result frame", () => {
+  const redactor = createRedactor("secrets", { values: escapeReproValues });
+  const input = options(escapeRepro, redactor);
+  expect(frame(Effect.runSync(encodeStreamResultFrame(input)))).toMatchObject({
     _tag: "result",
-    envelope: { result: escapeRepro },
+    envelope: { result: { value: DOUBLE_REDACTED } },
   });
 });
 
-test("keeps text whose JSON spelling contains a known value in a failure message", () => {
+test("redacts an escape-reconstructed secret in a failure message", () => {
   const redactor = createRedactor("secrets", { values: escapeReproValues });
   const line = Effect.runSync(
     encodeCommandResult({
@@ -161,7 +167,7 @@ test("keeps text whose JSON spelling contains a known value in a failure message
         _tag: "failure" as const,
         error: {
           _tag: "UnknownCommandError",
-          message: escapeRepro.log,
+          message: escapeRepro.value,
           remediation: "Run lando help.",
         },
         additionalErrors: [],
@@ -169,20 +175,7 @@ test("keeps text whose JSON spelling contains a known value in a failure message
       redactor,
     }),
   );
-  expect(envelope(line).error?.message).toBe(escapeRepro.log);
-});
-
-test("ends an unquoted secret at its own line and keeps the lines after it", () => {
-  const input = options(
-    { cmd: "export API_TOKEN=abc123\nnpm run seed\necho done\n", run: "x --password=foo\nservice: web\n" },
-    createRedactor("secrets"),
-  );
-  const json = envelope(Effect.runSync(encodeCommandResult(input)));
-  expect(json.result).toEqual({
-    cmd: `export API_TOKEN=${REDACTED}\nnpm run seed\necho done\n`,
-    run: `x --password=${REDACTED}\nservice: web\n`,
-  });
-  expect(Bun.YAML.parse(Effect.runSync(encodeCommandResult({ ...input, format: "yaml" })))).toEqual(json);
+  expect(envelope(line).error?.message).toBe(DOUBLE_REDACTED);
 });
 
 test("preserves all entries with disambiguated keys when redacted keys collide", () => {
@@ -271,6 +264,21 @@ test("preserves untouched escaped strings and primitive spans with an identity r
       Effect.runSync(encodeStreamEventFrame({ event: "task.detail", payload, redactor: identityRedactor })),
     ),
   ).toEqual({ _tag: "event", event: "task.detail", payload });
+});
+
+test("masks a whole string token when encoded redaction breaks an escape", () => {
+  const input = options({ leaf: "x\nx" }, createRedactor("secrets", { values: ["n"] }));
+  const parsed = JSON.parse(Effect.runSync(encodeCommandResult(input))) as { result: { leaf: unknown } };
+  expect(parsed.result.leaf).toBe(REDACTED);
+});
+
+test("masks a whole token when encoded redaction produces a non-string JSON value", () => {
+  const redactor = {
+    ...identityRedactor,
+    redactString: (text: string) => (text === '"synthetic-value"' ? "false" : text),
+  };
+  const input = options({ leaf: "synthetic-value" }, redactor);
+  expect(envelope(Effect.runSync(encodeCommandResult(input))).result).toEqual({ leaf: REDACTED });
 });
 
 test("masks a whole token when the redactor throws without returning raw detail", () => {

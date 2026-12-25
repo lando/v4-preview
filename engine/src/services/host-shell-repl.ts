@@ -40,10 +40,7 @@ export const runHostShellRepl = Effect.fn("ShellRunner.interactive")(function* (
 ): Effect.fn.Return<ShellInteractiveResult, ShellExecError> {
   const eventService = yield* Effect.serviceOption(EventService);
   const redactionService = yield* Effect.serviceOption(RedactionService);
-  const redaction = makeHostShellLineRedaction(redactionService, {
-    hostEnv: { ...process.env },
-    declaredEnv: { ...spec.env },
-  });
+  const redaction = makeHostShellLineRedaction(redactionService, { ...process.env, ...spec.env });
   let redactor = yield* redaction.redactorFor([]);
   const publish = (event: LandoEvent): Promise<void> =>
     Option.isNone(eventService)
@@ -88,7 +85,7 @@ export const runHostShellRepl = Effect.fn("ShellRunner.interactive")(function* (
           const exitCode = parseShellExit(line, lastStatus);
           if (exitCode !== undefined) return { exitCode };
           const captured = captureHostExecutionContext(spec);
-          const lineEnv = { hostEnv: captured.env, declaredEnv: captured.explicitEnv };
+          const lineEnv = { ...captured.env };
           redactor = await Effect.runPromise(redaction.redactorFor([], lineEnv));
           const resolution = await Effect.runPromise(
             Effect.result(

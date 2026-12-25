@@ -7,14 +7,14 @@ import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 export const loadLando3TranslatorPorts = async <Facts>(
   serviceFacts: () => Facts,
   redactor?: Redactor,
-  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+  sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<{
   readonly decomposers: ReadonlyMap<string, RecipeDecomposerFactory>;
   readonly recipeOptions: ReadonlyMap<string, RecipeSnapshot>;
   readonly redactor: Redactor;
   readonly serviceFacts: Facts;
 }> => {
-  const environment = { ...hostEnv };
+  const environment = { ...sourceEnv };
   const [{ BUILTIN_RECIPE_DECOMPOSERS }, { BUILTIN_RECIPE_SNAPSHOTS }] = await Promise.all([
     import("./builtin/decomposers.ts"),
     import("./builtin/snapshots.ts"),
@@ -23,6 +23,6 @@ export const loadLando3TranslatorPorts = async <Facts>(
     serviceFacts: serviceFacts(),
     decomposers: BUILTIN_RECIPE_DECOMPOSERS,
     recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
-    redactor: redactor ?? createStandaloneRedactor("secrets", { hostEnv: environment }),
+    redactor: redactor ?? createStandaloneRedactor("secrets", { sourceEnv: environment }),
   };
 };

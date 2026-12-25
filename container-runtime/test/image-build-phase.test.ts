@@ -66,7 +66,7 @@ test("derived Dockerfiles contain only build-phase steps", async () => {
         ref: "lando-build-test-phase",
         labels: { "dev.lando.test": "phase" },
       },
-      { providerId, api, hostEnv: {} },
+      { providerId, api, sourceEnv: {} },
     ),
   );
 

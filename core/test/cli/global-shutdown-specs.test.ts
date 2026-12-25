@@ -68,7 +68,7 @@ for (const spec of [metaGlobalStopSpec, metaGlobalDestroySpec]) {
           command: spec.id,
           resultSchema: spec.resultSchema,
           io,
-          hostEnv: {},
+          sourceEnv: {},
           render: (result, ctx) =>
             "servicesStopped" in result
               ? metaGlobalStopSpec.render(result, { flags: { yes: true } }, ctx)

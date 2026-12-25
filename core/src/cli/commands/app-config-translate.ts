@@ -207,7 +207,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
-  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encoded = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : yield* encodeTranslateOutputs(

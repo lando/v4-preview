@@ -59,6 +59,7 @@ export {
 } from "./frames.ts";
 export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
+export { redactStableString } from "./redacted-json.ts";
 export {
   STORAGE_PRUNE_CONTEXT_KEYS,
   STORAGE_RESET_CONTEXT_KEYS,

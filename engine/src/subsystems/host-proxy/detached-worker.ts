@@ -64,7 +64,7 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
   HostProxyTransportUnavailableError
 > {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const redactorOptions = { hostEnv: { ...process.env } };
+  const redactorOptions = { sourceEnv: { ...process.env } };
   const redactor =
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", redactorOptions)

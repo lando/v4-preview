@@ -22,7 +22,7 @@ describe("provider log source binding", () => {
       },
     };
     const binding = makeProviderLogSourceBinding({
-      hostEnv: {},
+      sourceEnv: {},
       providerId: "docker",
       logFileAccess: memory.access,
       helperTarget: target,
@@ -41,7 +41,7 @@ describe("provider log source binding", () => {
     test(`omits helper access when ${unavailable} is unavailable`, () => {
       // Given: one missing helper prerequisite.
       const binding = makeProviderLogSourceBinding({
-        hostEnv: {},
+        sourceEnv: {},
         providerId: "lando",
         logFileAccess: undefined,
         helperTarget: target,
@@ -62,7 +62,7 @@ describe("provider log source binding", () => {
     // Given: only injected access.
     const memory = makeMemoryLogFileAccess();
     const binding = makeProviderLogSourceBinding({
-      hostEnv: {},
+      sourceEnv: {},
       providerId: "lando",
       logFileAccess: memory.access,
       helperTarget: undefined,
@@ -79,7 +79,7 @@ describe("provider log source binding", () => {
     // Given: an API that refuses exec creation.
     const calls: string[] = [];
     const binding = makeProviderLogSourceBinding({
-      hostEnv: {},
+      sourceEnv: {},
       providerId: "podman",
       logFileAccess: undefined,
       helperTarget: target,

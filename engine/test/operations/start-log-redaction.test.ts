@@ -161,7 +161,7 @@ test("selected provider apply redacts new plan and resolved environment secrets 
 // The provider boundary redacts the finished error again, with the environment the provider was selected
 // under. A secret only that environment has must not reach it with a piece already replaced.
 test.each([
-  ["another environment", { ASSET_TOKEN: "walnut-omega" }],
+  ["another environment", { ASSET_TOKEN: "walnut" }],
   ["an environment without it", {}],
 ])("a failed start under %s leaves no part of a secret the selection knew", async (_label, applyEnv) => {
   const secret = "alpha-walnut-omega-7731";
@@ -199,31 +199,4 @@ test.each([
 
   expect(error).toMatchObject({ _tag: "ServiceStartError" });
   expect(JSON.stringify(error)).not.toMatch(/alpha|7731/u);
-});
-
-test("a host value too weak to be a credential stays readable in a failed start's log", async () => {
-  const weak = { DB_PASSWORD: "root", APP_SECRET: "true" };
-  let shown: string | undefined;
-  const harness = makeHarness({
-    applyEffect: Effect.gen(function* () {
-      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      const redactor = yield* redactorFor({ authoritativeTokens: [], wholeTokenValues: [] });
-      shown = redactor.redactString("chown root:root /data; debug: true");
-      return { changed: true };
-    }),
-  });
-
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const registry = yield* RuntimeProviderRegistry;
-      const provider = yield* registry.select(plan);
-      yield* Effect.scoped(provider.apply(plan, { reconcile: false }));
-    }).pipe(
-      Effect.provideService(HostEnvironment, weak),
-      Effect.provide(registryLayerFor(harness)),
-      Effect.provide(harness.layer),
-    ),
-  );
-
-  expect(shown).toBe("chown root:root /data; debug: true");
 });

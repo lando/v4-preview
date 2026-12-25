@@ -138,7 +138,7 @@ export const promptTemplateConsent = Effect.fnUntraced(function* (input: {
   const interaction = yield* InteractionService;
   const invocation = yield* CliInvocation;
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const scoped = { hostEnv: invocation.env };
+  const scoped = { sourceEnv: invocation.env };
   const redactor =
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", scoped)

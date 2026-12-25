@@ -14,7 +14,6 @@
  */
 import type { BoundedPatternReplacement } from "./bounded-redaction.ts";
 import { SENTINEL } from "./secret-lexeme.ts";
-import type { SecretSpan } from "./secret-spans.ts";
 
 // The lookbehind replaces `\b`: a scheme starts at the maximal run of scheme
 // characters, so a failing run is not retried at every word boundary inside it.
@@ -48,21 +47,4 @@ export const redactUrlUserinfo = (text: string): string => {
   if (output.includes("%40") && ENCODED_URL_MARKER.test(output))
     output = output.replace(ENCODED_URL_USERINFO_PATTERN, keepEncodedScheme);
   return output;
-};
-
-/** Every URL userinfo credential as a masked range of `text`. */
-export const urlUserinfoSpans = (text: string): SecretSpan[] => {
-  if (!text.includes("@") && !text.includes("%40")) return [];
-  return [
-    ...Array.from(text.matchAll(URL_USERINFO_PATTERN), (match) => ({
-      start: match.index,
-      end: match.index + match[0].length,
-      replacement: keepScheme(match[0], match[1] ?? ""),
-    })),
-    ...Array.from(text.matchAll(ENCODED_URL_USERINFO_PATTERN), (match) => ({
-      start: match.index,
-      end: match.index + match[0].length,
-      replacement: keepEncodedScheme(match[0], match[1] ?? ""),
-    })),
-  ];
 };

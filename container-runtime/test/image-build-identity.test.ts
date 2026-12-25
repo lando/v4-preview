@@ -19,7 +19,7 @@ test.each([false, true])("classic build uses the last stage aux.ID with streamed
     requestContainerBuild({
       request,
       ...(streamed ? { stream: () => Stream.make(new TextEncoder().encode(frames)) } : {}),
-      options: { providerId: "docker", api: { request }, hostEnv: {} },
+      options: { providerId: "docker", api: { request }, sourceEnv: {} },
       path: "/build",
       stdin: (async function* () {})(),
       secretValues: [],

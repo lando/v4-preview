@@ -7,7 +7,7 @@ import {
   composeLandofileRootLayers,
   finishLoadStage,
 } from "@lando/landofile/service";
-import { mapFailures, structuralRedaction } from "@lando/sdk/command-result";
+import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
@@ -18,7 +18,7 @@ import {
 } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { readConfigValue } from "../config-write/selector.ts";
+import { selectConfigValue } from "../config-write/selector.ts";
 import { loadUserLandofile } from "../landofile/app-resolution.ts";
 import {
   type LandofileRedactionValues,
@@ -110,7 +110,9 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             // Variant paths address authored fields, not the transport envelope around !override.
             const tree = variant ? source.value : yield* sourceValue(source.value);
             const selected =
-              selector === undefined ? tree : yield* readConfigValue(tree, selector, source.file);
+              selector === undefined
+                ? tree
+                : yield* Effect.fromResult(selectConfigValue(tree, selector, source.file));
             const document =
               selected === undefined
                 ? undefined
@@ -169,7 +171,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
           redactionTokens,
           layerFiles: composed.sources.map(({ source }) => basename(source.file)),
         };
-      const selected = yield* readConfigValue(landofile, selector, canonicalFile);
+      const selected = yield* Effect.fromResult(selectConfigValue(landofile, selector, canonicalFile));
       return {
         source,
         ...projection,
@@ -216,11 +218,8 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             }),
         ),
       );
-      const selected = yield* readConfigValue(
-        encoded,
-        selector,
-        provenance?.landofilePath ?? "",
-        structuralRedaction(LandofileShape),
+      const selected = yield* Effect.fromResult(
+        selectConfigValue(encoded, selector, provenance?.landofilePath ?? ""),
       );
       return {
         source,

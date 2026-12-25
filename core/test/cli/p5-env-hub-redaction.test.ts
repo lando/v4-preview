@@ -19,8 +19,8 @@ const seededEnv = (): Record<string, string | undefined> => ({ [ENV_KEY]: SECRET
 
 describe("P5 env-hub redaction", () => {
   test("bug report masks a seeded env secret in the body", () => {
-    const hostEnv = seededEnv();
-    const redactor = createStandaloneRedactor("secrets", { hostEnv });
+    const sourceEnv = seededEnv();
+    const redactor = createStandaloneRedactor("secrets", { sourceEnv });
     const report = buildBugReport({
       error: new Error(`provider failed with ${SECRET}`),
       context: { commandId: "app:start", cacheRoot: "/tmp/lando-p5-cache" },
@@ -70,14 +70,14 @@ describe("P5 env-hub redaction", () => {
   });
 
   test("outer failure masks a seeded env secret when redaction loads", async () => {
-    const hostEnv = seededEnv();
+    const sourceEnv = seededEnv();
     const output = await safeOuterFailure(
       new Error(`crash with ${SECRET}`),
       () => {
-        hostEnv[ENV_KEY] = "replacement-environment-value";
+        sourceEnv[ENV_KEY] = "replacement-environment-value";
         return import("@lando/redaction/service");
       },
-      hostEnv,
+      sourceEnv,
     );
     expect(output).not.toContain(SECRET);
     expect(output).toContain("[redacted]");

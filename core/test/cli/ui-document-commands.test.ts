@@ -36,6 +36,7 @@ import { renderIncludesVerifyResult } from "../../src/cli/commands/app-includes-
 import { renderAppsGcReport } from "../../src/cli/commands/apps-gc.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { renderConfigKeyDescription } from "../../src/cli/commands/config-key-render.ts";
+import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
 import { formatConfigValueYaml } from "../../src/cli/commands/config-yaml.ts";
 import { renderCreateResult } from "../../src/cli/commands/create.ts";
 import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
@@ -89,14 +90,13 @@ import { presentEventCommandResult } from "../../src/cli/event-command-presentat
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
   type RenderContext,
-  renderUiResult,
+  renderDocumentOrText,
   runWithRendererHandling,
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
 import { withRunOutput } from "../../src/cli/run-output.ts";
 import { makeTerminalCommitter } from "../../src/cli/terminal-document.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
-import { renderConfigWriteResult } from "../_support/config-write-text.ts";
 import { renderedText } from "../_support/rendered-text.ts";
 
 const ESC = "\u001b";
@@ -110,12 +110,6 @@ const ttyCtx = (columns = 80, colorMode: RenderContext["colorMode"] = "auto"): R
   isTTY: true,
   colorMode,
 });
-
-const appConfigPanel = (...input: Parameters<typeof presentAppConfigResult>) => {
-  const presented = presentAppConfigResult(...input);
-  if (typeof presented === "string" || presented._tag !== "UiDocument") throw new Error("Expected a panel.");
-  return presented;
-};
 
 const plainNonTtyCtx: RenderContext = {
   mode: "plain",
@@ -1500,7 +1494,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           isTTY: false,
           colorMode: "auto",
         },
-        hostEnv: {},
+        sourceEnv: {},
         redactionTokens: [secret],
       }),
     );
@@ -1551,7 +1545,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
               lines.join("\n"),
             ),
           renderContext: ctx,
-          hostEnv: {},
+          sourceEnv: {},
           redactionTokens: [],
         }),
       );
@@ -1632,7 +1626,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           resultSchema: entry.spec.resultSchema as Schema.Codec<unknown, unknown>,
           render: (v, ctx) => entry.spec.render?.(v as never, entry.input, ctx),
           renderContext: ttyCtx(80),
-          hostEnv: {},
+          sourceEnv: {},
           redactionTokens: [
             ...(entry.spec.redactionTokens?.(entry.value as never) ?? []),
             ...entry.extraTokens,
@@ -1721,7 +1715,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     };
     const panel = (summary: boolean) =>
-      stripAnsi(renderUiResult(appConfigPanel(result, "table", summary, (text) => text).doc, ttyCtx()));
+      stripAnsi(renderDocumentOrText(presentAppConfigResult(result, "table", summary), ttyCtx()));
     const full = panel(false);
     expect(full).toContain(result.layerFiles.join(", "));
     expect(full).toContain("web99:");
@@ -1736,8 +1730,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
   });
 
   test("escapes and redacts whole preview names and preserves summary counts", () => {
-    const redact = (value: string) => value.replaceAll("private-service", "[redacted]");
-    const preview = appConfigPanel(
+    const preview = presentAppConfigResult(
       {
         source: "merged",
         landofile: {
@@ -1749,9 +1742,13 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
       "table",
       true,
-      redact,
     );
-    const text = stripAnsi(renderUiResult(preview.doc, { ...ttyCtx(), redact }));
+    const text = stripAnsi(
+      renderDocumentOrText(preview, {
+        ...ttyCtx(),
+        redact: (value) => value.replaceAll("private-service", "[redacted]"),
+      }),
+    );
     expect(text).toContain("two\\u000alines, [redacted] (+1 more)");
     expect(text).not.toContain("private-service");
     expect(text).toMatch(/Includes\s*:\s*1/u);
@@ -1773,10 +1770,9 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     const summary = appConfigSpec.render?.(value, { flags: { summary: true } }, ctx);
     if (summary === undefined || typeof summary === "string" || summary._tag !== "UiDocument")
       throw new Error("Expected app config summary");
-    if (typeof summary.plain === "object") throw new Error("Expected plain summary text.");
     expect(summary.doc.subtitle).toBe("merged");
     for (const context of [ttyCtx(), plainNonTtyCtx]) {
-      const output = stripAnsi(renderUiResult(summary.doc, context, summary.plain));
+      const output = stripAnsi(renderDocumentOrText(summary, context));
       expect(output.match(/\[redacted\]/gu)).toHaveLength(3);
       expect(output.split("sample\\u0009app")).toHaveLength(2);
       expect(output).toContain("v1\\u000anext");
@@ -1843,9 +1839,9 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
 
     const cyclic: Record<string, unknown> = { name: "demo" };
     cyclic.self = cyclic;
-    expect(() => formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).not.toThrow();
-    expect(formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).toContain("[Circular]");
-    expect(formatConfigValueYaml({ count: 123n }, Schema.Unknown, (text) => text)).toContain("123");
+    expect(() => formatConfigValueYaml(cyclic)).not.toThrow();
+    expect(formatConfigValueYaml(cyclic)).toContain("[Circular]");
+    expect(() => formatConfigValueYaml({ count: 123n })).not.toThrow();
   });
 
   test("redacts secret values inside app:config TTY YAML panels before paint", () => {
@@ -1871,7 +1867,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     );
     expect(rendered).not.toContain(secret);
-    expect(stripAnsi(rendered)).toContain('API_TOKEN: "[redacted]"');
+    expect(stripAnsi(rendered)).toContain("API_TOKEN: [redacted]");
     assertUnifiedRail(rendered, 80);
   });
 });

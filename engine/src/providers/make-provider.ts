@@ -1,11 +1,7 @@
 import { type ContainerLogTokens, StartFailureLogRedactor } from "@lando/container-runtime/redact";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
-import {
-  RedactionService,
-  collectHostSecretEnvValues,
-  createStandaloneRedactor,
-} from "@lando/redaction/service";
+import { RedactionService, collectSecretEnvValues, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   HealthcheckError,
@@ -114,8 +110,8 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
         selectErrorEnv === services.errorRedactorEnv
           ? errorRedactor
           : redaction._tag === "Some"
-            ? yield* redaction.value.forProfile("secrets", { hostEnv: selectErrorEnv })
-            : createStandaloneRedactor("secrets", { hostEnv: selectErrorEnv });
+            ? yield* redaction.value.forProfile("secrets", { sourceEnv: selectErrorEnv })
+            : createStandaloneRedactor("secrets", { sourceEnv: selectErrorEnv });
       const envContainerHelperAssets =
         effectiveEnv === undefined
           ? containerHelperAssets
@@ -188,10 +184,10 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                 const applyEnv = (yield* resolveScopedHostEnv(effectiveEnv)) ?? process.env;
                 const values = planRedactionValues(plan);
                 const redactorOptions = {
-                  hostEnv: { ...applyEnv },
+                  sourceEnv: { ...applyEnv },
                   // `selectErrorRedactor` reads the log lines again. Everything it knows is masked here
                   // too, or it could meet a secret with a piece already replaced and miss the rest.
-                  redactionTokens: [...values.substring, ...collectHostSecretEnvValues(selectErrorEnv)],
+                  redactionTokens: [...values.substring, ...collectSecretEnvValues(selectErrorEnv)],
                   wholeTokenValues: values.wholeToken,
                 };
                 if (redaction._tag === "Some") {

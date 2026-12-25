@@ -106,7 +106,7 @@ export const makeSetupReadinessRecorder = (
   userDataRoot: string | undefined,
   selectedProviderId: string,
   redaction?: RedactionServiceShape,
-  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+  sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
   /** Write nothing until `start`, as when setup must first give root-owned roots back. */
   deferred = false,
 ): AccumulatingSetupReadinessRecorder => {
@@ -128,8 +128,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { hostEnv })
-        : yield* service.forProfile("secrets", { hostEnv });
+        ? createStandaloneRedactor("secrets", { sourceEnv })
+        : yield* service.forProfile("secrets", { sourceEnv });
     const safeStep = {
       ...step,
       evidence: redactor.redactString(step.evidence),
@@ -145,8 +145,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { hostEnv })
-        : yield* service.forProfile("secrets", { hostEnv });
+        ? createStandaloneRedactor("secrets", { sourceEnv })
+        : yield* service.forProfile("secrets", { sourceEnv });
     yield* record({
       id,
       status: "failed",
@@ -159,8 +159,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { hostEnv })
-        : yield* service.forProfile("secrets", { hostEnv });
+        ? createStandaloneRedactor("secrets", { sourceEnv })
+        : yield* service.forProfile("secrets", { sourceEnv });
     const message = `${serviceName} setup service is not available.`;
     yield* record({
       id,

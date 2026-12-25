@@ -282,6 +282,15 @@ const diagnosticFields = (
   return out;
 };
 
+const contextFields = (
+  context: ProjectedFailure["failureContext"],
+  redact: RedactComponent,
+): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(context ?? {}).flatMap(([key, value]) => {
+    const text = typeof value === "string" ? value : value.join(", ");
+    return text === "" ? [] : [[key, redact(text)] as const];
+  });
+
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
   options: PlainBugReportOptions = {},
@@ -437,16 +446,17 @@ export const buildBugReport = (
   input: {
     readonly error: unknown;
     readonly additionalErrors?: ProjectedFailure["additionalErrors"];
+    readonly failureContext?: ProjectedFailure["failureContext"];
     readonly context: BugReportContext;
     readonly redactor?: Redactor;
-    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
   },
   human = false,
 ): BugReportEnvelope => {
   const redactor =
     input.redactor ??
     createStandaloneRedactor("secrets", {
-      hostEnv: { ...(input.hostEnv ?? process.env) },
+      sourceEnv: { ...(input.sourceEnv ?? process.env) },
     });
   const error = projectCommandDiagnostic(input.error, redactor);
   const templateExposures =
@@ -468,7 +478,7 @@ export const buildBugReport = (
   let cacheDir = ctx.cacheRoot;
   if (cacheDir === undefined) {
     try {
-      cacheDir = resolveLandoRoots({ env: input.hostEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
         "userCacheRoot",
       ]).userCacheRoot;
     } catch (error) {
@@ -519,7 +529,10 @@ export const buildBugReport = (
       ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
       ...causeFields,
     ],
-    diagnosticFields(error, redactor.redactString, templateExposures),
+    [
+      ...diagnosticFields(error, redactor.redactString, templateExposures),
+      ...contextFields(input.failureContext, redactor.redactString),
+    ],
   );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
@@ -571,6 +584,7 @@ export const buildBugReport = (
               redactor,
               error: additionalError,
               additionalErrors: [],
+              failureContext: undefined,
             });
             const identity = [
               ["appId", additional.appId, appId],
@@ -605,7 +619,7 @@ export const formatBugReport = (
     readonly context: BugReportContext;
     readonly rendererMode: RendererMode;
     readonly redactor?: Redactor;
-    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
     readonly usage?: boolean;
   },
 ): string => {
