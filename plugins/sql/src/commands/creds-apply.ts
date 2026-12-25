@@ -36,6 +36,9 @@ const buildCredsApplyDocument = (result: DatabaseCredentialConvergenceResult): U
   if (result.adminAdoption === true) {
     notes.push(`${preview ? "Would install" : "Installed"} the Lando-managed database administrator.`);
   }
+  if (diff.length === 0 && notes.length === 0) {
+    notes.push(`${preview ? "Would add" : "Added"} access to the test databases of ${result.service}.`);
+  }
   const nextSteps: string[] = [];
   if (preview) nextSteps.push(`lando db:creds:apply --service ${result.service} --yes`);
   if (result.next !== undefined) nextSteps.push(result.next);
