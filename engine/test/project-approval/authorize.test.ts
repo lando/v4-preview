@@ -15,6 +15,7 @@ import {
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
 import {
+  type ApprovalGrant,
   ApprovalsSettled,
   type DecideProjectApproval,
   ProjectApprovalPrompt,

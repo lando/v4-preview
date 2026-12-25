@@ -1,10 +1,13 @@
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EventHostSite,
   type ResolvedEventStep,
   eventStepHostSites,
   isInactiveEventStep,
+  isTemplated,
   projectScriptId,
+  valuesOfItems,
 } from "@lando/landofile/host-code";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -186,21 +189,79 @@ export const eventStepGrants = Effect.fnUntraced(function* (
   return grants.flat();
 });
 
+/** Lando's own commands that plan the app to create it, or that fire its lifecycle events. */
+const LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
+  "app:cache:refresh",
+  "app:destroy",
+  "app:rebuild",
+  "app:restart",
+  "app:start",
+  "app:stop",
+  "app:storage:reset",
+]);
+
+/** Whether a step of `events`, or of a task's hooks that it fires, may run one of those commands. */
+const runsLifecycle = (
+  plan: AppPlan,
+  events: readonly LandofileEventName[],
+  seen = new Set<string>(),
+): boolean =>
+  events.some((event) => {
+    if (seen.has(event)) return false;
+    seen.add(event);
+    return (plan.events?.[event] ?? []).some(({ source, sourceIndex, step }) => {
+      if (typeof step === "string" || step.command === undefined || isInactiveEventStep(step)) return false;
+      const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
+      const own = sitesUnder(sites, [source === "host" ? "hostEvents" : "events", event, sourceIndex]);
+      const commands = isTemplated(step.command)
+        ? valuesOfItems(step, "command", own, eventHasData(event))
+        : [step.command];
+      // A name that only the run knows may be any of them.
+      if (commands === undefined) return true;
+      return commands.some((command) => {
+        const task = command.replace(/^app:/u, "");
+        return LIFECYCLE_COMMANDS.has(command) || runsLifecycle(plan, [`pre-${task}`, `post-${task}`], seen);
+      });
+    });
+  });
+
+/**
+ * What a command needs before it fires `events`. A step can't ask, so when one starts or stops the app
+ * itself, that is all a start asks about. `exposes` is what the project exposes, when a step uses it.
+ */
+export const firedEventNeeds = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  events: readonly LandofileEventName[],
+) {
+  const lifecycle = runsLifecycle(plan, events);
+  const fired = lifecycle ? [...new Set([...events, ...AppLifecycleEventName.literals])] : events;
+  // A step in a container of its own gives that container all that the service may use.
+  const uses =
+    lifecycle ||
+    planUsesEphemeralSteps(Object.fromEntries(events.map((event) => [event, plan.events?.[event] ?? []])));
+  return {
+    steps: yield* eventStepGrants(plan, fired),
+    exposes: uses ? reviewedInput(plan) : undefined,
+  };
+});
+
+export const requireFiredEvents = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  { exposes }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes">,
+  grants: readonly ApprovalGrant[],
+) {
+  if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, "ask", grants);
+  if (grants.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), grants), "ask");
+});
+
 /**
  * Ask about the steps of `events`, before a command that runs them changes anything. After a "no" the
  * command goes on until it reaches a step that is not approved, and that step refuses to run.
  */
 export const askAboutEventSteps = Effect.fnUntraced(
   function* (plan: AppPlan, events: readonly LandofileEventName[]) {
-    const steps = yield* eventStepGrants(plan, events);
-    // A step in a container of its own gives that container all that the service may use.
-    const reviewed = planUsesEphemeralSteps(
-      Object.fromEntries(events.map((event) => [event, plan.events?.[event] ?? []])),
-    )
-      ? reviewedInput(plan)
-      : undefined;
-    if (reviewed !== undefined) return yield* requireProjectExposures({ ...reviewed, plan }, "ask", steps);
-    if (steps.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), steps), "ask");
+    const needs = yield* firedEventNeeds(plan, events);
+    yield* requireFiredEvents(plan, needs, needs.steps);
   },
   Effect.catch(() => Effect.void),
 );

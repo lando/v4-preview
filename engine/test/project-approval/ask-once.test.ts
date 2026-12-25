@@ -277,6 +277,54 @@ describe.each([
   });
 });
 
+const preStart = { "pre-start": [{ cmd: "echo step", service: ":host" }] };
+test.each([
+  ["starts the app", { "pre-check": [{ command: "app:start" }] }, ["events.pre-start.0"]],
+  ["restarts it", { "post-check": [{ command: "app:restart" }] }, ["events.pre-start.0"]],
+  [
+    "runs a task whose hook starts it",
+    { "pre-check": [{ command: "app:build" }], "pre-build": [{ command: "app:start" }] },
+    ["events.pre-start.0"],
+  ],
+  [
+    "names a command that only the run knows",
+    { "pre-check": [{ command: "app:{{ event.x }}" }] },
+    ["events.pre-check.0", "events.pre-start.0"],
+  ],
+  ["runs in a container of its own", { "pre-check": [{ cmd: "echo", service: "web", ephemeral: true }] }, []],
+])("a task whose hook %s asks first about all that this needs", async (_name, events, steps) => {
+  const tooling = {
+    check: { service: "web", cmd: "echo check" },
+    build: { service: "web", cmd: "echo build" },
+  };
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app({ mounts: ["../outside:/outside"] }, { tooling, events: { ...preStart, ...events } }),
+  );
+  const { questions, decide } = person();
+  const machine = makeMachine(project, { decide, skipsGate: true });
+  await machine.start(["check"], { events: false });
+  expect(questions.map(({ paths }) => paths)).toEqual([["services.web.mounts.0", ...steps]]);
+});
+
+test("a task whose hook only reads the app asks nothing about its start", async () => {
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app(
+      { mounts: ["../outside:/outside"] },
+      {
+        tooling: { check: { service: "web", cmd: "echo check" } },
+        events: { ...preStart, "pre-check": [{ command: "app:info" }] },
+      },
+    ),
+  );
+  const { questions, decide } = person();
+  const { refused } = await makeMachine(project, { decide, skipsGate: true }).start(["check"], {
+    events: false,
+  });
+  expect({ questions, refused }).toEqual({ questions: [], refused: [] });
+});
+
 /** Hooks never get an event, so what is left of such a name is known before anything runs. */
 const fallback = (name: string) => `{{ default(event.x, '${name}') }}`;
 const hooks: readonly (readonly [string, object])[] = [
