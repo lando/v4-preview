@@ -1783,7 +1783,7 @@ describe("Landofile events on applied-state teardown", () => {
         // Then
         expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
         expect(executed).toEqual([]);
-        const reason = `the Landofile in ${root} could not be loaded. The current Landofile is invalid`;
+        const reason = `the Landofile in ${root} could not be loaded. invalid test fixture`;
         expect(notices(harness.published)).toEqual([
           [
             "message.warn",
@@ -1818,6 +1818,7 @@ events:
     - cmd: "echo {{ event.app.root }}"
       service: ":host"
       if: ${runs}
+      dir: "{{ event.app.root }}"
 `,
         );
         const executed: string[] = [];
@@ -1840,7 +1841,14 @@ events:
         expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
         expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
         expect(executed).toEqual([]);
-        expect(result.landofileEvents?.status).toBe(status);
+        expect(result.landofileEvents).toEqual(
+          status === "ran"
+            ? { status }
+            : {
+                status,
+                reason: `the Landofile in ${root} could not be loaded. events.pre-${operation}[0].cmd: This step runs on your computer, so \`cmd\` can't use \`event.app.root\`: the value could change after you approve the step (and 1 more)`,
+              },
+        );
       });
     },
   );
