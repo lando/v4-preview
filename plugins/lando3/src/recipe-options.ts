@@ -28,6 +28,7 @@ const LEGACY_RECIPE_IDS: ReadonlySet<string> = new Set([
   "joomla",
   "mean",
 ]);
+const LEGACY_CACHE_RECIPES: ReadonlySet<string> = new Set(["laravel", "symfony"]);
 const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
   "pantheon",
   "platformsh",
@@ -161,6 +162,26 @@ export const mapConfigOptions = (
       if (legacyKey === "composer_version" && Object.hasOwn(optionTypes, "php")) {
         const occurrence = occurrences.at(-1);
         if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
+        continue;
+      }
+      // Lando 3 Laravel and Symfony took "redis" or "redis:<version>" here, and "none" by default.
+      const cache =
+        LEGACY_CACHE_RECIPES.has(recipeId) && legacyKey === "cache" ? String(mergedToPlain(value)) : "";
+      if (/redis|^(?:none|false)$/u.test(cache)) {
+        options.redis = cache.includes("redis");
+        const occurrence = occurrences.at(-1);
+        if (occurrence === undefined) continue;
+        optionOccurrences.set("redis", occurrence);
+        if (cache.includes(":")) {
+          diagnostics.push({
+            sourceId: occurrence.sourceId,
+            keyPath: occurrence.keyPath,
+            ...spanOf(occurrence),
+            kind: "dropped",
+            message: `The redis option adds Lando's default Redis version, not ${cache}.`,
+            remediation: "If your app needs another version, set services.cache.type.",
+          });
+        }
         continue;
       }
       const option = recipeId === "drupal" && legacyKey === "via" ? "webserver" : legacyKey;

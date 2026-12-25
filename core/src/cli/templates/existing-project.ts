@@ -1,7 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { classify } from "@lando/landofile/include-source";
 import {
@@ -208,7 +207,6 @@ export const resolveAddProjectRoot = Effect.fn("Template.resolveAddProjectRoot")
     );
   }
   const projectRoot = projectTarget.root;
-  yield* assertNoTemplateRun(projectRoot);
   const batches = yield* templateBatches();
   const journal = yield* batches.readJournal(projectRoot);
   if (journal?.state === "committing" && journal.root === projectRoot) {

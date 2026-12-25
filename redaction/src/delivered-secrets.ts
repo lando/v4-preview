@@ -1,4 +1,5 @@
-import type { BoundText, SecretFileSource } from "@lando/sdk/schema";
+import type { BoundText, SecretFileSource, SecretRef } from "@lando/sdk/schema";
+import { isPublicDefaultCredential, isUsableExactRedactionValue } from "@lando/sdk/secrets";
 
 /** Text to mask wherever it appears, and text to mask only as a whole word. */
 export interface SecretFileRedaction {
@@ -106,7 +107,7 @@ const decodeText = (content: Uint8Array): string | undefined => {
 };
 
 /** Registers every line, however large the file is: a delivered file is at most `SECRET_FILE_MAX_BYTES`. */
-const fileText = (raw: string): SecretFileRedaction => {
+export const fileText = (raw: string): SecretFileRedaction => {
   const text = raw.trim();
   if (!/[\r\n]/u.test(text)) {
     return text.length >= SUBSTRING_MIN
@@ -122,22 +123,64 @@ const fileText = (raw: string): SecretFileRedaction => {
   };
 };
 
-/** A store secret masks everywhere it appears, as in the environment; one with several lines masks per line. */
-const referenceText = (raw: string): SecretFileRedaction => {
-  const text = raw.trim();
-  return /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] };
-};
-
-const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
+export const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
   substring: values.flatMap(({ substring }) => substring),
   wholeToken: values.flatMap(({ wholeToken }) => wholeToken),
 });
 
-/** What to register for text composed in the plan: its secret parts, or all of it by shape. */
-export const boundTextRedaction = (parts: readonly Part[], text: string): SecretFileRedaction => {
-  const secrets = alignBoundText(parts, text);
-  return secrets === undefined ? fileText(text) : combined(secrets.map(referenceText));
+// Starts at the colon: matching the scheme first takes quadratic time on a long run of letters.
+const AUTHORITY_USERINFO = /(?<=[a-z\d+.-]):\/\/([^\s/?#]*)@/giu;
+
+/**
+ * The password in each URL of the text, as written and decoded: a program can print it without the
+ * URL around it. A name with no password can be a token, unless it is as short as `git`.
+ */
+const urlPasswords = (
+  text: string,
+  isSecret: (written: string) => boolean = () => true,
+): SecretFileRedaction =>
+  combined(
+    [...text.matchAll(AUTHORITY_USERINFO)].flatMap(([, userinfo = ""]) => {
+      const colon = userinfo.indexOf(":");
+      const [name, password] =
+        colon === -1 ? [userinfo, ""] : [userinfo.slice(0, colon), userinfo.slice(colon + 1)];
+      const secret = password !== "" ? password : name.length < TOKEN_MIN ? "" : name;
+      if (!isSecret(secret)) return [];
+      return [...new Set([secret, decodeUriComponent(secret) ?? secret])]
+        .filter((value) => isUsableExactRedactionValue(value) && !isPublicDefaultCredential(value))
+        .map(fileText);
+    }),
+  );
+
+/**
+ * A store secret masks everywhere it appears. One with several lines masks per line, and one that is a
+ * URL gives up its password too, because a program can print either alone.
+ */
+export const referenceText = (raw: string): SecretFileRedaction => {
+  const text = raw.trim();
+  return combined([
+    /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] },
+    urlPasswords(text),
+  ]);
 };
+
+/** All of a text that nothing splits into secret and public parts. */
+const undividedText = (text: string): SecretFileRedaction => combined([fileText(text), urlPasswords(text)]);
+
+/** What to register for text composed in the plan: its secret parts, or all of it by shape. */
+const boundTextRedaction = (parts: readonly Part[], text: string): SecretFileRedaction => {
+  const secrets = alignBoundText(parts, text);
+  if (secrets === undefined) return undividedText(text);
+  // A reference can supply a password without the start of its URL. One the plan holds is public.
+  // In a URL it follows a colon, or the slashes when it is the user name.
+  const supplied = (password: string) =>
+    secrets.some((secret) => [":", "/"].some((before) => `:${secret}@`.includes(`${before}${password}@`)));
+  return combined([...secrets.map(referenceText), urlPasswords(text, supplied)]);
+};
+
+/** What to register for text that a secret store supplied, whole or in part. */
+export const storeTextRedaction = (value: SecretRef | BoundText, text: string): SecretFileRedaction =>
+  value._tag === "SecretRef" ? referenceText(text) : boundTextRedaction(value.parts, text);
 
 /**
  * What to register for a secret file's content. Text composed in the plan gives up only its secret
@@ -151,8 +194,5 @@ export const secretFileRedaction = (
 ): SecretFileRedaction => {
   const text = decodeText(content);
   if (text === undefined) return { substring: [], wholeToken: [] };
-  if (source?.kind !== "value") return fileText(text);
-  return source.value._tag === "SecretRef"
-    ? referenceText(text)
-    : boundTextRedaction(source.value.parts, text);
+  return source?.kind === "value" ? storeTextRedaction(source.value, text) : undividedText(text);
 };

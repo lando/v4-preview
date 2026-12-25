@@ -8,11 +8,12 @@ recipe:
     composer: "2"
     database: mariadb:11.4
     php: "8.4"
+    redis: false
     scheduler: false
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:e99a3bb817dd03ec98ad5d8563c448e4b0304e02c8b18e2ae8d23e23a893e55d
+    contentDigest: sha256:b7a93b2e8515f1cda8fa6bfbf017608fe1731ac388fdb9e71d21fb78c04377fb
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
@@ -22,7 +23,7 @@ services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on: [cache, database]
+    depends_on: [database]
     dotenv:
       seed: .env.example
       values:
@@ -40,8 +41,6 @@ services:
     type: "php:{{ recipe.php }}"
     uploadDirs: [storage]
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   node:

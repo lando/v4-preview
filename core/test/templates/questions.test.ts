@@ -436,3 +436,20 @@ test("a preview neither asks for a secret nor reads the secret store", async () 
     expect(calls.flat().some(({ type }) => type === "secret")).toBe(false);
   }
 });
+
+test("only a question named like a lando create flag loses its own flag", async () => {
+  const names = ["abort", "keep-failed", "approve", "dry-run"];
+  const source = Result.getOrThrow(
+    compileTemplateSource(
+      `id: flags\ntitle: Flags\ndescription: Question flags\nversion: 1.0.0\nquestions:\n${names
+        .map((name) => `  - name: q-${name}\n    flag: ${name}\n    type: text\n    message: ${name}\n`)
+        .join("")}`,
+      false,
+      "bundled",
+    ),
+  );
+  const { questions } = await Effect.runPromise(
+    describeTemplateQuestions({ kind: "bundled", source, directories: new Map() }),
+  );
+  expect(questions.map(({ flag }) => flag)).toEqual(["abort", "keep-failed", undefined, undefined]);
+});

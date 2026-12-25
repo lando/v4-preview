@@ -15,6 +15,7 @@ import { PhpMyAdminServiceConfig } from "@lando/sdk/schema/services/phpmyadmin";
 import { RabbitMQServiceConfig } from "@lando/sdk/schema/services/rabbitmq";
 import { TomcatServiceConfig } from "@lando/sdk/schema/services/tomcat";
 import { VarnishServiceConfig } from "@lando/sdk/schema/services/varnish";
+import { XhguiServiceConfig } from "@lando/sdk/schema/services/xhgui";
 import { Schema } from "effect";
 
 const strictDecode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown) =>
@@ -179,6 +180,17 @@ describe("catalog service config schemas", () => {
     },
   );
 
+  test("Given XHGui shared service fields, when decoding, then it succeeds", () => {
+    // Given
+    const input = { type: "xhgui", image: "ghcr.io/perftools/xhgui:0.26", port: 8080 };
+
+    // When
+    const result = strictDecode(XhguiServiceConfig, input);
+
+    // Then
+    expect(result._tag).toBe("Success");
+  });
+
   test("Given Desktop shared service fields, when decoding, then it succeeds", () => {
     // Given
     const input = {
@@ -272,6 +284,7 @@ describe("catalog service config schemas", () => {
     ["PhpMyAdminServiceConfig", PhpMyAdminServiceConfig, { type: "php" }],
     ["AdminerServiceConfig", AdminerServiceConfig, { type: "phpmyadmin" }],
     ["DesktopServiceConfig", DesktopServiceConfig, { type: "adminer" }],
+    ["XhguiServiceConfig", XhguiServiceConfig, { type: "adminer" }],
   ] as const)("Given %s with another catalog type, when decoding, then it fails", (_name, schema, input) => {
     // Given / When
     const result = strictDecode(schema, input);

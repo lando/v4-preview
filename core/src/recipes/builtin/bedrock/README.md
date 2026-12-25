@@ -21,7 +21,8 @@ publishes.
   `uploadDirs: [app/uploads]` so PHP does not run from `web/app/uploads`, and
   `allowOverride: true` so Apache reads the `.htaccess` WordPress writes.
 - `database`: `mariadb`.
-- `cache`: `redis` (only when prompt `redis` answers `true`).
+- `cache`: `redis`, only when prompt `redis` answers `true`. `appserver` then
+  loads the phpredis extension.
 
 The PHP prompt accepts `8.3`, `8.4`, `8.5`, and `8.6`, because Bedrock requires
 PHP 8.3 or newer.

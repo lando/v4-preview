@@ -71,6 +71,10 @@ export const loadUserLandofileFile = (filePath: string) =>
   Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
     makeEngineUserAppResolution(inputs).loadUserLandofileFile(filePath),
   );
+export const loadScratchLandofileFile: UserAppResolution["loadScratchLandofileFile"] = (...args) =>
+  Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
+    makeEngineUserAppResolution(inputs).loadScratchLandofileFile(...args),
+  );
 
 interface PlanLoadedOptions {
   readonly capabilities: PlanCapabilitySource;
@@ -223,7 +227,7 @@ export const reloadAppTarget = (
  */
 export const reloadAppliedTargetAsDesired = (
   target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
-  options: { readonly capabilities: PlanCapabilitySource; readonly purpose: AppPlanPurpose },
+  options: PlanLoadedOptions,
 ) =>
   reloadAppTarget(target, { readOnly: false, ...options }).pipe(
     Effect.flatMap((reloaded) => {

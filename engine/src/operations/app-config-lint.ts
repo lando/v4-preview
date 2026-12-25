@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import {
   type LandofileReplacement,
@@ -245,8 +246,20 @@ const lintConfig = Effect.fnUntraced(function* (
       }
     }
   }
+  const name = candidate === undefined ? landofile?.document.name : undefined;
+  const reservedName = name === undefined ? undefined : reservedAppNameError(name);
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
+    ...(landofile === undefined || reservedName === undefined
+      ? []
+      : [
+          attributeEffectiveLintIssue(landofile, {
+            rule: "landofile.validation",
+            path: ["name"],
+            message: reservedName.message,
+            suggestion: reservedName.remediation,
+          }),
+        ]),
     ...(yield* recipeOptionFindings(snapshot.recipe, snapshot.documents)).map(({ issue }) => issue),
     ...scriptFindings,
     ...approvalFindings,

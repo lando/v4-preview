@@ -1,4 +1,10 @@
 import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
+import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
+import {
+  dockerfileBody,
+  isDockerFrontend,
+  syntaxFrontend,
+} from "@lando/container-runtime/dockerfile-frontend";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
@@ -10,7 +16,7 @@ import {
   serviceAppMount,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect, Option, Schema } from "effect";
+import { Effect } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -99,19 +105,11 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 
-const JsonFrontend = Schema.fromJsonString(Schema.Struct({ syntax: Schema.String }));
-
-/** The syntax frontend BuildKit would run: a `#` directive, else a `//` one, else a JSON `syntax` key. */
-const syntaxFrontend = (source: string): string | undefined =>
-  /^(?:#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
-  /^(?:\/\/[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*\/\/[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
-  Option.getOrUndefined(Schema.decodeUnknownOption(JsonFrontend)(source))?.syntax;
-
 const hasDockerfileFrom = (inline: string): boolean => {
-  const source = inline.replace(/^\uFEFF/u, "").replace(/^#![^\n]*(?:\n|$)/u, "");
+  const source = dockerfileBody(inline);
   // Another syntax frontend defines its own grammar, which may not have FROM.
   const frontend = syntaxFrontend(source);
-  if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
+  if (frontend !== undefined && !isDockerFrontend(frontend)) return true;
   const backtickEscape =
     /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
       source,
@@ -381,18 +379,20 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ...(secretFiles.length === 0 ? {} : { secretFiles }),
       ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
-      extensions:
-        buildConfigSources.length === 0
-          ? servicePlan.extensions
+      extensions: {
+        ...servicePlan.extensions,
+        ...environmentSettingsExtension(Object.keys(service.environment ?? {})),
+        ...(buildConfigSources.length === 0
+          ? {}
           : {
-              ...servicePlan.extensions,
               [SERVICE_FEATURES_EXTENSION_KEY]: {
                 ...serviceFeatureExtension(servicePlan.extensions),
                 configSources: [...buildConfigSources].sort((left, right) =>
                   left.key.localeCompare(right.key),
                 ),
               },
-            },
+            }),
+      },
     });
   }
   return plannedServiceDrafts;

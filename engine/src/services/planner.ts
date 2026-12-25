@@ -22,7 +22,7 @@ import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/c
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { DEFAULT_APP_NAME, DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
-import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { ReserveProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
@@ -44,6 +44,8 @@ export const layer = Layer.effect(
     return AppPlanner.of({
       plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
         const registry = yield* RuntimeProviderRegistry;
+        // The layer's context below would replace the caller's, and with it a preview's refusal.
+        const reserveApproval = yield* ReserveProjectApprovalPrompt;
         const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
@@ -116,7 +118,11 @@ export const layer = Layer.effect(
               ...(scratchOwner === undefined ? {} : { scratchOwner }),
               purpose: options.purpose,
               ...(options.readOnly === true ? { readOnly: true } : {}),
-            }).pipe(Effect.provide(context), Effect.provideService(FileSyncPolicy, policy)),
+            }).pipe(
+              Effect.provideService(ReserveProjectApprovalPrompt, reserveApproval),
+              Effect.provide(context),
+              Effect.provideService(FileSyncPolicy, policy),
+            ),
         );
         return { ...plan, root: identity.appRoot, identity: plannedIdentity };
       }),

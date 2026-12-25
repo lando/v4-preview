@@ -60,7 +60,7 @@ test.each(["json", "yaml"] as const)(
         }),
       );
       // The secret is registered only at publication; it is not a recorded environment dependency.
-      const publicationEnv = { ...env, HELP_API_TOKEN: "wxyz" };
+      const publicationEnv = { ...env, LANDO_SECRET_HELP: "wxyz" };
       const receipt = await Effect.runPromise(
         readAppCommandCacheForCwdDetailed({ cwd: root, cacheRoot, env: publicationEnv }),
       );

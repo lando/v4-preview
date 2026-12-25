@@ -113,6 +113,14 @@ Multi-step questionnaires such as `lando init` reuse one terminal surface across
 
 The prompt message lives on the panel's border title. Standalone decision confirmations (such as `lando destroy`, plugin trust prompts, or init's reduced-scaffold review) stay inline as plain text so the summary printed above them remains visible. Secret prompts decline the graphical surface and keep the line-based reader, so secret values are never echoed, logged, or captured in a transcript.
 
+## Secrets in prompts
+
+Lando masks secrets in everything a prompt shows: the question, choice labels and descriptions, help, and validation errors. It masks both the secret values it knows and text that looks like a credential, such as `password=example`.
+
+An editable default or earlier answer can't be masked, because you could submit the mask as your answer. If it holds something to mask, Lando leaves the field empty instead. The default still applies when you submit an empty answer.
+
+Masking changes only what you see. The command gets your answer exactly as you gave it.
+
 ## Validation and cancellation
 
 A value that fails the recipe constraint re-prompts in place with the validation message shown inline. In non-interactive paths the same failure is a tagged error carrying the `--answer` remediation. Ctrl-C or Esc cancels the prompt, restores the terminal, and aborts the command.

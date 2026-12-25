@@ -61,16 +61,25 @@ interface Build {
   readonly context: string;
 }
 
-const dispatch = async (request: ReturnType<typeof requestFor>): Promise<readonly Build[]> => {
+const dispatch = async (
+  request: ReturnType<typeof requestFor>,
+  docker?: { readonly firstAnswer: string },
+): Promise<readonly Build[]> => {
   const builds: Build[] = [];
   await Effect.runPromise(
     buildContainerArtifact(request, {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
+      ...(docker === undefined ? {} : { engine: "docker" as const }),
       api: {
         request: (http: ContainerBuildHttpRequest) =>
           Effect.promise(async () => {
-            if (http.method === "GET") return { status: 200, body: "{}" };
+            if (http.method === "GET")
+              return {
+                status: 200,
+                body: '{"Id":"sha256:base","Os":"linux","Architecture":"amd64","Config":{}}',
+              };
+            if (!http.path.startsWith("/build?")) return { status: 200, body: "[]" };
             const chunks: Uint8Array[] = [];
             for await (const chunk of http.stdin ?? []) chunks.push(chunk);
             const query = new URLSearchParams(http.path.split("?")[1]);
@@ -79,6 +88,7 @@ const dispatch = async (request: ReturnType<typeof requestFor>): Promise<readonl
               labels: query.get("labels"),
               context: Buffer.concat(chunks).toString("utf8"),
             });
+            if (docker !== undefined && builds.length === 1) return { status: 200, body: docker.firstAnswer };
             return { status: 200, body: '{"aux":{"ID":"sha256:base"}}' };
           }),
       },
@@ -126,6 +136,30 @@ test("passes the proxy to an authored build and keeps the author's proxy arg for
   }
 });
 
+test("keeps the proxy when Docker builds again with an older Dockerfile frontend", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-image-proxy-"));
+  try {
+    await writeFile(join(root, "Dockerfile"), "# syntax=docker/dockerfile:1\nFROM scratch\n");
+    const artifact = {
+      kind: "build" as const,
+      context: AbsolutePath.make(root),
+      spec: PortablePath.make("Dockerfile"),
+    };
+
+    const builds = await dispatch(requestFor(artifact), {
+      firstAnswer: '{"error":"Get \\"http://build-context-abc123\\": context not found"}',
+    });
+
+    expect(builds.map(({ args }) => args)).toEqual([
+      BOTH_CASES,
+      { ...BOTH_CASES, BUILDKIT_SYNTAX: "docker/dockerfile:1.10" },
+      BOTH_CASES,
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("gives later build steps a step's environment without saving it in the image", async () => {
   const [build] = await dispatch(requestFor({ kind: "ref", ref: "debian:12" }));
 
@@ -140,7 +174,7 @@ test("keeps the proxy password out of a failed build request's whole error", asy
   const exit = await Effect.runPromiseExit(
     buildContainerArtifact(requestFor({ kind: "ref", ref: "debian:12" }), {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
       api: {
         request: ({ method, path }) => {
           const details = { method, path };

@@ -14,6 +14,7 @@ import {
 import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
 import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
+import { TrustScratchFork } from "@lando/engine/project-approval/scratch-fork";
 import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
 import { projectToolingApprovalLayer } from "@lando/engine/project-approval/tooling";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
@@ -126,6 +127,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const explicitRoot = inputs.explicitlyTrustedProjectRoot;
   const reviewedRuntimeLayer = Layer.mergeAll(
     Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
+    Layer.succeed(TrustScratchFork, inputs.trustScratchFork === true),
     Layer.succeed(ProjectApprovalWrites, inputs.observeProjectApprovalWrite),
     projectTypeScriptApprovalLayer(decide),
     projectScriptApprovalLayer(decide),

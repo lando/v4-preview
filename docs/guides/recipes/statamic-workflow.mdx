@@ -142,7 +142,7 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
     </Step>
     <Hidden reason="Stand in for a fresh clone of a site repository created from the starter: delete everything Statamic's gitignore rules keep out of it, including the prebuilt public/build, keep a local .env with a blank key and a setting of its own, and destroy the app so its package storage starts empty">
       <Step name="fresh-clone">
-        <Run command={`lando exec node -- sh -c 'git init -q && git -c "safe.directory=*" clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
+        <Run command={`lando exec node -- sh -c 'git init -q && git clean -ffdXq -e "!/node_modules" && rm -rf .git'`} />
         <Verify command={`lando exec node -- sh -c 'test ! -e vendor && test ! -e public/vendor/statamic && test ! -e public/build && test ! -e .env && test ! -e database/database.sqlite && test -f users/admin@example.com.yaml'`} />
         <Run command={`lando exec node -- sh -c "sed 's/^APP_NAME=.*/APP_NAME=Kept-by-Lando/' .env.example > .env"`} />
         <Run command="lando destroy -y --purge" />

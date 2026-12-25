@@ -97,7 +97,7 @@ export const assertMountTargetFree = (input: {
 
 /** The read-only mount that delivers a settings file, refused by `assertMountTargetFree`. */
 export const settingsFileMount = (input: {
-  readonly field: SettingsField;
+  readonly field: SettingsField | "xhprof";
   readonly target: string;
   readonly content: string;
   readonly authoredMounts: ReadonlyArray<MountPlan>;

@@ -61,6 +61,28 @@ test("checks each positive selector separately even when a sibling selector stil
   ]);
 });
 
+test("reports a provider matrix check whose test file or test name no longer exists", async () => {
+  await using fixture = await createTestSelectionFixture();
+  const path = "pkg/test/live.integration.test.ts";
+  await fixture.put(path, 'test("starts an app", () => {});\n');
+  const check = (id: string, file: string, ...rest: string[]) => ({
+    id,
+    command: ["bun", "test", `./${file}`, ...rest],
+  });
+  const { issues } = await checkTestOwnership({
+    ...fixture.options,
+    planChecks: [
+      check("current", path, "--test-name-pattern", "starts an app"),
+      check("moved", "pkg/test/moved.test.ts"),
+      { ...check("renamed", path, "--test-name-pattern", "boots an app"), advisory: true },
+    ],
+  });
+  expect(issues.map((issue) => [issue.code, issue.paths])).toEqual([
+    ["STALE_SELECTOR", ["moved", "pkg/test/moved.test.ts"]],
+    ["STALE_SELECTOR", ["renamed", "boots an app"]],
+  ]);
+});
+
 test("does not let a selection with no job bindings hide a test from units", async () => {
   await using fixture = await createTestSelectionFixture();
   const { entries, issues } = await checkTestOwnership({
@@ -179,7 +201,7 @@ test.each(["--test-name-pattern", "--test-name-pattern=live case", "-t", "-t=liv
   async (flag) => {
     await using fixture = await createTestSelectionFixture();
     const path = "pkg/test/matrix.integration.test.ts";
-    await fixture.put(path);
+    await fixture.put(path, 'test("live case", () => {});\n');
     const planChecks = [
       {
         id: "matrix:pattern",

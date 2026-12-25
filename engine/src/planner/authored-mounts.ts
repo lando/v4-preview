@@ -16,6 +16,8 @@ import { cacheStorageKey, cacheStoreName, plannedContainerDestination } from "./
 
 export interface CompiledAuthoredMounts {
   readonly mounts: readonly MountPlan[];
+  /** Where the Landofile writes the entry behind each mount. */
+  readonly pathByTarget: ReadonlyMap<string, ValidationIssuePath>;
   readonly storageByTarget: ReadonlyMap<string, AuthoredStorageInfo>;
 }
 
@@ -199,7 +201,11 @@ export const compileAuthoredMounts = (
     stores.set(mount.store, storage);
     storageByTarget.set(mount.target, storage);
   }
-  return { mounts: selected.map(({ mount }) => mount), storageByTarget };
+  return {
+    mounts: selected.map(({ mount }) => mount),
+    pathByTarget: new Map(selected.map(({ mount, path }) => [mount.target, path])),
+    storageByTarget,
+  };
 };
 
 /**

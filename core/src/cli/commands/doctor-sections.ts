@@ -31,7 +31,7 @@ import { orphanedSnapshotsDoctor } from "./doctor-orphaned-snapshots";
 import { rootOwnershipDoctor } from "./doctor-root-ownership";
 import { stateCompatibilityDoctor } from "./doctor-state-compatibility";
 import { subsystemDoctor } from "./doctor-subsystems";
-import { templateRunsDoctor } from "./doctor-template-runs";
+import { templateConsentsDoctor } from "./doctor-template-consents";
 import { unusedVolumesDoctorChecks } from "./doctor-unused-volumes";
 import { appVersionConstraintsForReport } from "./doctor-version-constraint";
 import { webReportStorageDoctor } from "./doctor-web-report-storage";
@@ -92,11 +92,11 @@ export const selectedDoctorSections = (table: ReadonlyArray<DoctorSection>, opti
 
 export const doctorSections = (input: {
   readonly options: DoctorOptions;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly budgetMs: number;
   readonly redact: (value: string) => string;
 }): ReadonlyArray<DoctorSection> => {
-  const { options, sourceEnv, budgetMs, redact } = input;
+  const { options, hostEnv, budgetMs, redact } = input;
   return [
     runtimeSection({ id: "provider", run: doctor(options) }),
     runtimeSection({
@@ -126,7 +126,7 @@ export const doctorSections = (input: {
     }),
     configSection({
       id: "network-trust",
-      run: networkTrustDoctorStatus(sourceEnv).pipe(
+      run: networkTrustDoctorStatus(hostEnv).pipe(
         Effect.map((status): DoctorSectionResult => ({ checks: [status] })),
       ),
     }),
@@ -151,14 +151,14 @@ export const doctorSections = (input: {
         Effect.provide(BunFileSystem.layer),
         Effect.flatMap((roots) =>
           Effect.gen(function* () {
-            const git = yield* gitGlobalIgnoreDoctor(sourceEnv, redact);
+            const git = yield* gitGlobalIgnoreDoctor(hostEnv, redact);
             const seed = yield* databaseAdminSeedRootDoctor(redact, {
               fix: options.fix === true,
-              env: sourceEnv,
+              env: hostEnv,
             });
             const web = yield* webReportStorageDoctor(redact, {
               fix: options.fix === true,
-              env: sourceEnv,
+              env: hostEnv,
             });
             const fixes = [...(roots.fixes ?? []), ...(seed.fixes ?? []), ...(web.fixes ?? [])];
             return {
@@ -174,13 +174,10 @@ export const doctorSections = (input: {
       run: stateCompatibilityDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
     }),
     configSection({
-      id: "template-runs",
+      id: "template-consents",
       // Owner-local paths are available only from the explicit CLI selector.
       when: () => false,
-      run: templateRunsDoctor(redact).pipe(
-        Effect.provide(BunFileSystem.layer),
-        Effect.map((checks): DoctorSectionResult => ({ checks })),
-      ),
+      run: templateConsentsDoctor(redact).pipe(Effect.map((checks): DoctorSectionResult => ({ checks }))),
     }),
     runtimeSection({
       id: "missing-app-roots",

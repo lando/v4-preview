@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { Effect, Schedule } from "effect";
+import { Effect } from "effect";
 
 import { postgresServiceType } from "../src/services/postgres.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import {
   acquireLiveApp,
+  acquireRefusedApp,
   acquireTempAppRoot,
   defaultLiveAppLifecycle,
   execUntil,
@@ -156,17 +157,12 @@ live("conf settings through real PostgreSQL servers", () => {
             const appRoot = yield* acquireTempAppRoot("lando-postgres-conf-");
             const target = { image, slug: slugFor(image), appRoot };
             // Given: a new database whose first start names the setting it refuses.
-            const app = yield* acquireLiveApp({
+            const app = yield* acquireRefusedApp({
               plan: yield* planFor(target, refused),
               socketPath: yield* socket,
+              service: "db",
+              refusal: message,
             });
-            yield* Effect.suspend(() => app.diagnose?.("db") ?? Effect.succeed("")).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("250 millis"),
-                until: (report) => report.startsWith("state=exited") && report.includes(message),
-              }),
-              Effect.timeout("60 seconds"),
-            );
             // When: only the setting changes; the data volume stays.
             const next = yield* planFor(target, { conf: { max_connections: 42 } });
             yield* defaultLiveAppLifecycle.bringDown(app.plan, app.api, {});

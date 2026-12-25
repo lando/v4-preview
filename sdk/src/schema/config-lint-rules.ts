@@ -157,12 +157,13 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, or `conf` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, `extensions`, or `xhprof` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
       "primary",
       "services.appserver.ini",
+      "services.appserver.extensions[1]",
     ],
     reasons: [
       {
@@ -191,7 +192,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.managed-key",
         summary:
-          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled or `auto_prepend_file` while `xhprof:` is.",
       },
       {
         id: "settings.reserved-mount",
@@ -201,6 +202,33 @@ export const CONFIG_LINT_RULES = {
         id: "settings.unproven-runtime",
         summary:
           "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
+      },
+      {
+        id: "extensions.unknown",
+        summary: "An `extensions` entry is not a PHP extension Lando can install or its image already loads.",
+      },
+      {
+        id: "extensions.unsupported-version",
+        summary: "An `extensions` entry Lando knows cannot be installed on the service's PHP version.",
+      },
+      {
+        id: "extensions.managed",
+        summary: "An `extensions` entry names Xdebug, which Lando installs through `xdebug:`.",
+      },
+      {
+        id: "extensions.author-owned-runtime",
+        summary:
+          "`extensions` on a service with its own image or build. Lando installs PHP extensions only in its own PHP image.",
+      },
+      {
+        id: "xhprof.author-owned-runtime",
+        summary:
+          "`xhprof:` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
+      },
+      {
+        id: "xhprof.open-basedir",
+        summary:
+          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof:` is set, so every web request would fail.",
       },
     ],
   },

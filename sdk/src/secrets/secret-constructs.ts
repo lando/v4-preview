@@ -68,6 +68,8 @@ const AMPERSAND = 38;
  * - `quoteCursor` / `quoteOpen` track the lazy forward quote-state cursor
  *   advanced by {@link enclosingQuoteAt} with zero closure allocations and no
  *   module-global text retention.
+ * - `quotedKey` reports a `name: "value"` left alone because a quote opens right
+ *   before the name.
  */
 export interface ScanContext {
   readonly text: string;
@@ -75,6 +77,7 @@ export interface ScanContext {
   lastSpanCode: number;
   quoteCursor: number;
   quoteOpen: EnclosingQuote | undefined;
+  quotedKey: boolean;
 }
 
 /** Lazily advance the per-scan quote cursor to `position` on its current line. */
@@ -91,10 +94,11 @@ export const enclosingQuoteAt = (
     // resets cleanly to the start of `position`'s line.
     cursor = text.lastIndexOf("\n", position - 1) + 1;
     open = undefined;
-  } else if (position > cursor) {
-    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
-    if (lineStart > cursor) {
-      cursor = lineStart;
+  } else {
+    // Look for the line break only in the text not walked yet, so a long line costs one walk.
+    const lineBreak = text.slice(cursor, position).lastIndexOf("\n");
+    if (lineBreak !== -1) {
+      cursor += lineBreak + 1;
       open = undefined;
     }
   }
@@ -246,6 +250,8 @@ export interface OpenSecretConstruct {
   readonly quote: string | undefined;
   /** True when masking keeps the value's own quoting (the colon forms). */
   readonly keepsValueQuoting: boolean;
+  /** True when a YAML key at the start of its line introduced the quoted value. */
+  readonly startsLine?: boolean;
   /** Key column indentation when this construct is an open YAML block scalar (`|`, `>`). */
   readonly yamlBlockIndent?: number;
   /** Optional span override when closing masks a different range than `valueStart..end`. */
@@ -253,6 +259,15 @@ export interface OpenSecretConstruct {
   readonly maskEnd?: number;
   readonly maskReplacement?: string;
 }
+
+/** The construct as it stands once the text before it changed length by `offset`. */
+export const moveOpenConstruct = (open: OpenSecretConstruct, offset: number): OpenSecretConstruct => ({
+  ...open,
+  start: open.start + offset,
+  valueStart: open.valueStart + offset,
+  ...(open.maskStart === undefined ? {} : { maskStart: open.maskStart + offset }),
+  ...(open.maskEnd === undefined ? {} : { maskEnd: open.maskEnd + offset }),
+});
 
 /**
  * One recognized construct. `replacement` is `undefined` when the construct is
@@ -304,6 +319,7 @@ export const openQuotedConstruct = (
   start: number,
   valueStart: number,
   keepsValueQuoting: boolean,
+  startsLine = false,
 ): SecretConstruct => ({
   start,
   // An open value is unproven, but complete constructs inside it are still
@@ -317,6 +333,7 @@ export const openQuotedConstruct = (
     valueStart,
     quote: text.charAt(valueStart + countBackslashes(text, valueStart)),
     keepsValueQuoting,
+    ...(startsLine ? { startsLine } : {}),
   },
 });
 
@@ -397,7 +414,10 @@ export const matchAssignment = (
   const quote = text.charCodeAt(valueQuoteAt);
   if (!isQuoteCode(quote)) return undefined;
   const openerRun = valueQuoteAt - valueStart;
-  if (isQuoteCode(previous) && !isEncodedInside(text, runStart, valueStart)) return undefined;
+  if (isQuoteCode(previous) && !isEncodedInside(text, runStart, valueStart)) {
+    if (context !== undefined) context.quotedKey = true;
+    return undefined;
+  }
   const enclosing = enclosingQuoteAt(context, runStart);
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;

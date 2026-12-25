@@ -202,7 +202,7 @@ const makeRedaction = (values: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const service = makeRedactionService();
     yield* service.registerValues(values);
-    const options = { sourceEnv: {} };
+    const options = { hostEnv: {} };
     return {
       redactor: yield* service.forProfile("secrets", options),
       payloadValues: yield* service.payloadValues(options),

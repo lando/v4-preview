@@ -17,6 +17,8 @@ export const PhpServiceConfig = catalogServiceConfig({
     "xdebug",
     "ini",
     "configFiles",
+    "extensions",
+    "xhprof",
     "dbClient",
   ],
   type: Schema.optionalKey(

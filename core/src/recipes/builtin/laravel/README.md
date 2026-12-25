@@ -1,7 +1,7 @@
 # laravel
 
 Use this recipe for Laravel with PHP 8.1-8.6, Composer, Node 22 for Vite,
-MariaDB, PostgreSQL, SQLite or MySQL, and Redis. You can also add a PHP CLI queue worker.
+and MariaDB, PostgreSQL, SQLite or MySQL. You can also add Redis and a PHP CLI queue worker.
 The recipe configures the stack; create the Laravel application afterward.
 
 ## Host prerequisites
@@ -33,7 +33,8 @@ authors no `appMount` entries for it.
 - With `database=sqlite`, no database service is generated. `appserver` declares
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer
   creates and migrates this file when it creates the Laravel project.
-- `cache`: `redis`.
+- `cache`: `redis`, only when prompt `redis` answers `true`. `appserver` and `worker` then get
+  the phpredis extension and `REDIS_HOST=cache` in the `.env` block.
 - `node`: `node:22`, no `command`, so it idles until
   `lando npm` runs. It shares the app root at `/app` (sources, lockfiles,
   `public/build`) with the PHP services; the Node service type excludes

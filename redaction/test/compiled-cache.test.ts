@@ -5,8 +5,8 @@ import { createStandaloneRedactor, makeRedactionOwner } from "../src/service.ts"
 
 test("standalone redactors with different environments never mask each other's values", () => {
   // Given two standalone redactors built from environments with different secrets.
-  const first = createStandaloneRedactor("secrets", { sourceEnv: { API_TOKEN: "first-token-value-1" } });
-  const second = createStandaloneRedactor("secrets", { sourceEnv: { API_TOKEN: "second-token-value-2" } });
+  const first = createStandaloneRedactor("secrets", { hostEnv: { API_TOKEN: "first-token-value-1" } });
+  const second = createStandaloneRedactor("secrets", { hostEnv: { API_TOKEN: "second-token-value-2" } });
   // When each redacts text holding both values.
   const text = "first-token-value-1 second-token-value-2";
   // Then each masks only its own value.
@@ -31,8 +31,8 @@ test("owners do not share compiled registrations", () => {
   Effect.runSync(holder.service.registerValues(["owner-scoped-value-4"]));
   const other = makeRedactionOwner();
   // When both redact the same text with the same options.
-  const held = Effect.runSync(holder.service.forProfile("secrets", { sourceEnv: {} }));
-  const unheld = Effect.runSync(other.service.forProfile("secrets", { sourceEnv: {} }));
+  const held = Effect.runSync(holder.service.forProfile("secrets", { hostEnv: {} }));
+  const unheld = Effect.runSync(other.service.forProfile("secrets", { hostEnv: {} }));
   // Then only the registering owner masks the value.
   expect(held.redactString("owner-scoped-value-4")).toBe("[redacted]");
   expect(unheld.redactString("owner-scoped-value-4")).toBe("owner-scoped-value-4");

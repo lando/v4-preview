@@ -60,7 +60,7 @@ Records use of a deprecated public surface. Consumed from the runtime event bus 
 - **Trigger:** `core/src/cli/templates/lifecycle.ts:observeTemplatePublication`
 - **Scope:** CLI-only
 
-Records the outcome of a CLI or MCP attempt to write template files. Previewing, describing, or validating a template does not record this event. Stopping before writing begins, such as declining consent, failing a policy check, or missing a requirement, does not record it either. It lists file or Lando part writes only when the publication confirms them. Failed, interrupted, and recovered attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
+Records the outcome of a CLI or MCP attempt to write template files. Previewing, describing, or validating a template does not record this event. Stopping before writing begins, such as declining consent, failing a policy check, or missing a requirement, does not record it either. It lists file or Lando part writes only when the publication confirms them. Failed and interrupted attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
 
 | Field | Type | Allowed values | Description |
 | --- | --- | --- | --- |

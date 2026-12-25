@@ -110,7 +110,7 @@ PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last 
 
 1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, a 128M post size, and OPcache checks for edits on every web request.
 2. `zz-config-files.ini`, your own `php.ini` from `configFiles.php`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
-3. Lando's own `zz-lando-xdebug.ini` and `zz-lando-mailpit.ini`, when you use those features.
+3. Lando's own `zz-lando-xdebug.ini`, `zz-lando-xhprof.ini`, and `zz-lando-mailpit.ini`, when you use those features.
 4. `zzz-landofile.ini`, your `ini:` settings.
 
 So `ini:` overrides the baseline and your `php.ini` on any directive they share. Your `php.ini` still supplies every directive `ini:` doesn't mention.
@@ -192,6 +192,8 @@ lando app:config:lint
 | `error_reporting takes an integer or a constant expression such as E_ALL & ~E_DEPRECATED.` | Use constant names, integers, parentheses, and bitwise operators only |
 | `Service web sets ini, but its type does not render INI settings.` | Remove `ini:` from that service, or mount your own file with `mounts:` |
 | `ini sets xdebug.mode, which Lando manages while xdebug: is enabled.` | Set the mode with `xdebug:`. To own these settings, set `xdebug: false` and install Xdebug in your own image |
+| `ini sets auto_prepend_file, which Lando manages while xhprof: is set.` | Remove the key and load that file from your app's `index.php`, or set `xhprof: false`. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx#fix-a-request-that-isnt-profiled) |
+| `ini sets open_basedir without /usr/local/etc/php/conf.d, which PHP must read while xhprof: is set. Every web request would fail.` | Set `open_basedir` to the value the message gives, or set `xhprof: false` |
 | `An authored mount at /usr/local/etc/php/conf.d would replace /usr/local/etc/php/conf.d/zzz-landofile.ini, where Lando writes this service's ini: settings.` | Mount single files into that directory instead of the whole directory, or move the settings into your mounted file and remove `ini:` |
 | `This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image` | Mount your own `.ini` file into your image's scan directory, or remove `image:` to use Lando's PHP image |
 | `This PHP service builds its own image` | The same: mount your own file, or remove the build context |
@@ -430,3 +432,4 @@ If a value doesn't change after a restart, look for a later override. Run `lando
 - [Customize PHP](./php-customization.mdx) for extensions, a whole php.ini file, or your own image
 - [Change upload size limits](./php-upload-limits.mdx)
 - [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx)
+- [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx)

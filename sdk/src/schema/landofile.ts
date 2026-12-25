@@ -591,6 +591,14 @@ export const UploadDir = Schema.String.pipe(
 });
 export type UploadDir = typeof UploadDir.Type;
 
+// Grammar only: the service type knows which extensions exist, and names the closest one.
+const PhpExtensionName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]*$/u, {
+    message:
+      "extensions entries are PHP extension names: a letter, then letters, digits, _ and -, such as soap or pdo_pgsql. Leave out versions and file names.",
+  }),
+).annotate({ description: "PHP extension name, such as soap, redis, or pdo_pgsql." });
+
 /**
  * ServiceConfig — what a user authors under `services.<name>:` in a Landofile.
  * Covers the fields consumed by downstream provider logic.
@@ -766,6 +774,16 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
     cnf: Schema.optionalKey(CnfSettings).annotate({ description: CNF_SETTINGS_DESCRIPTION }),
     conf: Schema.optionalKey(ConfSettings).annotate({ description: CONF_SETTINGS_DESCRIPTION }),
+    extensions: Schema.optionalKey(
+      layerMerge(Schema.Array(PhpExtensionName), keyedMerge("extension-name")),
+    ).annotate({
+      description:
+        "PHP services: extra PHP extensions to install in the service image, by name (soap, redis, imagick). A higher Landofile layer adds names to the inherited list; !override replaces it and an empty list clears it.",
+    }),
+    xhprof: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("trigger")])).annotate({
+      description:
+        'PHP services: profile with XHProf and send the results to this app\'s xhgui service. true profiles every web request, "trigger" only requests with an XHPROF_TRIGGER query parameter, POST field, or cookie. Switch between the two with lando xhprof on|off.',
+    }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",
@@ -1255,7 +1273,7 @@ const LandofileShapeBase = Schema.Struct({
   name: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash.",
+        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash. The slugs global, global-<16 hex digits>, and scratch-<name>-<6 hex digits> are reserved for Lando.",
     }),
   ),
   lando: Schema.optionalKey(

@@ -16,7 +16,6 @@ import {
   appConfigRedactionTokens,
   describeAppConfig,
   presentAppConfigResult,
-  renderAppConfigResult,
 } from "../commands/app-config";
 import {
   type AppConfigExplainResult,
@@ -40,7 +39,10 @@ import {
 } from "../commands/app-config-translate";
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
+import { withMaskedSelection } from "../commands/config-redaction";
+import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
+import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
@@ -60,7 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(withMaskedSelection),
   documentOutput: {
     format: "yaml",
     reason:
@@ -77,7 +79,12 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   redactionTokens: appConfigRedactionTokens,
   render: (result, input, ctx) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"), ctx?.redact);
+    return presentAppConfigResult(
+      result,
+      format,
+      booleanFlag(specFlagsOf(input), "summary"),
+      panelRedactor(ctx),
+    );
   },
 };
 
@@ -97,18 +104,30 @@ export const appConfigMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }).pipe(withMaskedSelection),
     redactionTokens: appConfigRedactionTokens,
-    render: (result, input) =>
-      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+    render: (result, input, ctx) =>
+      presentAppConfigResult(
+        result,
+        appConfigOptionsFromInput(input).format ?? "table",
+        false,
+        panelRedactor(ctx),
+      ),
   },
   {
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }).pipe(withMaskedSelection),
     redactionTokens: appConfigRedactionTokens,
-    render: (result, input) =>
-      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+    render: (result, input, ctx) =>
+      presentAppConfigResult(
+        result,
+        appConfigOptionsFromInput(input).format ?? "table",
+        false,
+        panelRedactor(ctx),
+      ),
   },
 ];
 
@@ -127,7 +146,7 @@ export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
   ...builtInMeta("app:config:explain"),
   resultSchema: AppConfigExplainResultSchema,
   run: () => appConfigExplain(),
-  render: (result, _input, ctx) => renderAppConfigExplainResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderAppConfigExplainResult, ctx),
 };
 
 export const appConfigLintSpec: LandoCommandSpec<
@@ -182,7 +201,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
     const privateFileAccess = yield* PrivateFileAccessService;
     const renderer = yield* Renderer;
     const redaction = yield* RedactionService;
-    const sourceEnv = (yield* CliInvocation).env;
+    const hostEnv = (yield* CliInvocation).env;
     return yield* appConfigTranslate({
       write: flags.write === true,
       list: flags.list === true,
@@ -196,7 +215,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
         : {
             onWriteBlocked: (diagnostics) =>
               redaction
-                .forProfile("secrets", { sourceEnv })
+                .forProfile("secrets", { hostEnv })
                 .pipe(
                   Effect.flatMap((redactor) =>
                     renderer.output.stderr(
@@ -224,9 +243,15 @@ const makeAppConfigVerbSpec = (
 ): LandoCommandSpec<AppConfigResult> => ({
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
-  render: (result, input) =>
-    presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+  redactionTokens: appConfigRedactionTokens,
+  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
+  render: (result, input, ctx) =>
+    presentAppConfigResult(
+      result,
+      appConfigOptionsFromInput(input).format ?? "table",
+      false,
+      panelRedactor(ctx),
+    ),
 });
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");

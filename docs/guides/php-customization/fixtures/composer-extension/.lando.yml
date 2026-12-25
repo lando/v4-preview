@@ -1,0 +1,4 @@
+name: php-composer-extension
+services:
+  app:
+    type: "php:8.3"

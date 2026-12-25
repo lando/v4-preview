@@ -11,7 +11,13 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Option, Result, Schema } from "effect";
 import { EngineMismatchError } from "../providers/app-placement.ts";
-import { HostMaintenanceRegistry, teardownHostMaintainers } from "../runtime/host-maintenance.ts";
+import {
+  type HostMaintainersTeardown,
+  HostMaintainersTeardownSchema,
+  HostMaintenanceRegistry,
+  nothingToTearDown,
+  teardownHostMaintainers,
+} from "../runtime/host-maintenance.ts";
 import { CORE_VERSION } from "../version.ts";
 import { type GlobalStopError, type GlobalStopServices, globalStop } from "./global-stop.ts";
 import {
@@ -34,8 +40,7 @@ const poweroffKeepFields = {
 export const PoweroffResultSchema = Schema.Struct({
   apps: Schema.Array(PoweroffAppResultSchema),
   ...poweroffKeepFields,
-  runtimeServiceStopped: Schema.Boolean,
-  runtimeServicePid: Schema.optionalKey(Schema.Number),
+  backgroundServices: HostMaintainersTeardownSchema,
 });
 
 export type PoweroffResult = typeof PoweroffResultSchema.Type;
@@ -75,8 +80,6 @@ export type PoweroffServices =
   | Effect.Services<ReturnType<typeof stopAppAtRoot>>;
 
 export type PoweroffError = CommandConfirmationError | GlobalStopError | PoweroffStopError | StopAppError;
-
-type RuntimeServiceStopResult = { readonly terminated: boolean; readonly pid?: number };
 
 const skippedEngineMismatch = (error: EngineMismatchError): PoweroffAppResult => ({
   kind: error.app.kind,
@@ -311,37 +314,32 @@ export const poweroff = Effect.fn("AppsPoweroff.poweroff")(function* (
     );
   }
 
-  const runtimeService =
-    globalTarget !== undefined && keptScratch === 0
-      ? yield* stopManagedRuntimeService
-      : ({ terminated: false } satisfies RuntimeServiceStopResult);
   return {
     apps,
     ...kept,
-    runtimeServiceStopped: runtimeService.terminated,
-    ...(runtimeService.pid === undefined ? {} : { runtimeServicePid: runtimeService.pid }),
+    backgroundServices:
+      globalTarget !== undefined && keptScratch === 0 ? yield* stopBackgroundServices : nothingToTearDown,
   };
 });
 
-const stopManagedRuntimeService: Effect.Effect<
-  RuntimeServiceStopResult,
+const stopBackgroundServices: Effect.Effect<
+  HostMaintainersTeardown,
   never,
   ConfigService | PrivateFileAccessService
 > = Effect.gen(function* () {
   const service = yield* Effect.serviceOption(HostMaintenanceRegistry);
-  if (Option.isNone(service)) return { terminated: false };
+  if (Option.isNone(service)) return nothingToTearDown;
   const config = yield* ConfigService;
   const userDataRoot = yield* config.get("userDataRoot");
-  if (userDataRoot === undefined) return { terminated: false };
+  if (userDataRoot === undefined) return nothingToTearDown;
   const privateFileAccess = yield* PrivateFileAccessService;
   const platform = normalizeHostPlatform();
   const paths = makeLandoPaths({ userDataRoot, platform });
   const stateStore = makeStateStore({ privateFileAccess, roots: paths.roots, writer: CORE_VERSION });
-  const result = yield* teardownHostMaintainers(service.value, {
+  return yield* teardownHostMaintainers(service.value, {
     paths,
     platform,
     privateFileAccess,
     stateStore,
   });
-  return result satisfies RuntimeServiceStopResult;
 });

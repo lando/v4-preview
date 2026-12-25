@@ -38,6 +38,7 @@ import * as phpmyadmin from "@lando/sdk/schema/services/phpmyadmin";
 import * as rabbitmq from "@lando/sdk/schema/services/rabbitmq";
 import * as tomcat from "@lando/sdk/schema/services/tomcat";
 import * as varnish from "@lando/sdk/schema/services/varnish";
+import * as xhgui from "@lando/sdk/schema/services/xhgui";
 import * as standard from "@lando/sdk/schema/standard";
 import * as secrets from "@lando/sdk/secrets";
 import * as services from "@lando/sdk/services";
@@ -106,6 +107,7 @@ export const hostModules: Readonly<Record<string, object>> = {
   "@lando/sdk/schema/services/rabbitmq": rabbitmq,
   "@lando/sdk/schema/services/tomcat": tomcat,
   "@lando/sdk/schema/services/varnish": varnish,
+  "@lando/sdk/schema/services/xhgui": xhgui,
   "@lando/sdk/schema/standard": standard,
   "@lando/sdk/secrets": secrets,
   "@lando/sdk/services": services,

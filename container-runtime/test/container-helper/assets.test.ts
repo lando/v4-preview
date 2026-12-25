@@ -12,6 +12,7 @@ import {
   type EmbeddedHelperFile,
   extractEmbeddedContainerHelper,
   layerWith,
+  locateContainerHelper,
   resolveContainerHelper,
 } from "../../src/container-helper/assets.ts";
 import {
@@ -262,6 +263,20 @@ describe("resolveContainerHelper", () => {
       [],
     );
   });
+  test("locating a helper names the same file and writes nothing", async () => {
+    const cacheRoot = join(await tempRoot(), "cache");
+    const bytes = new TextEncoder().encode("located-helper");
+    const input = {
+      env: {},
+      standalone: true,
+      cacheRoot,
+      embeddedFiles: [embedded(`lando-container-helper-linux-x64-${sha256Hex(bytes)}.gz`, bytes)],
+    };
+    const located = await Effect.runPromise(locateContainerHelper(target, input));
+    expect(await readdir(cacheRoot).catch(() => "absent")).toBe("absent");
+    expect(located).toEqual(await Effect.runPromise(resolveContainerHelper(target, input)));
+  });
+
   test("layerWith resolves HostEnvironment per invocation instead of caching process.env", async () => {
     const dirA = await tempRoot();
     const dirB = await tempRoot();

@@ -26,7 +26,7 @@ lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.
 lando app:config:set services.worker.command "php artisan queue:listen"
 ```
 
-Then make the worker wait until MariaDB is healthy. The recipe sets the worker's `depends_on` in two `variants:` entries, so this command adds an entry at the end of the list, where it wins over both:
+Then make the worker wait until MariaDB is healthy. The recipe sets the worker's `depends_on` in a `variants:` entry, so this command adds one at the end of the list, where it wins:
 
 ```sh
 lando app:config:set 'variants[+]' '
@@ -50,7 +50,7 @@ lando artisan --version
 lando start
 ```
 
-The app is stopped when `lando create-project` runs, so Lando starts `appserver` and the services it depends on, `database` and `cache`, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
+The app is stopped when `lando create-project` runs, so Lando starts `appserver` and `database`, which it depends on, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
 
 `lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there: starting `appserver` for the command wrote it. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 

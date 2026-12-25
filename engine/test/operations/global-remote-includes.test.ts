@@ -94,6 +94,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
       entryPath: undefined,
       bunSourceEntryPath: "unused",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: () => Effect.die("Unused helper"),
   });
 });

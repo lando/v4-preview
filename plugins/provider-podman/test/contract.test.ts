@@ -323,6 +323,7 @@ const makeFakeApi = () => {
           return { status: existed ? 204 : 404, body: "" };
         }
         if (request.method === "GET" && request.path.includes("/images/") && request.path.endsWith("/json")) {
+          if (request.path.includes("contract-missing")) return { status: 404, body: "" };
           return {
             status: 200,
             body: JSON.stringify({
@@ -995,7 +996,9 @@ describe("provider-podman RuntimeProvider contract", () => {
     expect(provider.id).toBe("podman");
     expect(provider.capabilities.bindMountPerformance).toBe("native");
 
-    await Effect.runPromise(runProviderContract(provider));
+    const appRoot = AbsolutePath.make("/tmp/lando-podman-contract-app");
+    const ownerKey = appIdentityKey("owner", appRoot);
+    await Effect.runPromise(runProviderContract(provider, undefined, { identity: { appRoot, ownerKey } }));
     await Effect.runPromise(
       runProviderVolumeCreationContract(
         provider,
@@ -1006,18 +1009,18 @@ describe("provider-podman RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.find((call) => call.path === "/libpod/networks/create")?.body).toEqual({
-      name: "lando-myapp",
+      name: expect.stringMatching(/^lando-contract-[0-9a-f]{8}$/u),
       driver: "bridge",
       dns_enabled: true,
       options: { metric: "50" },
       labels: {
-        "dev.lando.app": "myapp",
-        "dev.lando.app-root": "/tmp/lando-sdk-contract-myapp",
-        "dev.lando.owner": appIdentityKey("owner", "/tmp/lando-sdk-contract-myapp"),
+        "dev.lando.app": expect.stringMatching(/^contract-[0-9a-f]{8}$/u),
+        "dev.lando.app-root": appRoot,
+        "dev.lando.owner": ownerKey,
         "dev.lando.provider": "podman",
       },
     });
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("lists volumes through the Podman API", async () => {

@@ -21,22 +21,6 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     },
   ],
   "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
-  "template-run": {
-    runId: UUID,
-    revision: 0,
-    destination: "/tmp/app",
-    inputs: {
-      templateDigest: SHA256_HEX,
-      planDigest: SHA256_HEX,
-      answerDigest: SHA256_HEX,
-      mode: "new",
-    },
-    steps: [],
-    state: { phase: "planned" },
-    completed: [],
-    ownedResources: [],
-    notRestored: [],
-  },
   "runtime-shutdown": {
     generation: "gen-1",
     bootId: "boot-1",
