@@ -135,12 +135,18 @@ export const resolveSourceArtifact = Effect.fnUntraced(function* (
   return acquired ?? (yield* acquireSourceArtifact(provider, service, options));
 });
 
+/** What a projection may use of a provider: it looks images up and never acquires one. */
+export type ImageLookupProvider = Pick<
+  RuntimeProviderShape,
+  "id" | "version" | "platform" | "runtimeIdentity" | "capabilities" | "findArtifact"
+>;
+
 /**
  * The source image an acquisition without `refresh` would give, read from the runtime only. `undefined`
- * when a registry could still answer with another image.
+ * when a registry could still answer with another image, or the runtime does not have one.
  */
 export const localSourceArtifact = Effect.fnUntraced(function* (
-  provider: RuntimeProviderShape,
+  provider: ImageLookupProvider,
   service: ServicePlan,
   stateStore: Context.Service.Shape<typeof StateStore>,
 ): Effect.fn.Return<
@@ -164,17 +170,14 @@ export const localSourceArtifact = Effect.fnUntraced(function* (
     });
     if (action !== "reuse-local") return undefined;
   }
-  const platform = serviceImagePlatform(service);
-  return {
-    source: yield* provider.pullArtifact({
-      ref: artifact.ref,
-      policy: "never",
-      ...(platform === undefined ? {} : { platform }),
-    }),
-  };
+  const source = yield* provider.findArtifact?.(artifact.ref) ?? Effect.succeed(undefined);
+  return source === undefined ? undefined : { source };
 });
 
-const sourcePullCheckKey = (provider: RuntimeProviderShape, ref: string) =>
+const sourcePullCheckKey = (
+  provider: Pick<RuntimeProviderShape, "id" | "platform" | "runtimeIdentity">,
+  ref: string,
+) =>
   pullCheckKey({
     runtimeId: provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`,
     platform: provider.platform,

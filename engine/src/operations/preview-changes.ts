@@ -43,6 +43,7 @@ import {
   environmentStoreReferences,
   readsOnlyHost,
 } from "../services/needed-secrets.ts";
+import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
@@ -62,6 +63,16 @@ import { removedServiceContainers } from "./start-convergence.ts";
 import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
 import { answeringSidecarVolume } from "./start-ssh-agent.ts";
 import { refuseUnfinishedRename, validateSelectedRename } from "./superseded-realizations.ts";
+
+/**
+ * What a preview may use of a provider. Each member only reads, and none prepares the runtime, so a
+ * call that could write, pull, build, or start something does not compile.
+ */
+type PreviewProvider = ImageLookupProvider &
+  Pick<
+    RuntimeProviderShape,
+    "engineIdentity" | "isAvailable" | "getStatus" | "list" | "inspect" | "locateVolume" | "previewApply"
+  >;
 
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
 
@@ -129,7 +140,7 @@ const rotatesFileSync = (plan: AppPlanBase, applied: AppPlanBase | undefined): b
 /** The containers a whole-app operation removes. Without a running runtime, only the record names them. */
 const removedContainers = Effect.fnUntraced(function* (
   plan: AppPlan,
-  provider: RuntimeProviderShape | undefined,
+  provider: PreviewProvider | undefined,
   {
     applied,
     superseded,
@@ -176,7 +187,7 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
 const uncheckedDataVersions = Effect.fnUntraced(function* (
   plan: AppPlan,
   applied: readonly AppPlanBase[],
-  provider: RuntimeProviderShape | undefined,
+  provider: PreviewProvider | undefined,
 ) {
   const unchecked: string[] = [];
   for (const service of Object.values(plan.services)) {
@@ -286,7 +297,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   yield* validateSelectedRename(target, superseded, scoped);
   const pending = superseded.length === 0 ? yield* resolvePendingAcceleratedStart(target.app, plan) : null;
   if (pending !== null) yield* requirePendingStartScope(pending, selected, scoped);
-  const provider = yield* registry
+  const provider: PreviewProvider | undefined = yield* registry
     .select(plan)
     .pipe(Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)));
   const runtime = provider === undefined ? "unavailable" : (yield* observeRuntime(provider)).kind;

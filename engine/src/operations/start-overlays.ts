@@ -42,7 +42,7 @@ export interface PreparedStartOverlays extends PreparedDebuggerOverlay {
 
 export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function* (
   target: DesiredAppTarget,
-  provider: RuntimeProviderShape,
+  provider: Pick<RuntimeProviderShape, "capabilities" | "platform">,
 ) {
   const debuggerOverlay = yield* prepareDebuggerOverlay(target.plan);
   const sshIntent = yield* resolveStartSshAgentIntent(target);
@@ -70,7 +70,7 @@ export const projectStartOverlays = Effect.fn("StartOverlays.project")(function*
   plan: P,
   app: AppRef,
   prepared: PreparedStartOverlays,
-  { capabilities }: RuntimeProviderShape,
+  { capabilities }: Pick<RuntimeProviderShape, "capabilities">,
   agents?: { readonly sshVolume: string | undefined },
 ) {
   const forwarded = yield* projectGpgAgentOverlay(plan, app, prepared.gpgIntent).pipe(

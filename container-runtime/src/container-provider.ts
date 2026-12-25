@@ -43,7 +43,7 @@ import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
 import { buildContainerArtifact } from "./image-build.ts";
 import { makeEnsureImage } from "./image-ensure.ts";
 import { listContainerArtifacts } from "./image-list.ts";
-import { pullImage } from "./image-pull.ts";
+import { findImage, pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
 import { serviceContainerName, withAuthoredNetworksOf } from "./plan.ts";
@@ -416,6 +416,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               ),
             ),
     ),
+    // Without `beforeArtifactWrite`: a lookup never prepares the runtime it reads.
+    findArtifact: (reference: string) =>
+      api === undefined
+        ? Effect.fail(unavailable("findArtifact"))
+        : findImage(api, reference, { ctx, dialect: dialect.pull }).pipe(
+            Effect.map((found) => (found === undefined ? undefined : { providerId, ...found })),
+          ),
     removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("removeArtifact"))
@@ -688,6 +695,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "inspectResourceNames"
     | "buildArtifact"
     | "pullArtifact"
+    | "findArtifact"
     | "removeArtifact"
     | "listArtifacts"
     | "adoptDataRoot"

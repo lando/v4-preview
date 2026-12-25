@@ -54,6 +54,7 @@ export const providerMemberPolicy = {
   openAgentSocketBridge: ["lifecycle", "effect"],
   buildArtifact: ["app-output", "effect"],
   pullArtifact: ["lifecycle", "effect"],
+  findArtifact: ["metadata", "effect"],
   removeArtifact: ["lifecycle", "effect"],
   listArtifacts: ["metadata", "effect"],
   inspectAppliedFileSync: ["metadata", "effect"],

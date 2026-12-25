@@ -11,6 +11,7 @@ import {
 import { Effect } from "effect";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { projectArtifacts } from "../services/build-artifact-projection.ts";
+import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { filteredPlan } from "./service-selection.ts";
 
 /** A plan with the images its next build would give it. */
@@ -30,7 +31,7 @@ export const builtImages = (plan: AppPlan): ServiceImages => ({
 
 /** Projects the images of `services` without pulling, building, or recording anything. */
 export const projectServiceImages = Effect.fnUntraced(function* (
-  { provider, app }: { readonly provider: RuntimeProviderShape; readonly app: AppPlanBase },
+  { provider, app }: { readonly provider: ImageLookupProvider; readonly app: AppPlanBase },
   plan: AppPlan,
   services: ReadonlyArray<ServicePlan>,
 ) {
@@ -58,7 +59,7 @@ export const projectServiceImages = Effect.fnUntraced(function* (
  * `undefined` when the provider cannot tell.
  */
 export const judgeServiceChanges = Effect.fnUntraced(function* (
-  provider: RuntimeProviderShape,
+  provider: Pick<RuntimeProviderShape, "previewApply">,
   request: Omit<PreviewApplyOptions, "open" | "resolveSecretFiles"> & {
     readonly images: ServiceImages;
     readonly names: ReadonlyArray<ServiceName>;

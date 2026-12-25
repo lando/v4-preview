@@ -421,6 +421,20 @@ export const runProviderContract = Effect.fnUntraced(function* (
       reference: digestQualifiedRef,
       artifact,
     });
+    if (provider.findArtifact !== undefined) {
+      const found = yield* provider
+        .findArtifact(digestQualifiedRef)
+        .pipe(providerContractStep("findArtifact succeeds for a pulled image"));
+      yield* requireContract(found?.digest === digest, "findArtifact finds a pulled image", { found });
+      const missing = yield* provider
+        .findArtifact("localhost/lando-contract-missing:absent")
+        .pipe(providerContractStep("findArtifact succeeds for an image the runtime does not have"));
+      yield* requireContract(
+        missing === undefined,
+        "findArtifact reports nothing for an image the runtime does not have",
+        { missing },
+      );
+    }
   }
 
   yield* checkAppliedFixture(provider, testAppPlan, store, options).pipe(

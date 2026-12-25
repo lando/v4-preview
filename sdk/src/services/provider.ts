@@ -881,6 +881,13 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
     readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
     /**
+     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
+     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * repairs, or prepares the runtime, unlike `pullArtifact` with any policy. Without it Lando treats
+     * the image as unknown.
+     */
+    readonly findArtifact?: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
+    /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.
      * A container conflict is reported as `in-use` with container names; a missing image is `absent`.
