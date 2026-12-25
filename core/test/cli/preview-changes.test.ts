@@ -214,6 +214,21 @@ test("a custom alias without --dry-run still saves the approval --trust-project 
   expect(await project.approvals()).toBe(true);
 });
 
+test.each([["--dry-run"], ["--", "--dry-run"]])(
+  "a task that passes %s on to its own program keeps the --trust-project advice, which works",
+  async (...forwarded) => {
+    const project = await makeProject({
+      ".lando.ts":
+        'export default { name: "preview-ts", tooling: { sync: { service: ":host", cmd: "echo synced" } } };',
+    });
+    const refused = await project.run("sync", ...forwarded);
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain("--trust-project");
+    await project.run("--trust-project", "sync", ...forwarded);
+    expect(await project.approvals()).toBe(true);
+  },
+);
+
 test("a preview writes no status report, so --web is refused", async () => {
   const project = await makeProject({ ".lando.yml": landofile });
   const refused = await project.run("start", "--dry-run", "--web", "--format=json");
