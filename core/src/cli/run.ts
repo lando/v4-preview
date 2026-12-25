@@ -1,3 +1,4 @@
+import { refusePreviewApproval } from "@lando/engine/project-approval/authorize";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
@@ -82,6 +83,7 @@ import {
   resolveInvocationSelections,
 } from "./invocation-selections";
 import { matchLandoFlag } from "./lando-flags";
+import { isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
@@ -95,13 +97,6 @@ import { unavailableToolingError } from "./tooling-unavailable";
 import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export { compiledCommandInputFromArgv, normalizeCompiledCommandArgv };
-
-/** Commands whose `--dry-run` previews changes and must not save or ask for an approval. */
-const PREVIEWED_LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
-  "app:start",
-  "app:restart",
-  "app:rebuild",
-]);
 
 const failUnknownCommand = async (
   argv: ReadonlyArray<string>,
@@ -556,8 +551,7 @@ const runCompiledCli = async (
           return;
         }
 
-        const previewsLifecycle =
-          PREVIEWED_LIFECYCLE_COMMANDS.has(entry.id) && parsed.success.input.flags["dry-run"] === true;
+        const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
         if (previewsLifecycle && split.globals.includes("--trust-project")) {
           await runCompiledCommand(
             Effect.fail(
@@ -566,7 +560,7 @@ const runCompiledCli = async (
                 field: "trust-project",
                 kind: "flag",
                 reason: "conflict",
-                message: `${entry.id}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
+                message: `lando ${entry.id.slice("app:".length)}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
                 remediation:
                   "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.",
               }),
@@ -585,7 +579,7 @@ const runCompiledCli = async (
           return;
         }
         // A preview never asks for approval, in routing or in any later phase.
-        if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: () => false };
+        if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: refusePreviewApproval };
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();

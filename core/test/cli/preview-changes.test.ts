@@ -146,9 +146,22 @@ test.each([
     const refused = await project.run(command, "--dry-run", "--renderer=plain");
     expect(refused.status).toBe(1);
     expect(refused.output).toContain("HostApprovalRequiredError");
+    expect(refused.output).toContain("lando app:trust");
+    expect(refused.output).not.toContain("--trust-project");
     expect(refused.prompts).toBe(0);
   }
   expect(await project.approvals()).toBe(false);
+});
+
+test("the command an approval error names lets the next preview through", async () => {
+  const project = await makeProject({
+    ".lando.yml":
+      "name: preview-bind\nservices:\n  web:\n    type: node:22\n    volumes: ['/etc/hostname:/h:ro']\n",
+  });
+  expect((await project.run("start", "--dry-run")).status).toBe(1);
+  expect((await project.run("app:trust")).status).toBe(0);
+  const previewed = await project.run("start", "--dry-run", "--renderer=plain");
+  expect(previewed.status, previewed.output).toBe(0);
 });
 
 test.each([

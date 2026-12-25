@@ -7,6 +7,7 @@ import {
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  refusePreviewApproval,
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
@@ -83,10 +84,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const typeScript = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmProjectHostApproval(request).pipe(
-          Effect.provideService(InteractionService, interaction),
-          Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
-        ),
+      : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
   );
   const roots = (globalPaths ?? makeLandoPaths(context)).roots;
   yield* withProjectApprovalTransaction(
@@ -97,6 +95,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provideService(
+      ReserveProjectApprovalPrompt,
+      // Routing reads the project before it knows the command, and asks nothing yet.
+      input.dispatcherGlobals === undefined && argv.includes("--dry-run")
+        ? refusePreviewApproval
+        : context.reserveProjectApprovalPrompt,
+    ),
     Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );

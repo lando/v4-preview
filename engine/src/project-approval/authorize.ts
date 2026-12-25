@@ -131,6 +131,16 @@ export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | 
   { defaultValue: () => undefined },
 );
 
+/** Marks a preview: it never asks, and it takes no `--trust-project`. */
+export const refusePreviewApproval = (): boolean => false;
+
+/** The commands that approve a project from this invocation, for an error's remediation. */
+export const approvalCommands = Effect.map(ReserveProjectApprovalPrompt, (reserve) =>
+  reserve === refusePreviewApproval
+    ? "run `lando app:trust`"
+    : "run `lando app:trust` or explicitly pass `--trust-project`",
+);
+
 /** No terminal or a cancelled prompt leaves the current content unapproved. */
 export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, items }) =>
   Effect.gen(function* () {
@@ -178,8 +188,7 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
       appRoot: canonicalRoot,
       items,
       message: "This project needs approval before its configuration can use the host.",
-      remediation:
-        "Review the listed items, then run `lando app:trust` or explicitly pass `--trust-project`.",
+      remediation: `Review the listed items, then ${yield* approvalCommands}.`,
     });
   }
   yield* verify;
