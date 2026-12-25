@@ -44,6 +44,7 @@ const servicePackageInstalls = ["plugins/service-lando/test/package-installs.int
 const servicesSecondCell = [
   "plugins/service-lando/test/http-error-pages-live.integration.test.ts",
   "plugins/service-lando/test/php-prerequisites.integration.test.ts",
+  "plugins/service-lando/test/php-xhprof.integration.test.ts",
 ];
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [

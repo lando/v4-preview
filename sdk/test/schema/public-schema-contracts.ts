@@ -55,6 +55,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RabbitMQServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   TomcatServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   VarnishServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
+  XhguiServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
 } satisfies Partial<Record<JsonSchemaName, PublicSchemaContractFixture["testFile"]>>;
 
 export const publicSchemaContractTestFile = (

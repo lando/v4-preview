@@ -719,6 +719,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/php-xdebug.ts"],
   },
   {
+    feature: "php-xhprof",
+    guide: "docs/guides/tooling/xhprof-xhgui.mdx",
+    sources: [
+      "plugins/service-lando/src/services/_xhprof-collector.ts",
+      "plugins/service-lando/src/services/php-xhprof.ts",
+      "plugins/service-lando/src/services/xhgui.ts",
+      "plugins/service-lando/src/app-features/xhgui.ts",
+      "sdk/src/schema/services/xhgui.ts",
+    ],
+  },
+  {
     feature: "phpunit-env-shadow",
     guide: "docs/guides/recipes/laravel-testing.mdx",
     sources: ["engine/src/operations/phpunit-env-shadow.ts"],

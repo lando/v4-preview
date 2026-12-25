@@ -580,7 +580,7 @@ App tasks, scripts, and service names are offered only when the app command inde
 
 Catalog-owned Node types contribute wrapper tasks bound to their service: `pnpm` and `pnpx` for pnpm, `yarn` for Yarn, `npm` and `npx` for npm or no declaration, and no manager wrappers for Bun. Replacement images and builds contribute none. Each task name requires exactly one eligible Node owner, even if one of several claimants is primary (§6.11.3). An authored task (including a disabled entry) still wins over a contribution. Each contributed manager wrapper declares `whenStopped: park` (§8.5.1), because installing dependencies has to work before the service's own command can.
 
-The PHP Xdebug tasks (§6.11.3) have canonical IDs `app:xdebug` and `app:xdebug:<service>`, with the service key used verbatim. Help and the command index expose both tasks; the tooling-enabled MCP catalog exposes their canonical IDs. Neither task accepts a service-selection flag.
+The PHP Xdebug and XHProf tasks (§6.11.3) have canonical IDs `app:xdebug`, `app:xdebug:<service>`, `app:xhprof`, and `app:xhprof:<service>`, with the service key used verbatim. Help and the command index expose them; the tooling-enabled MCP catalog exposes their canonical IDs. None of them accepts a service-selection flag.
 
 For a colon-containing task name, the CLI accepts the spelling without `app:` when the fresh app command catalog assigns that alias to the task under the normal reservation, conflict, and alias-policy rules. It does not create an implicit bare alias for a nested script (§8.5.9), so a plugin alias with the same spelling keeps it. Whether the shorter spelling resolves therefore depends on that catalog; the canonical `app:` ID always does.
 

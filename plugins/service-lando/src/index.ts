@@ -63,6 +63,7 @@ import {
 } from "./services/tomcat.ts";
 import { valkeyServiceType } from "./services/valkey.ts";
 import { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "./services/varnish.ts";
+import { xhguiServiceType } from "./services/xhgui.ts";
 
 export const PLUGIN_NAME = "@lando/service-lando" as const;
 
@@ -132,6 +133,7 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["varnish", varnishServiceType],
   ["varnish:6", varnish6ServiceType],
   ["varnish:7", varnish7ServiceType],
+  ["xhgui", xhguiServiceType],
 ]);
 
 export const services = Layer.empty;
@@ -184,6 +186,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
       "service-lando.adminer.wire",
       "service-lando.phpmyadmin.wire",
       "service-lando.nginx.php-fpm.wire",
+      "service-lando.xhgui.wire",
     ],
   },
   entry: "./src/index.ts",

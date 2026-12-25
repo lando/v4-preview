@@ -2299,6 +2299,7 @@
       "TunnelStopRequest",
       "TunnelTarget",
       "UPLOAD_DIR_PATTERN",
+      "URL_CHECK_USER_AGENT",
       "UninstallPlanStep",
       "UninstallStepResult",
       "UnreadableAppliedState",
@@ -2337,6 +2338,7 @@
       "VolumeSnapshotArtifact",
       "VolumeSnapshotRef",
       "VolumeSnapshotSpec",
+      "XhguiServiceConfig",
       "addVolumeRemovalCounts",
       "appIdentityKey",
       "appliedPlanRecord",
@@ -2520,7 +2522,8 @@
       "PhpServiceConfig",
       "RabbitMQServiceConfig",
       "TomcatServiceConfig",
-      "VarnishServiceConfig"
+      "VarnishServiceConfig",
+      "XhguiServiceConfig"
     ],
     "./schema/services/adminer": ["AdminerServiceConfig"],
     "./schema/services/desktop": ["DesktopServiceConfig"],
@@ -2536,6 +2539,7 @@
     "./schema/services/rabbitmq": ["RabbitMQServiceConfig"],
     "./schema/services/tomcat": ["TomcatServiceConfig"],
     "./schema/services/varnish": ["VarnishServiceConfig"],
+    "./schema/services/xhgui": ["XhguiServiceConfig"],
     "./schema/standard": [
       "GlobalConfigStandardJSONSchema",
       "GlobalConfigStandardSchema",

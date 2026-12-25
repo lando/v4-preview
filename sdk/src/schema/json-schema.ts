@@ -73,6 +73,7 @@ import {
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 } from "./services/index.ts";
 import { TemplateSource } from "./template-source.ts";
 import { ShareStopAppResult } from "./tunnel.ts";
@@ -123,6 +124,7 @@ const catalogServiceSchemaRegistry = schemaRegistry({
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 });
 
 const rawPublicSchemaRegistry = schemaRegistry({
