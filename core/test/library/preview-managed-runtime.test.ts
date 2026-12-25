@@ -7,7 +7,7 @@ import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import { type App, openLandoRuntime } from "@lando/core";
-import { AbsolutePath, type AppPlan, ProviderId } from "@lando/core/schema";
+import { AbsolutePath, type AppPlan, ProviderId, ServiceName } from "@lando/core/schema";
 import {
   AppPlanSanitizer,
   ConfigService,
@@ -57,6 +57,7 @@ const READS: ReadonlySet<string> = new Set([
   "isAvailable",
   "getStatus",
   "list",
+  "inspect",
   "locateVolume",
   "findArtifact",
   "previewApply",
@@ -269,13 +270,13 @@ const files = async () => {
 const operations = ["start", "restart", "rebuild"] as const;
 
 /** Previews, and proves that nothing on disk changed and no seam that can change something was reached. */
-const preview = async (operation: (typeof operations)[number]) => {
+const preview = async (operation: (typeof operations)[number], services?: readonly ServiceName[]) => {
   // Resolving the app caches its plan in the background; closing the runtime finishes that write.
   await withApp(() => Effect.void);
   const before = await files();
   const result = await withApp((app) => {
     members.clear();
-    return app.previewChanges({ operation });
+    return app.previewChanges({ operation, ...(services === undefined ? {} : { services }) });
   });
   expect(touched).toEqual([]);
   expect(await files()).toEqual(before);
@@ -349,6 +350,12 @@ test.each(operations)("a %s preview of a running app only reads", async (operati
   const { services } = await preview(operation);
   expect(services.map(({ service }) => service)).toEqual(["web", "db"]);
   expect(services.map(({ action }) => action)).not.toContain("create");
+});
+
+test.each(operations)("a %s preview of one running service only reads", async (operation) => {
+  await startedApp();
+  const { services } = await preview(operation, [ServiceName.make("web")]);
+  expect(services.map(({ service }) => service)).toEqual(["web"]);
 });
 
 test("a real start of the same app prepares the runtime first", async () => {

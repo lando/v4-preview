@@ -214,9 +214,10 @@ test("a custom alias without --dry-run still saves the approval --trust-project 
   expect(await project.approvals()).toBe(true);
 });
 
-test.each([["--dry-run"], ["--", "--dry-run"]])(
+test.each(["--dry-run", "-- --dry-run"])(
   "a task that passes %s on to its own program keeps the --trust-project advice, which works",
-  async (...forwarded) => {
+  async (argv) => {
+    const forwarded = argv.split(" ");
     const project = await makeProject({
       ".lando.ts":
         'export default { name: "preview-ts", tooling: { sync: { service: ":host", cmd: "echo synced" } } };',
