@@ -852,9 +852,7 @@ const createRunCli = (
               ? "start"
               : record.kind === "elapsed"
                 ? `elapsedMs=${record.elapsedMs}`
-                : record.kind === "payload"
-                  ? `payload=${record.payload} packageCount=${record.count}`
-                  : `fileCount=${record.count}`;
+                : `payload=${record.payload} packageCount=${record.count}`;
           traceIO.writeStderr(
             `authoring-phase case=${authoringCase} step=${step} phase=${record.phase} ${detail}\n`,
           );

@@ -41,11 +41,6 @@ export type BatchCheckpoint =
   | "after-recovery-mutation"
   | "recovered";
 
-export interface PreparedBatch {
-  readonly id: string;
-  readonly journalPath: string;
-}
-
 export interface BatchReceipt {
   readonly id: string;
   readonly written: readonly string[];

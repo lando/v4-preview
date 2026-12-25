@@ -1066,6 +1066,10 @@
       "digest": "c0303dd0321e6fa593c41e482c20f012f11135ca0b0cc92e47586bf7665cda84"
     },
     {
+      "fixture": "docs/guides/file-sync-excludes/fixtures/git-any-user",
+      "digest": "3c68d4953a6ddcccf4d8f5f4e47188fea14727df1985d71f8fa66a8b13a841b3"
+    },
+    {
       "fixture": "docs/guides/file-sync-excludes/fixtures/nested-mounts",
       "digest": "9431bbf07d038df080a918448078b177ef5fd3830891880445e520e992fa0129"
     },

@@ -107,6 +107,7 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
   ({ id, jobs }) =>
     id === "native-lock" ||
     id === "windows-private-file-access" ||
+    id === "staged-create-portable" ||
     jobs.some(({ job }) => job.startsWith("build-")),
 );
 
@@ -189,6 +190,9 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
+  "managed-file/test/batch-crash-child.ts",
+  "managed-file/test/batch-fixture.ts",
+  "managed-file/test/staged-create-child.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
@@ -205,7 +209,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
   /^core\/src\/cli\/templates\/(?:files|pipeline|plan|plugin)\.ts$/u.test(path) ||
-  /^managed-file\/src\/batch(?:-plan|-recovery)?\.ts$/u.test(path) ||
+  /^managed-file\/src\/(?:batch(?:-plan|-recovery)?|staged-create)\.ts$/u.test(path) ||
   path === "core/src/cli/command-specs/templates.ts" ||
   path === "templates/plugin/template.yml" ||
   path.startsWith("templates/plugin/files/") ||
