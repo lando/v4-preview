@@ -46,10 +46,9 @@ const makeProject = async (files: Readonly<Record<string, string>>) => {
       const files = await readdir(root, { recursive: true, withFileTypes: true });
       return Promise.all(
         files
-          .filter((file) => file.isFile())
-          .map((file) => join(file.parentPath, file.name))
-          .sort()
-          .map(async (path) => [path, await readFile(path, "base64")]),
+          .map((file) => ({ path: join(file.parentPath, file.name), directory: file.isDirectory() }))
+          .sort((a, b) => a.path.localeCompare(b.path))
+          .map(async ({ path, directory }) => [path, directory ? "" : await readFile(path, "base64")]),
       );
     },
     run: async (...argv: readonly string[]) => {
@@ -98,7 +97,6 @@ test.each(["start", "restart", "rebuild"] as const)(
   "%s --dry-run succeeds with a missing secret and no runtime, and changes nothing",
   async (operation) => {
     const project = await makeProject({ ".lando.yml": landofile });
-    await project.run(operation, "--dry-run", "--format=json");
     const before = await project.state();
 
     const machine = await project.run(operation, "--dry-run", "--format=json");
