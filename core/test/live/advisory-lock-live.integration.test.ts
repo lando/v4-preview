@@ -161,7 +161,8 @@ describe.serial("live advisory app locks", () => {
             Effect.gen(function* () {
               const name = `lock-live-${crypto.randomUUID().slice(0, 8)}`;
               yield* parkedApp(ctx.testDir, name);
-              yield* Effect.addFinalizer(() => release(ctx.testDir).pipe(Effect.andThen(destroyApp(ctx))));
+              yield* Effect.addFinalizer(() => destroyApp(ctx));
+              yield* Effect.addFinalizer(() => release(ctx.testDir));
 
               // Given a start parked in its build step, inside the app lock.
               const holder = yield* Effect.forkChild(ctx.runCli(["start", "--format=json"]));
@@ -229,9 +230,8 @@ describe.serial("live advisory app locks", () => {
               );
               // Beta created the cache, so it purges it last, after alpha is gone.
               yield* Effect.addFinalizer(() => destroyApp(beta, "--purge-caches"));
-              yield* Effect.addFinalizer(() =>
-                release(alpha.testDir).pipe(Effect.andThen(destroyApp(alpha))),
-              );
+              yield* Effect.addFinalizer(() => destroyApp(alpha));
+              yield* Effect.addFinalizer(() => release(alpha.testDir));
 
               // Given beta started first and created the shared cache.
               const created = yield* beta.runCli(["start", "--format=json"]);
@@ -272,7 +272,8 @@ describe.serial("live advisory app locks", () => {
                 Bun.write(join(beta.testDir, ".lando.yml"), landofile(`${cache}-beta`, cache)),
               );
               yield* Effect.addFinalizer(() => destroyApp(alpha, "--purge-caches"));
-              yield* Effect.addFinalizer(() => release(alpha.testDir).pipe(Effect.andThen(destroyApp(beta))));
+              yield* Effect.addFinalizer(() => destroyApp(beta));
+              yield* Effect.addFinalizer(() => release(alpha.testDir));
 
               // Given alpha created the cache and is parked in its build step, after apply.
               const parked = yield* Effect.forkChild(alpha.runCli(["start", "--format=json"]));
