@@ -143,7 +143,10 @@ const requiredStartServicesLayer = (proxy: RouterServiceShape) =>
     environmentResolverLayer(),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused container helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused container helper"),
+        resolve: () => Effect.die("unused container helper"),
+      }),
     ),
     PrivateFileAccessService.layer,
     LandoConfigService.layer,

@@ -19,7 +19,7 @@ export interface ComposeAppFeature {
   readonly pluginId?: string | undefined;
 }
 export interface AppFeatureSelectionInput {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly appRoot: string;
   readonly services: readonly AppFeatureServiceView[];
   readonly features: readonly ComposeAppFeature[];

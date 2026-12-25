@@ -22,6 +22,11 @@ export interface EngineCompositionInputs {
     runtime?: LandofileSourcePortRuntime,
   ) => Pick<LandofileRuntimeInputs["ports"], "sources">;
   readonly hostProxyWorkerEntry: () => HostProxyWorkerEntry;
+  /** Names the helper `resolveContainerHelper` delivers without writing it. */
+  readonly locateContainerHelper: (
+    target: ContainerHelperTarget,
+    options: { readonly cacheRoot: string },
+  ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
   readonly resolveContainerHelper: (
     target: ContainerHelperTarget,
     options: { readonly cacheRoot: string },
@@ -81,6 +86,12 @@ export const landofileSourcePorts = (
 ) => requireComposition().landofileSourcePorts(client, downloader, runtime);
 
 export const hostProxyWorkerEntry = (): HostProxyWorkerEntry => requireComposition().hostProxyWorkerEntry();
+
+export const locateContainerHelper = (
+  target: ContainerHelperTarget,
+  options: { readonly cacheRoot: string },
+): Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError> =>
+  requireComposition().locateContainerHelper(target, options);
 
 export const resolveContainerHelper = (
   target: ContainerHelperTarget,

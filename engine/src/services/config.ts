@@ -52,6 +52,14 @@ export const hostConfigReadPolicy: Effect.Effect<HostConfigReadPolicy | undefine
   };
 });
 
+/** `env` as proxy and CA resolution may read it: empty when the runtime disables environment sources. */
+export const trustEnvironment = Effect.fnUntraced(function* (
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const captured = yield* Effect.serviceOption(GlobalConfigSources);
+  return Option.isSome(captured) && !captured.value.sources.env ? {} : env;
+});
+
 const snapshotContext = (snapshot: typeof GlobalConfigSnapshot.Service) =>
   Context.make(
     ConfigService,

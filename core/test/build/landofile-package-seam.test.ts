@@ -163,7 +163,6 @@ describe("Landofile package seam", () => {
       [
         "ComposeDispositionMatrixError",
         "EnvironmentAssignment",
-        "GENERIC_FLOW_MAPPING_REMEDIATION",
         "LANDOFILE_LAYER_ORDER",
         "LANDOFILE_LEADING_COMMENT_BLOCKS",
         "LANDOFILE_MERGE_DIRECTIVE",
@@ -193,7 +192,6 @@ describe("Landofile package seam", () => {
         "emitLandofileYamlEither",
         "encodeLandofileSourceValue",
         "expandRouteSchemes",
-        "flowMappingRemediation",
         "inertLandofilePath",
         "isLandofileOverride",
         "isLandofileReset",

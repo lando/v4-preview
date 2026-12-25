@@ -1,10 +1,13 @@
+import { HOST_AS_TEXT, HOST_BY_EXPRESSION } from "@lando/landofile/event-host-data";
 import {
   AppliedStateVersionError,
   HostApprovalRequiredError,
   LandofileEventInvocationDepthError,
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
+  ToolingCompileError,
 } from "@lando/sdk/errors";
+import { type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 
 export type EventBoundaryError = LandofileEventInvocationDepthError | LandofileEventLifecycleReentryError;
 export type EventRuntimeError =
@@ -52,3 +55,24 @@ export const isInvocationRefusal = (error: unknown): boolean =>
 
 export const preserveInvocationRefusal = <A extends object>(original: unknown, projected: A): A =>
   isInvocationRefusal(original) ? markInvocationRefusal(projected) : projected;
+
+/** The refusal of a run whose expression picked `:host`, which no approval covers. */
+export const hostByExpressionError = (path: ValidationIssuePath) =>
+  markInvocationRefusal(
+    new ToolingCompileError({
+      message: `${formatValidationIssuePath(path)}: ${HOST_BY_EXPRESSION}`,
+      tool: "event step",
+      remediation: HOST_AS_TEXT,
+    }),
+  );
+
+/** The refusal of a field that would put event data into host code. Lint and planning say more, and earlier. */
+export const eventDataError = (path: ValidationIssuePath) =>
+  markInvocationRefusal(
+    new ToolingCompileError({
+      message: `${formatValidationIssuePath(path)}: Part of this runs on your computer, so this field can't use \`event.*\`: the value could change after you approve the step.`,
+      tool: "event step",
+      remediation:
+        "Give the value to a variable in `env` whose name starts with `LANDO_EVENT_`, and use that variable in the command.",
+    }),
+  );

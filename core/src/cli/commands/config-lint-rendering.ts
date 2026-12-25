@@ -13,6 +13,13 @@ export const lintComponent =
   (component: string): string =>
     escapeDiagnosticText(redact(component));
 
+/** Every line of `detail` is masked by itself, so nothing hidden in one can take the next along. */
+export const lintMessage = (
+  redact: RedactComponent,
+  { message, detail = [] }: Pick<ConfigLintViolation, "message" | "detail">,
+  indent = "",
+): string => [message, ...detail.map((line) => `  ${line}`)].map(lintComponent(redact)).join(`\n${indent}`);
+
 const formatPath = (path: ConfigLintViolation["path"], text: (component: string) => string): string => {
   const formatted = formatValidationIssuePath(path);
   return formatted.length === 0 ? "(root)" : text(formatted);
@@ -40,7 +47,9 @@ const renderViolation = (
     violation.displayPath,
   );
   const where = primary === "" ? "(root)" : text(primary);
-  const lines = [`  ${where}: ${violation.severity} [${text(violation.rule)}] ${text(violation.message)}`];
+  const lines = [
+    `  ${where}: ${violation.severity} [${text(violation.rule)}] ${lintMessage(redact, violation, "    ")}`,
+  ];
   const scopeText = violation.scopes?.join(" and ") ?? "";
   if (source !== undefined) {
     const line = violation.line === undefined ? "" : `:${violation.line}`;

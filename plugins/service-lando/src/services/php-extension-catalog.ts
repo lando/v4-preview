@@ -11,6 +11,8 @@ export interface PhpExtensionRecipe {
   readonly apt?: ReadonlyArray<string>;
   /** `./configure` arguments, as shell text. The official image's helper refuses one PHP doesn't know. */
   readonly configure?: (version: SupportedPhpVersion) => ReadonlyArray<string>;
+  /** Where the PECL release keeps the extension's source, when not at its top level. */
+  readonly sourceDir?: string;
   /** Extensions it cannot load without. Lando installs them too. */
   readonly requires?: ReadonlyArray<string>;
   /** Extensions it can be compiled against, with the `./configure` argument that turns each one on. */
@@ -73,6 +75,7 @@ const RECIPES = {
   tidy: { core: ALL, apt: ["libtidy-dev"] },
   uploadprogress: {},
   uuid: { apt: ["uuid-dev"] },
+  xhprof: { sourceDir: "extension" },
   xsl: { core: ALL, apt: ["libxslt1-dev"] },
   yaml: { apt: ["libyaml-dev"] },
 } as const satisfies Readonly<Record<string, PhpExtensionRecipe>>;

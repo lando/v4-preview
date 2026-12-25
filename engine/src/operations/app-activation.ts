@@ -1,7 +1,13 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import { FileSyncStartError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
+import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppliedAppPlan,
+  LandoCommandWarning,
+  PreparedFileSyncTarget,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import {
@@ -15,13 +21,17 @@ import { activationWaves } from "../lifecycle/activation-waves.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { finishInterruptedRestores } from "../lifecycle/interrupted-restores.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
+import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { realizesApp } from "../services/execution-identity.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
@@ -32,8 +42,10 @@ import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
-import { type RelaunchSecrets, makeRelaunchSecrets } from "./relaunch-secrets.ts";
+import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
+import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -44,7 +56,7 @@ import {
   launchAdmittedApp,
   preflightStartAppDrain,
 } from "./start-internal.ts";
-import { type PreparedStartOverlays, prepareStartOverlays } from "./start-overlays.ts";
+import { type PreparedStartOverlays, prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { publishLocalOverrideWarnings } from "./start-warnings.ts";
 import { preflightStopApp } from "./stop-internal.ts";
@@ -74,8 +86,10 @@ interface AdmittedBase {
   readonly placement: Effect.Success<ReturnType<typeof ensureAppPlacementState>>;
   readonly dataUpgrades: readonly DataUpgrade[];
   readonly prepareUpgrade: PrepareUpgrade;
-  /** Runs before the operation stops anything; its session then serves the applies. */
-  readonly secrets: RelaunchSecrets;
+  /** Its session serves the applies once a check opened it. */
+  readonly secrets: SecretCheck;
+  /** What a restart or rebuild finishes while the app still runs, so its failure stops nothing. */
+  readonly beforeStop: BeforeStop;
   readonly dataVersionChanges: () => StartAppResult["dataVersionChanges"];
   /** Services an unfinished accelerated start removed when admission resumed it. */
   readonly removedByResume: ReadonlyArray<string>;
@@ -102,6 +116,37 @@ export interface AdmittedServices extends AdmittedBase {
 }
 export type AdmittedStartServices = AdmittedServices & { readonly storageReset?: undefined };
 export type AdmittedStorageResetServices = AdmittedServices & { readonly storageReset: AdmittedStorageReset };
+
+/** Events that a start runs after it replaces file sync or retires a renamed app, and before its apply. */
+const EVENTS_BEFORE_APPLY = ["pre-init", "post-init", "pre-start"] as const;
+
+/**
+ * Whether an event step, or the build of a service that starts earlier, can still write the file of a
+ * secret. The start then leaves files to its check after `pre-start`.
+ */
+const startCanWriteFiles = ({ events }: AppPlan, waves: AdmittedBase["waves"]) =>
+  waves.length > 1 ||
+  EVENTS_BEFORE_APPLY.some((name) => events[name]?.some(({ status }) => status === "active") === true);
+
+const makeBeforeStop = Effect.fnUntraced(function* (input: {
+  readonly plan: AppPlan;
+  readonly target: DesiredAppTarget;
+  readonly provider: PreparedRuntimeProvider;
+  readonly overlays: PreparedStartOverlays;
+  readonly secrets: SecretCheck;
+  /** Set when every selected service gets a new container. */
+  readonly checkAll: ReturnType<SecretCheck["all"]> | undefined;
+}) {
+  const { provider, overlays, secrets, checkAll } = input;
+  if (checkAll !== undefined) yield* checkAll;
+  const { plan, certificates } = yield* prepareServiceCertificates(input.plan);
+  if (checkAll !== undefined || !Object.values(plan.services).some(usesSecrets))
+    return { plan, certificates, unsettled: false };
+  const projected = yield* projectStartOverlays(plan, input.target.app, overlays, provider);
+  const unsettled = yield* secrets.changed({ ...projected, afterStop: true });
+  return { plan, certificates, unsettled };
+});
+type BeforeStop = ReturnType<typeof makeBeforeStop>;
 
 interface StartActivation {
   readonly operation: "start";
@@ -212,7 +257,8 @@ function activate<A, E, R, TE, TR>(
           const routeError = routeUrlRouterError(plan, yield* RouterService);
           if (routeError !== undefined) return yield* routeError;
           const registry = yield* RuntimeProviderRegistry;
-          const previouslyAppliedPlan = yield* registry.readAppliedPlanStrict(plan);
+          const recorded = yield* registry.readAppliedPlanStrict(plan);
+          const previouslyAppliedPlan = recorded && realizesApp(recorded, plan) ? recorded : undefined;
           let placement = yield* ensureAppPlacementState(target.app, plan.provider);
           yield* validateSelectedRename(target, placement.superseded, scoped);
           const pending =
@@ -222,10 +268,7 @@ function activate<A, E, R, TE, TR>(
           const services = scoped ? Object.values(selectedPlan.services).map(({ name }) => name) : undefined;
           const parked = parkedServiceNames(selectedPlan);
           let resumed: StartAppResult | undefined;
-          const sameSelection =
-            pending !== null &&
-            digest(services ?? null) === digest(pending.record.services ?? null) &&
-            digest(parked) === digest(pending.record.parkedServices ?? []);
+          const sameSelection = pending !== null && sameStartSelection(pending.record, selectedPlan, scoped);
           const sameAttempt = sameSelection && request.operation === "start" && resetSelection === undefined;
           if (
             request.operation === "start" &&
@@ -239,21 +282,8 @@ function activate<A, E, R, TE, TR>(
               remediation: `Run \`${command}\` in the app root to finish that attempt, then retry tooling.`,
             });
           }
-          if (
-            pending &&
-            scoped &&
-            !sameSelection &&
-            resetSelection === undefined &&
-            pending.record.phase === "apply-intent" &&
-            (yield* activationWaves(pending.plan)).length > 1
-          ) {
-            const command = recordedStartCommand(pending.record);
-            return yield* new FileSyncStartError({
-              engineId: pending.record.engineId,
-              message: `The earlier \`${command}\` did not finish. Its prepared sessions cover a different service selection.`,
-              remediation: `Finish that start with \`${command}\`, or run \`lando destroy --keep-data\` before changing the selection.`,
-            });
-          }
+          if (pending !== null && resetSelection === undefined)
+            yield* requirePendingStartScope(pending, selectedPlan, scoped);
           const selectedProvider = yield* registry.select(plan);
           yield* assertParkedServicesSupported(
             plan.provider,
@@ -313,20 +343,43 @@ function activate<A, E, R, TE, TR>(
             selectedProvider,
           );
           const provider = yield* prepare;
-          if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
-          const secrets = yield* makeRelaunchSecrets({
-            plan: selectedPlan,
-            provider,
-            scope: activationScope,
-            replacesAll:
-              request.operation !== "restart" ||
-              request.reconcile === true ||
-              placement.superseded.length > 0,
-            rebuildsImages: request.operation === "rebuild",
-          });
+          // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
+          let folderWarnings: readonly LandoCommandWarning[] = [];
+          if (placement.plan === undefined) {
+            yield* refuseTakenAppId(target, provider, recorded);
+            // A folder that applied under another name is not new here, so its data comes along.
+            if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
+          }
+          if (!scoped)
+            yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
+              withIdCollisionAdvice(target, provider),
+            );
+          const secrets = makeSecretCheck({ provider, app: plan, scope: activationScope });
+          const checkAllSecrets = yield* Effect.cached(
+            request.operation === "start" && startCanWriteFiles(plan, waves)
+              ? secrets.all(selectedPlan, { files: false, images: "none" })
+              : secrets.all(selectedPlan, {
+                  images: request.operation === "rebuild" ? "every" : "projected",
+                }),
+          );
+          const beforeStop = yield* Effect.cached(
+            makeBeforeStop({
+              plan: selectedPlan,
+              target,
+              provider,
+              overlays,
+              secrets,
+              checkAll:
+                request.operation !== "restart" ||
+                request.reconcile === true ||
+                placement.superseded.length > 0
+                  ? checkAllSecrets
+                  : undefined,
+            }),
+          );
           const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
             if (!scoped && placement.superseded.length > 0) {
-              yield* secrets.prepare;
+              yield* checkAllSecrets;
               yield* prepareUpgrade;
             }
             const retired = yield* retireSupersededRealizations(target, placement.superseded, {
@@ -337,7 +390,7 @@ function activate<A, E, R, TE, TR>(
               yield* rotateChangedFileSync(
                 target,
                 provider,
-                secrets.prepare.pipe(Effect.andThen(prepareUpgrade)),
+                checkAllSecrets.pipe(Effect.andThen(prepareUpgrade)),
               );
             return retired;
           });
@@ -346,9 +399,11 @@ function activate<A, E, R, TE, TR>(
           for (const { service, reason } of unverified) yield* warnDatabaseVersionUnverified(service, reason);
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
           // An offline check of a relaunch can stop the services that use the volume.
-          if (request.operation !== "start" && offlineChecks.length > 0) yield* secrets.prepare;
+          if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
           const capture = (hasAppliedState && offlineChecks.length > 0) || dataUpgrades.length > 0;
-          const retiredBeforeCapture = capture ? undefined : yield* prepareTransitions(Effect.void);
+          const retiredBeforeCapture = capture
+            ? undefined
+            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
           const stateStore = yield* StateStore;
           const withRestorePoints = withUpgradeRestorePoints({
             plan: selectedPlan,
@@ -367,6 +422,8 @@ function activate<A, E, R, TE, TR>(
               );
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
+              // The claim makes the next start look like any other, so the warning cannot wait for this one.
+              yield* publishCommandWarnings(folderWarnings);
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -438,6 +495,7 @@ function activate<A, E, R, TE, TR>(
                 dataUpgrades: upgrades,
                 prepareUpgrade,
                 secrets,
+                beforeStop,
                 dataVersionChanges,
                 waves,
                 removedByResume: resumed?.servicesRemoved ?? [],
@@ -489,7 +547,7 @@ function activate<A, E, R, TE, TR>(
                   (request.operation !== "start" || resetSelection !== undefined) &&
                   offlineChecks.length === 0,
               }).pipe(Effect.andThen(launch())),
-          });
+          }).pipe(withIdCollisionAdvice(target, provider));
         }),
       ),
     ),
@@ -576,6 +634,7 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
           : launchAdmittedApp(admission, options, managed, {
               ...executionTargets,
               announceApplyOutcome: true,
+              checkSecrets: true,
             });
         const dataVersionChanges = admission.dataVersionChanges();
         return {

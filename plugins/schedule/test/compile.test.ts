@@ -23,6 +23,7 @@ const view = (name: string, config: ServiceView["normalizedConfig"]): ServiceVie
 const context = (services: ReadonlyArray<ServiceView>, clones: ClonedServiceRequest[], appRoot = APP_ROOT) =>
   ({
     featureId: scheduleCompileFeature.id,
+    appName: "schedule-compile",
     appRoot,
     config: {},
     selected: services,

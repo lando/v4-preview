@@ -149,6 +149,13 @@ export const ensureHostProxyContainerDirectory = async (runDir: string): Promise
 export const hostProxyContainerGeneration = async (runDir: string): Promise<string> =>
   (await ensureContainerDirectory(runDir)).generation;
 
+/** The generation a new session would keep, or `undefined` when the next one creates the directory. */
+export const recordedHostProxyGeneration = async (runDir: string): Promise<string | undefined> => {
+  const directory = hostProxyContainerDirectory(runDir);
+  await verifyHostProxyContainerDirectory(directory);
+  return readGeneration(directory);
+};
+
 const removeEntries = async (directory: string, keep: ReadonlySet<string>): Promise<void> => {
   const entries = await readdir(directory).catch((cause: unknown) => {
     if (errnoCode(cause) === "ENOENT") return [];

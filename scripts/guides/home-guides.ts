@@ -45,6 +45,15 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-name",
+    guide: "docs/guides/landofile/app-name-edge-cases.mdx",
+    sources: [
+      "landofile/src/app-name.ts",
+      "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/renamed-folder-warning.ts",
+    ],
+  },
+  {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
@@ -423,6 +432,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "dry-run-preview",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "container-runtime/src/podman/service-change.ts",
+      "core/src/cli/commands/preview-changes.ts",
+      "engine/src/operations/preview-changes.ts",
+      "engine/src/operations/service-change-judgment.ts",
+      "sdk/src/schema/app-change-preview.ts",
+    ],
+  },
+  {
     feature: "ephemeral-event-steps",
     guide: "docs/guides/landofile/events.mdx",
     sources: ["engine/src/operations/event-ephemeral-step.ts"],
@@ -566,12 +586,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "data-mover/src/host-file.ts",
       "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
       "engine/src/project-approval/events.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
       "engine/src/project-approval/outside-files.ts",
       "landofile/src/event-commands.ts",
+      "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
     ],
   },
@@ -717,6 +739,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-xdebug",
     guide: "docs/guides/tooling/xdebug-phpstorm.mdx",
     sources: ["plugins/service-lando/src/services/php-xdebug.ts"],
+  },
+  {
+    feature: "php-xhprof",
+    guide: "docs/guides/tooling/xhprof-xhgui.mdx",
+    sources: [
+      "plugins/service-lando/src/profile/**/*.ts",
+      "plugins/service-lando/src/services/_xhprof-collector.ts",
+      "plugins/service-lando/src/services/php-xhprof.ts",
+      "plugins/service-lando/src/services/xhgui.ts",
+      "plugins/service-lando/src/app-features/xhgui.ts",
+      "sdk/src/schema/services/xhgui.ts",
+    ],
   },
   {
     feature: "phpunit-env-shadow",
@@ -963,6 +997,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/test/plan-fixtures.ts"],
   },
   {
+    feature: "secret-checks",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["engine/src/operations/secret-check.ts", "engine/src/services/needed-secrets.ts"],
+  },
+  {
     feature: "secret-commands",
     guide: "docs/guides/config/secrets-in-commands.mdx",
     sources: [
@@ -978,6 +1017,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/container-secrets.ts",
       "container-runtime/src/secret-file-targets.ts",
       "container-runtime/src/secret-files.ts",
+      "engine/src/operations/stale-secret-files.ts",
       "engine/src/planner/authored-secret-files.ts",
       "engine/src/planner/secret-file-capabilities.ts",
       "engine/src/project-approval/reviewed-secret-files.ts",
@@ -1007,7 +1047,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
-    sources: ["plugins/service-lando/src/features/security.ts"],
+    sources: [
+      "engine/src/planner/app-no-proxy.ts",
+      "engine/src/services/no-proxy.ts",
+      "engine/src/services/service-proxy.ts",
+      "plugins/service-lando/src/features/security.ts",
+    ],
   },
   {
     feature: "service-certs",
@@ -1335,6 +1380,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/landofile/shell-dialect.ts",
       "landofile/src/tooling-shell-binding.ts",
       "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/argument-placement.ts",
       "engine/src/tooling/task-shape.ts",
       "engine/src/tooling/step-runner.ts",
     ],

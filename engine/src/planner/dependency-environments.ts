@@ -1,4 +1,8 @@
 import { posix, relative, sep } from "node:path";
+import {
+  environmentSettings,
+  environmentSettingsExtension,
+} from "@lando/container-runtime/create-fingerprint";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
 import { targetCovers } from "@lando/container-runtime/secret-file-targets";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
@@ -33,7 +37,7 @@ import {
 } from "./authored-secret-files.ts";
 import { buildPrepareJobConsumer } from "./build-prepare.ts";
 import { derivedServiceSource } from "./derived-source.ts";
-import { dnsNameClaims } from "./dns-name-validation.ts";
+import { plannedDnsNameClaims } from "./dns-name-validation.ts";
 import { SERVICE_FEATURES_EXTENSION_KEY, serviceFeatureBuildSteps } from "./extensions.ts";
 import { routeHostnameEnvKeys } from "./route-hostname-env.ts";
 import type { PlannedServiceDraft } from "./service-types.ts";
@@ -166,12 +170,10 @@ export const createDependencyEnvironments = (input: {
   const finish = () => {
     const updated = new Map<string, ServicePlan>();
     const claimed = new Map(
-      dnsNameClaims({
-        services: Object.fromEntries(
-          input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
-        ),
-        appSlug: input.appSlug,
-      }).map((claim) => [claim.name.toLowerCase(), claim.service]),
+      plannedDnsNameClaims(input.plannedServiceDrafts, input.appSlug).map((claim) => [
+        claim.name.toLowerCase(),
+        claim.service,
+      ]),
     );
     for (const name of consumers.keys())
       claimed.set(landoServiceContainerName(input.nativeSlug ?? input.appSlug, name).toLowerCase(), name);
@@ -292,7 +294,7 @@ export const createDependencyEnvironments = (input: {
         endpoints: [],
         routes: [],
         dependsOn: [],
-        hostAliases: [],
+        hostAliases: representative.hostAliases,
         metadata: representative.metadata,
         healthcheck: { kind: "none", intervalSeconds: 10, timeoutSeconds: 5, retries: 5 },
         provenance: {
@@ -310,6 +312,7 @@ export const createDependencyEnvironments = (input: {
               .filter((step) => step.phase === "build")
               .map((step) => ({ ...step, user: step.user ?? representative.user ?? "root" })),
           },
+          ...environmentSettingsExtension(environmentSettings(representative)),
           [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: {
             kind: intent.kind,
             consumers: [first, ...others],

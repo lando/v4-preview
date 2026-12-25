@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileInvocationSites } from "@lando/landofile/compiled-sites";
+import { compileInvocationSites, sitesUnder } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
@@ -32,7 +32,6 @@ import {
 } from "../../src/operations/tooling-compile.ts";
 import { admitToolingTask } from "../../src/operations/tooling-input-admission.ts";
 import { prepareToolingInvocation } from "../../src/operations/tooling-prepare.ts";
-import { sitesUnder } from "../../src/planner/invocation-authority.ts";
 import * as Resolver from "../../src/services/environment-value-resolver.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as EnvSecretStore from "../../src/services/secret-store.ts";

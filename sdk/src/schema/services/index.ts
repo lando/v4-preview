@@ -12,3 +12,4 @@ export * from "./phpmyadmin.ts";
 export * from "./rabbitmq.ts";
 export * from "./tomcat.ts";
 export * from "./varnish.ts";
+export * from "./xhgui.ts";

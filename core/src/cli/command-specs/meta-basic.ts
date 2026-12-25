@@ -397,7 +397,7 @@ export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, Priva
         HostPrivilegeService.layer({
           handoff: { suspend: suspendCommandProgress },
           hasTerminal: () => process.stdin.isTTY === true && process.stderr.isTTY === true,
-        }).pipe(Layer.provide(BunProcessRunner.layer)),
+        }).pipe(Layer.provideMerge(BunProcessRunner.layer)),
         makeHostMaintenanceRegistryLayer(modules),
       ),
       render: (value, renderContext) => renderUninstallResult(value, renderContext, context.setExitCode),

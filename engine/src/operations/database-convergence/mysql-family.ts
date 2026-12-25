@@ -271,6 +271,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       );
     }
 
+    // Access to the test schemas is not a credential, so no step that adds it reports a changed one.
     const testGrants = mysqlTestSchemaGrants(desired.database, catalog.partialRevokes);
 
     if (appRow === undefined) {
@@ -297,7 +298,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
       for (const testGrant of testGrants) {
         steps.push(
           step(
-            ["user"],
+            [],
             socketRequest(
               context,
               adminCredential,
@@ -366,7 +367,7 @@ export const mysqlFamily = (context: AdapterContext): CredentialAdapter => {
         if (!hasTestDatabaseGrant(grantLines, testGrant)) {
           steps.push(
             step(
-              ["user"],
+              [],
               socketRequest(
                 context,
                 adminCredential,

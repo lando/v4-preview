@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Schedule, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
-import { podman, runWith } from "./secret-case-support.ts";
+import { RunOf, envelopeOf, podman, runWith } from "./secret-case-support.ts";
 
 const APP = "secret-files-live";
 const WITHOUT_SOURCES = {
@@ -108,12 +108,6 @@ services:
       - source: steady
         target: token
 `;
-const RunOf = Schema.fromJsonString(
-  Schema.Struct({
-    Id: Schema.String,
-    State: Schema.Struct({ Running: Schema.Boolean, StartedAt: Schema.String }),
-  }),
-);
 
 export const cases: readonly GuideCase[] = [
   {
@@ -251,7 +245,10 @@ export const cases: readonly GuideCase[] = [
         expect((yield* container("printer")).Id).toBe(first.Id);
 
         yield* rotate(SECOND_TOKEN);
-        yield* cli("lando start --format=json");
+        const kept = envelopeOf(yield* cli("lando start --format=json"));
+        expect(kept.warnings).toMatchObject([
+          { code: "LANDO_SECRET_FILE_STALE", context: { service: "printer", files: "token" } },
+        ]);
         expect((yield* container("printer")).Id).toBe(first.Id);
         expect(yield* held("printer")).toBe(sha256Hex(FIRST_TOKEN));
 

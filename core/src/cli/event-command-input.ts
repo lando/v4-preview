@@ -90,6 +90,13 @@ const convertPrimitive = (
     : Effect.fail(typeFailure(target, kind, field, "a string"));
 };
 
+/** What the command's own parser says is wrong. A sensitive value may be repeated in it, so that stays out. */
+const parserReason = (cause: unknown, definition: InputDefinition): string | undefined => {
+  if (definition.sensitive === true || !(cause instanceof Error)) return undefined;
+  const reason = cause.message.trim();
+  return reason === "" ? undefined : reason.replace(/\.?$/u, ".");
+};
+
 const parseConfiguredValue = (
   target: string,
   kind: InputKind,
@@ -100,16 +107,18 @@ const parseConfiguredValue = (
   if (!("parse" in definition) || definition.parse === undefined) return Effect.succeed(value);
   return Effect.tryPromise({
     try: async () => definition.parse?.(String(value)),
-    catch: (cause) =>
-      failure(
+    catch: (cause) => {
+      const reason = parserReason(cause, definition);
+      return failure(
         target,
         kind,
         field,
         "parse",
-        `${kind} ${field} for ${target} could not be parsed.`,
+        `${kind} ${field} for ${target} could not be parsed${reason === undefined ? "." : `: ${reason}`}`,
         `Pass a value accepted by ${field}.`,
         cause,
-      ),
+      );
+    },
   });
 };
 

@@ -187,10 +187,12 @@ export const phpExtensionsBuildStep = (
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
     if (source.kind === "core") return coreBuildCommands(extension);
+    const { sourceDir } = PHP_EXTENSION_RECIPES[name];
     return peclBuildCommands({
       name,
       version: source.release.version,
       configure,
+      ...(sourceDir === undefined ? {} : { sourceDir }),
       ...(iniName === undefined ? {} : { iniName }),
     });
   };

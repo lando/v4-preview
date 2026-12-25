@@ -80,6 +80,7 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           }),
           "install",
         ],
+        ownKey: [project({ require: { "ext-soap": "*", "ext-xhprof": "*" } }), "install"],
         package: [project({ require: kit }), "install"],
         requireAnyVersion: [project({}), "require web/kit"],
         requireOneVersion: [project({}), "require web/kit:1.0.0"],
@@ -92,7 +93,7 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           `create-project web/future made --add-repository --repository '${JSON.stringify(futurePhp)}'`,
         ],
         imageBuild: [
-          project({ require: { "ext-ast": "*", "ext-redis": "*", "ext-soap": "*" } }),
+          project({ require: { "ext-ast": "*", "ext-redis": "*", "ext-soap": "*", "ext-xhprof": "*" } }),
           "install",
           buildStep,
         ],
@@ -162,11 +163,18 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
       const buildStepGuide = expect.stringMatching(
         /php-customization\/#install-an-extension-lando-doesnt-list$/u,
       );
+      const xhprofGuide = expect.stringMatching(/tooling\/xhprof-xhgui\/$/u);
       // Composer does not say which requirement a create-project missed, so this advice is conditional.
       const unnamed = ["Lando: if Composer says", add("<extension>"), "  lando start"];
       const mongodb = [add("mongodb"), "  lando start"];
       expect(hints).toEqual({
         spellings: [buildStepGuide, add("redis"), add("soap"), "  lando start"],
+        ownKey: [
+          xhprofGuide,
+          add("soap"),
+          "  lando app:config:set 'services.web.xhprof' true",
+          "  lando start",
+        ],
         package: mongodb,
         requireAnyVersion: mongodb,
         requireOneVersion: mongodb,
@@ -174,7 +182,8 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
         createProjectOtherPhp: unnamed,
         imageBuild: [
           buildStepGuide,
-          "Add redis, soap to this service's extensions: in your Landofile, then run lando start.",
+          xhprofGuide,
+          "Add redis, soap to this service's extensions: and set xhprof: true on this service in your Landofile, then run lando start.",
         ],
         succeeds: [],
         polyfilled: [],

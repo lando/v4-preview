@@ -1,3 +1,4 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -24,7 +25,7 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { eventStepSites, invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval } from "../project-approval/events.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
@@ -282,12 +283,17 @@ const approveHostEvent =
   (options: EventRuntimeOptions): ApproveHostEvent =>
   (index, reached) =>
     options.approveHostEvent?.(index, reached) ??
-    Effect.fail(
-      missingEventApproval(
-        { appRoot: options.plan.root, file: options.plan.metadata.source, event: options.event, index },
-        reached,
-      ),
-    );
+    missingEventApproval({
+      file: options.plan.metadata.source,
+      appRoot: options.plan.root,
+      event: options.event,
+      index,
+      step: options.plan.events?.[options.event]?.find(
+        ({ source, sourceIndex }) => source === "project" && sourceIndex === index,
+      )?.step,
+      ...eventStepSites(options.plan, options.event, index),
+      ...(reached === undefined ? {} : { reached }),
+    });
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
   const startedAt = yield* Clock.currentTimeMillis;
@@ -406,6 +412,7 @@ const runTask = Effect.fnUntraced(function* (
     options: compileOptions,
     sites: client.sites,
     context,
+    eventData: leaf.eventData,
   }).pipe(
     Effect.provideService(ToolingEngine, runtime.engine),
     Effect.provideService(RuntimeProviderRegistry, runtime.registry),
@@ -500,12 +507,8 @@ export const makeEventStepRunners = (
                 tool: options.event,
               }),
             )
-          : withHostStepApproval(
-              options.plan,
-              options.event,
-              leaf,
-              approveHostEvent(options),
-              runTask(options, leaf, context),
+          : withHostStepApproval(options.plan, options.event, leaf, approveHostEvent(options), (approved) =>
+              runTask(options, approved, context),
             ).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
       ),
     runCommand: (leaf) =>
@@ -520,7 +523,7 @@ export const makeEventStepRunners = (
                   options.event,
                   leaf,
                   approveHostEvent(options),
-                  options.runCanonical(leaf, redactionTokens),
+                  (approved) => options.runCanonical(approved, redactionTokens),
                 ).pipe(
                   mapFailures((error) =>
                     isEventRuntimeError(error) ? error : stepFailure({ ...options, redactor }, leaf, error),

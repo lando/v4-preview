@@ -12,6 +12,7 @@ import {
   toneGlyph,
   truncateToWidth,
   wrapFieldToWidth,
+  wrapIndentedToWidth,
   wrapToWidth,
 } from "@lando/renderer/console-layout";
 import { terminalPalette } from "@lando/renderer/palette";
@@ -432,5 +433,30 @@ describe("linkKnownHttpUrls", () => {
     expect(linkKnownHttpUrls(styled, [url])).toBe(
       `${paintRail("│", palette)}   ${dimText("Host : ")}${hyperlink(url, url)}`,
     );
+  });
+});
+
+describe("wrapIndentedToWidth", () => {
+  test("wraps an indented line inside longer text", () => {
+    const rows = wrapToWidth(`Lando asks first:\n    ${"x".repeat(12)}   from here`, 18);
+    expect(rows[0]).toBe("Lando asks first:");
+    for (const row of rows.slice(1)) expect(row).toMatch(/^ {4}/u);
+    expect(rows.some((row) => /^ {8}.*from/u.test(row))).toBe(true);
+  });
+
+  test("goes on deeper than the line it wraps, and keeps every character", () => {
+    const line = `    ${"x".repeat(30)}  from here`;
+    const [first = "", ...rest] = wrapIndentedToWidth(line, 24);
+    expect(first).toBe(line.slice(0, 24));
+    for (const row of rest) expect(row).toMatch(/^ {8}/u);
+    expect(first + rest.map((row) => row.slice(8)).join("")).toBe(line);
+    for (const row of [first, ...rest]) expect(displayWidth(row)).toBeLessThanOrEqual(24);
+  });
+
+  test("leaves a line that fits alone, and still makes progress in a terminal of a few columns", () => {
+    expect(wrapIndentedToWidth("    short", 24)).toEqual(["    short"]);
+    const rows = wrapIndentedToWidth(`      ${"y".repeat(20)}`, 6);
+    expect(rows.join("").replaceAll(" ", "")).toBe("y".repeat(20));
+    for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(6);
   });
 });

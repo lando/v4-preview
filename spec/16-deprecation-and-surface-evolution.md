@@ -34,6 +34,8 @@ The optional `LandofileEventStepFailedError.cause` is an additive unreleased dia
 
 `encodeExpressionLiteral` (§7.3.1) is an additive pre-release surface.
 
+One settled app name (§7.4) changes unreleased contracts. Additive: `AppIdCollisionError` in the start, restart, rebuild, and storage-reset error channels, the `NamedLandofile` schema, `asciiAppSlug`, and the `LANDO_APP_FOLDER_RENAMED` warning code. Breaking for plugins and hosts: `appName` is required in the service-feature and service-type contexts, a loaded Landofile's `document.name` and `AppConfigResult.app` are always present, `AppIdReservedError.suggested` is required, and `normalizeAppSlug` takes the absolute app root. The change requires refreshed public-surface fixtures and schema artifacts, with no adapter and no deprecation cycle.
+
 Recognizing `${{ … }}` as literal text in value templates (§7.3.1) is an additive pre-release authoring change. Existing valid escapes and whole-file interpolation retain their behavior without a migration or deprecation.
 
 Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnostic with `yaml-alias-key`, `yaml-alias-unresolved`, `yaml-alias-cycle`, and `yaml-expansion-limit`, without a compatibility alias or deprecation cycle.
@@ -64,7 +66,7 @@ The unreleased `HealthcheckTargetUnsupportedError.role` field is renamed to requ
 
 `ServicePlan.processUser` is required (§6.2.3). Applied state advances to v22 and projects the historical create user when reading either older layout (§5.5.2). The desired app-plan cache advances to version 91 after the authored-process project-user default changed, and the scratch plan envelope to version 9.
 
-These unreleased provider contracts change without a compatibility path (§5.3, §5.4, §6.4.1): `ProviderCapabilities.copyMounts` is removed, `secretFiles` is added, `secrets` leaves `ComposeServiceFieldKey` and `ComposeProjectFieldKey`, `readContainerSecrets` replaces `readAppEnvironment`, and `ApplyOptions.resolveSecretFiles` and `ArtifactBuildRequest.secrets` are added.
+These unreleased provider contracts change without a compatibility path (§5.3, §5.4, §6.4.1): `ProviderCapabilities.copyMounts` is removed, `secretFiles` is added, `secrets` leaves `ComposeServiceFieldKey` and `ComposeProjectFieldKey`, `readContainerSecrets` replaces `readAppEnvironment`, and `previewApply`, `findArtifact`, `ApplyOptions.resolveSecretFiles`, and `ArtifactBuildRequest.secrets` are added. `findArtifact` is required. The service `ContainerHelperAssets` gains the required member `locate` (§3.4).
 
 Plugin install, remove, and link operations refine unreleased contracts without aliases or a deprecation cycle (§8.2.4, §9.6, §9.10). `@lando/sdk/errors` adds `PluginOperationError` and promotes `PluginLinkConflictError` and `PluginUnlinkNotLinkedError`. `PluginAddResult` replaces `trusted` and `"session"` trust with `trustSource` (`flag`, `persistent`, `prompt`) and `trustScope` (`persistent`, `install-only`); `PluginRemoveResult` adds `trustStatus` (`none`, `retained`, `revoked`); `meta:plugin:remove` adds `--revoke-trust`; and the unused `--force` flag is removed from `meta:plugin:add`. These updates refresh public-surface fixtures, schema artifacts, and the generated command reference.
 

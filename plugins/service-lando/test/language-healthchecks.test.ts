@@ -133,6 +133,7 @@ for (const { serviceType, framework, port: defaultPort, variables } of listeners
         };
         const resolution = await Effect.runPromise(
           serviceType.resolve({
+            appName: "myapp",
             name: "web",
             service,
             appRoot: "/srv/listeners",
@@ -147,6 +148,7 @@ for (const { serviceType, framework, port: defaultPort, variables } of listeners
         const result = Effect.runSync(
           Effect.result(
             validate({
+              appName: "myapp",
               serviceName: "web",
               serviceType: serviceType.id,
               base: "lando",

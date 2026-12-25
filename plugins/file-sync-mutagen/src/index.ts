@@ -44,6 +44,7 @@ import {
   provisionDockerCli,
   readInstalledDockerCliStatus,
 } from "./docker-cli-provision.ts";
+import { makeMutagenDaemonMaintainer } from "./host-maintainer.ts";
 import { type MutagenClient, makeUnavailableMutagenClient, toFileSyncSessionInfo } from "./mutagen-client.ts";
 import { WINDOWS_LANDO_DOCKER_HOST, makeMutagenProcessClient } from "./mutagen-process-client.ts";
 import { MUTAGEN_TOOL_VERSION, provisionMutagen, readInstalledMutagenStatus } from "./provision.ts";
@@ -432,6 +433,7 @@ export const plugin = definePlugin({
   manifest,
   fileSyncEngines: new Map([[ENGINE_ID, { make: layerForContext }]]),
   doctorChecks: [fileSyncCheck],
+  hostMaintainers: [makeMutagenDaemonMaintainer()],
 });
 
 export {

@@ -6,6 +6,7 @@ import {
   type Redactor,
   type TieredRedactionValues,
   type TranscriptRedactionEnv,
+  createPayloadRedactor,
   createRedactor,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
@@ -131,10 +132,19 @@ export const collectUrlCredentialValues = (urls: Iterable<string | undefined> | 
   return values;
 };
 
+/**
+ * {@link collectUrlCredentialValues} for proxy settings, which may leave out the scheme. On its own
+ * `user:pass@host` parses as a URL whose scheme is `user:`, with no userinfo.
+ */
+export const collectProxyCredentialValues = (urls: Iterable<string | undefined> | undefined): string[] =>
+  collectUrlCredentialValues(
+    [...(urls ?? [])].map((url) => (url === undefined || url.includes("://") ? url : `http://${url}`)),
+  );
+
 const collectOptionValues = (options: RedactionForProfileOptions | undefined): string[] => [
   ...collectHostSecretEnvValues(options?.hostEnv),
   ...collectSecretEnvValues(options?.declaredEnv),
-  ...collectUrlCredentialValues(options?.proxyUrls),
+  ...collectProxyCredentialValues(options?.proxyUrls),
   ...(options?.redactionTokens ?? []),
 ];
 
@@ -261,6 +271,14 @@ export const createPayloadValues = (
     wholeToken: new RedactionValues(compiled.wholeTokenValues),
   };
   return () => values;
+};
+
+/** Mask whole text by value only, leaving what merely looks like a secret readable. */
+export const redactKnownValues = (values: () => TieredRedactionValues, text: string): string => {
+  const redactor = createPayloadRedactor(values);
+  return new TextDecoder().decode(
+    Buffer.concat([redactor.write(new TextEncoder().encode(text)), redactor.flush()]),
+  );
 };
 
 /** Explicit host owner; dispose only after all output and producer finalizers drain. */

@@ -338,7 +338,7 @@ test("project source loading preserves approval refusal and leaves declarative s
   const attempts: string[] = [];
   const denied = new HostApprovalRequiredError({
     appRoot: root,
-    items: [{ kind: "typescript", file: typed, path: [] }],
+    items: [{ kind: "typescript", file: typed, path: [], detail: ["Run it"] }],
     message: "Approval required.",
     remediation: "Review project host access.",
   });

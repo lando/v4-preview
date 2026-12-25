@@ -1,4 +1,5 @@
-import { type InvocationProgram, dynamicToolingNames } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, dynamicToolingNames, sitesUnder } from "@lando/landofile/compiled-sites";
+import type { EventData } from "@lando/landofile/event-host-data";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
@@ -8,6 +9,7 @@ import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import { shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { denyProjectTooling, requireProjectTooling } from "../project-approval/tooling.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -28,7 +30,10 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       readonly askMissingInput?: AskMissingToolingInput;
     };
   readonly sites: InvocationProgram;
+  /** Where the task holds a value from the user's environment, unless the plan's own copy says so. */
+  readonly environmentSites?: InvocationProgram;
   readonly context?: ExpressionContext;
+  readonly eventData?: EventData | undefined;
 }) {
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
@@ -42,6 +47,12 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     appRoot: String(input.plan.root),
     name: input.options.lookupKey,
     task: input.options.task,
+    sites: input.sites,
+    shownSites: [
+      ...(input.environmentSites ??
+        sitesUnder(shownSitesForPlan(input.plan), ["tooling", input.options.lookupKey])),
+      ...input.sites,
+    ],
     locate: (path: import("@lando/sdk/schema").ValidationIssuePath) => {
       const origin = normalizationSource.locate?.(path);
       return {
@@ -110,17 +121,23 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
         canonicalId: `app:${name}`,
       },
     };
-    const resolved = yield* resolveToolingTaskShape(input.options.task, context, sites, {
-      name: input.options.lookupKey,
-      evaluate: makeDynamicToolingVarResolver({
-        plan: input.plan,
-        options,
-        admitted: preparedInput,
-        authorizeHost: () => authorize({ ...approval, force: true }),
-      }),
-      register,
-      validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
-    });
+    const resolved = yield* resolveToolingTaskShape(
+      input.options.task,
+      context,
+      sites,
+      {
+        name: input.options.lookupKey,
+        evaluate: makeDynamicToolingVarResolver({
+          plan: input.plan,
+          options,
+          admitted: preparedInput,
+          authorizeHost: () => authorize({ ...approval, force: true }),
+        }),
+        register,
+        validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
+      },
+      input.eventData,
+    );
     const compiled = yield* compileToolingInvocations(
       {
         ...options,

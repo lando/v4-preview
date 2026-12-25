@@ -207,7 +207,7 @@ describe("terminateOwnedRuntimeService (contract: SIGTERM + best-effort unlink o
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(terminatedPids).toEqual([123]);
     expect(unlinkedPaths).toEqual([baseSpec.socketPath, baseSpec.pidPath]);
   });
@@ -231,15 +231,12 @@ describe("terminateOwnedRuntimeService (contract: SIGTERM + best-effort unlink o
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
     expect(terminatedPids).toEqual([]);
     expect(unlinkedPaths).toEqual([]);
   });
 
-  test("SURPRISE (pinned as-is): a failed SIGTERM still reports the owned pid but skips unlinking", async () => {
-    // Current code treats `terminate` failure as `{ terminated: false, pid }` (pid preserved),
-    // and only unlinks when `result.terminated` is true. This is pinned exactly as-is, not
-    // "fixed" — a later wave may reasonably revisit whether pid should surface here.
+  test("a failed SIGTERM reports the service as still running and skips unlinking", async () => {
     const unlinkedPaths: string[] = [];
     const processSeam = makeProcessSeam({ terminate: () => Effect.fail(new Error("EPERM")) });
     const fsSeam: FsSeam = {
@@ -251,17 +248,17 @@ describe("terminateOwnedRuntimeService (contract: SIGTERM + best-effort unlink o
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false, pid: 123 });
+    expect(result).toEqual({ state: "running", executable: baseSpec.command, pid: 123 });
     expect(unlinkedPaths).toEqual([]);
   });
 
-  test("is idempotent / already-dead-safe: missing pid file AND already-missing socket/pid files still report {terminated:false} without throwing", async () => {
+  test("is idempotent / already-dead-safe: missing pid file AND already-missing socket/pid files still report idle without throwing", async () => {
     const processSeam = makeProcessSeam({ readPid: () => Effect.fail(new Error("ENOENT")) });
     const fsSeam: FsSeam = { unlink: () => Effect.fail(new Error("ENOENT")) };
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
   });
 
   test("defaults both seams to the real implementations when no RuntimeServiceSeams is injected (constructible without throwing)", () => {

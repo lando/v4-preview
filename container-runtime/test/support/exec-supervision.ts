@@ -11,7 +11,7 @@ import {
 import { Effect, Result, Schema, Stream } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { engineInfoArchitecture, hostProxyContainerTargets } from "../../src/capabilities.ts";
-import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
+import { locateContainerHelper, resolveContainerHelper } from "../../src/container-helper/assets.ts";
 import {
   CONTAINER_HELPER_COMMANDS,
   CONTAINER_HELPER_PROFILE_TARGET,
@@ -34,7 +34,11 @@ const artifact = {
   digest: sha256Hex(bytes),
 };
 const resolveHelper: ResolveContainerHelper = (target) => Effect.succeed({ ...artifact, target });
-export const fixtureHelperOptions = { resolveContainerHelper: resolveHelper, helperTarget: artifact.target };
+export const fixtureHelperOptions = {
+  locateContainerHelper: resolveHelper,
+  resolveContainerHelper: resolveHelper,
+  helperTarget: artifact.target,
+};
 export const fixtureHelperMount = {
   type: "bind" as const,
   origin: "integration" as const,
@@ -94,6 +98,9 @@ const installed = new WeakSet<EngineHttpApi>();
 /** The real resolver, so live services bind the published command shims and profile hook. */
 export const resolveBuiltContainerHelperForTest: ResolveContainerHelper = (target) =>
   resolveContainerHelper(target, { standalone: false });
+/** Names what `resolveBuiltContainerHelperForTest` delivers, for a provider that previews. */
+export const locateBuiltContainerHelperForTest: ResolveContainerHelper = (target) =>
+  locateContainerHelper(target, { standalone: false });
 
 export const containerHelperTestOptions = (
   api: EngineHttpApi & { readonly info: Effect.Effect<unknown, unknown> },

@@ -1,3 +1,4 @@
+import { stepNamesHost } from "@lando/landofile/host-code";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, EventStepPlan } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
@@ -26,11 +27,7 @@ export const idleStopEventPlan = Effect.fnUntraced(function* (
     }
     const runnable: EventStepPlan[] = [];
     for (const entry of entries) {
-      const step = entry.step;
-      if (
-        entry.status !== "active" ||
-        (typeof step !== "string" && "service" in step && step.service === ":host")
-      ) {
+      if (entry.status !== "active" || stepNamesHost(entry.step)) {
         runnable.push(entry);
         continue;
       }

@@ -49,6 +49,7 @@ const composeFeatureFor = (
 
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";
+  const appName = args.appName ?? "myapp";
   const provider = args.provider ?? ProviderId.make("lando");
   const resolution = await Effect.runPromise(
     args.serviceType.resolve({
@@ -56,7 +57,7 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
       service: args.service,
       appRoot: args.appRoot,
       metadata: args.metadata,
-      ...(args.appName === undefined ? {} : { appName: args.appName }),
+      appName,
       ...(args.host === undefined ? {} : { host: args.host }),
     }),
   );
@@ -80,8 +81,8 @@ export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<
         defaultFeatures,
       },
       baseKind: resolution.base,
-      appName: args.appName,
-      appSlug: args.appName ?? "myapp",
+      appName,
+      appSlug: appName,
       appRoot: args.appRoot,
       normalizedConfig: resolution.normalizedConfig,
       features,

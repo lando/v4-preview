@@ -466,8 +466,14 @@ includes:
     });
     if ((statuses.at(-1) ?? 0) !== 0) throw new Error(io.stderr() + io.stdout());
     expect(admitted).toBe(1);
-    expect(io.stdout()).toContain("Approved project host access");
-    expect(io.stdout()).toContain(".lando.yml");
+    expect(io.stdout()).toStartWith("Approved for ");
+    expect(io.stdout()).toContain(
+      [
+        "  Use your SSH keys to download this repository",
+        "      git@example.test:team/assets.git",
+        "    from .lando.yml, includes[0]",
+      ].join("\n"),
+    );
     expect(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text()).toContain('"git:');
   } finally {
     installEngineComposition(composition);

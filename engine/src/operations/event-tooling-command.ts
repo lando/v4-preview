@@ -1,3 +1,4 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import type {
   AppPlan,
@@ -8,7 +9,7 @@ import type {
 import { Effect } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";

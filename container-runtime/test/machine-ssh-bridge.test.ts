@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AgentSocketBridgeInput, AppId, PortNumber } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { type MachineSshBridgeHost, makeMachineSshBridge } from "../src/podman/machine-ssh-bridge.ts";
+import {
+  type MachineSshBridgeHost,
+  findSshClient,
+  makeMachineSshBridge,
+} from "../src/podman/machine-ssh-bridge.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -224,4 +228,20 @@ test("host-proxy bridge threads child.exited for liveness observation", async ()
   );
   expect(handle).toContain("host-proxy.sock");
   expect(f.events).toContain("close");
+});
+
+test("prefers the SSH client Windows ships over the one Git Bash puts first on PATH", async () => {
+  // Given a Windows directory and a PATH that both offer ssh.exe
+  const root = await mkdtemp(join(tmpdir(), "lando-ssh-client-"));
+  directories.push(root);
+  const windows = join(root, "Windows", "System32", "OpenSSH");
+  const git = join(root, "Git", "usr", "bin");
+  for (const dir of [windows, git]) await mkdir(dir, { recursive: true });
+  await writeFile(join(git, "ssh.exe"), "", { mode: 0o755 });
+  const env = { SystemRoot: join(root, "Windows"), PATH: git };
+
+  // Then PATH is used only until the Windows client is installed
+  expect(findSshClient("ssh.exe", env)).toBe(join(git, "ssh.exe"));
+  await writeFile(join(windows, "ssh.exe"), "", { mode: 0o755 });
+  expect(findSshClient("ssh.exe", env)).toBe(join(windows, "ssh.exe"));
 });
