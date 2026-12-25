@@ -45,13 +45,15 @@ test.skipIf(podmanEnv === undefined).each([
     const image = `localhost/${id}:test`;
     const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: series }]);
     onTestFinished(async () => {
-      try {
-        await run(podman, ["rm", "-f", "--volumes", id]);
-        await run(podman, ["network", "rm", "-f", id]);
-        await run(podman, ["rmi", "--force", image]);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
+      const failures: unknown[] = [];
+      for (const args of [
+        ["rm", "-f", "--volumes", id],
+        ["network", "rm", "-f", id],
+        ["rmi", "--force", image],
+      ])
+        await run(podman, args).catch((cause: unknown) => failures.push(cause));
+      await rm(root, { recursive: true, force: true });
+      if (failures.length > 0) throw new AggregateError(failures, `Cleanup failed for ${id}`);
     }, 120_000);
     await Bun.write(
       join(root, "Containerfile"),
