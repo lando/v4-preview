@@ -27,6 +27,8 @@ import { wslGuestSystemdScript } from "./windows-guest-systemd.ts";
 const DROP_IN = "podman.service.d/lando-network.conf";
 const SYSTEM_DROP_IN = `/etc/systemd/system/${DROP_IN}`;
 const USER_DROP_IN = `/etc/systemd/user/${DROP_IN}`;
+/** The machine's own user is always in it, and it can already become root. */
+const MACHINE_USER_GROUP = "wheel";
 /** Added to the guest's own trust store when the host's roots stay trusted. */
 const CA_ANCHOR = "/etc/pki/ca-trust/source/anchors/lando-tls-ca.pem";
 /** The only certificates Podman trusts when they do not; alone in its directory. */
@@ -70,10 +72,10 @@ const dropIn = ({ proxy, ca }: LoadedRuntimeNetwork, wsl: boolean): string | und
   return lines.length === 0 ? undefined : `[Service]\n${lines.join("\n")}\n`;
 };
 
-const guestFile = (path: string, mode: string, content: string | undefined): string =>
+const guestFile = (path: string, mode: string, content: string | undefined, group = "root"): string =>
   content === undefined
     ? `rm -f ${path}`
-    : `write ${path} ${mode} ${Buffer.from(content, "utf8").toString("base64")}`;
+    : `write ${path} ${mode} ${Buffer.from(content, "utf8").toString("base64")} ${group}`;
 
 /**
  * Makes the guest hold exactly these settings, whatever it held before. It arrives on stdin, so no
@@ -92,13 +94,14 @@ export const guestNetworkScript = (
 write() {
   mkdir -p "\${1%/*}"
   (umask 077 && printf %s "$3" | base64 -d >"$1.new")
+  chgrp "$4" "$1.new"
   chmod "$2" "$1.new"
   mv -f "$1.new" "$1"
 }
 apply() {
   umask 022
   ${guestFile(SYSTEM_DROP_IN, "0600", unit)}
-  ${guestFile(USER_DROP_IN, "0644", unit)}
+  ${guestFile(USER_DROP_IN, "0640", unit, MACHINE_USER_GROUP)}
   ${guestFile(CA_ANCHOR, "0644", ca?.trustHost === true ? certificates : undefined)}
   ${guestFile(CA_ONLY_BUNDLE, "0644", ca?.trustHost === false ? certificates : undefined)}
   ${guestFile(MIRRORS, "0644", registryMirrors === undefined ? undefined : registryMirrorsToml(registryMirrors))}

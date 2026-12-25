@@ -229,6 +229,11 @@ test.skipIf(process.platform === "win32")(
         await writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >>${log}\ncat >/dev/null\n`);
         await chmod(join(bin, name), 0o755);
       }
+      await writeFile(
+        join(bin, "chgrp"),
+        `#!/bin/sh\necho "chgrp $1 $2 $(ls -l "$2" | cut -c1-10)" >>${log}\n`,
+      );
+      await chmod(join(bin, "chgrp"), 0o755);
       const system = "/systemd/system/podman.service.d/lando-network.conf";
       const user = "/systemd/user/podman.service.d/lando-network.conf";
       const anchor = "/pki/ca-trust/source/anchors/lando-tls-ca.pem";
@@ -265,6 +270,11 @@ test.skipIf(process.platform === "win32")(
         ].sort(),
       );
       expect((await stat(join(etc, system))).mode & 0o777).toBe(0o600);
+      // The machine's own user reads this one through its group.
+      expect((await stat(join(etc, user))).mode & 0o777).toBe(0o640);
+      expect(
+        (await readFile(log, "utf8")).split("\n").filter((line) => line.includes(`${user}.new`)),
+      ).toEqual([`chgrp wheel ${etc}${user}.new -rw-------`]);
       expect(await readFile(log, "utf8")).toContain(
         "update-ca-trust \nsystemctl daemon-reload\nsystemctl stop podman.service\n",
       );
