@@ -6,6 +6,7 @@ import {
   type Redactor,
   type TieredRedactionValues,
   type TranscriptRedactionEnv,
+  createPayloadRedactor,
   createRedactor,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
@@ -262,6 +263,14 @@ export const createPayloadValues = (
     wholeToken: new RedactionValues(compiled.wholeTokenValues),
   };
   return () => values;
+};
+
+/** Mask whole text by value only, leaving what merely looks like a secret readable. */
+export const redactKnownValues = (values: () => TieredRedactionValues, text: string): string => {
+  const redactor = createPayloadRedactor(values);
+  return new TextDecoder().decode(
+    Buffer.concat([redactor.write(new TextEncoder().encode(text)), redactor.flush()]),
+  );
 };
 
 /** Explicit host owner; dispose only after all output and producer finalizers drain. */

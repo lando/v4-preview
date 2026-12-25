@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -76,7 +77,10 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
       Result.isSuccess(result)
         ? []
         : result.failure._tag === "HostApprovalRequiredError"
-          ? result.failure.items.map(({ path, detail }) => ({ setting: path.join("."), detail }))
+          ? result.failure.items.map(({ path, detail }) => ({
+              setting: path.join("."),
+              detail: detail?.join("\n"),
+            }))
           : [{ setting: result.failure.message, detail: undefined }],
     );
   };
@@ -85,7 +89,14 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
   /** The settings lint says need approval. */
   const findings = () => run(lintProjectHostAccess(loaded, landofile));
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
-  return { plan, asked, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
+  return {
+    plan,
+    asked,
+    review,
+    lint,
+    findings,
+    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
+  };
 };
 
 const WEB = `  web:
@@ -274,12 +285,17 @@ secrets:
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
-  const token = `${join(await realpath(temp), "outside/token")} for web`;
-  expect(await asked(plan.services)).toEqual([
-    { setting: "services.web.mounts.0", detail: await realpath(join(temp, "outside")) },
-    { setting: "secrets.runtime.file", detail: token },
-    { setting: "secrets.build_only.file", detail: token },
-  ]);
+  const outside = join(await realpath(temp), "outside");
+  const shown = await asked(plan.services);
+  for (const [index, setting, ...texts] of [
+    [0, "services.web.mounts.0", outside, "/srv/outside"],
+    [1, "secrets.runtime.file", join(outside, "token"), "/run/secrets/runtime"],
+    [2, "secrets.build_only.file", join(outside, "token"), "build_only"],
+  ] as const) {
+    expect(shown[index]?.setting).toBe(setting);
+    for (const text of texts) expect(shown[index]?.detail).toContain(text);
+  }
+  expect(shown).toHaveLength(3);
   await trust();
   expect(await review(plan.services)).toEqual([]);
 });
@@ -402,40 +418,31 @@ secrets:
     { setting: "services.web.appMount.includes.0", path: "data", target: outside },
     { setting: "secrets.token.file", path: "token", target: join(outside, "token") },
   ];
+  // One item names the real place, and the project's own name for it when that differs.
   const says = ({ path, target }: (typeof reached)[number]) =>
-    path === target ? target : `${path} leads to ${target}`;
+    path === target ? [target] : [target, `The project calls it ${path}, which leads there.`];
+  const expected = reached.map((item) => ({ setting: item.setting, texts: says(item) }));
+  const shows = (found: readonly { readonly setting: string; readonly detail: string | undefined }[]) => {
+    expect(found).toHaveLength(expected.length);
+    for (const { setting, texts } of expected) {
+      const detail = found.find((item) => item.setting === setting)?.detail;
+      for (const text of texts) expect(detail).toContain(text);
+      expect(detail?.includes("The project calls it")).toBe(texts.length > 1);
+    }
+  };
 
-  const prompted = await asked(plan.services);
-  expect(prompted).toHaveLength(reached.length);
-  expect(prompted).toEqual(
-    expect.arrayContaining(
-      reached.map((item) => ({
-        setting: item.setting,
-        detail: item.path === "token" ? `${says(item)} for web` : says(item),
-      })),
-    ),
+  shows(await asked(plan.services));
+  shows(
+    (await findings()).map(({ path, detail }) => ({ setting: path.join("."), detail: detail?.join("\n") })),
   );
 
-  const linted = (await findings()).map(({ path, message }) => ({ setting: path.join("."), message }));
-  expect(linted).toHaveLength(reached.length);
+  const approved = await trust();
+  shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail: detail.join("\n") })));
+  expect(approved.map(({ file }) => file)).toEqual(reached.map(() => landofile));
   for (const { setting, path, target } of reached)
-    expect(linted).toContainEqual({
-      setting,
-      message: `${path === target ? `${target} is outside the project` : `${path} leads to ${target}, outside the project`}. Project host access requires approval before it takes effect.`,
-    });
-
-  const { files, outsideFiles } = await trust();
-  expect(files).toEqual([landofile]);
-  expect(outsideFiles).toHaveLength(reached.length);
-  for (const { setting, path, target } of reached)
-    expect(outsideFiles).toContainEqual({
-      setting: {
-        file: landofile,
-        path: setting.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
-      },
-      path,
-      leadsTo: { kind: "path", target },
-    });
+    expect(approved.find((item) => item.path.join(".") === setting)?.outside).toEqual([
+      { path, leadsTo: { kind: "path", target } },
+    ]);
 });
 
 test("app:trust reports no outside path for a project that stays inside", async () => {
@@ -447,5 +454,8 @@ test("app:trust reports no outside path for a project that stays inside", async 
     mounts: ["./data:/data"]
 `);
   expect(await findings()).toHaveLength(1);
-  expect(await trust()).toEqual({ files: [landofile], outsideFiles: [] });
+  const [approved, ...rest] = await trust();
+  expect(rest).toEqual([]);
+  expect(approved).toMatchObject({ kind: "container-security", file: landofile });
+  expect(approved).not.toHaveProperty("outside");
 });

@@ -96,7 +96,11 @@ export const resolveRuntimeLogging = (
   return { loggerMode: "pretty", logLevel, structured };
 };
 
-/** The host receives verified source locations, with no authored command text or secrets. */
+/**
+ * Decides on what a project asks to use. Each item's `detail` is ready to show: control characters are
+ * written out, and only the secret values of the user's own environment are masked. It can still hold a
+ * secret that the project itself contains, so don't log it.
+ */
 export type HostProjectApproval = (
   request: Pick<HostApprovalRequiredError, "appRoot" | "items">,
 ) => boolean | Promise<boolean>;
