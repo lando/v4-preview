@@ -3,8 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { override, withValueOrigins } from "@lando/sdk/landofile";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import {
+  AbsolutePath,
+  LandofileShape,
+  SchemaDeclarationInputAnnotationId,
+  SchemaNotCredentialAnnotationId,
+} from "@lando/sdk/schema";
+import { SchemaAST as AST, Effect, type Schema } from "effect";
 import {
   authoredLiteralAt,
   authoredSourceDocument,
@@ -222,4 +227,56 @@ test("a name the author gives a task, package, or alias does not make its text a
   expect(values(definitions)).toEqual(["nested"]);
   expect(values({ variants: [{ config: definitions }] })).toEqual(["nested"]);
   expect(values({ "x-data": { tooling: { password: "kept" } }, token: "top" })).toEqual(["kept", "top"]);
+});
+
+/** Every string-valued map in a schema that is annotated as holding no credential, as a path to one of its entries. */
+const readableStringMaps = (root: Schema.Top): ReadonlySet<string> => {
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  const ids = new Map<AST.AST, number>();
+  const isReadable = (ast: AST.AST) =>
+    (ast.annotations?.[SchemaNotCredentialAnnotationId] ??
+      ast.context?.annotations?.[SchemaNotCredentialAnnotationId]) === true;
+  const members = (ast: AST.AST): readonly AST.AST[] => {
+    if (ast.encoding !== undefined) return members(AST.toEncoded(ast));
+    if (AST.isSuspend(ast)) return members(ast.thunk());
+    if (AST.isUnion(ast)) return ast.types.flatMap(members);
+    const input = ast.annotations?.[SchemaDeclarationInputAnnotationId];
+    return AST.isAST(input) ? members(input) : [ast];
+  };
+  const walk = (ast: AST.AST, path: readonly string[]): void => {
+    if (path.length > 6) return;
+    for (const member of members(ast)) {
+      ids.set(member, ids.get(member) ?? ids.size);
+      const visit = `${ids.get(member)} ${path.join(" ")}`;
+      if (seen.has(visit)) continue;
+      seen.add(visit);
+      if (AST.isArrays(member))
+        for (const item of [...member.elements, ...member.rest]) walk(item, [...path, "0"]);
+      if (!AST.isObjects(member)) continue;
+      for (const { name, type } of member.propertySignatures) walk(type, [...path, String(name)]);
+      for (const { type } of member.indexSignatures) {
+        const entry = [...path, "auth-token"];
+        const strings = members(type).filter(AST.isString);
+        if (strings.length > 0 && strings.every(isReadable)) found.add(JSON.stringify(entry));
+        walk(type, entry);
+      }
+    }
+  };
+  walk(root.ast, []);
+  return found;
+};
+
+test("no string-valued map the schema marks as holding no credential is collected as secret", () => {
+  const maps = readableStringMaps(LandofileShape);
+  expect(maps).toContain(JSON.stringify(["tooling", "auth-token"]));
+  const collected = [...maps].filter((entry) => {
+    const path: readonly string[] = JSON.parse(entry);
+    const document = path.reduceRight<unknown>(
+      (value, key) => (key === "0" ? [value] : { [key]: value }),
+      "planted",
+    );
+    return Array.from(sensitiveLandofileOccurrences(document)).length > 0;
+  });
+  expect(collected).toEqual([]);
 });
