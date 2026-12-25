@@ -232,8 +232,8 @@ export const buildAppFor = (plan: AppPlanBase): BuildApp => ({
 /**
  * Where each secret comes from, never its value: a rotated value does not rebuild the image. A file
  * given relative to the app is named by the app's name and that path, so a copy of the app elsewhere
- * shares the image and another app with a file at the same path does not. An app without a name is
- * known by its root, so only its forks share its image.
+ * shares the image and another app with a file at the same path does not. An app named only by
+ * its folder is known by its root, so only its forks share its image.
  */
 const buildSecretInput = (
   { source, ...grant }: NonNullable<ServicePlan["buildSecrets"]>[number],

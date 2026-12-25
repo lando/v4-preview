@@ -13,6 +13,7 @@ import type { Effect, Scope, Stream } from "effect";
 
 import type {
   AppDataIdentityError,
+  AppIdCollisionError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
@@ -281,6 +282,7 @@ export interface StartAppOptions {
 export type AppPlanResolutionError = UserLandofileError | ProviderSelectionError | AppPlannerError;
 
 export type StartAppError =
+  | AppIdCollisionError
   | AppPlacementError
   | AppResolveError
   | CaError

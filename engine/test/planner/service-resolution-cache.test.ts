@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LandofileShape, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { NamedLandofile, PortNumber, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ServiceImageIdentity, ServiceTypeResolution } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { deriveAppPlanCacheKey } from "../../src/cache/app-plan.ts";
@@ -32,6 +32,7 @@ const keyFor = (value: ServiceTypeResolution, identity?: ServiceImageIdentity) =
     resolution: value,
     logSources: [],
     prepared: prepareServiceComposition({
+      appName: "cache-facts",
       base: {
         name: ServiceName.make("db"),
         type: "db",
@@ -56,7 +57,7 @@ const keyFor = (value: ServiceTypeResolution, identity?: ServiceImageIdentity) =
     hostProvider: "test",
     appRoot: "/app",
     pluginManifests: [],
-    landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "cache-facts" }),
+    landofile: Schema.decodeUnknownSync(NamedLandofile)({ name: "cache-facts" }),
     serviceInputs: [resolvedServiceCacheInput(entry)],
   });
 };

@@ -6,7 +6,7 @@ import {
   AbsolutePath,
   AppId,
   type AppPlan,
-  LandofileShape,
+  NamedLandofile,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -137,7 +137,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
           stage: "load-scoped" as const,
           pendingSites: [],
           context: { appRoot: planned.root, env: {} },
-          document: Schema.decodeUnknownSync(LandofileShape)({
+          document: Schema.decodeUnknownSync(NamedLandofile)({
             name: planned.name,
             services: {
               database: { type: "php:8.3", sqlite: { path: "db.sqlite" } },

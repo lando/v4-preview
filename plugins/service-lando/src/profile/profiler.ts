@@ -23,7 +23,7 @@ const TURN_ON =
 const findProfiler = Effect.fn("Profile.findProfiler")(function* () {
   const landofile = yield* (yield* UserAppResolver).current;
   const { appRoot } = landofile.context;
-  const app = landofile.document.name ?? appRoot;
+  const app = landofile.document.name;
   const registry = yield* RuntimeProviderRegistry;
   const discovered = yield* registry.resolveAppliedPlan(appRoot, undefined, "exact");
   const recorded = discovered === undefined ? undefined : yield* registry.readAppliedPlanStrict(discovered);

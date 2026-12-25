@@ -18,6 +18,7 @@ const resolveNode = (
   packageRoot?: ServiceConfig["packageRoot"],
 ) =>
   node22ServiceType.resolve({
+    appName: "myapp",
     service: { type: "node:22", ...(packageRoot === undefined ? {} : { packageRoot }) },
     name: "web",
     appRoot: "/app",

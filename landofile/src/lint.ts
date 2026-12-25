@@ -10,6 +10,7 @@ import {
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, type Scope } from "effect";
+import { folderAppName } from "./app-name.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -349,8 +350,9 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   );
   const unique = mergeLoadFindings(violations);
   const app = Result.isSuccess(finalized)
-    ? (finalized.success.document.name ?? "")
-    : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");
+    ? finalized.success.document.name
+    : (documents.map((source) => appNameOf(source.document)).findLast((name) => name !== undefined) ??
+      (yield* folderAppName(dirname(file))));
   const primary = primaryLintFile(unique, file);
   // An unavailable entry already says why a load stopped short; otherwise a failed load says it.
   const entries = [...includeSkips, ...unavailableEntryFacts(diagnostic?.unavailable ?? [], refusedReads)];

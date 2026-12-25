@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigExpressionError, LandofileValidationError, ServiceTypeError } from "@lando/sdk/errors";
-import { LandofileShape } from "@lando/sdk/schema";
+import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry, type ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { emitYamlDocument } from "@lando/sdk/yaml";
@@ -77,7 +77,7 @@ const planning = (root: string) =>
       fileSystem,
       pathsService: undefined,
       placement: placedAs(TestRuntimeProvider.capabilities),
-      appRoot: root,
+      appRoot: AbsolutePath.make(root),
       file: join(root, ".lando.yml"),
     });
   }).pipe(
