@@ -4,6 +4,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AppPlanBase,
+  type ContainerBringDownReceipt,
   type HostPlatform,
   ProviderId,
   type ServiceName,
@@ -45,6 +46,11 @@ export interface WindowsPublishedLifecycle {
   ) => Effect.Effect<void, ProviderError>;
   readonly occupiedPublishPorts?: RuntimeProviderShape["occupiedPublishPorts"];
   readonly matchingPublishPorts?: RuntimeProviderShape["matchingPublishPorts"];
+  /** Drops the port receipt of each container a teardown removed. */
+  readonly forgetRemovedServices: (
+    appId: string,
+    containers: ReadonlyArray<ContainerBringDownReceipt>,
+  ) => Effect.Effect<void, ProviderUnavailableError>;
 }
 
 export const makeWindowsPublishedLifecycle = (
@@ -53,6 +59,7 @@ export const makeWindowsPublishedLifecycle = (
   const { providerId, platform, shouldManageRuntime, ctx, podmanApi, machineRunner, appliedPlanState } = deps;
   const family = hostPlatformFamily(platform);
   const apiOptions = podmanApi === undefined ? {} : { api: podmanApi };
+  const machineCreated = machineRunner?.createdAt;
 
   const withWindowsPublishedLifecycle = <A, E>(
     operation: string,
@@ -102,7 +109,7 @@ export const makeWindowsPublishedLifecycle = (
 
   const physicalNetworkPlan = (plan: AppPlanBase): Effect.Effect<AppPlanBase, ProviderUnavailableError> => {
     if (!shouldManageRuntime || family !== "win32") return Effect.succeed(plan);
-    if (machineRunner?.createdAt === undefined) {
+    if (machineCreated === undefined) {
       return Effect.fail(
         new ProviderUnavailableError({
           providerId,
@@ -112,7 +119,7 @@ export const makeWindowsPublishedLifecycle = (
         }),
       );
     }
-    return machineRunner.createdAt.pipe(
+    return machineCreated.pipe(
       Effect.flatMap((createdAt) =>
         Effect.try({
           try: () => windowsMachineNetworkPlan(plan, createdAt),
@@ -130,7 +137,6 @@ export const makeWindowsPublishedLifecycle = (
   };
 
   const recoveryRequest = podmanApi?.request;
-  const recoveryCreatedAt = machineRunner?.createdAt;
   const recoverySnapshot = machineRunner?.publishedRuleSnapshot;
   const recoveryHostOwners = machineRunner?.hostPortOwners;
   const recoveryDeleteRule = machineRunner?.deletePublishedRule;
@@ -138,14 +144,14 @@ export const makeWindowsPublishedLifecycle = (
     shouldManageRuntime &&
     family === "win32" &&
     recoveryRequest !== undefined &&
-    recoveryCreatedAt !== undefined &&
+    machineCreated !== undefined &&
     recoverySnapshot !== undefined &&
     recoveryHostOwners !== undefined &&
     recoveryDeleteRule !== undefined &&
     appliedPlanState !== undefined
       ? makeWindowsPublishedRecovery({
           stateStore: appliedPlanState,
-          machineCreated: recoveryCreatedAt,
+          machineCreated,
           guestSnapshot: recoverySnapshot.pipe(
             Effect.flatMap((snapshot) =>
               snapshot === undefined
@@ -172,10 +178,10 @@ export const makeWindowsPublishedLifecycle = (
             const [networkName] = networks === undefined ? [] : Object.keys(networks);
             if (networkName === undefined)
               return yield* Effect.fail(new Error("Published network is missing."));
-            const [networkResponse, allNetworksResponse, machineCreated, guest] = yield* Effect.all([
+            const [networkResponse, allNetworksResponse, createdAt, guest] = yield* Effect.all([
               request({ method: "GET", path: `/networks/${encodeURIComponent(networkName)}` }),
               request({ method: "GET", path: WINDOWS_COMPAT_NETWORK_LIST_PATH }),
-              recoveryCreatedAt,
+              machineCreated,
               recoverySnapshot,
             ]);
             if (
@@ -192,7 +198,7 @@ export const makeWindowsPublishedLifecycle = (
                   containerBody: containerResponse.body,
                   networkBody: networkResponse.body,
                   networkListBody: allNetworksResponse.body,
-                  machineCreated,
+                  machineCreated: createdAt,
                   kernelBootId: guest.kernelBootId,
                 }),
               catch: (cause) =>
@@ -243,6 +249,22 @@ export const makeWindowsPublishedLifecycle = (
       yield* publishedRecovery.reconcileAndRecord(inspected.containerId);
     }
   });
+
+  /** Only the global app publishes this way, so only its containers leave receipts. */
+  const forgetRemovedServices = (
+    appId: string,
+    containers: ReadonlyArray<ContainerBringDownReceipt>,
+  ): Effect.Effect<void, ProviderUnavailableError> =>
+    publishedRecovery === undefined || appId !== "global"
+      ? Effect.void
+      : Effect.forEach(
+          containers,
+          ({ action, containerId, service }) =>
+            action === "removed" && containerId !== undefined
+              ? publishedRecovery.forgetRemoved(appId, service, containerId)
+              : Effect.void,
+          { discard: true },
+        );
 
   const occupiedPublishPorts =
     shouldManageRuntime && family === "win32" ? machineRunner?.occupiedPublishPorts : undefined;
@@ -315,6 +337,7 @@ export const makeWindowsPublishedLifecycle = (
   return {
     withGlobalPublishedLifecycle,
     physicalNetworkPlan,
+    forgetRemovedServices,
     reconcilePublishedServices,
     ...(occupiedPublishPorts === undefined ? {} : { occupiedPublishPorts }),
     ...(matchingPublishPorts === undefined ? {} : { matchingPublishPorts }),

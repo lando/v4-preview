@@ -239,7 +239,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
       [...selected],
     );
   }
-  yield* quiesceSelectedStopFileSync(fileSync);
+  yield* quiesceSelectedStopFileSync(fileSync, provider, plan);
   yield* retireWorkersForRemaining(plan, ref, remaining, provider);
 
   return withShutdownObservations(

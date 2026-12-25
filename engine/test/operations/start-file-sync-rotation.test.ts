@@ -72,6 +72,7 @@ test("rotates the complete old session set before init and preserves named volum
   await Effect.runPromise(start(harness));
   expect(harness.calls).toEqual([
     "quiesce",
+    "ready",
     "drain",
     "dispose",
     "targets",
@@ -142,7 +143,7 @@ test.each(["includes", "tmpfs", "store", "source", "removed-session"] as const)(
   },
 );
 
-test.each(["quiesce", "drain", "conflict"] as const)(
+test.each(["quiesce", "ready", "drain", "conflict"] as const)(
   "%s failure preserves old history and targets and permits retry",
   async (failAt) => {
     const harness = await Effect.runPromise(rotationHarness({ failAt }));
@@ -383,7 +384,15 @@ test("ordinary opt-out cannot supersede an unfinished accelerated journal", asyn
 test("rotates accelerated-to-ordinary through old engine and creates zero sessions", async () => {
   const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan }));
   await Effect.runPromise(start(harness));
-  expect(harness.calls.slice(0, 6)).toEqual(["quiesce", "drain", "dispose", "targets", "complete", "retire"]);
+  expect(harness.calls.slice(0, 7)).toEqual([
+    "quiesce",
+    "ready",
+    "drain",
+    "dispose",
+    "targets",
+    "complete",
+    "retire",
+  ]);
   expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
   expect(harness.sessions).toEqual([]);
   expect(harness.applied()?.fileSync).toEqual([]);
@@ -393,7 +402,7 @@ test("rotates accelerated-to-ordinary through old engine and creates zero sessio
   expect(harness.calls).toEqual(["init", "apply"]);
 });
 
-test.each(["quiesce", "drain", "conflict"] as const)(
+test.each(["quiesce", "ready", "drain", "conflict"] as const)(
   "ordinary opt-out refuses %s failure without disposing targets",
   async (failAt) => {
     const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan, failAt }));
@@ -443,7 +452,15 @@ test("engine switch drains through old engine A before creating sessions on engi
   const harness = await Effect.runPromise(rotationHarness({ desired, alternateEngines: [engineB] }));
   await Effect.runPromise(start(harness));
   // Old engine A quiesce/drain/dispose precede any B session creation.
-  expect(harness.calls.slice(0, 6)).toEqual(["quiesce", "drain", "dispose", "targets", "complete", "retire"]);
+  expect(harness.calls.slice(0, 7)).toEqual([
+    "quiesce",
+    "ready",
+    "drain",
+    "dispose",
+    "targets",
+    "complete",
+    "retire",
+  ]);
   expect(harness.calls.filter((call) => call.startsWith("create:"))).toEqual([]);
   expect(bCalls).toEqual(["create:web", "create:worker"]);
   expect(harness.calls.indexOf("create-b:web")).toBeGreaterThan(harness.calls.indexOf("complete"));

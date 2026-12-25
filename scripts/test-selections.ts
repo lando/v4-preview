@@ -105,6 +105,7 @@ export const TEST_SELECTIONS = [
     paths: [
       "state-store/test/state-store/private-file-access.test.ts",
       "state-store/test/state-store/replaced-access.test.ts",
+      "engine/test/subsystems/host-proxy/run-directory.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },

@@ -19,6 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { loadPublishedContainerReceipt, savePublishedContainerReceipt } from "../src/windows-nft-receipt.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -222,6 +223,9 @@ describe("managed Windows published lifecycle", () => {
             upgrade: Effect.void,
             teardown: Effect.void,
             matchingPublishPorts: (ports) => Effect.succeed(ports),
+            publishedRuleSnapshot: Effect.succeed({ kernelBootId: "boot", nftJson: '{"nftables":[]}' }),
+            hostPortOwners: () => Effect.succeed(new Map()),
+            deletePublishedRule: () => Effect.void,
           },
           appliedPlanState: stateStore,
           sanitizeAppliedPlan: (plan) => plan,
@@ -240,6 +244,26 @@ describe("managed Windows published lifecycle", () => {
         primaryService: stale.primaryService,
       });
       await Effect.runPromise(persistAppliedPlan(stateStore, stale));
+      const portReceipt = (service: string) =>
+        Effect.runPromise(loadPublishedContainerReceipt(stateStore, "global", service));
+      for (const [service, containerId] of [
+        [serviceName, "lando-global--traefik-id"],
+        [extraName, "a-replacement-container"],
+      ] as const)
+        await Effect.runPromise(
+          savePublishedContainerReceipt(stateStore, {
+            machineCreated: "created",
+            kernelBootId: "boot",
+            networkId: "3a".repeat(32),
+            networkName: "lando-vm-generation",
+            subnet: "10.89.3.0/24",
+            containerId,
+            appId: "global",
+            serviceId: service,
+            containerAddress: "10.89.3.8",
+            rules: [],
+          }),
+        );
       const hold = Effect.runPromise(
         baseState.withLock(
           "windows-published-lifecycle",
@@ -270,6 +294,9 @@ describe("managed Windows published lifecycle", () => {
           ]),
         );
         expect(calls).toContain("POST /containers/lando-global--metrics-id/stop");
+        // Destroy drops the port receipt of a container it removed, never one naming another container.
+        if (action === "destroy") expect(await portReceipt(serviceName)).toBeUndefined();
+        expect(await portReceipt(extraName)).toMatchObject({ containerId: "a-replacement-container" });
       } finally {
         releaseLock.resolve();
         await hold;

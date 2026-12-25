@@ -142,7 +142,7 @@ export const ensurePrivateNetwork = Effect.fnUntraced(function* (
   if (
     input.sharedDataRoot === undefined
       ? !matchesPrivateNetworkLabels(actual, labels)
-      : !ownsSharedCrossAppNetwork(input.sharedDataRoot, name, actual)
+      : !ownsSharedCrossAppNetwork(input.sharedDataRoot, actual)
   ) {
     return yield* fail("another project owns this network.", input.conflictRemediation ?? retry);
   }
