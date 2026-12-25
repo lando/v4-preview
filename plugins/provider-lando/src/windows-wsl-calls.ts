@@ -1,6 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { runProbeDetailed } from "@lando/sdk/probe";
-import { Clock, Duration, Effect, Predicate, Result } from "effect";
+import { Clock, Duration, Effect, Result } from "effect";
 
 /** WSL gave up on a call before the command inside the machine ran. */
 export class WslUnresponsiveError extends ProviderUnavailableError {
@@ -18,20 +18,17 @@ export class WslUnresponsiveError extends ProviderUnavailableError {
 }
 
 /**
- * Under load `wsl.exe` can wait 30 seconds for the WSL service, give up, and exit with -1 before the
- * guest command runs. Podman reports that exit in its own error output. A direct call prints the
- * service's timeout code in UTF-16, which reads here as text with NUL characters in between.
+ * Under load `wsl.exe` can wait 30 seconds for the WSL service, give up with this code, and exit with -1
+ * before the guest command runs.
  */
-const PODMAN_WSL_CALL_DROPPED = /wsl\.exe.*exit status 0xffffffff/isu;
-const WSL_SERVICE_TIMEOUT = "0x8007274c";
-export const isDroppedWslCall = (cause: unknown): boolean => {
-  if (!Predicate.isObject(cause)) return false;
-  const { stderr, stdout } = cause;
-  return (
-    (typeof stderr === "string" && PODMAN_WSL_CALL_DROPPED.test(stderr)) ||
-    (typeof stdout === "string" && stdout.replaceAll("\0", "").includes(WSL_SERVICE_TIMEOUT))
-  );
-};
+export const isWslTimeout = (output: string): boolean => output.includes("0x8007274c");
+
+/**
+ * Podman often reports only that `wsl.exe` exited with -1. Every WSL failure exits that way, so this
+ * counts as a dropped call only when WSL printed no code of its own.
+ */
+export const isUnexplainedWslExit = (output: string): boolean =>
+  /wsl\.exe.*exit status 0xffffffff/isu.test(output) && !/\bWsl\/\w/u.test(output);
 
 /** How much time WSL may lose, over all queries of one command, before a dropped query is final. */
 const WSL_WAIT_CAP_MS = Duration.toMillis("90 seconds");
