@@ -272,6 +272,7 @@ test("adds lando xhprof commands only to a profiled service", async () => {
             name: "web",
             service: decode({ type: "php:8.3", ...input }),
             appRoot: "/srv/apps/xhprof",
+            appName: "xhprof",
             metadata: { resolvedAt: "2026-12-24T00:00:00Z", source: "php-xhprof.test", runtime: 4 },
           }),
         )

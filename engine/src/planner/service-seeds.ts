@@ -51,8 +51,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   input: ServiceSeedInput,
 ) {
   const { landofile, fileSystem, appRoot } = input;
-  const appSlug =
-    input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name ?? "app", appRoot);
+  const appSlug = input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name, appRoot);
   const issues: PlannerIssue[] = [];
   // A service type's capability refusal stays typed for planning, so a caller holding a stricter
   // capability set can ask a provider that may have the capability. Its issue joins the aggregate

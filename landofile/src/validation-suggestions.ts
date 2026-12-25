@@ -237,6 +237,7 @@ const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
     }
     case "Type":
       if (issue.message.startsWith("Expected undefined")) return undefined;
+      if (key === "name") return "Set a name, or remove `name:` to use the name of the app's folder.";
       if (COMPOSE_TOP_LEVEL_KEYS.some((accepted) => accepted === key) || key.startsWith("x-")) {
         return `The top-level Compose key "${key}" is accepted, but this value does not match Lando's supported schema-backed subset. Use only the supported shape for ${key}.`;
       }

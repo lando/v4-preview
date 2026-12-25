@@ -33,6 +33,7 @@ describe.each([
   if (type === undefined) throw new Error("missing service type");
   const { connection } = Effect.runSync(
     type.resolve({
+      appName: "myapp",
       name: "web",
       service: { type: serviceType },
       appRoot: "/srv/apps/myapp",

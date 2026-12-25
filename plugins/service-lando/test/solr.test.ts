@@ -215,6 +215,7 @@ describe("solr ServiceType", () => {
     const outcome = await Effect.runPromise(
       Effect.result(
         serviceType.resolve({
+          appName: "myapp",
           name: "search",
           service: { type: "solr", cores: ["ok", ".."], command: ["solr-foreground"] },
           appRoot: "/srv/apps/myapp",
