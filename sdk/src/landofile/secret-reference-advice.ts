@@ -95,12 +95,25 @@ export const unsupportedSecretReference = (
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
   const command = secretCommandBinding(path);
   const commandEnv = command === undefined ? undefined : formatValidationIssuePath(command.env);
-  const declaration = `${list(environmentNames.map((name) => `secrets.${name}.content`))} to ${binding}`;
   const files = list(environmentNames.map((name) => `/run/secrets/${name}`));
-  const buildSecret = `Set ${declaration} and list ${name} under ${service}.build.secrets.`;
+  // A reference goes straight into the list; an expression needs a top-level secret to hold it.
+  const [declare, grants] =
+    input.expression === undefined
+      ? [
+          "",
+          list(
+            [...names].map(([reference, name]) =>
+              reference === name
+                ? `'\${secret:${reference}}'`
+                : `an entry with source: '\${secret:${reference}}' and target: ${name}`,
+            ),
+          ),
+        ]
+      : [`set ${list(environmentNames.map((name) => `secrets.${name}.content`))} to ${binding} and `, name];
+  const buildSecret = `Instead, ${declare}list ${grants} under ${service}.build.secrets.`;
   const buildMount = environmentNames.map((name) => `--mount=type=secret,id=${name}`).join(" ");
   const dockerfileRead = `Then write RUN ${buildMount} in the Dockerfile and read ${files} in that instruction. The value never reaches the image.`;
-  const orFile = ` To keep the value out of the environment, set ${declaration}, list ${name} under ${service}.secrets, and read ${files} instead.`;
+  const orFile = ` To keep the value out of the environment, ${declare}list ${grants} under ${service}.secrets, then read ${files} instead.`;
   const authoredType = valueAt(input.document, ["services", String(path[1]), "type"], true);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
   const type = typeof candidateType === "string" && !candidateType.includes("{{") ? candidateType : undefined;

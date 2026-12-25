@@ -13,6 +13,7 @@ import {
 import {
   compositeTemplatePattern,
   secretCompositeTemplatePattern,
+  wholeSecretOrCompositePattern,
   wholeTagPattern,
 } from "./authoring-text-pattern.ts";
 
@@ -96,20 +97,26 @@ const slots = new Map<string, Schema.Codec<AuthoringExpression, string>>();
 // JSON Schema approximates syntax only; parsed scope/type checks remain authoritative.
 export const wholeTemplatePattern = wholeTagPattern;
 
+/**
+ * Where a string site takes `${secret:...}`. For `whole`, only the published pattern refuses text around
+ * a reference: the slot still parses it, so lint can name the entry and what to write instead.
+ */
+export type SecretAdmission = "anywhere" | "whole";
+const STRING_PATTERNS = {
+  none: compositeTemplatePattern,
+  anywhere: secretCompositeTemplatePattern,
+  whole: wholeSecretOrCompositePattern,
+} as const;
+
 export const authoringExpressionSlot = (
   expectedType: AuthoringExpressionExpectedType,
-  options?: { readonly admitSecrets?: boolean },
+  options?: { readonly admitSecrets?: SecretAdmission | undefined },
 ): Schema.Codec<AuthoringExpression, string> => {
-  const admitSecrets = expectedType === "string" && options?.admitSecrets === true;
+  const admitSecrets = (expectedType === "string" ? options?.admitSecrets : undefined) ?? "none";
   const cacheKey = `${expectedType}:${admitSecrets}`;
   const cached = slots.get(cacheKey);
   if (cached !== undefined) return cached;
-  const pattern =
-    expectedType === "string"
-      ? admitSecrets
-        ? secretCompositeTemplatePattern
-        : compositeTemplatePattern
-      : wholeTemplatePattern;
+  const pattern = expectedType === "string" ? STRING_PATTERNS[admitSecrets] : wholeTemplatePattern;
   const slot = Schema.String.check(
     Schema.makeFilter(() => true, {
       "~structural": true,
@@ -132,7 +139,7 @@ export const authoringExpressionSlot = (
           const admission = admitExpression(
             template,
             landofileFragmentPolicy(expectedType, {
-              secretReferences: admitSecrets ? "admit" : "reject",
+              secretReferences: admitSecrets === "none" ? "reject" : "admit",
             }),
           );
           if (admission._tag === "Rejected") {
