@@ -67,12 +67,11 @@ const oneFileTar = (name: string, contents: string): Uint8Array => {
 const runShellWithStdin = async (cwd: string, script: string, input: Uint8Array) => {
   const child = Bun.spawn(["bash", "-c", fixtureScript(script)], {
     cwd,
-    stdin: "pipe",
+    // Not "pipe": writing to a script that has already exited throws EPIPE.
+    stdin: input,
     stdout: "pipe",
     stderr: "pipe",
   });
-  child.stdin.write(input);
-  child.stdin.end();
   const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
   return { stderr, exitCode };
 };
