@@ -34,7 +34,7 @@ import {
   isAppOnlyConfigKey,
 } from "../config-write/key-schema.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { type ConfigReader, selectConfigValue } from "../config-write/selector.ts";
+import { readConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -67,8 +67,6 @@ export interface ConfigOptions {
   readonly editor?: string;
   readonly configPath?: string;
   readonly editorRunner?: EditorRunner;
-  /** Engine-internal: reads the selected value from its document. The CLI and MCP mask it here. */
-  readonly read?: ConfigReader;
 }
 
 const ConfigValueResultSchema = Schema.Struct({
@@ -293,7 +291,6 @@ const metaConfigSet = Effect.fnUntraced(function* (
       raw,
       type: options.type,
       dryRun,
-      read: options.read,
       policy: structuralRedaction(GlobalConfigView),
     }),
   );
@@ -515,9 +512,9 @@ export const config = Effect.fn("AppOperation.config")(function* (
   const key = options.key ?? options.path;
   const format = options.format ?? "table";
   const select = (document: unknown, key: string, policy?: StructuralRedactionNode) =>
-    Effect.fromResult(
-      selectConfigValue(document, key, options.configPath, { read: options.read, policy }),
-    ).pipe(Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })));
+    readConfigValue(document, key, options.configPath, policy).pipe(
+      Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })),
+    );
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))

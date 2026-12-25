@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
 import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
-import { type ConfigReader, selectConfigValue } from "@lando/engine/config-write/selector";
+import { readConfigValue } from "@lando/engine/config-write/selector";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
 import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
@@ -58,8 +58,6 @@ export interface GlobalConfigOptions {
   readonly editor?: string;
   readonly userLandofilePath?: string;
   readonly editorRunner?: EditorRunner;
-  /** Engine-internal: reads the selected value from its document. The CLI and MCP mask it here. */
-  readonly read?: ConfigReader;
 }
 
 type GlobalConfigReadError = Effect.Error<
@@ -112,7 +110,6 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         raw,
         type: options.type,
         dryRun,
-        read: options.read,
       }),
   );
   return {
@@ -324,11 +321,11 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
     }
     const view = yield* globalConfigView();
     if (selector === undefined) return view;
-    const value = yield* Effect.fromResult(
-      selectConfigValue(view.landofile, selector, view.userLandofile, {
-        read: options.read,
-        policy: structuralRedaction(LandofileShape, "type"),
-      }),
+    const value = yield* readConfigValue(
+      view.landofile,
+      selector,
+      view.userLandofile,
+      structuralRedaction(LandofileShape, "type"),
     );
     return {
       ...(subcommand === "get" ? { subcommand, key: selector } : { source: "global", path: selector }),

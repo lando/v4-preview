@@ -14,10 +14,9 @@ import {
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
-import { getAtPath } from "./dot-path.ts";
 import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
-import { type ConfigReader, parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
+import { SelectionReader, parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
@@ -56,7 +55,6 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
-    readonly read?: ConfigReader | undefined;
     readonly policy?: StructuralRedactionNode;
   },
 ) {
@@ -128,7 +126,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         });
         return Result.succeed({
           key,
-          value: (input.read ?? getAtPath)(candidate.next, path, input.policy),
+          value: (yield* SelectionReader)(candidate.next, path, input.policy),
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,

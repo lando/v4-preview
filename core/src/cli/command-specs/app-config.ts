@@ -62,7 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => withMaskedSelection((read) => runAppConfig({ ...appConfigOptionsFromInput(input), read })),
+  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(withMaskedSelection),
   documentOutput: {
     format: "yaml",
     reason:
@@ -105,9 +105,7 @@ export const appConfigMcpSpecs: ReadonlyArray<
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
     run: (input) =>
-      withMaskedSelection((read) =>
-        appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get", read }),
-      ),
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }).pipe(withMaskedSelection),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -121,9 +119,7 @@ export const appConfigMcpSpecs: ReadonlyArray<
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
     run: (input) =>
-      withMaskedSelection((read) =>
-        appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view", read }),
-      ),
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }).pipe(withMaskedSelection),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -248,8 +244,7 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   redactionTokens: appConfigRedactionTokens,
-  run: (input) =>
-    withMaskedSelection((read) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand, read })),
+  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
   render: (result, input, ctx) =>
     presentAppConfigResult(
       result,

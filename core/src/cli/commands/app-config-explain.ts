@@ -183,7 +183,7 @@ const compareAgainstSnapshot = (
     const shown =
       path === undefined
         ? undefined
-        : Result.getOrUndefined(selectConfigValue(document, path, filePath, { read: readMasked }));
+        : Result.getOrUndefined(selectConfigValue(document, path, filePath, readMasked));
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({

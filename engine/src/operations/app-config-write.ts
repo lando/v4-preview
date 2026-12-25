@@ -20,7 +20,6 @@ import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
-import type { ConfigReader } from "../config-write/selector.ts";
 import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
@@ -41,8 +40,6 @@ export interface AppConfigWriteOptions {
   readonly dryRun?: boolean;
   readonly cwd?: string;
   readonly editorRunner?: EditorRunner;
-  /** Engine-internal: reads the selected value from its document. The CLI and MCP mask it here. */
-  readonly read?: ConfigReader;
 }
 
 const missingKey = (verb: string) =>
@@ -141,7 +138,6 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         raw,
         type,
         dryRun,
-        read: options.read,
       });
     }),
   );

@@ -129,8 +129,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   ...builtInMeta("meta:global:config"),
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) =>
-    withMaskedSelection((read) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), read })),
+  run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(withMaskedSelection),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 };
@@ -153,9 +152,7 @@ const makeGlobalConfigVerbSpec = (
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) =>
-    withMaskedSelection((read) =>
-      runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand, read }),
-    ),
+    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 });
