@@ -55,6 +55,37 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       input: { name: "demo", secrets: { api_key: { content: `token=${SECRET}` } } },
     },
     {
+      label: "services.<name>.secrets[0]",
+      path: ["services", "web", "secrets", 0],
+      input: { name: "demo", services: { web: { type: "node:22", secrets: [SECRET] } } },
+    },
+    {
+      label: "services.<name>.secrets[0].source",
+      path: ["services", "web", "secrets", 0, "source"],
+      input: {
+        name: "demo",
+        services: { web: { type: "node:22", secrets: [{ source: SECRET, target: "token" }] } },
+      },
+    },
+    {
+      label: "services.<name>.build.secrets[0]",
+      path: ["services", "web", "build", "secrets", 0],
+      input: {
+        name: "demo",
+        services: { web: { type: "node:22", build: { artifact: "true", secrets: [SECRET] } } },
+      },
+    },
+    {
+      label: "services.<name>.build.secrets[0].source",
+      path: ["services", "web", "build", "secrets", 0, "source"],
+      input: {
+        name: "demo",
+        services: {
+          web: { type: "node:22", build: { context: ".", secrets: [{ source: SECRET, target: "token" }] } },
+        },
+      },
+    },
+    {
       label: "tooling.<task>.env.<KEY>",
       path: ["tooling", "deploy", "env", "API_TOKEN"],
       input: { name: "demo", tooling: { deploy: { cmd: "echo ok", env: { API_TOKEN: SECRET } } } },
@@ -208,6 +239,19 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       },
     },
     {
+      label: "services.<name>.configs[0]",
+      path: ["services", "web", "configs", 0],
+      input: { name: "demo", services: { web: { type: "nginx", configs: [SECRET] } } },
+    },
+    {
+      label: "services.<name>.secrets[0].target",
+      path: ["services", "web", "secrets", 0, "target"],
+      input: {
+        name: "demo",
+        services: { web: { type: "nginx", secrets: [{ source: "a", target: SECRET }] } },
+      },
+    },
+    {
       label: "secrets.<name>.file",
       path: ["secrets", "api_key", "file"],
       input: { name: "demo", secrets: { api_key: { file: SECRET } } },
@@ -255,6 +299,38 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       expect(Result.isSuccess(decodeFragment(plain, parseOptions))).toBe(true);
     },
   );
+
+  const grantLists: ReadonlyArray<readonly [string, (grant: unknown) => Record<string, unknown>]> = [
+    ["secrets", (grant) => ({ type: "node:22", secrets: [grant] })],
+    ["build.secrets", (grant) => ({ type: "node:22", build: { artifact: "true", secrets: [grant] } })],
+  ];
+  describe.each(grantLists)("a %s entry in an editor", (_list, service) => {
+    const verdicts = (grant: unknown) =>
+      authoringVerdicts({ name: "demo", services: { web: service(grant) } });
+
+    test.each([
+      "api_key",
+      SECRET,
+      "${secret:op://Dev Vault/npm/token}",
+      "{{ secrets.TOKEN }}",
+      '{{ secrets["op://team/npm/token"] }}',
+      "{{ services.db.creds.password }}",
+      "{{ env.STAGE }}_token",
+    ])("accepts %s", async (source) => {
+      expect(await verdicts(source)).toEqual(uniformAuthoring(true));
+      expect(await verdicts({ source, target: "token" })).toEqual(uniformAuthoring(true));
+    });
+
+    // Loading still reads these, so lint can say what to write instead.
+    test.each([`user:${SECRET}`, `${SECRET}\n`, `${SECRET}${SECRET}`, `{{ env.USER }}:${SECRET}`])(
+      "refuses %j",
+      async (source) => {
+        const refused = { ...uniformAuthoring(false), decode: true, standard: true };
+        expect(await verdicts(source)).toEqual(refused);
+        expect(await verdicts({ source, target: "token" })).toEqual(refused);
+      },
+    );
+  });
 
   test("every annotated secret leaf in LandofileShape.ast maps 1-to-1 to documented sites", () => {
     const discovered: Array<{
@@ -310,7 +386,7 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
 
     for (const { path, kind } of discovered) {
       expect(secretReferenceSite(path)).toBe(kind);
-      if (kind === "binding") {
+      if (kind !== "lowered-command") {
         expect(SECRET_BINDING_SITES.some((site) => site.matches(path))).toBe(true);
       } else {
         const match = executionSiteAt(path);

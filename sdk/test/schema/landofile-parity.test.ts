@@ -383,7 +383,7 @@ const structuralFixtureOverrides = new Map([
   // Unknown names and site refusals are still strings at text sites; analysis refuses them.
   ["docs/guides/expressions/fixtures/expressions-refused-causes/.lando.yml", true],
   ["docs/guides/expressions/fixtures/expressions-plan-time-text-results/.lando.yml", true],
-  ["docs/guides/secret-stores/fixtures/secret-stores-build-args/.lando.yml", true],
+  ["docs/guides/build-secrets/fixtures/build-secrets-build-args/.lando.yml", true],
   ["docs/guides/dotenv-files/fixtures/dotenv-secret-value/.lando.yml", true],
 ]);
 

@@ -4,9 +4,8 @@ import { unsupportedSecretReference } from "@lando/sdk/landofile/execution-sites
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 
 const FILE_ADVICE =
-  " To keep the value out of the environment, set secrets.TOKEN.content to the ${secret:...} reference, list TOKEN under services.app.secrets, and read /run/secrets/TOKEN instead.";
-const BUILD_SECRET =
-  "Set secrets.TOKEN.content to the ${secret:...} reference and list TOKEN under services.app.build.secrets.";
+  " To keep the value out of the environment, list '${secret:TOKEN}' under services.app.secrets, then read /run/secrets/TOKEN instead.";
+const BUILD_SECRET = "Instead, list '${secret:TOKEN}' under services.app.build.secrets.";
 const DOCKERFILE_ADVICE = `${BUILD_SECRET} Then write RUN --mount=type=secret,id=TOKEN in the Dockerfile and read /run/secrets/TOKEN in that instruction. The value never reaches the image.`;
 const STEP_ADVICE = `${BUILD_SECRET} Then write $(cat /run/secrets/TOKEN) in the step. The value never reaches the image.`;
 
@@ -335,7 +334,7 @@ test.each([
     `Secret references are not supported at ${formatValidationIssuePath(path)}.${buildArgument ? " Build arguments can be recorded in image history." : ""}`,
   );
   for (const text of buildArgument
-    ? [`secrets.${name}.content`, "services.app.build.secrets", `--mount=type=secret,id=${name}`]
+    ? [`\${secret:${reference}}`, "services.app.build.secrets", `--mount=type=secret,id=${name}`]
     : [`services.app.environment.${name}`, `$${name}`])
     expect(diagnostic.suggestion).toContain(text);
 });
@@ -369,6 +368,30 @@ test.each([
 ])("advice for an expression that reads a secret quotes it at $path", ({ path, suggestion }) => {
   const input = { path, references: ["TOKEN"], value: "", expression: "{{ services.db.url }}" };
   expect(unsupportedSecretReference(input).suggestion).toBe(suggestion);
+});
+
+test("advice for an expression in an image build declares the secret that holds it", () => {
+  const { suggestion } = unsupportedSecretReference({
+    path: ["services", "app", "build", "artifact", 0],
+    references: ["TOKEN"],
+    value: "",
+    expression: "{{ services.db.creds.password }}",
+  });
+  expect(suggestion).toStartWith(
+    "Instead, set secrets.TOKEN.content to {{ services.db.creds.password }} and list TOKEN under services.app.build.secrets. Then",
+  );
+});
+
+test("advice for an expression in a service command says where a secret file holds it", () => {
+  const { suggestion } = unsupportedSecretReference({
+    path: ["services", "app", "command"],
+    references: ["TOKEN"],
+    value: "",
+    expression: "{{ services.db.creds.password }}",
+  });
+  expect(suggestion).toContain(
+    "To keep the value out of the environment, set secrets.TOKEN.content to {{ services.db.creds.password }} and list TOKEN under services.app.secrets, then read /run/secrets/TOKEN instead.",
+  );
 });
 
 test("advice for an expression at a field with no alternative names no literal reference syntax", () => {
