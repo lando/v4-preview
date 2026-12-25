@@ -70,7 +70,7 @@ purge, other apps may need to download packages again.
 
 ## Install private packages
 
-Composer reads credentials from `auth.json` in its home directory. Declare that file as a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file) and set `COMPOSER_HOME` to the directory it lands in. Add these settings to the Landofile above, with your own repository host in place of `repo.example.com`:
+Composer reads credentials from `auth.json` in its home directory. Declare that file as a [secret file](../config/secret-files.mdx) and set `COMPOSER_HOME` to the directory it lands in. Add these settings to the Landofile above, with your own repository host in place of `repo.example.com`:
 
 ```yaml
 secrets:
