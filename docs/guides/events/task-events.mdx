@@ -52,8 +52,10 @@ an event step on the host, always set `service: ":host"` on that step.
 If the task or its steps run on your computer and you haven't approved them,
 Lando asks once about all of them, before the first step runs. See
 [Run tasks at app lifecycle events](../landofile/events.mdx) for what the
-question shows. If a step in a container has to start your app first, Lando can
-also ask about what that start needs.
+question shows. If one of the steps runs `app:start`, or another command that
+starts or stops the app, the question also covers what that command needs. If a
+step in a container has to start your app first, Lando can ask a second time,
+about what that start needs.
 
 Earlier Lando 4 versions always used the app's primary service for bare
 bracket commands. To keep that behavior, name your primary service explicitly

@@ -427,7 +427,7 @@ A TypeScript Landofile runs code on your host, even when a command only reads co
 
 Each question says what the project gets to do on your computer, shows the exact command, folder, or setting, and names the file it comes from. `lando app:trust` prints the same list for what it approved. See [Run tasks at app lifecycle events](./events.mdx) for an example. With `--format=json`, the list is `result.items`: each item has a `kind`, `file`, `path`, and the lines of its text as `detail`, and `outside` when it leads to a file or folder outside the project.
 
-Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, Lando asks again.
+Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, a command that is already running refuses to use it, and the next one asks again.
 
 `lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command doesn't ask anything else.
 

@@ -274,7 +274,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
       rememberDeclined(refusal.items);
       return yield* refusal;
     }
-    if (fork !== undefined) return yield* forkRefusal(fork, refused);
+    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items: items() });
     return yield* new HostApprovalRequiredError({
       ...refused,
       message:
