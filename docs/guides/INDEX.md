@@ -371,3 +371,4 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |
 | - | - | deploy PHP apps with Deployer v8, local sshd rehearsal, atomic releases, and rollback | `docs/guides/tooling/php-deployer.mdx` | Shipped |
+| - | - | Storybook in its own Node service beside a Next.js app, with its own route and a static build | `docs/guides/services/node-storybook.mdx` | Shipped |
