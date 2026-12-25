@@ -361,9 +361,16 @@ Which commands lint can check:
 
 - Built-in commands and the commands of bundled plugins, such as `db:import`.
 - Your own tooling tasks, run as `command: app:<task>`, against the `flags` and `args` the task declares in the Landofile. Lint reports the first input the task would refuse, and only when no input of the step holds an expression.
-- An installed plugin's command, once Lando has recorded its inputs. Lando records them when you add or link the plugin, and when you run the command or its `--help`. Without a record for the plugin's current files, lint reports nothing about that command's input.
+- An installed plugin's command, once Lando has recorded its inputs. Lando records them when you add or link the plugin, when you run the command or its `--help`, and when an event step runs it. Without a record for the plugin's current files, lint reports nothing about that command's input. These findings are warnings that say `Checked against what Lando last saw of <command>.`, because the command may accept something else by now.
 
-A built-in or plugin command checks its input before the first step of the event runs, so `ignoreError: true` on the step doesn't hide the failure and the finding stays an error. It becomes a warning only when the step's input holds an expression, because then the check waits for the step. A tooling task reads its input when its step runs, so `ignoreError: true` turns its finding into a warning.
+Lint leaves these to the run, so a clean lint doesn't rule them out:
+
+- A value for a flag with its own parser, such as `keep-latest` on `db:snapshots:prune`. Lint checks that the flag exists and gets the right kind of value, not which values the parser takes.
+- Inputs that are fine alone but not together, such as `build` with `follow` on `app:logs`, or `keep-data` with `purge` on `app:destroy`.
+- A task argument left out before a later one that the step does set.
+- The input of a `.bun.sh` script.
+
+A built-in or plugin command checks its input before the first step of the event runs, so `ignoreError: true` on the step doesn't hide the failure and the finding stays an error, or a warning for an installed plugin. An error becomes a warning only when the step's input holds an expression, because then the check waits for the step. A tooling task reads its input when its step runs, so `ignoreError: true` turns its finding into a warning.
 
 Like a wrong name, refused input doesn't stop Lando from planning the app. `lando app:cache:refresh` and `lando start` print each one as a `LANDO_EVENT_TARGET_INVALID` warning with the same `reason`.
 
