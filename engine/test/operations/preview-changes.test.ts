@@ -9,19 +9,22 @@ import {
 } from "@lando/container-runtime/testing/exec-supervision";
 import { type Seed, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import type { PreviewAppOptions } from "@lando/sdk/app";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   CertificateName,
+  LANDO_DATA_ROOT_LABEL,
   PortablePath,
   type PreviewAppResult,
   type SecretFilePlan,
   SecretReference,
   ServiceName,
   type ServicePlan,
+  type VolumeLocator,
+  planAppIdentity,
 } from "@lando/sdk/schema";
 import {
   type ApplyOptions,
@@ -37,7 +40,7 @@ import {
   makeAppPlanFixture,
   makeServicePlanFixture,
 } from "@lando/sdk/test";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer, Option, Result } from "effect";
 
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
@@ -45,8 +48,10 @@ import { previewAppChanges } from "../../src/operations/preview-changes.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { appDataIdentityLocation } from "../../src/planner/data-identity-location.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { leafBind } from "../lifecycle/service-certificates-support.ts";
 import {
   acceleratedPlan,
@@ -107,7 +112,7 @@ const makeWorld = (
     readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,
-      "appliedPlans" | "locateVolume" | "resourceOwnership" | "resolveAppliedPlan"
+      "appliedPlans" | "locateVolume" | "resourceOwnership" | "resolveAppliedPlan" | "stateStore"
     >;
   } = {},
 ) => {
@@ -780,7 +785,11 @@ const noted = async (world: ReturnType<typeof makeWorld>) =>
 test.each([
   { volume: "present", applied: "nothing", notes: ["data-version-unchecked"] },
   { volume: "present", applied: "an app without the database", notes: ["data-version-unchecked"] },
-  { volume: "unknown", applied: "nothing", notes: ["data-version-unchecked"] },
+  {
+    volume: "unknown",
+    applied: "nothing",
+    notes: ["data-version-unchecked", "volume-owner-unchecked"],
+  },
   { volume: "absent", applied: "nothing", notes: [] },
 ] as const)(
   "a database whose stored data no record covers says so: volume $volume, applied $applied",
@@ -789,15 +798,147 @@ test.each([
     const world = makeWorld(planned, {
       ...(applied === "nothing" ? {} : { applied: appWith([web]) }),
       records: {
-        locateVolume: ({ store }) =>
-          Effect.succeed({
-            nativeName: store,
-            coordinationKey: store,
-            ...(volume === "unknown" ? {} : { presence: volume }),
-          }),
+        locateVolume: ({ store }) => {
+          const names = { nativeName: store, coordinationKey: store };
+          return Effect.succeed<VolumeLocator>(
+            volume === "present"
+              ? {
+                  ...names,
+                  presence: volume,
+                  identity: {
+                    ...names,
+                    generation: "00000000-0000-4000-8000-000000000001",
+                    ownerRoot: planned.root,
+                    origin: "created",
+                  },
+                }
+              : volume === "absent"
+                ? { ...names, presence: volume }
+                : names,
+          );
+        },
       },
     });
     expect(await noted(world)).toEqual([...notes]);
+  },
+);
+
+describe("a data volume that another app or Lando installation owns", () => {
+  const dataRoot = AbsolutePath.make("/lando/data");
+  const base = appWith([web, withData], [dataStore("db-data")]);
+  const planned: AppPlan = { ...base, identity: { ...planAppIdentity(base), dataRoot } };
+  const locator = (owner: { readonly appRoot?: string; readonly dataRoot?: string | null }) => ({
+    nativeName: "db-data",
+    coordinationKey: "db-data",
+    presence: "present" as const,
+    labels: owner.dataRoot === null ? {} : { [LANDO_DATA_ROOT_LABEL]: owner.dataRoot ?? dataRoot },
+    ...(owner.appRoot === undefined
+      ? {}
+      : {
+          identity: {
+            nativeName: "db-data",
+            coordinationKey: "db-data",
+            generation: "00000000-0000-4000-8000-000000000001",
+            ownerRoot: AbsolutePath.make(owner.appRoot),
+            origin: "created" as const,
+          },
+        }),
+  });
+  /** The real operation can look inside an unlabeled volume with a container; the preview must not. */
+  const worldWith = (locate: () => VolumeLocator, applied?: AppPlan) => {
+    const lookups: boolean[] = [];
+    const world = makeWorld(planned, {
+      ...(applied === undefined ? {} : { applied }),
+      records: {
+        locateVolume: (_ref, options) =>
+          Effect.sync(() => {
+            lookups.push(options?.metadataOnly === true);
+            return locate();
+          }),
+      },
+    });
+    return { world, lookups };
+  };
+
+  test.each(
+    (["start", "restart", "rebuild"] as const).flatMap((operation) => [
+      { operation, owner: "another app", volume: locator({ appRoot: "/apps/other" }) },
+      {
+        operation,
+        owner: "another installation",
+        volume: locator({ appRoot: planned.root, dataRoot: "/other/lando" }),
+      },
+      { operation, owner: "nobody Lando knows", volume: locator({ appRoot: planned.root, dataRoot: null }) },
+    ]),
+  )("$operation refuses a volume of $owner as the command does", async ({ operation, volume }) => {
+    const { world, lookups } = worldWith(() => volume);
+    const previewed = Result.getFailure(await world.preview({ operation }));
+    expect(lookups.length).toBeGreaterThan(0);
+    expect(lookups).not.toContain(false);
+    const refused = await world.run({ operation }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toMatchObject({ _tag: "VolumeOperationError", store: "db-data" });
+    expect<unknown>(Option.getOrUndefined(previewed)).toEqual(refused);
+  });
+
+  test("whose owner only the command can find out is noted, not promised", async () => {
+    const unlabeled = worldWith(() => locator({}));
+    const previewed = Result.getOrThrow(await unlabeled.world.preview({ operation: "start" }));
+    expect(previewed.notes).toMatchObject([
+      { code: "volume-owner-unchecked", message: expect.stringContaining("db-data") },
+    ]);
+    // A record from before data roots lets the command adopt the volume first.
+    const adoptable = worldWith(() => locator({ appRoot: planned.root, dataRoot: null }), base);
+    const adopted = Result.getOrThrow(await adoptable.world.preview({ operation: "start" }));
+    expect(adopted.notes.map(({ code }) => code)).toEqual(["volume-owner-unchecked"]);
+  });
+
+  test("this app's own volume adds no note", async () => {
+    const { world } = worldWith(() => locator({ appRoot: planned.root }));
+    expect(Result.getOrThrow(await world.preview({ operation: "start" })).notes).toEqual([]);
+  });
+});
+
+test.each(["start", "restart", "rebuild"] as const)(
+  "%s refuses a data name record it cannot read as the command does",
+  async (operation) => {
+    const unreadable = new StateStoreError({
+      reason: "decode",
+      operation: "read",
+      path: "/record",
+      message: "Not JSON.",
+      remediation: "Restore it.",
+    });
+    const memory = makeTestStateStore();
+    const world = makeWorld(appWith([web]), {
+      records: {
+        stateStore: {
+          ...memory,
+          service: {
+            ...memory.service,
+            open: (spec) =>
+              memory.service
+                .open(spec)
+                .pipe(
+                  Effect.map((bucket) =>
+                    spec.namespace === appDataIdentityLocation("key").namespace
+                      ? { ...bucket, get: Effect.fail(unreadable) }
+                      : bucket,
+                  ),
+                ),
+          },
+        },
+      },
+    });
+    const previewed = Result.getFailure(await world.preview({ operation }));
+    const refused = await world.run({ operation }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toMatchObject({ _tag: "AppDataIdentityError" });
+    expect<unknown>(Option.getOrUndefined(previewed)).toEqual(refused);
   },
 );
 

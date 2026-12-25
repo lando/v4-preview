@@ -98,6 +98,7 @@ export const PreviewNote = Schema.Struct({
     "provider-cannot-preview",
     "events-not-run",
     "data-version-unchecked",
+    "volume-owner-unchecked",
     "unfinished-start",
     "certificate-renewal",
     "secret-file-can-appear",

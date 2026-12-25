@@ -1,15 +1,15 @@
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { PreviewAppOptions } from "@lando/sdk/app";
-import {
-  type AppPlan,
-  type AppPlanBase,
-  type AppliedAppPlan,
-  type PreviewAppResult,
-  type PreviewNote,
-  type PreviewedService,
-  type ServiceName,
-  type ServicePlan,
-  planDataId,
+import type {
+  AppPlan,
+  AppPlanBase,
+  AppliedAppPlan,
+  PreviewAppResult,
+  PreviewNote,
+  PreviewedService,
+  ServiceName,
+  ServicePlan,
+  VolumeLocator,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -30,6 +30,7 @@ import {
 import { activationWaves } from "../lifecycle/activation-waves.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { projectServiceCertificates } from "../lifecycle/service-certificates.ts";
+import { judgeVolumeOwners } from "../lifecycle/volume-location.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
 import { ReserveProjectApprovalPrompt, refusePreviewApproval } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
@@ -184,30 +185,20 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
   );
 
 /** Services whose stored data the operation checks. A volume the runtime proves absent has none. */
-const uncheckedDataVersions = Effect.fnUntraced(function* (
+const uncheckedDataVersions = (
   plan: AppPlan,
   applied: readonly AppPlanBase[],
-  provider: PreviewProvider | undefined,
-) {
+  located: ReadonlyMap<string, VolumeLocator>,
+) => {
   const unchecked: string[] = [];
   for (const service of Object.values(plan.services)) {
     const check = storedDataCheck(plan, service, applied);
     if (check === undefined) continue;
-    const { store } = check.mount;
-    const scope = plan.stores.find(({ name }) => name === store)?.scope;
-    const located =
-      provider === undefined || check.changed.length > 0
-        ? undefined
-        : yield* provider
-            .locateVolume(
-              { app: planDataId(plan), store, ...(scope === undefined ? {} : { scope }) },
-              { metadataOnly: true },
-            )
-            .pipe(Effect.orElseSucceed(() => undefined));
-    if (located?.presence !== "absent") unchecked.push(service.name);
+    if (check.changed.length > 0 || located.get(check.mount.store)?.presence !== "absent")
+      unchecked.push(service.name);
   }
   return unchecked;
-});
+};
 
 const hasActiveStep = (plan: AppPlan, event: string): boolean =>
   plan.events?.[event]?.some(({ status }) => status === "active") === true;
@@ -312,16 +303,25 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   }
   yield* refuseUnfinishedRename(target.app, superseded);
   let applied: AppliedAppPlan | undefined = placement.plan;
+  const recorded = applied === undefined ? [] : [applied];
   if (scoped && operation === "start") yield* preflightSelectedStartFileSync(selected, applied);
   yield* validateDesiredFileSyncEngine(operation === "start" ? selected : plan);
-  if (scoped && operation !== "start")
-    applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
-  const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
-  const versions = yield* uncheckedDataVersions(selected, appliedPlans, live);
   const overlays =
     provider === undefined
       ? undefined
       : yield* prepareStartOverlays(withTargetPlan(target, selected), provider);
+  const volumes =
+    live === undefined
+      ? undefined
+      : yield* judgeVolumeOwners(
+          [plan, ...superseded, ...(operation === "start" ? [] : recorded)],
+          live,
+          applied !== undefined && applied.identity?.dataRoot === undefined,
+        );
+  if (scoped && operation !== "start")
+    applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
+  const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
+  const versions = uncheckedDataVersions(selected, appliedPlans, volumes?.located ?? new Map());
   const certificates = yield* projectServiceCertificates(selected);
 
   const services = Object.values(selected.services);
@@ -418,6 +418,14 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
           {
             code: "data-version-unchecked" as const,
             message: `The preview does not read the stored data of ${versions.join(", ")}. The command compares its version with the planned one, and refuses if it cannot use that data.`,
+          },
+        ]),
+    ...(volumes === undefined || volumes.unjudged.length === 0
+      ? []
+      : [
+          {
+            code: "volume-owner-unchecked" as const,
+            message: `The preview cannot tell which app owns the data in ${volumes.unjudged.join(", ")}. The command checks, and refuses if it is not this one.`,
           },
         ]),
     ...(certificates.due.length === 0
