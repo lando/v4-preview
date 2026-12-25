@@ -1,5 +1,5 @@
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
-import type { ValidationIssue } from "@lando/sdk/schema";
+import { ConfigLintRule, type ValidationIssue } from "@lando/sdk/schema";
 import type { ServiceTypeResolution } from "@lando/sdk/services";
 import {
   type GeneratedCertificateSuppression,
@@ -7,7 +7,7 @@ import {
 } from "./route-certificate-defaults.ts";
 
 export type RouterTlsTerminationIssue = ValidationIssue & {
-  readonly rule: "service.router-tls-termination";
+  readonly rule: typeof ConfigLintRule.ServiceRouterTlsTermination;
   readonly severity: "warning";
 };
 
@@ -56,7 +56,7 @@ export const routerTlsTerminationIssues = (input: {
     const reason = reasonText[demand.reason];
     return [
       {
-        rule: "service.router-tls-termination",
+        rule: ConfigLintRule.ServiceRouterTlsTermination,
         severity: "warning",
         path: ["services", name, reason.field],
         message: `Service ${name} serves HTTPS routes with generated Apache, but ${reason.phrase}, so Lando's router terminates TLS. PHP still sees HTTPS=on, Apache's own %{HTTPS} stays off, and a RewriteCond %{HTTPS} off force-HTTPS rule redirects in a loop.`,

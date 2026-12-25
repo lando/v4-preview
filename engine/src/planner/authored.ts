@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
+  ConfigLintRule,
   type ServiceConfig,
   canonicalSqlitePath,
   isValidImageReference,
@@ -153,7 +154,7 @@ export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
         : "Fix each listed service: name a base image with FROM, or use image.",
     issues: missing.map(({ name, message, remediation }) => ({
       ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
-      rule: "landofile.validation",
+      rule: ConfigLintRule.LandofileValidation,
       reason: "build.dockerfile-missing-from",
     })),
   });

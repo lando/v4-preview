@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import type { AppPlanBase, ConfigLintViolation, LandoCommandWarning, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  ConfigLintRule,
+  type ConfigLintViolation,
+  type LandoCommandWarning,
+  type ServiceName,
+} from "@lando/sdk/schema";
 import type { FileStat, FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Predicate, Result } from "effect";
 import {
@@ -345,7 +351,7 @@ export const selectRailsDatabaseLintViolations = (
   config: RailsDatabaseConfig,
 ): ReadonlyArray<ConfigLintViolation> =>
   selectRailsDatabaseFindings(plan, config).map((finding) => ({
-    rule: "service.rails-database",
+    rule: ConfigLintRule.ServiceRailsDatabase,
     severity: "warning",
     path: finding.path,
     message: finding.message,

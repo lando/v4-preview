@@ -1,6 +1,6 @@
 import { serviceProbeInputIssue, serviceProbeListener } from "@lando/container-runtime/service-probe";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { type AppPlanBase, probeTargetError, serviceListenerTarget } from "@lando/sdk/schema";
+import { type AppPlanBase, ConfigLintRule, probeTargetError, serviceListenerTarget } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { bunShellDialectIssues, describeBunShellIssue } from "../services/bun-shell-dialect.ts";
 
@@ -22,7 +22,10 @@ export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes
             issues: [
               {
                 path: ["services", String(service.name), role, issue.field],
-                rule: `landofile.${role}`,
+                rule:
+                  role === "healthcheck"
+                    ? ConfigLintRule.LandofileHealthcheck
+                    : ConfigLintRule.LandofileReadiness,
                 message: issue.message,
               },
             ],
@@ -38,7 +41,7 @@ export const validateServiceProbes = Effect.fn("AppPlanner.validateServiceProbes
             new LandofileValidationError({
               file: plan.metadata.source,
               issues: dialect.map((issue) => ({
-                rule: "landofile.host-shell",
+                rule: ConfigLintRule.LandofileHostShell,
                 path: ["services", String(service.name), "readiness", "command"],
                 message: describeBunShellIssue(issue),
                 suggestion: issue.suggestion,

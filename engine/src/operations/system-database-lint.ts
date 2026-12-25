@@ -1,5 +1,5 @@
 import { systemDatabaseRefusal } from "@lando/sdk/database-creds";
-import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
+import { type AppPlanBase, ConfigLintRule, type ConfigLintViolation } from "@lando/sdk/schema";
 
 /**
  * Reports a database service whose `creds.database` names a system database of its family. Lando
@@ -17,7 +17,7 @@ export const systemDatabaseLintFindings = (plan: Pick<AppPlanBase, "services">):
     if (refusal === undefined) return [];
     return [
       {
-        rule: "service.system-database",
+        rule: ConfigLintRule.ServiceSystemDatabase,
         severity: "error",
         path: ["services", String(service.name), "creds", "database"],
         message: refusal.message,

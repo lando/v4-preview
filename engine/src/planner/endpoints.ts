@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppId,
+  ConfigLintRule,
   type FileSyncPlan,
   type FileSyncPolicy,
   type FileSyncPolicyReason,
@@ -475,7 +476,14 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
             file: input.appRoot,
             message,
             remediation,
-            issues: [{ path: ["services", name], rule: "landofile.route", message, suggestion: remediation }],
+            issues: [
+              {
+                path: ["services", name],
+                rule: ConfigLintRule.LandofileRoute,
+                message,
+                suggestion: remediation,
+              },
+            ],
           });
         }
         for (const plan of stampGeneratedBackendTls(

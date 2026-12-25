@@ -11,6 +11,7 @@ import {
   withValueOrigins,
 } from "@lando/sdk/landofile";
 import {
+  ConfigLintRule,
   LandofileShape,
   type LoadScopedLandofile,
   RecipeProducer,
@@ -113,7 +114,7 @@ export const recipeOptionFindings = Effect.fnUntraced(function* (
     const { file, layer } = source;
     const issue = attributeLintIssue(
       {
-        rule: "landofile.recipe-option",
+        rule: ConfigLintRule.LandofileRecipeOption,
         severity: "warning",
         path,
         message: result.message,

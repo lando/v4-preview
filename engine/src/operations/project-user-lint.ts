@@ -1,4 +1,4 @@
-import type { AppPlanBase, ConfigLintViolation } from "@lando/sdk/schema";
+import { type AppPlanBase, ConfigLintRule, type ConfigLintViolation } from "@lando/sdk/schema";
 import { serviceConfigOwners } from "./service-config-owners.ts";
 
 /**
@@ -13,7 +13,7 @@ export const projectUserLintFindings = (plan: AppPlanBase): ConfigLintViolation[
     if (explanation.state !== "opted-out" && explanation.state !== "provider-unsupported") return [];
     return [
       {
-        rule: "service.projectUser",
+        rule: ConfigLintRule.ServiceProjectUser,
         reason: explanation.state,
         severity: "warning" as const,
         path: ["services", String(service.name), "projectUser"],

@@ -7,7 +7,7 @@ import {
   secretCommandBinding,
   toolingShellDialect,
 } from "@lando/sdk/landofile/execution-sites";
-import type { ParsedPendingSite } from "@lando/sdk/schema";
+import { ConfigLintRule, type ParsedPendingSite } from "@lando/sdk/schema";
 import type { ResolvedLandofile } from "./event-set.ts";
 import { pathNeverRuns } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
@@ -48,7 +48,7 @@ export const secretCommandIssues = (
         : getLandofileValueSource(resolution.provenance, site.path);
       return [
         {
-          rule: tooling ? ("landofile.tooling" as const) : ("landofile.event" as const),
+          rule: tooling ? ConfigLintRule.LandofileTooling : ConfigLintRule.LandofileEvent,
           path: site.path,
           message: error.message,
           suggestion: error.remediation,
