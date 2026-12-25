@@ -166,6 +166,23 @@ test.each([
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.database", database);
 });
 
+test.each([
+  ["laravel", "redis", true, 0],
+  ["symfony", "redis:6", true, 1],
+  ["laravel", "none", false, 0],
+  ["symfony", "false", false, 0],
+  ["laravel", "memcached:1.5.12", false, 1],
+] as const)(
+  "converts %p cache %p to redis %p with %p dropped settings",
+  async (recipe, cache, redis, dropped) => {
+    const result = await convertRecipe(recipe, `config: {cache: "${cache}"}\n`);
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.redis", redis);
+    expect(result.diagnostics.filter(({ keyPath }) => keyPath?.join(".") === "config.cache")).toHaveLength(
+      dropped,
+    );
+  },
+);
+
 for (const recipe of ["wordpress", "lemp"]) {
   test.each(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"])(
     `preserves PHP %s when converting ${recipe}`,

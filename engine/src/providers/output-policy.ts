@@ -1,5 +1,6 @@
 import type { AppSelector, LogTarget, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
+import { SharedOutputRead } from "./shared-output-read.ts";
 
 type OutputPolicy =
   | "metadata"
@@ -68,8 +69,7 @@ export const providerMemberPolicy = {
   bringDown: ["lifecycle", "effect"],
   bringDownObserved: ["lifecycle", "effect"],
   quiesceForFileSync: ["lifecycle", "effect"],
-  readAppEnvironment: ["environment-read", "effect"],
-  readSecretFiles: ["environment-read", "effect"],
+  readContainerSecrets: ["environment-read", "effect"],
   exec: ["app-output", "effect"],
   execStream: ["app-output", "stream"],
   runEphemeralService: ["app-output", "stream"],
@@ -111,18 +111,43 @@ type OutputMember = {
     : never;
 }[keyof typeof providerMemberPolicy];
 
-/** What the output about to appear can print: what the app's containers hold, or only an image build. */
-export type OutputOrigin = "container" | "build";
+/** What the output about to appear can print. */
+export type OutputOrigin =
+  /** What these existing containers hold, by planned service or by native id. */
+  | {
+      readonly kind: "container";
+      readonly services: ReadonlyArray<string>;
+      readonly containerIds: ReadonlyArray<string>;
+    }
+  /** What a temporary container is given, or finds on a volume it shares. */
+  | { readonly kind: "one-off" }
+  /** Only what an image build is given. */
+  | { readonly kind: "build" };
 
 export const withOutputRegistration = (
   runtime: RuntimeProviderShape,
-  register: (
-    target: AppSelector & Pick<LogTarget, "containerId">,
-    origin: OutputOrigin,
-  ) => Effect.Effect<void, ProviderError>,
+  register: (target: AppSelector, origin: OutputOrigin) => Effect.Effect<void, ProviderError>,
 ): RuntimeProviderShape => {
-  const before = (target: Parameters<typeof register>[0] | undefined) =>
-    target === undefined ? Effect.void : register(target, "container");
+  const selector = ({ app, plan }: AppSelector): AppSelector => ({
+    app,
+    ...(plan === undefined ? {} : { plan }),
+  });
+  const beforeOneOff = (target: AppSelector | undefined) =>
+    target === undefined ? Effect.void : register(selector(target), { kind: "one-off" });
+  const before = Effect.fnUntraced(function* (target: LogTarget) {
+    const shared = yield* Effect.serviceOption(SharedOutputRead);
+    if (Option.isSome(shared))
+      return yield* shared.value.once(
+        register(selector(target), { kind: "container", ...shared.value.shown }),
+      );
+    const { service, containerId } = target;
+    yield* register(
+      selector(target),
+      containerId === undefined
+        ? { kind: "container", services: [service], containerIds: [] }
+        : { kind: "container", services: [], containerIds: [containerId] },
+    );
+  });
   const { runEphemeralService } = runtime;
   const adapters = {
     ...(runEphemeralService === undefined
@@ -130,7 +155,7 @@ export const withOutputRegistration = (
       : {
           runEphemeralService: (target, command) =>
             Stream.unwrap(
-              before(target).pipe(
+              beforeOneOff(target).pipe(
                 Effect.as(Stream.suspend(() => runEphemeralService.call(runtime, target, command))),
               ),
             ),
@@ -142,13 +167,13 @@ export const withOutputRegistration = (
       ),
     logs: (target, options) =>
       Stream.unwrap(before(target).pipe(Effect.as(Stream.suspend(() => runtime.logs(target, options))))),
-    run: (spec) => before(spec.owner).pipe(Effect.flatMap(() => runtime.run(spec))),
+    run: (spec) => beforeOneOff(spec.owner).pipe(Effect.flatMap(() => runtime.run(spec))),
     buildArtifact: (spec) =>
-      register({ app: spec.app, plan: spec.plan }, "build").pipe(
+      register({ app: spec.app, plan: spec.plan }, { kind: "build" }).pipe(
         Effect.flatMap(() => runtime.buildArtifact(spec)),
       ),
     runStream: (spec) =>
-      Stream.unwrap(before(spec.owner).pipe(Effect.as(Stream.suspend(() => runtime.runStream(spec))))),
+      Stream.unwrap(beforeOneOff(spec.owner).pipe(Effect.as(Stream.suspend(() => runtime.runStream(spec))))),
     copyFromService: (target, spec) =>
       Stream.unwrap(
         before(target).pipe(Effect.as(Stream.suspend(() => runtime.copyFromService(target, spec)))),

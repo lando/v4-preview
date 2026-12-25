@@ -1,3 +1,4 @@
+import { containerRedaction, plannedSecrets } from "@lando/redaction/container-values";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import {
@@ -69,11 +70,11 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { readContainerSecrets } from "../app-environment.ts";
-import { holdsSecretFiles, readContainerSecretFiles } from "../app-secret-files.ts";
+import { holdsSecretFiles } from "../app-secret-files.ts";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
+import { readOneContainerSecrets } from "../container-secrets.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -140,6 +141,7 @@ import {
   withApiReason,
 } from "../redact.ts";
 import { hasSecretFiles, writeSecretFiles } from "../secret-files.ts";
+import { secretLabels } from "../service-create-labels.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -168,7 +170,7 @@ import {
   type UnscheduledDependency,
   runServiceStartSchedule,
 } from "../service-start-schedule.ts";
-import { type ShutdownIdentity, observeShutdown } from "../shutdown-observation.ts";
+import type { ShutdownIdentity } from "../shutdown-observation.ts";
 import {
   DEPENDENCY_GATE_OPERATION,
   type StartFailure,
@@ -176,6 +178,12 @@ import {
   startFailureEvidence,
   startLogFindings,
 } from "../start-failure.ts";
+import {
+  attemptStop,
+  orPlannedStopGrace,
+  retainedShutdownObservations,
+  stopContainer,
+} from "../stop-container.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import {
@@ -202,6 +210,7 @@ import {
   inspectNetworkNames,
 } from "./bring-up-recreate.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
+import { type StopGrace, stopGraceFromInspect } from "./inspect-stop.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
 import { isUnstartedServiceContainer, seedServiceEnvironment } from "./seed-service-environment.ts";
@@ -1293,14 +1302,45 @@ const connectNetwork = (
 const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHttpResponse, BringUpError> =>
   request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/start` });
 
-const stopContainerSilent = (deps: BringUpDeps, name: string): Effect.Effect<void> =>
-  request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/stop` }).pipe(
-    Effect.catch(() => Effect.void),
+/**
+ * Stops the container a replacement is about to remove. A stop the engine rejected is ignored, because
+ * the forced removal that follows is the step that has to succeed. A stop without an answer is not:
+ * forcing the removal then would kill a container that may still be cleaning up.
+ */
+const stopForReplacement = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  plan: AppPlanBase,
+  service: ServicePlan,
+  containerId: string,
+  grace: StopGrace,
+): Effect.fn.Return<void, BringUpError> {
+  const attempt = yield* attemptStop(
+    {
+      appId: plan.id,
+      providerId: ProviderId.make(deps.options.ctx.providerId),
+      service: service.name,
+      containerId,
+    },
+    orPlannedStopGrace(grace, service),
+    { api: deps.api, ctx: deps.options.ctx },
   );
+  if (attempt._tag !== "Stalled") return;
+  return yield* Effect.fail(
+    podmanFailure(deps, {
+      service,
+      operation: "bringUp.stop",
+      message: attempt.error.message,
+      details: attempt.error.details,
+      cause: attempt.error,
+    }),
+  );
+});
 
+/** Stops a completion job in interruption cleanup, giving it the grace period it was created with. */
 const stopCompletionJob = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   identity: ShutdownIdentity & { readonly containerId: string },
+  service: ServicePlan,
 ) {
   const failure = (message: string, details?: unknown) =>
     new ProviderUnavailableError({
@@ -1310,23 +1350,23 @@ const stopCompletionJob = Effect.fnUntraced(function* (
       remediation: `Check the runtime and stop service ${identity.service} before retrying.`,
       ...(details === undefined ? {} : { details: redactDetails(details, deps.redactor) }),
     });
-  const stopped = yield* withDeadline(
-    Effect.interruptible(
-      request(deps, {
-        method: "POST",
-        path: `/containers/${encodeURIComponent(identity.containerId)}/stop`,
-      }),
-    ),
-    Duration.seconds(30),
-  ).pipe(mapFailures((cause) => failure(deps.redactor.redactString(cause.message))));
-  if (stopped._tag === "TimedOut") return yield* failure("the stop request timed out.");
-  const { status } = stopped.value;
-  if (status !== 204 && status !== 304 && status !== 404)
-    return yield* failure(`the stop request returned HTTP ${status}.`);
-  const { observation: observed } = yield* Effect.interruptible(
-    observeShutdown(identity, { api: deps.api, ctx: deps.options.ctx }),
+  const result = yield* stopContainer(identity, {
+    api: deps.api,
+    ctx: deps.options.ctx,
+    planned: service,
+    alwaysEnds: true,
+  }).pipe(
+    mapFailures((cause) => {
+      const observations = retainedShutdownObservations(cause);
+      return failure(
+        deps.redactor.redactString(cause.message),
+        observations.length === 0 ? undefined : { shutdownObservations: observations },
+      );
+    }),
   );
-  if (observed.status === "exited" || observed.reason === "container-absent") return;
+  const observed = result.shutdownObservations[0];
+  if (observed === undefined || observed.status === "exited" || observed.reason === "container-absent")
+    return;
   return yield* failure(`shutdown inspection reported ${observed.reason}.`, {
     shutdownObservations: [observed],
   });
@@ -1468,7 +1508,7 @@ const startService = Effect.fnUntraced(function* (
     preparedCreateImage = yield* prepareServiceImage(deps, plan, service);
     if (existingId !== undefined) {
       anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
-      yield* stopContainerSilent(deps, existingId);
+      yield* stopForReplacement(deps, plan, service, existingId, stopGraceFromInspect(inspected.body));
       yield* removeContainer(deps, service, existingId);
       replacedReason = deps.options.reconcile === true ? "reconcile" : recreateReasons[0];
     }
@@ -1560,7 +1600,14 @@ const startService = Effect.fnUntraced(function* (
           if (existedBefore && replacedReason === undefined) {
             anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
           }
-          yield* stopContainerSilent(deps, recoveryId);
+          // A container this bring-up created carries the planned grace, not the predecessor's.
+          yield* stopForReplacement(
+            deps,
+            plan,
+            service,
+            recoveryId,
+            stopGraceFromInspect(before.exists ? inspected.body : undefined),
+          );
           yield* removeContainer(deps, service, recoveryId);
           // Preserve the original replacement reason if bind recovery recreates it again.
           if (existedBefore) replacedReason ??= "host-port";
@@ -1900,21 +1947,11 @@ const captureServiceLogTail = Effect.fnUntraced(
     const { wholeToken, publicValues } = planRedactionValues(plan);
     // A container kept from an earlier start can hold secrets this start never resolved. When they
     // cannot be read the capture fails, which omits the tail.
-    const environmentSecrets = yield* readContainerSecrets(
-      deps.api,
-      ctx,
-      container,
-      new Set([...wholeToken, ...publicValues]),
-    );
-    const authoritativeTokens = [
-      ...environmentSecrets,
-      ...(yield* readContainerSecretFiles(
-        deps.api,
-        ctx,
-        { container, service: service.name },
-        service.secretFiles ?? [],
-      )),
-    ];
+    const held = yield* readOneContainerSecrets(deps.api, ctx, container);
+    const own =
+      held === undefined
+        ? undefined
+        : containerRedaction(held, plannedSecrets([service]), new Set([...wholeToken, ...publicValues]));
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(deps.api, ctx, container, service.name, {
         follow: false,
@@ -1924,9 +1961,12 @@ const captureServiceLogTail = Effect.fnUntraced(
       }),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
-    const tokens = { authoritativeTokens, wholeTokenValues: wholeToken };
+    const tokens = {
+      authoritativeTokens: own?.substring ?? [],
+      wholeTokenValues: [...wholeToken, ...(own?.wholeToken ?? [])],
+    };
     const redactor = Option.isSome(provided)
-      ? yield* provided.value(authoritativeTokens)
+      ? yield* provided.value(tokens)
       : ctx.redactorFor === undefined
         ? standaloneSecretsRedactor(ctx.env, tokens)
         : yield* ctx.redactorFor(tokens);
@@ -2542,12 +2582,16 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         Effect.onInterrupt(() =>
           plan.services[service.name] === undefined
             ? Effect.void
-            : stopCompletionJob(deps, {
-                appId: plan.id,
-                providerId: plan.provider,
-                service: service.name,
-                containerId: nativeId,
-              }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
+            : stopCompletionJob(
+                deps,
+                {
+                  appId: plan.id,
+                  providerId: plan.provider,
+                  service: service.name,
+                  containerId: nativeId,
+                },
+                service,
+              ).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
         ),
       );
       if (waited._tag === "Missing") return { dependencyUnavailable: { reason: "missing" } };
@@ -2885,6 +2929,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
           hostConfig: hostConfigBody,
         };
       },
+      labels: secretLabels(service),
       beforeStart: (name) =>
         writeSecretFiles({
           container: name,

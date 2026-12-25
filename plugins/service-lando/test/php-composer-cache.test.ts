@@ -38,7 +38,7 @@ beforeEach(() => {
   ]);
   if (build.exitCode !== 0) throw new Error(build.stderr.toString());
   launcher = join(base, "composer");
-  fs.writeFileSync(launcher, phpComposerLauncherSource(root, phar), { mode: 0o755 });
+  fs.writeFileSync(launcher, phpComposerLauncherSource("8.3", root, phar), { mode: 0o755 });
 });
 
 afterEach(() => {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContainerArtifact } from "@lando/container-runtime/image-build";
+import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import {
   AbsolutePath,
   AppId,
@@ -51,7 +51,7 @@ test.each([
   ['{"errorDetail":{"message":"container command failed"}}\n', "container command failed"],
 ])("fails a 2xx build when its JSON stream reports an error", async (body, message) => {
   const api = {
-    request: (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    request: (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.succeed(request.method === "POST" ? { status: 200, body } : { status: 200, body: "{}" }),
   };
 
@@ -78,7 +78,7 @@ test.each([
 
 test("finds a valid error frame among malformed and partial JSON lines", async () => {
   const api = {
-    request: (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    request: (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.succeed({
         status: 200,
         body:
@@ -110,7 +110,7 @@ test("finds a valid error frame among malformed and partial JSON lines", async (
 test("returns an artifact without a digest when exact-tag image inspect succeeds", async () => {
   const requests: Array<{ readonly method: string; readonly path: string }> = [];
   const api = {
-    request: (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    request: (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.sync(() => {
         requests.push(request);
         return request.method === "POST"
@@ -142,7 +142,7 @@ test("returns an artifact without a digest when exact-tag image inspect succeeds
 
 test("fails buildArtifact when exact-tag image inspect returns 404", async () => {
   const api = {
-    request: (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    request: (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.succeed(
         request.method === "POST"
           ? { status: 200, body: "" }
@@ -177,7 +177,7 @@ test("verifies an untagged base by ID and the final build by tag", async () => {
     await writeFile(join(context, "Containerfile"), "FROM alpine\n");
     const inspected: string[] = [];
     const api = {
-      request: (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+      request: (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
         Effect.sync(() => {
           if (request.method === "GET") inspected.push(request.path);
           return {

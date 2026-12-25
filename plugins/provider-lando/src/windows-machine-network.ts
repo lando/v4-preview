@@ -1,7 +1,8 @@
-import { type AppPlanBase, landoNetworkingPlan } from "@lando/sdk/schema";
-
-const digest = (value: string): string =>
-  new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
+import {
+  windowsMachineNetworkGeneration,
+  windowsMachineNetworkName,
+} from "@lando/container-runtime/windows-machine-network-name";
+import { type AppPlanBase, LANDO_SHARED_CROSS_APP_NETWORK, landoNetworkingPlan } from "@lando/sdk/schema";
 
 /**
  * Keep logical app DNS aliases while isolating Podman's physical bridges from
@@ -14,16 +15,18 @@ export const windowsMachineNetworkPlan = (plan: AppPlanBase, createdAt: string):
       slug: plan.slug,
       serviceNames: Object.keys(plan.services),
       sharedCrossAppNetwork: true,
+      ...(plan.identity === undefined ? {} : { identity: plan.identity }),
     });
-  const generation = digest(createdAt);
   const physical = (name: string) => {
-    const existing = /^lando-vm-([0-9a-f]{12})-[0-9a-f]{12}$/u.exec(name);
-    if (existing !== null) {
-      if (existing[1] !== generation)
+    // A scoped plan never joins the historical bridge; keep the name bring-up refuses.
+    if (name === LANDO_SHARED_CROSS_APP_NETWORK && plan.identity?.dataRoot !== undefined) return name;
+    const generation = windowsMachineNetworkGeneration(name);
+    if (generation !== undefined) {
+      if (generation !== windowsMachineNetworkGeneration(windowsMachineNetworkName(createdAt, name)))
         throw new Error("Network plan belongs to another Podman machine generation");
       return name;
     }
-    return `lando-vm-${generation}-${digest(name)}`;
+    return windowsMachineNetworkName(createdAt, name);
   };
   return {
     ...plan,

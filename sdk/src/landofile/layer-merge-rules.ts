@@ -109,6 +109,14 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
           };
         },
       };
+    case "extension-name":
+      return {
+        entries,
+        // The name is the whole entry, so a repeated name collapses to one.
+        key: identityText,
+        preserveDuplicates: false,
+        matched: (value: unknown) => value,
+      };
     case "log-id":
       return {
         preserveDuplicates: true,

@@ -47,7 +47,10 @@ afterEach(async () => {
 const tempRoot = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "lando-host-proxy-"));
   tempDirs.push(dir);
-  return dir;
+  // On POSIX, the win32 path cases create `<root>\\run\\...` beside the root, so nest the root.
+  const root = join(dir, "r");
+  await mkdir(root);
+  return root;
 };
 
 const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make("/srv/apps/demo") };

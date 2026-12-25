@@ -50,15 +50,6 @@ test.each([
     const name = ServiceName.make("worker");
     const relativeBind = bind(source, "/etc/config");
     const absolute = absoluteBind(source, "/absolute");
-    const session = {
-      app: { kind: "user" as const, id: plan.id, root: AbsolutePath.make(root) },
-      service: name,
-      mountKey: "/etc/config",
-      source: AbsolutePath.make(source),
-      target: { _tag: "volume" as const, name: "sync", path: PortablePath.make("/") },
-      mode: "two-way-safe" as const,
-      excludes: [],
-    };
     const input: AppPlan = makeAppPlanFixture({
       ...plan,
       root: AbsolutePath.make(root),
@@ -66,7 +57,6 @@ test.each([
         [service.name]: service,
         [name]: makeServicePlanFixture({ ...service, name, mounts: [relativeBind, absolute] }),
       },
-      fileSync: [{ engineId: "mutagen", session }],
       primaryService: plan.primaryService,
     });
     // When bare cwd isolation is applied.
@@ -75,7 +65,6 @@ test.each([
     expect(result.services[name]?.mounts[0]).toMatchObject({ source: expected, realization: "passthrough" });
     expect(result.services[name]?.mounts[0]).not.toHaveProperty("mountKey");
     expect(result?.services[name]?.mounts[1]).toEqual(absolute);
-    expect(result?.fileSync).toEqual([]);
   },
 );
 
@@ -150,18 +139,7 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
       ...plan,
       root: AbsolutePath.make(root),
       services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
-      fileSync: mounts.map((mount) => ({
-        engineId: "mutagen",
-        session: {
-          app: { kind: "user", id: plan.id, root: AbsolutePath.make(root) },
-          service: service.name,
-          mountKey: mount.target,
-          source: AbsolutePath.make(mount.source),
-          target: { _tag: "volume", name: "sync", path: mount.target },
-          mode: "two-way-safe",
-          excludes: [],
-        },
-      })),
+
       primaryService: plan.primaryService,
     });
     // When acquisition checks the materialized root.
@@ -178,7 +156,6 @@ test("owned-root isolation drops lexical and symlink escapes, including missing 
       "/safe",
       "/absolute",
     ]);
-    expect(result.fileSync.map(({ session }) => session.mountKey)).toEqual(["/app", "/safe", "/absolute"]);
     expect(warnings).toHaveLength(3);
     for (const target of ["/lexical", "/symlink", "/missing"])
       expect(
@@ -265,33 +242,14 @@ test("fork baked retains derived mounts owned by a nested absolute bind", async 
   const input: AppPlan = makeAppPlanFixture({
     ...plan,
     services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
-    fileSync: [mounts[0], include, nested].flatMap((mount) =>
-      mount?.type === "bind"
-        ? [
-            {
-              engineId: "mutagen",
-              session: {
-                app: { kind: "user" as const, id: plan.id, root: plan.root },
-                service: service.name,
-                mountKey: mount.target,
-                source: AbsolutePath.make(mount.source),
-                target: { _tag: "volume" as const, name: "sync", path: mount.target },
-                mode: "two-way-safe" as const,
-                excludes: [],
-              },
-            },
-          ]
-        : [],
-    ),
     primaryService: plan.primaryService,
   });
   // When baked isolation removes app-relative owners.
   const result = await Effect.runPromise(
     isolateScratchMounts(input, true).pipe(Effect.provide(Events.layer)),
   );
-  // Then the deepest non-derived owner protects its includes, shadows, and sessions.
+  // Then the deepest non-derived owner protects its includes and shadows.
   expect(result.services[service.name]?.mounts).toEqual(mounts.slice(1, 4));
-  expect(result.fileSync).toEqual(input.fileSync.slice(1));
 });
 
 test("keeps inline files, which have no host source, through cwd rebasing and both isolations", async () => {

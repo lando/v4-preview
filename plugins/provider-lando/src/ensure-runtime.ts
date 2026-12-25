@@ -48,6 +48,7 @@ import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { writeLaunchState } from "./runtime-launch-state.ts";
 import { type PodmanMachineRunner, ensureMacOSPodmanMachine, ensureWindowsPodmanMachine } from "./setup.ts";
+import { WslUnresponsiveError } from "./windows-wsl-calls.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
@@ -502,7 +503,10 @@ const ensureMachineRuntime = (
         ? machine.inspect.pipe(Effect.map((status) => status === "running"))
         : Effect.succeed(false),
     ),
-    Effect.catch(() => Effect.succeed(false)),
+    // Launching cannot help while WSL is not answering, and its error would hide the reason.
+    Effect.catch((error) =>
+      error instanceof WslUnresponsiveError ? Effect.fail(error) : Effect.succeed(false),
+    ),
   );
   const completeProgress = Effect.gen(function* () {
     if (deps.prepareNativeInit === true) yield* machine.verifyNativeInit ?? Effect.void;

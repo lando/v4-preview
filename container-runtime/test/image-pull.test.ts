@@ -784,7 +784,7 @@ describe("pull failure handling", () => {
     );
 
     // Then
-    expect(failure).toBeInstanceOf(ProviderInternalError);
+    expect(failure).toBeInstanceOf(ProviderUnavailableError);
     const serialized = JSON.stringify({ message: failure.message, details: failure.details });
     const inspected = inspect({ message: failure.message, details: failure.details });
     for (const text of [serialized, inspected]) {

@@ -1,6 +1,12 @@
 import { join } from "node:path";
 
-import { PluginAuthoringError, causeMessage } from "@lando/sdk/errors";
+import {
+  type FileIoError,
+  PluginAuthoringError,
+  causeMessage,
+  fileIoReason,
+  safeFileIoError,
+} from "@lando/sdk/errors";
 
 import { MANAGED_SDK_SPECIFIER } from "./catalog.ts";
 import { authoringManifestPins } from "./dependencies.ts";
@@ -17,6 +23,21 @@ export interface AuthoringErrorInput {
 
 export const authoringError = (input: AuthoringErrorInput): PluginAuthoringError =>
   new PluginAuthoringError(input);
+
+/**
+ * The error for a write under `pluginRoot` that the disk or its permissions refused. A missing or
+ * misplaced path is a broken kit or project instead, whose own error names the file.
+ */
+export const refusedWrite = (pluginRoot: string, cause: unknown): FileIoError | undefined => {
+  switch (fileIoReason(cause)) {
+    case "unknown":
+    case "not-found":
+    case "invalid-path":
+      return undefined;
+    default:
+      return safeFileIoError("persist", pluginRoot, cause);
+  }
+};
 
 export interface ManagedProject {
   /** Content identity the project's vendored SDK archive is named by. */

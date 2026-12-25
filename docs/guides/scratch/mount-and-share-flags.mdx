@@ -32,7 +32,7 @@ lando scratch:start --from lamp --yes --detach --mount-cwd=/srv/site
 lando scratch:start --fork --detach --mount-cwd=/srv/site
 ```
 
-`--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path and removes that mount's file-sync session. `--source` picks the app to fork, not the directory to bind.
+`--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path. `--source` picks the app to fork, not the directory to bind.
 
 Passing `--mount-cwd` authorizes that one bind from your current directory. Lando verifies the directory identity again before applying the plan. Any separate host access declared by the Landofile needs its own project approval.
 
@@ -113,7 +113,7 @@ Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but the for
 
 ## Control scratch hostnames
 
-Lando adds `--<scratch-id>` to the label before the configured proxy domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, as in `web.<scratch-id>.lndo.site`, so it keeps that hostname.
+Lando adds `--<scratch-id>` to the label before the configured proxy domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, as in `web.<scratch-id>.lndo.site`, so it keeps that hostname. The certificate Lando makes for the service covers the renamed hostname.
 
 If the suffix would make a label longer than DNS allows, Lando shortens that label and adds a short hash; the label still ends in `--<scratch-id>`. Lando rejects a rewrite that can't fit or would give two different hostnames the same name. Keep every planned hostname with `--no-hostname-suffix`, or keep selected hostnames by repeating `--hostname`.
 

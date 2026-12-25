@@ -1,3 +1,4 @@
+import { findSilentEngine } from "@lando/container-runtime/engine-liveness";
 import { bundledPluginModules } from "@lando/engine/composition";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { pluginDoctorCheckIndex } from "@lando/engine/plugins/doctor-contributions";
@@ -135,8 +136,11 @@ export const doctor = Effect.fn("Doctor.collect")(
     }
     const platform = options.platform ?? paths.platform;
     const app = yield* probe("plugin-app-identity", resolveDoctorAppIdentity(), undefined);
+    const select = Effect.suspend(() => registry.select({ provider: resolution.providerId } as never));
+    // First, because the plugin checks and status probe give up too soon to tell silence from slowness.
+    const silent = yield* findSilentEngine(select.pipe(Effect.flatMap(({ getStatus }) => getStatus)));
     const resources = makeDoctorResourceInspector({
-      provider: Effect.suspend(() => registry.select({ provider: resolution.providerId } as never)),
+      provider: select,
       budgetMs: probeBudget,
       redact,
     });
@@ -214,11 +218,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       };
     }
 
-    const selected = yield* Effect.result(
-      registry.select({
-        provider: resolution.providerId,
-      } as never),
-    );
+    const selected = yield* Effect.result(silent === undefined ? select : Effect.fail(silent));
     if (Result.isFailure(selected)) {
       const stub = providerStubFor(providerId);
       return {
