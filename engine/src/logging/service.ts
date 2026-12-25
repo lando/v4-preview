@@ -84,7 +84,7 @@ const redactPayload = Effect.fnUntraced(function* (
   return yield* Option.match(redaction, {
     onNone: () => Effect.succeed({ message, data }),
     onSome: (service) =>
-      service.forProfile("secrets", { sourceEnv: process.env }).pipe(
+      service.forProfile("secrets", { hostEnv: process.env }).pipe(
         Effect.map((redactor) => ({
           message: redactor.redactString(message),
           data: data === undefined ? undefined : redactRecord(redactor, data),

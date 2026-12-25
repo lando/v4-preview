@@ -69,7 +69,7 @@ const dispatch = async (
   await Effect.runPromise(
     buildContainerArtifact(request, {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
       ...(docker === undefined ? {} : { engine: "docker" as const }),
       api: {
         request: (http: ContainerBuildHttpRequest) =>
@@ -79,6 +79,7 @@ const dispatch = async (
                 status: 200,
                 body: '{"Id":"sha256:base","Os":"linux","Architecture":"amd64","Config":{}}',
               };
+            if (!http.path.startsWith("/build?")) return { status: 200, body: "[]" };
             const chunks: Uint8Array[] = [];
             for await (const chunk of http.stdin ?? []) chunks.push(chunk);
             const query = new URLSearchParams(http.path.split("?")[1]);
@@ -173,7 +174,7 @@ test("keeps the proxy password out of a failed build request's whole error", asy
   const exit = await Effect.runPromiseExit(
     buildContainerArtifact(requestFor({ kind: "ref", ref: "debian:12" }), {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
       api: {
         request: ({ method, path }) => {
           const details = { method, path };

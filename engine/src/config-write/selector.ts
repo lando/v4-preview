@@ -1,3 +1,4 @@
+import type { StructuralRedactionNode } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
   type ValidationIssuePath,
@@ -5,7 +6,7 @@ import {
   parseConfigSelector,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Result } from "effect";
+import { Context, Effect, Result } from "effect";
 import {
   type SegmentMismatch,
   getAtPath,
@@ -191,6 +192,18 @@ export const resolveSetPath = (
     );
   });
 
+/** Reads the value at a resolved path. `policy` is the document's schema redaction policy, absent for authored data. */
+export type ConfigReader = (
+  document: unknown,
+  path: ValidationIssuePath,
+  policy?: StructuralRedactionNode,
+) => unknown;
+
+/** How config commands read a selected value. The CLI and MCP provide a reader that masks the document first. */
+export const SelectionReader = Context.Reference<ConfigReader>("@lando/engine/SelectionReader", {
+  defaultValue: () => getAtPath,
+});
+
 /**
  * The value a read selects, or `undefined` when nothing is there. An unmatched `[field=value]` reads as
  * missing; an ambiguous one is refused.
@@ -199,11 +212,12 @@ export const selectConfigValue = (
   tree: unknown,
   key: string,
   file: string,
+  read: (document: unknown, path: ValidationIssuePath) => unknown = getAtPath,
 ): Result.Result<unknown, LandofileWriteValidationError> => {
   const resolution = resolveSelector(tree, key);
   switch (resolution._tag) {
     case "Resolved":
-      return Result.succeed(getAtPath(tree, resolution.path));
+      return Result.succeed(read(tree, resolution.path));
     case "Ambiguous":
       return Result.fail(ambiguousSelectorError(key, file, resolution));
     case "Malformed":
@@ -213,3 +227,16 @@ export const selectConfigValue = (
       return resolution satisfies never;
   }
 };
+
+/** {@link selectConfigValue} through the {@link SelectionReader} in context. */
+export const readConfigValue = Effect.fnUntraced(function* (
+  tree: unknown,
+  key: string,
+  file: string,
+  policy?: StructuralRedactionNode,
+) {
+  const read = yield* SelectionReader;
+  return yield* Effect.fromResult(
+    selectConfigValue(tree, key, file, (document, path) => read(document, path, policy)),
+  );
+});

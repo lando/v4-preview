@@ -23,7 +23,11 @@ const alternate = {
 };
 const validInput: RecipeDecomposeInput = { producer: symfonyProducer, options: defaults, secrets: {} };
 const decomposer = symfonyDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const expected = {
   runtime: 4,

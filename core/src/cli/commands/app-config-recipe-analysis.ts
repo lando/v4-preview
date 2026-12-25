@@ -107,9 +107,6 @@ export const matchesRecipeExpression = (
   );
 };
 
-export const renderCurrentValue = (value: unknown): string =>
-  value === undefined ? "(absent)" : (JSON.stringify(value) ?? "null");
-
 export const generatedServiceNames = (rendered: unknown): ReadonlySet<string> => {
   const names = new Set<string>();
   for (const layer of [

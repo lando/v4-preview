@@ -42,7 +42,7 @@ test.each(["plain", "json"] as const)(
                   rendererMode: mode,
                   resultFormat: mode === "json" ? "json" : "text",
                   command: "config-warning-fixture",
-                  sourceEnv: {},
+                  hostEnv: {},
                   io,
                   resultSchema: Schema.Struct({ done: Schema.Boolean }),
                   formatError: ({ error }) => String(error),

@@ -1,3 +1,4 @@
+import type { StructuralRedactionNode } from "@lando/sdk/command-result";
 import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
   type ValidationIssue,
@@ -15,7 +16,7 @@ import {
 } from "./document.ts";
 import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
-import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
+import { SelectionReader, parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
@@ -54,6 +55,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
+    readonly policy?: StructuralRedactionNode;
   },
 ) {
   const parsedPath = parseConfigPath(input.key, input.file, "set");
@@ -124,7 +126,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         });
         return Result.succeed({
           key,
-          value: candidate.value,
+          value: (yield* SelectionReader)(candidate.next, path, input.policy),
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,

@@ -54,11 +54,13 @@ test("dispatch defect logs mask tokens discovered in the command result", async 
 });
 
 test.each([true, false])("projects the warning identically in both wire copies (ok=%j)", async (ok) => {
-  const escaped = `Q${"\\".repeat(3)}`;
+  // Stored with its escape spelled out, printed decoded.
+  const stored = String.raw`p\"qrs7`;
+  const printed = 'p"qrs7';
   const secret = "private-credential";
   const warning = {
     code: "FIXTURE_SECRET",
-    body: `Q${"\\".repeat(2)}u0041x`,
+    body: `${printed}Ax`,
     remediation: `Replace ${secret}.`,
     issues: [
       {
@@ -73,7 +75,7 @@ test.each([true, false])("projects the warning identically in both wire copies (
       password: "lando",
       passwordBackup: "hunter2",
       apiToken: "landolando",
-      [`Q${"\\".repeat(2)}u0074oken`]: "private-value",
+      [`${printed}token`]: "private-value",
       [secret]: secret,
       detail: "left[redacted]tail",
     },
@@ -95,7 +97,7 @@ test.each([true, false])("projects the warning identically in both wire copies (
         }),
     },
   };
-  const secrets = [escaped, "Ax", "do", secret, "]tail"];
+  const secrets = [stored, "Ax", "do", secret, "]tail"];
   const response = await Effect.runPromise(
     serve([entry], (client) => client.request("tools/call", { name: id }), { secrets }),
   );

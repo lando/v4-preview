@@ -357,7 +357,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
   ) {
     const batch = yield* CurrentBatch;
     const redaction = yield* Effect.serviceOption(RedactionService);
-    const scoped = { sourceEnv: (yield* CliInvocation).env };
+    const scoped = { hostEnv: (yield* CliInvocation).env };
     const redactor =
       redaction._tag === "Some"
         ? yield* redaction.value.forProfile("secrets", scoped)
