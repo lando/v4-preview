@@ -176,7 +176,7 @@ describe("event steps that name a file", () => {
           severity: "info",
           reason: "event-command",
           path: ["events", "post-start", 0],
-          message: expect.stringContaining(detail("one.sql")),
+          detail: expect.arrayContaining([expect.stringContaining(detail("one.sql"))]),
         }),
       ]);
       await trust();
@@ -331,7 +331,9 @@ describe("event steps that name an app folder", () => {
       expect(refusal(await start())).toEqual([
         expect.objectContaining({ detail: expect.arrayContaining([expect.stringContaining(detail)]) }),
       ]);
-      expect(await listed()).toEqual([expect.objectContaining({ message: expect.stringContaining(detail) })]);
+      expect(await listed()).toEqual([
+        expect.objectContaining({ detail: expect.arrayContaining([expect.stringContaining(detail)]) }),
+      ]);
       expect(await trust()).toMatchObject([
         { outside: [{ path: "source", leadsTo: { kind: "dangling", target: one } }] },
       ]);

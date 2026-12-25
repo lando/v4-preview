@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { type HostCodeDocument, loadedHostCode } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { projectHostCodeGrants } from "./host-code.ts";
-import { lintMessages } from "./masking.ts";
+import { lintApproval } from "./masking.ts";
 import { findOutsideFiles } from "./outside-files.ts";
 
 /**
@@ -34,25 +34,28 @@ export const lintProjectHostCode = Effect.fnUntraced(function* (
     pluginCommands: yield* installedPluginCommands,
   });
   const provenance = provenanceOf(landofile);
-  const located = grants.flatMap(({ items }) => items);
-  const messages = yield* lintMessages(located);
-  return located.map(({ kind, path }, index) =>
-    attributeLintIssue(
-      {
-        rule: "landofile.host-access",
-        severity: "info",
-        reason: kind,
-        path,
-        source: document.originAt?.(path) ??
-          (provenance && valueOriginAt(provenance.origins, path).source) ?? {
-            file,
-            layer: "canonical",
+  return yield* Effect.forEach(
+    grants.flatMap(({ items }) => items),
+    (item) =>
+      Effect.map(lintApproval(item), (approval) => {
+        const { kind, path } = item;
+        return attributeLintIssue(
+          {
+            rule: "landofile.host-access",
+            severity: "info",
+            reason: kind,
             path,
+            source: document.originAt?.(path) ??
+              (provenance && valueOriginAt(provenance.origins, path).source) ?? {
+                file,
+                layer: "canonical",
+                path,
+              },
+            ...approval,
           },
-        message: messages[index] ?? "",
-      },
-      "effective",
-      provenance?.documents ?? [],
-    ),
+          "effective",
+          provenance?.documents ?? [],
+        );
+      }),
   );
 });

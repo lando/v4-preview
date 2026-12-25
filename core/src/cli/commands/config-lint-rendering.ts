@@ -13,15 +13,12 @@ export const lintComponent =
   (component: string): string =>
     escapeDiagnosticText(redact(component));
 
-/** Only the text of an approval has lines of its own: any other message can quote a project's line break. */
+/** Every line of `detail` is masked by itself, so nothing hidden in one can take the next along. */
 export const lintMessage = (
   redact: RedactComponent,
-  { rule, message }: Pick<ConfigLintViolation, "rule" | "message">,
+  { message, detail = [] }: Pick<ConfigLintViolation, "message" | "detail">,
   indent = "",
-): string =>
-  (rule === "landofile.host-access" ? message.split("\n") : [message])
-    .map(lintComponent(redact))
-    .join(`\n${indent}`);
+): string => [message, ...detail.map((line) => `  ${line}`)].map(lintComponent(redact)).join(`\n${indent}`);
 
 const formatPath = (path: ConfigLintViolation["path"], text: (component: string) => string): string => {
   const formatted = formatValidationIssuePath(path);

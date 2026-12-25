@@ -51,9 +51,8 @@ export const itemsForDecision = (items: PendingItems) =>
   });
 
 /** Lint's words for something that `lando app:trust` or a yes would approve. */
-export const lintMessages = (items: readonly PendingApproval[]) =>
-  Effect.map(itemsForReport(items), (written) =>
-    written.map(({ detail }) =>
-      ["Lando asks before it does this on your computer:", ...detail.map((line) => `  ${line}`)].join("\n"),
-    ),
-  );
+export const lintApproval = (item: PendingApproval) =>
+  Effect.map(itemsForReport([item]), ([written]) => ({
+    message: "Lando asks before it does this on your computer:",
+    detail: written?.detail ?? [],
+  }));

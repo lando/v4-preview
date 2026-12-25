@@ -136,12 +136,20 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
   };
   const sites = eventStepHostSites(step, targets);
+  const own = eventStepSites(plan, event, leaf.authoredIndex).sites;
+  const authored = events[event]?.find(({ index }) => index === leaf.authoredIndex)?.step;
+  // The approval covers every round of a loop, so show them all when the text says what they are.
+  const whole =
+    authored !== undefined &&
+    eventStepHostSites(authored, targets, own).every(({ reach, kind }) => kind !== "step" || reach === "host")
+      ? authored
+      : step;
   const files = yield* coveredEventFiles({
     appRoot: String(plan.root),
     writable: Object.values(plan.services).flatMap(({ mounts }) =>
       mounts.flatMap((mount) => (mount.type === "bind" && !mount.readOnly ? [mount.source] : [])),
     ),
-    authored: events[event]?.find(({ index }) => index === leaf.authoredIndex)?.step,
+    authored,
     step,
     outsideFiles,
   });
@@ -172,7 +180,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
     files,
-    runs: reachedHostCode(step, targets, shownSitesForPlan(plan)),
+    runs: reachedHostCode(whole, targets, shownSitesForPlan(plan), whole === authored ? own : []),
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });

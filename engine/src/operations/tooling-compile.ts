@@ -1,4 +1,4 @@
-import { commandText } from "@lando/landofile/host-code-text";
+import { commandText, environmentLines, folderLine } from "@lando/landofile/host-code-text";
 import { resolveServiceRef } from "@lando/landofile/tooling-input";
 import {
   type NormalizedToolingStep,
@@ -352,10 +352,7 @@ const unapprovedTooling = Effect.fnUntraced(function* ({
   invocations,
 }: Pick<ExecuteToolingInput, "plan" | "tool" | "invocations">) {
   const report = yield* reportApprovals;
-  const commands = invocations
-    .filter(({ service }) => service === ":host")
-    .flatMap(resolveHostSteps)
-    .map((step) => commandText(step.kind === "shell" ? step.source : step.argv));
+  const hosted = invocations.filter(({ service }) => service === ":host");
   return yield* missingProjectApproval(
     plan.root,
     report([
@@ -365,7 +362,14 @@ const unapprovedTooling = Effect.fnUntraced(function* ({
         path: ["tooling", tool],
         describe: (text) => [
           `Run when you use \`lando ${text.quoted(tool)}\``,
-          ...commands.flatMap((command) => text.lines(command)),
+          ...hosted.flatMap((invocation) => [
+            ...resolveHostSteps(invocation).flatMap((step) => {
+              const words = step.argv.length === 0 ? "" : commandText(step.argv);
+              return text.lines(step.kind === "shell" ? `${step.source} ${words}`.trimEnd() : words);
+            }),
+            folderLine(text, invocation.cwd, "caller"),
+            ...environmentLines(text, invocation.env ?? {}),
+          ]),
         ],
       },
     ]),

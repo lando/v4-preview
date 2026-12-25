@@ -137,7 +137,7 @@ secrets:
   for (const [target, name, path] of declared)
     expect(linted).toContainEqual(
       expect.objectContaining({
-        message: expect.stringContaining(outside(target)),
+        detail: expect.arrayContaining([expect.stringContaining(outside(target))]),
         line: expect.any(Number),
         source: { file: file(name), layer: layers[name], path: [...path] },
       }),

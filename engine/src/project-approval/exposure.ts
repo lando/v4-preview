@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
+import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -41,7 +41,7 @@ import {
 } from "./exposure-facts.ts";
 import { readinessDetail } from "./exposure-text.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
-import { lintMessages, reportApprovals } from "./masking.ts";
+import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { ScratchForkApproval, reportAtSource } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
@@ -356,14 +356,13 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     ),
     Effect.orElseSucceed(() => []),
   );
-  const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message">) =>
+  const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message" | "detail">) =>
     attributeLintIssue(
       { rule: "landofile.host-access", severity: "info", ...finding },
       "effective",
       inventory.provenance.documents,
     );
   const approvals: ConfigLintViolation[] = [];
-  const messageFor = (item: PendingApproval) => Effect.map(lintMessages([item]), (texts) => texts.join());
   for (const { kind, path, source } of inventory.items) {
     if (path[0] === "tooling" || path[0] === "events") continue;
     const place = { reason: kind, path, source };
@@ -374,7 +373,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       case "readiness-command": {
         const at = { file: "file" in source ? (source.file ?? file) : file, path: source.path };
         const describe = configurationDetail(kind, path, inventory);
-        approvals.push(report({ ...place, message: yield* messageFor({ kind, ...at, describe }) }));
+        approvals.push(report({ ...place, ...(yield* lintApproval({ kind, ...at, describe })) }));
         break;
       }
       case "agent-sandbox":
@@ -384,13 +383,13 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     }
   }
   for (const mount of mounts) {
-    const message = yield* messageFor(mount);
+    const approval = yield* lintApproval(mount);
     const at = (path: Exposure["path"]) =>
       report({
         reason: mount.kind,
         path: mount.composedPath,
         source: { file: mount.file, layer: mount.layer, path },
-        message,
+        ...approval,
       });
     const finding = at(mount.path);
     // An entry of an inline list has no line of its own, so point at the list.
@@ -408,7 +407,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
         reason: "typescript",
         path: [],
         source: { file: source.file, layer: source.layer, path: [] },
-        message: yield* messageFor(typeScriptApproval(source.file)),
+        ...(yield* lintApproval(typeScriptApproval(source.file))),
       }),
     );
   }

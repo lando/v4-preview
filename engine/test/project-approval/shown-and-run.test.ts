@@ -66,6 +66,10 @@ interface Shown {
   folder: string | undefined;
   /** What the question sets, by the name it uses: `vars.x`, `flags.x`, `args.x`, or an environment name. */
   readonly values: Map<string, string | { readonly outputOf: string }>;
+  /** Added after the command: an input and the value it has by itself, if any. */
+  readonly added: { readonly name: string; readonly value: string | undefined; readonly isSwitch: boolean }[];
+  /** The step that runs this task. What it sets replaces the task's own values. */
+  step?: Shown;
 }
 
 const word = (text: string): string => (text.startsWith('"') ? JSON.parse(text) : text);
@@ -81,33 +85,67 @@ const folderOf = (text: string): string | undefined => {
 const read = (questions: readonly string[], byHand: readonly string[]): readonly Shown[] => {
   const found: Shown[] = [];
   let current: Shown | undefined;
-  let listing = false;
+  let listing: ((text: string) => void) | undefined;
+  const add = (text: string) => {
+    const entry = text.replace(/,? (?:unless you give another|if you give it)$/u, "");
+    const [, name = "", value] = /^([^=]+)(?:=(.*))?$/u.exec(entry) ?? [];
+    current?.added.push({
+      name: name.startsWith("--") ? `flags.${name.slice(2)}` : name,
+      value:
+        value === undefined
+          ? name.startsWith("--") && !text.endsWith("give it")
+            ? "true"
+            : undefined
+          : word(value),
+      // A switch is shown by its name alone.
+      isSwitch: value === undefined,
+    });
+  };
   const assign = (text: string) => {
     const output = /^(\S+) set to the output of ("(?:[^"\\]|\\.)*"|\S+?)(?:, which runs in .+)?$/u.exec(text);
     if (output?.[1] !== undefined && output[2] !== undefined)
       current?.values.set(output[1], { outputOf: word(output[2]) });
     else {
-      const [, name = "", value = ""] = /^([^=]+)=(.*?)(?: unless you give another)?$/u.exec(text) ?? [];
+      const [, name = "", value = ""] =
+        /^([^=]+)=(.*?)(?: unless you give another|, in place of any other value)?$/u.exec(text) ?? [];
       current?.values.set(word(name), word(value));
     }
   };
   for (const line of questions.flatMap((question) => question.split("\n"))) {
     if (/^ {2}\S|^ {4}(?:.* runs:|A step runs .*:)$/u.test(line)) {
-      current = { headline: line.trim(), command: [], folder: undefined, values: new Map() };
+      const headline = line.trim();
+      const task = /^(?:The task|To set \S+, the task) (.+) runs:$/u.exec(headline)?.[1];
+      const step = found.findLast(({ headline: by, command }) =>
+        [by, ...command].some((text) =>
+          text.split(/[\s,]+/u).some((name) => name === task || name === `app:${task}`),
+        ),
+      );
+      current = {
+        headline,
+        command: [],
+        folder: undefined,
+        values: new Map(),
+        added: [],
+        ...(task === undefined || step === undefined ? {} : { step: step.step ?? step }),
+      };
       found.push(current);
-      listing = false;
+      listing = undefined;
     } else if (line.startsWith("      ")) {
-      if (listing) assign(line.slice(6));
+      if (listing) listing(line.slice(6));
       else current?.command.push(line.slice(6));
     } else if (line.startsWith("    in ")) {
       if (current !== undefined) current.folder = folderOf(line.slice(7));
-    } else if (/^ {4}with these values.*:$/u.test(line)) listing = true;
+    } else if (/^ {4}with these values.*:$/u.test(line)) listing = assign;
+    else if (/^ {4}with these added to the end.*:$/u.test(line)) listing = add;
+    else if (/^ {4}with .* added to the end/u.test(line)) add(line.slice(9).replace(" added to the end", ""));
+    else if (line.startsWith("    once for each of: ")) current?.command.push(line.slice(4));
     else if (line.startsWith("    with ")) assign(line.slice(9));
   }
-  return found.filter(({ headline, folder }) => {
+  return found.filter(({ headline, folder, step }) => {
     // A yes to a step also covers running its tasks by hand, which only happens to those in `byHand`.
     const task = /^Run when you use `lando (.+?)`/u.exec(headline)?.[1];
     // A step that names a command or a task has no folder of its own.
+    if (step?.values.has(/^To set (\S+), /u.exec(headline)?.[1] ?? "")) return false;
     return folder !== undefined && (task === undefined || byHand.includes(task));
   });
 };
@@ -128,7 +166,9 @@ const asRead = async (shown: Shown, all: readonly Shown[]): Promise<string> => {
   const fill = async (text: string): Promise<string> => {
     let filled = text;
     for (const [expression, name = ""] of text.matchAll(/\{\{ ([\w.]+) \}\}/gu)) {
-      const value = name.startsWith("env.") ? process.env[name.slice(4)] : shown.values.get(name);
+      const value = name.startsWith("env.")
+        ? process.env[name.slice(4)]
+        : (shown.step?.values.get(name) ?? shown.values.get(name));
       if (value === undefined) throw new Error(`The question never says what ${name} is.`);
       const known =
         typeof value === "string" ? await fill(value) : await asRead(outputs(value.outputOf), all);
@@ -140,7 +180,19 @@ const asRead = async (shown: Shown, all: readonly Shown[]): Promise<string> => {
   for (const [name, value] of shown.values)
     if (!/^(?:vars|flags|args)\./u.test(name) && typeof value === "string") env[name] = await fill(value);
   if (shown.folder === undefined) throw new Error("The question names no folder.");
-  return await shell(await fill(shown.command.join("\n")), shown.folder, env);
+  const added = await Promise.all(
+    shown.added.map(async ({ name, value, isSwitch }) => {
+      const given = shown.step?.values.get(name) ?? value;
+      if (typeof given !== "string") return [];
+      const text = await fill(given);
+      const flag = name.startsWith("flags.") ? `--${name.slice(6)}` : undefined;
+      if (flag === undefined) return [text];
+      if (isSwitch && text === "false") return [];
+      return [isSwitch && text === "true" ? flag : `${flag}=${text}`];
+    }),
+  );
+  const words = added.flat().map((text) => ` '${text.replaceAll("'", `'\\''`)}'`);
+  return await shell((await fill(shown.command.join("\n"))) + words.join(""), shown.folder, env);
 };
 
 const trace = async () => {
@@ -184,6 +236,8 @@ tooling:
       target: prod
       token:
         sh: echo token-command >> LOG
+      constructor:
+        sh: echo own-command >> LOG
     cmd: echo {{ vars.target }} {{ vars.token }} $PWD >> LOG
   go:
     ${host}
@@ -278,6 +332,116 @@ events:
     cmd: [sh, -c, 'echo "$\${SHOWN_ENV}" >> LOG']
 `,
     ["mine", "words", "braces"],
+  ],
+  [
+    "inputs that nothing reads, which end up behind the last command",
+    `tooling:
+  suite:
+    ${host}
+    args:
+      suite:
+        default: echo suite "$PWD" >> LOG
+    cmd: sh -c
+  several:
+    ${host}
+    flags:
+      region:
+        default: eu
+      force:
+        boolean: true
+        default: true
+      quiet:
+        boolean: true
+      words:
+        default: true
+      read:
+        default: here
+    args:
+      name:
+        default: it's  me
+      last:
+        description: The last word
+    cmds:
+      - echo first {{ flags.read }} >> LOG
+      - sh -c 'printf "<%s>" "$@" >> LOG; echo >> LOG' sh
+events:
+  post-start:
+    - command: app:suite
+      args:
+        suite: echo given "$PWD" >> LOG
+    - command: app:several
+      flags:
+        force: false
+        quiet: true
+        region: us
+      args:
+        name: x y
+        last: z
+`,
+    ["suite", "several"],
+  ],
+  [
+    "a loop over commands, one of which has a hook that gives its own values",
+    `tooling:
+  aa:
+    ${host}
+    flags:
+      v:
+        default: safe
+    cmd: echo aa {{ flags.v }} >> LOG
+  bb:
+    ${host}
+    flags:
+      v:
+        default: safe
+    cmd: echo bb {{ flags.v }} >> LOG
+  cc:
+    ${host}
+    flags:
+      v:
+        default: safe
+    cmd: echo cc {{ flags.v }} >> LOG
+events:
+  pre-aa:
+    - command: app:cc
+      flags:
+        v: hook
+  post-start:
+    - for: [app:aa, app:bb]
+      command: "{{ item }}"
+      flags:
+        v: given
+`,
+    [],
+  ],
+  [
+    "the root folder",
+    `tooling:
+  slash:
+    ${host}
+    dir: /
+    cmd: echo one "$PWD" >> LOG
+  slashes:
+    ${host}
+    dir: //
+    cmd: echo two "$PWD" >> LOG
+  dot:
+    ${host}
+    dir: ./
+    cmd: echo three "$PWD" >> LOG
+`,
+    ["slash", "slashes", "dot"],
+  ],
+  [
+    "a trim that goes on behind a comment",
+    `tooling:
+  trim:
+    ${host}
+    vars:
+      x: hey
+    cmd: "echo {{ vars.x -}}{{# note #}}\\n  {{ app.name }} >> LOG"
+`,
+    ["trim"],
   ],
   [
     "a condition that is always true, and several lines",

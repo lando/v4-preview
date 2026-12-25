@@ -56,17 +56,10 @@ export const mountDetail = (
 
 type SecretGrant = readonly [service: string, grant: SecretFilePlan | BuildSecretPlan];
 
-/** Who may read it in the container is said only when it isn't the usual owner and mode. */
-const secretGrant = (text: ApprovalText, subject: string, { uid, gid, mode, ...grant }: SecretGrant[1]) => {
-  const access = [
-    ...(uid ? [`user ${uid}`] : []),
-    ...(gid ? [`group ${gid}`] : []),
-    ...(mode === undefined || mode === 0o444 ? [] : [`mode ${mode.toString(8).padStart(4, "0")}`]),
-  ];
-  return `  ${subject} sees it as ${
+const secretGrant = (text: ApprovalText, subject: string, grant: SecretGrant[1]) =>
+  `  ${subject} sees it as ${
     "target" in grant ? text.quoted(grant.target) : `${text.quoted(grant.id)} while its image is built`
-  }${access.length === 0 ? "" : ` (${access.join(", ")})`}.`;
-};
+  }.`;
 
 export const secretFileDetail = (
   text: ApprovalText,

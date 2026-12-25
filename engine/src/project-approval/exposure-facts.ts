@@ -1,7 +1,7 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { dirname, posix, relative, resolve } from "node:path";
 import type { ApprovalText, PendingApproval } from "@lando/landofile/approval-text";
-import { compileShownSites } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, compileShownSites, sitesUnder } from "@lando/landofile/compiled-sites";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
@@ -31,6 +31,7 @@ import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { compileSecretFiles } from "../planner/authored-secret-files.ts";
 import { derivedServiceSource } from "../planner/derived-source.ts";
+import { loadedScopeContext } from "../planner/landofile-scopes.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -340,7 +341,15 @@ export const sourceStaysInProject = (root: string, source: unknown) =>
 export const bindStaysInProject = (root: string, document: unknown, item: ProjectHostItem) =>
   sourceStaysInProject(root, authoredBindSource(document, item));
 
-export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
+/**
+ * What a plan runs with holds the user's own environment values. `written` gives the sites that show them
+ * as the project wrote them.
+ */
+export const effectiveComposeSecurity = (
+  plan: AppPlanBase,
+  file: string,
+  written: (path: ValidationIssuePath) => InvocationProgram = () => [],
+): readonly Exposure[] => {
   const compose = Object.fromEntries(
     Object.entries(plan.services).flatMap(([name, service]) =>
       isPlainRecord(service.extensions.compose) ? [[name, service.extensions.compose]] : [],
@@ -372,7 +381,7 @@ export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): reado
             coveredFile: file,
             scope: `effective-compose-security:${JSON.stringify(path)}`,
             content: [atPath(document, path)],
-            describe: (text) => containerSecurityDetail(text, path, atPath(document, path), []),
+            describe: (text) => containerSecurityDetail(text, path, atPath(document, path), written(path)),
             ...(status === "unresolved" ? { unresolved: true as const } : {}),
           },
         ]
@@ -419,8 +428,10 @@ export const projectInventory = (input: ExposureInput, file: string) => {
       },
     },
   });
-  const sites = compileShownSites(provenance.environmentSites ?? [], {});
-  return { items: inventory.items, provenance, document, ssh, gpg, sites };
+  const context = loadedScopeContext(input.landofile, input);
+  const environmentSites = compileShownSites(provenance.environmentSites ?? [], context);
+  const sites = [...compileShownSites(input.landofile.pendingSites, context), ...environmentSites];
+  return { items: inventory.items, provenance, document, ssh, gpg, sites, environmentSites };
 };
 
 /**
@@ -447,7 +458,12 @@ const serviceNames = (services: readonly { readonly name: string }[] | undefined
 export const configurationDetail = (
   kind: "container-security" | "router-bind" | "agent-forwarding" | "readiness-command",
   path: ValidationIssuePath,
-  { document, ssh, gpg, sites }: Omit<ReturnType<typeof projectInventory>, "items" | "provenance">,
+  {
+    document,
+    ssh,
+    gpg,
+    sites,
+  }: Pick<ReturnType<typeof projectInventory>, "document" | "ssh" | "gpg" | "sites">,
   plan?: AppPlanBase,
 ): PendingApproval["describe"] => {
   const value = atPath(document, path);
@@ -515,7 +531,18 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
     return generatedGlobalService(input.landofile, path[1])?.file !== file;
   });
   if (input.plan === undefined || input.agent !== undefined) return requiresApproval;
-  const materialized = effectiveComposeSecurity(input.plan, file).filter((exposure) => {
+  /** A service that copies another one is written where the original is. */
+  const written = (path: ValidationIssuePath): InvocationProgram => {
+    const [section = "", name, ...setting] = path;
+    const source = copiedService(input, String(name));
+    const from =
+      source === undefined || atPath(document, path) !== undefined ? path : [section, source, ...setting];
+    return sitesUnder(inventory.environmentSites, from).map((site) => ({
+      ...site,
+      path: [...path, ...site.path],
+    }));
+  };
+  const materialized = effectiveComposeSecurity(input.plan, file, written).filter((exposure) => {
     const [section, name, ...setting] = exposure.path;
     const reviewed = [name, copiedService(input, String(name))];
     return !reviewed.some((service) => {
@@ -554,7 +581,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         scope: `readiness-command-effective:${JSON.stringify(path)}`,
         ...(!authoredHostProbe ? { unresolved: true as const } : {}),
         content: [probe.executionTarget, probe.command],
-        describe: (text: ApprovalText) => readinessDetail(text, name, probe.command),
+        describe: (text: ApprovalText) => readinessDetail(text, name, probe.command, path, written(path)),
       },
     ];
   });

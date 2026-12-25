@@ -35,7 +35,7 @@ export interface ApprovalMask {
 }
 
 /** A reference names a secret or a variable and holds no value. */
-const isReference = (value: string) => /^(?:\$\{[^}]*\}|\{\{[^"]*\}\})$/u.test(value);
+const isReference = (value: string) => /^(?:\$\{[^}]*\}|\{\{(?:(?!\}\})[^"])*\}\})$/u.test(value);
 
 /** Hides known secret values and everything that looks like one, for text that leaves the terminal. */
 export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactString">): ApprovalMask => ({

@@ -7,17 +7,18 @@ import {
   type ValidationIssuePath,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import type { ApprovalDetail, ApprovalText } from "./approval-text.ts";
 import {
   type EventHostTargets,
   type ToolingHostSite,
   eventStepHostSites,
-  isTemplated,
   toolingHostSites,
 } from "./host-code.ts";
 import { knownTemplateSource } from "./invocation-captures.ts";
 import { type InvocationProgram, sitesUnder } from "./invocation-sites.ts";
+import { inspectToolingInput } from "./tooling-input-normalize.ts";
+import { consumedToolingInputs } from "./tooling-invocation-input.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
 
 type Lines = readonly string[];
@@ -91,12 +92,13 @@ type StartFolder = "caller" | "app";
 
 export const folderLine = (text: ApprovalText, dir: string | undefined, start: StartFolder): string => {
   const from = start === "app" ? "the app's folder" : "the folder you run Lando from";
-  if (dir === undefined || /^\.?\/*$/u.test(dir)) return `  in ${from}`;
-  if (isAbsolute(dir)) return `  in ${text.quoted(dir)}`;
-  return isTemplated(dir) || dir.split(/[\\/]/u).includes("..")
-    ? `  in ${text.quoted(dir)}, starting from ${from}`
-    : `  in ${text.quoted(dir)}, inside ${from}`;
+  if (dir === undefined || /^(?:\.\/*)?$/u.test(dir)) return `  in ${from}`;
+  return isAbsolute(dir) ? `  in ${text.quoted(dir)}` : `  in ${text.quoted(dir)}, starting from ${from}`;
 };
+
+/** The environment a command gets, with each secret as a reference. */
+export const environmentLines = (text: ApprovalText, env: Readonly<Record<string, unknown>>): Lines =>
+  listed(Object.entries(env).map(([name, value]) => text.assigned(name, written(filled(value, [], [])))));
 
 /** Only an expression that a run decides needs a line; every other listed command runs on this computer. */
 const placeLines = (text: ApprovalText, service: string | undefined): Lines =>
@@ -104,36 +106,21 @@ const placeLines = (text: ApprovalText, service: string | undefined): Lines =>
     ? []
     : [`  on this computer or in a service, whichever this gives: ${text.quoted(service)}`];
 
-/** What an event step gives the task or command it names, in place of the task's own values. */
-interface StepInputs {
-  readonly vars: Values;
-  readonly flags: Values;
-  readonly args: Values;
-}
-
-const stepInputs = (step: EventStep, sites: InvocationProgram): StepInputs => {
-  const { values } = fieldsOf(step, sites);
-  return { vars: values("vars"), flags: values("flags"), args: values("args") };
-};
-
-const assignments = (text: ApprovalText, values: Values, scope = ""): Lines =>
-  Object.entries(values).map(([name, value]) => text.assigned(`${scope}${name}`, value));
+const INPUTS = ["vars", "flags", "args"] as const;
 
 /**
- * Every variable and default the project declares, for a command that reads any of them. `given` replaces
- * them in an event; whoever runs a task by hand can give another flag or argument.
+ * Every variable the project declares and every default the task reads, for a command that reads any
+ * input. Whoever runs the task can give another flag or argument.
  */
 const inputLines = (
   text: ApprovalText,
   task: ToolingTaskShape,
   sites: InvocationProgram,
-  given: StepInputs | undefined,
+  read: ReturnType<typeof consumedToolingInputs>,
 ): Lines => {
-  const vars = Object.entries({ ...task.vars, ...given?.vars }).map(([name, value]) => {
+  const vars = Object.entries(task.vars ?? {}).map(([name, value]) => {
     const label = `vars.${name}`;
-    const replaced = given?.vars[name];
-    if (replaced !== undefined || typeof value !== "object")
-      return text.assigned(label, replaced ?? written(filled(value, ["vars", name], sites)));
+    if (typeof value !== "object") return text.assigned(label, written(filled(value, ["vars", name], sites)));
     const service =
       fieldsOf(value, sites, ["vars", name]).text("service") ?? fieldsOf(task, sites).text("service");
     const place =
@@ -145,30 +132,52 @@ const inputLines = (
     return `${text.quoted(label)} set to the output of ${text.quoted(commandText(value.sh, ["vars", name, "sh"], sites))}${place}`;
   });
   const defaults = (["flags", "args"] as const).flatMap((scope) =>
-    Object.entries(task[scope] ?? {}).flatMap(([name, { default: fallback }]) => {
-      const value =
-        given?.[scope][name] ??
-        (fallback === undefined ? undefined : written(filled(fallback, [scope, name, "default"], sites)));
-      return value === undefined ? [] : [text.assigned(`${scope}.${name}`, value)];
-    }),
+    Object.entries(task[scope] ?? {}).flatMap(([name, { default: value }]) =>
+      value === undefined || !read[scope].has(name)
+        ? []
+        : [text.assigned(`${scope}.${name}`, written(filled(value, [scope, name, "default"], sites)))],
+    ),
   );
-  return given === undefined
-    ? [...listed(vars), ...listed(defaults, " unless you give another")]
-    : listed([...vars, ...defaults]);
+  return [...listed(vars), ...listed(defaults, " unless you give another")];
 };
 
-/** How a task gets to run: by hand, or from an event step that can give it values. */
-interface TaskRun {
-  readonly start: StartFolder;
-  readonly given?: StepInputs;
-}
+/** The declared inputs that nothing reads, which `lowerToolingInput` adds to the last command. */
+const addedLines = (
+  text: ApprovalText,
+  task: ToolingTaskShape,
+  sites: InvocationProgram,
+  read: ReturnType<typeof consumedToolingInputs>,
+): Lines => {
+  const inputs = Result.getOrUndefined(inspectToolingInput(task));
+  const entry = (label: string, value: unknown, path: ValidationIssuePath, isSwitch = false) => {
+    if (value === undefined || (isSwitch && value === false)) return [text.quoted(label), ", if you give it"];
+    const shown = isSwitch ? text.quoted(label) : text.assigned(label, written(filled(value, path, sites)));
+    return [shown, ", unless you give another"];
+  };
+  const added = [
+    ...(inputs?.flags ?? [])
+      .filter(({ name }) => !read.flags.has(name))
+      .map(({ name, boolean }) =>
+        entry(`--${name}`, task.flags?.[name]?.default, ["flags", name, "default"], boolean),
+      ),
+    ...(inputs?.args ?? [])
+      .filter(({ name }) => !read.args.has(name))
+      .map(({ name }) => entry(`args.${name}`, task.args?.[name]?.default, ["args", name, "default"])),
+  ];
+  const [only] = added;
+  return added.length === 1 && only !== undefined
+    ? [`  with ${only.join(" added to the end")}`]
+    : added.length === 0
+      ? []
+      : ["  with these added to the end, in this order:", ...added.map((words) => `    ${words.join("")}`)];
+};
 
 const toolingSiteLines = (
   text: ApprovalText,
   task: ToolingTaskShape,
   site: Pick<ToolingHostSite, "command" | "kind" | "path">,
   sites: InvocationProgram,
-  { start, given }: TaskRun,
+  start: StartFolder,
 ): Lines => {
   const command = commandText(valueAtPath(task, site.command), site.command, sites);
   const step = fieldsOf(valueAtPath(task, site.path), sites, site.path);
@@ -180,12 +189,15 @@ const toolingSiteLines = (
   const dir = step.text("dir") ?? (inherits ? whole.text("dir") : undefined);
   const env = { ...(isVar ? {} : whole.values("env")), ...step.values("env") };
   const service = step.text("service") ?? whole.text("service");
+  const read = consumedToolingInputs(task, sites);
+  const isLast = !isVar && (task.cmds === undefined || site.path[1] === task.cmds.length - 1);
   const readsInputs = /\b(?:vars|flags|args)\b/u.test(JSON.stringify([command, dir, env, service]));
   return [
     ...text.lines(command),
     folderLine(text, dir, start),
-    ...listed(assignments(text, env)),
-    ...(readsInputs ? inputLines(text, task, sites, given) : []),
+    ...environmentLines(text, env),
+    ...(readsInputs ? inputLines(text, task, sites, read) : []),
+    ...(isLast ? addedLines(text, task, sites, read) : []),
     ...placeLines(text, service),
   ];
 };
@@ -201,7 +213,7 @@ export const toolingSiteDetail = (
   `Run when you use \`lando ${text.quoted(name)}\`${
     site.kind === "tooling-var" ? `, to set ${text.quoted(formatValidationIssuePath(site.path))}` : ""
   }`,
-  ...toolingSiteLines(text, task, site, sites, { start: "caller" }),
+  ...toolingSiteLines(text, task, site, sites, "caller"),
 ];
 
 const declaration = (text: ApprovalText, entry: unknown): Lines =>
@@ -267,29 +279,26 @@ const conditionLines = (
   ];
 };
 
-/** What the step itself runs. `inTask` means the task it reaches lists the step's values already. */
+/** What the step itself runs. */
 const stepLines = (
   text: ApprovalText,
   step: EventStep,
   sites: InvocationProgram,
   start: StartFolder,
-  inTask: boolean,
 ): Lines => {
   if (typeof step === "string") return text.lines(commandText(step, [], sites));
   const field = stepField(step);
   const { read, text: at, values } = fieldsOf(step, sites);
   if (field === "task" || field === "command") {
-    const given = stepInputs(step, sites);
     const raw = read("raw");
+    // A command that can't be a task has no values of the project's to replace.
+    const replaces = field === "task" || !/^(?!app:)[\w:-]+$/u.test(at(field) ?? "");
+    const given = INPUTS.flatMap((scope) =>
+      Object.entries(values(scope)).map(([name, value]) => text.assigned(`${scope}.${name}`, value)),
+    );
     return [
       ...(field === "command" ? text.lines(at(field) ?? "") : []),
-      ...(inTask
-        ? []
-        : listed(
-            (["vars", "flags", "args"] as const).flatMap((scope) =>
-              assignments(text, given[scope], `${scope}.`),
-            ),
-          )),
+      ...listed(given, replaces ? `, in place of any other value${given.length < 2 ? "" : "s"}` : ""),
       ...(Array.isArray(raw) && raw.length > 0
         ? [`  with these extra arguments: ${raw.map((word) => text.quoted(written(word))).join(" ")}`]
         : []),
@@ -299,7 +308,7 @@ const stepLines = (
   return [
     ...text.lines(commandText(Reflect.get(step, field), [field], sites)),
     folderLine(text, at("dir"), start),
-    ...listed(assignments(text, values("env"))),
+    ...environmentLines(text, values("env")),
     ...conditionLines(text, step, sites),
     ...placeLines(text, at("service")),
   ];
@@ -310,73 +319,71 @@ const taskLines = (
   name: string,
   task: ToolingTaskShape,
   sites: InvocationProgram,
-  run: TaskRun,
-): readonly Lines[] =>
-  // A variable's command runs before the task's own, unless the step gives the variable a value.
-  toolingHostSites(task)
-    .filter(({ kind, path }) => kind !== "tooling-var" || run.given?.vars[String(path[1])] === undefined)
+  start: StartFolder,
+): Lines =>
+  // A variable's command runs before the task's own.
+  [...toolingHostSites(task)]
     .sort((left, right) => Number(right.kind === "tooling-var") - Number(left.kind === "tooling-var"))
-    .map((site) => [
+    .flatMap((site) => [
       site.kind === "tooling-var"
         ? `  To set ${text.quoted(formatValidationIssuePath(site.path))}, the task ${text.quoted(name)} runs:`
         : `  The task ${text.quoted(name)} runs:`,
-      ...toolingSiteLines(text, task, site, sites, run),
+      ...toolingSiteLines(text, task, site, sites, start),
     ]);
 
-/** Everything a `task:` or `command:` step makes run on this computer, which can have been approved before. */
-export interface ReachedText {
-  /** The step names a task that is listed here, along with the values the step gives it. */
-  readonly inTask: boolean;
-  readonly lines: (text: ApprovalText, given: StepInputs) => Lines;
-}
+/** What a step does, for the line above its details. */
+const stepHeadline = (text: ApprovalText, step: EventStep, sites: InvocationProgram, when: string) => {
+  const field = typeof step === "string" ? undefined : stepField(step);
+  return field === "task"
+    ? `the task ${text.quoted(fieldsOf(step, sites).text("task") ?? "")} ${when}`
+    : field === "command"
+      ? `this Lando command ${when}`
+      : when;
+};
 
+/** Writes everything a `task:` or `command:` step makes run on this computer, approved before or not. */
+export type ReachedText = (text: ApprovalText) => Lines;
+
+/**
+ * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `own`
+ * are the sites of the step itself, relative to it.
+ */
 export const reachedHostCode = (
   step: Parameters<typeof eventStepHostSites>[0],
   targets: EventHostTargets,
   sites: InvocationProgram,
   own: InvocationProgram = [],
 ): ReachedText => {
-  const reached = eventStepHostSites(step, targets, own);
   const start =
     typeof step !== "string" && "command" in step && step.command !== undefined ? "app" : "caller";
-  return {
-    inTask: reached[0]?.kind === "task",
-    lines: (text, given) => {
-      // A hook's own sites follow it, so its values go to the tasks after it.
-      let inputs = given;
-      return reached.flatMap((site, index): Lines => {
-        switch (site.kind) {
-          case "step":
-          case "file":
-            return [];
-          case "script":
-            return [
-              `  It runs the script behind \`lando ${text.quoted(site.id.replace(/^app:/u, ""))}\` in .lando/scripts.`,
-              "  A change to that script asks again.",
-            ];
-          case "task": {
-            const task = targets.tasks[site.name];
-            return task === undefined
-              ? []
-              : taskLines(text, site.name, task, sitesUnder(sites, ["tooling", site.name]), {
-                  start,
-                  given: inputs,
-                }).flat();
-          }
-          case "event": {
-            const own = sitesUnder(sites, ["events", site.event, site.index]);
-            inputs = stepInputs(site.step, own);
-            return [
-              `  A step runs ${phase(text, site.event)}:`,
-              ...stepLines(text, site.step, own, start, reached[index + 1]?.kind === "task"),
-            ];
-          }
-          default:
-            return site satisfies never;
+  return (text) =>
+    eventStepHostSites(step, targets, own).flatMap((site): Lines => {
+      switch (site.kind) {
+        case "step":
+        case "file":
+          return [];
+        case "script":
+          return [
+            `  It runs the script behind \`lando ${text.quoted(site.id.replace(/^app:/u, ""))}\` in .lando/scripts.`,
+            "  A change to that script asks again.",
+          ];
+        case "task": {
+          const task = targets.tasks[site.name];
+          return task === undefined
+            ? []
+            : taskLines(text, site.name, task, sitesUnder(sites, ["tooling", site.name]), start);
         }
-      });
-    },
-  };
+        case "event": {
+          const hook = sitesUnder(sites, ["events", site.event, site.index]);
+          return [
+            `  A step runs ${stepHeadline(text, site.step, hook, phase(text, site.event))}:`,
+            ...stepLines(text, site.step, hook, start),
+          ];
+        }
+        default:
+          return site satisfies never;
+      }
+    });
 };
 
 export const eventStepDetail = (
@@ -386,22 +393,12 @@ export const eventStepDetail = (
   sites: InvocationProgram,
   outside: Lines,
   reached: ReachedText | undefined,
-): ApprovalDetail => {
-  const field = typeof step === "string" ? undefined : stepField(step);
-  const when = phase(text, event);
-  const headline =
-    field === "task"
-      ? `Run the task ${text.quoted(fieldsOf(step, sites).text("task") ?? "")} ${when}`
-      : field === "command"
-        ? `Run this Lando command ${when}`
-        : `Run ${when}`;
-  return [
-    headline,
-    ...stepLines(text, step, sites, "caller", reached?.inTask === true),
-    ...outside,
-    ...(reached?.lines(text, stepInputs(step, sites)) ?? []),
-  ];
-};
+): ApprovalDetail => [
+  `Run ${stepHeadline(text, step, sites, phase(text, event))}`,
+  ...stepLines(text, step, sites, "caller"),
+  ...outside,
+  ...(reached?.(text) ?? []),
+];
 
 /** An event step that is not a valid one, shown as it is written. */
 export const eventEntryDetail = (text: ApprovalText, event: string, entry: unknown): ApprovalDetail => [

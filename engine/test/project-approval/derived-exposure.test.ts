@@ -432,7 +432,9 @@ secrets:
   };
 
   shows(await asked(plan.services));
-  shows((await findings()).map(({ path, message }) => ({ setting: path.join("."), detail: message })));
+  shows(
+    (await findings()).map(({ path, detail }) => ({ setting: path.join("."), detail: detail?.join("\n") })),
+  );
 
   const approved = await trust();
   shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail: detail.join("\n") })));
