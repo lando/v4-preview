@@ -393,7 +393,7 @@ test("measures a volume as if the copy a killed move left in it were already gon
                 `${df}${command[2]}`,
                 ...command.slice(3),
               ]);
-              return { exitCode, stdout: stdout.toString(), stderr: "" };
+              return { exitCode: exitCode ?? 1, stdout: stdout.toString(), stderr: "" };
             }),
         },
       }),
