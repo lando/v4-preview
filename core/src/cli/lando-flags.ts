@@ -100,7 +100,8 @@ export const LANDO_FLAGS = [
     spelling: "--trust-project",
     arity: "none",
     role: "selection",
-    summary: "Approve the host code, mounts, settings, and Git credentials this command uses without asking, and save that, except for forks.",
+    summary:
+      "Approve the host code, mounts, settings, and Git credentials this command uses, and save that except for forks.",
   },
   {
     spelling: "--trace",
