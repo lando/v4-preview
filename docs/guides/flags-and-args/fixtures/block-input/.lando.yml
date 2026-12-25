@@ -19,6 +19,12 @@ tooling:
       cat <<EOF
       a note
       EOF
+  where:
+    service: app
+    cmd: (cd /tmp && pwd)
+  started:
+    service: app
+    cmd: cat /tmp/started
   host-say:
     service: ":host"
     args:
@@ -35,3 +41,7 @@ tooling:
       if true; then
         echo ran
       fi
+events:
+  post-start:
+    - cmd: if true; then echo ready > /tmp/started; fi
+      service: app
