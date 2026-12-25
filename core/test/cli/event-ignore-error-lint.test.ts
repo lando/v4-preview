@@ -50,6 +50,18 @@ const rows = [
   { reason: "disabled-task", step: { task: "app:parked" }, says: "disabled", hidden: true },
   { reason: "disabled-task", step: { lando: "app:off" }, says: "disabled", hidden: true },
   { reason: "disabled-task", step: { lando: "app:parked" }, says: "disabled", hidden: true },
+  {
+    reason: "disabled-task",
+    step: { lando: "app:off", flags: { level: "short" } },
+    says: "disabled",
+    hidden: true,
+  },
+  {
+    reason: "disabled-task",
+    step: { lando: "app:gone", flags: { level: "short" } },
+    says: "disabled",
+    hidden: true,
+  },
   { reason: "unknown-command", step: { lando: "app:nosuch" }, says: "Unknown canonical", hidden: false },
   {
     reason: "unknown-command",
@@ -71,6 +83,138 @@ const rows = [
   },
   { reason: "refused-command", step: { lando: "app:start" }, says: "reentered", hidden: false },
   { reason: "refused-command", step: { lando: "app:start", ...LATE }, says: "reentered", hidden: false },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:cache:refresh", flags: { nope: true } },
+    says: "Unknown flag nope",
+    hidden: false,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:cache:refresh", flags: { nope: true }, ...LATE },
+    says: "Unknown flag nope",
+    hidden: true,
+  },
+  {
+    reason: "missing-input",
+    step: { lando: "meta:recipes:describe" },
+    says: "Missing required argument ref",
+    hidden: false,
+  },
+  {
+    reason: "input-type",
+    step: { lando: "apps:list", flags: { status: "active" } },
+    says: "must be an array",
+    hidden: false,
+  },
+  {
+    reason: "input-option",
+    step: { lando: "apps:list", flags: { status: ["actve"] } },
+    says: "status takes one of",
+    hidden: false,
+  },
+  {
+    reason: "raw-input",
+    step: { lando: "apps:list", raw: ["extra"] },
+    says: "does not accept raw arguments",
+    hidden: false,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:good", flags: { nope: true } },
+    says: "Unknown flag nope",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:good", args: { nope: "x" } },
+    says: "Unknown argument nope",
+    hidden: true,
+  },
+  {
+    reason: "missing-input",
+    step: { lando: "app:deploy", flags: { env: "prod" } },
+    at: "args.target",
+    says: "Provide target.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { lando: "app:deploy", args: { target: "a" }, flags: { env: 3 } },
+    at: "flags.env",
+    says: "Pass a string for env.",
+    hidden: true,
+  },
+  {
+    reason: "input-option",
+    step: { lando: "app:deploy", args: { target: "a" }, flags: { env: "prd" } },
+    at: "flags.env",
+    says: "env takes one of: dev, prod.",
+    hidden: true,
+  },
+  {
+    reason: "raw-input",
+    step: { lando: "app:deploy", raw: ["extra"] },
+    at: "raw",
+    says: "raw argument tail",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:deploy", flags: { target: "x" } },
+    at: "flags.target",
+    says: "Remove target, or use one of: env, force.",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:deploy", args: { env: "dev" } },
+    at: "args.env",
+    says: "Remove env, or use one of: target.",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { lando: "app:good", flags: { yes: true } },
+    at: "flags.yes",
+    says: "Remove yes. lando good takes no flags.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { lando: "app:deploy", args: { target: "a" }, flags: { force: "yes" } },
+    at: "flags.force",
+    says: "Pass true or false for force.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { lando: "app:wipe", flags: { yes: "yes" } },
+    at: "flags.yes",
+    says: "Pass true or false for yes.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { lando: "app:destroy", flags: { yes: "yes" } },
+    at: "flags.yes",
+    says: "Pass true or false for yes.",
+    hidden: false,
+  },
+  {
+    reason: "missing-input",
+    step: { lando: "app:pick" },
+    at: "flags.svc",
+    says: "Pass the name of a service in this app for svc.",
+    hidden: true,
+  },
+  {
+    reason: "missing-input",
+    step: { lando: "app:pickvar" },
+    at: "flags.svc",
+    says: "Pass the name of a service in this app for svc.",
+    hidden: true,
+  },
   { reason: "needs-yes", step: { task: "wipe" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { task: "clean" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { lando: "app:wipe" }, says: "does not approve", hidden: false },
@@ -88,7 +232,19 @@ const withApp = async <A>(step: object, use: (root: string, landofile: object) =
     const landofile = {
       name: "ignore-error",
       services: { web: { type: "compose", image: "alpine:3" } },
-      tooling: { off: { ...task, disabled: true }, wipe: { ...task, destructive: true }, good: task },
+      tooling: {
+        off: { ...task, disabled: true },
+        gone: false,
+        wipe: { ...task, destructive: true },
+        good: task,
+        pick: { service: ":svc", cmd: "true", flags: { svc: {} } },
+        pickvar: { ...task, flags: { svc: {} }, vars: { v: { sh: "true", service: ":svc" } } },
+        deploy: {
+          ...task,
+          flags: { env: { choices: ["dev", "prod"] }, force: { boolean: true } },
+          args: { target: { required: true } },
+        },
+      },
       events: { "pre-start": [step] },
     };
     await mkdir(join(root, ".lando/scripts"), { recursive: true });
@@ -181,11 +337,18 @@ const run = async (root: string, landofile: object) => {
 
 test.each(rows.map((row) => ({ ...row, label: JSON.stringify(row.step) })))(
   "lint and the run agree about ignoreError on $label",
-  async ({ reason, step, says, hidden }) => {
+  async ({ reason, step, says, hidden, ...row }) => {
     await withApp(step, async (root, landofile) => {
       const result = await run(root, landofile);
       expect(JSON.stringify(Result.isFailure(result) ? result.failure : result)).toContain(says);
-      expect(await lint(root)).toMatchObject([{ reason, severity: "error" }]);
+      const findings = await lint(root);
+      expect(findings).toMatchObject([{ reason, severity: "error" }]);
+      if (!("at" in row)) return;
+      expect(findings[0]?.path.slice(3).join(".")).toBe(row.at);
+      // Lint and the run give the same advice, once.
+      const failure = Result.isFailure(result) ? result.failure : undefined;
+      expect(failure).toMatchObject({ remediation: findings[0]?.suggestion });
+      expect(`${findings[0]?.message} ${findings[0]?.suggestion}`).toContain(says);
     });
     await withApp({ ...step, ignoreError: true }, async (root, landofile) => {
       const [finding, ...others] = await lint(root);
@@ -204,6 +367,8 @@ test("a command Lando can check only when its step runs is never refused in a st
   for (const [step, runs] of [
     [{ lando: "app:nosuch", ...LATE, if: false }, true],
     [{ lando: "app:nosuch", if: false }, false],
+    [{ lando: "apps:list", flags: { nope: true }, ...LATE, if: false }, true],
+    [{ lando: "apps:list", flags: { nope: true }, if: false }, false],
   ] as const)
     await withApp(step, async (root, landofile) => {
       expect(Result.isSuccess(await run(root, landofile))).toBe(runs);

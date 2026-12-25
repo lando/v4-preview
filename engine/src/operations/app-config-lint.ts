@@ -48,6 +48,7 @@ import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
+import { readEventCommandInputs } from "../planner/event-command-inputs.ts";
 import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { pathNeverRuns } from "../planner/event-step-reach.ts";
@@ -558,7 +559,10 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   // Targets wait for planning: only the plan knows every service a run accepts. They never feed the
   // planning decision above, because a bad target fails its own step or task, not the app.
-  const targetFindings = targetIssues(resolution, { plan, scripts, sites: invocationSites })
+  const inputs = yield* readEventCommandInputs(
+    Object.values(resolution.landofile.events ?? {}).flatMap((steps) => steps ?? []),
+  );
+  const targetFindings = targetIssues(resolution, { plan, scripts, sites: invocationSites, inputs })
     .filter(
       ({ path }) =>
         !overlapsUnavailable(path, unavailable) &&
