@@ -14,6 +14,8 @@ import { Cause, Effect, Exit, Fiber, Result } from "effect";
 import {
   CONFIG_VALUE_FILE_MAX_BYTES,
   type HostStdinSource,
+  hostStdinSource,
+  readBoundedStream,
   readStdinConfigValue,
   resolveConfigSetValue,
 } from "../../../src/cli/commands/config-value-file.ts";
@@ -423,6 +425,71 @@ describe("readStdinConfigValue host selection", () => {
       _tag: "Failure",
       failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "unreadable" },
     });
+  });
+
+  test("interrupting an injected stream mid-read fails instead of returning the partial value", async () => {
+    // Cancel resolves the pending read as done; that must not be mistaken
+    // for EOF, or `set` would write the truncated value.
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial"));
+      },
+    });
+    const io = { ...createBufferedRendererIO(), stdin: stream, stdinIsTTY: false };
+    const fiber = Effect.runFork(
+      readStdinConfigValue("app:config:set", "app:config", io, new FakeHostStdin()),
+    );
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    // Directly, so the assertion does not rely on Effect discarding a late
+    // success: aborting mid-stream rejects, never resolves the partial value.
+    const controller = new AbortController();
+    const direct = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new TextEncoder().encode("partial"));
+      },
+    });
+    const pending = readBoundedStream(direct, "app:config:set", controller.signal);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    controller.abort(new Error("interrupted"));
+    await expect(pending).rejects.toThrow("interrupted");
+  });
+
+  test("the Windows host source reads descriptor 0 synchronously, other platforms asynchronously", async () => {
+    // Every async stdin surface hung on a Windows pipe whose writer had
+    // already closed before bootstrap finished; the synchronous descriptor
+    // read is the one path that bypasses that machinery.
+    const syncChunks = [new TextEncoder().encode("sync\n")];
+    const syncFds: number[] = [];
+    const syncRead = (fd: number, buffer: Buffer, offset: number, length: number): number => {
+      syncFds.push(fd);
+      const chunk = syncChunks.shift();
+      if (chunk === undefined) return 0;
+      const count = Math.min(chunk.byteLength, length);
+      buffer.set(chunk.subarray(0, count), offset);
+      return count;
+    };
+    let asyncReads = 0;
+    const asyncRead = (): Promise<number> => {
+      asyncReads += 1;
+      return Promise.resolve(0);
+    };
+    const windows = await readStdin(
+      createBufferedRendererIO(),
+      hostStdinSource("win32", syncRead, asyncRead),
+    );
+    expect(Result.isSuccess(windows) && windows.success).toBe("sync");
+    expect(syncFds).toEqual([0, 0]);
+    expect(asyncReads).toBe(0);
+    const posixResult = await readStdin(
+      createBufferedRendererIO(),
+      hostStdinSource("linux", syncRead, asyncRead),
+    );
+    expect(Result.isSuccess(posixResult) && posixResult.success).toBe("");
+    expect(asyncReads).toBe(1);
+    expect(syncFds).toEqual([0, 0]);
   });
 
   test("interrupting settles even while a descriptor read is in flight", async () => {

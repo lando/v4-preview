@@ -1,4 +1,4 @@
-import { constants, fstatSync, read as readFd } from "node:fs";
+import { constants, fstatSync, read as readFd, readSync } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
@@ -106,7 +106,9 @@ const decodeValueBytes = (bytes: Uint8Array, command: string, source: string): s
  * Read chunks only as far as the cap plus framing slack, then refuse.
  * `cancel` stops the source when the cap is exceeded or the read is
  * interrupted, so neither an endless producer nor a Ctrl-C leaves a reader
- * attached to stdin.
+ * attached to stdin. Cancellation resolves the pending read as done, which
+ * must never be mistaken for end of input: an aborted read fails, it does
+ * not succeed with the partial value, or `set` would write the truncation.
  */
 const readBoundedChunks = async (
   readNext: () => Promise<IteratorResult<Uint8Array>>,
@@ -125,6 +127,7 @@ const readBoundedChunks = async (
   try {
     while (true) {
       const { done, value } = await readNext();
+      if (signal.aborted) throw signal.reason;
       if (done) break;
       total += value.byteLength;
       if (total >= READ_LIMIT) {
@@ -134,6 +137,7 @@ const readBoundedChunks = async (
       chunks.push(value);
     }
   } catch (cause) {
+    if (signal.aborted) throw cause;
     if (cause instanceof CommandInputValidationError) throw cause;
     throw unreadableError(command, source);
   } finally {
@@ -149,7 +153,7 @@ const readBoundedChunks = async (
 };
 
 /** Read an injected stdin stream (library or test IO) bounded. */
-const readBoundedStream = async (
+export const readBoundedStream = async (
   stream: ReadableStream<Uint8Array>,
   command: string,
   signal: AbortSignal,
@@ -179,30 +183,52 @@ export interface HostStdinSource {
 }
 
 /**
- * Read descriptor 0 directly. Both stream surfaces over it proved
- * unreliable for a reader attached this late on a Windows pipe: a
- * `Bun.stdin.stream()` reader and the `process.stdin` event adapter each
- * hung with no data and no EOF in the guide scenario, while the descriptor
- * itself is the one source every producer (pipe, redirect, file) feeds.
- * Reading it also leaves nothing attached afterwards: no flowing stream,
- * paused handle, or listener keeps the process alive past EOF. A terminal
- * is refused before any read, so the blocking descriptor read only ever
- * waits on a pipe or file, which always delivers data or EOF; a
- * nonblocking descriptor with nothing ready is waited on like the file
- * reader waits. Cancellation cannot recall a descriptor read already in
- * flight, so it is raced: the value read settles as interrupted while the
- * abandoned read, bounded by the cap buffer, finishes against a producer
- * that is already gone or going.
+ * Read descriptor 0 directly. Three async surfaces over it hung identically
+ * in the Windows guide scenario, with no data and no EOF: a
+ * `Bun.stdin.stream()` reader, the `process.stdin` event adapter, and an
+ * async descriptor read. Nothing in bootstrap claims stdin first (the
+ * renderer's key subscription is terminal-only, the interaction service
+ * attaches only when a prompt runs, and the IO's stdin getter is guarded at
+ * every pre-command site), so the common factor is the async pipe machinery
+ * itself, attached only after plugin bootstrap, by which time the scenario
+ * writer has already written and closed. Windows therefore reads the
+ * descriptor synchronously: a blocking read of the handle sees the pipe's
+ * buffered bytes and EOF as operating-system state, however late it starts,
+ * and a Windows pipe read has no nonblocking `EAGAIN` to spin on. A terminal
+ * is refused before any read, so the blocking read only ever waits on a pipe
+ * or file, which always delivers data or EOF; it does block the event loop
+ * meanwhile, so an interrupt lands only when the producer ends or closes,
+ * which is the trade for a read that completes at all. Other platforms keep
+ * the async descriptor read, which their guide scenarios prove and which
+ * stays interruptible; a nonblocking descriptor with nothing ready is waited
+ * on like the file reader waits. Either way nothing stays attached
+ * afterwards: no flowing stream, paused handle, or listener keeps the
+ * process alive past EOF. Cancellation cannot recall a descriptor read
+ * already in flight, so it is raced: the value read settles as interrupted
+ * while the abandoned read, bounded by the cap buffer, finishes against a
+ * producer that is already gone or going.
  */
-const hostStdinSource = (): HostStdinSource => ({
+type SyncDescriptorRead = (fd: number, buffer: Buffer, offset: number, length: number) => number;
+type AsyncDescriptorRead = (buffer: Buffer, offset: number, length: number) => Promise<number>;
+
+const readDescriptorAsync: AsyncDescriptorRead = (buffer, offset, length) =>
+  new Promise((resolveRead, rejectRead) => {
+    readFd(0, buffer, offset, length, null, (cause, bytesRead) => {
+      if (cause !== null) rejectRead(cause);
+      else resolveRead(bytesRead);
+    });
+  });
+
+export const hostStdinSource = (
+  platform: NodeJS.Platform = process.platform,
+  syncRead: SyncDescriptorRead = (fd, buffer, offset, length) => readSync(fd, buffer, offset, length, null),
+  asyncRead: AsyncDescriptorRead = readDescriptorAsync,
+): HostStdinSource => ({
   isTTY: process.stdin.isTTY === true,
-  read: (buffer, offset, length) =>
-    new Promise((resolveRead, rejectRead) => {
-      readFd(0, buffer, offset, length, null, (cause, bytesRead) => {
-        if (cause !== null) rejectRead(cause);
-        else resolveRead(bytesRead);
-      });
-    }),
+  read:
+    platform === "win32"
+      ? (buffer, offset, length) => Promise.resolve(syncRead(0, buffer, offset, length))
+      : asyncRead,
 });
 
 const readBoundedHostStdin = async (
@@ -225,6 +251,9 @@ const readBoundedHostStdin = async (
     } catch (cause) {
       if (signal.aborted) throw cause;
       const code = (cause as NodeJS.ErrnoException)?.code;
+      // Only the async path can report this (a nonblocking descriptor whose
+      // producer is still alive); the Windows synchronous read blocks in the
+      // operating system instead, so this wait cannot spin there.
       if (code === "EAGAIN" || code === "EWOULDBLOCK") {
         await Promise.race([new Promise((resolveWait) => setTimeout(resolveWait, 5)), aborted]);
         continue;
