@@ -48,6 +48,7 @@
     "./event-host-data": "./src/event-host-data.ts",
     "./host-code": "./src/host-code.ts",
     "./host-code-text": "./src/host-code-text.ts",
+    "./input-remedy": "./src/input-remedy.ts",
     "./include-guard": "./src/include-guard.ts",
     "./includes": "./src/includes.ts",
     "./include-lockfile": "./src/include-lockfile.ts",

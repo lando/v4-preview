@@ -282,7 +282,7 @@ const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
   const planValues = yield* registerPlanRedaction(plan);
   return Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets", {
-        sourceEnv: process.env,
+        hostEnv: process.env,
         redactionTokens: planValues.substring,
         wholeTokenValues: planValues.wholeToken,
       })
@@ -450,7 +450,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const appPlanRedactionTokens = planValues.substring;
       const publicValues = planValues.publicValues;
       const redactor = yield* redactionOption.value.forProfile("secrets", {
-        sourceEnv: process.env,
+        hostEnv: process.env,
         redactionTokens: appPlanRedactionTokens,
       });
       const collectRecords = (records: EventRedactionSources["env"]): string[] =>
@@ -479,7 +479,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...collectRecords(sources.input),
         ];
         yield* redactionOption.value.registerValues(redactionTokens);
-        const scopeOptions = { sourceEnv: process.env, redactionTokens };
+        const scopeOptions = { hostEnv: process.env, redactionTokens };
         const redactor = yield* redactionOption.value.forProfile("secrets", scopeOptions);
         const payloadValues = yield* redactionOption.value.payloadValues(scopeOptions);
         return { redactor, redactionTokens, payloadValues };
@@ -509,11 +509,13 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                     });
                   const detail = cause instanceof Error ? cause.message : String(cause);
                   const remediation = (cause as { readonly remediation?: unknown } | null)?.remediation;
-                  const suffix =
-                    typeof remediation === "string" && remediation.length > 0 ? ` ${remediation}` : "";
                   return new ToolingCompileError({
-                    message: `Failed to validate canonical command ${leaf.command}: ${detail}${suffix}`,
+                    message: `Failed to validate ${leaf.command}: ${detail}`,
                     tool: leaf.command,
+                    remediation:
+                      typeof remediation === "string" && /\S/u.test(remediation)
+                        ? remediation
+                        : `Correct the ${leaf.command} event step, then retry the command.`,
                     cause,
                   });
                 }),
@@ -587,7 +589,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {
-          sourceEnv: process.env,
+          hostEnv: process.env,
           redactionTokens: tokens.substring,
           wholeTokenValues: tokens.wholeToken,
         };

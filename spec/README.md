@@ -78,7 +78,7 @@ If you are looking for a public surface or policy:
 | Host execution directory identity, environment snapshots, and PWD precedence | 03 | §3.4 |
 | Lifecycle event scopes, safe `flags` projection, sensitive flag registration, and names | 03 | §3.5 |
 | CLI and embedding imperative shells | 03 | §3.6 |
-| Canonical secret and PII redaction, colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), and unified direct/event human result redaction | 03 | §3.7 |
+| Canonical secret and PII redaction, colliding dynamic key disambiguation (`resolveRedactedObjectKey`), unified input secret collection (`collectSensitiveInputTokens`), host-environment value check, encoded-text readings (JSON strings, shell words, quoted messages), result documents (`ResultDocument`), and unified direct/event human result redaction | 03 | §3.7 |
 | `EventService` operations and history | 03 | §11.1 |
 | Event payload schema family | 03 | §11.2 |
 | Subscriber priority, selectors, and factories | 03 | §11.3 |
@@ -226,7 +226,7 @@ If you are looking for a public surface or policy:
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
 | Event data in host steps (`host-choice`), `LANDO_EVENT_*` variables | 07 + 08 | §7.9 + §8.2.1 + §8.5 + §8.5.7 |
-| Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
+| Event-step and tooling targets and command input a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`, `unknown-input`, `missing-input`, `input-type`, `input-option`, `raw-input`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
@@ -271,7 +271,7 @@ If you are looking for a public surface or policy:
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
 | Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
-| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 08 + 10 + 12 | §8.11.3 + §9.7 + §12.1 |
+| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 07 + 08 + 10 + 12 | §7.8 + §8.11.3 + §9.7 + §12.1 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |

@@ -42,6 +42,7 @@ import { renderRestartAppResult } from "../commands/restart";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-result";
 import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
+import { maskedResultText } from "../diagnostic-report";
 import { uiDocumentResult } from "../renderer-boundary";
 import { confirmCommand } from "../require-confirmation";
 import { withRestorePointOffer } from "../restore-point-offer";
@@ -236,7 +237,7 @@ export const infoSpec: LandoCommandSpec<InfoAppResult> = {
   resultSchema: InfoAppResult,
   run: (input) => infoApp(infoOptionsFromInput(input)),
   prepareExecution: prepareWebInfo(infoOptionsFromInput),
-  render: (result, _input, ctx) => renderInfoAppResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderInfoAppResult, ctx),
 };
 
 export const checkOptionsFromInput = (input: unknown): NonNullable<Parameters<typeof checkApp>[0]> => {

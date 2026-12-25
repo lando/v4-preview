@@ -399,6 +399,10 @@
       "digest": "828e5c3d75c224fc3a4e590960de927d7222b93164f28f82aa6bd64064753355"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-command-input",
+      "digest": "f707d4997efa627576cc111068337f24c9b34b70643ab703bdde4ecc016616a4"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-demo",
       "digest": "92d7b634e4486ff193024c111432610bb4019d4616442692a56401b37a5c3759"
     },
@@ -2209,6 +2213,10 @@
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
+    },
+    {
+      "fixture": "docs/guides/service-logs/fixtures/json-log-line",
+      "digest": "39f467a5f517efc537172508916ce178433b40e6a30bd0c5fb29ed59b69e7468"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/select-services",

@@ -162,7 +162,7 @@ const makePlane = (fake: BridgeFake) =>
     providerId: "bridge",
     api: fake.api,
     capabilities: { volumeSnapshot: "none", volumeArchive: true, volumeSubpath: true },
-    redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
+    redactor: createStandaloneRedactor("secrets", { hostEnv: {} }),
     pullHelperImage: (ref) => Effect.succeed({ ref, digest: dataHelperImage.digest }),
   });
 
@@ -507,7 +507,7 @@ describe("new contents that the caller builds in the volume", () => {
       providerId: "bridge",
       api: fake.api,
       capabilities: { volumeSnapshot: "none", volumeArchive: true },
-      redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
+      redactor: createStandaloneRedactor("secrets", { hostEnv: {} }),
       pullHelperImage: (ref) => Effect.succeed({ ref, digest: dataHelperImage.digest }),
     });
     const exit = await Effect.runPromiseExit(
@@ -597,7 +597,7 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       providerId: "bridge",
       api: { request, stream },
       capabilities: { volumeSnapshot: "native", volumeArchive: true },
-      redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
+      redactor: createStandaloneRedactor("secrets", { hostEnv: {} }),
       pullHelperImage: (ref) =>
         Effect.suspend(() => {
           events.push("pull-helper");

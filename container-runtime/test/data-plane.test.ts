@@ -22,7 +22,7 @@ import { FakeEngine } from "./support/fake-engine.ts";
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
-  redactPrefix: (value: string) => value,
+  redactPrefix: (value: string) => ({ text: value, open: undefined }),
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 

@@ -37,7 +37,7 @@ export const hostProxyOpenResponse = Effect.fn("HostProxy.openResponse")(functio
   if (result._tag === "Success") return { _tag: "ok" as const };
   const failure = result.failure;
   const redactor = yield* (yield* RedactionService).forProfile("secrets", {
-    sourceEnv: (yield* CliInvocation).env,
+    hostEnv: (yield* CliInvocation).env,
   });
   return {
     _tag: "error" as const,

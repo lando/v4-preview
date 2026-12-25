@@ -3,7 +3,7 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { StateStoreShape, StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Context, Effect, Schema } from "effect";
-import { ScratchForkApproval, forkCovers } from "./scratch-fork.ts";
+import { CurrentScratchApproval, scratchCovers } from "./scratch-approval.ts";
 
 export const HOST_APPROVAL_VERSION = 2;
 
@@ -86,9 +86,9 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
           return Effect.die(plan.verdict);
       }
     });
-  const forkAnswers = (canonicalRoot: string) =>
-    Effect.map(ScratchForkApproval, (fork) =>
-      fork !== undefined && forkCovers(fork, canonicalRoot) ? fork.answered : undefined,
+  const scratchAnswers = (canonicalRoot: string) =>
+    Effect.map(CurrentScratchApproval, (scratch) =>
+      scratch !== undefined && scratchCovers(scratch, canonicalRoot) ? scratch.answered : undefined,
     );
   const answerKey = ({ canonicalRoot, scope, digest }: Approval) =>
     JSON.stringify([canonicalRoot, scope, digest]);
@@ -137,7 +137,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       canonicalRoot: string,
       grants: readonly Grant[],
     ) {
-      const answered = yield* forkAnswers(canonicalRoot);
+      const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
       const stored = (yield* bucket.get) ?? [];
       return grants.filter(({ scope, digest }) => {
@@ -152,7 +152,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     /**
      * Save a yes to `grants`. `used` is all that its request needs. What was approved before is renewed, so
      * nothing in use is older than what it is used with, but not brought back if it was removed since.
-     * An answer for a scratch fork is only remembered.
+     * An answer for a scratch app is only remembered.
      */
     approve: Effect.fnUntraced(function* (
       canonicalRoot: string,
@@ -162,7 +162,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     ) {
       const approvalOf = ({ scope, digest }: Covered) => ({ canonicalRoot, scope, digest });
       const approvals = grants.map(approvalOf);
-      const answered = yield* forkAnswers(canonicalRoot);
+      const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
       if (answered !== undefined) {
         yield* verify;

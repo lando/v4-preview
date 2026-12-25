@@ -7,7 +7,13 @@ import { InteractionService, Renderer, StateStore, type StateStoreShape } from "
 import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 import { rememberDeclined } from "./declined.ts";
 import { itemsForDecision, reportApprovals } from "./masking.ts";
-import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
+import {
+  CurrentScratchApproval,
+  recipeScratchName,
+  scratchCovers,
+  scratchRefusal,
+  scratchSubject,
+} from "./scratch-approval.ts";
 import { type PendingApprovals, PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 const readProjectIdentity = async (directory: string) => {
@@ -155,6 +161,8 @@ export interface ApprovalRequest {
 /** The items are written out only by a decision that shows them to somebody: see `itemsForDecision`. */
 export type DecideProjectApproval = (request: {
   readonly appRoot: string;
+  /** What to call the project, when its folder says nothing to a person. */
+  readonly name?: string | undefined;
   readonly items: Items;
 }) => Effect.Effect<boolean>;
 
@@ -181,7 +189,7 @@ export const ProjectApprovalPrompt = Context.Reference<ApprovalPrompt | undefine
 );
 
 /** No terminal or a cancelled prompt leaves the current content unapproved. */
-export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, items }) =>
+export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, name, items }) =>
   Effect.gen(function* () {
     const renderer = yield* Effect.serviceOption(Renderer);
     const interaction = yield* Effect.serviceOption(InteractionService);
@@ -191,7 +199,7 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
     const shown = yield* itemsForDecision(items);
     const limits = hostApprovalLimits(shown);
     const message = [
-      `${quoteProjectText(appRoot)} wants to use your computer:`,
+      `${name ?? quoteProjectText(appRoot)} wants to use your computer:`,
       ...shown.map((item) => hostApprovalItemLines(item, appRoot).join("\n")),
       ...(limits === undefined ? [] : [limits]),
       shown.length === 1 ? "Allow this?" : `Allow all ${shown.length}?`,
@@ -256,8 +264,8 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   );
   yield* verify;
   if (missing.length === 0) return;
-  const scratchFork = yield* ScratchForkApproval;
-  const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
+  const current = yield* CurrentScratchApproval;
+  const scratch = current !== undefined && scratchCovers(current, canonicalRoot) ? current : undefined;
   const askedAs = (grant: ApprovalGrant) => `${canonicalRoot} ${grantKey(grant)}`;
   const unapproved = new Set(missing);
   const subject = {
@@ -281,22 +289,26 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
     decide !== "check" &&
     prompt?.dryRun !== "preview" &&
     !changed &&
-    (fork?.trusted === true ||
-      (yield* decide?.(fork === undefined ? subject : forkSubject(fork, subject)) ?? Effect.succeed(false)));
+    (scratch?.trusted === true ||
+      (yield* decide?.(
+        scratch === undefined
+          ? subject
+          : { ...scratchSubject(scratch, subject), name: recipeScratchName(scratch) },
+      ) ?? Effect.succeed(false)));
   if (!approved) {
     if (prompt !== undefined && mayPrompt === true && !prompt.allowed)
       prompt.declined = new Set(missing.map(askedAs));
     const refused = { appRoot: canonicalRoot, items: items() };
     if (missing.every((grant) => prompt?.declined?.has(askedAs(grant)))) {
       const refusal = new HostApprovalRequiredError({
-        ...(fork === undefined ? refused : forkSubject(fork, refused)),
+        ...(scratch === undefined ? refused : scratchSubject(scratch, refused)),
         message: "You didn't approve this, so Lando didn't do it.",
         remediation: "Run the command again if you change your mind.",
       });
       rememberDeclined(refusal.items);
       return yield* refusal;
     }
-    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items: items() });
+    if (scratch !== undefined) return yield* scratchRefusal(scratch, refused);
     return yield* new HostApprovalRequiredError({
       ...refused,
       message:

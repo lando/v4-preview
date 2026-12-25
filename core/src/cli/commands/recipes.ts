@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { shellArg } from "@lando/paths/shell-quote";
 import { isHomeRelativeSource } from "@lando/scaffold/local-source-locator";
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, redactValueWithPolicy } from "@lando/sdk/command-result";
 import { ConfigLintResult, type PromptChoice, type RecipeManifest } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import {
@@ -389,7 +389,10 @@ export const renderRecipesValidateResult = (
         candidate === result.lint
           ? "Default answers"
           : Object.entries(candidate.answers)
-              .map(([key, value]) => `${redact(key)}=${redact(JSON.stringify(value))}`)
+              .map(([key, value]) => {
+                const masked = redactValueWithPolicy({ redactString: redact }, undefined, value);
+                return `${redact(key)}=${JSON.stringify(masked)}`;
+              })
               .join(", ");
       if (candidate.status === "blocked") notes.push(`${label}: preparation blocked at ${candidate.stage}.`);
       else reports.push({ label: `${label} (${candidate.status})`, result: candidate.result });

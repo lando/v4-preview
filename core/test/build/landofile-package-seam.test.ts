@@ -184,6 +184,7 @@ describe("Landofile package seam", () => {
         "declaredConfigTranslateSourceIds",
         "decodeLandofileAuthoringLayer",
         "decodeLandofileLayer",
+        "decodeLandofileSourceValue",
         "directivePathProblem",
         "eligibleBindingPath",
         "emitCompiledLandofileYaml",
