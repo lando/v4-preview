@@ -100,7 +100,7 @@ export const cases: readonly GuideCase[] = [
           message: expect.stringContaining("This app has no `name:`, so it uses its folder's name."),
           remediation: expect.stringContaining("add this line to .lando.local.yml"),
         };
-        for (const command of ["start", "restart", "rebuild --yes"])
+        for (const command of ["start --dry-run", "start", "restart", "rebuild --yes"])
           expect((yield* second.run(1, command)).error).toMatchObject(collision);
         expect((yield* second.run(1, "start")).error.remediation).toEndWith("\nname: b-shop");
         expect((yield* first.run(0, "info")).result.services[0]).toMatchObject({

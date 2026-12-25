@@ -208,6 +208,7 @@ describe("@lando/sdk package exports", () => {
     const rabbitmq = await import("@lando/sdk/schema/services/rabbitmq");
     const tomcat = await import("@lando/sdk/schema/services/tomcat");
     const varnish = await import("@lando/sdk/schema/services/varnish");
+    const xhgui = await import("@lando/sdk/schema/services/xhgui");
     const dotnet = await import("@lando/sdk/schema/services/dotnet");
     const mssql = await import("@lando/sdk/schema/services/mssql");
     const mysql = await import("@lando/sdk/schema/services/mysql");
@@ -222,6 +223,7 @@ describe("@lando/sdk package exports", () => {
     expect(rabbitmq.RabbitMQServiceConfig).toBeDefined();
     expect(tomcat.TomcatServiceConfig).toBeDefined();
     expect(varnish.VarnishServiceConfig).toBeDefined();
+    expect(xhgui.XhguiServiceConfig).toBeDefined();
     expect(dotnet.DotnetServiceConfig).toBeDefined();
     expect(mssql.MssqlServiceConfig).toBeDefined();
     expect(mysql.MysqlServiceConfig).toBeDefined();

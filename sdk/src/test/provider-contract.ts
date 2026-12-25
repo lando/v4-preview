@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Duration, Effect, Redacted, Result, Schema, Stream } from "effect";
+import { Duration, Effect, Result, Schema, Stream } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
 
 import {
@@ -47,12 +47,15 @@ import {
   utf8,
 } from "./_shared.ts";
 import { checkBuildSecrets } from "./provider-build-secrets.ts";
+import { checkContainerSecrets } from "./provider-container-secrets.ts";
 import { removingContractFixture } from "./provider-contract-cleanup.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
+import { checkFindArtifact } from "./provider-find-artifact.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
+import { checkPreviewApply } from "./provider-preview-apply.ts";
 import { checkSecretFiles } from "./provider-secret-files.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
@@ -65,7 +68,8 @@ export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin",
  * shape, re-apply idempotency, list shape, both bring-down dispositions for the
  * whole app and for one observed container, volume-preserving removal, and no
  * logs for a planned service whose container was removed, and, for a provider that declares
- * `parkedServices`, that a parked service holds its container without running its own program.
+ * `parkedServices`, that a parked service holds its container without running its own program. For a
+ * provider with `previewApply`, each answer must match what the next apply reports.
  * Supply a digest-qualified fixture reference to also verify artifact pull integrity.
  *
  * Each run uses its own app id and app root. It removes its fixtures even when an assertion fails,
@@ -210,9 +214,9 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(Effect.isEffect(provider.getStatus), "getStatus is Effect-typed");
   yield* requireContract(Effect.isEffect(provider.getVersions), "getVersions is Effect-typed");
   const beforeApply = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves without creating resources"));
-  yield* requireContract(beforeApply.length === 0, "readAppEnvironment returns no values before apply");
+    .readContainerSecrets({ app: appId }, { services: [TEST_SERVICE_NAME] })
+    .pipe(providerContractStep("readContainerSecrets resolves without creating resources"));
+  yield* requireContract(beforeApply.length === 0, "readContainerSecrets returns nothing before apply");
   yield* requireContract(
     Effect.isEffect(provider.apply(testAppPlan, { reconcile: true })),
     "apply is Effect-typed",
@@ -485,30 +489,8 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
     applyResult,
   );
 
-  const environment = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves after apply"));
-  yield* requireContract(
-    environment.length === 1 && environment.every(({ value }) => Redacted.isRedacted(value)),
-    "readAppEnvironment returns exactly one Redacted requested value after apply",
-  );
-  yield* requireContract(
-    environment.map(({ value }) => Redacted.value(value)).join() === "contract=requested",
-    "readAppEnvironment returns the applied value without unrequested values",
-  );
-  yield* requireContract(
-    environment.every(
-      ({ variable }) => variable?.service === TEST_SERVICE_NAME && variable.name === "REQUESTED",
-    ),
-    "readAppEnvironment names the variable that held the value",
-  );
-  const missingEnvironment = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["MISSING"] })
-    .pipe(providerContractStep("readAppEnvironment resolves for missing names"));
-  yield* requireContract(
-    missingEnvironment.length === 0,
-    "readAppEnvironment excludes unrequested applied names",
-  );
+  yield* checkFindArtifact(provider, testAppPlan);
+  yield* checkContainerSecrets(provider, testAppPlan);
 
   // Reconcile can stop and replace the first container, so read its startup logs first.
   yield* checkProviderFixtureLogs(provider, testAppPlan);
@@ -686,6 +668,7 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
       .pipe(providerContractStep("bringDown remove after configs realization"));
   }
 
+  yield* checkPreviewApply(provider, testAppPlan);
   yield* checkSecretFiles(provider, testAppPlan);
   yield* checkBuildSecrets(provider, testAppPlan);
 

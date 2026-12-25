@@ -248,7 +248,8 @@ Compare individual layers with `lando app:config --source raw --format=json`, or
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
 - Endpoints and ports match by exact, case-sensitive `name` only when every entry on both sides is named. Otherwise the list replaces.
 - Scheduled jobs match by `name`. See [Change a job in a local layer](../services/schedule.mdx#change-a-job-in-a-local-layer).
-- Every other list replaces, including scalar arrays, tooling `cmds`, event step lists, and opaque extension arrays. A step's `service` is where it runs, not a merge identity.
+- `extensions` on a PHP service matches by extension name. A local layer adds its names to the inherited list, and a name both layers list stays one entry.
+- Every other list replaces, including other scalar arrays, tooling `cmds`, event step lists, and opaque `x-*` extension arrays. A step's `service` is where it runs, not a merge identity.
 
 The settings maps `ini`, `cnf`, and `conf` are maps, not lists, so they merge key by key like `environment`: a local layer changes the options it names and keeps the rest.
 
@@ -1908,12 +1909,13 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="settings-layers" render={false} reason="A local layer merges cnf by option name">
+  <Scenario id="settings-and-extension-layers" render={false} reason="A local layer merges cnf by option name and PHP extensions by extension name">
     <Step name="write-layers">
-      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: settings-layers\\nservices:\\n  db:\\n    type: mysql\\n    cnf:\\n      max_allowed_packet: 256M\\n      max_connections: 77\\n"); await Bun.write(".lando.local.yml", "services:\\n  db:\\n    cnf:\\n      max_allowed_packet: 64M\\n")'`} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: settings-layers\\nservices:\\n  web:\\n    type: php:8.4\\n    extensions: [soap, redis]\\n  db:\\n    type: mysql\\n    cnf:\\n      max_allowed_packet: 256M\\n      max_connections: 77\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    extensions: [redis, imagick]\\n  db:\\n    cnf:\\n      max_allowed_packet: 64M\\n")'`} />
     </Step>
     <Step name="inspect-merged-settings">
       <Verify command="lando app:config get services.db.cnf --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\{\"max_allowed_packet\":\"64M\",\"max_connections\":77\\}\\s*$" } }} />
+      <Verify command="lando app:config get services.web.extensions --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\[\"soap\",\"redis\",\"imagick\"\\]\\s*$" } }} />
     </Step>
     <Step name="cleanup-settings-layers">
       <Cleanup />

@@ -88,7 +88,7 @@ export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
  *   target to, which a fresh volume inherits and which therefore need no
  *   initialization.
  * - `each-writer`: the provider initializes a fresh volume root as `0:0`, mode
- *   `1777`, so each writer can create its own directory without requiring an
+ *   `1777`, so any process can create entries in it without requiring an
  *   image build step.
  */
 export const DataStoreOwnershipIntent = Schema.Union([

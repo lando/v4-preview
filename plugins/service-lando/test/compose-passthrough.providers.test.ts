@@ -165,6 +165,7 @@ describe("compose passthrough planning for provider-lando and provider-docker", 
         dataTrees: [],
         buildSteps: [],
       },
+      "@lando/core/environment-settings": { keys: ["WORKER_ENV"] },
       lando: { labels: { "com.example.team": "platform" } },
       docker: { restart: "unless-stopped" },
     });

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContainerArtifact } from "@lando/container-runtime/image-build";
+import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -49,7 +49,7 @@ type RunBuildInput = {
 };
 
 const runBuild = (input: RunBuildInput) => {
-  const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+  const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
     Effect.succeed({
       status: request.method === "POST" ? (input.requestStatus ?? 200) : 200,
       body: request.method === "POST" ? (input.requestBody ?? "") : "{}",
@@ -276,6 +276,62 @@ test("keeps a remembered build error when reading the response then fails", asyn
   expect(buildFailure.details).toEqual(expect.objectContaining({ message: "build failed" }));
 });
 
+test("delivers output held for an unfinished line when the engine drops the connection", async () => {
+  // Given a BuildKit log message without a line end: logs (3) of vertex (1) on stream 1 (3) with text (4).
+  const text = encoder.encode("compiling 42%");
+  const message = Uint8Array.of(10, 1, 0x61, 24, 1, 34, text.length, ...text);
+  const aux = Buffer.from(Uint8Array.of(26, message.length, ...message)).toString("base64");
+  const dropped = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "buildArtifact",
+    message: "The engine closed the connection.",
+    remediation: "test",
+  });
+  const outputs: string[] = [];
+
+  // When
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      runBuild({
+        stream: streamedApi([jsonFrame({ id: "moby.buildkit.trace", aux })], dropped),
+        onOutput: (output) => Effect.sync(() => void outputs.push(output)),
+      }),
+    ),
+  );
+
+  // Then
+  expect(outputs).toEqual(["compiling 42%\n"]);
+  expect(failure._tag).toBe("ProviderUnavailableError");
+  expect(failure.message).toBe("The engine closed the connection.");
+});
+
+test.each([
+  ["the engine's build error", [jsonFrame({ error: "exit code: 7" })], "ArtifactBuildError", "exit code: 7"],
+  ["the delivery failure", [], "ProviderInternalError", "Unable to write build output."],
+])(
+  "a broken connection whose held output cannot be delivered fails with %s",
+  async (_, reported, tag, reason) => {
+    const text = encoder.encode("compiling 42%");
+    const message = Uint8Array.of(10, 1, 0x61, 24, 1, 34, text.length, ...text);
+    const aux = Buffer.from(Uint8Array.of(26, message.length, ...message)).toString("base64");
+    const fields = { providerId: "docker", operation: "buildArtifact", remediation: "test" };
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        runBuild({
+          stream: streamedApi(
+            [jsonFrame({ id: "moby.buildkit.trace", aux }), ...reported],
+            new ProviderUnavailableError({ ...fields, message: "The engine closed the connection." }),
+          ),
+          onOutput: () =>
+            Effect.fail(new ProviderInternalError({ ...fields, message: "Unable to write build output." })),
+        }),
+      ),
+    );
+
+    expect(failure).toMatchObject({ _tag: tag, message: expect.stringContaining(reason) });
+  },
+);
+
 test("appends a JSON reason to a streamed non-2xx build failure", async () => {
   // Given
   const failure = new ProviderUnavailableError({
@@ -429,9 +485,9 @@ test("delivers output from every daemon build of an artifact in order", async ()
         },
       },
     });
-    const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.succeed({ status: 200, body: request.method === "GET" ? "{}" : "" });
-    const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
+    const stream = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) => {
       posted.push(request.path);
       return Stream.make(
         jsonFrame({
@@ -484,9 +540,9 @@ test("keeps the source-image naming build out of the forwarded output", async ()
       },
     },
   });
-  const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+  const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
     Effect.succeed({ status: 200, body: request.method === "GET" ? '{"Config":{"User":""}}' : "" });
-  const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
+  const stream = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) => {
     posted.push(request.path);
     return Stream.make(
       jsonFrame({

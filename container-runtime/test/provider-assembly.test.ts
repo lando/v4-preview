@@ -193,7 +193,7 @@ const sanitizeForPersistence = (value: AppPlanBase): AppliedAppPlan => ({
 });
 const hostLayer = Layer.mergeAll(
   Layer.succeed(PathsService, paths),
-  Layer.succeed(ContainerHelperAssets, { resolve: resolveContainerHelper }),
+  Layer.succeed(ContainerHelperAssets, { locate: resolveContainerHelper, resolve: resolveContainerHelper }),
   Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence }),
 );
 
@@ -430,8 +430,7 @@ describe("provider assembly", () => {
       inspect: () => Effect.die("unused"),
     };
     const first = bindResolvedProviderOps(state, {
-      readAppEnvironment: () => Effect.succeed([]),
-      readSecretFiles: () => Effect.succeed([]),
+      readContainerSecrets: () => Effect.succeed([]),
       ctx,
       service,
       noPlanError: (_app, op) => notImplementedError("lando", op),
@@ -441,8 +440,7 @@ describe("provider assembly", () => {
         }),
     });
     const second = bindResolvedProviderOps(state, {
-      readAppEnvironment: () => Effect.succeed([]),
-      readSecretFiles: () => Effect.succeed([]),
+      readContainerSecrets: () => Effect.succeed([]),
       ctx,
       service,
       noPlanError: (_app, op) => notImplementedError("lando", op),

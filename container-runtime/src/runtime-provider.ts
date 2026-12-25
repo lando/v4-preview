@@ -20,8 +20,7 @@ import { Effect, type Scope, Stream } from "effect";
 import type { ProviderDataPlane } from "./data-plane.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 
-export { readAppEnvironment } from "./app-environment.ts";
-export { readSecretFiles } from "./app-secret-files.ts";
+export { readContainerSecrets } from "./container-secrets.ts";
 
 export interface ResolvedProviderOpsInput {
   readonly ctx: ProviderErrorContext;
@@ -37,8 +36,7 @@ export interface ResolvedProviderOpsInput {
     plan?: AppPlanBase,
     service?: ServiceName,
   ) => Effect.Effect<void, ProviderError>;
-  readonly readAppEnvironment: RuntimeProviderShape["readAppEnvironment"];
-  readonly readSecretFiles: NonNullable<RuntimeProviderShape["readSecretFiles"]>;
+  readonly readContainerSecrets: RuntimeProviderShape["readContainerSecrets"];
   readonly service: {
     readonly restart: (plan: AppPlanBase, target: ServiceSelector) => Effect.Effect<void, ProviderError>;
     readonly resume?: NonNullable<RuntimeProviderShape["resume"]>;
@@ -73,8 +71,7 @@ export type ResolvedProviderOps = Pick<
   | "suspend"
   | "waitForExit"
   | "exec"
-  | "readAppEnvironment"
-  | "readSecretFiles"
+  | "readContainerSecrets"
   | "execStream"
   | "inspect"
   | "run"
@@ -185,8 +182,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     );
   };
   return {
-    readAppEnvironment: input.readAppEnvironment,
-    readSecretFiles: input.readSecretFiles,
+    readContainerSecrets: input.readContainerSecrets,
     restart: Effect.fn("RuntimeProvider.restart")(function* (target) {
       return yield* resolveTarget(target, "restart", (plan) => input.service.restart(plan, target));
     }),

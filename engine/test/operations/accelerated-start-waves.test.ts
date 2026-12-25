@@ -13,6 +13,7 @@ import {
 import { Effect, Layer, Stream } from "effect";
 import { readPendingAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
+import { previewAppChanges } from "../../src/operations/preview-changes.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -215,6 +216,12 @@ test.each([
     expect(error.remediation).toContain("lando destroy --keep-data");
   }
   expect(applied).toEqual([]);
+  const previewed = await Effect.runPromise(
+    Effect.flip(
+      previewAppChanges({ operation: name, services: [web.name] }, launch).pipe(Effect.provide(layer)),
+    ),
+  );
+  expect(previewed).toMatchObject({ _tag: error._tag, message: error.message });
 });
 
 test.each([false, true])(

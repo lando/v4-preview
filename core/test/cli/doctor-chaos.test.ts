@@ -648,9 +648,11 @@ describe("doctor chaos: plugin-contributed checks", () => {
             ],
           }),
         );
-        yield* Deferred.await(pluginStarted);
-        yield* TestClock.adjust("800 millis");
+        // Looking for a silent engine reaches the provider first, and gives up after a quarter of the budget.
         yield* Deferred.await(providerStarted);
+        yield* TestClock.adjust("250 millis");
+        yield* Deferred.await(pluginStarted);
+        yield* TestClock.adjust("550 millis");
         yield* TestClock.adjust("200 millis");
         return yield* Fiber.join(fiber);
       }).pipe(Effect.provide(layers), Effect.provide(TestClock.layer())),

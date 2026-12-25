@@ -21,7 +21,7 @@ import {
   appIdentityKey,
   landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
-import type { RuntimeProvider } from "@lando/sdk/services";
+import type { ContainerSecrets, RuntimeProvider } from "@lando/sdk/services";
 import {
   ContractFailure,
   type ContractMatrixCell,
@@ -155,7 +155,7 @@ describe("RuntimeProvider contract", () => {
   test("reads no secrets when the app has no containers", async () => {
     const target = { app: AppId.make("absent-secret-app") };
     const values = await Effect.runPromise(
-      TestRuntimeProvider.readAppEnvironment(target, { appserver: ["VALUE"] }),
+      TestRuntimeProvider.readContainerSecrets(target, { services: ["appserver"] }),
     );
     expect(values).toEqual([]);
   });
@@ -196,6 +196,19 @@ describe("RuntimeProvider contract", () => {
       expect(failure.assertion).toBe("pullArtifact reports the requested digest");
     },
   );
+
+  test.each([
+    ["finds nothing", undefined, "findArtifact finds the image of a container"],
+    [
+      "finds every image",
+      { providerId: TEST_PROVIDER_ID, ref: "node:22-alpine" },
+      "findArtifact reports nothing for an image the runtime does not have",
+    ],
+  ])("rejects a provider whose image lookup %s", async (_label, found, assertion) => {
+    const provider = { ...TestRuntimeProvider, findArtifact: () => Effect.succeed(found) };
+    const failure = await Effect.runPromise(runProviderContract(provider).pipe(Effect.flip));
+    expect(failure.assertion).toBe(assertion);
+  });
 
   test("skips the digest fixture when artifact pull is unsupported", async () => {
     // Given
@@ -255,42 +268,52 @@ describe("RuntimeProvider contract", () => {
     await expect(Effect.runPromise(contract)).resolves.toBeUndefined();
   });
 
-  test("rejects an environment reader that returns no applied values", async () => {
+  test.each([
+    ["finds no container", () => [], "readContainerSecrets reads the requested service's container once"],
+    [
+      "hides that a value came from a secret",
+      (held) => held.map((container) => ({ ...container, secretVariables: [] })),
+      "readContainerSecrets names exactly the variables a secret supplied",
+    ],
+    [
+      "leaves out the environment",
+      (held) => held.map((container) => ({ ...container, environment: {} })),
+      "readContainerSecrets returns the environment the container was created with",
+    ],
+  ] satisfies ReadonlyArray<
+    readonly [string, (held: ReadonlyArray<ContainerSecrets>) => ReadonlyArray<ContainerSecrets>, string]
+  >)("rejects a container secret reader that %s", async (_label, change, assertion) => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: () => Effect.succeed([]),
+      readContainerSecrets: (target, request) =>
+        TestRuntimeProvider.readContainerSecrets(target, request).pipe(Effect.map(change)),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, assertion);
+  });
+
+  test("rejects a container secret reader that needs a service to be requested", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      readContainerSecrets: (target, request) =>
+        request.services.length === 0
+          ? Effect.succeed([])
+          : TestRuntimeProvider.readContainerSecrets(target, request),
     } satisfies typeof TestRuntimeProvider;
 
     await expectContractFailure(
       provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
+      "readContainerSecrets reads a container whose labels name a secret, once, when no service is requested",
     );
   });
 
-  test("rejects an environment reader that includes unrequested applied names", async () => {
+  test("rejects an apply preview that differs from what apply does", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: (target) =>
-        TestRuntimeProvider.readAppEnvironment(target, { web: ["REQUESTED", "UNREQUESTED"] }),
+      previewApply: () => Effect.succeed({ [TEST_SERVICE_NAME]: { change: { action: "keep" } } }),
     } satisfies typeof TestRuntimeProvider;
 
-    await expectContractFailure(
-      provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
-    );
-  });
-
-  test("rejects an environment reader that cannot say what secrets one container carries", async () => {
-    const provider = {
-      ...TestRuntimeProvider,
-      readAppEnvironment: (target, names) =>
-        TestRuntimeProvider.readAppEnvironment({ app: target.app }, names),
-    } satisfies typeof TestRuntimeProvider;
-
-    await expectContractFailure(
-      provider,
-      "readAppEnvironment returns exactly the named container's secret values",
-    );
+    await expectContractFailure(provider, "previewApply answers create before the first apply");
   });
 
   test("rejects an image build that ignores secrets the provider does not support", async () => {

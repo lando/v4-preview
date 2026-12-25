@@ -86,6 +86,7 @@ import {
   type GlobalConsumerAdmissionServices,
   requireSelectableRouter,
 } from "../operations/global-consumer-admission.ts";
+import { makeSecretCheck } from "../operations/secret-check.ts";
 import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
@@ -107,7 +108,7 @@ import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
-import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
+import { prepareDebuggerOverlay, projectDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
 import { excludeFromTimeMachine } from "./backup-exclusion.ts";
 import {
@@ -784,18 +785,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     // From the first build onward, compensation may need to clean up provider-owned resources.
     recordPlan(markedPlan);
     if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
-    const builtPlan = yield* Option.match(buildOrchestrator, {
-      onNone: () => Effect.succeed(markedPlan),
-      onSome: (orchestrator) =>
-        withBuildProvider(orchestrator.build(markedPlan), provider).pipe(
-          Effect.map((built) => built.plan),
-          mapFailures((cause) =>
-            scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
-          ),
-        ),
-    });
-    if (admitPlan !== undefined) yield* admitPlan(builtPlan);
-    const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(builtPlan).pipe(
+    const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
       Effect.provide(context),
       mapFailures((cause) =>
         scratchAppError(
@@ -805,26 +795,54 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ),
       ),
     );
-    const credentialChanges = yield* applyScratchStartup(
-      {
-        id: scratchId,
-        plan: certifiedPlan,
-        certificates,
-        preparedOverlays,
-        ...(admitPlan === undefined ? {} : { admitRuntimePlan: admitPlan }),
-        ...(request.admitWorkspacePlan === undefined
-          ? {}
-          : { admitWorkspacePlan: request.admitWorkspacePlan }),
-        ...(landofileRouter === undefined ? {} : { landofileRouter }),
-        ...(placement.plan === undefined ? {} : { volumeBaseline: placement.plan }),
-      },
-      {
-        provider,
-        environmentResolver,
-        stateStore,
-        router,
-      },
-    ).pipe(Effect.provide(admissionContext), Effect.provideService(RouterService, router));
+    const credentialChanges = yield* Effect.scopedWith(
+      Effect.fnUntraced(function* (scope) {
+        const secrets = makeSecretCheck({ provider, app: certifiedPlan, scope });
+        yield* secrets
+          .changed({ plan: projectDebuggerOverlay(certifiedPlan, preparedOverlays), afterStop: false })
+          .pipe(
+            Effect.provideService(EnvironmentValueResolver, environmentResolver),
+            Effect.provideService(StateStore, stateStore),
+            Effect.provideService(PathsService, configuredPaths),
+            mapFailures((cause) =>
+              scratchAppError("start", `Unable to start scratch app ${scratchId}.`, cause),
+            ),
+          );
+        const builtPlan = yield* Option.match(buildOrchestrator, {
+          onNone: () => Effect.succeed(certifiedPlan),
+          onSome: (orchestrator) =>
+            withBuildProvider(orchestrator.build(certifiedPlan), provider).pipe(
+              Effect.map((built) => built.plan),
+              mapFailures((cause) =>
+                scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
+              ),
+            ),
+        });
+        if (admitPlan !== undefined) yield* admitPlan(builtPlan);
+        const environment = secrets.session();
+        return yield* applyScratchStartup(
+          {
+            id: scratchId,
+            plan: builtPlan,
+            certificates,
+            preparedOverlays,
+            ...(environment === undefined ? {} : { environment }),
+            ...(admitPlan === undefined ? {} : { admitRuntimePlan: admitPlan }),
+            ...(request.admitWorkspacePlan === undefined
+              ? {}
+              : { admitWorkspacePlan: request.admitWorkspacePlan }),
+            ...(landofileRouter === undefined ? {} : { landofileRouter }),
+            ...(placement.plan === undefined ? {} : { volumeBaseline: placement.plan }),
+          },
+          {
+            provider,
+            environmentResolver,
+            stateStore,
+            router,
+          },
+        ).pipe(Effect.provide(admissionContext), Effect.provideService(RouterService, router));
+      }),
+    );
     return {
       id: scratchId,
       app: { kind: "scratch", id: scratchId, root: markedPlan.root },

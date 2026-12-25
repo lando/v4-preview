@@ -1,3 +1,7 @@
+import {
+  environmentSettings,
+  environmentSettingsExtension,
+} from "@lando/container-runtime/create-fingerprint";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
@@ -187,6 +191,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
           buildSteps: serviceFeatureBuildSteps(consumer.extensions).filter((step) => step.phase !== "app"),
         },
         ...(mapping === undefined ? {} : { [PROJECT_USER_MAPPING_EXTENSION_KEY]: mapping }),
+        ...environmentSettingsExtension(environmentSettings(consumer)),
         [BUILD_PREPARE_JOB_EXTENSION_KEY]: {
           consumer: entry.name,
           digest,

@@ -22,6 +22,7 @@ import type { DesiredAppTarget } from "../../src/landofile/app-resolution.ts";
 import { ForeignVolumeError } from "../../src/lifecycle/volume-location.ts";
 import { withIdCollisionAdvice } from "../../src/operations/app-id-collision.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
+import { previewAppChanges } from "../../src/operations/preview-changes.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -104,6 +105,7 @@ const collide = async (options: {
   readonly applied?: readonly AppPlan[];
   readonly recordedName?: string;
   readonly source?: DesiredAppTarget["source"];
+  readonly runtime?: "running" | "stopped";
   readonly provider?: ReturnType<typeof resetProvider>;
 }) => {
   const { mine, owner } = options;
@@ -141,6 +143,7 @@ const collide = async (options: {
     onRemoveRoutes: () => mutations.push("remove routes"),
     onPublish: (event) => Effect.sync(() => void mutations.push(event._tag)),
     providerOverrides: {
+      ...(options.runtime === undefined ? {} : { getStatus: Effect.succeed({ state: options.runtime }) }),
       list: (filter) => {
         if (mutations.length === 0) listsBeforeFirstEvent += 1;
         return provider.list(filter);
@@ -219,6 +222,55 @@ test.each(
   expect(app.mutations).toEqual([]);
   expect(await app.engineState()).toEqual(app.before);
   expect(await app.dataIdentity()).toBeNull();
+});
+
+test.each(
+  (["start", "restart", "rebuild"] as const).flatMap((operation) =>
+    (["containers", "volumes"] as const).flatMap((evidence) =>
+      [false, true].map((scoped) => ({ operation, evidence, scoped })),
+    ),
+  ),
+)(
+  "a dry run of $operation gives the refusal of the real command for $evidence (one service: $scoped)",
+  async ({ operation, evidence, scoped }) => {
+    const parent = workspace();
+    const owner = appPlan({ root: directory(parent, "shop") });
+    const mine = appPlan({ root: directory(parent, "shop-feature") });
+    const app = await collide({ mine, owner, evidence, named: { name: "shop" } });
+    const services = scoped ? { services: [web.name] } : {};
+
+    const previewed = await app.run(Effect.flip(previewAppChanges({ operation, ...services }, app.target)));
+
+    expect(previewed).toBeInstanceOf(AppIdCollisionError);
+    expect(app.mutations).toEqual([]);
+    expect(await app.dataIdentity()).toBeNull();
+    const real = await app.run(
+      Effect.flip(operations[scoped ? (`${operation} --service` as const) : operation](app.target)),
+    );
+    expect(previewed).toEqual(real as typeof previewed);
+  },
+);
+
+test("a dry run without a running runtime refuses a name Lando recorded for another folder", async () => {
+  const parent = workspace();
+  const owner = appPlan({ root: directory(parent, "shop") });
+  const app = await collide({
+    owner,
+    mine: appPlan({ root: directory(parent, "shop-feature") }),
+    applied: [owner],
+    named: { name: "shop" },
+    runtime: "stopped",
+  });
+
+  const error = await app.run(Effect.flip(previewAppChanges({ operation: "start" }, app.target)));
+
+  expect(error).toMatchObject({
+    _tag: "AppIdCollisionError",
+    ownerRoot: owner.root,
+    suggested: "shop-feature",
+  });
+  // A dry run never asks a stopped runtime for its containers, because that can start it.
+  expect(app.listsBeforeFirstEvent()).toBe(0);
 });
 
 test("a storage reset of a taken name is refused before anything is removed", async () => {

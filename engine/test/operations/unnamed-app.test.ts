@@ -160,9 +160,7 @@ describe("an app whose Landofile sets no name", () => {
         const plan = await planIn(root, makeTestStateStore(), capabilities);
         const service = plan.services[web];
         if (service === undefined) throw new Error("web was not planned");
-        const step = await Effect.runPromise(
-          buildStepFor({ ...TestRuntimeProvider, capabilities }, service, plan),
-        );
+        const step = await Effect.runPromise(buildStepFor(TestRuntimeProvider, service, plan));
         return step.buildKey;
       };
 

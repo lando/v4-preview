@@ -621,6 +621,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PROVIDER_NOT_OBSERVED: {
+    summary:
+      "Lando could not ask a provider which apps are running, so `lando list` shows them as `unknown`.",
+    remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+    context: { providerId: "Provider that could not be asked." },
+    owner: "@lando/engine",
+  },
   LANDO_RAILS_DATABASE_CONFIG: {
     summary:
       "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",
@@ -843,6 +850,16 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Run `lando start` to bring the service back.",
     context: { service: "Service whose return to readiness Lando could not confirm." },
     owner: "@lando/sql",
+  },
+  LANDO_SECRET_FILE_STALE: {
+    summary:
+      "A running service keeps the secret file it started with, and the file on this machine now differs.",
+    remediation: "Run `lando restart -s <service>` to give the service the current file.",
+    context: {
+      service: "Service that was left running.",
+      files: "Comma-separated names of the secrets whose files differ.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_SERVICE_OOM_KILLED: {
     summary: "The runtime explicitly reported that the service container was OOMKilled.",

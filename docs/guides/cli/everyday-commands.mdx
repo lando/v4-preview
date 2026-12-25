@@ -200,6 +200,18 @@ User apps share a mutation lock by canonical (realpath) app root, so changing `n
 
 A `lando` command that a running mutation starts for the same app, such as a child `lando` launched from an [event step](../landofile/events.mdx), fails right away instead of waiting on its parent, which can't finish until the child does. Run that mutation after the parent finishes. In-process `command:` steps and SDK calls run inside the parent command and reuse its lock.
 
+## Fix a runtime that stops answering
+
+A command can take a while when your container runtime is busy, for example while it deletes a large volume. Lando waits as long as the runtime still responds. If it goes silent, the command fails after about a minute and says what it was doing:
+
+```text
+Podman stopped answering: no reply for 60 seconds while listing containers.
+```
+
+Follow the advice printed with the message. Docker or a Podman you installed yourself has to be restarted the way you normally start it. If you use the runtime Lando manages, the advice names the commands that restart it. Then run `lando doctor` to confirm it responds, and run your command again. If the runtime is still silent, `lando doctor` says it `did not answer within 5 seconds` and repeats the advice. A very busy computer can cause that too, so run it once more before you restart anything. If the message adds `The change may still have happened`, check your app with `lando info` first, because the runtime may have finished the work without telling Lando.
+
+If a command waits longer than that with no message, the runtime itself still responds. One of its containers may be stuck.
+
 ## Tear down
 
 **`lando destroy` deletes the named data volumes owned by the app and its services, including databases**, along with the containers and app-owned networks. Back up anything you need first. `--volumes` explicitly requests the same deletion. `-y` skips confirmation, not deletion.
@@ -381,6 +393,8 @@ lando poweroff -y
 | `active` | At least one container for this app is running. This does not mean every service is healthy. |
 | `stopped` | The app's provider answered discovery with no running containers, or its managed runtime is positively identified as idle. |
 | `unknown` | Lando could not observe the provider or establish that it runs no workloads. Read failures and an unresponsive live runtime remain unknown. |
+
+If Lando can't observe a provider that has recorded apps, `lando list` still succeeds and prints one warning that names the provider and the reason. With `--format=json`, the warning is in `warnings`.
 
 Use `lando list --format=json` for the same `status` on each entry in `result.apps`.
 `--status` keeps only matching rows after that one discovery pass. Repeat it to

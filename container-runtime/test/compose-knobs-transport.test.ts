@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
+import { createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
@@ -62,7 +63,7 @@ const withIpcServer = async <A>(action: (fixture: IpcFixture) => Promise<A>): Pr
       : join(root, "podman.sock");
   const createRequests: CreateRequest[] = [];
   let running = false;
-  const server = createServer(async (request, response) => {
+  const http = createServer(async (request, response) => {
     const url = request.url ?? "";
     if (request.method === "GET" && url.includes("/containers/json?")) {
       respond(response, 200, "[]");
@@ -89,6 +90,8 @@ const withIpcServer = async <A>(action: (fixture: IpcFixture) => Promise<A>): Pr
     }
     respond(response, 500, JSON.stringify({ method: request.method, url }));
   });
+  // Bun's HTTP server cannot listen on a Windows named pipe, but its socket server can.
+  const server = createSocketServer((socket) => http.emit("connection", socket));
 
   try {
     await new Promise<void>((resolve, reject) => {

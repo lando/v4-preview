@@ -24,19 +24,22 @@ import { matchingSuffix } from "../../recipes/support-files";
 import { contentLines, insertedLines } from "./added-lines";
 import { isAlreadyApplied, outputAdmission, settleOutputs } from "./already-applied";
 import { type ExistingFileReader, emptyExistingFileReader } from "./existing-file";
-import { type Output, checkOutput, checkOutputPath, conflict, policy, templateAssets } from "./files";
+import {
+  type Output,
+  TEMPLATE_LANDOFILE,
+  checkOutput,
+  checkOutputPath,
+  conflict,
+  policy,
+  templateAssets,
+} from "./files";
 import {
   type PlannedFragmentInfo,
   validateAddLandoOutputs,
   validateFinalLandoOutputs,
 } from "./lando-authority";
 import { composeAddLandoBefore } from "./lando-candidate";
-import {
-  TEMPLATE_LANDOFILE,
-  manualIncludeMessage,
-  planLandoPart,
-  rebuildRootLandoOutput,
-} from "./lando-part";
+import { manualIncludeMessage, planLandoPart, rebuildRootLandoOutput } from "./lando-part";
 import { mergeConflicts } from "./merge-conflicts";
 import { mergeContent, renderMerge } from "./merges";
 import { type ResolvedTemplateApplication, enabled } from "./questions";
@@ -182,7 +185,6 @@ export type TemplateSourceFileDigest = Readonly<
 export interface PlanFilesOptions {
   readonly projectRoot: string;
   readonly appName?: string;
-  readonly verifyOutput?: typeof checkOutput;
   readonly existingFiles?: ExistingFileReader;
   readonly existingLayers?: readonly PresentLandofileLayer[];
   readonly loadedConfigPaths?: ReadonlySet<string>;
@@ -202,7 +204,6 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   children: ReadonlyMap<string, ResolvedTemplateApplication>,
   options: PlanFilesOptions,
 ) {
-  const verifyOutput = options.verifyOutput ?? checkOutput;
   const existingFiles = options.existingFiles ?? emptyExistingFileReader;
   const existingLayers = options.existingLayers ?? [];
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
@@ -218,7 +219,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   const mode = root.scopes.mode;
   const appName = options.appName ?? root.scopes.instance;
   const failConflict = (path: string) => conflict(path, { mode });
-  const admitOutput = outputAdmission({ root: writeRoot, mode, verifyOutput, existingFiles });
+  const admitOutput = outputAdmission({ root: writeRoot, mode, existingFiles });
 
   const loadedConfigPaths = new Set<string>(options.loadedConfigPaths ?? []);
   if (mode === "add" && existingLayers.length > 0) {
@@ -425,7 +426,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       yield* rejectLoadedConfig(path);
       const previous = outputs.get(path);
       if (previous?.landoOrigin !== undefined) return yield* failConflict(path);
-      yield* checkOutputPath(writeRoot, path);
+      yield* checkOutputPath(path);
       let text: string | undefined;
       let base: Pick<Output, "mode" | "secret" | "expectedBeforeDigest" | "occupied" | "added"> = {};
       if (previous !== undefined) {
@@ -446,7 +447,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
           );
           base = { mode: existing.mode, expectedBeforeDigest: existing.digest };
         } else {
-          yield* verifyOutput(writeRoot, path, mode);
+          yield* checkOutput(writeRoot, path, mode);
         }
       }
       const marker = `${template.source.id}:${scopes.instance}`;

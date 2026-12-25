@@ -34,9 +34,12 @@ describe("service tuning fields on a type that does not support them", () => {
     { field: "conf", type: "mysql:8.4", use: "under cnf" },
     { field: "conf", type: "mariadb:11.4", use: "under cnf" },
     { field: "conf", type: "redis:7", use: "postgres" },
-  ])("refuse $field on $type", async ({ field, type, use }) => {
+    { field: "extensions", type: "node:22", value: "[soap]", use: "php service" },
+    { field: "extensions", type: "postgres:16", value: "[postgis]", use: "php service" },
+    { field: "xhprof", type: "node:22", value: "true", use: "php service" },
+  ])("refuse $field on $type", async ({ field, type, value = "\n      max_connections: 50", use }) => {
     // Given / When
-    const violations = await lint(`    type: ${type}\n    ${field}:\n      max_connections: 50\n`);
+    const violations = await lint(`    type: ${type}\n    ${field}: ${value}\n`);
     // Then
     expect(violations).toEqual([
       expect.objectContaining({
@@ -50,7 +53,9 @@ describe("service tuning fields on a type that does not support them", () => {
 
   test("accept values that ask for nothing", async () => {
     // Given / When / Then
-    expect(await lint("    type: node:22\n    cnf: {}\n    conf: {}\n")).toEqual([]);
+    expect(
+      await lint("    type: node:22\n    cnf: {}\n    conf: {}\n    extensions: []\n    xhprof: false\n"),
+    ).toEqual([]);
   });
 });
 

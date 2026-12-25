@@ -207,7 +207,7 @@ export const settleArtifactBuildClaim = Effect.fnUntraced(function* (
   });
 });
 
-const findArtifactBuildResult = (
+export const findArtifactBuildResult = (
   entries: readonly ArtifactBuildResult[],
   lookup: Pick<ArtifactBuildResult, "owner" | "providerId" | "service" | "buildKey">,
   now: DateTime.Utc,

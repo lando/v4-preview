@@ -417,7 +417,10 @@ test("another provider hook still reports unverifiedClaims and forgotten engines
   }
 });
 
-test("a reused VM still blocks on retained provider resources", async () => {
+test.each([
+  ["retained", "Kept", "volume legacy: structural ownership unverified"],
+  ["failed", "Failed", "container web: The container did not stop within 40 seconds."],
+] as const)("a reused VM still blocks on %s provider resources", async (outcome, label, resource) => {
   const root = makeProcessTestDir("lando-uninstall-reused-vm-");
   try {
     const data = join(root, "data");
@@ -433,8 +436,9 @@ test("a reused VM still blocks on retained provider resources", async () => {
           Effect.succeed({
             endpoint: "fixture-vm",
             removed: [],
-            retained: ["volume legacy: structural ownership unverified"],
+            retained: [],
             failed: [],
+            [outcome]: [resource],
             outsideScope: 0,
           }),
       });
@@ -447,12 +451,12 @@ test("a reused VM still blocks on retained provider resources", async () => {
       },
     )(data, join(root, "cache"));
     const failure = await prepared.cleanup().then(
-      () => new Error("expected retained resources to block"),
+      () => new Error("expected the leftover resource to block"),
       (cause: unknown) => cause,
     );
     expect(failure).toBeInstanceOf(UninstallResourceCleanupError);
     if (!(failure instanceof UninstallResourceCleanupError)) throw failure;
-    expect(failure.message).toContain("Kept: volume legacy: structural ownership unverified");
+    expect(failure.message).toContain(`${label}: ${resource}`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

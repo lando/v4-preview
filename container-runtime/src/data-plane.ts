@@ -720,6 +720,8 @@ export interface ServiceRunCreate {
     readonly body: Record<string, unknown>;
     readonly hostConfig: Record<string, unknown>;
   };
+  /** Labels kept beside the helper's own. */
+  readonly labels: Readonly<Record<string, string>>;
   /** Finishes the created container by name before anything starts it; a failure removes it. */
   readonly beforeStart?: (name: string) => Effect.Effect<void, ProviderError>;
 }
@@ -845,7 +847,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
           body: {
             ...serviceRequest.body,
             HostConfig: { ...logConfig, ...serviceRequest.hostConfig },
-            Labels: labels,
+            Labels: { ...serviceCreate?.labels, ...labels },
             ...stdio,
           },
         },

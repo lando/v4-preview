@@ -14,6 +14,7 @@ import type {
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretStoreError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -60,6 +61,7 @@ import type {
   ReclaimableStorageItem,
   ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
+  ServiceChangeFact,
   ServiceContainerChange,
   ServiceCopyInSpec,
   ServiceCopyOutSpec,
@@ -108,6 +110,7 @@ export type ProviderError =
   | PlanReplanRequiredError
   | EnvironmentValueResolutionError
   | SecretStoreError
+  | SecretsUnavailableError
   | ArtifactBuildError
   | ProviderCapabilityError
   | ProviderConfigError
@@ -299,6 +302,44 @@ export interface ApplyOptions {
   ) => Effect.Effect<void, ProviderError>;
 }
 
+/**
+ * What `apply` would do to one service's container. `otherwise` holds when no open fact changed, and so
+ * does the `reason` of a replacement that is certain whatever those facts turn out to be.
+ */
+export type ServiceChange =
+  | { readonly action: "keep" | "start" | "create" }
+  | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }
+  | {
+      readonly action: "undecided";
+      readonly otherwise: "keep" | "start";
+      readonly open: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+    };
+
+export interface ServiceChangePreview {
+  readonly change: ServiceChange;
+  /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
+  readonly idle?: true;
+  /** For an `idle` job that has to be created or replaced to run: the facts that can still make it run. */
+  readonly idleUnless?: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+  /**
+   * With `replace` for `config`: names of the settings whose create config differs from the service
+   * the provider last applied. Never values, and absent without a record or a named difference.
+   */
+  readonly changedSettings?: ReadonlyArray<string>;
+}
+
+export interface PreviewApplyOptions {
+  readonly reconcile: boolean;
+  /** Judge every running container as stopped, for an operation that stops the app first. */
+  readonly afterStop?: boolean;
+  /** Facts the caller has not settled in the plan, by service name. */
+  readonly open?: Readonly<Record<string, ReadonlyArray<ServiceChangeFact>>>;
+  /** Asked only for a container that would start again. `undefined` means the files are not known. */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile> | undefined>;
+}
+
 /** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
 export interface ResolvedSecretFile {
   readonly target: PortablePath;
@@ -308,20 +349,32 @@ export interface ResolvedSecretFile {
   readonly content: Redacted.Redacted<Uint8Array>;
 }
 
-/** One secret file as a service's container holds it. */
-export interface SecretFileContent {
+/** What one of an app's containers was created with, from the container alone: no plan has to describe it. */
+export interface ContainerSecrets {
+  readonly containerId: string;
   readonly service: string;
-  readonly target: PortablePath;
-  readonly content: Redacted.Redacted<Uint8Array>;
+  /** Every variable with a value in the environment the container was created with. */
+  readonly environment: Readonly<Record<string, Redacted.Redacted<string>>>;
+  /** The variables whose value a secret supplied, as the container's creation label names them. */
+  readonly secretVariables: ReadonlyArray<string>;
+  /**
+   * The other secret-named variables whose value is only what the container's image ships, so it is
+   * public. One the provider could not check is left out.
+   */
+  readonly imageDefaults: ReadonlyArray<string>;
+  /** The secret files the container's creation label names and it still holds. */
+  readonly files: ReadonlyArray<{
+    readonly target: PortablePath;
+    readonly content: Redacted.Redacted<Uint8Array>;
+  }>;
 }
 
-/**
- * One value from a container's environment. `variable` says which requested name of which service
- * held it, and is absent when a container was read by id.
- */
-export interface AppEnvironmentValue {
-  readonly value: Redacted.Redacted<string>;
-  readonly variable?: { readonly service: string; readonly name: string };
+/** The containers a `readContainerSecrets` call must read, by planned service or by native id. */
+export interface ContainerSecretsRequest {
+  readonly services: ReadonlyArray<string>;
+  readonly containerIds?: ReadonlyArray<string>;
+  /** Skip what cannot be read of a requested container too, instead of failing the call. */
+  readonly bestEffort?: boolean;
 }
 
 export interface ApplyResult {
@@ -831,6 +884,12 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
     readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
     /**
+     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
+     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
+     */
+    readonly findArtifact: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
+    /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.
      * A container conflict is reported as `in-use` with container names; a missing image is `absent`.
@@ -840,7 +899,9 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ArtifactRemoval, ProviderError>;
     /**
      * Lists images whose labels all match, like the engine's default image listing: tagged images and
-     * dangling untagged leaves, never parents that still have children. Never starts a runtime;
+     * dangling untagged leaves, never parents that still have children. A build store's label also
+     * selects an unlabeled image that still holds one of the store's temporary build names, listed with
+     * those names only. Never starts a runtime;
      * an unreachable runtime fails with ProviderUnavailableError.
      */
     readonly listArtifacts: (
@@ -869,6 +930,16 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * What `apply` would do to each service's container now, by the decision `apply` itself makes.
+     * Lists and inspects containers; never writes, pulls, builds, or starts a stopped runtime. An
+     * answer other than `undecided` MUST match what `apply` then does with the same plan. The one
+     * exception is a host port that something takes before `apply` publishes it (`host-port`).
+     */
+    readonly previewApply?: (
+      plan: AppPlan,
+      options: PreviewApplyOptions,
+    ) => Effect.Effect<Readonly<Record<string, ServiceChangePreview>>, ProviderError>;
     /**
      * Describe, without values, the container create request `apply` would send for one service of
      * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
@@ -930,34 +1001,24 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<FileSyncQuiesceResult, ProviderError>;
 
     /**
-     * Read only requested environment names from existing service containers. Absent containers,
-     * missing names and empty values contribute nothing. Never start a runtime or mutate resources.
+     * Reads what the app's existing service containers hold that can be secret, so output can be
+     * redacted when no plan at hand created them and no secret source is available.
      *
-     * With `containerId`, read that one container instead and ignore `names`: return every secret
-     * value it was created with, judged from the container alone because no plan may describe it.
-     * That is each value a secret reference supplied, each host-proxy credential, and each value
-     * under a secret-named variable or in a proxy URL's credentials. `knownLiterals` are values the
-     * caller's plans already class as public or as whole tokens: leave one out unless a reference or
-     * a host-proxy credential supplied it, so a substring match cannot replace that class.
-     * Failures must be typed, sanitized ProviderErrors without response bodies.
+     * Reads each requested container, and every other one whose creation labels name a secret
+     * variable or file. A requested container that cannot be read fails the call; another one that
+     * cannot be read contributes what could be read of it. An absent container contributes nothing.
+     * Only containers of the app's id and of the plan's app root and data root count (without a plan,
+     * of the requested container's), except that the container a requested service's name addresses is
+     * read whoever owns it, because `exec` and `logs` address it by that name.
+     *
+     * Costs one listing, and at most one inspection per container read. Never starts a runtime or a
+     * container, changes a resource, or reads a secret source. Failures are typed, sanitized
+     * ProviderErrors without response bodies.
      */
-    readonly readAppEnvironment: (
-      target: AppSelector & Pick<LogTarget, "containerId"> & { readonly knownLiterals?: ReadonlySet<string> },
-      names: Readonly<Record<string, ReadonlyArray<string>>>,
-    ) => Effect.Effect<ReadonlyArray<AppEnvironmentValue>, ProviderError>;
-    /**
-     * Reads secret files back from the app's existing containers, so their text can be redacted from
-     * output when the source is not available. `targets` names planned paths per service; a container
-     * that Lando did not write a path into contributes nothing for it, and an app that asks for no
-     * path costs no engine request. Never starts a container or reads a secret source. With
-     * `containerId`, read that one container instead and ignore `targets`: return every file its
-     * creation label names, because no plan may describe it. A container of another app contributes
-     * nothing. Present exactly when `capabilities.secretFiles` is declared and not `none`.
-     */
-    readonly readSecretFiles?: (
-      target: AppSelector & Pick<LogTarget, "containerId">,
-      targets: Readonly<Record<string, ReadonlyArray<PortablePath>>>,
-    ) => Effect.Effect<ReadonlyArray<SecretFileContent>, ProviderError>;
+    readonly readContainerSecrets: (
+      target: AppSelector,
+      request: ContainerSecretsRequest,
+    ) => Effect.Effect<ReadonlyArray<ContainerSecrets>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
       target: ExecTarget,

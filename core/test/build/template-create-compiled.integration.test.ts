@@ -8,7 +8,6 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   writeFile,
@@ -162,15 +161,66 @@ test("reports an unusable source cache as a public template source failure", asy
   }
 });
 
-test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
-  await using site = await fixture();
-  await site.manifest(`questions:
-  - name: title
-    message: Enter a title
-    type: text
-`);
-  await site.file("first.txt", "first.txt");
-  await site.file("second.txt", "second.txt");
+const snapshot = async (root: string) =>
+  Promise.all(
+    ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
+      const absolute = join(root, path);
+      const info = await lstat(absolute, { bigint: true });
+      const { mode, dev, ino, size, mtimeNs } = info;
+      return {
+        path,
+        mode,
+        dev,
+        ino,
+        size,
+        mtimeNs,
+        bytes: info.isFile() ? await readFile(absolute) : undefined,
+      };
+    }),
+  );
+
+/** A template with enough files that a signal can arrive while they are written. */
+async function manyFilesFixture() {
+  const site = await fixture();
+  await site.manifest("");
+  const names = Array.from({ length: 400 }, (_, index) => `f${String(index).padStart(4, "0")}.txt`);
+  for (const name of names) await site.file(name, name);
+  const entries = () => readdir(site.destination).catch(() => []);
+  const signalWhileBuilding = async (signal: "SIGINT" | "SIGKILL", restore: () => Promise<void>) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const child = Bun.spawn({
+        cmd: [...cli, "create", "./starter", "site-news", "--yes"],
+        cwd: site.root,
+        env: site.env,
+        stdout: "ignore",
+        stderr: "pipe",
+        signal: AbortSignal.timeout(30_000),
+      });
+      const staged = async () => (await entries()).some((name) => name.startsWith(".lando-create-"));
+      let building = await staged();
+      while (!building && child.exitCode === null && child.signalCode === null) {
+        await Bun.sleep(1);
+        building = await staged();
+      }
+      child.kill(signal);
+      const status = await child.exited;
+      if (!(await Bun.file(join(site.destination, "f0000.txt")).exists())) {
+        if (building) return status;
+        throw new Error(
+          `The create ended before it made a stage, with status ${status}: ${await new Response(child.stderr).text()}`,
+        );
+      }
+      // A busy host can let the create finish before the signal lands.
+      await rm(site.destination, { recursive: true });
+      await restore();
+    }
+    throw new Error(`No create was still building its project when ${signal} arrived.`);
+  };
+  return { ...site, names, signalWhileBuilding };
+}
+
+test("a killed create leaves a folder that any template can use", async () => {
+  await using site = await manyFilesFixture();
   await mkdir(join(site.root, "other", "files"), { recursive: true });
   await writeFile(
     join(site.root, "other", "template.yml"),
@@ -178,115 +228,55 @@ test("explicit local create reports a pending file update and preserves the inte
   );
   await writeFile(join(site.root, "other", "files", "other.txt"), "different template");
 
-  const interrupt = async (destination: string, stopAt: "prepared" | "after-mutation") => {
-    const child = await runCaptured(
-      [
-        process.execPath,
-        resolve(import.meta.dir, "../templates/fixtures/interrupted-files.ts"),
-        site.root,
-        destination,
-        stopAt,
-      ],
-      site.root,
-      site.env,
-    );
-    expect(child.exitCode, child.stderr).toBe(73);
-  };
-  await interrupt(site.destination, "after-mutation");
-  expect(await readdir(site.destination)).toEqual(["first.txt"]);
-  expect(await readFile(join(site.destination, "first.txt"), "utf8")).toBe("first.txt");
+  const status = await site.signalWhileBuilding("SIGKILL", async () => undefined);
+  // Windows has no signals, so its status only says that the process was terminated.
+  if (process.platform !== "win32") expect(status).toBe(137);
+  const left = await snapshot(site.destination);
+  expect(await readdir(site.destination)).toEqual([expect.stringMatching(/^\.lando-create-[0-9a-f-]{36}$/u)]);
+  await site.runFor(0, "create", "./other", "site-news", "--yes", "--dry-run");
+  await site.runFor(0, "templates:validate", "./other", "site-news", "--yes");
+  expect(await snapshot(site.destination)).toEqual(left);
 
-  const state = managedStateDirForRoot(site.destination, site.dataRoot);
-  const snapshot = async (root: string) =>
-    Promise.all(
-      ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
-        const absolute = join(root, path);
-        const info = await lstat(absolute, { bigint: true });
-        const { mode, dev, ino, size, mtimeNs } = info;
-        return {
-          path,
-          mode,
-          dev,
-          ino,
-          size,
-          mtimeNs,
-          bytes: info.isFile() ? await readFile(absolute) : undefined,
-        };
-      }),
-    );
-  const files = await snapshot(site.destination);
-  const privateState = await snapshot(state);
-  expect(await Bun.file(join(state, BATCH_JOURNAL_KEY)).json()).toMatchObject({
-    data: { root: site.destination, state: "committing" },
-  });
+  const created = await site.runFor(0, "create", "./other", "site-news", "--yes");
+  expect(created.result).toMatchObject({ status: "created", messages: [] });
+  expect(await readdir(site.destination)).toEqual(["other.txt"]);
+  expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
+}, 90_000);
 
-  const pending = {
-    _tag: "TemplateConflictError",
-    path: site.destination,
-    message: "Lando recorded a pending file update for this path. The update may have written files.",
-    remediation:
-      "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
-  };
-  for (const [reference, ...flags] of [
-    ["./starter"],
-    ["./starter", "--dry-run"],
-    ["./other", "--dry-run"],
-  ] as const) {
-    const result = await site.runFor(1, "create", reference, "site-news", "--no-interactive", ...flags);
-    expect(result.error).toEqual(pending);
-    expect(await snapshot(site.destination)).toEqual(files);
-    expect(await snapshot(state)).toEqual(privateState);
-  }
+test.skipIf(process.platform === "win32").each(["missing", "empty"])(
+  "Ctrl-C while the project is built leaves a %s destination as it was",
+  async (state) => {
+    await using site = await manyFilesFixture();
+    const restore = async () => {
+      if (state === "empty") await mkdir(site.destination);
+    };
+    await restore();
+    expect(await site.signalWhileBuilding("SIGINT", restore)).toBe(130);
+    if (state === "empty") expect(await readdir(site.destination)).toEqual([]);
+    else await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
 
-  const refused = (destination: string) => ({
-    _tag: "TemplateTargetError",
-    destination,
-    message: "The template destination must be a missing or empty directory, without symlinks.",
-    remediation:
-      "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project.",
-  });
-  const described = await site.run(0, "create", "site-news", "--describe");
-  expect(described.result).toMatchObject({ template: { id: "starter", title: "Starter" } });
-  const validated = await site.run(1, "templates:validate", "site-news", "--no-interactive");
-  expect(validated.error).toEqual(pending);
-  const add = await site.run(1, "create", "site-news", "--add", "--no-interactive");
-  expect(add.error).toMatchObject({ _tag: "TemplateTargetError" });
-  expect(await snapshot(site.destination)).toEqual(files);
-  expect(await snapshot(state)).toEqual(privateState);
+    await site.run(0, "create", "site-news", "--yes");
+    expect((await readdir(site.destination)).sort()).toEqual(site.names);
+  },
+  90_000,
+);
 
-  const moved = join(site.root, "previous-site");
-  await rename(site.destination, moved);
-  await mkdir(site.destination);
-  await writeFile(join(site.destination, "unrelated.txt"), "independent replacement");
-  const replacement = await snapshot(site.destination);
-  const atOldPath = await site.runFor(1, "create", "./other", "site-news", "--no-interactive");
-  expect(atOldPath.error).toEqual(pending);
-  expect(await snapshot(site.destination)).toEqual(replacement);
-  expect(await snapshot(moved)).toEqual(files);
-  expect(await snapshot(state)).toEqual(privateState);
-
-  const staged = join(site.root, "staging-only");
-  await interrupt(staged, "prepared");
-  expect(await readdir(staged)).toEqual([]);
-  const stagingState = managedStateDirForRoot(staged, site.dataRoot);
-  expect(await Bun.file(join(stagingState, BATCH_JOURNAL_KEY)).json()).toMatchObject({
-    data: { root: staged, state: "staging" },
-  });
-  // An unrelated occupant refuses the destination even though the transaction only staged files.
-  await writeFile(join(staged, "unrelated.txt"), "keep staged destination occupied");
-  const stagedFiles = await snapshot(staged);
-  const stagedPrivateState = await snapshot(stagingState);
-  const stagedResult = await site.run(1, "create", "staging-only", "--dry-run", "--no-interactive");
-  expect(stagedResult.error).toMatchObject(refused(staged));
-  expect(await snapshot(staged)).toEqual(stagedFiles);
-  expect(await snapshot(stagingState)).toEqual(stagedPrivateState);
-
+test("an occupied folder gets the ordinary refusal whatever Lando recorded about it", async () => {
+  await using site = await fixture();
+  await site.manifest("");
+  await site.file("first.txt", "first.txt");
   const occupied = join(site.root, "ordinary-conflict");
   await mkdir(occupied);
   await writeFile(join(occupied, "keep.txt"), "keep me");
   const before = await snapshot(occupied);
   const result = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
-  expect(result.error).toMatchObject(refused(occupied));
+  expect(result.error).toMatchObject({
+    _tag: "TemplateTargetError",
+    destination: occupied,
+    message: "The template destination must be a missing or empty directory, without symlinks.",
+    remediation:
+      "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project.",
+  });
   expect(await snapshot(occupied)).toEqual(before);
   const occupiedState = managedStateDirForRoot(occupied, site.dataRoot);
   await expect(lstat(occupiedState)).rejects.toMatchObject({ code: "ENOENT" });
@@ -739,21 +729,21 @@ steps:
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
   }, 60_000);
 
-  // Blocking the off-tree staging workspace causes batch preparation to fail after recording staging.
-  test("keeps an absent destination absent on a staging failure", async () => {
+  // Lando will not discard a pending update it cannot read, so the create stops before it writes a file.
+  test("keeps an absent destination absent when the create fails", async () => {
     await using site = await fixture();
     await site.manifest("");
     await site.file("README", "publish together");
     const stateDir = managedStateDirForRoot(site.destination, site.dataRoot);
-    const stagingBlocker = join(stateDir, "staging");
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(stagingBlocker, "block off-tree staging workspace");
+    const journal = join(stateDir, BATCH_JOURNAL_KEY);
+    await mkdir(stateDir, { mode: 0o700, recursive: true });
+    await writeFile(journal, "synthetic broken private journal", { mode: 0o600 });
     await site.run(0, "create", "site-news", "--yes", "--dry-run");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const body = await site.run(1, "create", "site-news", "--yes");
-    expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+    expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "journal" });
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
-    await rm(stagingBlocker);
+    await rm(journal);
     await site.run(0, "create", "site-news", "--yes");
     expect(await readdir(site.destination)).toEqual(["README"]);
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");

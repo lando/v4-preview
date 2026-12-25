@@ -67,7 +67,7 @@ name: shop-feature
 
 ## Fix a name that's already in use
 
-A container engine holds one app per name. Lando names an app's containers, networks, and volumes after the app, so two folders can't both run as `shop` on one engine. When another folder's app has the name, every command that would start yours (`start`, `restart`, `rebuild`, `storage:reset`, and tooling that starts the app first) stops with `AppIdCollisionError` before it changes anything. The other app keeps running:
+A container engine holds one app per name. Lando names an app's containers, networks, and volumes after the app, so two folders can't both run as `shop` on one engine. When another folder's app has the name, every command that would start yours (`start`, `restart`, `rebuild`, `storage:reset`, and tooling that starts the app first) stops with `AppIdCollisionError` before it changes anything. A `--dry-run` of `start`, `restart`, or `rebuild` gives the same error. The other app keeps running:
 
 ```text
 The app name "shop" is already used by the app in /home/me/a/shop. This app has no `name:`, so it uses its folder's name.
