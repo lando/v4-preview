@@ -107,8 +107,25 @@ const isEnvMap = (authored: ValidationIssuePath): boolean => {
     (path.length === 4 && (path[0] === "events" || path[0] === "hostEvents") && path[3] === "env") ||
     (path[0] === "services" &&
       ((path.length === 3 && (path[2] === "environment" || path[2] === "labels")) ||
+        (path.length === 4 && path[2] === "build" && path[3] === "args") ||
         (path.length === 4 && path[2] === "dotenv" && path[3] === "values") ||
         (path.length === 5 && path[2] === "extensions" && path[3] === "compose" && path[4] === "labels")))
+  );
+};
+
+/**
+ * A map whose keys the author names things with and whose values can be text, so a key that looks secret says nothing
+ * about that text. The schema marks these maps; the list is repeated here because this runs on every Landofile load.
+ */
+const isNamedDefinitionMap = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return (
+    (path.length === 1 && path[0] === "tooling") ||
+    (path.length === 2 && path[0] === "commandAliases" && path[1] === "custom") ||
+    (path.length === 2 && path[0] === "recipe" && path[1] === "services") ||
+    (path[0] === "services" &&
+      ((path.length === 3 && (path[2] === "globals" || path[2] === "extra_hosts")) ||
+        (path.length === 4 && path[2] === "composer" && path[3] === "packages")))
   );
 };
 
@@ -139,7 +156,7 @@ export function* sensitiveLandofileOccurrences(
   }
   if (typeof document !== "string" && typeof document !== "number" && typeof document !== "boolean") return;
   const key = path.at(-1);
-  if (typeof key !== "string") return;
+  if (typeof key !== "string" || isNamedDefinitionMap(path.slice(0, -1))) return;
   const sensitive = isEnvMap(path.slice(0, -1)) ? isSecretEnvName(key) : isSecretStructuralName(key);
   if (sensitive && !isTokenCountField(key, document)) yield { path, value: String(document) };
 }
@@ -152,7 +169,11 @@ export const committedSensitiveLiterals = (
   for (const { path, value } of sensitiveLandofileOccurrences(document)) {
     const site = landofilePolicyPath(path);
     if (
-      !(isEnvMap(site.slice(0, -1)) && !["serviceDefaults", "hostEvents"].includes(String(site[0]))) &&
+      !(
+        isEnvMap(site.slice(0, -1)) &&
+        !["serviceDefaults", "hostEvents"].includes(String(site[0])) &&
+        site[2] !== "build"
+      ) &&
       !(site[0] === "services" && site.length === 4 && site[2] === "creds")
     )
       continue;

@@ -8,7 +8,7 @@ import { type LandofileProvenance, provenanceOf } from "@lando/landofile/provena
 import { RedactionService } from "@lando/redaction/service";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
-import { isPublicDefaultCredential, isUsableExactRedactionValue } from "@lando/sdk/secrets";
+import { isPublicDefaultCredential, isUsableExactRedactionValue, isWholeReference } from "@lando/sdk/secrets";
 import { Effect, Option } from "effect";
 
 export type LandofileRedactionValues = {
@@ -38,7 +38,12 @@ export const collectAuthoredRedactionTokens = (
   const substring = new Set<string>();
   const wholeToken = new Set<string>();
   for (const { value } of sensitiveLandofileOccurrences(document)) {
-    if (isPublicDefaultCredential(value) || publicValues.has(value) || !isUsableExactRedactionValue(value))
+    if (
+      isPublicDefaultCredential(value) ||
+      publicValues.has(value) ||
+      isWholeReference(value) ||
+      !isUsableExactRedactionValue(value)
+    )
       continue;
     if (committed.has(value)) wholeToken.add(value);
     else substring.add(value);

@@ -1,8 +1,10 @@
+import { selectedValue } from "@lando/sdk/command-result";
 import {
   ConfigAffectedPaths,
   LandofileShape,
   LandofileSourceDocument,
   LandofileSourceProjection,
+  LandofileSourceTree,
   LandofileSourceValue,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
@@ -29,7 +31,8 @@ const metadata = {
   ),
   hostEvents: Schema.optionalKey(Schema.Array(HostEventAppStatus)),
 };
-const selection = { value: Schema.optionalKey(LandofileSourceValue) };
+const SelectedValue = LandofileSourceValue.annotate(selectedValue);
+const selection = { value: Schema.optionalKey(SelectedValue) };
 const write = { filePath: Schema.String, dryRun: Schema.optionalKey(Schema.Boolean) };
 const fullView = { path: Schema.optionalKey(Schema.Never), subcommand: Schema.optionalKey(Schema.Never) };
 
@@ -48,7 +51,7 @@ export const AppConfigResultSchema = Schema.Union([
     ...fullView,
     app: Schema.String,
     source: Schema.Literal("merged"),
-    landofile: LandofileSourceValue,
+    landofile: LandofileSourceTree,
   }),
   Schema.Struct({
     ...metadata,
@@ -89,7 +92,7 @@ export const AppConfigResultSchema = Schema.Union([
     subcommand: Schema.Literal("set"),
     affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
-    value: LandofileSourceValue,
+    value: SelectedValue,
     changed: Schema.Boolean,
   }),
   Schema.Struct({

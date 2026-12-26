@@ -89,11 +89,13 @@ export const ConfigTranslateSecretReference = Schema.Struct({
   disposition: Schema.Literal("secret-store").annotate({ description: "Stored-secret disposition." }),
   reference: patternString(SECRET_REFERENCE_PATTERN, {
     toJsonSchema: () => ({ pattern: SECRET_REFERENCE_PATTERN.source }),
-  }).annotate({ description: "One canonical ${secret:...} reference, never the secret value." }),
-}).annotate({
-  ...metadata("ConfigTranslateSecretReference", "Approved stored-secret reference; contains no raw secret."),
-  [SchemaNotCredentialAnnotationId]: true,
-});
+  }).annotate({
+    description: "One canonical ${secret:...} reference, never the secret value.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
+}).annotate(
+  metadata("ConfigTranslateSecretReference", "Approved stored-secret reference; contains no raw secret."),
+);
 export const ConfigTranslateRecipeRequestInput = Schema.Struct({
   _tag: Schema.Literal("recipe-request").annotate({ description: "Recipe request discriminator." }),
   recipe: Schema.Struct({

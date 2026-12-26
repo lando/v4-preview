@@ -16,6 +16,7 @@ import {
   wholeSecretOrCompositePattern,
   wholeTagPattern,
 } from "./authoring-text-pattern.ts";
+import { SchemaExpressionSlotAnnotationId } from "./expression-slot.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -91,6 +92,8 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
+const ExpressionSource = Schema.String.annotate({ [SchemaExpressionSlotAnnotationId]: true });
+
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
 const slots = new Map<string, Schema.Codec<AuthoringExpression, string>>();
 
@@ -117,7 +120,7 @@ export const authoringExpressionSlot = (
   const cached = slots.get(cacheKey);
   if (cached !== undefined) return cached;
   const pattern = expectedType === "string" ? STRING_PATTERNS[admitSecrets] : wholeTemplatePattern;
-  const slot = Schema.String.check(
+  const slot = ExpressionSource.check(
     Schema.makeFilter(() => true, {
       "~structural": true,
       toJsonSchema: () => ({

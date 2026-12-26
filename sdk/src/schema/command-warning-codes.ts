@@ -1,5 +1,6 @@
 import { Record, Schema } from "effect";
 
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import type { ScanFailureCause } from "./networking.ts";
 import type { ValidationIssue } from "./validation-issue-schema.ts";
 
@@ -7,13 +8,16 @@ import type { ValidationIssue } from "./validation-issue-schema.ts";
 // Warning codes emitted by Lando and its bundled plugins
 // ============================================================================
 
+// A code can contain CREDENTIAL. What describes it is SDK documentation, not credential data.
+const Documentation = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+
 export const CommandWarningDescriptor = Schema.Struct({
-  summary: Schema.String.annotate({ description: "When Lando raises this warning." }),
-  remediation: Schema.String.annotate({ description: "What to do about the reported condition." }),
-  context: Schema.Record(Schema.String, Schema.String).annotate({
+  summary: Documentation.annotate({ description: "When Lando raises this warning." }),
+  remediation: Documentation.annotate({ description: "What to do about the reported condition." }),
+  context: Schema.Record(Schema.String, Documentation).annotate({
     description: "Context keys this warning can carry, with the meaning of each value.",
   }),
-  owner: Schema.String.annotate({ description: "Package responsible for this warning." }),
+  owner: Documentation.annotate({ description: "Package responsible for this warning." }),
 }).annotate({
   identifier: "CommandWarningDescriptor",
   title: "Command warning descriptor",

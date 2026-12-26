@@ -10,6 +10,8 @@ import { commandResultEnvelopePolicy } from "./output-policies.ts";
 import { canonicalRedactedValue } from "./redacted-json.ts";
 import { type WarningBoundaryOptions, finishCommandWarnings } from "./warnings.ts";
 
+export { SchemaDeclarationInputAnnotationId } from "../schema/map-input.ts";
+export { maskedSelections, selectedValue } from "../schema/masked-value.ts";
 export {
   type CompletedCommandResult,
   commandCompletionFromExitCode,
