@@ -142,6 +142,7 @@ export type {
   AppRemoteEntry,
   AppRemoteMutationResult,
   BuiltImageCleanup,
+  ConfigLintResult,
   DestroyAppResult,
   EndpointRef,
   ExecAppResult,
@@ -152,6 +153,8 @@ export type {
   LandofileEventsOutcome,
   PreviewAppResult,
   RebuildAppResult,
+  RemoteEnvironment,
+  RemoteTestResult,
   RestartAppResult,
   ServiceConnection,
   ServiceRoute,
@@ -166,7 +169,9 @@ export type {
   StorageResetApproval,
   StorageResetRequest,
   StorageResetScope,
+  SyncResult,
   ToolingResult,
+  TunnelSession,
 } from "../schema/index.ts";
 
 import type {
