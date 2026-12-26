@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import {
   YamlReadError,
   type YamlReadLimits,
@@ -104,6 +104,41 @@ test("a populated flow mapping at the root reports the opener without authored c
     form: "root-mapping",
     opener: "{",
     at: { line: 2, column: 1 },
+  });
+});
+test("root flow handling reaches value hooks only for projected fields", () => {
+  const hooks = {
+    plainScalar: mock((spelling: string) => spelling),
+    tag: mock((_name: string, value: unknown) => ({ value })),
+  };
+  const project = (text: string) => yamlDocumentValue(readYamlDocument(text, landofile), hooks);
+  expect(project("{}")).toEqual({});
+  expect(() => project("{name: shop}")).toThrow(YamlReadError);
+  expect(hooks.plainScalar).not.toHaveBeenCalled();
+  expect(hooks.tag).not.toHaveBeenCalled();
+
+  expect(project("outer: !override {count: 7}")).toEqual({ outer: { value: { count: "7" } } });
+  expect(hooks.plainScalar).toHaveBeenCalledWith("7", ["outer", "count"]);
+  expect(hooks.tag).toHaveBeenCalledTimes(1);
+});
+test("bounding the root diagnostic leaves caller limits in effect for accepted mappings", () => {
+  const value = `${"[".repeat(64)}0${"]".repeat(64)}`;
+  const limits = { maxDepth: 65 };
+  const at = { line: 1, column: 1 };
+  expect(problem(`{x: ${value}}`, limits)).toEqual({ code: "line", at });
+  expect(problem(`{x: ${value}}`, { maxDepth: Number.POSITIVE_INFINITY })).toEqual({ code: "line", at });
+  expect(() => readYamlDocument(`x: ${value}`, plain, limits)).not.toThrow();
+  expect(problem("{x: [0]}", { maxDepth: 1 })).toEqual({ code: "line", at });
+  expect(problem("{}", { maxDepth: 0 })).toEqual({ code: "depth", limit: 0, at });
+  expect(problem("{}", { maxBytes: 1 })).toEqual({ code: "size", bytes: 2, limit: 1 });
+});
+test("duplicate keys retain their locations inside an accepted mapping", () => {
+  expect(problem("{name: shop, name: other}")).toEqual({ code: "line", at: { line: 1, column: 1 } });
+  expect(problem("x: {a: 1, a: 2}")).toEqual({
+    code: "duplicate-key",
+    key: "a",
+    first: { line: 1, column: 5 },
+    at: { line: 1, column: 11 },
   });
 });
 test.each([

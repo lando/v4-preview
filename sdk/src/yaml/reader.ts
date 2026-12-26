@@ -18,6 +18,8 @@ export const LANDOFILE_YAML_POLICY: YamlReadPolicy = {
 };
 export const PLAIN_YAML_POLICY: YamlReadPolicy = { tags: {} };
 
+const DEFAULT_MAX_DEPTH = 64;
+
 export interface YamlReadLimits {
   readonly maxBytes?: number;
   readonly maxDepth?: number;
@@ -178,6 +180,7 @@ interface FlowCursor {
   /** The value's text, without a trailing comment. */
   readonly raw: string;
   readonly start: number;
+  readonly maxDepth: number;
   index: number;
 }
 interface FlowSite {
@@ -373,8 +376,8 @@ class YamlDocumentReader {
       fail({ code: "tab", at: { line: line.number, column: line.tabColumn } });
     return line;
   }
-  checkDepth(depth: number, start: number) {
-    if (depth > this.maxDepth) fail({ code: "depth", at: this.at(start), limit: this.maxDepth });
+  checkDepth(depth: number, start: number, limit = this.maxDepth) {
+    if (depth > limit) fail({ code: "depth", at: this.at(start), limit });
   }
   reserve(name: string, start: number): Anchor {
     if (this.reservedAnchorNames.has(name))
@@ -414,8 +417,8 @@ class YamlDocumentReader {
     const extent = span(start, start + expressionLength(rest, inFlow));
     fail({ code: "flow", form: "expression", span: extent, at: this.at(start) });
   }
-  flowCollection(raw: string, start: number, depth: number): YamlNode {
-    const cursor: FlowCursor = { raw, start, index: 0 };
+  flowCollection(raw: string, start: number, depth: number, maxDepth = this.maxDepth): YamlNode {
+    const cursor: FlowCursor = { raw, start, maxDepth, index: 0 };
     this.rejectExpression(raw.slice(0, 2), start, false);
     const node = this.flowNode(cursor, depth);
     if (cursor.index < raw.length) return this.flowFailure("malformed", raw[0] === "{" ? "{" : "[", start);
@@ -430,7 +433,7 @@ class YamlDocumentReader {
     const start = cursor.start + cursor.index;
     const mapping = cursor.raw[cursor.index] === "{";
     const site: FlowSite = { opener: mapping ? "{" : "[", closer: mapping ? "}" : "]", start, depth };
-    this.checkDepth(depth, start);
+    this.checkDepth(depth, start, cursor.maxDepth);
     const entries: YamlEntry[] = [];
     const items: YamlFlowItem[] = [];
     const seen = new Map<string, number>();
@@ -772,8 +775,12 @@ class YamlDocumentReader {
   rootMapping(first: Line | undefined): YamlMapping {
     if (first?.indent !== 0 || !first.body.startsWith("{")) return this.mapping(0, 1);
     this.checkDepth(1, first.start);
+    // Bound the structural check used to classify unsupported roots, even with a higher caller limit.
+    const diagnosticDepth = Number.isFinite(this.maxDepth)
+      ? Math.min(this.maxDepth, DEFAULT_MAX_DEPTH)
+      : DEFAULT_MAX_DEPTH;
     try {
-      const node = this.flowCollection(first.body, first.start, 1);
+      const node = this.flowCollection(first.body, first.start, 1, diagnosticDepth);
       if (node.kind === "mapping") {
         this.index++;
         return node;
@@ -818,7 +825,7 @@ export function readYamlDocument(
     const bytes = Buffer.byteLength(text, "utf8");
     if (bytes > maxBytes) fail({ code: "size", bytes, limit: maxBytes });
   }
-  return new YamlDocumentReader(text, policy, limits?.maxDepth ?? 64, maxBytes).document();
+  return new YamlDocumentReader(text, policy, limits?.maxDepth ?? DEFAULT_MAX_DEPTH, maxBytes).document();
 }
 function foldBlockLines(content: readonly string[]): string {
   let body = "";
