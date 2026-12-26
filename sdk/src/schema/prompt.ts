@@ -79,6 +79,28 @@ export const PromptAnswer = Schema.Union([
 ]);
 export type PromptAnswer = typeof PromptAnswer.Type;
 
+/** Scalar value that can be excluded from a choice prompt when a condition holds. */
+const PromptChoiceValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
+
+/** Conditionally disallows one or more choices based on earlier prompt answers. */
+export const PromptChoiceConstraint = Schema.Struct({
+  when: Schema.String.annotate({
+    description: "Boolean expression over earlier options evaluated before prompting or accepting an answer.",
+  }),
+  exclude: Schema.NonEmptyArray(PromptChoiceValue).annotate({
+    description: "Choice values disallowed when the condition evaluates to true.",
+  }),
+  message: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Human-facing reason and remediation shown when a disallowed choice is supplied.",
+    }),
+  ),
+}).annotate({
+  identifier: "PromptChoiceConstraint",
+  description: "Declarative rule hiding and rejecting incompatible choices based on earlier answers.",
+});
+export type PromptChoiceConstraint = typeof PromptChoiceConstraint.Type;
+
 /** Generalized prompt specification — the published prompting vocabulary. */
 export const PromptSpec = Schema.Struct({
   name: Schema.String,
@@ -87,6 +109,11 @@ export const PromptSpec = Schema.Struct({
   default: Schema.optionalKey(PromptAnswer),
   validate: Schema.optionalKey(PromptValidate),
   choices: Schema.optionalKey(Schema.Array(PromptChoice)),
+  constraints: Schema.optionalKey(
+    Schema.Array(PromptChoiceConstraint).annotate({
+      description: "Conditional rules disallowing incompatible choices based on earlier answers.",
+    }),
+  ),
 });
 export type PromptSpec = typeof PromptSpec.Type;
 

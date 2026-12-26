@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 import { DeprecationNotice } from "./deprecation.ts";
-import { PromptChoice, PromptType, PromptValidate } from "./prompt.ts";
+import { PromptChoice, PromptChoiceConstraint, PromptType, PromptValidate } from "./prompt.ts";
 import { RecipeId, RecipeOptionValue, RecipeVersion } from "./recipe-identity.ts";
 import { RecipeMigration, RecipeSnapshot } from "./recipe-snapshot.ts";
 import type { RecipeSource } from "./recipe-source.ts";
@@ -38,6 +38,11 @@ export const RecipePrompt = Schema.Struct({
   when: Schema.optionalKey(Schema.String),
   validate: Schema.optionalKey(PromptValidate),
   choices: Schema.optionalKey(Schema.Array(PromptChoice)),
+  constraints: Schema.optionalKey(
+    Schema.Array(PromptChoiceConstraint).annotate({
+      description: "Conditional rules disallowing incompatible choices based on earlier answers.",
+    }),
+  ),
   deprecated: Schema.optionalKey(DeprecationNotice),
   disposition: Schema.optionalKey(
     RecipeSecretDisposition.annotate({

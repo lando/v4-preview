@@ -194,8 +194,7 @@ out core's test framework, so PHPUnit stops with
 Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
 `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
-want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,
-and use `postgres:18` if you choose PostgreSQL. To change any of these after init,
+want those instead. For Drupal 12, pass `--answer=drupal=12` (init selects PHP 8.5 automatically unless you choose 8.5 or 8.6), and use `postgres:18` if you choose PostgreSQL. Init rejects incompatible PHP or PostgreSQL answers before writing `.lando.yml`. To change any of these after init,
 set the option under `recipe.options` in `.lando.yml` and run `lando restart`; see
 [Change recipe options after init](./recipe-options.mdx).
 

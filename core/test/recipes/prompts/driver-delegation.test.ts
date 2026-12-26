@@ -300,7 +300,20 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
       prompts: [
         prompt({ name: "name", type: "text", message: "App name" }),
         prompt({ name: "php", type: "select", message: "PHP version", choices: ["8.4", "8.5"] }),
-        prompt({ name: "composer", type: "select", message: "Composer version", choices: ["2", "2.7.7"] }),
+        prompt({
+          name: "composer",
+          type: "select",
+          message: "Composer version",
+          choices: ["2", "2.7.7"],
+          constraints: [
+            {
+              when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+              exclude: ["2.7.7"],
+              message:
+                'Composer "2.7.7" cannot run on PHP {{ options.php }}. Set composer: "2" (2.10.2) or a newer exact pin.',
+            },
+          ],
+        }),
         prompt({
           name: "testing",
           type: "confirm",
@@ -311,7 +324,6 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
       header: "Drupal CMS",
       io,
       interactiveDriver: driver,
-      phpComposerCompat: true,
     });
 
     expect(answers).toEqual({ name: "my-site", php: "8.5", composer: "2", testing: true });
@@ -352,6 +364,63 @@ describe("collectPrompts — wizard session, breadcrumbs, omission, and Back (S5
       { label: "PHP version", value: "8.5" },
       { label: "Composer version", value: "2" },
     ]);
+  });
+
+  test("strips excluded multiselect choices from the previous seed after Shift+Tab changes an earlier answer", async () => {
+    const io = createBufferedPromptIO({ inputs: [], isTTY: true });
+    const requests: PromptDriverRequest[] = [];
+    const script: ReadonlyArray<string | Error> = [
+      "strict",
+      "legacy,modern",
+      new PromptGoBackError(),
+      new PromptGoBackError(),
+      "modern-only",
+      "modern",
+      "y",
+    ];
+    let cursor = 0;
+    const driver: PromptDriver = {
+      supportsOmission: true,
+      readRaw: async (request) => {
+        requests.push(request);
+        const next = script[cursor++];
+        if (next === undefined) throw new Error("Ran out of scripted answers");
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+
+    const answers = await collectPrompts({
+      prompts: [
+        prompt({
+          name: "mode",
+          type: "select",
+          message: "Mode",
+          choices: ["strict", "modern-only"],
+        }),
+        prompt({
+          name: "addons",
+          type: "multiselect",
+          message: "Addons",
+          choices: ["legacy", "modern", "extra"],
+          constraints: [
+            {
+              when: '{{ eq(options.mode, "modern-only") }}',
+              exclude: ["legacy"],
+              message: "legacy addon is unavailable in modern-only mode.",
+            },
+          ],
+        }),
+        prompt({ name: "confirm", type: "confirm", message: "Proceed?", default: true }),
+      ],
+      io,
+      interactiveDriver: driver,
+    });
+
+    expect(answers).toEqual({ mode: "modern-only", addons: ["modern"], confirm: true });
+    const revisitedAddons = requests.filter((req) => req.prompt.name === "addons").at(-1);
+    expect(revisitedAddons?.choices).toEqual(["modern", "extra"]);
+    expect(revisitedAddons?.initialRaw).toBe("modern");
   });
 
   test("revisiting a prompt allows unchecking every multiselect item and clearing a required text prompt", async () => {

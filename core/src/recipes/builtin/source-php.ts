@@ -10,6 +10,14 @@ export const phpOption = {
 export const composerOption = {
   type: { kind: "enum", values: ["2", "2.7.7"] },
   default: "2",
+  constraints: [
+    {
+      when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+      exclude: ["2.7.7"],
+      message:
+        'Composer "2.7.7" cannot run on PHP {{ options.php }}. Set composer: "2" (2.10.2) or a newer exact pin.',
+    },
+  ],
   prompt: { message: "Composer version" },
 } as const satisfies RecipeSourceOption;
 

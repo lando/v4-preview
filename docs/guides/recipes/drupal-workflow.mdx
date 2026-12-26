@@ -73,7 +73,7 @@ lando open --print
 
 Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
-To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are.
+To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12`. Drupal 12 needs PHP 8.5 or newer (init selects PHP 8.5 automatically unless you choose 8.5 or 8.6). If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are. Init rejects incompatible PHP or PostgreSQL answers before writing `.lando.yml`.
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
@@ -382,9 +382,22 @@ lando exec appserver -- php -v
       <Verify command={`lando app:config --jq '.result.landofile.services | [has("chrome"), .edge.type, .appserver.via]'`} expect={{ stdout: "[true,\"nginx\",\"fpm\"]\n" }} />
     </Step>
   </Scenario>
+  <Scenario id="drupal-12-constraints" render={false} reason="Drupal 12 init promotes default PHP to 8.5 and rejects incompatible PHP or PostgreSQL answers">
+    <Step name="promote-default-php">
+      <Run command="lando init --recipe drupal --name=drupal-12-auto --yes --answer=drupal=12" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+    </Step>
+    <Step name="reject-incompatible-answers">
+      <Run command="lando init --recipe drupal --name=drupal-12-bad-php --yes --answer=drupal=12 --answer=php=8.4 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PHP 8\\.5 or newer\\." }} />
+      <Run command="lando init --recipe drupal --name=drupal-12-bad-pg --yes --answer=drupal=12 --answer=database=postgres:16 --format=json" expectExit={1} />
+      <Verify errorTag="PromptValidationError" expect={{ regex: "Drupal 12 needs PostgreSQL 18 or newer\\." }} />
+    </Step>
+  </Scenario>
+
   <Scenario id="drupal-12-scaffold" layer="e2e" timeout={1200000} render={false} reason="Verify that Drupal 12 scaffolds with Drush 14 and can install to the recipe database">
     <Step name="start">
-      <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12 --answer=php=8.5" />
+      <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12" />
       <Run command="lando start" />
       <Verify command="lando drush status --field=drupal-version" expect={{ stdout: { regex: "^12\\." } }} />
       <Verify command="lando composer show drush/drush" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 14\\.x-dev" } }} />

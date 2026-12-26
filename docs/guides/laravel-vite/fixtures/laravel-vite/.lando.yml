@@ -12,7 +12,7 @@ recipe:
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:9ab06ddd9cf5066ff065431c30cc07c51f774fc7df7fa04afb3ac803b093c6df
+    contentDigest: sha256:6dc11d9804a8f68375375e326ae79545e081bef2e8031187b726db51a88b8790
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel

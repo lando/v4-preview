@@ -432,15 +432,23 @@ config:
 `,
     );
     const result = await Effect.runPromise(Effect.result(compileResolvedRecipe(await resolveChild(root))));
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        issues: [{ message: expect.stringContaining("'php'"), source: { layer: "recipe", recipe: "lamp" } }],
-      },
-    });
+    expect(result._tag).toBe("Failure");
     if (result._tag !== "Failure") throw new Error("Expected a compile failure");
+    expect(result.failure.issues.length).toBeGreaterThanOrEqual(1);
+    expect(result.failure.issues).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("'php'"),
+        source: expect.objectContaining({ layer: "recipe", recipe: "lamp" }),
+      }),
+    );
     expect(
-      result.failure.issues.every((issue) => issue.source !== undefined && !("file" in issue.source)),
+      result.failure.issues.every(
+        (issue) =>
+          issue.source !== undefined &&
+          issue.source.layer === "recipe" &&
+          issue.source.recipe === "lamp" &&
+          !("file" in issue.source),
+      ),
     ).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });

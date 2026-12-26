@@ -130,7 +130,6 @@ const resolveInitInteraction = Effect.fnUntraced(function* () {
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
   readonly header?: string;
-  readonly phpComposerCompat?: boolean;
 };
 
 export interface PreparedInitApp {
@@ -204,7 +203,6 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
     interactive: options.nonInteractive !== true,
     chrome: chromeForInitNamePrompt({ appRoot: options.destination ?? cwd }),
     header: manifest.title,
-    phpComposerCompat: true,
   } satisfies InternalPromptBatchOptions;
   const prompted = yield* Effect.scoped(interaction.promptAll(prompts, promptOptions));
   const collected = { ...presetAnswers, ...prompted };

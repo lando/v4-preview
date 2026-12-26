@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { drupalContribPhpunitMessage, drupalVersionMessages } from "../drupal-majors.ts";
+import { drupalContribPhpunitMessage, withDrupalVersionConstraints } from "../drupal-majors.ts";
 import { drupalTestingConfig } from "../drupal-testing.ts";
 import { drupalComposer, drupalTool } from "../drupal-tooling.ts";
 import { drupalOptions, drupalWebVariantsFor, phpAppserver } from "../source-php.ts";
@@ -59,7 +59,7 @@ export const source = {
         validationMessage: "Enter a Drupal version as major or major.minor, such as 11 or 11.4.",
       },
     },
-    ...drupalOptions,
+    ...withDrupalVersionConstraints(drupalOptions),
   },
   config: {
     runtime: 4,
@@ -104,7 +104,6 @@ export const source = {
     mounts: [`${contribSiteVolume}:ro`],
   }),
   messages: [
-    ...drupalVersionMessages,
     drupalContribPhpunitMessage,
     {
       text: "Run 'lando start' from the extension root. The first start builds the Drupal site around your extension, which takes a few minutes.",

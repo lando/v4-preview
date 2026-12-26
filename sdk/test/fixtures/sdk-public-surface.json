@@ -2028,6 +2028,7 @@
       "ProjectUserExplanation",
       "PromptAnswer",
       "PromptChoice",
+      "PromptChoiceConstraint",
       "PromptSpec",
       "PromptType",
       "PromptValidate",

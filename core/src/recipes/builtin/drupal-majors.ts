@@ -1,6 +1,6 @@
-import type { RecipeMessage } from "@lando/sdk/schema";
+import type { PromptChoiceConstraint, RecipeMessage } from "@lando/sdk/schema";
 import policy from "../../../container-helper/drupal-majors.json";
-import { drupalOptions } from "./source-php.ts";
+import { drupalOptions, phpOption } from "./source-php.ts";
 
 const supported = Object.entries(policy).flatMap(([major, row]) =>
   "endOfLife" in row ? [] : [{ major, ...row }],
@@ -15,30 +15,55 @@ const anyOf = (conditions: readonly string[]) =>
 const isMajor = (major: string) =>
   anyOf([`eq(options.drupal, "${major}")`, `startsWith(options.drupal, "${major}.")`]);
 const below = (version: string, minimum: string) => Number(version) < Number(minimum);
+const phpBelow = (version: string, minimum: string): boolean => {
+  const [major, minor] = version.split(".").map(Number);
+  const [reqMajor, reqMinor] = minimum.split(".").map(Number);
+  return (major ?? 0) < (reqMajor ?? 0) || (major === reqMajor && (minor ?? 0) < (reqMinor ?? 0));
+};
 const postgresChoices = drupalOptions.database.type.values.flatMap((choice) =>
   choice.startsWith("postgres:") ? [choice] : [],
 );
 
-/** Init notices for a PHP or PostgreSQL choice that the selected Drupal major does not support. */
-export const drupalVersionMessages: readonly RecipeMessage[] = supported.flatMap(
-  ({ major, php, postgres }) => {
-    const oldPostgres = postgresChoices.filter((choice) => below(choice.slice("postgres:".length), postgres));
-    return [
-      {
-        text: `Drupal ${major} needs PHP ${php} or newer. Set recipe.options.php to ${php} or newer in .lando.yml before lando start.`,
-        when: `{{ and(${isMajor(major)}, semver.satisfies(join([options.php, "0"], "."), "<${php}.0")) }}`,
-      },
-      ...(oldPostgres.length === 0
-        ? []
-        : [
-            {
-              text: `Drupal ${major} needs PostgreSQL ${postgres} or newer. Set recipe.options.database to postgres:${postgres} in .lando.yml before lando start.`,
-              when: `{{ and(${isMajor(major)}, ${anyOf(oldPostgres.map((choice) => `eq(options.database, "${choice}")`))}) }}`,
-            },
-          ]),
-    ];
+const drupalPhpConstraints: readonly PromptChoiceConstraint[] = supported.flatMap(({ major, php }) => {
+  const [first, ...rest] = phpOption.type.values.filter((version) => phpBelow(version, php));
+  return first === undefined
+    ? []
+    : [
+        {
+          when: `{{ ${isMajor(major)} }}`,
+          exclude: [first, ...rest],
+          message: `Drupal ${major} needs PHP ${php} or newer.`,
+        },
+      ];
+});
+
+const drupalDatabaseConstraints: readonly PromptChoiceConstraint[] = supported.flatMap(
+  ({ major, postgres }) => {
+    const [first, ...rest] = postgresChoices.filter((choice) =>
+      below(choice.slice("postgres:".length), postgres),
+    );
+    return first === undefined
+      ? []
+      : [
+          {
+            when: `{{ ${isMajor(major)} }}`,
+            exclude: [first, ...rest],
+            message: `Drupal ${major} needs PostgreSQL ${postgres} or newer.`,
+          },
+        ];
   },
 );
+
+/** Apply supported Drupal major PHP and PostgreSQL constraints to shared Drupal recipe options. */
+export const withDrupalVersionConstraints = <
+  T extends { readonly php: typeof drupalOptions.php; readonly database: typeof drupalOptions.database },
+>(
+  options: T,
+) => ({
+  ...options,
+  php: { ...options.php, constraints: drupalPhpConstraints },
+  database: { ...options.database, constraints: drupalDatabaseConstraints },
+});
 
 const drupalPhpunitNotice =
   "lando phpunit cannot run on Drupal 12 yet: Drupal 12 release packages leave out core/tests. Follow https://github.com/lando/v4-preview/issues/3596.";
