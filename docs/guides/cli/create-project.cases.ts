@@ -115,7 +115,7 @@ const serveTrusted = Effect.fnUntraced(function* (
 
 const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for narrow terminal displays";
 
-/** Make the global config's index a server whose only entry is a reviewed template named `hugo`. */
+/** Serve a mixed index with one Git template that shares a bundled name. */
 const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
   const requests: string[] = [];
   const { origin, env } = yield* serveTrusted(testDir, (request) => {
@@ -131,6 +131,25 @@ const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
           summary: reviewedHugoTitle,
           locator: { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) },
           runnableDigest: "b".repeat(64),
+        },
+        {
+          name: "git-recipe",
+          kind: "recipe",
+          summary: "Recipe in a Git repository",
+          locator: { kind: "git", url: `${origin}/recipe.git`, commit: "a".repeat(40) },
+          runnableDigest: "c".repeat(64),
+        },
+        {
+          name: "npm-template",
+          kind: "template",
+          summary: "Template in an npm package",
+          locator: {
+            kind: "npm",
+            name: "@fixture/template",
+            version: "1.0.0",
+            integrity: { algorithm: "sha512", hex: "d".repeat(128) },
+          },
+          runnableDigest: "e".repeat(64),
         },
       ],
     });
@@ -670,7 +689,7 @@ version: 1.0.0
     layer: "scenario",
     platforms: ["linux", "darwin"],
     id: "index-template-beside-bundled-name",
-    reason: "List and pick a reviewed template that has the same name as a bundled one.",
+    reason: "Pick a reviewed Git template beside a bundled name. #2511 tracks npm and recipe entries.",
     run: ({ testDir }) =>
       Effect.gen(function* () {
         const { env, requests } = yield* serveReviewedHugo(testDir);
@@ -681,7 +700,11 @@ version: 1.0.0
         const { result, warnings } = JSON.parse(list.text);
         expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site", target: "new" });
         expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: reviewedHugoTitle });
+        const ids = result.templates.map(({ id }: { id: string }) => id);
+        expect(ids).not.toContain("index:git-recipe");
+        expect(ids).not.toContain("index:npm-template");
         expect(warnings).toEqual([]);
+        expect(new Set(requests)).toEqual(new Set(["/index.json"]));
 
         const question = "(value or index): ";
         const picked = yield* createInTerminal(
